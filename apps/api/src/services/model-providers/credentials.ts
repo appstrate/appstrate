@@ -38,7 +38,6 @@ import {
   assertConnectionSide,
   loadModelConfig,
   resolveConnectionConfig,
-  type ProvidedByRefusalParam,
 } from "../model-configs.ts";
 import { getModelProvider } from "./registry.ts";
 import type {
@@ -365,20 +364,22 @@ export async function loadCredentialRow(
  */
 async function admitConfig(
   tx: DbOrTx,
-  input: { orgId: string; userId: string; providerId: string },
-  named: string | undefined,
-  ownerUserId: string | null,
+  input: {
+    orgId: string;
+    userId: string;
+    providerId: string;
+    configId?: string;
+    ownerUserId: string | null;
+  },
   mayCreateConfig: boolean,
-  sideParam?: ProvidedByRefusalParam,
 ): Promise<string> {
   const config = await resolveConnectionConfig(
     tx,
     input.orgId,
     input.providerId,
-    named,
-    { userId: input.userId, ownerUserId },
+    input.configId,
+    input,
     mayCreateConfig,
-    sideParam,
   );
   return config.id;
 }
@@ -425,14 +426,7 @@ export async function createApiKeyCredential(
     // organization exit holds while it deletes their credentials, so a credential
     // created during the exit cannot outlive it.
     async (tx) => {
-      const configId = await admitConfig(
-        tx,
-        input,
-        input.configId,
-        ownerUserId,
-        input.mayCreateConfig,
-        input.configId ? "config_id" : undefined,
-      );
+      const configId = await admitConfig(tx, input, input.mayCreateConfig);
       if (ownerUserId && !(await lockOrgMember(tx, input.orgId, ownerUserId))) {
         throw forbidden("Not a member of this organization");
       }
@@ -525,7 +519,7 @@ export async function createOAuthCredential(input: CreateOAuthCredentialInput): 
       if (!mayCreateCredential(minter, ownerUserId)) {
         throw forbidden("The member who minted this pairing may not create this credential");
       }
-      return admitConfig(tx, input, input.configId, ownerUserId, minter.createsConfigs);
+      return admitConfig(tx, input, minter.createsConfigs);
     },
   );
 }
@@ -752,11 +746,10 @@ function mayProbe(caller: ModelCredentialCaller, ownerUserId: string | null): bo
 export async function mayProbeCredential(
   caller: ModelCredentialCaller,
   id: string,
-  sideParam?: ProvidedByRefusalParam,
 ): Promise<boolean> {
   const row = await loadCredentialBinding(caller.orgId, id);
   if (!row || !mayProbe(caller, row.ownerUserId)) return false;
-  assertConnectionSide(row.providedBy, row.ownerUserId, sideParam);
+  assertConnectionSide(row.providedBy, row.ownerUserId);
   return true;
 }
 

@@ -155,7 +155,7 @@ async function resolveDiscoverTarget(
       throw systemEntityForbidden("model provider credential", body.credentialId);
     }
     // Another member's personal credential reads as absent, as on the test probes.
-    if (!(await mayProbeCredential(caller, body.credentialId, "credentialId"))) {
+    if (!(await mayProbeCredential(caller, body.credentialId))) {
       throw notFound("Model provider credential not found");
     }
     const creds = await loadInferenceCredentials(caller.orgId, body.credentialId);
@@ -250,7 +250,7 @@ async function resolveTestTarget(
       throw systemEntityForbidden("model provider credential", body.credentialId, "test");
     }
     // A credential the caller may not see reads as absent: the inline target then applies.
-    const visible = await mayProbeCredential(caller, body.credentialId, "credentialId");
+    const visible = await mayProbeCredential(caller, body.credentialId);
     const creds = visible ? await loadInferenceCredentials(caller.orgId, body.credentialId) : null;
     if (creds) {
       const overridable = getModelProvider(creds.providerId)?.baseUrlOverridable === true;

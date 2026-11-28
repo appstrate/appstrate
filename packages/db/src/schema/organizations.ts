@@ -418,7 +418,7 @@ export const modelProviderCredentials = pgTable(
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     // NULL = organization connection: serves every model of its configuration, for every caller.
     // Set = personal connection of that user: usable only by them, on their own calls, while its
-    // configuration allows personal connections, and deleted with their account. The rule is the
+    // configuration is provided by members, and deleted with their account. The rule is the
     // same for an API key and for a subscription (OAuth).
     ownerUserId: text("owner_user_id").references(() => user.id, { onDelete: "cascade" }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -437,8 +437,7 @@ export const modelProviderCredentials = pgTable(
     // this, deleting one user seq-scans this table under the deletion's lock.
     index("idx_model_provider_credentials_created_by").on(t.createdBy),
     index("idx_model_provider_credentials_config_id").on(t.configId),
-    // Tenant integrity: the configuration belongs to the row's organization. NULL `config_id`
-    // passes (MATCH SIMPLE) while the column is nullable.
+    // Tenant integrity; a NULL `config_id` passes (MATCH SIMPLE).
     foreignKey({
       name: "model_provider_credentials_config_id_org_id_fk",
       columns: [t.configId, t.orgId],
@@ -557,8 +556,7 @@ export const modelProviderPairings = pgTable(
   (table) => [
     index("idx_model_provider_pairings_org_id").on(table.orgId),
     index("idx_model_provider_pairings_config_id").on(table.configId),
-    // Tenant integrity: the configuration belongs to the row's organization. NULL `config_id`
-    // passes (MATCH SIMPLE) while the column is nullable.
+    // Tenant integrity; a NULL `config_id` passes (MATCH SIMPLE).
     foreignKey({
       name: "model_provider_pairings_config_id_org_id_fk",
       columns: [table.configId, table.orgId],
@@ -662,8 +660,7 @@ export const orgModels = pgTable(
     // this, deleting one user seq-scans this table under the deletion's lock.
     index("idx_org_models_created_by").on(table.createdBy),
     index("idx_org_models_config_id").on(table.configId),
-    // Tenant integrity: the configuration belongs to the row's organization. NULL `config_id`
-    // passes (MATCH SIMPLE) while the column is nullable.
+    // Tenant integrity; a NULL `config_id` passes (MATCH SIMPLE).
     foreignKey({
       name: "org_models_config_id_org_id_fk",
       columns: [table.configId, table.orgId],

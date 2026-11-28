@@ -6,12 +6,10 @@ import { z } from "zod";
 import { eq, and } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
-  modelConfigs,
   modelProviderCredentials,
   packages,
   packageVersions,
   type runs,
-  type ModelConfigProvidedBy,
 } from "@appstrate/db/schema";
 import { asRecord } from "@appstrate/core/safe-json";
 import { readJsonBody } from "@appstrate/core/request-body";
@@ -53,7 +51,6 @@ import {
   resolveOAuthTokenForSidecar,
 } from "../services/model-providers/token-resolver.ts";
 import { serializeOAuthTokenResponse } from "../services/model-providers/credentials.ts";
-import { assertConnectionSide } from "../services/model-configs.ts";
 import {
   resolveLiveIntegrationCredentials,
   serializeIntegrationCredentialsWire,
@@ -895,8 +892,7 @@ function assertPlatformOriginOAuthAccess(runOrigin: "platform" | "remote"): void
  *   2. Org-membership: the credential row exists and `orgId === run.orgId`.
  *   3. Owner: a personal credential (`owner_user_id` set) serves only the run
  *      whose recorded payer (`runs.payer_user_id`) is its owner. An organization
- *      credential serves every run of the organization. Either serves only while it is
- *      of the side its model configuration is provided by.
+ *      credential serves every run of the organization.
  *   4. UUID well-formedness: malformed path params surface as 404 not 500.
  *
  * Remote-origin runs (where the pin is structurally absent) are already
@@ -917,17 +913,14 @@ async function assertOAuthModelCredential(credentialId: string, run: VerifiedRun
   if (pinned !== credentialId) {
     throw forbidden(`Credential ${credentialId} not pinned to this run`);
   }
-  let row:
-    { orgId: string; ownerUserId: string | null; providedBy: ModelConfigProvidedBy } | undefined;
+  let row: { orgId: string; ownerUserId: string | null } | undefined;
   try {
     [row] = await db
       .select({
         orgId: modelProviderCredentials.orgId,
         ownerUserId: modelProviderCredentials.ownerUserId,
-        providedBy: modelConfigs.providedBy,
       })
       .from(modelProviderCredentials)
-      .innerJoin(modelConfigs, eq(modelConfigs.id, modelProviderCredentials.configId))
       // Keyed by the (non-null) pin — equal to the requested credentialId by
       // the gate above, so the run can only ever read its own credential.
       .where(eq(modelProviderCredentials.id, pinned))
@@ -953,6 +946,4 @@ async function assertOAuthModelCredential(credentialId: string, run: VerifiedRun
   if (row.ownerUserId !== null && row.ownerUserId !== run.payerUserId) {
     throw forbidden(`Credential ${credentialId} is another member's`);
   }
-  // A connection of the side its configuration is not provided by serves no run.
-  assertConnectionSide(row.providedBy, row.ownerUserId);
 }

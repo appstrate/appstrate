@@ -166,7 +166,7 @@ export const modelsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`model_already_added` — this model configuration already has a row for this `modelId`; the problem body carries `existing_model_id` (managed `aliased` models are exempt). `model_config_provided_by_members` (param `config_id`) — an aliased model is requested in a configuration provided by members: an alias is served by an organization API-key connection only.",
+            "`model_already_added` — this model configuration already has a row for this `modelId`; the problem body carries `existing_model_id` (managed `aliased` models are exempt). `model_config_provided_by_members` — an aliased model is requested in a configuration provided by members: an alias is served by an organization API-key connection only.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -285,7 +285,7 @@ export const modelsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`model_config_provided_by_members` (param `config_id`) — an aliased model is requested in a configuration provided by members: an alias is served by an organization API-key connection only.",
+            "`model_config_provided_by_members` — an aliased model is requested in a configuration provided by members: an alias is served by an organization API-key connection only.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -598,7 +598,7 @@ export const modelsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`model_config_provided_by_members` (param `credentialId`) — the credential is an organization connection of a configuration provided by members: it serves nothing and is not probed.",
+            "`model_config_provided_by_members` — the credential is an organization connection of a configuration provided by members: it serves nothing and is not probed.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

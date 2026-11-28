@@ -20,6 +20,7 @@ import {
   setDefaultModel,
   writeDefaultModel,
   assertOrgServesDefault,
+  configuredModel,
   aliasIsServable,
   orgServesModel,
   type OrgModelCapabilities,
@@ -48,7 +49,6 @@ import {
   loadModelConfig,
   modelConfigProvidedBy,
   type ModelConfigRow,
-  type ProvidedByRefusalParam,
 } from "../services/model-configs.ts";
 import { db } from "@appstrate/db/client";
 import { orgModels } from "@appstrate/db/schema";
@@ -238,9 +238,8 @@ async function assertAliasServable(
   orgId: string,
   config: ModelConfigRow,
   modelId: string,
-  sideParam?: ProvidedByRefusalParam,
 ): Promise<void> {
-  if (config.providedBy === "members") throw modelConfigProvidedBy("members", sideParam);
+  if (config.providedBy === "members") throw modelConfigProvidedBy("members");
   if (!(await aliasIsServable(orgId, config, modelId))) {
     throw invalidRequest(
       "An aliased model is served by an organization API-key connection of its configuration, and none serves it: connect one first.",
@@ -284,7 +283,7 @@ async function prepareModelCreate(
         authMode: isOAuthModelProvider(providerId) ? "oauth2" : "api_key",
       }),
     );
-    await assertAliasServable(orgId, config, modelId, "config_id");
+    await assertAliasServable(orgId, config, modelId);
   }
   // Token-budget invariant on the EFFECTIVE state: an override omitted
   // from the payload falls back to the live catalog at read/run time, so
@@ -464,12 +463,7 @@ export function createModelsRouter() {
       if (!(err instanceof ApiError)) throw err;
       refusals.push({ field, code: err.code, message: err.message });
     };
-    const prepared: {
-      modelId: string;
-      label: string;
-      capabilities: OrgModelCapabilities;
-      promote: boolean;
-    }[] = [];
+    const prepared: ({ modelId: string } & Awaited<ReturnType<typeof prepareModelCreate>>)[] = [];
     for (const [index, entry] of data.add.entries()) {
       try {
         const ready = await prepareModelCreate(
@@ -487,13 +481,7 @@ export function createModelsRouter() {
     // requires; judged on the configuration, since the model may be created below.
     if (data.default_model_id !== undefined) {
       try {
-        await assertOrgServesDefault(orgId, {
-          modelId: data.default_model_id,
-          aliased: false,
-          configId: config.id,
-          configProviderId: config.providerId,
-          providedBy: config.providedBy,
-        });
+        await assertOrgServesDefault(orgId, configuredModel(config, data.default_model_id, false));
       } catch (err) {
         refuse("default_model_id", err);
       }
@@ -645,7 +633,7 @@ export function createModelsRouter() {
     const binding = await loadCredentialBinding(orgId, data.credentialId);
     if (binding?.ownerUserId !== null) throw notFound("Credential not found");
     // One of a configuration provided by members serves nothing: its key is not spent.
-    assertConnectionSide(binding.providedBy, null, "credentialId");
+    assertConnectionSide(binding.providedBy, null);
     const creds = await loadInferenceCredentials(orgId, data.credentialId);
     if (!creds) {
       throw notFound("Credential not found");

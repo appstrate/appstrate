@@ -114,7 +114,6 @@ export function modelConfigRequired(providerId: string): ApiError {
     code: "model_config_required",
     title: "Conflict",
     detail: `This organization has no configuration for provider ${providerId}: pass config_id, or ask a member who manages models to create it`,
-    param: "config_id",
   });
 }
 
@@ -123,17 +122,11 @@ function sideOf(ownerUserId: string | null): ModelConfigProvidedBy {
   return ownerUserId === null ? "organization" : "members";
 }
 
-/** The request field a side refusal points at, when the request has one naming the configuration or the connection. */
-export type ProvidedByRefusalParam = "config_id" | "credentialId";
-
 /**
  * The refusal of anything only the other side may do on a configuration provided by
  * `providedBy`: a connection of the other side, an alias in a `members` configuration.
  */
-export function modelConfigProvidedBy(
-  providedBy: ModelConfigProvidedBy,
-  param?: ProvidedByRefusalParam,
-): ApiError {
+export function modelConfigProvidedBy(providedBy: ModelConfigProvidedBy): ApiError {
   return new ApiError({
     status: 409,
     title: "Conflict",
@@ -148,7 +141,6 @@ export function modelConfigProvidedBy(
           detail:
             "This model configuration is provided by each member: only a member's own connection serves it, never an organization connection or an alias.",
         }),
-    ...(param ? { param } : {}),
   });
 }
 
@@ -156,9 +148,14 @@ export function modelConfigProvidedBy(
 export function assertConnectionSide(
   providedBy: ModelConfigProvidedBy,
   ownerUserId: string | null,
-  param?: ProvidedByRefusalParam,
 ): void {
-  if (!connectionFitsSide(providedBy, ownerUserId)) throw modelConfigProvidedBy(providedBy, param);
+  if (!connectionFitsSide(providedBy, ownerUserId)) throw modelConfigProvidedBy(providedBy);
+}
+
+/** Who creates a connection (`userId`) and who owns it (`ownerUserId`, `null` = the organization). */
+interface ConnectionOwner {
+  userId: string | null;
+  ownerUserId: string | null;
 }
 
 /**
@@ -170,8 +167,7 @@ async function ensureModelConfig(
   executor: DbOrTx,
   orgId: string,
   providerId: string,
-  userId: string | null,
-  ownerUserId: string | null,
+  owner: ConnectionOwner,
   mayCreate: boolean,
 ): Promise<ModelConfigRow> {
   const configProviderId = configProviderOf(providerId);
@@ -190,8 +186,8 @@ async function ensureModelConfig(
       orgId,
       providerId: configProviderId,
       label: deriveConfigLabel(configProviderId, null),
-      providedBy: sideOf(ownerUserId),
-      createdBy: userId,
+      providedBy: sideOf(owner.ownerUserId),
+      createdBy: owner.userId,
     })
     .onConflictDoNothing();
   // A concurrent insert won the unique index: read the row it wrote.
@@ -223,30 +219,21 @@ function connectionProviderMismatch(providerId: string, config: ModelConfigRow):
  * The configuration a new connection of `providerId` owned by `ownerUserId` (`null` = the
  * organization) joins: the named one (it must be the org's and fit the provider), else the
  * provider's family configuration, found, or created when `mayCreate` (the caller holds
- * `models:write`) and it is missing. Either way it must be provided by the connection's side
- * (refused naming `sideParam`). Read `FOR SHARE`: in the transaction that inserts the
- * connection, this holds off a concurrent side or endpoint change until it commits, and
- * {@link updateModelConfig}'s guard then sees the connection.
+ * `models:write`) and it is missing. Either way it must be provided by the connection's side.
+ * Read `FOR SHARE`: in the transaction that inserts the connection, this holds off a concurrent
+ * side or endpoint change until it commits, and {@link updateModelConfig}'s guard then sees it.
  */
 export async function resolveConnectionConfig(
   executor: DbOrTx,
   orgId: string,
   providerId: string,
   named: string | null | undefined,
-  owner: { userId: string | null; ownerUserId: string | null },
+  owner: ConnectionOwner,
   mayCreate: boolean,
-  sideParam?: ProvidedByRefusalParam,
 ): Promise<ModelConfigRow> {
   let config: ModelConfigRow | null;
   if (named == null) {
-    config = await ensureModelConfig(
-      executor,
-      orgId,
-      providerId,
-      owner.userId,
-      owner.ownerUserId,
-      mayCreate,
-    );
+    config = await ensureModelConfig(executor, orgId, providerId, owner, mayCreate);
   } else {
     config = await loadModelConfig(orgId, named, executor, "share");
     if (!config) throw notFound("Model configuration not found");
@@ -254,7 +241,7 @@ export async function resolveConnectionConfig(
       throw connectionProviderMismatch(providerId, config);
     }
   }
-  assertConnectionSide(config.providedBy, owner.ownerUserId, sideParam);
+  assertConnectionSide(config.providedBy, owner.ownerUserId);
   return config;
 }
 

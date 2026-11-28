@@ -296,7 +296,7 @@ export function createModelProvidersOAuthRouter() {
       ) {
         throw notFound("Model provider credential not found");
       }
-      assertConnectionSide(binding.providedBy, credential.owner_id, "credentialId");
+      assertConnectionSide(binding.providedBy, credential.owner_id);
       ownerUserId = credential.owner_id;
       reconnectCredentialId = credential.id;
     } else {
@@ -311,7 +311,6 @@ export function createModelProvidersOAuthRouter() {
           input.config_id,
           { userId: user.id, ownerUserId },
           false,
-          "config_id",
         );
       } else {
         const family = await findFamilyConfig(orgId, input.providerId);

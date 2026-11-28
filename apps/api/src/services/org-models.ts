@@ -319,7 +319,7 @@ async function listConfigConnections(
   configIds: readonly string[],
 ): Promise<ConfigConnection[]> {
   if (configIds.length === 0) return [];
-  const rows = await db
+  return db
     .select({
       id: modelProviderCredentials.id,
       providerId: modelProviderCredentials.providerId,
@@ -332,7 +332,6 @@ async function listConfigConnections(
     .where(
       and(eq(modelProviderCredentials.orgId, orgId), inArray(modelConfigs.id, [...configIds])),
     );
-  return rows;
 }
 
 /** A model row with its configuration, as serving reads it. */
@@ -626,7 +625,7 @@ export interface OrgModelCapabilities {
 }
 
 /** The model as the default pointer's gate reads it: its configuration and what it is. */
-function configuredModel(
+export function configuredModel(
   config: ModelConfigRow,
   modelId: string,
   aliased: boolean | undefined,
@@ -891,7 +890,7 @@ export async function setDefaultModel(orgId: string, modelDbId: string | null): 
  * which may name a model it creates in the same write.
  */
 export async function assertOrgServesDefault(orgId: string, model: ConfiguredModel): Promise<void> {
-  const outcome = await orgServing(orgId, model, true);
+  const outcome = await serving(orgId, model, null, true);
   if (!outcome.served && outcome.deadOrg) {
     throw conflict(
       "model_needs_reconnection",
@@ -908,10 +907,17 @@ export async function assertOrgServesDefault(orgId: string, model: ConfiguredMod
   }
 }
 
-/** The organization connections of `model`'s configuration, and what each says. */
-function orgServing(orgId: string, model: ConfiguredModel, strict: boolean) {
-  return listConfigConnections(orgId, [model.configId]).then((connections) =>
-    pickServing(candidatesFor(connections, model, null), (c) => connectionState(orgId, c, strict)),
+/** The candidate connections of `model`'s configuration for `payerUserId`, and what each says. */
+async function serving(
+  orgId: string,
+  model: ConfiguredModel,
+  payerUserId: string | null,
+  strict: boolean,
+  viaProxy = false,
+): Promise<ServingOutcome<ConfigConnection>> {
+  const connections = await listConfigConnections(orgId, [model.configId]);
+  return pickServing(candidatesFor(connections, model, payerUserId, viaProxy), (c) =>
+    connectionState(orgId, c, strict),
   );
 }
 
@@ -927,7 +933,7 @@ export async function orgServesModel(
   aliased: boolean,
 ): Promise<boolean> {
   return (
-    (await orgServing(orgId, configuredModel(config, modelId, aliased), false)).served !== null
+    (await serving(orgId, configuredModel(config, modelId, aliased), null, false)).served !== null
   );
 }
 
@@ -1466,10 +1472,12 @@ async function resolveDbModel(
         `operator remove the configuration.`,
     );
   }
-  const connections = await listConfigConnections(orgId, [row.configId]);
-  const { served, deadOrg, deadSubscription } = await pickServing(
-    candidatesFor(connections, row, payerUserId, viaProxy),
-    (c) => connectionState(orgId, c, true),
+  const { served, deadOrg, deadSubscription } = await serving(
+    orgId,
+    row,
+    payerUserId,
+    true,
+    viaProxy,
   );
   if (served) {
     return buildResolvedModel(row, {
@@ -1511,10 +1519,7 @@ export async function modelNeedsReconnection(
   if (isSystemModel(modelDbId)) return false;
   const row = await loadOrgModelHead(orgId, modelDbId);
   if (!row || !row.enabled) return false;
-  const connections = await listConfigConnections(orgId, [row.configId]);
-  const outcome = await pickServing(candidatesFor(connections, row, payerUserId), (c) =>
-    connectionState(orgId, c, false),
-  );
+  const outcome = await serving(orgId, row, payerUserId, false);
   return outcome.served === null && outcome.dead;
 }
 
