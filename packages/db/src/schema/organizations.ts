@@ -270,6 +270,10 @@ export const orgProxies = pgTable(
   ],
 );
 
+/** Which side's connections serve a model configuration (`model_configs.provided_by`). */
+export const MODEL_CONFIG_PROVIDED_BY = ["organization", "members"] as const;
+export type ModelConfigProvidedBy = (typeof MODEL_CONFIG_PROVIDED_BY)[number];
+
 /**
  * A model configuration: what the organization offers of one catalog family
  * (`familyOf`, `catalogProviderId ?? providerId`), or of one endpoint of a gateway
@@ -280,8 +284,8 @@ export const orgProxies = pgTable(
  * `anthropic` takes an Anthropic API key and a Claude Code subscription alike.
  * `base_url` is set for a gateway only: the endpoint is the configuration's, so a
  * member's own connection to it sends traffic where the organization chose.
- * `personal_connections_allowed` lets members bring their own connection; turning
- * it off keeps their connections but they stop serving.
+ * `provided_by` says which side's connections serve it: the organization's alone, or each
+ * member's own (none serves a call nobody pays for: schedules, API keys, end users).
  *
  * Which provider fits which configuration lives in the registry (code), so the
  * service guards it at creation and pairing; SQL cannot.
@@ -296,7 +300,9 @@ export const modelConfigs = pgTable(
     providerId: text("provider_id").notNull(),
     label: text("label").notNull(),
     baseUrl: text("base_url"),
-    personalConnectionsAllowed: boolean("personal_connections_allowed").notNull().default(true),
+    providedBy: text("provided_by", { enum: MODEL_CONFIG_PROVIDED_BY })
+      .notNull()
+      .default("organization"),
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
@@ -315,6 +321,7 @@ export const modelConfigs = pgTable(
     // Target of the composite `(config_id, org_id)` FKs below: a connection, a model or a
     // pairing can only point at a configuration of its own organization.
     uniqueIndex("uq_model_configs_id_org_id").on(t.id, t.orgId),
+    check("model_configs_provided_by_valid", sql`provided_by IN ('organization', 'members')`),
   ],
 );
 

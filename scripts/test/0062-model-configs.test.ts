@@ -3,8 +3,10 @@
 /**
  * Script `0062` against the test database: every connection and organization model joins a
  * model configuration — family connections fold into one, gateway connections split by
- * endpoint, duplicate models merge with the pointers repointed, and the retired
- * `personal_model_credentials` setting becomes the configuration's switch.
+ * endpoint, duplicate models merge with the pointers repointed, and each configuration a
+ * connection joined is provided by one side: its members when only personal connections joined
+ * it and the retired `personal_model_credentials` setting allowed them, the organization
+ * otherwise, with every personal connection then left serving nothing reported.
  */
 
 import { afterAll, beforeEach, describe, expect, it } from "bun:test";
@@ -253,7 +255,7 @@ describe("0062 — model configurations", () => {
     expect(await pending()).toBe(12);
   });
 
-  it("--apply folds the family, splits the gateways by endpoint and carries the personal setting", async () => {
+  it("--apply folds the family, splits the gateways by endpoint and gives each configuration its side", async () => {
     await run(true);
     expect(lines.at(-1)).toBe("0062: APPLIED — committed.");
     expect(await pending()).toBe(0);
@@ -263,10 +265,20 @@ describe("0062 — model configurations", () => {
       configs.find((c) => c.providerId === providerId && c.baseUrl === baseUrl);
     const defaultEndpoint = getModelProvider("openai-compatible")!.defaultBaseUrl;
     const openai = find("openai", null)!;
-    expect(openai).toMatchObject({ personalConnectionsAllowed: false });
+    expect(openai).toMatchObject({ providedBy: "organization" });
     expect(configs).toHaveLength(5);
+    // Holds an organization key: provided by the organization, the personal subscription beside
+    // it reported as serving nothing.
     const anthropic = find("anthropic", null)!;
-    expect(anthropic).toMatchObject({ personalConnectionsAllowed: false });
+    expect(anthropic).toMatchObject({ providedBy: "organization" });
+    expect(configs.every((c) => c.providedBy === "organization")).toBe(true);
+    expect(lines).toContain(
+      `  [${a.orgId}] UNSERVED PERSONAL CONNECTION: owner ${a.user.id} connection ${ids.personalSub} "claude-code" of configuration ${anthropic.id}, provided by the organization`,
+    );
+    expect(lines).toContain(
+      "personal connections left serving nothing (provided by the organization): 1",
+    );
+    expect(lines).toContain("configurations provided by members: 0");
     expect(find("openai-compatible", GW_A)).toBeDefined();
     expect(find("openai-compatible", GW_B)).toBeDefined();
     expect(find("openai-compatible", defaultEndpoint)).toBeDefined();
@@ -306,14 +318,51 @@ describe("0062 — model configurations", () => {
     );
     expect(lines).toContain("merges that drop differing fields: 0");
 
-    // Org B: its own configuration, personal connections allowed (setting absent).
+    // Org B: its own configuration, holding an organization key.
     const [claudeConfig] = await configsOf(b.orgId);
     expect(claudeConfig).toMatchObject({
       providerId: "anthropic",
-      personalConnectionsAllowed: true,
+      providedBy: "organization",
     });
     expect(await connectionConfig(ids.claudeKey)).toBe(claudeConfig!.id);
     expect((await modelRow(ids.claude))!.configId).toBe(claudeConfig!.id);
+  });
+
+  it("gives the members a configuration only personal connections joined, where the organization allowed them", async () => {
+    // Org B never set the policy: a personal-only openai configuration goes to its members, a
+    // personal connection beside its organization anthropic key is reported (both held).
+    const personalOpenai = await connection(b, "openai", { ownerUserId: b.user.id, minute: 6 });
+    const personalAnthropic = await connection(b, "anthropic", {
+      ownerUserId: b.user.id,
+      minute: 7,
+    });
+    // Org A turned personal credentials off: its personal-only mistral configuration stays the
+    // organization's, its connection reported.
+    const personalMistral = await connection(a, "mistral", { ownerUserId: a.user.id, minute: 6 });
+
+    await run(true);
+    const ofB = await configsOf(b.orgId);
+    const openaiB = ofB.find((c) => c.providerId === "openai")!;
+    const anthropicB = ofB.find((c) => c.providerId === "anthropic")!;
+    expect(openaiB.providedBy).toBe("members");
+    expect(await connectionConfig(personalOpenai)).toBe(openaiB.id);
+    expect(anthropicB.providedBy).toBe("organization");
+    const mistralA = (await configsOf(a.orgId)).find((c) => c.providerId === "mistral")!;
+    expect(mistralA.providedBy).toBe("organization");
+
+    expect(lines).toContain(
+      `  [${b.orgId}] config ${openaiB.id} provided by members (personal connections only)`,
+    );
+    expect(lines).toContain(
+      `  [${b.orgId}] UNSERVED PERSONAL CONNECTION: owner ${b.user.id} connection ${personalAnthropic} "anthropic" of configuration ${anthropicB.id}, provided by the organization`,
+    );
+    expect(lines).toContain(
+      `  [${a.orgId}] UNSERVED PERSONAL CONNECTION: owner ${a.user.id} connection ${personalMistral} "mistral" of configuration ${mistralA.id}, provided by the organization`,
+    );
+    expect(lines).toContain("configurations provided by members: 1");
+    expect(lines).toContain(
+      "personal connections left serving nothing (provided by the organization): 3",
+    );
   });
 
   it("--apply merges the duplicates and repoints the default, the space package and the schedule", async () => {

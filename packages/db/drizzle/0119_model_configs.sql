@@ -27,10 +27,11 @@ CREATE TABLE "model_configs" (
 	"provider_id" text NOT NULL,
 	"label" text NOT NULL,
 	"base_url" text,
-	"personal_connections_allowed" boolean DEFAULT true NOT NULL,
+	"provided_by" text DEFAULT 'organization' NOT NULL,
 	"created_by" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "model_configs_provided_by_valid" CHECK (provided_by IN ('organization', 'members'))
 );
 --> statement-breakpoint
 ALTER TABLE "org_models" DROP CONSTRAINT "org_models_alias_bound";--> statement-breakpoint

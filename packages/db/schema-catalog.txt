@@ -233,7 +233,7 @@ column model_configs.created_by text
 column model_configs.id uuid not null default gen_random_uuid()
 column model_configs.label text not null
 column model_configs.org_id uuid not null
-column model_configs.personal_connections_allowed boolean not null default true
+column model_configs.provided_by text not null default 'organization'::text
 column model_configs.provider_id text not null
 column model_configs.updated_at timestamp with time zone not null default now()
 column model_provider_credentials.base_url_override text
@@ -847,6 +847,7 @@ constraint llm_usage llm_usage_user_id_user_id_fk FOREIGN KEY (user_id) REFERENC
 constraint model_configs model_configs_created_by_user_id_fk FOREIGN KEY (created_by) REFERENCES "user"(id) ON DELETE SET NULL
 constraint model_configs model_configs_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint model_configs model_configs_pkey PRIMARY KEY (id)
+constraint model_configs model_configs_provided_by_valid CHECK ((provided_by = ANY (ARRAY['organization'::text, 'members'::text])))
 constraint model_provider_credentials model_provider_credentials_config_id_org_id_fk FOREIGN KEY (config_id, org_id) REFERENCES model_configs(id, org_id) ON DELETE CASCADE
 constraint model_provider_credentials model_provider_credentials_created_by_user_id_fk FOREIGN KEY (created_by) REFERENCES "user"(id) ON DELETE SET NULL
 constraint model_provider_credentials model_provider_credentials_needs_reconnection_cause_valid CHECK (((needs_reconnection_cause IS NULL) OR (needs_reconnection_cause = ANY (ARRAY['refresh_token_revoked'::text, 'refresh_token_missing'::text, 'refresh_failures_exhausted'::text, 'unrefreshable'::text, 'credentials_undecryptable'::text]))))

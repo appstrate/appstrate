@@ -12,10 +12,14 @@
  * - a connection with no configuration joins the configuration keyed on
  *   (`configProviderOf(provider_id)`, its `base_url_override` when the provider is a gateway,
  *   else none), created when missing — label the provider's display name (`host · name` for a
- *   gateway), `personal_connections_allowed` the organization's retired
- *   `personal_model_credentials` setting (absent = true). A connection of an unregistered provider
- *   joins a configuration of its own provider id, reported (the platform cannot serve it while no
- *   module in `MODULES` registers it);
+ *   gateway). A connection of an unregistered provider joins a configuration of its own provider
+ *   id, reported (the platform cannot serve it while no module in `MODULES` registers it);
+ * - each configuration a connection joins here is provided by (`provided_by`): `organization`
+ *   when it holds an organization connection, `members` when it holds personal connections only
+ *   and the organization's retired `personal_model_credentials` setting allowed them (absent =
+ *   true), `organization` otherwise. A personal connection of an `organization` configuration
+ *   serves nothing: each is reported as UNSERVED PERSONAL CONNECTION (owner, id, label), never
+ *   deleted — its owner sees it unused and may delete it;
  * - a model bound to a connection (`credential_id`) joins that connection's configuration, an
  *   unbound one its provider's family configuration (a gateway's: its default endpoint);
  * - two NON-aliased models landing on the same (configuration, model id) are one (the new unique
@@ -59,11 +63,13 @@ import {
   rankCandidates,
 } from "../../apps/api/src/services/model-providers/credential-chain.ts";
 import { getModuleRegistry, importModule } from "../../apps/api/src/lib/modules/module-loader.ts";
+import type { ModelConfigProvidedBy } from "@appstrate/db/schema";
 
 interface CredentialRow {
   id: string;
   org_id: string;
   provider_id: string;
+  label: string;
   owner_user_id: string | null;
   base_url_override: string | null;
   config_id: string | null;
@@ -107,6 +113,7 @@ interface ConfigRow {
   org_id: string;
   provider_id: string;
   base_url: string | null;
+  provided_by: ModelConfigProvidedBy;
 }
 
 const configKey = (providerId: string, baseUrl: string | null) =>
@@ -176,6 +183,8 @@ export async function runModelConfigs(options: {
   let unregisteredConfigs = 0;
   let unchosenEndpoints = 0;
   let lossyMerges = 0;
+  let membersConfigs = 0;
+  let unservedPersonal = 0;
   let servingChanges = 0;
   for (const orgId of orgIds) {
     const work = async (tx: typeof db) => {
@@ -187,7 +196,8 @@ export async function runModelConfigs(options: {
       const personalAllowed = settings?.personal !== false;
       const credentials = toRows<CredentialRow>(
         await tx.execute(sql`
-          SELECT id, org_id, provider_id, owner_user_id, base_url_override, config_id, created_at
+          SELECT id, org_id, provider_id, label, owner_user_id, base_url_override, config_id,
+                 created_at
           FROM model_provider_credentials WHERE org_id = ${orgId} ORDER BY created_at, id`),
       );
       const models = toRows<ModelRow>(
@@ -198,7 +208,7 @@ export async function runModelConfigs(options: {
       );
       const configs = toRows<ConfigRow>(
         await tx.execute(
-          sql`SELECT id, org_id, provider_id, base_url FROM model_configs WHERE org_id = ${orgId}`,
+          sql`SELECT id, org_id, provider_id, base_url, provided_by FROM model_configs WHERE org_id = ${orgId}`,
         ),
       );
       const byKey = new Map(configs.map((c) => [configKey(c.provider_id, c.base_url), c]));
@@ -225,15 +235,16 @@ export async function runModelConfigs(options: {
         const created: ConfigRow = apply
           ? toRows<ConfigRow>(
               await tx.execute(sql`
-                INSERT INTO model_configs (org_id, provider_id, label, base_url, personal_connections_allowed)
-                VALUES (${orgId}, ${providerId}, ${label}, ${baseUrl}, ${personalAllowed})
-                RETURNING id, org_id, provider_id, base_url`),
+                INSERT INTO model_configs (org_id, provider_id, label, base_url)
+                VALUES (${orgId}, ${providerId}, ${label}, ${baseUrl})
+                RETURNING id, org_id, provider_id, base_url, provided_by`),
             )[0]!
           : {
               id: `planned:${providerId}:${baseUrl ?? ""}`,
               org_id: orgId,
               provider_id: providerId,
               base_url: baseUrl,
+              provided_by: "organization",
             };
         byKey.set(configKey(providerId, baseUrl), created);
         byId.set(created.id, created);
@@ -242,6 +253,7 @@ export async function runModelConfigs(options: {
 
       // Connections.
       const credConfig = new Map<string, string>();
+      const joined = new Set<string>();
       for (const c of credentials) {
         if (c.config_id) {
           credConfig.set(c.id, c.config_id);
@@ -260,9 +272,36 @@ export async function runModelConfigs(options: {
           getModelProvider(c.provider_id) ? undefined : "unregistered",
         );
         credConfig.set(c.id, cfg.id);
+        joined.add(cfg.id);
         if (apply) {
           await tx.execute(
             sql`UPDATE model_provider_credentials SET config_id = ${cfg.id} WHERE id = ${c.id}`,
+          );
+        }
+      }
+
+      // Who provides each configuration a connection joined: one side serves.
+      for (const cfgId of joined) {
+        const cfg = byId.get(cfgId)!;
+        const held = credentials.filter((c) => credConfig.get(c.id) === cfgId);
+        const holdsOrg = held.some((c) => c.owner_user_id === null);
+        const providedBy: ModelConfigProvidedBy =
+          !holdsOrg && personalAllowed ? "members" : "organization";
+        if (providedBy === "members") {
+          membersConfigs++;
+          out(`  [${orgId}] config ${cfgId} provided by members (personal connections only)`);
+          if (apply && cfg.provided_by !== "members") {
+            await tx.execute(
+              sql`UPDATE model_configs SET provided_by = 'members' WHERE id = ${cfgId}`,
+            );
+          }
+          cfg.provided_by = "members";
+          continue;
+        }
+        for (const c of held.filter((h) => h.owner_user_id !== null)) {
+          unservedPersonal++;
+          out(
+            `  [${orgId}] UNSERVED PERSONAL CONNECTION: owner ${c.owner_user_id} connection ${c.id} "${c.label}" of configuration ${cfgId}, provided by the organization`,
           );
         }
       }
@@ -358,7 +397,7 @@ export async function runModelConfigs(options: {
         const after =
           rankCandidates(connections, {
             configProviderId: cfg.provider_id,
-            personalConnectionsAllowed: false,
+            providedBy: cfg.provided_by,
             modelId: m.model_id,
             aliased: m.aliased,
             payerUserId: null,
@@ -408,6 +447,10 @@ export async function runModelConfigs(options: {
     `configurations created on a gateway default endpoint for an unbound model: ${unchosenEndpoints}`,
   );
   out(`merges that drop differing fields: ${lossyMerges}`);
+  out(`configurations provided by members: ${membersConfigs}`);
+  out(
+    `personal connections left serving nothing (provided by the organization): ${unservedPersonal}`,
+  );
   out(`models whose serving organization connection changes: ${servingChanges}`);
   if (!apply) {
     out("0062: DRY RUN — nothing written. Re-run with --apply to commit.");

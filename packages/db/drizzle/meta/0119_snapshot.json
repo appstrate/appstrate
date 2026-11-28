@@ -605,12 +605,12 @@
           "primaryKey": false,
           "notNull": false
         },
-        "personal_connections_allowed": {
-          "name": "personal_connections_allowed",
-          "type": "boolean",
+        "provided_by": {
+          "name": "provided_by",
+          "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": true
+          "default": "'organization'"
         },
         "created_by": {
           "name": "created_by",
@@ -759,7 +759,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "model_configs_provided_by_valid": {
+          "name": "model_configs_provided_by_valid",
+          "value": "provided_by IN ('organization', 'members')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.model_provider_credentials": {
