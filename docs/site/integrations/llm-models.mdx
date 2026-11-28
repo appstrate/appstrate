@@ -64,7 +64,7 @@ appstrate api POST /api/models -d '{
 ```
 
 - `label` is optional on every call. The platform derives one and avoids duplicates.
-- `base_url_override` is gone: sending it is a `400`. A configuration's endpoint changes with `PATCH /api/model-configs/{id}`, while it has no connection (`model_config_has_connections` otherwise). A connection omitting `config_id` joins its provider's family configuration, a gateway needs one named.
+- A configuration's endpoint changes with `PATCH /api/model-configs/{id}`, while it has no connection (`model_config_has_connections` otherwise). A connection omitting `config_id` joins its provider's family configuration, a gateway needs one named.
 - A named provider only accepts model ids from its own offer (`model_not_offered` otherwise). The offer is the provider's records in the model registry bundled with your platform version, plus the newer ones the instance has read from the [live model catalog](#where-the-offer-comes-from). Gateways (OpenAI-compatible, Anthropic-compatible) and OpenRouter accept any id.
 - `POST /api/model-provider-credentials/test` and `POST /api/model-provider-credentials/{id}/test` check a key before or after saving. `POST /api/models/{id}/test` checks one model.
 - `POST /api/model-provider-credentials/discover` lists the models an endpoint serves (`config_id` or `base_url` in the body).

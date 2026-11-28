@@ -26,11 +26,9 @@ Ce qui en découle :
 | Trois dialogues de choix (`model-choice-dialog.tsx`)   | un par circuit : clé d'org, perso par service, nouvelle clé  |
 | Onglets « Clés org » / « Clés perso »                  | la portée est traitée comme deux écrans                      |
 
-Précision sur le constat d'origine (« clé org charge depuis l'API, clé perso depuis le catalogue ») :
-dans le code, la source de la liste dépend du **fournisseur**, pas de la portée
-(`apps/web/src/lib/model-source.ts`) : `catalog` (registre Pi + overlay), `discover`
-(`GET <baseUrl>/models`, passerelles sans catalogue), `search` (OpenRouter en direct, donne le prix).
-Le vrai écart : le circuit perso n'a jamais `discover`.
+La source de la liste de modèles dépend du **fournisseur**, pas de la portée
+(`apps/web/src/lib/model-source.ts` : `catalog`, `discover`, `search`) ; le circuit perso n'avait
+simplement jamais `discover`.
 
 ## 2. Cible
 
@@ -73,25 +71,20 @@ Actées :
 - D1 — configuration sans connexion d'org : avertissement « les planifications et l'API ne peuvent pas
   utiliser ces modèles ».
 - D2 — modèle par défaut en tête de page, sélecteur groupé par configuration.
-- D3 — ~~deux gestes libellés (« Connecter pour l'organisation », « Utiliser ma clé »), qui paie écrit
-  sous chacun.~~ Remplacée par D6 : une configuration n'a qu'un côté, donc un seul geste de connexion.
+- D3 — remplacée par D6.
 - D4 — abonnement autorisé en connexion d'org.
 - D5 — unification par famille de catalogue.
-- D6 — par configuration, exactement un côté fournit (2026-11-28). L'ordre de service d'origine
-  préférait implicitement la connexion perso du membre à celle de l'org (rangs 1 et 2 avant 3 et 4).
-  Il est supprimé : la préférence était implicite, changeait le payeur sans que l'admin l'ait décidé, et
-  rendait indécidable « qui paie ce modèle ? » dès qu'une configuration avait les deux sortes de
-  connexions. Désormais `provided_by` (`organization` | `members`) le dit, et une connexion du mauvais
-  côté est refusée à la création (`409 model_config_provided_by_organization` /
-  `model_config_provided_by_members`) au lieu de rester inerte. Conséquences : les alias vivent dans les
-  configurations `organization` seulement ; un modèle `members` ne peut pas être le modèle par défaut ;
-  changer de côté est refusé tant que le côté abandonné a des connexions
-  (`model_config_has_connections`), qu'un alias (`model_config_holds_aliases`) ou le modèle par défaut
-  (`model_config_holds_default_model`) en dépend. Remplace le réglage `personal_connections_allowed`.
+- D6 — par configuration, exactement un côté fournit (2026-11-28), via `provided_by`. L'ancien ordre de
+  service préférait implicitement la connexion perso du membre : le payeur changeait sans décision de
+  l'admin et « qui paie ce modèle ? » devenait indécidable. Une connexion du mauvais côté est refusée à la
+  création (`409 model_config_provided_by_organization` / `model_config_provided_by_members`). Les alias
+  vivent dans les configurations `organization` seulement ; un modèle `members` ne peut pas être le modèle
+  par défaut ; changer de côté est refusé tant que le côté abandonné a des connexions
+  (`model_config_has_connections`) ou qu'un alias (`model_config_holds_aliases`) ou le modèle par défaut
+  (`model_config_holds_default_model`) en dépend.
 
 Retenues telles quelles dans #2453 (non revalidées avec Olivier, à lui confirmer à la relecture) :
 
-- **Q1 — ordre de service** ci-dessus.
 - **Q2 — plusieurs connexions d'org par configuration.** Le plan les autorise sans ordre réglable (la
   règle ci-dessus tranche) : c'est déjà nécessaire pour clé API + abonnement sur Anthropic. Pas
   d'écran de priorité.
@@ -133,9 +126,6 @@ Inchangés : `organizations.default_model_id`, `runs.model_credential_id`, `llm_
 
 Non exprimable en SQL : « le fournisseur de la connexion est de la famille de la configuration » (le
 registre vit dans le code). Garde au service, à la création et à l'appairage.
-
-Le réglage d'organisation `personalModelCredentialsAllowed` disparaît au profit du booléen par
-configuration.
 
 ## 5. Lots
 
@@ -225,14 +215,13 @@ Modèle par défaut            [ Anthropic › Claude Sonnet 4.5        v ]
 Utilisé quand un agent ne fixe pas son modèle.
 
 Configurations                                  [ + Ajouter une configuration ]
-┌ A  Anthropic              3 modèles · connexion org + 4 perso     Active        v ┐
+┌ A  Anthropic              3 modèles · 1 connexion de l'organisation   Active    v ┐
 │    Connexions
 │      Connexion de l'organisation   sk-…4f2a                       Active     ⋯
-│      Connexions personnelles · 4 membres                 Autorisées  [ on ]
 │    Modèles
 │      (Sonnet 4.5 · défaut) (Opus 4.5) (Haiku 4.5)   [ Choisir les modèles ]
 └
-  C  Codex (ChatGPT)        2 modèles · connexions perso seulement  Active        >
+  C  Codex (ChatGPT) [Chaque membre]  2 modèles · 4 membres connectés  Active        >
   ▣  Passerelle interne     https://llm.interne/v1 · 5 modèles      À reconnecter [Reconnecter] >
   O  OpenAI                 4 modèles · aucune connexion            À connecter   [Connecter]   >
   ✦  Appstrate              2 modèles inclus · facturés en crédits  Système
@@ -240,8 +229,9 @@ Configurations                                  [ + Ajouter une configuration ]
 
 - État remonté sur la ligne : Active / À connecter / À reconnecter. Réparation sans déplier.
 - Configuration créable et modèles cochables sans secret.
-- « Connecter » ouvre un menu : pour l'organisation / ma clé, puis clé API / abonnement selon ce que
-  la famille accepte. Sous chaque geste : qui paie.
+- « Connecter » n'offre que le côté de la configuration (connexion de l'organisation, ou « Ma
+  connexion »), puis clé API / abonnement selon ce que la famille accepte. « Changer qui fournit la
+  connexion… » est dans le menu `···` de la ligne.
 - Avertissements portés par la configuration : sans connexion d'org (D1) ; abonnement seul = pas de
   service par le proxy ; modèle que l'abonnement peut refuser (`subscription_unverified`).
 
@@ -300,17 +290,8 @@ Squelettes alignés sur la nouvelle structure ; étape d'accueil (`pages/onboard
 
 ## 9. Pratiques comparables
 
-Dify (clés en pool sous le fournisseur), OpenRouter et Vercel AI Gateway (clés ordonnées par
-fournisseur, repli désactivable), LibreChat (`apiKey: user_provided` par endpoint), Open WebUI
-(connexions admin + connexions directes sur interrupteur). Constante : le modèle n'est jamais
-accroché à une clé ; le perso est un réglage de l'admin sur la configuration.
-
-- https://docs.dify.ai/use-dify/workspace/model-providers
-- https://openrouter.ai/docs/features/byok
-- https://vercel.com/docs/ai-gateway/byok
-- https://www.librechat.ai/docs/configuration/librechat_yaml/object_structure/custom_endpoint
-- https://docs.openwebui.com/features/experimental/direct-connections
-- https://ui.shadcn.com/docs/changelog/2025-10-new-components
+Dify, OpenRouter, Vercel AI Gateway, LibreChat, Open WebUI : le modèle n'est jamais accroché à une clé ;
+le perso est un réglage de l'admin sur la configuration.
 
 ## 10. Écarts à l'implémentation (#2453)
 
@@ -328,9 +309,8 @@ accroché à une clé ; le perso est un réglage de l'admin sur la configuration
   liste le changement de service par modèle.
 - **API** : voir §5 2c. Nouveaux refus : `model_config_exists`, `model_config_has_connections`,
   `model_config_required`, `connection_provider_mismatch`, `model_org_connection_required` ;
-  `personal_connections_disabled` a été supprimé au profit de `model_config_provided_by_organization` /
-  `model_config_provided_by_members`, de `model_config_holds_aliases` et de
-  `model_config_holds_default_model` (D6).
+  D6 ajoute `model_config_provided_by_organization` / `model_config_provided_by_members`,
+  `model_config_holds_aliases` et `model_config_holds_default_model`.
   `credential_in_use`, `model_scheduled`, `personal_credential_custom_endpoint` et
   `personal_credential_not_bindable` sont retirés.
 - **`@appstrate/core`** : `MODEL_BINDINGS` / `ModelBinding` retirés (majeure).
