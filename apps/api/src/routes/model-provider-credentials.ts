@@ -155,7 +155,7 @@ async function resolveDiscoverTarget(
       throw systemEntityForbidden("model provider credential", body.credentialId);
     }
     // Another member's personal credential reads as absent, as on the test probes.
-    if (!(await mayProbeCredential(caller, body.credentialId))) {
+    if (!(await mayProbeCredential(caller, body.credentialId, "credentialId"))) {
       throw notFound("Model provider credential not found");
     }
     const creds = await loadInferenceCredentials(caller.orgId, body.credentialId);
@@ -250,7 +250,7 @@ async function resolveTestTarget(
       throw systemEntityForbidden("model provider credential", body.credentialId, "test");
     }
     // A credential the caller may not see reads as absent: the inline target then applies.
-    const visible = await mayProbeCredential(caller, body.credentialId);
+    const visible = await mayProbeCredential(caller, body.credentialId, "credentialId");
     const creds = visible ? await loadInferenceCredentials(caller.orgId, body.credentialId) : null;
     if (creds) {
       const overridable = getModelProvider(creds.providerId)?.baseUrlOverridable === true;
@@ -412,7 +412,7 @@ export function createModelProviderCredentialsRouter() {
       );
     }
 
-    // Read once: it names the endpoint a gateway connection's label shows and is the one the service writes under.
+    // Names the endpoint a gateway connection's label shows; the service re-reads it under lock.
     const config = data.config_id ? await loadModelConfig(caller.orgId, data.config_id) : null;
     if (data.config_id && !config) throw notFound("Model configuration not found");
     // Always dedupe — a user-supplied label is suffixed on collision too, so
@@ -430,7 +430,7 @@ export function createModelProviderCredentialsRouter() {
         label,
         providerId,
         apiKey,
-        ...(config ? { config } : {}),
+        ...(config ? { configId: config.id } : {}),
         mayCreateConfig: caller.createsConfigs,
         ownerUserId,
       });

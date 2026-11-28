@@ -17,9 +17,12 @@
  * - each configuration a connection joins here is provided by (`provided_by`): `organization`
  *   when it holds an organization connection, `members` when it holds personal connections only
  *   and the organization's retired `personal_model_credentials` setting allowed them (absent =
- *   true), `organization` otherwise. A personal connection of an `organization` configuration
- *   serves nothing: each is reported as UNSERVED PERSONAL CONNECTION (owner, id, label), never
- *   deleted — its owner sees it unused and may delete it;
+ *   true), `organization` otherwise. A configuration holding the organization default model
+ *   (`organizations.default_model_id`, after the merges below) or an alias (`org_models.aliased`)
+ *   stays `organization` whatever its connections, reported as KEPT ORGANIZATION with the reason:
+ *   only an organization connection serves either. A personal connection of an `organization`
+ *   configuration serves nothing: each is reported as UNSERVED PERSONAL CONNECTION (owner, id,
+ *   label), never deleted — its owner sees it unused and may delete it;
  * - a model bound to a connection (`credential_id`) joins that connection's configuration, an
  *   unbound one its provider's family configuration (a gateway's: its default endpoint);
  * - two NON-aliased models landing on the same (configuration, model id) are one (the new unique
@@ -184,6 +187,7 @@ export async function runModelConfigs(options: {
   let unchosenEndpoints = 0;
   let lossyMerges = 0;
   let membersConfigs = 0;
+  let keptOrganization = 0;
   let unservedPersonal = 0;
   let servingChanges = 0;
   for (const orgId of orgIds) {
@@ -194,6 +198,10 @@ export async function runModelConfigs(options: {
         ),
       )[0];
       const personalAllowed = settings?.personal !== false;
+      let defaultModelId =
+        toRows<{ default_model_id: string | null }>(
+          await tx.execute(sql`SELECT default_model_id FROM organizations WHERE id = ${orgId}`),
+        )[0]?.default_model_id ?? null;
       const credentials = toRows<CredentialRow>(
         await tx.execute(sql`
           SELECT id, org_id, provider_id, label, owner_user_id, base_url_override, config_id,
@@ -280,32 +288,6 @@ export async function runModelConfigs(options: {
         }
       }
 
-      // Who provides each configuration a connection joined: one side serves.
-      for (const cfgId of joined) {
-        const cfg = byId.get(cfgId)!;
-        const held = credentials.filter((c) => credConfig.get(c.id) === cfgId);
-        const holdsOrg = held.some((c) => c.owner_user_id === null);
-        const providedBy: ModelConfigProvidedBy =
-          !holdsOrg && personalAllowed ? "members" : "organization";
-        if (providedBy === "members") {
-          membersConfigs++;
-          out(`  [${orgId}] config ${cfgId} provided by members (personal connections only)`);
-          if (apply && cfg.provided_by !== "members") {
-            await tx.execute(
-              sql`UPDATE model_configs SET provided_by = 'members' WHERE id = ${cfgId}`,
-            );
-          }
-          cfg.provided_by = "members";
-          continue;
-        }
-        for (const c of held.filter((h) => h.owner_user_id !== null)) {
-          unservedPersonal++;
-          out(
-            `  [${orgId}] UNSERVED PERSONAL CONNECTION: owner ${c.owner_user_id} connection ${c.id} "${c.label}" of configuration ${cfgId}, provided by the organization`,
-          );
-        }
-      }
-
       // Models: target configuration.
       const target = new Map<string, string>();
       for (const m of models) {
@@ -366,6 +348,7 @@ export async function runModelConfigs(options: {
             out(`  [${orgId}] merge drops from ${d.id}: ${lost.join("; ")}`);
           }
           target.delete(d.id);
+          if (defaultModelId === d.id) defaultModelId = keep!.id;
           if (!apply) continue;
           await tx.execute(
             sql`UPDATE organizations SET default_model_id = ${keep!.id} WHERE id = ${orgId} AND default_model_id = ${d.id}`,
@@ -377,6 +360,48 @@ export async function runModelConfigs(options: {
             sql`UPDATE package_schedules SET model_id_override = ${keep!.id} WHERE model_id_override = ${d.id}`,
           );
           await tx.execute(sql`DELETE FROM org_models WHERE id = ${d.id}`);
+        }
+      }
+
+      // Who provides each configuration a connection joined: one side serves. The organization
+      // default model and an alias are served by an organization connection only, so a
+      // configuration holding either stays `organization`.
+      for (const cfgId of joined) {
+        const cfg = byId.get(cfgId)!;
+        const held = credentials.filter((c) => credConfig.get(c.id) === cfgId);
+        const holdsOrg = held.some((c) => c.owner_user_id === null);
+        const holdsDefault = defaultModelId !== null && target.get(defaultModelId) === cfgId;
+        const aliases = models.filter((m) => m.aliased && target.get(m.id) === cfgId).length;
+        const providedBy: ModelConfigProvidedBy =
+          !holdsOrg && personalAllowed && !holdsDefault && aliases === 0
+            ? "members"
+            : "organization";
+        if (providedBy === "members") {
+          membersConfigs++;
+          out(`  [${orgId}] config ${cfgId} provided by members (personal connections only)`);
+          if (apply && cfg.provided_by !== "members") {
+            await tx.execute(
+              sql`UPDATE model_configs SET provided_by = 'members' WHERE id = ${cfgId}`,
+            );
+          }
+          cfg.provided_by = "members";
+          continue;
+        }
+        if (!holdsOrg && personalAllowed) {
+          const why = [
+            ...(holdsDefault ? ["holds the organization default model"] : []),
+            ...(aliases > 0 ? [`holds ${aliases} alias${aliases === 1 ? "" : "es"}`] : []),
+          ];
+          keptOrganization++;
+          out(
+            `  [${orgId}] KEPT ORGANIZATION: config ${cfgId} has personal connections only but ${why.join(" and ")}, which only an organization connection serves`,
+          );
+        }
+        for (const c of held.filter((h) => h.owner_user_id !== null)) {
+          unservedPersonal++;
+          out(
+            `  [${orgId}] UNSERVED PERSONAL CONNECTION: owner ${c.owner_user_id} connection ${c.id} "${c.label}" of configuration ${cfgId}, provided by the organization`,
+          );
         }
       }
 
@@ -448,6 +473,9 @@ export async function runModelConfigs(options: {
   );
   out(`merges that drop differing fields: ${lossyMerges}`);
   out(`configurations provided by members: ${membersConfigs}`);
+  out(
+    `configurations with personal connections only kept organization (default model or alias): ${keptOrganization}`,
+  );
   out(
     `personal connections left serving nothing (provided by the organization): ${unservedPersonal}`,
   );

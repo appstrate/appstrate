@@ -44,9 +44,11 @@ import {
   loadInferenceCredentials,
 } from "../services/model-providers/credentials.ts";
 import {
+  assertConnectionSide,
   loadModelConfig,
   modelConfigProvidedBy,
   type ModelConfigRow,
+  type ProvidedByRefusalParam,
 } from "../services/model-configs.ts";
 import { db } from "@appstrate/db/client";
 import { orgModels } from "@appstrate/db/schema";
@@ -236,8 +238,9 @@ async function assertAliasServable(
   orgId: string,
   config: ModelConfigRow,
   modelId: string,
+  sideParam?: ProvidedByRefusalParam,
 ): Promise<void> {
-  if (config.providedBy === "members") throw modelConfigProvidedBy("members");
+  if (config.providedBy === "members") throw modelConfigProvidedBy("members", sideParam);
   if (!(await aliasIsServable(orgId, config, modelId))) {
     throw invalidRequest(
       "An aliased model is served by an organization API-key connection of its configuration, and none serves it: connect one first.",
@@ -281,7 +284,7 @@ async function prepareModelCreate(
         authMode: isOAuthModelProvider(providerId) ? "oauth2" : "api_key",
       }),
     );
-    await assertAliasServable(orgId, config, modelId);
+    await assertAliasServable(orgId, config, modelId, "config_id");
   }
   // Token-budget invariant on the EFFECTIVE state: an override omitted
   // from the payload falls back to the live catalog at read/run time, so
@@ -640,10 +643,10 @@ export function createModelsRouter() {
     }
     // A model binds organization credentials only; a personal one is probed on its own route.
     const binding = await loadCredentialBinding(orgId, data.credentialId);
-    const creds =
-      binding?.ownerUserId === null
-        ? await loadInferenceCredentials(orgId, data.credentialId)
-        : null;
+    if (binding?.ownerUserId !== null) throw notFound("Credential not found");
+    // One of a configuration provided by members serves nothing: its key is not spent.
+    assertConnectionSide(binding.providedBy, null, "credentialId");
+    const creds = await loadInferenceCredentials(orgId, data.credentialId);
     if (!creds) {
       throw notFound("Credential not found");
     }

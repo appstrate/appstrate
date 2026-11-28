@@ -105,7 +105,7 @@ export const modelProvidersOAuthPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`model_config_required` (on `config_id`) — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. Ask a member who manages models to create the configuration, or pass its `config_id`. `model_config_provided_by_organization` / `model_config_provided_by_members` (on `config_id`) — the connection, or the credential to reconnect, is of the side its configuration is not provided by.",
+            "`model_config_required` (on `config_id`) — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. Ask a member who manages models to create the configuration, or pass its `config_id`. `model_config_provided_by_organization` / `model_config_provided_by_members` — the connection (on `config_id` when the body names one), or the credential to reconnect (on `credentialId`), is of the side its configuration is not provided by.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -277,7 +277,7 @@ export const modelProvidersOAuthPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`model_config_required` (on `config_id`) — the pairing names no configuration, the organization has none for the provider's family, and the member who minted it no longer holds `models:write`, the only grant that creates one. `model_config_provided_by_organization` / `model_config_provided_by_members` (on `config_id`) — the configuration changed side since the mint, so the connection is of the side it is not provided by.",
+            "`model_config_required` (on `config_id`) — the pairing names no configuration, the organization has none for the provider's family, and the member who minted it no longer holds `models:write`, the only grant that creates one. `model_config_provided_by_organization` / `model_config_provided_by_members` — the configuration changed side since the mint, so the connection is of the side it is not provided by.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

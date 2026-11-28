@@ -203,16 +203,17 @@ describe("personal model credentials — routes", () => {
         api_key: "sk-org-refused",
       });
       expect(org.status).toBe(409);
-      expect(await org.json()).toMatchObject({
-        code: "model_config_provided_by_members",
-        param: "config_id",
-      });
+      // The request names no configuration: the refusal points at no field.
+      const orgBody = (await org.json()) as Record<string, unknown>;
+      expect(orgBody).toMatchObject({ code: "model_config_provided_by_members" });
+      expect(orgBody).not.toHaveProperty("param");
 
-      await forceOrganizationSide(admin.orgId, FIXED_KEY_PROVIDER);
+      const configId = await forceOrganizationSide(admin.orgId, FIXED_KEY_PROVIDER);
       const personal = await createCredential(member, {
         providerId: FIXED_KEY_PROVIDER,
         api_key: "sk-member-off",
         owner_type: "user",
+        config_id: configId,
       });
       expect(personal.status).toBe(409);
       expect(await personal.json()).toMatchObject({
@@ -608,9 +609,10 @@ describe("personal model credentials — routes", () => {
 
       const own = await probe(member, id);
       expect(own.status).toBe(409);
-      expect(((await own.json()) as { code: string }).code).toBe(
-        "model_config_provided_by_organization",
-      );
+      // The credential is in the path, not the body: no field to point at.
+      const ownBody = (await own.json()) as Record<string, unknown>;
+      expect(ownBody).toMatchObject({ code: "model_config_provided_by_organization" });
+      expect(ownBody).not.toHaveProperty("param");
 
       const inline = await app.request(`${CREDENTIALS}/test`, {
         method: "POST",
@@ -622,9 +624,10 @@ describe("personal model credentials — routes", () => {
         }),
       });
       expect(inline.status).toBe(409);
-      expect(((await inline.json()) as { code: string }).code).toBe(
-        "model_config_provided_by_organization",
-      );
+      expect(await inline.json()).toMatchObject({
+        code: "model_config_provided_by_organization",
+        param: "credentialId",
+      });
 
       const discover = await app.request(`${CREDENTIALS}/discover`, {
         method: "POST",
@@ -632,9 +635,10 @@ describe("personal model credentials — routes", () => {
         body: JSON.stringify({ credentialId: adminOwn }),
       });
       expect(discover.status).toBe(409);
-      expect(((await discover.json()) as { code: string }).code).toBe(
-        "model_config_provided_by_organization",
-      );
+      expect(await discover.json()).toMatchObject({
+        code: "model_config_provided_by_organization",
+        param: "credentialId",
+      });
 
       expect((await probe(admin, await orgKey())).status).toBe(200);
     });

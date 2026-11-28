@@ -32,7 +32,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, spyOn
 import type { ModelProviderDefinition } from "@appstrate/core/module";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { llmUsage, modelConfigs, modelProviderCredentials } from "@appstrate/db/schema";
+import { llmUsage, modelProviderCredentials } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { truncateAll } from "../../helpers/db.ts";
@@ -1727,27 +1727,6 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
       status: 409,
       code: "model_credential_required",
     });
-  });
-
-  it("a run on a personal credential is refused once its configuration is provided by the organization", async () => {
-    const h = await buildPersonalHarness();
-    const run = { kind: "run", orgId: h.ctx.orgId } as const;
-    const launched = runPayment(h.personalCredentialId, h.ctx.user.id);
-    expect((await proxyAs(run, h.presetId, launched)).authorization).toBe("Bearer sk-personal");
-
-    // The service refuses the switch while a personal connection exists: force the state.
-    await db
-      .update(modelConfigs)
-      .set({ providedBy: "organization" })
-      .where(eq(modelConfigs.id, h.configId));
-    clearResolvedModelCache();
-    await expect(proxyAs(run, h.presetId, launched)).rejects.toBeInstanceOf(
-      LlmProxyUnsupportedModelError,
-    );
-    // Nor does the payer's own public call reach it any more.
-    await expect(
-      proxyAs(userPrincipal(h.ctx), h.presetId, { payerUserId: h.ctx.user.id }),
-    ).rejects.toMatchObject({ status: 409, code: "model_credential_required" });
   });
 
   it("refuses a model when the payer's only personal connection is a subscription, which the proxy never serves", async () => {

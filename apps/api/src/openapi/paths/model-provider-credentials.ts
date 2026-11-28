@@ -316,7 +316,7 @@ export const modelProviderCredentialsPaths = {
         },
         "409": {
           description:
-            "`model_config_required` (param `config_id`) — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. `model_config_provided_by_organization` / `model_config_provided_by_members` (param `config_id`) — the connection is of the side the configuration is not provided by: a personal connection to a configuration provided by the organization, or an organization connection to one provided by members. A missing family configuration is created on the side of the connection that creates it.",
+            "`model_config_required` (param `config_id`) — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. `model_config_provided_by_organization` / `model_config_provided_by_members` (param `config_id` when the request names one) — the connection is of the side the configuration is not provided by: a personal connection to a configuration provided by the organization, or an organization connection to one provided by members. A missing family configuration is created on the side of the connection that creates it.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -396,7 +396,7 @@ export const modelProviderCredentialsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`model_config_provided_by_organization` / `model_config_provided_by_members` (param `config_id`) — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed.",
+            "`model_config_provided_by_organization` / `model_config_provided_by_members` (param `credentialId`) — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -575,7 +575,7 @@ export const modelProviderCredentialsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`model_config_provided_by_organization` / `model_config_provided_by_members` (param `config_id`) — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed.",
+            "`model_config_provided_by_organization` / `model_config_provided_by_members` (param `credentialId`) — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -703,7 +703,7 @@ export const modelProviderCredentialsPaths = {
         "403": { $ref: "#/components/responses/Forbidden" },
         "409": {
           description:
-            "`model_config_provided_by_organization` / `model_config_provided_by_members` (param `config_id`) — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed.",
+            "`model_config_provided_by_organization` / `model_config_provided_by_members` — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

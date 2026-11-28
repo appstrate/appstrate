@@ -2675,7 +2675,7 @@ export interface paths {
         put?: never;
         /**
          * Test model configuration inline
-         * @description Test a model configuration without saving it first by checking its credential. `ok: true` means the credential is usable. The model itself is not part of the check, so `ok: true` does not establish that the provider serves this model with that credential. A subscription credential (OAuth) is validated offline from its token, with no request to the provider (`latency` is 0). An API key is checked with one lightweight request to the provider: its model listing, or, for a provider whose listing answers any key, a minimal completion on a model of the provider's offer. The check uses `api_key` when given, the credential's stored key otherwise. A built-in credential is refused (403). Rate limited to 5 requests per minute.
+         * @description Test a model configuration without saving it first by checking its credential. `ok: true` means the credential is usable. The model itself is not part of the check, so `ok: true` does not establish that the provider serves this model with that credential. A subscription credential (OAuth) is validated offline from its token, with no request to the provider (`latency` is 0). An API key is checked with one lightweight request to the provider: its model listing, or, for a provider whose listing answers any key, a minimal completion on a model of the provider's offer. The check uses `api_key` when given, the credential's stored key otherwise. A built-in credential is refused (403), and an organization credential of a configuration provided by members (`provided_by: members`) with `409 model_config_provided_by_members`: it serves nothing, and its key is not spent. Rate limited to 5 requests per minute.
          */
         post: operations["testModelInline"];
         delete?: never;
@@ -6864,11 +6864,11 @@ export interface components {
              */
             org_connection: "active" | "needs_reconnection" | "none";
             /**
-             * @description The caller's own personal connections, read as `org_connection` reads the organization's; `none` for a caller who pays with no personal connection (an API key, an end user).
+             * @description The caller's own personal connections, read as `org_connection` reads the organization's, on a configuration provided by members only: `none` on one provided by the organization (a personal connection serves nothing there), and for a caller who pays with no personal connection (an API key, an end user).
              * @enum {string}
              */
             own_connection: "active" | "needs_reconnection" | "none";
-            /** @description Members holding a personal connection to it; `null` unless the caller holds `model-provider-credentials:read`. */
+            /** @description The number of distinct members holding at least one personal connection of this configuration, whatever its `provided_by` (on one provided by the organization they serve nothing); `null` unless the caller holds `model-provider-credentials:read`. */
             personal_connection_count: number | null;
             model_count: number;
             /** Format: date-time */
@@ -6951,7 +6951,7 @@ export interface components {
             owner_id: string | null;
             /** @description Display name of `owner_id`; `null` for `org`. */
             owner_name: string | null;
-            /** @description The actions the caller may take on this credential, computed for the caller. A built-in credential allows only `test`, to a caller holding `model-provider-credentials:read`. An organization credential allows `edit` to a `model-provider-credentials:write` holder, `delete` to a `model-provider-credentials:delete` holder, and `test` to a `model-provider-credentials:read` holder. A personal credential allows `edit` to its owner holding `model-provider-credentials:connect` or `model-provider-credentials:write`; `delete` to its owner holding `model-provider-credentials:connect`, or to any `model-provider-credentials:delete` holder; and, while its configuration allows personal connections, `test` to its owner holding `model-provider-credentials:connect` or `model-provider-credentials:read`. An OAuth credential also allows `reconnect` (re-pairing it in place, `POST /api/model-providers-oauth/pairing` with `credentialId`) to whoever it allows `edit`, a personal one only while its configuration allows personal connections, whether or not it needs reconnection (`needs_reconnection`). */
+            /** @description The actions the caller may take on this credential, computed for the caller. A built-in credential allows only `test`, to a caller holding `model-provider-credentials:read`. An organization credential allows `edit` to a `model-provider-credentials:write` holder, `delete` to a `model-provider-credentials:delete` holder, and `test` to a `model-provider-credentials:read` holder. A personal credential allows `edit` to its owner holding `model-provider-credentials:connect` or `model-provider-credentials:write`; `delete` to its owner holding `model-provider-credentials:connect`, or to any `model-provider-credentials:delete` holder; and `test` to its owner holding `model-provider-credentials:connect` or `model-provider-credentials:read`. An OAuth credential also allows `reconnect` (re-pairing it in place, `POST /api/model-providers-oauth/pairing` with `credentialId`) to whoever it allows `edit`, whether or not it needs reconnection (`needs_reconnection`). One side serves a model configuration (`provided_by`): a credential of the other side (an organization credential of a `members` configuration, a personal one of an `organization` configuration) serves nothing, and allows at most `edit` and `delete`, never `test` or `reconnect`. */
             allowed_actions: ("edit" | "delete" | "test" | "reconnect")[];
             /**
              * Format: uuid
@@ -7183,7 +7183,7 @@ export interface components {
              */
             config_id: string | null;
             /**
-             * @description Who pays for a call to this model, for the caller: whose connection of its configuration would serve the caller now. `system` — a built-in model, paid by the platform. `user` — one of the caller's own connections (personal ones come first, while the configuration allows them and the model is not managed). `org` — an organization connection. `null` — no connection serves it for the caller: a spend is refused (`409 model_credential_required`), or, when one that would is dead, `needs_reconnection` is true. Read for runs and chat: the public LLM proxy (`/api/llm-proxy`, used by remote runs) never serves a subscription.
+             * @description Who pays for a call to this model, for the caller: whose connection of its configuration would serve the caller now. `system` — a built-in model, paid by the platform. `user` — one of the caller's own connections, for a model of a configuration provided by each member (`provided_by: members`; a managed model never is). `org` — an organization connection, for a model of a configuration provided by the organization. `null` — no connection serves it for the caller: a spend is refused (`409 model_credential_required`), or, when one that would is dead, `needs_reconnection` is true. Read for runs and chat: the public LLM proxy (`/api/llm-proxy`, used by remote runs) never serves a subscription.
              * @enum {string|null}
              */
             billed_to: "system" | "org" | "user" | null;
@@ -18815,7 +18815,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description `model_config_required` (param `config_id`) — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. `model_config_provided_by_organization` / `model_config_provided_by_members` (param `config_id`) — the connection is of the side the configuration is not provided by: a personal connection to a configuration provided by the organization, or an organization connection to one provided by members. A missing family configuration is created on the side of the connection that creates it. */
+            /** @description `model_config_required` (param `config_id`) — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. `model_config_provided_by_organization` / `model_config_provided_by_members` (param `config_id` when the request names one) — the connection is of the side the configuration is not provided by: a personal connection to a configuration provided by the organization, or an organization connection to one provided by members. A missing family configuration is created on the side of the connection that creates it. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18927,7 +18927,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `model_config_provided_by_organization` / `model_config_provided_by_members` (param `config_id`) — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed. */
+            /** @description `model_config_provided_by_organization` / `model_config_provided_by_members` (param `credentialId`) — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19071,7 +19071,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `model_config_provided_by_organization` / `model_config_provided_by_members` (param `config_id`) — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed. */
+            /** @description `model_config_provided_by_organization` / `model_config_provided_by_members` (param `credentialId`) — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19197,7 +19197,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `model_config_provided_by_organization` / `model_config_provided_by_members` (param `config_id`) — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed. */
+            /** @description `model_config_provided_by_organization` / `model_config_provided_by_members` — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19260,7 +19260,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `model_config_required` (on `config_id`) — the pairing names no configuration, the organization has none for the provider's family, and the member who minted it no longer holds `models:write`, the only grant that creates one. `model_config_provided_by_organization` / `model_config_provided_by_members` (on `config_id`) — the configuration changed side since the mint, so the connection is of the side it is not provided by. */
+            /** @description `model_config_required` (on `config_id`) — the pairing names no configuration, the organization has none for the provider's family, and the member who minted it no longer holds `models:write`, the only grant that creates one. `model_config_provided_by_organization` / `model_config_provided_by_members` — the configuration changed side since the mint, so the connection is of the side it is not provided by. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19353,7 +19353,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `model_config_required` (on `config_id`) — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. Ask a member who manages models to create the configuration, or pass its `config_id`. `model_config_provided_by_organization` / `model_config_provided_by_members` (on `config_id`) — the connection, or the credential to reconnect, is of the side its configuration is not provided by. */
+            /** @description `model_config_required` (on `config_id`) — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. Ask a member who manages models to create the configuration, or pass its `config_id`. `model_config_provided_by_organization` / `model_config_provided_by_members` — the connection (on `config_id` when the body names one), or the credential to reconnect (on `credentialId`), is of the side its configuration is not provided by. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19917,6 +19917,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description `model_config_provided_by_members` (param `credentialId`) — the credential is an organization connection of a configuration provided by members: it serves nothing and is not probed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             503: components["responses"]["EncryptionKeyUnavailable"];
         };
@@ -19999,7 +20008,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `model_already_added` — the update lands on a `modelId` another row of its configuration already holds; the problem body carries `existing_model_id`. `model_disabled` — `enabled: false` was sent for the current organization default: pick another default first, or clear it (`PUT /api/models/default` with `modelId: null`). `model_config_provided_by_members` (param `config_id`) — an aliased model is requested (made an alias, or an alias's `modelId` changed) in a configuration provided by members: an alias is served by an organization API-key connection only. */
+            /** @description `model_already_added` — the update lands on a `modelId` another row of its configuration already holds; the problem body carries `existing_model_id`. `model_disabled` — `enabled: false` was sent for the current organization default: pick another default first, or clear it (`PUT /api/models/default` with `modelId: null`). `model_config_provided_by_members` — an aliased model is requested (made an alias, or an alias's `modelId` changed) in a configuration provided by members: an alias is served by an organization API-key connection only. */
             409: {
                 headers: {
                     [name: string]: unknown;

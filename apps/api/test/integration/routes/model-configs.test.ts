@@ -801,4 +801,23 @@ describe("PATCH /api/model-configs/:id — the side", () => {
       personal_connection_count: 1,
     });
   });
+
+  it("states no own connection on a configuration provided by the organization, a leftover counted all the same", async () => {
+    const config = await create({ provider_id: "openai" });
+    const member = await memberContext(owner, "member");
+    // A leftover only 0062 leaves: a personal connection of an organization configuration.
+    await seedOrgModelProviderKey({
+      orgId: owner.orgId,
+      providerId: "openai",
+      configId: config.id,
+      ownerUserId: member.user.id,
+      createdBy: member.user.id,
+    });
+
+    expect((await list(member))[0]).toMatchObject({
+      provided_by: "organization",
+      own_connection: "none",
+    });
+    expect((await list(owner))[0]).toMatchObject({ personal_connection_count: 1 });
+  });
 });

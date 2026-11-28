@@ -344,6 +344,37 @@ describe("model resolution — the configuration's connections", () => {
     expect(requireBoundModel(withKey!, bob.user.id).credentialSource).toBe("user");
   });
 
+  it("words the unserved refusal for each side, with and without a payer", async () => {
+    const detail = (model: Parameters<typeof requireBoundModel>[0], payer: string | null) => {
+      try {
+        requireBoundModel(model, payer);
+      } catch (err) {
+        return (err as ApiError).message;
+      }
+      throw new Error("not refused");
+    };
+    const model = await anthropicModel();
+    const organization = (await loadModel(ctx.orgId, model, bob.user.id))!;
+    // No connection yet: the configuration turns to the members.
+    await db
+      .update(modelConfigs)
+      .set({ providedBy: "members" })
+      .where(eq(modelConfigs.id, await anthropicConfig()));
+    clearResolvedModelCache();
+    const members = (await loadModel(ctx.orgId, model, bob.user.id))!;
+    expect([organization.providedBy, members.providedBy]).toEqual(["organization", "members"]);
+    const orgDetail = `No organization connection serves model '${organization.label}': ask an administrator to connect the organization to this model's configuration.`;
+
+    expect(detail(organization, bob.user.id)).toBe(orgDetail);
+    expect(detail(organization, null)).toBe(orgDetail);
+    expect(detail(members, bob.user.id)).toBe(
+      `Model '${members.label}' is provided by each member's own connection, and you have none: add yours under Preferences → Models.`,
+    );
+    expect(detail(members, null)).toBe(
+      `Model '${members.label}' is provided by each member's own connection, and this call has no member to pay for it (a schedule, an API key, an end user or a delegated token): pick a model the organization provides.`,
+    );
+  });
+
   it("gives each of two members their own connection when they resolve the same model concurrently", async () => {
     const model = await membersAnthropicModel();
     await personalAnthropicKey(ctx.user.id, "sk-alice");
@@ -500,22 +531,6 @@ describe("model resolution — the configuration's connections", () => {
 
     expect(
       await loadRunModel(ctx.orgId, model, { credentialId: mine.id, payerUserId: bob.user.id }),
-    ).toBeNull();
-  });
-
-  it("a run's personal connection stops serving it once the configuration is provided by the organization", async () => {
-    const model = await membersAnthropicModel();
-    const mine = await personalAnthropicKey(ctx.user.id, "sk-alice");
-
-    expect(
-      await loadRunModel(ctx.orgId, model, { credentialId: mine.id, payerUserId: ctx.user.id }),
-    ).toMatchObject({
-      credentialId: mine.id,
-      apiKey: "sk-alice",
-    });
-    await forceSide(await anthropicConfig(), "organization");
-    expect(
-      await loadRunModel(ctx.orgId, model, { credentialId: mine.id, payerUserId: ctx.user.id }),
     ).toBeNull();
   });
 

@@ -182,7 +182,10 @@ describe("POST /api/model-providers-oauth/pair/redeem — canonical route", () =
         body: JSON.stringify(VALID_BODY("test-oauth")),
       });
       expect(res.status).toBe(409);
-      expect(await res.json()).toMatchObject({ code, param: "config_id" });
+      // The redeem body names no configuration (the pairing does): no field to point at.
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body).toMatchObject({ code });
+      expect(body).not.toHaveProperty("param");
     }
     const rows = await db
       .select({ id: modelProviderCredentials.id })

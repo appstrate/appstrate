@@ -63,6 +63,7 @@ import {
   updateOAuthCredentialTokens,
 } from "../../../src/services/model-providers/credentials.ts";
 import { importOAuthModelProviderConnection } from "../../../src/services/model-providers/oauth-flow.ts";
+import { updateModelConfig } from "../../../src/services/model-configs.ts";
 import {
   registerModelProvider,
   resetModelProviders,
@@ -1135,6 +1136,67 @@ describe("model-provider-credentials service — visibility and the personal-cre
     expect(await refused(writer, personalId, "delete")).toBe(true);
     expect(await refused(deleter, personalId, "delete")).toBe(false);
     expect(await refused(deleter, personalId, "edit")).toBe(true);
+  });
+
+  it("a side change and a connection admission settle in one order: never a connection of the abandoned side", async () => {
+    const ctx = await createTestContext({ orgSlug: "mpc-svc-side-race" });
+    const configId = await seedModelConfigFor(ctx.orgId, "test-apikey");
+    const sideOf = async () =>
+      (await db.select().from(modelConfigs).where(eq(modelConfigs.id, configId)))[0]!.providedBy;
+    for (let round = 0; round < 3; round++) {
+      await db.delete(modelProviderCredentials);
+      await forceSide(ctx.orgId, "test-apikey", "organization");
+      const [created, switched] = await Promise.allSettled([
+        createApiKeyCredential({
+          mayCreateConfig: false,
+          orgId: ctx.orgId,
+          userId: ctx.user.id,
+          ownerUserId: null,
+          label: `Org key ${round}`,
+          providerId: "test-apikey",
+          apiKey: "sk-org",
+          configId,
+        }),
+        updateModelConfig(ctx.orgId, configId, { providedBy: "members" }),
+      ]);
+      const connections = await db
+        .select({ id: modelProviderCredentials.id })
+        .from(modelProviderCredentials)
+        .where(eq(modelProviderCredentials.configId, configId));
+      if ((await sideOf()) === "members") {
+        expect(connections).toHaveLength(0);
+        expect(created.status === "rejected" && (created.reason as ApiError).code).toBe(
+          "model_config_provided_by_members",
+        );
+      } else {
+        expect(connections).toHaveLength(1);
+        expect(switched.status === "rejected" && (switched.reason as ApiError).code).toBe(
+          "model_config_has_connections",
+        );
+      }
+    }
+  });
+
+  it("an admission judges the side committed when it runs, not the one its route read", async () => {
+    // The route reads the configuration for the label, then the service re-reads it in the
+    // insert's transaction: a side committed in between is the one judged.
+    const ctx = await createTestContext({ orgSlug: "mpc-svc-side-reread" });
+    const configId = await seedModelConfigFor(ctx.orgId, "test-apikey");
+    await updateModelConfig(ctx.orgId, configId, { providedBy: "members" });
+    const error = await createApiKeyCredential({
+      mayCreateConfig: false,
+      orgId: ctx.orgId,
+      userId: ctx.user.id,
+      ownerUserId: null,
+      label: "Org key",
+      providerId: "test-apikey",
+      apiKey: "sk-org",
+      configId,
+    }).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).code).toBe("model_config_provided_by_members");
+    expect((error as ApiError).param).toBe("config_id");
+    expect(await db.select().from(modelProviderCredentials)).toHaveLength(0);
   });
 
   it("createOAuthCredential refuses a connection of the side its configuration is not provided by", async () => {

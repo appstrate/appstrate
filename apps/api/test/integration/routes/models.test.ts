@@ -1593,8 +1593,11 @@ describe("Models API", () => {
 
       const refused = await setDefault();
       expect(refused.status).toBe(409);
-      expect(((await refused.json()) as { code: string }).code).toBe(
-        "model_org_connection_required",
+      const body = (await refused.json()) as { code: string; detail: string };
+      expect(body.code).toBe("model_org_connection_required");
+      // Connecting the organization would not help: the configuration is the members'.
+      expect(body.detail).toBe(
+        "This model's configuration is provided by each member: pick a model the organization provides.",
       );
 
       // CONTROL: the configuration turned to the organization (forced: the service refuses the
@@ -1972,6 +1975,31 @@ describe("Models API", () => {
       // The owner passes the permission guard; the body may then succeed or
       // surface a provider error, but it is never an authorization failure.
       expect(res.status).not.toBe(403);
+    });
+  });
+
+  describe("POST /api/models/test — the side", () => {
+    it("refuses with 409 an organization credential of a configuration provided by members, spending nothing", async () => {
+      const key = await seedOrgModelProviderKey({
+        orgId: ctx.orgId,
+        apiShape: "openai",
+        baseUrl: "https://api.openai.com",
+      });
+      // Only 0062 or a forced write leaves one there: the service refuses the switch.
+      await db
+        .update(modelConfigs)
+        .set({ providedBy: "members" })
+        .where(eq(modelConfigs.id, key.configId!));
+      const res = await app.request("/api/models/test", {
+        method: "POST",
+        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ credentialId: key.id, modelId: "gpt-4o" }),
+      });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({
+        code: "model_config_provided_by_members",
+        param: "credentialId",
+      });
     });
   });
 

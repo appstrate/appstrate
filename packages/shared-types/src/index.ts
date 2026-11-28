@@ -1257,9 +1257,16 @@ export interface ModelConfigInfo {
   accepts: { provider_id: string; display_name: string; auth_mode: "api_key" | "oauth2" }[];
   /** `active`: a live organization connection; `needs_reconnection`: only dead ones; `none`. */
   org_connection: ModelConfigConnectionState;
-  /** Members with a personal connection; `null` unless the caller may read the organization's credentials. */
+  /**
+   * Distinct members holding at least one personal connection of it, whatever `provided_by` (on an
+   * `organization` configuration they serve nothing); `null` unless the caller may read the
+   * organization's credentials.
+   */
   personal_connection_count: number | null;
-  /** The caller's own personal connections, as {@link org_connection} reads the organization's. */
+  /**
+   * The caller's own personal connections, as {@link org_connection} reads the organization's;
+   * always `none` on an `organization` configuration, where a personal connection serves nothing.
+   */
   own_connection: ModelConfigConnectionState;
   model_count: number;
   createdAt: string;

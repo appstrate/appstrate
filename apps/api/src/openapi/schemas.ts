@@ -2359,7 +2359,7 @@ export const schemas = {
         type: "array",
         items: { type: "string", enum: ["edit", "delete", "test", "reconnect"] },
         description:
-          "The actions the caller may take on this credential, computed for the caller. A built-in credential allows only `test`, to a caller holding `model-provider-credentials:read`. An organization credential allows `edit` to a `model-provider-credentials:write` holder, `delete` to a `model-provider-credentials:delete` holder, and `test` to a `model-provider-credentials:read` holder. A personal credential allows `edit` to its owner holding `model-provider-credentials:connect` or `model-provider-credentials:write`; `delete` to its owner holding `model-provider-credentials:connect`, or to any `model-provider-credentials:delete` holder; and, while its configuration allows personal connections, `test` to its owner holding `model-provider-credentials:connect` or `model-provider-credentials:read`. An OAuth credential also allows `reconnect` (re-pairing it in place, `POST /api/model-providers-oauth/pairing` with `credentialId`) to whoever it allows `edit`, a personal one only while its configuration allows personal connections, whether or not it needs reconnection (`needs_reconnection`).",
+          "The actions the caller may take on this credential, computed for the caller. A built-in credential allows only `test`, to a caller holding `model-provider-credentials:read`. An organization credential allows `edit` to a `model-provider-credentials:write` holder, `delete` to a `model-provider-credentials:delete` holder, and `test` to a `model-provider-credentials:read` holder. A personal credential allows `edit` to its owner holding `model-provider-credentials:connect` or `model-provider-credentials:write`; `delete` to its owner holding `model-provider-credentials:connect`, or to any `model-provider-credentials:delete` holder; and `test` to its owner holding `model-provider-credentials:connect` or `model-provider-credentials:read`. An OAuth credential also allows `reconnect` (re-pairing it in place, `POST /api/model-providers-oauth/pairing` with `credentialId`) to whoever it allows `edit`, whether or not it needs reconnection (`needs_reconnection`). One side serves a model configuration (`provided_by`): a credential of the other side (an organization credential of a `members` configuration, a personal one of an `organization` configuration) serves nothing, and allows at most `edit` and `delete`, never `test` or `reconnect`.",
       },
       config_id: {
         type: ["string", "null"],
@@ -2437,13 +2437,13 @@ export const schemas = {
         type: "string",
         enum: ["active", "needs_reconnection", "none"],
         description:
-          "The caller's own personal connections, read as `org_connection` reads the organization's; `none` for a caller who pays with no personal connection (an API key, an end user).",
+          "The caller's own personal connections, read as `org_connection` reads the organization's, on a configuration provided by members only: `none` on one provided by the organization (a personal connection serves nothing there), and for a caller who pays with no personal connection (an API key, an end user).",
       },
       personal_connection_count: {
         type: ["integer", "null"],
         minimum: 0,
         description:
-          "Members holding a personal connection to it; `null` unless the caller holds `model-provider-credentials:read`.",
+          "The number of distinct members holding at least one personal connection of this configuration, whatever its `provided_by` (on one provided by the organization they serve nothing); `null` unless the caller holds `model-provider-credentials:read`.",
       },
       model_count: { type: "integer", minimum: 0 },
       createdAt: { type: "string", format: "date-time" },
@@ -2552,7 +2552,7 @@ export const schemas = {
         type: ["string", "null"],
         enum: [...MODEL_PAYERS, null],
         description:
-          "Who pays for a call to this model, for the caller: whose connection of its configuration would serve the caller now. `system` — a built-in model, paid by the platform. `user` — one of the caller's own connections (personal ones come first, while the configuration allows them and the model is not managed). `org` — an organization connection. `null` — no connection serves it for the caller: a spend is refused (`409 model_credential_required`), or, when one that would is dead, `needs_reconnection` is true. Read for runs and chat: the public LLM proxy (`/api/llm-proxy`, used by remote runs) never serves a subscription.",
+          "Who pays for a call to this model, for the caller: whose connection of its configuration would serve the caller now. `system` — a built-in model, paid by the platform. `user` — one of the caller's own connections, for a model of a configuration provided by each member (`provided_by: members`; a managed model never is). `org` — an organization connection, for a model of a configuration provided by the organization. `null` — no connection serves it for the caller: a spend is refused (`409 model_credential_required`), or, when one that would is dead, `needs_reconnection` is true. Read for runs and chat: the public LLM proxy (`/api/llm-proxy`, used by remote runs) never serves a subscription.",
       },
       cost: {
         type: ["object", "null"],

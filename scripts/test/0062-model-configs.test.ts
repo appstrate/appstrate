@@ -365,6 +365,71 @@ describe("0062 — model configurations", () => {
     );
   });
 
+  it("a personal-only configuration holding the default model stays the organization's, and says why", async () => {
+    // A duplicate holds the default first: the merge repoints it onto the kept row before the
+    // side is decided.
+    const personal = await connection(b, "openai", { ownerUserId: b.user.id, minute: 6 });
+    const dropped = await model(b, {
+      modelId: "gpt-5.5",
+      providerId: "openai",
+      enabled: false,
+      minute: 6,
+    });
+    const kept = await model(b, {
+      modelId: "gpt-5.5",
+      providerId: "openai",
+      credentialId: personal,
+      minute: 7,
+    });
+    await db
+      .update(organizations)
+      .set({ defaultModelId: dropped })
+      .where(eq(organizations.id, b.orgId));
+
+    await run(false);
+    expect(lines.some((l) => l.includes("KEPT ORGANIZATION") && l.includes("default"))).toBe(true);
+    lines.length = 0;
+
+    await run(true);
+    const openai = (await configsOf(b.orgId)).find((c) => c.providerId === "openai")!;
+    expect(openai.providedBy).toBe("organization");
+    expect((await orgRow(b.orgId)).defaultModelId).toBe(kept);
+    expect(lines).toContain(
+      `  [${b.orgId}] KEPT ORGANIZATION: config ${openai.id} has personal connections only but holds the organization default model, which only an organization connection serves`,
+    );
+    expect(lines).toContain(
+      `  [${b.orgId}] UNSERVED PERSONAL CONNECTION: owner ${b.user.id} connection ${personal} "openai" of configuration ${openai.id}, provided by the organization`,
+    );
+    expect(lines).toContain("configurations provided by members: 0");
+    expect(lines).toContain(
+      "configurations with personal connections only kept organization (default model or alias): 1",
+    );
+  });
+
+  it("a personal-only configuration holding aliases stays the organization's, and counts them", async () => {
+    const personal = await connection(b, "mistral", { ownerUserId: b.user.id, minute: 6 });
+    for (const minute of [6, 7]) {
+      await model(b, {
+        modelId: "mistral-large",
+        providerId: "mistral",
+        credentialId: personal,
+        aliased: true,
+        label: `alias ${minute}`,
+        minute,
+      });
+    }
+
+    await run(true);
+    const mistral = (await configsOf(b.orgId)).find((c) => c.providerId === "mistral")!;
+    expect(mistral.providedBy).toBe("organization");
+    expect(lines).toContain(
+      `  [${b.orgId}] KEPT ORGANIZATION: config ${mistral.id} has personal connections only but holds 2 aliases, which only an organization connection serves`,
+    );
+    expect(lines).toContain(
+      `  [${b.orgId}] UNSERVED PERSONAL CONNECTION: owner ${b.user.id} connection ${personal} "mistral" of configuration ${mistral.id}, provided by the organization`,
+    );
+  });
+
   it("--apply merges the duplicates and repoints the default, the space package and the schedule", async () => {
     await run(true);
 

@@ -266,9 +266,32 @@ describe("subscription pairings — owner_type", () => {
       await forceSide(admin.orgId, "members");
       const res = await mint(admin, { owner_type: "org" });
       expect(res.status).toBe(409);
-      expect(await res.json()).toMatchObject({
+      // The family configuration is implicit: the body names no field to point at.
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body).toMatchObject({ code: "model_config_provided_by_members" });
+      expect(body).not.toHaveProperty("param");
+
+      // Named, the refusal points at it; the side is judged once, by the configuration's resolver.
+      const named = await mint(admin, {
+        owner_type: "org",
+        config_id: await seedModelConfigFor(admin.orgId, TEST_OAUTH_PROVIDER_ID),
+      });
+      expect(named.status).toBe(409);
+      expect(await named.json()).toMatchObject({
         code: "model_config_provided_by_members",
         param: "config_id",
+      });
+
+      // A reconnect of an organization subscription stranded on the members' side points at it.
+      const stranded = await seedOrgModelProviderOAuth({
+        orgId: admin.orgId,
+        providerId: TEST_OAUTH_PROVIDER_ID,
+      });
+      const reconnect = await mint(admin, { credentialId: stranded.id });
+      expect(reconnect.status).toBe(409);
+      expect(await reconnect.json()).toMatchObject({
+        code: "model_config_provided_by_members",
+        param: "credentialId",
       });
     });
   });

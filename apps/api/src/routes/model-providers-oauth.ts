@@ -296,26 +296,29 @@ export function createModelProvidersOAuthRouter() {
       ) {
         throw notFound("Model provider credential not found");
       }
-      assertConnectionSide(binding.providedBy, credential.owner_id);
+      assertConnectionSide(binding.providedBy, credential.owner_id, "credentialId");
       ownerUserId = credential.owner_id;
       reconnectCredentialId = credential.id;
     } else {
       ownerUserId = resolveCredentialOwner(c, credentialOwnerTypeSchema.parse(input.owner_type));
       // The redeem's own guards: a pairing it would refuse is never minted. The family
       // configuration is created at redeem, not here, so an abandoned pairing leaves none.
-      const config = input.config_id
-        ? await resolveConnectionConfig(
-            db,
-            orgId,
-            input.providerId,
-            input.config_id,
-            { userId: user.id, ownerUserId },
-            false,
-          )
-        : await findFamilyConfig(orgId, input.providerId);
-      // Only a `models:write` holder's redeem creates the family configuration.
-      if (!config && !caller.createsConfigs) throw modelConfigRequired(input.providerId);
-      if (config) assertConnectionSide(config.providedBy, ownerUserId);
+      if (input.config_id) {
+        await resolveConnectionConfig(
+          db,
+          orgId,
+          input.providerId,
+          input.config_id,
+          { userId: user.id, ownerUserId },
+          false,
+          "config_id",
+        );
+      } else {
+        const family = await findFamilyConfig(orgId, input.providerId);
+        if (family) assertConnectionSide(family.providedBy, ownerUserId);
+        // Only a `models:write` holder's redeem creates the family configuration.
+        else if (!caller.createsConfigs) throw modelConfigRequired(input.providerId);
+      }
     }
 
     const platformUrl = getEnv().APP_URL;

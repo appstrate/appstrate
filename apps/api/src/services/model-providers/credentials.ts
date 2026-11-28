@@ -36,8 +36,9 @@ import { toISORequired } from "../../lib/date-helpers.ts";
 import { forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
 import {
   assertConnectionSide,
+  loadModelConfig,
   resolveConnectionConfig,
-  type ModelConfigRow,
+  type ProvidedByRefusalParam,
 } from "../model-configs.ts";
 import { getModelProvider } from "./registry.ts";
 import type {
@@ -357,17 +358,18 @@ export async function loadCredentialRow(
 // ─── Create ────────────────────────────────────────────────────────────────
 
 /**
- * The configuration a new connection is written under, settled in its transaction: the
- * named one (the org's, and the provider fits it), else the provider's family
- * configuration, created when missing and `mayCreateConfig`; it must be provided by the
- * connection's side.
+ * The configuration a new connection is written under, settled in its transaction and held
+ * `FOR SHARE` until it commits ({@link resolveConnectionConfig}): the named one (the org's,
+ * and the provider fits it), else the provider's family configuration, created when missing
+ * and `mayCreateConfig`; it must be provided by the connection's side.
  */
 async function admitConfig(
   tx: DbOrTx,
   input: { orgId: string; userId: string; providerId: string },
-  named: ModelConfigRow | string | undefined,
+  named: string | undefined,
   ownerUserId: string | null,
   mayCreateConfig: boolean,
+  sideParam?: ProvidedByRefusalParam,
 ): Promise<string> {
   const config = await resolveConnectionConfig(
     tx,
@@ -376,6 +378,7 @@ async function admitConfig(
     named,
     { userId: input.userId, ownerUserId },
     mayCreateConfig,
+    sideParam,
   );
   return config.id;
 }
@@ -386,9 +389,8 @@ interface CreateApiKeyCredentialInput {
   label: string;
   providerId: string;
   apiKey: string;
-  /** The configuration it serves, by id or as a row the caller read already; neither = its provider's family configuration. */
+  /** The configuration it serves, named by the request's `config_id`; absent = its provider's family configuration. */
   configId?: string;
-  config?: ModelConfigRow;
   /** The caller holds `models:write`: a missing family configuration is created for it. */
   mayCreateConfig: boolean;
   /** The member who owns a personal credential; `null` = organization credential. */
@@ -426,9 +428,10 @@ export async function createApiKeyCredential(
       const configId = await admitConfig(
         tx,
         input,
-        input.config ?? input.configId,
+        input.configId,
         ownerUserId,
         input.mayCreateConfig,
+        input.configId ? "config_id" : undefined,
       );
       if (ownerUserId && !(await lockOrgMember(tx, input.orgId, ownerUserId))) {
         throw forbidden("Not a member of this organization");
@@ -568,13 +571,18 @@ export async function reconnectOAuthCredential(
       .select({
         credentialsEncrypted: modelProviderCredentials.credentialsEncrypted,
         ownerUserId: modelProviderCredentials.ownerUserId,
-        providedBy: modelConfigs.providedBy,
+        configId: modelProviderCredentials.configId,
       })
       .from(modelProviderCredentials)
-      .innerJoin(modelConfigs, eq(modelConfigs.id, modelProviderCredentials.configId))
       .where(where)
-      .for("update", { of: modelProviderCredentials });
+      .for("update");
     if (!row) return false;
+    // Held FOR SHARE until commit, as a new connection's admission holds it: a side change
+    // waits for this reconnect, or this reconnect reads the side it committed.
+    const config = row.configId
+      ? await loadModelConfig(input.orgId, row.configId, tx, "share")
+      : null;
+    if (!config) return false;
     const facts: CredentialFacts = {
       source: "custom",
       ownerUserId: row.ownerUserId,
@@ -583,7 +591,7 @@ export async function reconnectOAuthCredential(
     };
     if (!reconnectVerdict(minter, facts, input.providerId)) return false;
     // A pairing minted before its configuration changed sides is judged again here.
-    assertConnectionSide(row.providedBy, row.ownerUserId);
+    assertConnectionSide(config.providedBy, row.ownerUserId);
 
     // Only the old identity is read: an unreadable blob, or one under a missing key, is absent.
     const existing = decryptForDisplay(
@@ -744,10 +752,11 @@ function mayProbe(caller: ModelCredentialCaller, ownerUserId: string | null): bo
 export async function mayProbeCredential(
   caller: ModelCredentialCaller,
   id: string,
+  sideParam?: ProvidedByRefusalParam,
 ): Promise<boolean> {
   const row = await loadCredentialBinding(caller.orgId, id);
   if (!row || !mayProbe(caller, row.ownerUserId)) return false;
-  assertConnectionSide(row.providedBy, row.ownerUserId);
+  assertConnectionSide(row.providedBy, row.ownerUserId, sideParam);
   return true;
 }
 

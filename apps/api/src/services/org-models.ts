@@ -901,7 +901,9 @@ export async function assertOrgServesDefault(orgId: string, model: ConfiguredMod
   if (!outcome.served) {
     throw conflict(
       "model_org_connection_required",
-      "The default model serves schedules, API keys and end users, which only an organization connection can pay for. Connect the organization to this model's configuration, or pick another model.",
+      model.providedBy === "members"
+        ? "This model's configuration is provided by each member: pick a model the organization provides."
+        : "The default model serves schedules, API keys and end users, which only an organization connection can pay for. Connect the organization to this model's configuration, or pick another model.",
     );
   }
 }
@@ -1369,10 +1371,10 @@ export async function loadModel(
 
 /**
  * The model a run's proxy calls are served: a personal connection the run launched
- * with keeps serving that run, and only for the payer the run recorded, while its
- * configuration is still provided by members and it still serves the (enabled,
- * unaliased) model of the same configuration; anything else is served as the model
- * is now, by the organization or the platform. `run` is `runs.model_credential_id`
+ * with keeps serving that run, and only for the payer the run recorded, while it still
+ * serves the (enabled, unaliased) model of the same configuration (its configuration
+ * cannot leave `members` while it exists); anything else is served as the model is
+ * now, by the organization or the platform. `run` is `runs.model_credential_id`
  * and `runs.payer_user_id`.
  */
 export async function loadRunModel(
@@ -1393,7 +1395,6 @@ export async function loadRunModel(
       !row.enabled ||
       row.aliased ||
       row.configId !== binding.configId ||
-      row.providedBy !== "members" ||
       !servesModel(binding.providerId, row.configProviderId, row.modelId)
     ) {
       return null;
