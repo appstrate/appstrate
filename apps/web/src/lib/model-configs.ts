@@ -255,36 +255,24 @@ export function seedModelsBody(configId: string, modelIds: readonly string[]): S
 
 /**
  * The organization default's choices. The default also serves calls with no member to pay
- * (`scheduled`), so a model counts as served only when a live organization connection serves it,
- * as the server's `assertOrgServesDefault` checks; the others stay, greyed with their reason.
- * `credentials` is `undefined` when the caller cannot read them: the configuration's
- * `org_connection` then decides. A switched-off model is listed only when it is the default.
+ * (`scheduled`), so a model counts as served only when `GET /api/models` says an organization
+ * connection serves it (`billed_to: "org"`, the computation `assertOrgServesDefault` repeats); the
+ * others stay, greyed with their reason. A switched-off model is listed only when it is the default.
  */
 export function defaultModelGroups(
   models: readonly OrgModelInfo[],
   configs: readonly ModelConfigInfo[],
-  credentials: readonly ModelProviderCredentialInfo[] | undefined,
 ): PickerGroup[] {
-  const served = new Set(
-    (credentials ?? [])
-      .filter((c) => c.owner_type === "org" && !c.needs_reconnection)
-      .flatMap((c) => c.serves_model_ids),
-  );
-  const activeConfigs = new Set(
-    configs.filter((c) => c.org_connection === "active").map((c) => c.id),
-  );
   const candidates = models
     .filter((m) => m.enabled || m.is_default)
-    .map((m) => {
-      const orgServes =
-        credentials === undefined
-          ? m.config_id !== null && activeConfigs.has(m.config_id)
-          : served.has(m.id);
-      return {
-        ...m,
-        billed_to: isSystemModel(m) ? ("system" as const) : orgServes ? ("org" as const) : null,
-      };
-    });
+    .map((m) => ({
+      ...m,
+      billed_to: isSystemModel(m)
+        ? ("system" as const)
+        : m.billed_to === "org"
+          ? ("org" as const)
+          : null,
+    }));
   return groupModelsForPicker(candidates, { configs, scheduled: true });
 }
 

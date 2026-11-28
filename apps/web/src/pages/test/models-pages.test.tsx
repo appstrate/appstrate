@@ -215,13 +215,13 @@ describe("Settings › Models, for an administrator", () => {
 
   it("says under the default picker when the default is no longer served, and not when it is", () => {
     const title = settingsFr["modelConfigs.default.unserved"].replace("{{model}}", SONNET.label);
-    // The fixture's connection serves no model: the default has no organization connection.
-    expect(html).toContain(title);
-    expect(html).toContain(settingsFr["modelPicker.reason.orgConnectionMissing"]);
-    const servedHtml = renderPage("settings", ADMIN, {
-      credentials: [connectionFixture({ serves_model_ids: [SONNET.id] })],
-    }).html;
-    expect(servedHtml).not.toContain(title);
+    // `billed_to` is the server's verdict: nothing serves the default for the organization.
+    const { html: unserved } = renderPage("settings", ADMIN, {
+      models: [{ ...SONNET, billed_to: null }, SYSTEM],
+    });
+    expect(unserved).toContain(title);
+    expect(unserved).toContain(settingsFr["modelPicker.reason.orgConnectionMissing"]);
+    expect(html).not.toContain(title);
   });
 
   it("offers « Connecter » on a configuration no organization connection serves", () => {
@@ -280,11 +280,16 @@ describe("Settings › Models, for an administrator", () => {
   });
 
   it("says why a model of a members' configuration cannot serve as the default", () => {
-    const gpt = model({ id: "mdl_gpt", label: "GPT", config_id: BY_MEMBERS.id, is_default: true });
+    const gpt = model({
+      id: "mdl_gpt",
+      label: "GPT",
+      config_id: BY_MEMBERS.id,
+      is_default: true,
+      billed_to: null,
+    });
     const { html: members } = renderPage("settings", ADMIN, {
       configs: [SERVED, BY_MEMBERS],
       models: [{ ...SONNET, is_default: false }, gpt],
-      credentials: [connectionFixture({ serves_model_ids: [SONNET.id] })],
     });
     expect(members).toContain(settingsFr["modelPicker.reason.membersProvide"]);
   });

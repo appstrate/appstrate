@@ -310,14 +310,14 @@ describe("defaultModelGroups", () => {
     label: "Groq",
     org_connection: "needs_reconnection",
   });
-  const sonnet = model({ id: "m1", config_id: "cfg_1", is_default: true });
-  const off = model({ id: "m2", config_id: "cfg_1", enabled: false });
-  const mistral = model({ id: "m3", config_id: "cfg_2" });
-  const groq = model({ id: "m4", config_id: "cfg_3" });
-  const builtIn = model({ id: "s1", config_id: null, source: "built-in" });
-  const orgKey = connectionFixture({ serves_model_ids: ["m1", "m2"] });
+  // `billed_to` is the server's answer: "org" exactly when an organization connection serves it.
+  const sonnet = model({ id: "m1", config_id: "cfg_1", is_default: true, billed_to: "org" });
+  const off = model({ id: "m2", config_id: "cfg_1", enabled: false, billed_to: "org" });
+  const mistral = model({ id: "m3", config_id: "cfg_2", billed_to: null });
+  const groq = model({ id: "m4", config_id: "cfg_3", billed_to: null, needs_reconnection: true });
+  const builtIn = model({ id: "s1", config_id: null, source: "built-in", billed_to: "system" });
   const configs = [served, unserved, dead];
-  const groups = defaultModelGroups([sonnet, off, mistral, groq, builtIn], configs, [orgKey]);
+  const groups = defaultModelGroups([sonnet, off, mistral, groq, builtIn], configs);
 
   it("groups as the other pickers do: by configuration name, the instance's last", () => {
     expect(groups.map((g) => [g.kind, g.name])).toEqual([
@@ -335,11 +335,11 @@ describe("defaultModelGroups", () => {
   });
 
   it("keeps a switched-off model that is the current default, greyed", () => {
-    const [group] = defaultModelGroups([{ ...off, is_default: true }], configs, [orgKey]);
+    const [group] = defaultModelGroups([{ ...off, is_default: true }], configs);
     expect(group!.entries[0]!.blocked).toBe("disabled");
   });
 
-  it("greys a model no live organization connection serves, with its reason", () => {
+  it("greys a model the server says no organization connection serves, with its reason", () => {
     const reasons = Object.fromEntries(
       groups.flatMap((g) => g.entries).map((e) => [e.model.id, e.blocked]),
     );
@@ -351,21 +351,20 @@ describe("defaultModelGroups", () => {
     });
   });
 
-  it("decides per model: a connection serving other models does not make this one eligible", () => {
-    const sibling = model({ id: "m5", config_id: "cfg_1" });
-    const [group] = defaultModelGroups([sonnet, sibling], [served], [orgKey]);
+  it("decides per model from its own billed_to, not from its configuration's state", () => {
+    const sibling = model({ id: "m5", config_id: "cfg_1", billed_to: null });
+    const [group] = defaultModelGroups([sonnet, sibling], [served]);
     expect(group!.entries.map((e) => [e.model.id, e.blocked])).toEqual([
       ["m1", null],
       ["m5", "orgConnectionMissing"],
     ]);
   });
 
-  it("falls back on the configuration's state when the connections cannot be read", () => {
-    const result = defaultModelGroups([sonnet, mistral, groq], configs, undefined);
-    const reasons = Object.fromEntries(
-      result.flatMap((g) => g.entries).map((e) => [e.model.id, e.blocked]),
-    );
-    expect(reasons).toEqual({ m1: null, m3: "orgConnectionMissing", m4: "orgUnavailable" });
+  it("does not take a model the caller pays for as served by the organization", () => {
+    const mine = model({ id: "m7", config_id: "cfg_1", billed_to: "user" });
+    const [group] = defaultModelGroups([mine], [served]);
+    expect(group!.entries[0]!.model.billed_to).toBeNull();
+    expect(group!.entries[0]!.blocked).not.toBeNull();
   });
 
   it("greys a model of a configuration its members provide", () => {
@@ -375,22 +374,10 @@ describe("defaultModelGroups", () => {
       provided_by: "members",
       org_connection: "none",
     });
-    const gpt = model({ id: "m6", config_id: "cfg_m" });
-    const [group] = defaultModelGroups([gpt], [members], [orgKey]);
+    const gpt = model({ id: "m6", config_id: "cfg_m", billed_to: null });
+    const [group] = defaultModelGroups([gpt], [members]);
     expect(group).toMatchObject({ kind: "personal", name: "OpenAI", needs: null });
     expect(group!.entries[0]!.blocked).toBe("membersProvide");
-  });
-
-  it("ignores a dead organization connection and the members' own", () => {
-    const own = connectionFixture({
-      id: "c_me",
-      owner_type: "user",
-      owner_id: "u1",
-      serves_model_ids: ["m1"],
-    });
-    const deadKey = { ...orgKey, needs_reconnection: true };
-    const [group] = defaultModelGroups([sonnet], [served], [own, deadKey]);
-    expect(group!.entries[0]!.blocked).toBe("orgConnectionMissing");
   });
 });
 

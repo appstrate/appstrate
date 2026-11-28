@@ -163,7 +163,6 @@ export function OrgSettingsModelsPage() {
             <DefaultModelSetting
               models={models}
               configs={configs}
-              credentials={canReadCredentials ? credentialsQuery.data : undefined}
               registry={registry ?? []}
               canWrite={canWriteModels}
             />

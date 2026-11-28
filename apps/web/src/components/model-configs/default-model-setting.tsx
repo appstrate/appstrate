@@ -10,10 +10,7 @@ import { useTranslation } from "react-i18next";
 import { ModelPicker } from "@appstrate/ui/components/model-picker";
 import { buildModelPickerLabels } from "@appstrate/ui/components/model-picker-labels";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
-import type {
-  ModelProviderCredentialInfo,
-  ProviderRegistryEntry,
-} from "../../hooks/use-model-provider-credentials";
+import type { ProviderRegistryEntry } from "../../hooks/use-model-provider-credentials";
 import { useSetDefaultModel, type OrgModelInfo } from "../../hooks/use-models";
 import { defaultModelGroups, type ModelConfigInfo } from "../../lib/model-configs";
 import { getModelIcon } from "../icons";
@@ -23,24 +20,18 @@ import { SettingRow } from "../settings/setting-row";
 export function DefaultModelSetting({
   models,
   configs,
-  credentials,
   registry,
   canWrite,
 }: {
   models: readonly OrgModelInfo[];
   configs: readonly ModelConfigInfo[];
-  /** `undefined` when the caller may not read them (`model-provider-credentials:read`). */
-  credentials: readonly ModelProviderCredentialInfo[] | undefined;
   registry: readonly ProviderRegistryEntry[];
   /** `models:write`; otherwise the default is read, not chosen. */
   canWrite: boolean;
 }) {
   const { t } = useTranslation("settings");
   const setDefault = useSetDefaultModel();
-  const groups = useMemo(
-    () => defaultModelGroups(models, configs, credentials),
-    [models, configs, credentials],
-  );
+  const groups = useMemo(() => defaultModelGroups(models, configs), [models, configs]);
   const current = models.find((m) => m.is_default) ?? null;
   const labels = buildModelPickerLabels(t);
   const unserved = groups
