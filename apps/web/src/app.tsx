@@ -421,11 +421,7 @@ function skeletonOf(path: RoutePath): ReactNode {
   );
 }
 
-/**
- * A settings scope's wait (its layout's chunk, its permissions) drawn as the page the address
- * opens on, so the first paint already has that page's shape; the scope's index waits as a page
- * of fields.
- */
+/** A settings layout's wait drawn as the page the address opens on (its index: fields). */
 function SettingsLandingSkeleton() {
   const landing = routeOf(useLocation().pathname);
   if (!landing || !inLayout(landing) || (LAYOUTS as readonly RoutePath[]).includes(landing)) {

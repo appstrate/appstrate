@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Model configurations and their connections, read off the wire (pure).
- *
- * A **configuration** is a provider family the organization set up (its label, a gateway's
- * endpoint, its models, and who provides the connection: `provided_by`, the organization or each
- * member). A **connection** is a secret under it (an API key or a subscription): the
- * organization's (`owner_type: org`) or a member's own. The models belong to the configuration;
- * the connections of the side that provides it serve them.
- *
- * Every request body the models pages send is built here, so a test pins its payload.
+ * Model configurations and their connections, read off the wire (pure). A **configuration** is a
+ * provider family the organization set up: its label, a gateway's endpoint, its models, and who
+ * provides its connection (`provided_by`). A **connection** is an API key or a subscription, the
+ * organization's or a member's; those of the providing side serve its models. Every request body
+ * the models pages send is built here, so a test pins its payload.
  */
 
 import type { components, paths } from "../api/client";
@@ -43,11 +39,8 @@ export function systemModels(models: readonly OrgModelInfo[]): OrgModelInfo[] {
 }
 
 /**
- * What a configuration's row says of it. Provided by the organization: `active` (a live
- * organization connection), `reconnect` (they are all dead), `connect` (none). Provided by each
- * member: the caller's own connection first (`active`, or `reconnect` when theirs are all dead),
- * else `active` once another member's connection the caller reads (`personal`) is live, else
- * `connect`.
+ * A row's state, from the providing side's connections. Provided by each member: the caller's own
+ * first, else `active` once a member's connection the caller reads (`personal`) is live.
  */
 export type ConfigState = "active" | "connect" | "reconnect";
 
@@ -83,10 +76,8 @@ export function connectionsOfConfig(
 }
 
 /**
- * What a collapsed row says of the connections of the side that provides it, after its models.
- * Organization: none, their number when the caller reads them (`orgCount`, `null` without
- * `model-provider-credentials:read`), else the state alone. Members: how many are connected,
- * only when the caller may count them (`personal_connection_count`), else nothing.
+ * A collapsed row's summary of the providing side's connections. `orgCount` is `null` when the
+ * caller cannot read them; a members' count shows only when the server gives it.
  */
 export type ConnectionSummary =
   | { key: "modelConfigs.summary.noOrgConnection" }
@@ -108,18 +99,12 @@ export function connectionSummary(
   return { key: "modelConfigs.summary.orgConnections", count: orgCount };
 }
 
-/**
- * The organization connects only subscriptions: the LLM proxy (remote runs, API keys) never
- * serves through one.
- */
+/** Only subscriptions: the LLM proxy (remote runs, API keys) never serves through one. */
 export function onlySubscriptions(org: readonly Pick<ModelProviderCredentialInfo, "authMode">[]) {
   return org.length > 0 && org.every((c) => c.authMode === "oauth2");
 }
 
-/**
- * The connections a row's « Reconnecter » repairs: the dead ones the caller may act on (a
- * subscription re-paired, an API key replaced), as the server's `allowed_actions` say.
- */
+/** The dead connections a row's « Reconnecter » repairs, as their `allowed_actions` allow. */
 export function repairableConnections<
   T extends Pick<
     ModelProviderCredentialInfo,
@@ -140,11 +125,9 @@ export interface ConnectChoice {
 }
 
 /**
- * The connect menu of a configuration, on the side that provides it only: for the organization
- * (`model-provider-credentials:write`), or with the caller's own secret (`:connect`, while the
- * caller has none yet in it: `own`, their own connections; a replacement is the connection's own
- * menu); by the kinds of secret the configuration accepts (API keys first, as the server lists
- * them).
+ * The connect menu of a configuration, on its providing side only: the organization's
+ * (`can.org`), or the caller's own while they have none in it (`can.personal`, `own`); one entry
+ * per kind of secret it accepts, in the server's order.
  */
 export function connectChoices(
   config: Pick<ModelConfigInfo, "id" | "accepts" | "provided_by">,
@@ -271,15 +254,11 @@ export function seedModelsBody(configId: string, modelIds: readonly string[]): S
 }
 
 /**
- * The organization default's choices, in the order of the other pickers (the organization's
- * configurations, the instance's own last). The default also serves schedules, API keys and end
- * users, which only an organization connection can pay for, as the server's
- * `assertOrgServesDefault` checks per model: so the list is `groupModelsForPicker` with no human
- * payer (`scheduled`), where a model counts as served only when a live organization connection
- * serves it (`serves_model_ids`); a model of a configuration its members provide never is.
- * `credentials` is `undefined` when the caller cannot read the connections: the configuration's
- * own `org_connection` then decides, for every model of it. The others stay, greyed with their
- * reason. A switched-off model is listed only when it is the current default.
+ * The organization default's choices. The default also serves calls with no member to pay
+ * (`scheduled`), so a model counts as served only when a live organization connection serves it,
+ * as the server's `assertOrgServesDefault` checks; the others stay, greyed with their reason.
+ * `credentials` is `undefined` when the caller cannot read them: the configuration's
+ * `org_connection` then decides. A switched-off model is listed only when it is the default.
  */
 export function defaultModelGroups(
   models: readonly OrgModelInfo[],
@@ -322,10 +301,8 @@ export function configUpdateBody(
 }
 
 /**
- * Why « Changer qui fournit la connexion » was refused, with the count the refusal carries: the
- * connections of the side being left (`connection_count`, the members' own when leaving
- * `members`), the aliases on its models (`alias_count`), or the organization default among them.
- * `null` for any other failure, said by its `apiError.<code>` sentence.
+ * Why « Changer qui fournit la connexion » was refused, with the refusal's count; `null` for any
+ * other failure, said by its `apiError.<code>` sentence.
  */
 export type ProvidedByRefusal =
   | { key: "modelConfigs.side.refused.memberConnections"; count: number }
@@ -360,11 +337,9 @@ export function providedByRefusalOf(
 }
 
 /**
- * What Preferences › Models says of a configuration for the caller. Provided by the organization:
- * nothing for the caller to do, but the row says whether the organization's connection serves
- * (`state`), and the personal connections the caller still holds there (`unused`) serve nothing,
- * their owner may delete them. Provided by each member: the caller's own connection (a live one
- * first, a subscription before a key, as the server serves), or none yet.
+ * What Preferences › Models says of a configuration for the caller: provided by the organization
+ * (its state, and the caller's leftover personal connections there, `unused`), by the caller's
+ * own connection (a live one first, a subscription before a key, as the server serves), or none.
  */
 export type PersonalServing =
   | { by: "org"; state: ConfigState; unused: ModelProviderCredentialInfo[] }

@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Ajouter une configuration », start to end: the service (and a gateway's endpoint) and who
- * provides the connection, then its models with the recommended ones ticked, then the offer to
- * connect it on that side: for the organization, or with the person's own connection when each
- * member provides it. Every step can be left: a configuration with no connection is
- * « À connecter », a valid state.
- *
- * The configuration the first step creates is held here, not read back from the list: the next
- * dialog opens on the server's answer, whatever the list refetch does.
+ * « Ajouter une configuration »: the service and who provides it, then its models, then a
+ * connection on that side. Every step can be left (« À connecter » is a valid state). The created
+ * configuration is held here, not read back from the list, so the next step never waits on a refetch.
  */
 
 import { useState } from "react";
@@ -82,10 +77,8 @@ export function AddConfigFlow({
       <ModelChoiceDialog
         config={config}
         tickNew={step.tickNew}
-        // Leaving without saving leaves the flow: only a save goes on to the connection.
         onClose={onClose}
         onSaved={() => {
-          // The first way to connect it on its side: API keys first, as the server lists them.
           const [choice] = connectChoices(
             config,
             registry ?? [],

@@ -3,6 +3,7 @@
 import { useQueryClient, type MutationMeta, type QueryClient } from "@tanstack/react-query";
 import { $api, type components, type paths } from "../api/client";
 import { invalidatePaths, MODEL_CACHE_PATHS } from "../lib/query-keys";
+import { connectionLabelBody } from "../lib/model-configs";
 import { useInvalidatePaths } from "./use-invalidate-paths";
 import { useOrgOnlyScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
@@ -84,6 +85,17 @@ export function useUpdateModelProviderCredential(meta?: MutationMeta) {
     meta,
     onSuccess: invalidate,
   });
+}
+
+/** An inline rename: a refusal is toasted by the cache, the rejection keeps the label typed. */
+export function useRenameModelProviderCredential() {
+  const update = useUpdateModelProviderCredential();
+  return async (credential: Pick<ModelProviderCredentialInfo, "id">, label: string) => {
+    await update.mutateAsync({
+      params: { path: { id: credential.id } },
+      body: connectionLabelBody(label),
+    });
+  };
 }
 
 export function useDeleteModelProviderCredential() {

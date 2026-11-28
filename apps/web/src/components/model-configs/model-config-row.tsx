@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * One configuration of Settings › Models, as a collapsible row. Collapsed: its logo, its label
- * (with « Chaque membre » when each member provides the connection), a one-line summary, its
- * state, the repair it needs and the chevron. Open: its connections (those of the side that
- * provides it, and any left over from the other side, serving nothing), then its models.
- *
- * Every deed is offered as the server allows it: a connection's by its `allowed_actions`, the
- * configuration's by the caller's permissions (`can`).
+ * One configuration of Settings › Models, as a collapsible row: collapsed to its state and the
+ * repair it needs, open on its connections and models. A connection's deeds follow its
+ * `allowed_actions`, the configuration's the caller's permissions (`can`).
  */
 
 import { useState, type ReactNode } from "react";
@@ -15,7 +11,6 @@ import { useTranslation } from "react-i18next";
 import {
   ArrowLeftRight,
   ChevronDown,
-  FlaskConical,
   KeyRound,
   ListChecks,
   Pencil,
@@ -67,6 +62,7 @@ import { PROVIDER_ICONS } from "../icons";
 import { InlineEditableLabel } from "../inline-editable-label";
 import { TableRowActions } from "../table-row-actions";
 import { TestResultSpan } from "../test-result-span";
+import { connectionActions } from "./connection-actions";
 import { ConnectMenu } from "./connect-menu";
 import { ModelChips } from "./model-chips";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./row-layout";
@@ -79,7 +75,6 @@ export interface ConfigPermissions {
   deleteModels: boolean;
 }
 
-/** A connection's deeds, the row's menu offering each its `allowed_actions` holds. */
 export interface ConnectionDeeds {
   onRename: (credential: ModelProviderCredentialInfo, label: string) => Promise<void>;
   /** A new key, or a subscription re-paired. */
@@ -124,8 +119,7 @@ export function ModelConfigRow({
   orgConnectionCount,
   can,
   choices,
-  defaultOpen = false,
-  open: openProp,
+  open,
   onOpenChange,
   onConnect,
   onChooseModels,
@@ -147,10 +141,8 @@ export function ModelConfigRow({
   can: ConfigPermissions;
   /** The ways the caller may connect it (`connectChoices`). */
   choices: readonly ConnectChoice[];
-  /** Uncontrolled start state; the page that opens rows on demand controls `open` instead. */
-  defaultOpen?: boolean;
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   onConnect: (choice: ConnectChoice) => void;
   onChooseModels: () => void;
   onOpenModel: (model: OrgModelInfo) => void;
@@ -161,29 +153,17 @@ export function ModelConfigRow({
   connectionDeeds: ConnectionDeeds;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const [openInside, setOpenInside] = useState(defaultOpen);
-  const open = openProp ?? openInside;
-  const setOpen = (next: boolean) => {
-    setOpenInside(next);
-    onOpenChange?.(next);
-  };
   const [renaming, setRenaming] = useState(false);
   const byMembers = config.provided_by === "members";
   const state = configState(config, connections.personal);
   const enabled = models.filter((m) => m.enabled || m.is_default);
-  // Dead connections of the serving side are repaired in place: a new one would leave them dead.
-  // A member's own are the only personal ones the server lets the caller repair.
+  // Dead connections are repaired in place: a new one would leave them dead.
   const repairable = repairableConnections(byMembers ? connections.personal : connections.org);
   const repair =
     state === "active" ? null : state === "reconnect" && repairable.length > 0 ? (
       <ReconnectButton connections={repairable} onPick={connectionDeeds.onReplace} />
     ) : (
-      <ConnectMenu
-        choices={choices}
-        label={t("modelConfigs.connect.action")}
-        variant="default"
-        onPick={onConnect}
-      />
+      <ConnectMenu choices={choices} variant="default" onPick={onConnect} />
     );
 
   const sideSummary = connectionSummary(config, orgConnectionCount);
@@ -201,7 +181,7 @@ export function ModelConfigRow({
   return (
     <Collapsible
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={onOpenChange}
       className="@container/row rounded-md border"
       data-row
       data-config-id={config.id}
@@ -306,7 +286,6 @@ export function ModelConfigRow({
   );
 }
 
-/** « Chaque membre »: each member provides the configuration's connection (none for the organization). */
 function MembersBadge() {
   const { t } = useTranslation("settings");
   return (
@@ -317,7 +296,6 @@ function MembersBadge() {
   );
 }
 
-/** « Reconnecter » of a row whose organization connections are dead: it repairs them in place. */
 function ReconnectButton({
   connections,
   onPick,
@@ -386,37 +364,18 @@ function ConnectionsSection({
   onConnect: (choice: ConnectChoice) => void;
   deeds: ConnectionDeeds;
 }) {
-  const { t } = useTranslation(["settings", "common"]);
+  const { t } = useTranslation("settings");
   const byMembers = config.provided_by === "members";
   const test = useConnectionTest(useTestModelProviderCredential());
-  const line = (credential: ModelProviderCredentialInfo, owner?: string) => (
-    <ConnectionLine
-      key={credential.id}
-      credential={credential}
-      owner={owner}
-      // A connection of the side that does not provide it serves nothing until removed.
-      unused={byMembers !== (credential.owner_type === "user")}
-      deeds={deeds}
-      testing={test.testingIds.has(credential.id)}
-      result={test.testResults[credential.id] ?? null}
-      onTest={() => void test.handleTest(credential.id)}
-    />
-  );
-  const lists = [
-    byMembers ? connections.personal : connections.org,
-    byMembers ? connections.org : connections.personal,
-  ].filter((list) => list.length > 0);
+  // The serving side first; the other side's leftovers serve nothing.
+  const lists = byMembers
+    ? [connections.personal, connections.org]
+    : [connections.org, connections.personal];
 
   return (
     <Section
       title={t("modelConfigs.connections.title")}
-      action={
-        <ConnectMenu
-          choices={choices}
-          label={t("modelConfigs.connect.action")}
-          onPick={onConnect}
-        />
-      }
+      action={<ConnectMenu choices={choices} onPick={onConnect} />}
     >
       {byMembers ? (
         <Alert size="sm">
@@ -434,20 +393,30 @@ function ConnectionsSection({
           <AlertDescription>{t("modelConfigs.connections.onlySubscriptions")}</AlertDescription>
         </Alert>
       )}
-      {lists.map((list) => (
-        <ul key={list[0]!.id} className="flex flex-col divide-y rounded-md border">
-          {list.map((c) =>
-            line(c, c.owner_type === "user" ? (c.owner_name ?? undefined) : undefined),
-          )}
-        </ul>
-      ))}
+      {lists.map(
+        (list) =>
+          list[0] && (
+            <ul key={list[0].id} className="flex flex-col divide-y rounded-md border">
+              {list.map((c) => (
+                <ConnectionLine
+                  key={c.id}
+                  credential={c}
+                  unused={byMembers !== (c.owner_type === "user")}
+                  deeds={deeds}
+                  testing={test.testingIds.has(c.id)}
+                  result={test.testResults[c.id] ?? null}
+                  onTest={() => void test.handleTest(c.id)}
+                />
+              ))}
+            </ul>
+          ),
+      )}
     </Section>
   );
 }
 
 function ConnectionLine({
   credential,
-  owner,
   unused,
   deeds,
   testing,
@@ -455,8 +424,6 @@ function ConnectionLine({
   onTest,
 }: {
   credential: ModelProviderCredentialInfo;
-  /** A member's connection: who holds it. */
-  owner?: string;
   /** Of the side that does not provide its configuration: it serves nothing. */
   unused: boolean;
   deeds: ConnectionDeeds;
@@ -466,11 +433,12 @@ function ConnectionLine({
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const [renaming, setRenaming] = useState(false);
-  const allowed = new Set(credential.allowed_actions);
-  const subscription = credential.authMode === "oauth2";
-  const detail = subscription
-    ? (credential.oauth_email ?? t("modelConfigs.connections.subscription"))
-    : t("modelConfigs.connections.apiKey");
+  // A member's connection is named by who holds it, and only they rename it.
+  const owner = credential.owner_type === "user" ? credential.owner_name : null;
+  const detail =
+    credential.authMode === "oauth2"
+      ? (credential.oauth_email ?? t("modelConfigs.connections.subscription"))
+      : t("modelConfigs.connections.apiKey");
 
   return (
     <li data-row className="flex items-center gap-3 px-3 py-2">
@@ -481,7 +449,7 @@ function ConnectionLine({
           ) : (
             <InlineEditableLabel
               value={credential.label}
-              editable={allowed.has("edit")}
+              editable={credential.allowed_actions.includes("edit")}
               editing={renaming}
               onEditingChange={setRenaming}
               onSave={(label) => deeds.onRename(credential, label)}
@@ -491,7 +459,6 @@ function ConnectionLine({
         <div className="text-muted-foreground truncate text-xs">
           {owner ? `${credential.label} · ${detail}` : detail}
         </div>
-        {/* Its own line, wrapped: a refusal is a sentence, and beside the badge it was cut. */}
         {result && (
           <div role="status" className="mt-1">
             <TestResultSpan
@@ -518,37 +485,11 @@ function ConnectionLine({
         menuLabel={t("modelConfigs.connections.menu", { label: credential.label })}
         renaming={renaming}
         isPending={testing}
-        actions={[
-          {
-            id: "rename",
-            icon: Pencil,
-            label: t("btn.rename", { ns: "common" }),
-            onSelect: () => setRenaming(true),
-            hidden: !allowed.has("edit") || !!owner,
-          },
-          {
-            id: "replace",
-            icon: subscription ? RefreshCw : KeyRound,
-            label: subscription ? t("modelConfigs.connect.reconnect") : t("credentials.edit"),
-            onSelect: () => deeds.onReplace(credential),
-            hidden: subscription ? !allowed.has("reconnect") : !allowed.has("edit"),
-          },
-          {
-            id: "test",
-            icon: FlaskConical,
-            label: t("credentials.test"),
-            onSelect: onTest,
-            hidden: !allowed.has("test"),
-          },
-          {
-            id: "delete",
-            icon: Trash2,
-            label: t("btn.delete", { ns: "common" }),
-            onSelect: () => deeds.onDelete(credential),
-            destructive: true,
-            hidden: !allowed.has("delete"),
-          },
-        ]}
+        actions={connectionActions(t, credential, {
+          ...deeds,
+          onRename: owner ? undefined : () => setRenaming(true),
+          onTest,
+        })}
       />
     </li>
   );

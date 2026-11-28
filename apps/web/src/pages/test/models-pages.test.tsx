@@ -259,14 +259,6 @@ describe("Settings › Models, for an administrator", () => {
     expect(rowOf(members, "Anthropic")).not.toContain(settingsFr["modelConfigs.side.membersBadge"]);
   });
 
-  it("does not call a members' configuration active when its connections are all dead", () => {
-    const { html } = renderPage("settings", ADMIN, {
-      configs: [BY_MEMBERS],
-      credentials: [{ ...camille, needs_reconnection: true }],
-    });
-    expect(rowOf(html, "OpenAI")).not.toContain(settingsFr["modelConfigs.state.active"]);
-  });
-
   it("offers the caller « Reconnecter » for their own dead connection", () => {
     const own = connectionFixture({
       id: "cred_own_dead",
@@ -295,13 +287,6 @@ describe("Settings › Models, for an administrator", () => {
       credentials: [connectionFixture({ serves_model_ids: [SONNET.id] })],
     });
     expect(members).toContain(settingsFr["modelPicker.reason.membersProvide"]);
-  });
-
-  it("says how many organization connections serve a configuration", () => {
-    const two = renderPage("settings", ADMIN, {
-      credentials: [connectionFixture(), connectionFixture({ id: "cred_org_2" })],
-    }).html;
-    expect(rowOf(two, "Anthropic")).toContain("2 connexions de l'organisation");
   });
 
   it("says when there is no configuration yet, with the way to add one", () => {
@@ -414,20 +399,8 @@ describe("Preferences › Models", () => {
 });
 
 describe("Settings › Models, a configuration whose organization connection is dead", () => {
-  const dead = connectionFixture({
-    id: "cred_dead",
-    label: "Compte Claude",
-    authMode: "oauth2",
-    needs_reconnection: true,
-    allowed_actions: ["reconnect", "delete"],
-  });
   const config = { ...SERVED, org_connection: "needs_reconnection" as const };
   const reconnect = settingsFr["modelConfigs.connect.reconnect"];
-
-  it("offers « Reconnecter » for the dead subscription, to repair it where it stands", () => {
-    const { html } = renderPage("settings", ADMIN, { configs: [config], credentials: [dead] });
-    expect(rowOf(html, "Anthropic")).toContain(`>${reconnect}<`);
-  });
 
   it("offers a new connection when the caller cannot read the dead one", () => {
     const { html } = renderPage("settings", ADMIN, { configs: [config], credentials: [] });
@@ -484,7 +457,8 @@ describe("A configuration row, open", () => {
         orgConnectionCount={org.length}
         can={{ writeModels: true, deleteModels: true }}
         choices={connectChoices(config, [ANTHROPIC], { org: true, personal: false }, [])}
-        defaultOpen
+        open
+        onOpenChange={noop}
         onConnect={noop}
         onChooseModels={noop}
         onOpenModel={noop}

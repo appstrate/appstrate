@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The models of a configuration (or of the instance), as chips: the default marked « défaut », an
- * unpriced one flagged. A chip opens the model's form when the caller may edit it; otherwise it is
- * plain text.
- */
+/** A configuration's (or the instance's) models as chips; a chip opens its form with `onOpen`. */
 
 import { useTranslation } from "react-i18next";
 import { TriangleAlert } from "lucide-react";

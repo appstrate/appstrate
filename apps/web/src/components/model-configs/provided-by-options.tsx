@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * « Qui fournit la connexion » of a model configuration: the organization (one connection for
- * every caller, schedules and the default model included) or each member (their own, for
- * themselves only). Each option says what it entails, so choosing it at creation and changing
- * it later read the same.
- */
+/** « Qui fournit la connexion »: one card per side, saying what it entails (creation and change). */
 
 import { useTranslation } from "react-i18next";
 import {
@@ -58,7 +53,6 @@ export function ProvidedByOptions({
         disabled={disabled}
         onValueChange={(next) => onValueChange(next as ProvidedBy)}
       >
-        {/* Choice cards: the label wraps its field, which draws the card and its checked state. */}
         {OPTIONS.map((option) => (
           <FieldLabel key={option.value} htmlFor={`${idPrefix}-provided-by-${option.value}`}>
             <Field orientation="horizontal">

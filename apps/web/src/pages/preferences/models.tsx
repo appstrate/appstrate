@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Preferences › Models: the organization's configurations, one row each, in one of three states
- * (`personalServing`): « Fourni par l'organisation » (nothing to do; the state badge when its
- * connection is missing or dead), « Ma connexion · <account> » (its menu), or « À connecter »
- * with « Connecter » (a configuration each member provides, the caller's own connection missing;
- * why not, for a caller who may not connect). A personal connection left on a configuration the
- * organization provides serves nothing: « Inutilisée », and its row offers to delete each one.
+ * Preferences › Models: the organization's configurations, one row each, in one of the three
+ * states of `personalServing`. A personal connection left on a configuration the organization
+ * provides is « Inutilisée », and its row offers to delete it.
  */
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
-import { KeyRound, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { KeyRound, Trash2 } from "lucide-react";
 import { Badge } from "@appstrate/ui/components/badge";
 import {
   Item,
@@ -30,6 +27,7 @@ import { InlineEditableLabel } from "../../components/inline-editable-label";
 import { ModelsPageSkeleton } from "../../components/loading-skeletons";
 import { ConnectMenu } from "../../components/model-configs/connect-menu";
 import { ConfigLogo, ConfigStateBadge } from "../../components/model-configs/model-config-row";
+import { connectionActions } from "../../components/model-configs/connection-actions";
 import {
   MODEL_ROW_ACTIONS,
   MODEL_ROW_ITEM,
@@ -41,14 +39,13 @@ import { useModelConfigs } from "../../hooks/use-model-configs";
 import {
   useModelProviderCredentials,
   useProvidersRegistry,
-  useUpdateModelProviderCredential,
+  useRenameModelProviderCredential,
   type ModelProviderCredentialInfo,
   type ProviderRegistryEntry,
 } from "../../hooks/use-model-provider-credentials";
 import { usePermissions } from "../../hooks/use-permissions";
 import {
   connectChoices,
-  connectionLabelBody,
   personalServing,
   type ConfigState,
   type ConnectChoice,
@@ -67,7 +64,7 @@ export function PreferencesModelsPage() {
   const credentialsQuery = useModelProviderCredentials();
   const registryQuery = useProvidersRegistry();
   const registry = registryQuery.data;
-  const updateCredential = useUpdateModelProviderCredential();
+  const renameCredential = useRenameModelProviderCredential();
 
   const [connecting, setConnecting] = useState<ConnectionFormTarget | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ModelProviderCredentialInfo | null>(null);
@@ -75,8 +72,7 @@ export function PreferencesModelsPage() {
   const own = ownPersonalCredentials(credentialsQuery.data ?? [], userId);
   const configs = configsQuery.data;
   const error = configsQuery.error ?? credentialsQuery.error ?? registryQuery.error;
-  // A row drawn before the caller's connections and the registry would offer « Connecter » to
-  // someone who already has a connection.
+  // Drawn before the caller's connections, a row would offer « Connecter » to one who has one.
   const loading = !configs || credentialsQuery.isLoading || registryQuery.isLoading;
 
   return (
@@ -115,13 +111,7 @@ export function PreferencesModelsPage() {
                   ownerType: "user",
                 })
               }
-              onRename={async (credential, label) => {
-                // A refusal is toasted by the mutation cache; the rejection keeps the label typed.
-                await updateCredential.mutateAsync({
-                  params: { path: { id: credential.id } },
-                  body: connectionLabelBody(label),
-                });
-              }}
+              onRename={renameCredential}
               onReplace={(credential) => setConnecting({ kind: "edit", credential })}
               onDelete={setConfirmDelete}
             />
@@ -170,8 +160,6 @@ function PersonalConfigRow({
   const [renaming, setRenaming] = useState(false);
   const serving = personalServing(config, own);
   const mine = serving.by === "mine" ? serving.connection : null;
-  const allowed = new Set(mine?.allowed_actions ?? []);
-  const subscription = mine?.authMode === "oauth2";
   const unused = serving.by === "org" ? serving.unused : [];
 
   const description =
@@ -188,7 +176,6 @@ function PersonalConfigRow({
           );
 
   return (
-    // The container the row's layout answers to: its own width, not the screen's.
     <div className="@container/row" data-row>
       <Item variant="outline" size="sm" className={MODEL_ROW_ITEM}>
         <ConfigLogo provider={provider} />
@@ -202,7 +189,7 @@ function PersonalConfigRow({
             {mine && renaming ? (
               <InlineEditableLabel
                 value={mine.label}
-                editable={allowed.has("edit")}
+                editable={mine.allowed_actions.includes("edit")}
                 editing={renaming}
                 onEditingChange={setRenaming}
                 onSave={(label) => onRename(mine, label)}
@@ -231,11 +218,7 @@ function PersonalConfigRow({
           {serving.by === "none" && (
             <>
               <ConfigStateBadge state="connect" />
-              <ConnectMenu
-                choices={choices}
-                label={t("modelConfigs.connect.action")}
-                onPick={onConnect}
-              />
+              <ConnectMenu choices={choices} onPick={onConnect} />
             </>
           )}
           {mine && (
@@ -243,32 +226,11 @@ function PersonalConfigRow({
               <TableRowActions
                 menuLabel={t("modelConfigs.connections.menu", { label: mine.label })}
                 renaming={renaming}
-                actions={[
-                  {
-                    id: "rename",
-                    icon: Pencil,
-                    label: t("btn.rename", { ns: "common" }),
-                    onSelect: () => setRenaming(true),
-                    hidden: !allowed.has("edit"),
-                  },
-                  {
-                    id: "replace",
-                    icon: subscription ? RefreshCw : KeyRound,
-                    label: subscription
-                      ? t("modelConfigs.connect.reconnect")
-                      : t("credentials.edit"),
-                    onSelect: () => onReplace(mine),
-                    hidden: subscription ? !allowed.has("reconnect") : !allowed.has("edit"),
-                  },
-                  {
-                    id: "delete",
-                    icon: Trash2,
-                    label: t("btn.delete", { ns: "common" }),
-                    onSelect: () => onDelete(mine),
-                    destructive: true,
-                    hidden: !allowed.has("delete"),
-                  },
-                ]}
+                actions={connectionActions(t, mine, {
+                  onRename: () => setRenaming(true),
+                  onReplace,
+                  onDelete,
+                })}
               />
             </div>
           )}

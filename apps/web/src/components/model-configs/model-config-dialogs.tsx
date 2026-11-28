@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The forms of a configuration itself: « Ajouter une configuration » (a service of the registry;
- * a gateway's endpoint; its label; who provides the connection), a gateway's « Modifier
- * l'endpoint » and « Changer qui fournit la connexion ». A service that already has its
- * configuration is not made twice: the form offers to open it, and so does the server's
- * `409 model_config_exists`.
+ * The forms of a configuration itself: « Ajouter une configuration », a gateway's « Modifier
+ * l'endpoint » and « Changer qui fournit la connexion ».
  */
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
@@ -39,6 +37,14 @@ interface AddFields {
   baseUrl: string;
 }
 
+const validateBaseUrl = (t: TFunction, v: string) =>
+  !v.trim()
+    ? t("validation.required", { ns: "common" })
+    : parsesAsUrl(v)
+      ? undefined
+      : t("validation.urlFormat", { ns: "common" });
+
+/** A service already configured is not made twice: the form, like `409 model_config_exists`, opens it. */
 export function AddModelConfigDialog({
   registry,
   configs,
@@ -98,12 +104,6 @@ export function AddModelConfigDialog({
     );
   });
 
-  const baseUrlValidate = (v: string) => {
-    if (!gateway) return undefined;
-    if (!v.trim()) return t("validation.required", { ns: "common" });
-    return parsesAsUrl(v) ? undefined : t("validation.urlFormat", { ns: "common" });
-  };
-
   return (
     <FormModal
       onClose={onClose}
@@ -152,7 +152,9 @@ export function AddModelConfigDialog({
             providers={registry.filter((p) => p.baseUrlOverridable)}
             provider={provider}
             onApiTypeChange={(entry) => pick(entry.providerId)}
-            baseUrlProps={register("baseUrl", { validate: baseUrlValidate })}
+            baseUrlProps={register("baseUrl", {
+              validate: (v) => (gateway ? validateBaseUrl(t, v) : undefined),
+            })}
             baseUrlError={showError("baseUrl") ? errors.baseUrl?.message : undefined}
           />
           <FormItem
@@ -211,26 +213,14 @@ export function ModelConfigEndpointDialog({
         provider={provider}
         onApiTypeChange={() => {}}
         providerLocked
-        baseUrlProps={register("baseUrl", {
-          validate: (v) =>
-            !v.trim()
-              ? t("validation.required", { ns: "common" })
-              : parsesAsUrl(v)
-                ? undefined
-                : t("validation.urlFormat", { ns: "common" }),
-        })}
+        baseUrlProps={register("baseUrl", { validate: (v) => validateBaseUrl(t, v) })}
         baseUrlError={showError("baseUrl") ? errors.baseUrl?.message : undefined}
       />
     </FormModal>
   );
 }
 
-/**
- * « Changer qui fournit la connexion »: the other side, saved by a `PATCH`. The server refuses it
- * while the side being left still holds connections, or, toward the members, while the
- * configuration backs an alias or the organization default: the refusal stays in the dialog,
- * with its count, until the person fixes it or leaves.
- */
+/** « Changer qui fournit la connexion »: a refusal (`providedByRefusalOf`) stays in the dialog. */
 export function ModelConfigProvidedByDialog({
   config,
   onClose,
@@ -271,10 +261,7 @@ export function ModelConfigProvidedByDialog({
   );
 }
 
-/**
- * The fields of « Changer qui fournit la connexion » without the dialog chrome (a dialog renders
- * nothing without a DOM): the two sides, what leaving the organization costs, and the refusal.
- */
+/** The dialog's fields without its chrome, which renders nothing without a DOM (tests). */
 export function ModelConfigProvidedByBody({
   config,
   value,

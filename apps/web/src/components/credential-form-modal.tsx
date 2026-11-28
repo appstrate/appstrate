@@ -2,12 +2,8 @@
 
 /**
  * A connection of a model configuration: an API key typed here, or a subscription paired through
- * the helper (`PairingModal`). A new connection joins its configuration, owned by the
- * organization or by the caller; an existing key is changed in place, an existing subscription
- * re-paired. Renaming is never done here (`InlineEditableLabel`), nor is the configuration's
- * endpoint: a connection carries only its secret.
- *
- * The form owns its write: its refusal is shown under the field, never toasted.
+ * `PairingModal`. It carries only its secret: the label is renamed inline, the endpoint is the
+ * configuration's. Its refusal is shown in the form, never toasted.
  */
 
 import { PendingButton } from "@/components/app-ui/pending-button";
@@ -36,7 +32,7 @@ import { TestResultSpan } from "./test-result-span";
 export type ConnectionFormTarget =
   | {
       kind: "create";
-      config: Pick<ModelConfigInfo, "id" | "label" | "base_url">;
+      config: Pick<ModelConfigInfo, "id" | "label">;
       provider: ProviderRegistryEntry;
       ownerType: "org" | "user";
     }
@@ -204,8 +200,7 @@ function ApiKeyForm({ target, onClose }: { target: ConnectionFormTarget; onClose
           placeholder={t("credentials.form.apiKeyPlaceholder")}
         />
       </FormItem>
-      {/* Its own line in the body: a refusal is a sentence, and beside the footer's buttons it
-          pushed « Annuler » and « Enregistrer » out of the dialog. */}
+      {/* In the body: beside the footer's buttons, a long refusal pushed them out of the dialog. */}
       {testResult && (
         <div role="status">
           <TestResultSpan

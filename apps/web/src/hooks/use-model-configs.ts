@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The organization's model configurations (`/api/model-configs`): a provider family, its
- * endpoint (a gateway's), its models and who provides its connection. A write to a
- * configuration changes the models it lists and the connections it accepts: every path is
- * read again.
- */
+/** The organization's model configurations; a write rereads every model path. */
 
 import type { MutationMeta } from "@tanstack/react-query";
 import { $api } from "../api/client";

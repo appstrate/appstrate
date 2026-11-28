@@ -1,16 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Settings › Models: the organization's default model, then its model configurations, then the
- * instance's own models.
- *
- * A **configuration** is a service the organization set up (its label, a gateway's endpoint, its
- * models, who provides the connection); the **connections** of that side (the organization's, or
- * each member's own) serve its models (`lib/model-configs.ts`). One row per configuration, collapsed to
- * its state and the repair it needs, open on its connections and models.
- *
- * A model's own deeds (test, delete, its finer settings) are in its form, opened from its chip or
- * from « Choisir les modèles ».
+ * Settings › Models: the organization's default model, then its model configurations
+ * (`lib/model-configs.ts`), then the instance's own models. A model's own deeds are in its form,
+ * opened from its chip or from « Choisir les modèles ».
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -34,7 +27,7 @@ import {
 import {
   useModelProviderCredentials,
   useProvidersRegistry,
-  useUpdateModelProviderCredential,
+  useRenameModelProviderCredential,
   type ModelProviderCredentialInfo,
 } from "../../hooks/use-model-provider-credentials";
 import {
@@ -64,7 +57,6 @@ import { authStore } from "../../stores/auth-store";
 import {
   configUpdateBody,
   connectChoices,
-  connectionLabelBody,
   connectionsOfConfig,
   isSystemModel,
   modelsOfConfig,
@@ -96,11 +88,10 @@ export function OrgSettingsModelsPage() {
 
   const updateConfig = useUpdateModelConfig();
   const deleteConfig = useDeleteModelConfig();
-  const updateCredential = useUpdateModelProviderCredential();
+  const renameCredential = useRenameModelProviderCredential();
   const deleteModel = useDeleteModel();
 
   const [adding, setAdding] = useState(false);
-  /** The rows the person opened, and the configuration just made or asked for (opened, shown). */
   const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set());
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [choosingId, setChoosingId] = useState<string | null>(null);
@@ -111,7 +102,6 @@ export function OrgSettingsModelsPage() {
   const [deletingConnection, setDeletingConnection] = useState<ModelProviderCredentialInfo | null>(
     null,
   );
-  // The form edits what a configuration offers: never a model the instance ships.
   const [editModelId, setEditModelId] = useState<string | null>(null);
   const [deletingModel, setDeletingModel] = useState<OrgModelInfo | null>(null);
 
@@ -229,13 +219,7 @@ export function OrgSettingsModelsPage() {
                   onDelete={() => setDeletingConfigId(config.id)}
                   onChangeProvidedBy={() => setProvidedById(config.id)}
                   connectionDeeds={{
-                    onRename: async (credential, label) => {
-                      // A refusal is toasted by the mutation cache; the rejection keeps the label typed.
-                      await updateCredential.mutateAsync({
-                        params: { path: { id: credential.id } },
-                        body: connectionLabelBody(label),
-                      });
-                    },
+                    onRename: renameCredential,
                     onReplace: (credential) => setConnecting({ kind: "edit", credential }),
                     onDelete: setDeletingConnection,
                   }}

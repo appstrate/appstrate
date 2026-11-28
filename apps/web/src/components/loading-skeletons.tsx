@@ -700,12 +700,9 @@ export function SettingsSkeleton({ rows = 3, className }: { rows?: number; class
 }
 
 /**
- * Settings › Models and Preferences › Models: the default model's row (settings only), the
- * group heading, then the configurations as collapsed rows in their own layout (`row-layout.ts`:
- * logo, label over summary, then the row's controls, under the text in a narrow row). Settings:
- * a badge beside the label (« Chaque membre »), the state badge, the menu and the chevron.
- * Preferences: label over description alone, the state most rows are in (provided by the
- * organization, nothing to do).
+ * Settings › Models (the default model, the heading, collapsed rows with their badges, menu and
+ * chevron) and Preferences › Models (`withDefault={false}`: intro, then label over description,
+ * the state most rows are in). Rows share `row-layout.ts` with the pages.
  */
 export function ModelsPageSkeleton({ withDefault = true }: { withDefault?: boolean }) {
   return (
@@ -718,7 +715,6 @@ export function ModelsPageSkeleton({ withDefault = true }: { withDefault?: boole
           </div>
         </>
       ) : (
-        // Preferences' intro paragraph, above the rows.
         <SkeletonLine className="mb-4 w-3/4 max-w-full text-sm leading-normal" />
       )}
       <div className="flex flex-col gap-2">

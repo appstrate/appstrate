@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Modèle par défaut » of Settings › Models: the model an agent falls back to when it names
- * none. The default also serves schedules, API keys and end users, so only a model an
- * organization connection serves is offered; the others stay in the list, greyed with their
- * reason (`defaultModelGroups`). A default no longer served says so under the setting, the
- * picker being the fix.
+ * « Modèle par défaut » of Settings › Models (`defaultModelGroups`). A default no longer served
+ * says so under the picker.
  */
 
 import { useMemo } from "react";
@@ -32,11 +29,7 @@ export function DefaultModelSetting({
 }: {
   models: readonly OrgModelInfo[];
   configs: readonly ModelConfigInfo[];
-  /**
-   * The connections, when the caller may read them (`model-provider-credentials:read`): the
-   * organization's say which models serve the default. `undefined` when they may not: the
-   * configuration's state decides.
-   */
+  /** `undefined` when the caller may not read them (`model-provider-credentials:read`). */
   credentials: readonly ModelProviderCredentialInfo[] | undefined;
   registry: readonly ProviderRegistryEntry[];
   /** `models:write`; otherwise the default is read, not chosen. */

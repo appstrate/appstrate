@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Connecter » a model configuration, on the side that provides it (`connectChoices`): which
- * kind of secret the configuration accepts. One choice is a plain button; several are a button
- * for the first and a menu for all.
+ * « Connecter » a configuration (`connectChoices`): one choice is a plain button; several are a
+ * button for the first and a menu for all.
  */
 
 import { useTranslation } from "react-i18next";
@@ -20,19 +19,17 @@ import type { ConnectChoice } from "@/lib/model-configs";
 
 export function ConnectMenu({
   choices,
-  label,
   onPick,
   variant = "outline",
 }: {
   choices: readonly ConnectChoice[];
-  /** « Connecter » or « Reconnecter ». */
-  label: string;
   onPick: (choice: ConnectChoice) => void;
   variant?: "default" | "outline";
 }) {
   const { t } = useTranslation("settings");
   const [first] = choices;
   if (!first) return null;
+  const label = t("modelConfigs.connect.action");
   const kind = (choice: ConnectChoice) =>
     choice.provider.authMode === "oauth2"
       ? t("modelConfigs.connect.subscription", { name: choice.provider.displayName })
