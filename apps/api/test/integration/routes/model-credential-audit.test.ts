@@ -106,8 +106,22 @@ describe("model credential audit", () => {
     expect(event!.before).not.toHaveProperty("breakGlass");
   });
 
+  it("records the family configuration a creation without config_id joined", async () => {
+    // The family configuration `beforeEach` seeded (openai's, provided by members).
+    const configId = await seedModelConfigFor(admin.orgId, "openai");
+    const res = await app.request(CREDENTIALS, {
+      method: "POST",
+      headers: authHeaders(member, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ providerId: "openai", api_key: "sk-mine", owner_type: "user" }),
+    });
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const event = await auditFor("model_provider_credential.created", id);
+    expect(event!.after).toMatchObject({ configId });
+  });
+
   it("records a rotation as rotated, and never the key itself", async () => {
-    const id = await createApiKeyCredential({
+    const { id } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: admin.orgId,
       userId: admin.user.id,

@@ -85,7 +85,7 @@ describe("leaving an organization — model provider credentials and pairings", 
   });
 
   it("deletes the leaver's personal credentials and pairings, keeps org credentials, the subscription they connected included", async () => {
-    const orgCredentialId = await createApiKeyCredential({
+    const { id: orgCredentialId } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
@@ -135,7 +135,7 @@ describe("leaving an organization — model provider credentials and pairings", 
       platformUrl: "http://localhost:3000",
       ttlSeconds: 300,
     });
-    const stayerKeyId = await createApiKeyCredential({
+    const { id: stayerKeyId } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: stayer,

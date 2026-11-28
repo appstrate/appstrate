@@ -21,7 +21,6 @@ import {
   writeDefaultModel,
   assertOrgServesDefault,
   configuredModel,
-  aliasIsServable,
   orgServesModel,
   type OrgModelCapabilities,
   seedOrgModelsForConfig,
@@ -47,7 +46,6 @@ import {
 import {
   assertConnectionSide,
   loadModelConfig,
-  modelConfigProvidedBy,
   type ModelConfigRow,
 } from "../services/model-configs.ts";
 import { db } from "@appstrate/db/client";
@@ -230,24 +228,6 @@ function throwOnModelOutsideOffer(providerId: string, modelId: string): void {
   }
 }
 
-/**
- * An alias is served by an organization API-key connection of its configuration only, never by
- * a subscription or a member's own: it lives in an `organization` configuration (409 otherwise).
- */
-async function assertAliasServable(
-  orgId: string,
-  config: ModelConfigRow,
-  modelId: string,
-): Promise<void> {
-  if (config.providedBy === "members") throw modelConfigProvidedBy("members");
-  if (!(await aliasIsServable(orgId, config, modelId))) {
-    throw invalidRequest(
-      "An aliased model is served by an organization API-key connection of its configuration, and none serves it: connect one first.",
-      "aliased",
-    );
-  }
-}
-
 /** The fields of a model to create that its configuration does not decide. */
 type ModelCreateFields = Omit<z.infer<typeof createModelSchema>, "config_id">;
 
@@ -275,7 +255,8 @@ async function prepareModelCreate(
   const providerId = config.providerId;
   const { modelId, input, contextWindow, maxTokens, reasoning, cost, aliased } = data;
   throwOnModelOutsideOffer(providerId, modelId);
-  // Model-alias guards — shared invariant rule:
+  // Model-alias guards — shared invariant rule; what serves the alias is judged in the insert's
+  // transaction (`createOrgModelInConfig`).
   if (aliased) {
     throwOnAliasViolation(
       checkAliasInvariants({
@@ -283,7 +264,6 @@ async function prepareModelCreate(
         authMode: isOAuthModelProvider(providerId) ? "oauth2" : "api_key",
       }),
     );
-    await assertAliasServable(orgId, config, modelId);
   }
   // Token-budget invariant on the EFFECTIVE state: an override omitted
   // from the payload falls back to the live catalog at read/run time, so
@@ -738,10 +718,6 @@ export function createModelsRouter() {
           authMode: isOAuthModelProvider(providerId) ? "oauth2" : "api_key",
         }),
       );
-      // A row that is an alias already stays editable (switched off, relabelled) whatever serves it now.
-      if (!current.aliased || data.modelId !== undefined) {
-        await assertAliasServable(orgId, config, data.modelId ?? current.modelId);
-      }
     }
 
     // The offer and token-budget checks run on the EFFECTIVE post-update

@@ -566,7 +566,7 @@ describe("runner preset", () => {
       inputSettings: { values: { topic: "weekly", tone: LOCKED_VALUE }, locked: ["tone"] },
     });
 
-    const credentialId = await createApiKeyCredential({
+    const { id: credentialId } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: owner.orgId,
       userId: owner.user.id,

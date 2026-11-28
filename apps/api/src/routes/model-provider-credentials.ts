@@ -424,7 +424,7 @@ export function createModelProviderCredentialsRouter() {
     );
 
     try {
-      const id = await createApiKeyCredential({
+      const { id, configId } = await createApiKeyCredential({
         orgId: caller.orgId,
         userId: user.id,
         label,
@@ -441,7 +441,7 @@ export function createModelProviderCredentialsRouter() {
         after: {
           label,
           providerId,
-          configId: data.config_id ?? null,
+          configId,
           ownerType: data.owner_type,
         },
       });

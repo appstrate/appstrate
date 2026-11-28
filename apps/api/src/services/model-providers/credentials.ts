@@ -67,7 +67,7 @@ import { orgPermissions } from "../../lib/permissions.ts";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
 import type { AppEnv } from "../../types/index.ts";
 import { permissionDenied } from "../../middleware/require-permission.ts";
-import { connectionFitsSide, requestPayerUserId, servesModel } from "./credential-chain.ts";
+import { candidateServes, connectionFitsSide, requestPayerUserId } from "./credential-chain.ts";
 
 /**
  * Who is asking about model provider credentials, and what the org grants them.
@@ -282,8 +282,6 @@ interface CredentialMetadata {
   id: string;
   orgId: string;
   providerId: string;
-  /** The configuration the connection serves. */
-  configId: string;
   config: ModelProviderDefinition;
   /** Registry-derived — see {@link DecryptedModelProviderCredentials}. */
   apiShape: ModelApiShape;
@@ -302,7 +300,6 @@ async function selectCredential(
       id: modelProviderCredentials.id,
       orgId: modelProviderCredentials.orgId,
       providerId: modelProviderCredentials.providerId,
-      configId: modelConfigs.id,
       configBaseUrl: modelConfigs.baseUrl,
       credentialsEncrypted: modelProviderCredentials.credentialsEncrypted,
       needsReconnection: modelProviderCredentials.needsReconnection,
@@ -326,7 +323,6 @@ async function selectCredential(
       id: row.id,
       orgId: row.orgId,
       providerId: row.providerId,
-      configId: row.configId,
       config,
       apiShape: config.apiShape,
       baseUrl: effectiveBaseUrl(config, row.configBaseUrl),
@@ -356,34 +352,6 @@ export async function loadCredentialRow(
 
 // ─── Create ────────────────────────────────────────────────────────────────
 
-/**
- * The configuration a new connection is written under, settled in its transaction and held
- * `FOR SHARE` until it commits ({@link resolveConnectionConfig}): the named one (the org's,
- * and the provider fits it), else the provider's family configuration, created when missing
- * and `mayCreateConfig`; it must be provided by the connection's side.
- */
-async function admitConfig(
-  tx: DbOrTx,
-  input: {
-    orgId: string;
-    userId: string;
-    providerId: string;
-    configId?: string;
-    ownerUserId: string | null;
-  },
-  mayCreateConfig: boolean,
-): Promise<string> {
-  const config = await resolveConnectionConfig(
-    tx,
-    input.orgId,
-    input.providerId,
-    input.configId,
-    input,
-    mayCreateConfig,
-  );
-  return config.id;
-}
-
 interface CreateApiKeyCredentialInput {
   orgId: string;
   userId: string;
@@ -398,10 +366,11 @@ interface CreateApiKeyCredentialInput {
   ownerUserId: string | null;
 }
 
+/** The new credential's id, and the configuration it joined (named or its family's). */
 export async function createApiKeyCredential(
   input: CreateApiKeyCredentialInput,
   executor: DbOrTx = db,
-): Promise<string> {
+): Promise<{ id: string; configId: string }> {
   const cfg = getModelProvider(input.providerId);
   if (!cfg) {
     throw new Error(`Unknown providerId: ${input.providerId}`);
@@ -426,7 +395,14 @@ export async function createApiKeyCredential(
     // organization exit holds while it deletes their credentials, so a credential
     // created during the exit cannot outlive it.
     async (tx) => {
-      const configId = await admitConfig(tx, input, input.mayCreateConfig);
+      const { id: configId } = await resolveConnectionConfig(
+        tx,
+        input.orgId,
+        input.providerId,
+        input.configId,
+        input,
+        input.mayCreateConfig,
+      );
       if (ownerUserId && !(await lockOrgMember(tx, input.orgId, ownerUserId))) {
         throw forbidden("Not a member of this organization");
       }
@@ -444,17 +420,17 @@ async function insertCredential(
   values: Omit<typeof modelProviderCredentials.$inferInsert, "configId">,
   admit: (tx: DbOrTx) => Promise<string>,
   executor: DbOrTx = db,
-): Promise<string> {
-  const id = await inTransaction(executor, async (tx) => {
+): Promise<{ id: string; configId: string }> {
+  const created = await inTransaction(executor, async (tx) => {
     const configId = await admit(tx);
     const [row] = await tx
       .insert(modelProviderCredentials)
       .values({ ...values, configId })
       .returning({ id: modelProviderCredentials.id });
-    return row!.id;
+    return { id: row!.id, configId };
   });
   clearResolvedModelCache();
-  return id;
+  return created;
 }
 
 export interface CreateOAuthCredentialInput {
@@ -500,7 +476,7 @@ export async function createOAuthCredential(input: CreateOAuthCredentialInput): 
     ...(input.accountId ? { accountId: input.accountId } : {}),
     ...(input.email ? { email: input.email } : {}),
   };
-  return insertCredential(
+  const { id } = await insertCredential(
     {
       orgId: input.orgId,
       label: input.label,
@@ -519,9 +495,18 @@ export async function createOAuthCredential(input: CreateOAuthCredentialInput): 
       if (!mayCreateCredential(minter, ownerUserId)) {
         throw forbidden("The member who minted this pairing may not create this credential");
       }
-      return admitConfig(tx, input, minter.createsConfigs);
+      const config = await resolveConnectionConfig(
+        tx,
+        input.orgId,
+        input.providerId,
+        input.configId,
+        input,
+        minter.createsConfigs,
+      );
+      return config.id;
     },
   );
+  return id;
 }
 
 interface ReconnectOAuthCredentialInput {
@@ -1231,7 +1216,12 @@ export async function listOrgModelProviderCredentials(
   const now = toISORequired(new Date());
   // The models of each configuration, for what each connection of it can serve.
   const models = await db
-    .select({ id: orgModels.id, configId: orgModels.configId, modelId: orgModels.modelId })
+    .select({
+      id: orgModels.id,
+      configId: orgModels.configId,
+      modelId: orgModels.modelId,
+      aliased: orgModels.aliased,
+    })
     .from(orgModels)
     .where(eq(orgModels.orgId, caller.orgId));
   const rows = await db
@@ -1256,7 +1246,7 @@ export async function listOrgModelProviderCredentials(
         ],
       }),
     );
-  // A connection of the side its configuration is not provided by serves nothing.
+  // The serving order's own rule, a personal connection paying for its owner.
   const servedBy = (r: {
     providerId: string;
     ownerUserId: string | null;
@@ -1264,14 +1254,19 @@ export async function listOrgModelProviderCredentials(
     configProviderId: string;
     providedBy: ModelConfigProvidedBy;
   }) =>
-    connectionFitsSide(r.providedBy, r.ownerUserId)
-      ? models
-          .filter(
-            (m) =>
-              m.configId === r.configId && servesModel(r.providerId, r.configProviderId, m.modelId),
-          )
-          .map((m) => m.id)
-      : [];
+    models
+      .filter(
+        (m) =>
+          m.configId === r.configId &&
+          candidateServes(r, {
+            configProviderId: r.configProviderId,
+            providedBy: r.providedBy,
+            modelId: m.modelId,
+            aliased: m.aliased,
+            payerUserId: r.ownerUserId,
+          }),
+      )
+      .map((m) => m.id);
 
   // Built-in credentials whose EVERY backing model is an alias:
   // hide the binding (apiShape + baseUrl) so the endpoint host doesn't reveal

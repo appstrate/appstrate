@@ -791,6 +791,20 @@ describe("Models API", () => {
   });
 
   describe("PATCH /api/models/:id", () => {
+    it("refuses to make a model of a configuration provided by members an alias — 409, nothing written", async () => {
+      const configId = await seedModelConfigFor(ctx.orgId, "openai", null, "members");
+      const model = await seedOrgModel({ orgId: ctx.orgId, configId, modelId: "gpt-4o" });
+      const res = await app.request(`/api/models/${model.id}`, {
+        method: "PATCH",
+        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ aliased: true, label: "Appstrate Medium" }),
+      });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: "model_config_provided_by_members" });
+      const [row] = await db.select().from(orgModels).where(eq(orgModels.id, model.id));
+      expect(row!.aliased).toBe(false);
+    });
+
     it("refuses to move a model to another configuration or connection — 400, nothing written", async () => {
       const configId = await createGatewayConfig();
       const model = await seedOrgModel({ orgId: ctx.orgId, configId, modelId: "gateway-model" });

@@ -248,7 +248,7 @@ describe("Runs API", () => {
       // Credential with a blank secret — the service layer doesn't enforce a
       // min length (only the create-route Zod schema does), so this models a
       // stub/misconfigured key reaching resolution.
-      const credentialId = await createApiKeyCredential({
+      const { id: credentialId } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: ctx.orgId,
         userId: ctx.user.id,
@@ -327,7 +327,7 @@ describe("Runs API", () => {
     }
 
     async function seedOrgModel(label: string, modelId = "gpt-5.5"): Promise<string> {
-      const credentialId = await createApiKeyCredential({
+      const { id: credentialId } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: ctx.orgId,
         userId: ctx.user.id,

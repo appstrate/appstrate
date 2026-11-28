@@ -108,7 +108,7 @@ async function findConfig(
 }
 
 /** A connection without `config_id` needs a configuration only a `models:write` holder creates. */
-export function modelConfigRequired(providerId: string): ApiError {
+function modelConfigRequired(providerId: string): ApiError {
   return new ApiError({
     status: 409,
     code: "model_config_required",
@@ -161,7 +161,8 @@ interface ConnectionOwner {
 /**
  * The configuration of a non-gateway provider's family. Created when missing only for a
  * caller who may create configurations (`mayCreate`: `models:write`), provided by the side of
- * the connection that creates it; a gateway has no implicit one, its endpoint must be chosen.
+ * the connection that creates it — or, `create: false`, left missing (`null`) for such a caller.
+ * A gateway has no implicit one, its endpoint must be chosen.
  */
 async function ensureModelConfig(
   executor: DbOrTx,
@@ -169,7 +170,8 @@ async function ensureModelConfig(
   providerId: string,
   owner: ConnectionOwner,
   mayCreate: boolean,
-): Promise<ModelConfigRow> {
+  create: boolean,
+): Promise<ModelConfigRow | null> {
   const configProviderId = configProviderOf(providerId);
   if (isGatewayProvider(configProviderId)) {
     throw invalidRequest(
@@ -180,6 +182,7 @@ async function ensureModelConfig(
   const existing = await findConfig(executor, orgId, configProviderId, null, "share");
   if (existing) return existing;
   if (!mayCreate) throw modelConfigRequired(providerId);
+  if (!create) return null;
   await executor
     .insert(modelConfigs)
     .values({
@@ -194,15 +197,6 @@ async function ensureModelConfig(
   const row = await findConfig(executor, orgId, configProviderId, null, "share");
   if (!row) throw new Error("ensureModelConfig: configuration vanished after insert");
   return row;
-}
-
-/** The family configuration of a non-gateway provider, when the org has one (never created). */
-export async function findFamilyConfig(
-  orgId: string,
-  providerId: string,
-  executor: DbOrTx = db,
-): Promise<ModelConfigRow | null> {
-  return findConfig(executor, orgId, configProviderOf(providerId), null);
 }
 
 function connectionProviderMismatch(providerId: string, config: ModelConfigRow): ApiError {
@@ -220,6 +214,8 @@ function connectionProviderMismatch(providerId: string, config: ModelConfigRow):
  * organization) joins: the named one (it must be the org's and fit the provider), else the
  * provider's family configuration, found, or created when `mayCreate` (the caller holds
  * `models:write`) and it is missing. Either way it must be provided by the connection's side.
+ * `create: false` judges without writing (a pairing mint): a family configuration the caller
+ * may create is then `null` while missing.
  * Read `FOR SHARE`: in the transaction that inserts the connection, this holds off a concurrent
  * side or endpoint change until it commits, and {@link updateModelConfig}'s guard then sees it.
  */
@@ -230,10 +226,30 @@ export async function resolveConnectionConfig(
   named: string | null | undefined,
   owner: ConnectionOwner,
   mayCreate: boolean,
-): Promise<ModelConfigRow> {
+  create?: true,
+): Promise<ModelConfigRow>;
+export async function resolveConnectionConfig(
+  executor: DbOrTx,
+  orgId: string,
+  providerId: string,
+  named: string | null | undefined,
+  owner: ConnectionOwner,
+  mayCreate: boolean,
+  create: false,
+): Promise<ModelConfigRow | null>;
+export async function resolveConnectionConfig(
+  executor: DbOrTx,
+  orgId: string,
+  providerId: string,
+  named: string | null | undefined,
+  owner: ConnectionOwner,
+  mayCreate: boolean,
+  create = true,
+): Promise<ModelConfigRow | null> {
   let config: ModelConfigRow | null;
   if (named == null) {
-    config = await ensureModelConfig(executor, orgId, providerId, owner, mayCreate);
+    config = await ensureModelConfig(executor, orgId, providerId, owner, mayCreate, create);
+    if (!config) return null;
   } else {
     config = await loadModelConfig(orgId, named, executor, "share");
     if (!config) throw notFound("Model configuration not found");
@@ -457,9 +473,10 @@ export interface DeletedModelConfig {
  * caller clears the default pointers that named a removed model and audits each removal.
  */
 export async function deleteModelConfig(orgId: string, id: string): Promise<DeletedModelConfig> {
-  const config = await loadModelConfig(orgId, id);
-  if (!config) throw notFound("Model configuration not found");
   const removed = await inTransaction(db, async (tx) => {
+    // Locked first: a connection admitted meanwhile (`FOR SHARE`) commits before the reads below.
+    const config = await loadModelConfig(orgId, id, tx, "update");
+    if (!config) throw notFound("Model configuration not found");
     const connections = await tx
       .select({
         id: modelProviderCredentials.id,
@@ -478,13 +495,14 @@ export async function deleteModelConfig(orgId: string, id: string): Promise<Dele
     await tx
       .delete(modelConfigs)
       .where(scopedWhere(modelConfigs, { orgId, extra: [eq(modelConfigs.id, id)] }));
-    return { connections, models };
+    return {
+      config: { id: config.id, providerId: config.providerId, label: config.label },
+      connections,
+      models,
+    };
   });
   clearResolvedModelCache();
-  return {
-    config: { id: config.id, providerId: config.providerId, label: config.label },
-    ...removed,
-  };
+  return removed;
 }
 
 // ─── Listing ───────────────────────────────────────────────────────────────

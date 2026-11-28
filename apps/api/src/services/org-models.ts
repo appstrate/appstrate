@@ -46,7 +46,7 @@ import {
   servesModel,
   type ConnectionCandidate,
 } from "./model-providers/credential-chain.ts";
-import { loadModelConfig, type ModelConfigRow } from "./model-configs.ts";
+import { loadModelConfig, modelConfigProvidedBy, type ModelConfigRow } from "./model-configs.ts";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import { EncryptionKeyUnavailableError } from "../lib/stored-credential.ts";
 import type { ModelApiShape, PiModelDialect } from "@appstrate/core/sidecar-types";
@@ -317,9 +317,10 @@ async function pickServing<T extends ConnectionCandidate>(
 async function listConfigConnections(
   orgId: string,
   configIds: readonly string[],
+  executor: DbOrTx = db,
 ): Promise<ConfigConnection[]> {
   if (configIds.length === 0) return [];
-  return db
+  return executor
     .select({
       id: modelProviderCredentials.id,
       providerId: modelProviderCredentials.providerId,
@@ -643,6 +644,7 @@ export function configuredModel(
  * Insert a model into `config` (already loaded). `promote` points the org default at it when
  * it is the org's first model: the caller settles it before any transaction with
  * {@link orgServesModel}, since the default is only ever a model an organization connection serves.
+ * An alias is judged here, on the configuration read `FOR SHARE` ({@link assertAliasServable}).
  */
 export async function createOrgModelInConfig(
   orgId: string,
@@ -658,6 +660,8 @@ export async function createOrgModelInConfig(
   // aborts it, so `asDuplicateModel`'s lookup could not run inside.
   try {
     return await inTransaction(executor, async (tx) => {
+      const locked = await lockConfig(tx, orgId, config.id);
+      if (capabilities?.aliased) await assertAliasServable(tx, orgId, locked, modelId);
       const [row] = await tx
         .insert(orgModels)
         .values({
@@ -676,7 +680,9 @@ export async function createOrgModelInConfig(
         })
         .returning({ id: orgModels.id });
 
-      if (promote) await defaultModel.promoteIfFirst(tx, orgId, row!.id);
+      if (promote && locked.providedBy === "organization") {
+        await defaultModel.promoteIfFirst(tx, orgId, row!.id);
+      }
       return row!.id;
     });
   } catch (err) {
@@ -745,6 +751,11 @@ export async function updateOrgModel(
         .where(rowWhere)
         .for("update");
       if (!locked) throw notFound("Model not found");
+      // A row that is an alias already stays editable (switched off, relabelled) whatever serves it now.
+      if ((data.aliased ?? current.aliased) && (!current.aliased || data.modelId !== undefined)) {
+        const config = await lockConfig(tx, orgId, current.configId);
+        await assertAliasServable(tx, orgId, config, data.modelId ?? current.modelId);
+      }
       if (data.enabled === false && (await defaultModel.getDefaultId(orgId, tx)) === modelDbId) {
         throw conflict(
           "model_disabled",
@@ -813,6 +824,7 @@ export async function seedOrgModelsForConfig(
   const promote = await orgServesModel(orgId, config, first.id, false);
 
   return db.transaction(async (tx) => {
+    const locked = await lockConfig(tx, orgId, configId);
     const existing = await tx
       .select({ id: orgModels.id })
       .from(orgModels)
@@ -847,7 +859,7 @@ export async function seedOrgModelsForConfig(
       .returning({ id: orgModels.id });
 
     const promotedDefault =
-      promote && inserted.length > 0
+      promote && locked.providedBy === "organization" && inserted.length > 0
         ? await defaultModel.setDefaultIfUnset(tx, orgId, inserted[0]!.id)
         : false;
 
@@ -898,13 +910,17 @@ export async function assertOrgServesDefault(orgId: string, model: ConfiguredMod
     );
   }
   if (!outcome.served) {
-    throw conflict(
-      "model_org_connection_required",
-      model.providedBy === "members"
-        ? "This model's configuration is provided by each member: pick a model the organization provides."
-        : "The default model serves schedules, API keys and end users, which only an organization connection can pay for. Connect the organization to this model's configuration, or pick another model.",
-    );
+    throw defaultNeedsOrgConnection(model.providedBy);
   }
+}
+
+function defaultNeedsOrgConnection(providedBy: ModelConfigProvidedBy) {
+  return conflict(
+    "model_org_connection_required",
+    providedBy === "members"
+      ? "This model's configuration is provided by each member: pick a model the organization provides."
+      : "The default model serves schedules, API keys and end users, which only an organization connection can pay for. Connect the organization to this model's configuration, or pick another model.",
+  );
 }
 
 /** The candidate connections of `model`'s configuration for `payerUserId`, and what each says. */
@@ -938,22 +954,40 @@ export async function orgServesModel(
 }
 
 /**
- * Whether an organization API-key connection of `config` could serve `modelId` as an alias:
- * the ranking's own rule (an alias is never served by a subscription or a personal connection).
- * Reads the connections, decrypts nothing.
+ * `config` read `FOR SHARE` in the writing transaction: a concurrent side change
+ * (`updateModelConfig`, `FOR UPDATE`) waits for it, or commits first and is seen here.
  */
-export async function aliasIsServable(
+async function lockConfig(tx: Tx, orgId: string, configId: string): Promise<ModelConfigRow> {
+  const config = await loadModelConfig(orgId, configId, tx, "share");
+  if (!config) throw notFound("Model configuration not found");
+  return config;
+}
+
+/**
+ * An alias lives in an `organization` configuration (409) and is served by an organization
+ * API-key connection of it (400): the ranking's own rule. `config` is read under
+ * {@link lockConfig}; reads the connections, decrypts nothing.
+ */
+async function assertAliasServable(
+  tx: Tx,
   orgId: string,
   config: ModelConfigRow,
   modelId: string,
-): Promise<boolean> {
-  const connections = await listConfigConnections(orgId, [config.id]);
-  return candidatesFor(connections, configuredModel(config, modelId, true), null).length > 0;
+): Promise<void> {
+  if (config.providedBy === "members") throw modelConfigProvidedBy("members");
+  const connections = await listConfigConnections(orgId, [config.id], tx);
+  if (candidatesFor(connections, configuredModel(config, modelId, true), null).length === 0) {
+    throw invalidRequest(
+      "An aliased model is served by an organization API-key connection of its configuration, and none serves it: connect one first.",
+      "aliased",
+    );
+  }
 }
 
 /**
  * The write half of {@link setDefaultModel}, inside the caller's transaction: refuses a disabled
- * row (read under its lock), then stores the pointer. `custom` says the id is one of the org's
+ * row (read under its lock) or one of a `members` configuration (read under {@link lockConfig}),
+ * then stores the pointer. `custom` says the id is one of the org's
  * rows (a system id is trusted via the registry). The dead-credential check is the caller's,
  * made before the transaction — it decrypts, which no transaction should wait on.
  */
@@ -968,7 +1002,7 @@ export async function writeDefaultModel(
   // disable is either seen here or sees this pointer.
   if (custom && modelDbId !== null) {
     const [locked] = await tx
-      .select({ enabled: orgModels.enabled })
+      .select({ enabled: orgModels.enabled, configId: orgModels.configId })
       .from(orgModels)
       .where(scopedWhere(orgModels, { orgId, extra: [eq(orgModels.id, modelDbId)] }))
       .for("update");
@@ -977,6 +1011,12 @@ export async function writeDefaultModel(
         "model_disabled",
         "A disabled model cannot be the default model. Enable it, or pick another model.",
       );
+    }
+    if (
+      locked?.configId &&
+      (await lockConfig(tx, orgId, locked.configId)).providedBy === "members"
+    ) {
+      throw defaultNeedsOrgConnection("members");
     }
   }
   // Validate the target before storing it (mirrors the integration set-default

@@ -95,9 +95,25 @@ export interface CandidateQuery {
 }
 
 /**
- * The connections that may serve the model, best first: subscription before API key, then
- * oldest. Pure: no read. `connections` are the configuration's; only its side serves — the
- * organization's for `organization`, the payer's own for `members`.
+ * Whether a connection of the configuration may serve the model: of its side — the
+ * organization's for `organization`, the payer's own for `members` — and fit for the model.
+ */
+export function candidateServes(
+  c: Pick<ConnectionCandidate, "providerId" | "ownerUserId">,
+  query: CandidateQuery,
+): boolean {
+  return (
+    connectionFitsSide(query.providedBy, c.ownerUserId) &&
+    (c.ownerUserId === null || c.ownerUserId === query.payerUserId) &&
+    // A subscription is a bearer swap: neither the proxy nor an alias's body rewrite runs on one.
+    !((query.viaProxy || query.aliased) && isSubscription(c.providerId)) &&
+    servesModel(c.providerId, query.configProviderId, query.modelId)
+  );
+}
+
+/**
+ * The connections that may serve the model ({@link candidateServes}), best first: subscription
+ * before API key, then oldest. Pure: no read. `connections` are the configuration's.
  */
 export function rankCandidates<T extends ConnectionCandidate>(
   connections: readonly T[],
@@ -105,14 +121,7 @@ export function rankCandidates<T extends ConnectionCandidate>(
 ): T[] {
   const rank = (c: T): number => (isSubscription(c.providerId) ? 0 : 1);
   return connections
-    .filter(
-      (c) =>
-        connectionFitsSide(query.providedBy, c.ownerUserId) &&
-        (c.ownerUserId === null || c.ownerUserId === query.payerUserId) &&
-        // A subscription is a bearer swap: neither the proxy nor an alias's body rewrite runs on one.
-        !((query.viaProxy || query.aliased) && isSubscription(c.providerId)) &&
-        servesModel(c.providerId, query.configProviderId, query.modelId),
-    )
+    .filter((c) => candidateServes(c, query))
     .sort((a, b) => rank(a) - rank(b) || a.createdAt.getTime() - b.createdAt.getTime());
 }
 

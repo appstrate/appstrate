@@ -410,7 +410,7 @@ describe("personal model credentials — routes", () => {
 
   describe("editing and deleting", () => {
     it("a member edits its own personal credential", async () => {
-      const id = await createApiKeyCredential({
+      const { id } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: admin.orgId,
         userId: member.user.id,
@@ -429,7 +429,7 @@ describe("personal model credentials — routes", () => {
     });
 
     it("a member cannot edit or delete another member's credential: 404, and it survives", async () => {
-      const id = await createApiKeyCredential({
+      const { id } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: admin.orgId,
         userId: otherMember.user.id,
@@ -457,7 +457,7 @@ describe("personal model credentials — routes", () => {
     });
 
     it("a member cannot edit or delete an organization credential: 404", async () => {
-      const id = await createApiKeyCredential({
+      const { id } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: admin.orgId,
         userId: admin.user.id,
@@ -482,7 +482,7 @@ describe("personal model credentials — routes", () => {
     });
 
     it("the admin deletes a member's personal credential (break-glass)", async () => {
-      const id = await createApiKeyCredential({
+      const { id } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: admin.orgId,
         userId: member.user.id,
@@ -501,7 +501,7 @@ describe("personal model credentials — routes", () => {
     });
 
     it("a member deletes its own personal credential", async () => {
-      const id = await createApiKeyCredential({
+      const { id } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: admin.orgId,
         userId: member.user.id,
@@ -532,7 +532,7 @@ describe("personal model credentials — routes", () => {
         label: "Org key",
         providerId: ORG_KEY_PROVIDER,
         apiKey: "sk-org",
-      });
+      }).then((created) => created.id);
 
     it("a member with connect gets 404 testing an organization credential", async () => {
       const res = await probe(member, await orgKey());
@@ -546,7 +546,7 @@ describe("personal model credentials — routes", () => {
     });
 
     it("a member tests its own personal credential", async () => {
-      const id = await createApiKeyCredential({
+      const { id } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: admin.orgId,
         userId: member.user.id,
@@ -561,7 +561,7 @@ describe("personal model credentials — routes", () => {
     });
 
     it("a member gets 404 testing another member's personal credential", async () => {
-      const id = await createApiKeyCredential({
+      const { id } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: admin.orgId,
         userId: otherMember.user.id,
@@ -574,7 +574,7 @@ describe("personal model credentials — routes", () => {
     });
 
     it("a configuration provided by the organization refuses probes that spend a member's personal key", async () => {
-      const id = await createApiKeyCredential({
+      const { id } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: admin.orgId,
         userId: member.user.id,
@@ -584,7 +584,7 @@ describe("personal model credentials — routes", () => {
         ownerUserId: member.user.id,
       });
       // `discover` needs org write, and a personal credential is visible to its owner alone.
-      const adminOwn = await createApiKeyCredential({
+      const { id: adminOwn } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: admin.orgId,
         userId: admin.user.id,

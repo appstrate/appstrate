@@ -9,8 +9,8 @@
  *   - cross-org reads/updates/deletes are scoped — org A cannot touch org B
  *   - `loadInferenceCredentials` overlays the registry config
  *     (apiShape, defaultBaseUrl, forceStream, rewriteUrlPath)
- *   - `loadInferenceCredentials` honors `baseUrlOverride` only for
- *     providers whose registry entry has `baseUrlOverridable: true`
+ *   - `loadInferenceCredentials` takes the endpoint from the configuration's
+ *     `base_url`, for a gateway only (`baseUrlOverridable: true`)
  *   - rotating an api_key re-encrypts and the old blob stops decrypting
  *   - rotating apiKey on an oauth row throws — the OAuth refresh path is
  *     a separate API surface
@@ -117,7 +117,7 @@ describe("model-provider-credentials service — api_key path", () => {
 
   it("stores an opaque envelope, never the plaintext", async () => {
     const ctx = await createTestContext({ orgSlug: "mpc-svc-apikey" });
-    const id = await createApiKeyCredential({
+    const { id } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
@@ -138,7 +138,7 @@ describe("model-provider-credentials service — api_key path", () => {
 
   it("loadInferenceCredentials overlays the registry config", async () => {
     const ctx = await createTestContext({ orgSlug: "mpc-svc-load-apikey" });
-    const id = await createApiKeyCredential({
+    const { id } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
@@ -222,7 +222,7 @@ describe("model-provider-credentials service — api_key path", () => {
         "openai-compatible",
         "http://localhost:11435",
       );
-      const compatId = await createApiKeyCredential({
+      const { id: compatId } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: ctx.orgId,
         userId: ctx.user.id,
@@ -235,7 +235,7 @@ describe("model-provider-credentials service — api_key path", () => {
       const compatLoad = await loadInferenceCredentials(ctx.orgId, compatId);
       expect(compatLoad!.baseUrl).toBe("http://localhost:11435");
 
-      const openaiId = await createApiKeyCredential({
+      const { id: openaiId } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: ctx.orgId,
         userId: ctx.user.id,
@@ -280,7 +280,7 @@ describe("model-provider-credentials service — api_key path", () => {
 
   it("rotation: updating apiKey re-encrypts; old plaintext stops decrypting", async () => {
     const ctx = await createTestContext({ orgSlug: "mpc-svc-rotate" });
-    const id = await createApiKeyCredential({
+    const { id } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
@@ -307,7 +307,7 @@ describe("model-provider-credentials service — api_key path", () => {
 
   it("metadata-only update leaves the encrypted blob untouched", async () => {
     const ctx = await createTestContext({ orgSlug: "mpc-svc-meta" });
-    const id = await createApiKeyCredential({
+    const { id } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
@@ -337,7 +337,7 @@ describe("model-provider-credentials service — api_key path", () => {
   it("cross-org isolation — load returns null, update and delete are refused", async () => {
     const ctxA = await createTestContext({ orgSlug: "mpc-svc-iso-a" });
     const ctxB = await createTestContext({ orgSlug: "mpc-svc-iso-b" });
-    const id = await createApiKeyCredential({
+    const { id } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: ctxA.orgId,
       userId: ctxA.user.id,
@@ -574,7 +574,7 @@ describe("model-provider-credentials service — upstream rejections of an api k
 
   async function apiKeyCredential(slug: string) {
     const ctx = await createTestContext({ orgSlug: slug });
-    const id = await createApiKeyCredential({
+    const { id } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
@@ -761,7 +761,7 @@ describe("model-provider-credentials service — aggregator + inference loader",
       // blob (`blob === null`, hence `isOauth === false`) rendered as a
       // perfectly healthy credential with no Reconnect button.
       const ctx = await createTestContext({ orgSlug: "agg-list-corrupt" });
-      const apiKeyId = await createApiKeyCredential({
+      const { id: apiKeyId } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: ctx.orgId,
         userId: ctx.user.id,
@@ -798,7 +798,7 @@ describe("model-provider-credentials service — aggregator + inference loader",
     it("shows a credential under a missing kid as it is, 503s inference, and rotates its key", async () => {
       // A missing key is the operator's to restore: no "reconnect" badge, but no secret either.
       const ctx = await createTestContext({ orgSlug: "agg-list-missing-kid" });
-      const apiKeyId = await createApiKeyCredential({
+      const { id: apiKeyId } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: ctx.orgId,
         userId: ctx.user.id,
@@ -830,7 +830,7 @@ describe("model-provider-credentials service — aggregator + inference loader",
     it("returns plaintext only for the owning org (cross-org isolation)", async () => {
       const ctxA = await createTestContext({ orgSlug: "agg-load-iso-a" });
       const ctxB = await createTestContext({ orgSlug: "agg-load-iso-b" });
-      const idA = await createApiKeyCredential({
+      const { id: idA } = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: ctxA.orgId,
         userId: ctxA.user.id,
@@ -997,7 +997,7 @@ describe("model-provider-credentials service — visibility and the personal-cre
     const ctx = await createTestContext({ orgSlug: "mpc-svc-visible" });
     const member = await memberContext(ctx, "member");
     const reader = await memberContext(ctx, "member");
-    const orgCredentialId = await createApiKeyCredential({
+    const { id: orgCredentialId } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
@@ -1055,7 +1055,7 @@ describe("model-provider-credentials service — visibility and the personal-cre
       accessToken: "at",
       refreshToken: "rt",
     });
-    const orgCredentialId = await createApiKeyCredential({
+    const { id: orgCredentialId } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
@@ -1087,7 +1087,7 @@ describe("model-provider-credentials service — visibility and the personal-cre
   it("assertCredentialEditable: deleting takes delete, editing takes write, on org and member rows", async () => {
     const ctx = await createTestContext({ orgSlug: "mpc-svc-editable" });
     const member = await memberContext(ctx, "member");
-    const orgCredentialId = await createApiKeyCredential({
+    const { id: orgCredentialId } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
@@ -1283,7 +1283,7 @@ describe("model-provider-credentials service — membership lock on creation", (
       ).toHaveLength(0);
 
       // Control: the same call for a member of the org succeeds.
-      expect(await createFor(member.user.id)).toEqual(expect.any(String));
+      expect((await createFor(member.user.id)).id).toEqual(expect.any(String));
     } finally {
       seedTestModelProviders();
     }

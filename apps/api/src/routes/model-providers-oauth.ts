@@ -9,12 +9,7 @@ import { requireAnyPermission } from "../middleware/require-permission.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { importOAuthModelProviderConnection } from "../services/model-providers/oauth-flow.ts";
 import { isOAuthModelProvider } from "../services/model-providers/registry.ts";
-import {
-  assertConnectionSide,
-  findFamilyConfig,
-  modelConfigRequired,
-  resolveConnectionConfig,
-} from "../services/model-configs.ts";
+import { assertConnectionSide, resolveConnectionConfig } from "../services/model-configs.ts";
 import { db } from "@appstrate/db/client";
 import {
   cancelPairing,
@@ -303,21 +298,15 @@ export function createModelProvidersOAuthRouter() {
       ownerUserId = resolveCredentialOwner(c, credentialOwnerTypeSchema.parse(input.owner_type));
       // The redeem's own guards: a pairing it would refuse is never minted. The family
       // configuration is created at redeem, not here, so an abandoned pairing leaves none.
-      if (input.config_id) {
-        await resolveConnectionConfig(
-          db,
-          orgId,
-          input.providerId,
-          input.config_id,
-          { userId: user.id, ownerUserId },
-          false,
-        );
-      } else {
-        const family = await findFamilyConfig(orgId, input.providerId);
-        if (family) assertConnectionSide(family.providedBy, ownerUserId);
-        // Only a `models:write` holder's redeem creates the family configuration.
-        else if (!caller.createsConfigs) throw modelConfigRequired(input.providerId);
-      }
+      await resolveConnectionConfig(
+        db,
+        orgId,
+        input.providerId,
+        input.config_id,
+        { userId: user.id, ownerUserId },
+        caller.createsConfigs,
+        false,
+      );
     }
 
     const platformUrl = getEnv().APP_URL;

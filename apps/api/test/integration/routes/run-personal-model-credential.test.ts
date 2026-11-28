@@ -98,7 +98,7 @@ describe("run payer — personal model credentials", () => {
   /** An org-default `gpt-5.5` served by an organization key. Returns the connection id. */
   async function seedOrgDefault(): Promise<string> {
     const configId = await openaiConfig();
-    const credentialId = await createApiKeyCredential({
+    const { id: credentialId } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
@@ -620,7 +620,7 @@ describe("run admission — the credential a run spends is the one admitted", ()
     const configId = await seedModelConfigFor(ctx.orgId, "openai");
     // The member's key stays behind as a leftover of the organization's side.
     await setModelConfigSide(configId, "organization");
-    const orgCredentialId = await createApiKeyCredential({
+    const { id: orgCredentialId } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,

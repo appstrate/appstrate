@@ -91,7 +91,7 @@ describe("schedule payer — organization credentials only", () => {
         providerId: "openai",
         apiKey: "sk-org-test-key",
         configId,
-      }),
+      }).then((created) => created.id),
     );
   }
 
