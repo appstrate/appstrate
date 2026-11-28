@@ -285,6 +285,7 @@ export function ModelConfigProvidedByBody({
         value={value}
         onValueChange={onValueChange}
         disabled={disabled}
+        legendHidden
       />
       {value === "members" && config.provided_by !== "members" && (
         <Alert size="sm" variant="warning">

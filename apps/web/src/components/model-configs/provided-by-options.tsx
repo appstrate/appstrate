@@ -35,17 +35,20 @@ export function ProvidedByOptions({
   onValueChange,
   disabled,
   idPrefix,
+  legendHidden = false,
 }: {
   value: ProvidedBy;
   onValueChange: (value: ProvidedBy) => void;
   disabled?: boolean;
   /** Namespaces the radio ids. */
   idPrefix: string;
+  /** The dialog's title already says it: the legend stays for assistive technology only. */
+  legendHidden?: boolean;
 }) {
   const { t } = useTranslation("settings");
   return (
     <FieldSet className="gap-3" disabled={disabled}>
-      <FieldLegend variant="label" className="mb-0">
+      <FieldLegend variant="label" className={legendHidden ? "sr-only" : "mb-0"}>
         {t("modelConfigs.side.legend")}
       </FieldLegend>
       <RadioGroup

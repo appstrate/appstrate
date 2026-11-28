@@ -289,8 +289,8 @@ export function ModelConfigRow({
 function MembersBadge() {
   const { t } = useTranslation("settings");
   return (
-    <Badge variant="secondary" className="shrink-0">
-      <Users />
+    <Badge variant="secondary" className="shrink-0 gap-1">
+      <Users className="size-3" aria-hidden />
       {t("modelConfigs.side.membersBadge")}
     </Badge>
   );
