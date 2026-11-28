@@ -48,16 +48,14 @@ export function ProvidedByOptions({
   idPrefix: string;
 }) {
   const { t } = useTranslation("settings");
-  const legend = t("modelConfigs.side.legend");
   return (
     <FieldSet className="gap-3" disabled={disabled}>
       <FieldLegend variant="label" className="mb-0">
-        {legend}
+        {t("modelConfigs.side.legend")}
       </FieldLegend>
       <RadioGroup
         value={value}
         disabled={disabled}
-        aria-label={legend}
         onValueChange={(next) => onValueChange(next as ProvidedBy)}
       >
         {/* Choice cards: the label wraps its field, which draws the card and its checked state. */}

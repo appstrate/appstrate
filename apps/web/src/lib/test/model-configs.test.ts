@@ -73,33 +73,45 @@ describe("the models of a configuration", () => {
 
 describe("configState", () => {
   it("is active with a live organization connection", () => {
-    expect(configState(modelConfigFixture())).toBe("active");
+    expect(configState(modelConfigFixture(), [])).toBe("active");
   });
 
   it("asks to reconnect when the organization's connections are dead", () => {
-    expect(configState(modelConfigFixture({ org_connection: "needs_reconnection" }))).toBe(
+    expect(configState(modelConfigFixture({ org_connection: "needs_reconnection" }), [])).toBe(
       "reconnect",
     );
   });
 
   it("is to connect without an organization connection, whatever members hold", () => {
-    expect(
-      configState(modelConfigFixture({ org_connection: "none", personal_connection_count: 2 })),
-    ).toBe("connect");
+    const member = connectionFixture({ owner_type: "user", owner_id: "u1" });
+    expect(configState(modelConfigFixture({ org_connection: "none" }), [member])).toBe("connect");
   });
 
-  it("provided by members: active once a member (or the caller) is connected", () => {
+  describe("provided by members", () => {
     const members = modelConfigFixture({
       provided_by: "members",
       org_connection: "none",
+      own_connection: "none",
       personal_connection_count: 2,
     });
-    expect(configState(members)).toBe("active");
-    expect(configState({ ...members, personal_connection_count: 0 })).toBe("connect");
-    expect(configState({ ...members, personal_connection_count: null })).toBe("connect");
-    expect(
-      configState({ ...members, personal_connection_count: null, own_connection: "active" }),
-    ).toBe("active");
+    const live = connectionFixture({ owner_type: "user", owner_id: "u2" });
+    const dead = { ...live, needs_reconnection: true };
+
+    it("is active once a member's connection the caller reads is live", () => {
+      expect(configState(members, [dead, live])).toBe("active");
+      expect(configState(members, [])).toBe("connect");
+    });
+
+    it("is not active when the members' connections are all dead, whatever their count", () => {
+      expect(configState(members, [dead])).toBe("connect");
+    });
+
+    it("follows the caller's own connection first", () => {
+      expect(configState({ ...members, own_connection: "active" }, [])).toBe("active");
+      expect(configState({ ...members, own_connection: "needs_reconnection" }, [live])).toBe(
+        "reconnect",
+      );
+    });
   });
 });
 
@@ -386,10 +398,25 @@ describe("personalServing", () => {
   const members = modelConfigFixture({ provided_by: "members", org_connection: "none" });
   const mine = connectionFixture({ id: "c_me", owner_type: "user", owner_id: "u1" });
 
-  it("provided by the organization: nothing to do, a personal connection left there unused", () => {
+  it("provided by the organization: nothing to do, every personal connection left there unused", () => {
     const org = modelConfigFixture();
-    expect(personalServing(org, [])).toEqual({ by: "org", unused: null });
-    expect(personalServing(org, [mine])).toEqual({ by: "org", unused: mine });
+    const other = { ...mine, id: "c_me_2" };
+    expect(personalServing(org, [])).toEqual({ by: "org", state: "active", unused: [] });
+    expect(personalServing(org, [mine, other])).toEqual({
+      by: "org",
+      state: "active",
+      unused: [mine, other],
+    });
+  });
+
+  it("provided by the organization: carries the state of its connection", () => {
+    expect(personalServing(modelConfigFixture({ org_connection: "none" }), [])).toMatchObject({
+      by: "org",
+      state: "connect",
+    });
+    expect(
+      personalServing(modelConfigFixture({ org_connection: "needs_reconnection" }), []),
+    ).toMatchObject({ by: "org", state: "reconnect" });
   });
 
   it("names the caller's own live connection", () => {

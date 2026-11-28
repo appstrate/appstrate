@@ -106,15 +106,15 @@ test.describe("Model settings — UI", () => {
     const row = configRow(page, "Anthropic");
     await expect(row.getByText("Chaque membre", { exact: true })).toBeVisible();
     await row.getByRole("button", { name: "Actions de « Anthropic »" }).click();
-    await page.getByRole("menuitem", { name: "Changer qui fournit la connexion…" }).click();
+    await page.getByRole("menuitem", { name: "Changer qui fournit la connexion" }).click();
     const dialog = page.getByRole("dialog", { name: "Qui fournit la connexion de « Anthropic »" });
-    await dialog.getByText("L'organisation fournit la clé", { exact: true }).click();
+    await dialog.getByText("L'organisation fournit la connexion", { exact: true }).click();
     await dialog.getByRole("button", { name: SAVE, exact: true }).click();
 
     // A member still holds a connection: it would serve nothing, so the change waits for its removal.
     await expect(
       dialog.getByText(
-        "1 membre a sa propre connexion. Retirez-la avant de changer : elle ne servirait plus.",
+        "1 connexion de membre est enregistrée. Retirez-la avant de changer : elle ne servirait plus.",
       ),
     ).toBeVisible();
     expect((await configuration(apiClient, configId)).provided_by).toBe("members");

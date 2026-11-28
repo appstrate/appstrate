@@ -174,11 +174,12 @@ describe("models page skeleton", () => {
       expect(count(html, "@container/row")).toBe(3);
       expect(html).toContain("@xl/row:flex-nowrap");
     }
-    // Settings: the menu and the chevron; preferences: « Connecter ».
+    // Settings: a badge beside the label and the state badge, the menu and the chevron.
     expect(count(settings, "size-7")).toBe(6);
+    expect(count(settings, "animate-pulse border-transparent")).toBe(6);
+    // Preferences: label over description alone, as a row the organization provides; its intro first.
     expect(preferences).not.toContain("size-7");
-    // The ConnectMenu is a `sm` button (h-8); preferences also leads with its intro line.
-    expect(count(preferences, "h-8 w-24")).toBe(3);
+    expect(preferences).not.toContain("animate-pulse border-transparent");
     expect(preferences).toContain("mb-4 w-3/4");
     expect(settings).not.toContain("mb-4 w-3/4");
   });

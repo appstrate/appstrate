@@ -45,22 +45,26 @@ export function systemModels(models: readonly OrgModelInfo[]): OrgModelInfo[] {
 /**
  * What a configuration's row says of it. Provided by the organization: `active` (a live
  * organization connection), `reconnect` (they are all dead), `connect` (none). Provided by each
- * member: `active` once a member is connected (the caller, or anyone when the caller may count
- * them), else `connect`.
+ * member: the caller's own connection first (`active`, or `reconnect` when theirs are all dead),
+ * else `active` once another member's connection the caller reads (`personal`) is live, else
+ * `connect`.
  */
 export type ConfigState = "active" | "connect" | "reconnect";
 
 export function configState(
-  config: Pick<
-    ModelConfigInfo,
-    "provided_by" | "org_connection" | "own_connection" | "personal_connection_count"
-  >,
+  config: Pick<ModelConfigInfo, "provided_by" | "org_connection" | "own_connection">,
+  personal: readonly Pick<ModelProviderCredentialInfo, "needs_reconnection">[],
 ): ConfigState {
   if (config.provided_by === "members") {
-    return config.own_connection === "active" || (config.personal_connection_count ?? 0) > 0
-      ? "active"
-      : "connect";
+    if (config.own_connection === "active") return "active";
+    if (config.own_connection === "needs_reconnection") return "reconnect";
+    return personal.some((c) => !c.needs_reconnection) ? "active" : "connect";
   }
+  return orgState(config);
+}
+
+/** The organization's connections of a configuration, as a row state. */
+function orgState(config: Pick<ModelConfigInfo, "org_connection">): ConfigState {
   if (config.org_connection === "active") return "active";
   if (config.org_connection === "needs_reconnection") return "reconnect";
   return "connect";
@@ -113,8 +117,8 @@ export function onlySubscriptions(org: readonly Pick<ModelProviderCredentialInfo
 }
 
 /**
- * The organization connections a row's « Reconnecter » repairs: the dead ones the caller may act
- * on (a subscription re-paired, an API key replaced), as the server's `allowed_actions` say.
+ * The connections a row's « Reconnecter » repairs: the dead ones the caller may act on (a
+ * subscription re-paired, an API key replaced), as the server's `allowed_actions` say.
  */
 export function repairableConnections<
   T extends Pick<
@@ -357,21 +361,24 @@ export function providedByRefusalOf(
 
 /**
  * What Preferences › Models says of a configuration for the caller. Provided by the organization:
- * nothing to do, but a personal connection the caller still holds there (`unused`) serves
- * nothing, and its owner may delete it. Provided by each member: the caller's own connection (a
- * live one first, a subscription before a key, as the server serves), or none yet.
+ * nothing for the caller to do, but the row says whether the organization's connection serves
+ * (`state`), and the personal connections the caller still holds there (`unused`) serve nothing,
+ * their owner may delete them. Provided by each member: the caller's own connection (a live one
+ * first, a subscription before a key, as the server serves), or none yet.
  */
 export type PersonalServing =
-  | { by: "org"; unused: ModelProviderCredentialInfo | null }
+  | { by: "org"; state: ConfigState; unused: ModelProviderCredentialInfo[] }
   | { by: "mine"; connection: ModelProviderCredentialInfo; state: "active" | "reconnect" }
   | { by: "none" };
 
 export function personalServing(
-  config: Pick<ModelConfigInfo, "id" | "provided_by">,
+  config: Pick<ModelConfigInfo, "id" | "provided_by" | "org_connection">,
   own: readonly ModelProviderCredentialInfo[],
 ): PersonalServing {
   const mine = own.filter((c) => c.config_id === config.id);
-  if (config.provided_by === "organization") return { by: "org", unused: mine[0] ?? null };
+  if (config.provided_by === "organization") {
+    return { by: "org", state: orgState(config), unused: mine };
+  }
   const live = preferSubscription(
     mine.filter((c) => !c.needs_reconnection),
     (c) => c.authMode === "oauth2",

@@ -702,8 +702,10 @@ export function SettingsSkeleton({ rows = 3, className }: { rows?: number; class
 /**
  * Settings › Models and Preferences › Models: the default model's row (settings only), the
  * group heading, then the configurations as collapsed rows in their own layout (`row-layout.ts`:
- * logo, label over summary, then the state badge and the row's controls, under the text in a
- * narrow row): the menu and the chevron in settings, « Connecter » in preferences.
+ * logo, label over summary, then the row's controls, under the text in a narrow row). Settings:
+ * a badge beside the label (« Chaque membre »), the state badge, the menu and the chevron.
+ * Preferences: label over description alone, the state most rows are in (provided by the
+ * organization, nothing to do).
  */
 export function ModelsPageSkeleton({ withDefault = true }: { withDefault?: boolean }) {
   return (
@@ -725,21 +727,21 @@ export function ModelsPageSkeleton({ withDefault = true }: { withDefault?: boole
             <div className={cn("flex items-center gap-2.5 px-4 py-3", MODEL_ROW_ITEM)}>
               <Skeleton className="size-8 shrink-0 rounded-sm" />
               <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <SkeletonLine className="w-40 max-w-full text-sm leading-snug" />
+                <div className="flex min-w-0 items-center gap-2">
+                  <SkeletonLine className="w-40 max-w-full text-sm leading-snug" />
+                  {withDefault && <SkeletonBadge className="shrink-0" />}
+                </div>
                 <SkeletonLine className="w-64 max-w-full text-sm leading-normal" />
               </div>
-              <div className={cn("flex items-center gap-2", MODEL_ROW_ACTIONS)}>
-                <SkeletonBadge />
-                {withDefault ? (
+              {withDefault && (
+                <div className={cn("flex items-center gap-2", MODEL_ROW_ACTIONS)}>
+                  <SkeletonBadge />
                   <div className={MODEL_ROW_MENUS}>
                     <Skeleton className="size-7" />
                     <Skeleton className="size-7" />
                   </div>
-                ) : (
-                  // « Connecter », a `sm` button.
-                  <Skeleton className="h-8 w-24 rounded-md" />
-                )}
-              </div>
+                </div>
+              )}
             </div>
           </div>
         ))}

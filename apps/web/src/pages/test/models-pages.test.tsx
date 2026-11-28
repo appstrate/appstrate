@@ -238,13 +238,53 @@ describe("Settings › Models, for an administrator", () => {
     expect(rowOf(html, "Mistral")).toContain(settingsFr["modelConfigs.summary.noOrgConnection"]);
   });
 
+  const camille = connectionFixture({
+    id: "cred_camille",
+    config_id: BY_MEMBERS.id,
+    owner_type: "user",
+    owner_id: "usr_camille",
+    owner_name: "Camille",
+    allowed_actions: ["delete"],
+  });
+
   it("marks a configuration each member provides, counting the members connected", () => {
-    const { html: members } = renderPage("settings", ADMIN, { configs: [SERVED, BY_MEMBERS] });
+    const { html: members } = renderPage("settings", ADMIN, {
+      configs: [SERVED, BY_MEMBERS],
+      credentials: [connectionFixture(), camille],
+    });
     const row = rowOf(members, "OpenAI");
     expect(row).toContain(settingsFr["modelConfigs.side.membersBadge"]);
     expect(row).toContain("3 membres connectés");
     expect(row).toContain(settingsFr["modelConfigs.state.active"]);
     expect(rowOf(members, "Anthropic")).not.toContain(settingsFr["modelConfigs.side.membersBadge"]);
+  });
+
+  it("does not call a members' configuration active when its connections are all dead", () => {
+    const { html } = renderPage("settings", ADMIN, {
+      configs: [BY_MEMBERS],
+      credentials: [{ ...camille, needs_reconnection: true }],
+    });
+    expect(rowOf(html, "OpenAI")).not.toContain(settingsFr["modelConfigs.state.active"]);
+  });
+
+  it("offers the caller « Reconnecter » for their own dead connection", () => {
+    const own = connectionFixture({
+      id: "cred_own_dead",
+      label: "Mon compte",
+      authMode: "oauth2",
+      config_id: BY_MEMBERS.id,
+      owner_type: "user",
+      owner_id: ME,
+      needs_reconnection: true,
+      allowed_actions: ["reconnect", "delete"],
+    });
+    const { html } = renderPage("settings", ADMIN, {
+      configs: [{ ...BY_MEMBERS, own_connection: "needs_reconnection" }],
+      credentials: [own],
+    });
+    const row = rowOf(html, "OpenAI");
+    expect(row).toContain(settingsFr["modelConfigs.state.reconnect"]);
+    expect(row).toContain(`>${settingsFr["modelConfigs.connect.reconnect"]}<`);
   });
 
   it("says why a model of a members' configuration cannot serve as the default", () => {
@@ -287,8 +327,30 @@ describe("Preferences › Models", () => {
     const { html } = renderPage("preferences", ADMIN, { configs, credentials: [] });
     const row = rowOf(html, "Anthropic");
     expect(row).toContain(settingsFr["modelConfigs.preferences.servedByOrg"]);
+    expect(row).not.toContain(settingsFr["modelConfigs.state.connect"]);
     expect(row).not.toContain(connect);
     expect(row).not.toContain("Actions de la connexion");
+  });
+
+  it("does not call ready a configuration the organization has not connected", () => {
+    const missing = { ...SERVED, org_connection: "none" as const };
+    const dead = {
+      ...SERVED,
+      id: "cfg_dead",
+      label: "Morte",
+      org_connection: "needs_reconnection" as const,
+    };
+    const { html } = renderPage("preferences", ADMIN, {
+      configs: [missing, dead],
+      credentials: [],
+    });
+    const row = rowOf(html, "Anthropic");
+    expect(row).toContain(settingsFr["modelConfigs.preferences.servedByOrgMissing"]);
+    expect(row).toContain(settingsFr["modelConfigs.state.connect"]);
+    expect(row).not.toContain(connect);
+    const deadRow = rowOf(html, "Morte");
+    expect(deadRow).toContain(settingsFr["modelConfigs.preferences.servedByOrgDead"]);
+    expect(deadRow).toContain(settingsFr["modelConfigs.state.reconnect"]);
   });
 
   it("asks to connect one's own on a configuration each member provides", () => {
@@ -303,30 +365,51 @@ describe("Preferences › Models", () => {
     const { html } = renderPage("preferences", ADMIN, { configs, credentials: [mine] });
     const row = rowOf(html, "OpenAI");
     expect(row).toContain(
-      settingsFr["modelConfigs.preferences.servedByMine"].replace("{{label}}", "Ma clé"),
+      settingsFr["modelConfigs.preferences.servedByMine"].replace("{{account}}", "Ma clé"),
     );
     expect(row).toContain("Actions de la connexion « Ma clé »");
     expect(row).not.toContain(connect);
   });
 
-  it("offers no way to connect to a member who may not", () => {
-    const { html } = renderPage("preferences", MEMBER, { configs, credentials: [] });
-    expect(rowOf(html, "OpenAI")).not.toContain(connect);
+  it("names a subscription by the account it is paired with", () => {
+    const subscription = { ...mine, authMode: "oauth2" as const, oauth_email: "moi@example.com" };
+    const { html } = renderPage("preferences", ADMIN, { configs, credentials: [subscription] });
+    expect(rowOf(html, "OpenAI")).toContain("Ma connexion · moi@example.com");
   });
 
-  it("offers to delete a personal connection left on a configuration the organization provides", () => {
-    const leftover = connectionFixture({
-      id: "cred_left",
-      label: "Ma vieille clé",
-      owner_type: "user",
-      owner_id: ME,
-      owner_name: "Moi",
-      allowed_actions: ["delete"],
+  it("tells a member who may not connect why, with no way to connect", () => {
+    const { html } = renderPage("preferences", MEMBER, { configs, credentials: [] });
+    const row = rowOf(html, "OpenAI");
+    expect(row).not.toContain(connect);
+    expect(row).not.toContain(settingsFr["modelConfigs.preferences.servedByNone"]);
+    expect(row).toContain(settingsFr["modelConfigs.preferences.servedByNoneAskAdmin"]);
+  });
+
+  it("flags every personal connection left on a configuration the organization provides as unused", () => {
+    const leftover = (id: string, label: string) =>
+      connectionFixture({
+        id,
+        label,
+        owner_type: "user",
+        owner_id: ME,
+        owner_name: "Moi",
+        allowed_actions: ["delete"],
+      });
+    const { html } = renderPage("preferences", ADMIN, {
+      configs,
+      credentials: [leftover("cred_left", "Ma vieille clé"), leftover("cred_left_2", "Mon compte")],
     });
-    const { html } = renderPage("preferences", ADMIN, { configs, credentials: [leftover] });
     const row = rowOf(html, "Anthropic");
     expect(row).toContain(settingsFr["modelConfigs.preferences.servedByOrg"]);
-    expect(row).toContain("Actions de la connexion « Ma vieille clé »");
+    expect(row).toContain(settingsFr["modelConfigs.connections.unused"]);
+    expect(row).toContain(
+      settingsFr["modelConfigs.preferences.unused_other"].replace(
+        "{{labels}}",
+        "Ma vieille clé, Mon compte",
+      ),
+    );
+    // One menu for the row, a deletion per leftover (portalled: its trigger is what renders).
+    expect(row).toContain("Actions de « Anthropic »");
   });
 });
 

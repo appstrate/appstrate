@@ -2,16 +2,18 @@
 
 /**
  * Preferences › Models: the organization's configurations, one row each, in one of three states
- * (`personalServing`): « Fourni par l'organisation » (nothing to do), « Ma connexion · <label> »
- * (its menu), or « À connecter » with « Connecter » (a configuration each member provides, the
- * caller's own connection missing). A personal connection left on a configuration the
- * organization provides serves nothing: its row offers to delete it.
+ * (`personalServing`): « Fourni par l'organisation » (nothing to do; the state badge when its
+ * connection is missing or dead), « Ma connexion · <account> » (its menu), or « À connecter »
+ * with « Connecter » (a configuration each member provides, the caller's own connection missing;
+ * why not, for a caller who may not connect). A personal connection left on a configuration the
+ * organization provides serves nothing: « Inutilisée », and its row offers to delete each one.
  */
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { KeyRound, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { Badge } from "@appstrate/ui/components/badge";
 import {
   Item,
   ItemActions,
@@ -48,6 +50,7 @@ import {
   connectChoices,
   connectionLabelBody,
   personalServing,
+  type ConfigState,
   type ConnectChoice,
   type ModelConfigInfo,
 } from "../../lib/model-configs";
@@ -97,6 +100,7 @@ export function PreferencesModelsPage() {
               config={config}
               provider={registry?.find((p) => p.providerId === config.provider_id)}
               own={own}
+              canConnect={canConnect}
               choices={connectChoices(
                 config,
                 registry ?? [],
@@ -144,6 +148,7 @@ function PersonalConfigRow({
   config,
   provider,
   own,
+  canConnect,
   choices,
   onConnect,
   onRename,
@@ -153,6 +158,8 @@ function PersonalConfigRow({
   config: ModelConfigInfo;
   provider: ProviderRegistryEntry | undefined;
   own: readonly ModelProviderCredentialInfo[];
+  /** `model-provider-credentials:connect`: the caller may bring their own connection. */
+  canConnect: boolean;
   choices: readonly ConnectChoice[];
   onConnect: (choice: ConnectChoice) => void;
   onRename: (credential: ModelProviderCredentialInfo, label: string) => Promise<void>;
@@ -165,14 +172,20 @@ function PersonalConfigRow({
   const mine = serving.by === "mine" ? serving.connection : null;
   const allowed = new Set(mine?.allowed_actions ?? []);
   const subscription = mine?.authMode === "oauth2";
-  const unused = serving.by === "org" ? serving.unused : null;
+  const unused = serving.by === "org" ? serving.unused : [];
 
   const description =
     serving.by === "mine"
-      ? t("modelConfigs.preferences.servedByMine", { label: serving.connection.label })
+      ? t("modelConfigs.preferences.servedByMine", {
+          account: serving.connection.oauth_email ?? serving.connection.label,
+        })
       : serving.by === "org"
-        ? t("modelConfigs.preferences.servedByOrg")
-        : t("modelConfigs.preferences.servedByNone");
+        ? t(ORG_SERVING[serving.state])
+        : t(
+            canConnect
+              ? "modelConfigs.preferences.servedByNone"
+              : "modelConfigs.preferences.servedByNoneAskAdmin",
+          );
 
   return (
     // The container the row's layout answers to: its own width, not the screen's.
@@ -198,8 +211,22 @@ function PersonalConfigRow({
               description
             )}
           </ItemDescription>
+          {unused.length > 0 && (
+            <ItemDescription>
+              {t("modelConfigs.preferences.unused", {
+                count: unused.length,
+                labels: unused.map((c) => c.label).join(", "),
+              })}
+            </ItemDescription>
+          )}
         </ItemContent>
         <ItemActions className={MODEL_ROW_ACTIONS}>
+          {serving.by === "org" && serving.state !== "active" && (
+            <ConfigStateBadge state={serving.state} />
+          )}
+          {unused.length > 0 && (
+            <Badge variant="secondary">{t("modelConfigs.connections.unused")}</Badge>
+          )}
           {serving.by === "mine" && <ConfigStateBadge state={serving.state} />}
           {serving.by === "none" && (
             <>
@@ -245,20 +272,18 @@ function PersonalConfigRow({
               />
             </div>
           )}
-          {unused && (
+          {unused.length > 0 && (
             <div className={MODEL_ROW_MENUS}>
               <TableRowActions
-                menuLabel={t("modelConfigs.connections.menu", { label: unused.label })}
-                actions={[
-                  {
-                    id: "delete-unused",
-                    icon: Trash2,
-                    label: t("modelConfigs.preferences.deleteUnused"),
-                    onSelect: () => onDelete(unused),
-                    destructive: true,
-                    hidden: !unused.allowed_actions.includes("delete"),
-                  },
-                ]}
+                menuLabel={t("modelConfigs.menu", { label: config.label })}
+                actions={unused.map((credential) => ({
+                  id: `delete-${credential.id}`,
+                  icon: Trash2,
+                  label: t("modelConfigs.preferences.deleteUnused", { label: credential.label }),
+                  onSelect: () => onDelete(credential),
+                  destructive: true,
+                  hidden: !credential.allowed_actions.includes("delete"),
+                }))}
               />
             </div>
           )}
@@ -267,3 +292,10 @@ function PersonalConfigRow({
     </div>
   );
 }
+
+/** What a configuration the organization provides says, by the state of its connection. */
+const ORG_SERVING: Record<ConfigState, string> = {
+  active: "modelConfigs.preferences.servedByOrg",
+  connect: "modelConfigs.preferences.servedByOrgMissing",
+  reconnect: "modelConfigs.preferences.servedByOrgDead",
+};

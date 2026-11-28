@@ -102,6 +102,8 @@ Only a signed-in user pays from a personal connection. API keys, end-users, sche
 - `409 model_config_holds_aliases` when switching to `members` while aliased models belong to the configuration (the problem carries `alias_count`).
 - `409 model_config_holds_default_model` when switching to `members` while one of its models is the organization default.
 
+Nothing else blocks a switch to `members`, though it takes the configuration's models away from schedules, API-key runs and agents running without a member: they fail with `409 model_credential_required` from then on. The **Settings › Models** dialog warns about it before saving.
+
 ## System models and organization models
 
 An operator can offer models to every organization with the `SYSTEM_PROVIDER_KEYS` environment variable: a JSON array of provider credentials, each with the models it exposes. System models appear in `GET /api/models` next to the organization's own. You cannot bind your own models to a system credential: to add models for your organization, create your own credential.

@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
+import { FieldError } from "@appstrate/ui/components/field";
 import { FormItem } from "@/components/app-ui/form-item";
 import { useAppForm } from "../../hooks/use-app-form";
 import { useCreateModelConfig, useUpdateModelConfig } from "../../hooks/use-model-configs";
@@ -240,7 +241,6 @@ export function ModelConfigProvidedByDialog({
   const { t } = useTranslation(["settings", "common"]);
   const update = useUpdateModelConfig({ errorHandledByCaller: true });
   const [providedBy, setProvidedBy] = useState(config.provided_by);
-  const refusal = update.error ? providedByRefusalOf(update.error, providedBy) : null;
 
   return (
     <FormModal
@@ -253,27 +253,66 @@ export function ModelConfigProvidedByDialog({
           { onSuccess: onClose },
         );
       }}
-      error={
-        refusal
-          ? "count" in refusal
-            ? t(refusal.key, { count: refusal.count })
-            : t(refusal.key)
-          : update.error
-            ? errorMessage(update.error)
-            : null
-      }
       isPending={update.isPending}
       submitLabel={t("btn.save", { ns: "common" })}
       submitDisabled={providedBy === config.provided_by}
     >
-      <ProvidedByOptions
-        idPrefix={`cfg-side-${config.id}`}
+      <ModelConfigProvidedByBody
+        config={config}
         value={providedBy}
         onValueChange={(next) => {
           update.reset();
           setProvidedBy(next);
         }}
+        disabled={update.isPending}
+        error={update.error}
       />
     </FormModal>
+  );
+}
+
+/**
+ * The fields of « Changer qui fournit la connexion » without the dialog chrome (a dialog renders
+ * nothing without a DOM): the two sides, what leaving the organization costs, and the refusal.
+ */
+export function ModelConfigProvidedByBody({
+  config,
+  value,
+  onValueChange,
+  disabled,
+  error,
+}: {
+  config: ModelConfigInfo;
+  value: ModelConfigInfo["provided_by"];
+  onValueChange: (value: ModelConfigInfo["provided_by"]) => void;
+  disabled: boolean;
+  /** The last save's failure, `null` when none. */
+  error: unknown;
+}) {
+  const { t } = useTranslation(["settings", "common"]);
+  const refusal = error ? providedByRefusalOf(error, value) : null;
+  return (
+    <>
+      <ProvidedByOptions
+        idPrefix={`cfg-side-${config.id}`}
+        value={value}
+        onValueChange={onValueChange}
+        disabled={disabled}
+      />
+      {value === "members" && config.provided_by !== "members" && (
+        <Alert size="sm" variant="warning">
+          <AlertDescription>{t("modelConfigs.side.toMembers")}</AlertDescription>
+        </Alert>
+      )}
+      <FieldError>
+        {refusal
+          ? "count" in refusal
+            ? t(refusal.key, { count: refusal.count })
+            : t(refusal.key)
+          : error
+            ? errorMessage(error)
+            : null}
+      </FieldError>
+    </>
   );
 }

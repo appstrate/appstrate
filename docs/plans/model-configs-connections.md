@@ -73,8 +73,8 @@ Actées :
 - D1 — configuration sans connexion d'org : avertissement « les planifications et l'API ne peuvent pas
   utiliser ces modèles ».
 - D2 — modèle par défaut en tête de page, sélecteur groupé par configuration.
-- D3 — deux gestes libellés (« Connecter pour l'organisation », « Utiliser ma clé »), qui paie écrit
-  sous chacun.
+- D3 — ~~deux gestes libellés (« Connecter pour l'organisation », « Utiliser ma clé »), qui paie écrit
+  sous chacun.~~ Remplacée par D6 : une configuration n'a qu'un côté, donc un seul geste de connexion.
 - D4 — abonnement autorisé en connexion d'org.
 - D5 — unification par famille de catalogue.
 - D6 — par configuration, exactement un côté fournit (2026-11-28). L'ordre de service d'origine
@@ -260,9 +260,17 @@ Remplace `ProviderModelsModal`, `PersonalModelsModal`, `NewProviderModelsModal`.
 
 ### Préférences › Modèles (membre)
 
-Liste des configurations ouvertes au membre. Chaque ligne dit qui sert (« connexion de
-l'organisation », « ma connexion ») et offre « Utiliser ma clé » si autorisé. Même forme que
-Préférences › Connexions.
+Toutes les configurations de l'organisation, une ligne chacune, dans l'un de trois états (D6) :
+
+- « Fourni par l'organisation » : rien à faire ; le badge d'état et « demandez à un administrateur »
+  quand sa connexion manque ou est morte.
+- « Ma connexion · <compte> » : la connexion du membre (le compte de l'abonnement, ou le libellé de la
+  clé), son badge d'état et son menu.
+- « À connecter » + « Connecter » : configuration fournie par chaque membre, sans connexion du membre ;
+  sans le droit de connecter, la ligne dit de le demander à un administrateur.
+
+Une connexion perso restée sur une configuration fournie par l'organisation est « Inutilisée » : la
+ligne la nomme et son menu propose de supprimer chacune.
 
 ### À ne pas oublier
 

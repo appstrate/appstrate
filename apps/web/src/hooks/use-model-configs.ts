@@ -2,7 +2,7 @@
 
 /**
  * The organization's model configurations (`/api/model-configs`): a provider family, its
- * endpoint (a gateway's), its models and whether members may connect their own. A write to a
+ * endpoint (a gateway's), its models and who provides its connection. A write to a
  * configuration changes the models it lists and the connections it accepts: every path is
  * read again.
  */
@@ -33,7 +33,7 @@ export function useCreateModelConfig(meta?: MutationMeta) {
   return $api.useMutation("post", "/api/model-configs", { meta, onSuccess: invalidate });
 }
 
-/** `meta`: the endpoint form shows its refusal inline; a rename or the switch go through the toast. */
+/** `meta`: the endpoint and side dialogs show their refusal inline; a rename goes through the toast. */
 export function useUpdateModelConfig(meta?: MutationMeta) {
   const invalidate = useInvalidatePaths(...MODEL_CACHE_PATHS);
   return $api.useMutation("patch", "/api/model-configs/{id}", { meta, onSuccess: invalidate });

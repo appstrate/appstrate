@@ -168,10 +168,12 @@ export function ModelConfigRow({
     onOpenChange?.(next);
   };
   const [renaming, setRenaming] = useState(false);
-  const state = configState(config);
+  const byMembers = config.provided_by === "members";
+  const state = configState(config, connections.personal);
   const enabled = models.filter((m) => m.enabled || m.is_default);
-  // Dead organization connections are repaired in place: a new one would leave them dead.
-  const repairable = repairableConnections(connections.org);
+  // Dead connections of the serving side are repaired in place: a new one would leave them dead.
+  // A member's own are the only personal ones the server lets the caller repair.
+  const repairable = repairableConnections(byMembers ? connections.personal : connections.org);
   const repair =
     state === "active" ? null : state === "reconnect" && repairable.length > 0 ? (
       <ReconnectButton connections={repairable} onPick={connectionDeeds.onReplace} />
@@ -215,7 +217,7 @@ export function ModelConfigRow({
               onEditingChange={setRenaming}
               onSave={onRename}
             />
-            {config.provided_by === "members" && !renaming && <MembersBadge />}
+            {byMembers && !renaming && <MembersBadge />}
           </ItemTitle>
           <ItemDescription>{summary}</ItemDescription>
         </ItemContent>
@@ -305,7 +307,7 @@ export function ModelConfigRow({
 }
 
 /** « Chaque membre »: each member provides the configuration's connection (none for the organization). */
-export function MembersBadge() {
+function MembersBadge() {
   const { t } = useTranslation("settings");
   return (
     <Badge variant="secondary" className="shrink-0">
