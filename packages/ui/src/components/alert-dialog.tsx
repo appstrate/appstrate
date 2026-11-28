@@ -6,6 +6,7 @@ import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog
 import { cn } from "../cn.ts";
 import type { WithClassName } from "./primitive-props.ts";
 import { buttonVariants } from "./button.tsx";
+import { DIALOG_OVERLAY_CLASS } from "./dialog.tsx";
 
 const AlertDialog = AlertDialogPrimitive.Root;
 
@@ -20,10 +21,7 @@ function AlertDialogOverlay({
   return (
     <AlertDialogPrimitive.Backdrop
       data-slot="dialog-overlay"
-      className={cn(
-        "data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 fixed inset-0 z-50 bg-black/80",
-        className,
-      )}
+      className={cn(DIALOG_OVERLAY_CLASS, className)}
       {...props}
     />
   );

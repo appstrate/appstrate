@@ -354,9 +354,10 @@
 }
 
 /* Dialogs and sheets stack: settings and the catalogue are overlays, and their
-   pages open dialogs of their own. A nested dialog draws no backdrop (Base UI
-   renders only the outermost one); the dialog underneath dims instead, so it
-   reads as behind without turning the margin nearly black under a second
+   pages open dialogs of their own. A nested dialog's backdrop is transparent
+   (it is kept only to catch the click that closes it, see
+   `DIALOG_OVERLAY_CLASS`); the dialog underneath dims instead, so it reads as
+   behind without turning the margin nearly black under a second
    `bg-black/80`. Unlayered on purpose: no utility expresses a pseudo-element
    keyed on that state for every dialog popup at once. */
 [data-nested-dialog-open]::after {

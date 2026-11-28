@@ -7,6 +7,7 @@ import { X } from "lucide-react";
 
 import { cn } from "../cn.ts";
 import type { WithClassName } from "./primitive-props.ts";
+import { DIALOG_OVERLAY_CLASS } from "./dialog.tsx";
 import { useUiLabels } from "./ui-labels.ts";
 
 const Sheet = SheetPrimitive.Root;
@@ -21,10 +22,8 @@ function SheetOverlay({ className, ...props }: WithClassName<SheetPrimitive.Back
   return (
     <SheetPrimitive.Backdrop
       data-slot="dialog-overlay"
-      className={cn(
-        "data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 fixed inset-0 z-50 bg-black/80",
-        className,
-      )}
+      forceRender
+      className={cn(DIALOG_OVERLAY_CLASS, className)}
       {...props}
     />
   );

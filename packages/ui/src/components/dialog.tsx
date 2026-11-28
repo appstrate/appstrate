@@ -16,14 +16,22 @@ const DialogPortal = DialogPrimitive.Portal;
 
 const DialogClose = DialogPrimitive.Close;
 
+/**
+ * The backdrop of a dialog, a sheet and an alert dialog. Base UI unmounts the dialog when its
+ * popup's animation ends, not its backdrop's: a backdrop whose fade ends first holds its last
+ * frame, or it flashes back to opaque until then. A nested dialog keeps its backdrop
+ * (`forceRender`), the element its outside press must land on, drawn transparent: the dialog
+ * underneath dims instead (`[data-nested-dialog-open]`).
+ */
+export const DIALOG_OVERLAY_CLASS =
+  "data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards data-open:fade-in-0 fixed inset-0 z-50 bg-black/80 [&:has(~[data-nested])]:bg-transparent";
+
 function DialogOverlay({ className, ...props }: WithClassName<DialogPrimitive.Backdrop.Props>) {
   return (
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
-      className={cn(
-        "data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 fixed inset-0 z-50 bg-black/80",
-        className,
-      )}
+      forceRender
+      className={cn(DIALOG_OVERLAY_CLASS, className)}
       {...props}
     />
   );
