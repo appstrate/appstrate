@@ -31,7 +31,7 @@ import {
   spaceRoles,
   user as userTable,
 } from "@appstrate/db/schema";
-import type { OrgOfferMode } from "@appstrate/db/schema";
+import type { ModelConfigProvidedBy, OrgOfferMode } from "@appstrate/db/schema";
 import { and, eq, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
 import { zipArtifact } from "@appstrate/core/zip";
 import type { CredentialDeathCause } from "@appstrate/core/sidecar-types";
@@ -527,13 +527,14 @@ async function assertConnectionFitsConfig(
 
 /**
  * The model configuration a seeded connection or model of `providerId` joins: its family's
- * (gateway: per endpoint, the provider default when none is given), created when missing.
+ * (gateway: per endpoint, the provider default when none is given), created when missing,
+ * provided by `providedBy` (an existing one keeps its side).
  */
 export async function seedModelConfigFor(
   orgId: string,
   providerId: string,
   baseUrl: string | null = null,
-  personalConnectionsAllowed = true,
+  providedBy: ModelConfigProvidedBy = "organization",
 ): Promise<string> {
   const configProviderId = configProviderOf(providerId);
   const endpoint = isGatewayProvider(providerId)
@@ -558,7 +559,7 @@ export async function seedModelConfigFor(
       providerId: configProviderId,
       label: getModelProvider(configProviderId)?.displayName ?? configProviderId,
       baseUrl: endpoint,
-      personalConnectionsAllowed,
+      providedBy,
     })
     .returning({ id: modelConfigs.id });
   return row!.id;
@@ -627,7 +628,12 @@ export async function seedOrgModelProviderKey(
     overrides.providerId ?? defaultProviderId(overrides.apiShape, overrides.baseUrl);
   const configId =
     overrides.configId ??
-    (await seedModelConfigFor(overrides.orgId, providerId, overrides.baseUrl));
+    (await seedModelConfigFor(
+      overrides.orgId,
+      providerId,
+      overrides.baseUrl,
+      overrides.ownerUserId ? "members" : "organization",
+    ));
   await assertConnectionFitsConfig(overrides.orgId, configId, providerId);
 
   const [row] = await db
@@ -680,7 +686,13 @@ export async function seedOrgModelProviderOAuth(
   const needsReconnection = overrides.needsReconnection ?? false;
   const oauthProviderId = overrides.providerId ?? "test-oauth";
   const configId =
-    overrides.configId ?? (await seedModelConfigFor(overrides.orgId, oauthProviderId));
+    overrides.configId ??
+    (await seedModelConfigFor(
+      overrides.orgId,
+      oauthProviderId,
+      null,
+      overrides.ownerUserId ? "members" : "organization",
+    ));
   await assertConnectionFitsConfig(overrides.orgId, configId, oauthProviderId);
   const [row] = await db
     .insert(modelProviderCredentials)

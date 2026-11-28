@@ -16,9 +16,11 @@ import { and, eq } from "drizzle-orm";
 import { decryptCredentials } from "@appstrate/connect";
 import {
   auditEvents,
+  modelConfigs,
   modelProviderCredentials,
   modelProviderPairings,
   organizationMembers,
+  type ModelConfigProvidedBy,
 } from "@appstrate/db/schema";
 import type { OrgRole } from "@appstrate/core/permissions";
 import { getTestApp } from "../../helpers/app.ts";
@@ -38,7 +40,7 @@ import {
   TEST_OAUTH_PROVIDER_ID,
 } from "../../helpers/test-oauth-provider.ts";
 import { consumePairing, createPairing } from "../../../src/services/model-providers/pairings.ts";
-import { updateModelConfig } from "../../../src/services/model-configs.ts";
+import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
 
 const app = getTestApp();
 
@@ -192,10 +194,14 @@ async function seedModels(ctx: TestContext, credentialId: string) {
   });
 }
 
-/** Switch personal connections off on the configuration test-oauth is filed under. */
-async function disablePersonal(orgId: string): Promise<void> {
+/**
+ * Set the side the configuration test-oauth is filed under is provided by, behind the service's
+ * back (it refuses the switch while connections of the side it leaves exist).
+ */
+async function forceSide(orgId: string, providedBy: ModelConfigProvidedBy): Promise<void> {
   const configId = await seedModelConfigFor(orgId, TEST_OAUTH_PROVIDER_ID);
-  await updateModelConfig(orgId, configId, { personalConnectionsAllowed: false });
+  await db.update(modelConfigs).set({ providedBy }).where(eq(modelConfigs.id, configId));
+  clearResolvedModelCache();
 }
 
 describe("subscription pairings — owner_type", () => {
@@ -256,14 +262,14 @@ describe("subscription pairings — owner_type", () => {
       expect(((await seeded.json()) as { created: number }).created).toBe(0);
     });
 
-    it("is untouched by the personal-credentials policy, at the mint and at the redeem", async () => {
-      await disablePersonal(admin.orgId);
-      const id = await pair(admin, { owner_type: "org" });
-      expect((await storedCredential(id)).ownerUserId).toBeNull();
-
-      const res = await redeem(await mintToken(admin, { credentialId: id }), "rotated");
-      expect(res.status).toBe(200);
-      expect((await storedCredential(id)).accessToken).toBe("rotated");
+    it("is refused with 409 while the configuration is provided by members", async () => {
+      await forceSide(admin.orgId, "members");
+      const res = await mint(admin, { owner_type: "org" });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({
+        code: "model_config_provided_by_members",
+        param: "config_id",
+      });
     });
   });
 
@@ -283,12 +289,14 @@ describe("subscription pairings — owner_type", () => {
       expect(((await created.json()) as { billed_to: string | null }).billed_to).not.toBe("org");
     });
 
-    it("is refused with 403 while the configuration has personal connections off, an admin included", async () => {
-      await disablePersonal(admin.orgId);
+    it("is refused with 409 while the configuration is provided by the organization, an admin included", async () => {
+      await forceSide(admin.orgId, "organization");
       for (const ctx of [admin, member]) {
         const res = await mint(ctx, { owner_type: "user" });
-        expect(res.status).toBe(403);
-        expect(((await res.json()) as { code: string }).code).toBe("personal_connections_disabled");
+        expect(res.status).toBe(409);
+        expect(((await res.json()) as { code: string }).code).toBe(
+          "model_config_provided_by_organization",
+        );
       }
     });
   });
@@ -326,16 +334,17 @@ describe("subscription pairings — owner_type", () => {
     });
 
     /**
-     * The mint accepts a reconnect exactly when the list offers `reconnect`, for
-     * every org role. `policyOff` is the status once the organization turns
-     * personal credentials off: an owner is told so (403), anyone else still
-     * reads the credential as absent.
+     * The mint accepts a reconnect exactly when the list offers `reconnect`, for every org role
+     * and on either side. A credential of the side its configuration is not provided by (left by
+     * 0062) is never offered; a caller who could otherwise reconnect it is told why (409), anyone
+     * else still reads it as absent.
      */
     const roles: OrgRole[] = ["owner", "admin", "member", "guest"];
     const manages = (role: OrgRole) => role === "owner" || role === "admin";
     for (const role of roles) {
       it(`${role}: the mint accepts a reconnect exactly when the list offers it`, async () => {
         const caller = role === "owner" ? admin : await memberContext(admin, role);
+        await forceSide(admin.orgId, "organization");
         const seed = (ownerUserId: string | null) =>
           seedOrgModelProviderOAuth({
             orgId: admin.orgId,
@@ -343,24 +352,24 @@ describe("subscription pairings — owner_type", () => {
             ownerUserId,
           });
         const cases = [
-          { id: (await seed(null)).id, on: manages(role), policyOff: manages(role) ? 201 : 404 },
-          { id: (await seed(caller.user.id)).id, on: true, policyOff: 403 },
-          { id: (await seed(member.user.id)).id, on: false, policyOff: 404 },
+          {
+            id: (await seed(null)).id,
+            organization: manages(role) ? 201 : 404,
+            members: manages(role) ? 409 : 404,
+          },
+          { id: (await seed(caller.user.id)).id, organization: 409, members: 201 },
+          { id: (await seed(member.user.id)).id, organization: 404, members: 404 },
         ];
 
-        for (const { id, on } of cases) {
-          const offered =
-            (await listedCredential(caller, id))?.allowed_actions.includes("reconnect") ?? false;
-          expect(offered).toBe(on);
-          expect((await mint(caller, { credentialId: id })).status).toBe(on ? 201 : 404);
-        }
-
-        await disablePersonal(admin.orgId);
-        for (const { id, policyOff } of cases) {
-          const offered =
-            (await listedCredential(caller, id))?.allowed_actions.includes("reconnect") ?? false;
-          expect(offered).toBe(policyOff === 201);
-          expect((await mint(caller, { credentialId: id })).status).toBe(policyOff);
+        for (const side of ["organization", "members"] as const) {
+          await forceSide(admin.orgId, side);
+          for (const c of cases) {
+            const offered =
+              (await listedCredential(caller, c.id))?.allowed_actions.includes("reconnect") ??
+              false;
+            expect(offered).toBe(c[side] === 201);
+            expect((await mint(caller, { credentialId: c.id })).status).toBe(c[side]);
+          }
         }
       });
     }
@@ -514,7 +523,8 @@ describe("subscription pairings — owner_type", () => {
         accessToken: "own-access",
         ownerUserId: secondAdmin.user.id,
       });
-      const creation = await mintToken(secondAdmin, { owner_type: "org" });
+      // The configuration is provided by members: the creation is of a second personal subscription.
+      const creation = await mintToken(secondAdmin, { owner_type: "user" });
       const reconnect = await mintToken(secondAdmin, { credentialId: own.id });
       // The membership row alone: an exit through the service also deletes the pairings.
       await db
@@ -532,7 +542,7 @@ describe("subscription pairings — owner_type", () => {
       expect((await storedCredential(own.id)).accessToken).toBe("own-access");
     });
 
-    it("keeps a personal reconnect for an owner demoted to guest, until the configuration turns personal connections off", async () => {
+    it("keeps a personal reconnect for an owner demoted to guest, until the configuration is provided by the organization", async () => {
       const own = await seedOrgModelProviderOAuth({
         orgId: admin.orgId,
         providerId: TEST_OAUTH_PROVIDER_ID,
@@ -546,11 +556,11 @@ describe("subscription pairings — owner_type", () => {
       expect((await redeem(first, "guest-access")).status).toBe(200);
       expect((await storedCredential(own.id)).accessToken).toBe("guest-access");
 
-      await disablePersonal(admin.orgId);
-      const refused = await redeem(second, "after-policy");
-      expect(refused.status).toBe(403);
+      await forceSide(admin.orgId, "organization");
+      const refused = await redeem(second, "after-switch");
+      expect(refused.status).toBe(409);
       expect(((await refused.json()) as { code: string }).code).toBe(
-        "personal_connections_disabled",
+        "model_config_provided_by_organization",
       );
       expect((await storedCredential(own.id)).accessToken).toBe("guest-access");
     });

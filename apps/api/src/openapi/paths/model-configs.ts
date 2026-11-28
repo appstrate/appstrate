@@ -83,10 +83,12 @@ export const modelConfigsPaths = {
                     "Display name. Default: the provider's name, prefixed by a gateway's host.",
                 },
                 base_url: baseUrlProperty,
-                personal_connections_allowed: {
-                  type: "boolean",
-                  default: true,
-                  description: "Whether members may connect their own keys or subscriptions.",
+                provided_by: {
+                  type: "string",
+                  enum: ["organization", "members"],
+                  default: "organization",
+                  description:
+                    "Whose connections serve its models: the organization's (for every caller) or each member's own (for that member only).",
                 },
               },
               additionalProperties: false,
@@ -118,7 +120,7 @@ export const modelConfigsPaths = {
       tags: ["Models"],
       summary: "Update a model configuration",
       description:
-        "Merge semantics: an absent field is left unchanged, and a body that sets none is a `400`. A gateway's `base_url` cannot change while the configuration has any connection, organization or personal (`409 model_config_has_connections`): remove them first. Turning `personal_connections_allowed` off keeps the members' connections, which stop serving (and end the runs on one). **Permission:** `models:write`.",
+        "Merge semantics: an absent field is left unchanged, and a body that sets none is a `400`. A gateway's `base_url` cannot change while the configuration has any connection, organization or personal (`409 model_config_has_connections`): remove them first. `provided_by` cannot change while connections of the side it leaves exist (`409 model_config_has_connections`), nor become `members` while one of its models backs an alias (`409 model_config_holds_aliases`) or is the organization default (`409 model_config_holds_default_model`). **Permission:** `models:write`.",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }, idParam],
       requestBody: {
         required: true,
@@ -129,7 +131,7 @@ export const modelConfigsPaths = {
               properties: {
                 label: { type: "string", minLength: 1, maxLength: 120 },
                 base_url: baseUrlProperty,
-                personal_connections_allowed: { type: "boolean" },
+                provided_by: { type: "string", enum: ["organization", "members"] },
               },
               minProperties: 1,
               additionalProperties: false,
@@ -149,7 +151,7 @@ export const modelConfigsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`model_config_exists` — another configuration of the organization already has this endpoint; the problem body carries `existing_config_id`. `model_config_has_connections` — `base_url` cannot move while the configuration has connections; the problem body carries `connection_count`.",
+            "`model_config_exists` — another configuration of the organization already has this endpoint; the problem body carries `existing_config_id`. `model_config_has_connections` — `base_url` cannot move while the configuration has connections, or `provided_by` cannot change while the side it leaves has connections; the problem body carries `connection_count`. `model_config_holds_aliases` — `provided_by` cannot become `members` while aliases point at its models; the problem body carries `alias_count`. `model_config_holds_default_model` — `provided_by` cannot become `members` while one of its models is the organization default.",
           content: problem,
         },
       },

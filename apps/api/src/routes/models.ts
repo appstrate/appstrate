@@ -43,7 +43,11 @@ import {
   loadCredentialBinding,
   loadInferenceCredentials,
 } from "../services/model-providers/credentials.ts";
-import { loadModelConfig, type ModelConfigRow } from "../services/model-configs.ts";
+import {
+  loadModelConfig,
+  modelConfigProvidedBy,
+  type ModelConfigRow,
+} from "../services/model-configs.ts";
 import { db } from "@appstrate/db/client";
 import { orgModels } from "@appstrate/db/schema";
 import { and, eq } from "drizzle-orm";
@@ -224,12 +228,16 @@ function throwOnModelOutsideOffer(providerId: string, modelId: string): void {
   }
 }
 
-/** An alias is served by an organization API-key connection of its configuration only, never by a subscription or a personal one. */
+/**
+ * An alias is served by an organization API-key connection of its configuration only, never by
+ * a subscription or a member's own: it lives in an `organization` configuration (409 otherwise).
+ */
 async function assertAliasServable(
   orgId: string,
   config: ModelConfigRow,
   modelId: string,
 ): Promise<void> {
+  if (config.providedBy === "members") throw modelConfigProvidedBy("members");
   if (!(await aliasIsServable(orgId, config, modelId))) {
     throw invalidRequest(
       "An aliased model is served by an organization API-key connection of its configuration, and none serves it: connect one first.",
@@ -481,7 +489,7 @@ export function createModelsRouter() {
           aliased: false,
           configId: config.id,
           configProviderId: config.providerId,
-          personalConnectionsAllowed: config.personalConnectionsAllowed,
+          providedBy: config.providedBy,
         });
       } catch (err) {
         refuse("default_model_id", err);

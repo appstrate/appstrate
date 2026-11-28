@@ -11,6 +11,7 @@ import {
   packages,
   packageVersions,
   type runs,
+  type ModelConfigProvidedBy,
 } from "@appstrate/db/schema";
 import { asRecord } from "@appstrate/core/safe-json";
 import { readJsonBody } from "@appstrate/core/request-body";
@@ -51,10 +52,8 @@ import {
   forceRefreshOAuthModelProviderToken,
   resolveOAuthTokenForSidecar,
 } from "../services/model-providers/token-resolver.ts";
-import {
-  personalConnectionsDisabled,
-  serializeOAuthTokenResponse,
-} from "../services/model-providers/credentials.ts";
+import { serializeOAuthTokenResponse } from "../services/model-providers/credentials.ts";
+import { assertConnectionSide } from "../services/model-configs.ts";
 import {
   resolveLiveIntegrationCredentials,
   serializeIntegrationCredentialsWire,
@@ -895,9 +894,9 @@ function assertPlatformOriginOAuthAccess(runOrigin: "platform" | "remote"): void
  *      from such a run must not be able to enumerate the org's credentials.
  *   2. Org-membership: the credential row exists and `orgId === run.orgId`.
  *   3. Owner: a personal credential (`owner_user_id` set) serves only the run
- *      whose recorded payer (`runs.payer_user_id`) is its owner, and nothing
- *      while its model configuration does not allow personal connections. An organization
- *      credential serves every run of the organization.
+ *      whose recorded payer (`runs.payer_user_id`) is its owner. An organization
+ *      credential serves every run of the organization. Either serves only while it is
+ *      of the side its model configuration is provided by.
  *   4. UUID well-formedness: malformed path params surface as 404 not 500.
  *
  * Remote-origin runs (where the pin is structurally absent) are already
@@ -918,13 +917,14 @@ async function assertOAuthModelCredential(credentialId: string, run: VerifiedRun
   if (pinned !== credentialId) {
     throw forbidden(`Credential ${credentialId} not pinned to this run`);
   }
-  let row: { orgId: string; ownerUserId: string | null; personalAllowed: boolean } | undefined;
+  let row:
+    { orgId: string; ownerUserId: string | null; providedBy: ModelConfigProvidedBy } | undefined;
   try {
     [row] = await db
       .select({
         orgId: modelProviderCredentials.orgId,
         ownerUserId: modelProviderCredentials.ownerUserId,
-        personalAllowed: modelConfigs.personalConnectionsAllowed,
+        providedBy: modelConfigs.providedBy,
       })
       .from(modelProviderCredentials)
       .innerJoin(modelConfigs, eq(modelConfigs.id, modelProviderCredentials.configId))
@@ -953,8 +953,6 @@ async function assertOAuthModelCredential(credentialId: string, run: VerifiedRun
   if (row.ownerUserId !== null && row.ownerUserId !== run.payerUserId) {
     throw forbidden(`Credential ${credentialId} is another member's`);
   }
-  // Its configuration switching personal connections off ends the runs on one too.
-  if (row.ownerUserId !== null && !row.personalAllowed) {
-    throw personalConnectionsDisabled();
-  }
+  // A connection of the side its configuration is not provided by serves no run.
+  assertConnectionSide(row.providedBy, row.ownerUserId);
 }

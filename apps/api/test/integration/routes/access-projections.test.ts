@@ -11,6 +11,10 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { ORG_ROLES } from "@appstrate/core/permissions";
+import { eq } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
+import { modelConfigs, type ModelConfigProvidedBy } from "@appstrate/db/schema";
+import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
@@ -36,6 +40,11 @@ import { registerModelProvider } from "../../../src/services/model-providers/reg
 const FIXED_ANTHROPIC = "test-fixed-anthropic";
 
 const app = getTestApp();
+
+async function setSide(configId: string, providedBy: ModelConfigProvidedBy): Promise<void> {
+  await db.update(modelConfigs).set({ providedBy }).where(eq(modelConfigs.id, configId));
+  clearResolvedModelCache();
+}
 
 let owner: TestContext;
 
@@ -65,7 +74,7 @@ describe("GET /api/org-roles", () => {
 });
 
 describe("serves_model_ids", () => {
-  it("lists the models of its configuration a connection serves, org or personal", async () => {
+  it("lists the models of its configuration a connection serves, and none for a connection of the other side", async () => {
     registerModelProvider({
       providerId: FIXED_ANTHROPIC,
       catalogProviderId: "anthropic",
@@ -78,7 +87,7 @@ describe("serves_model_ids", () => {
       featuredModels: [],
     });
     const member = await memberContext(owner, "member");
-    const configId = await seedModelConfigFor(owner.orgId, FIXED_ANTHROPIC);
+    const configId = await seedModelConfigFor(owner.orgId, FIXED_ANTHROPIC, null, "members");
     const personal = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: owner.orgId,
@@ -89,6 +98,9 @@ describe("serves_model_ids", () => {
       configId,
       apiKey: "sk-ant-personal",
     });
+    // The member's key stays behind when the configuration turns to the organization (forced:
+    // the service refuses the switch while it exists).
+    await setSide(configId, "organization");
     const orgKey = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: owner.orgId,
@@ -116,22 +128,31 @@ describe("serves_model_ids", () => {
       modelId: "gpt-4o-mini",
     });
 
-    const res = await app.request("/api/model-provider-credentials", {
-      headers: authHeaders(owner),
-    });
-    expect(res.status).toBe(200);
-    const rows = (
-      (await res.json()) as {
-        data: { id: string; config_id: string | null; serves_model_ids: string[] }[];
-      }
-    ).data;
+    const listRows = async () => {
+      const res = await app.request("/api/model-provider-credentials", {
+        headers: authHeaders(owner),
+      });
+      expect(res.status).toBe(200);
+      return (
+        (await res.json()) as {
+          data: { id: string; config_id: string | null; serves_model_ids: string[] }[];
+        }
+      ).data;
+    };
+    let rows = await listRows();
     const row = (id: string) => rows.find((r) => r.id === id);
     // The server's own rule decides, model by model.
     expect(servesModel(FIXED_ANTHROPIC, FIXED_ANTHROPIC, inCatalog.modelId)).toBe(true);
     expect(servesModel(FIXED_ANTHROPIC, FIXED_ANTHROPIC, offCatalog.modelId)).toBe(false);
     expect(row(personal)?.config_id).toBe(configId);
-    expect(row(personal)?.serves_model_ids).toEqual([inCatalog.id]);
     expect(row(orgKey)?.serves_model_ids).toEqual([inCatalog.id]);
+    expect(row(personal)?.serves_model_ids).toEqual([]);
+
+    // CONTROL: the configuration provided by members, the same two connections.
+    await setSide(configId, "members");
+    rows = await listRows();
+    expect(row(personal)?.serves_model_ids).toEqual([inCatalog.id]);
+    expect(row(orgKey)?.serves_model_ids).toEqual([]);
   });
 });
 

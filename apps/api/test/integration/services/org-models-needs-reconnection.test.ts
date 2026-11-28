@@ -294,7 +294,7 @@ describe("org-models — dead OAuth credential is listed, not hidden", () => {
   });
 });
 
-describe("org-models — a dead organization connection and a member's own key", () => {
+describe("org-models — a dead organization connection and a member's leftover key", () => {
   let ctx: TestContext;
 
   beforeEach(async () => {
@@ -302,7 +302,7 @@ describe("org-models — a dead organization connection and a member's own key",
     ctx = await createTestContext({ orgSlug: "deadorgcred" });
   });
 
-  it("serves the member who holds a key of her own, and flags the model to everyone else", async () => {
+  it("flags the model to everyone, the member whose leftover key sits in the configuration included", async () => {
     const alice = await memberContext(ctx, "member");
     const bob = await memberContext(ctx, "member");
     // The organization's key is listed but its blob no longer decrypts.
@@ -321,7 +321,8 @@ describe("org-models — a dead organization connection and a member's own key",
       modelId: "gpt-5.5",
       enabled: true,
     });
-    // Alice holds her own key in the same configuration, ranked before the organization's.
+    // Alice's own key sits in the organization's configuration (a leftover 0062 reports): it
+    // serves nothing there.
     await seedOrgModelProviderKey({
       orgId: ctx.orgId,
       createdBy: alice.user.id,
@@ -335,11 +336,7 @@ describe("org-models — a dead organization connection and a member's own key",
 
     const listedFor = async (payer: string | null) =>
       (await listOrgModels(ctx.orgId, payer)).find((m) => m.id === model.id);
-    expect(await listedFor(alice.user.id)).toMatchObject({
-      needs_reconnection: false,
-      billed_to: "user",
-    });
-    for (const payer of [bob.user.id, null]) {
+    for (const payer of [alice.user.id, bob.user.id, null]) {
       expect((await listedFor(payer))!.needs_reconnection).toBe(true);
     }
     // The organization connection is dead: the model cannot be the default.

@@ -317,8 +317,7 @@
   "apiError.model_already_added": "This model is already added to this configuration.",
   "apiError.model_not_in_choice": "This model belongs to another configuration than the chosen one.",
   "apiError.model_not_offered": "This model is not offered by this provider: {{message}}",
-  "apiError.model_credential_required": "No connection can serve this model here. Add an organization connection to its configuration under Settings › Models, or ask an administrator to.",
-  "apiError.personal_connections_disabled": "This configuration does not accept personal connections: ask an administrator to enable them for it.",
+  "apiError.model_credential_required": "No connection can serve this model here. If its configuration is provided by the organization, connect the organization to it under Settings › Models (or ask an administrator to); if it is provided by its members, add your own under Preferences › Models.",
   "apiError.pairing_expired_or_consumed": "This pairing code has expired or was already used. Generate a new one.",
   "apiError.org_run_rate_limited": "The organization is starting too many runs at once. Wait a moment before trying again.",
   "apiError.org_run_concurrency_exceeded": "The organization's limit of concurrent runs is reached: {{message}}",
@@ -571,8 +570,12 @@
   "appearance.colorName.orange": "Orange",
   "apiError.local_server_missing_entry_point": "The local MCP server’s entry point is missing from the integration’s files: {{message}}",
   "apiError.model_config_exists": "A configuration already exists for this provider (or endpoint).",
-  "apiError.model_config_has_connections": "This configuration has connections: remove them before changing its endpoint.",
+  "apiError.model_config_has_connections": "This configuration has connections: remove them before changing its endpoint or the side that provides it.",
   "apiError.model_config_required": "The organization has no configuration for this provider: pick one, or ask a member who manages models to create one.",
   "apiError.model_org_connection_required": "This model has no live organization connection: add one to its configuration.",
-  "apiError.connection_provider_mismatch": "This provider does not fit the chosen configuration."
+  "apiError.connection_provider_mismatch": "This provider does not fit the chosen configuration.",
+  "apiError.model_config_provided_by_organization": "This configuration is provided by the organization: a personal connection serves nothing there.",
+  "apiError.model_config_provided_by_members": "This configuration is provided by its members: each connects their own; it takes no organization connection, alias or default.",
+  "apiError.model_config_holds_aliases": "Aliases point at this configuration's models: remove them before letting its members provide it.",
+  "apiError.model_config_holds_default_model": "One of this configuration's models is the organization default: pick another default before letting its members provide it."
 }

@@ -2,7 +2,7 @@
 
 /**
  * Personal model credentials over HTTP: who may create, see, edit and delete a
- * credential owned by one member, what an admin sees, the org policy switch,
+ * credential owned by one member, what an admin sees, the side a configuration is provided by,
  * and the pairing doors that mint subscriptions.
  */
 
@@ -21,8 +21,11 @@ import {
   createApiKeyCredential,
   createOAuthCredential,
 } from "../../../src/services/model-providers/credentials.ts";
-import { updateModelConfig } from "../../../src/services/model-configs.ts";
+import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
 import { seedModelConfigFor } from "../../helpers/seed.ts";
+import { db } from "../../helpers/db.ts";
+import { modelConfigs } from "@appstrate/db/schema";
+import { eq } from "drizzle-orm";
 
 const app = getTestApp();
 
@@ -32,6 +35,8 @@ const PAIRINGS = "/api/model-providers-oauth/pairing";
 const CUSTOM_ENDPOINT_PROVIDER = "test-apikey";
 /** Fixed endpoint, so a personal key can be created on it. */
 const FIXED_KEY_PROVIDER = "test-fixed-apikey";
+/** Same fixed endpoint, its configuration provided by the organization: organization keys go here. */
+const ORG_KEY_PROVIDER = "test-fixed-apikey-org";
 /** A private endpoint: a probe is refused as BLOCKED_URL before any network call. */
 const FIXED_KEY_BASE_URL = "http://10.255.255.9:9/v1";
 const OAUTH_PROVIDER = "test-oauth";
@@ -45,10 +50,18 @@ interface CredentialRow {
   owner_name: string | null;
 }
 
-/** Switch personal connections off on the configuration `providerId`'s connections join. */
-async function disallowPersonal(orgId: string, providerId: string): Promise<string> {
+/**
+ * Make the configuration `providerId`'s connections join provided by the organization behind
+ * the service's back: the state 0062 leaves (the service refuses the switch while a personal
+ * connection exists).
+ */
+async function forceOrganizationSide(orgId: string, providerId: string): Promise<string> {
   const configId = await seedModelConfigFor(orgId, providerId);
-  await updateModelConfig(orgId, configId, { personalConnectionsAllowed: false });
+  await db
+    .update(modelConfigs)
+    .set({ providedBy: "organization" })
+    .where(eq(modelConfigs.id, configId));
+  clearResolvedModelCache();
   return configId;
 }
 
@@ -90,12 +103,23 @@ describe("personal model credentials — routes", () => {
       authMode: "api_key",
       featuredModels: [],
     });
+    registerModelProvider({
+      providerId: ORG_KEY_PROVIDER,
+      displayName: "Fixed Key Provider (organization)",
+      iconUrl: "openai",
+      apiShape: "openai-completions",
+      defaultBaseUrl: FIXED_KEY_BASE_URL,
+      baseUrlOverridable: false,
+      authMode: "api_key",
+      featuredModels: [],
+    });
     admin = await createTestContext();
     member = await memberContext(admin, "member");
     otherMember = await memberContext(admin, "member");
     guest = await memberContext(admin, "guest");
-    await seedModelConfigFor(admin.orgId, FIXED_KEY_PROVIDER);
-    await seedModelConfigFor(admin.orgId, OAUTH_PROVIDER);
+    // Personal connections are the subject here: both configurations are provided by members.
+    await seedModelConfigFor(admin.orgId, FIXED_KEY_PROVIDER, null, "members");
+    await seedModelConfigFor(admin.orgId, OAUTH_PROVIDER, null, "members");
   });
 
   describe("creating", () => {
@@ -145,6 +169,7 @@ describe("personal model credentials — routes", () => {
         body: JSON.stringify({
           provider_id: CUSTOM_ENDPOINT_PROVIDER,
           base_url: "https://llm.example.test/v1",
+          provided_by: "members",
         }),
       });
       expect(config.status).toBe(201);
@@ -172,24 +197,36 @@ describe("personal model credentials — routes", () => {
       expect(((await unfiled.json()) as { param: string }).param).toBe("config_id");
     });
 
-    it("a configuration that disallows personal connections refuses them with 403, not organization ones", async () => {
-      await disallowPersonal(admin.orgId, FIXED_KEY_PROVIDER);
+    it("refuses a connection of the side its configuration is not provided by with 409", async () => {
+      const org = await createCredential(admin, {
+        providerId: FIXED_KEY_PROVIDER,
+        api_key: "sk-org-refused",
+      });
+      expect(org.status).toBe(409);
+      expect(await org.json()).toMatchObject({
+        code: "model_config_provided_by_members",
+        param: "config_id",
+      });
 
+      await forceOrganizationSide(admin.orgId, FIXED_KEY_PROVIDER);
       const personal = await createCredential(member, {
         providerId: FIXED_KEY_PROVIDER,
         api_key: "sk-member-off",
         owner_type: "user",
       });
-      expect(personal.status).toBe(403);
-      expect(((await personal.json()) as { code: string }).code).toBe(
-        "personal_connections_disabled",
-      );
-
-      const org = await createCredential(admin, {
-        providerId: FIXED_KEY_PROVIDER,
-        api_key: "sk-org-still-on",
+      expect(personal.status).toBe(409);
+      expect(await personal.json()).toMatchObject({
+        code: "model_config_provided_by_organization",
+        param: "config_id",
       });
-      expect(org.status).toBe(201);
+      expect(
+        (
+          await createCredential(admin, {
+            providerId: FIXED_KEY_PROVIDER,
+            api_key: "sk-org-on",
+          })
+        ).status,
+      ).toBe(201);
     });
   });
 
@@ -201,7 +238,7 @@ describe("personal model credentials — routes", () => {
         userId: admin.user.id,
         ownerUserId: null,
         label: "Org key",
-        providerId: FIXED_KEY_PROVIDER,
+        providerId: ORG_KEY_PROVIDER,
         apiKey: "sk-org",
       });
       await createApiKeyCredential({
@@ -234,7 +271,7 @@ describe("personal model credentials — routes", () => {
         userId: admin.user.id,
         ownerUserId: null,
         label: "Org key",
-        providerId: FIXED_KEY_PROVIDER,
+        providerId: ORG_KEY_PROVIDER,
         apiKey: "sk-org",
       });
       await createApiKeyCredential({
@@ -277,7 +314,7 @@ describe("personal model credentials — routes", () => {
         userId: admin.user.id,
         ownerUserId: null,
         label: "Org key",
-        providerId: FIXED_KEY_PROVIDER,
+        providerId: ORG_KEY_PROVIDER,
         apiKey: "sk-org",
       });
       await createApiKeyCredential({
@@ -437,7 +474,7 @@ describe("personal model credentials — routes", () => {
         userId: admin.user.id,
         ownerUserId: null,
         label: "Org key",
-        providerId: FIXED_KEY_PROVIDER,
+        providerId: ORG_KEY_PROVIDER,
         apiKey: "sk-org",
       });
 
@@ -504,7 +541,7 @@ describe("personal model credentials — routes", () => {
         userId: admin.user.id,
         ownerUserId: null,
         label: "Org key",
-        providerId: FIXED_KEY_PROVIDER,
+        providerId: ORG_KEY_PROVIDER,
         apiKey: "sk-org",
       });
 
@@ -547,7 +584,7 @@ describe("personal model credentials — routes", () => {
       expect((await probe(member, id)).status).toBe(404);
     });
 
-    it("a configuration that disallows personal connections refuses probes that spend a member's personal key", async () => {
+    it("a configuration provided by the organization refuses probes that spend a member's personal key", async () => {
       const id = await createApiKeyCredential({
         mayCreateConfig: true,
         orgId: admin.orgId,
@@ -567,11 +604,13 @@ describe("personal model credentials — routes", () => {
         apiKey: "sk-admin",
         ownerUserId: admin.user.id,
       });
-      await disallowPersonal(admin.orgId, FIXED_KEY_PROVIDER);
+      await forceOrganizationSide(admin.orgId, FIXED_KEY_PROVIDER);
 
       const own = await probe(member, id);
-      expect(own.status).toBe(403);
-      expect(((await own.json()) as { code: string }).code).toBe("personal_connections_disabled");
+      expect(own.status).toBe(409);
+      expect(((await own.json()) as { code: string }).code).toBe(
+        "model_config_provided_by_organization",
+      );
 
       const inline = await app.request(`${CREDENTIALS}/test`, {
         method: "POST",
@@ -582,9 +621,9 @@ describe("personal model credentials — routes", () => {
           credentialId: id,
         }),
       });
-      expect(inline.status).toBe(403);
+      expect(inline.status).toBe(409);
       expect(((await inline.json()) as { code: string }).code).toBe(
-        "personal_connections_disabled",
+        "model_config_provided_by_organization",
       );
 
       const discover = await app.request(`${CREDENTIALS}/discover`, {
@@ -592,9 +631,9 @@ describe("personal model credentials — routes", () => {
         headers: jsonHeaders(admin),
         body: JSON.stringify({ credentialId: adminOwn }),
       });
-      expect(discover.status).toBe(403);
+      expect(discover.status).toBe(409);
       expect(((await discover.json()) as { code: string }).code).toBe(
-        "personal_connections_disabled",
+        "model_config_provided_by_organization",
       );
 
       expect((await probe(admin, await orgKey())).status).toBe(200);
@@ -607,7 +646,7 @@ describe("personal model credentials — routes", () => {
           method: "POST",
           headers: jsonHeaders(ctx),
           body: JSON.stringify({
-            providerId: FIXED_KEY_PROVIDER,
+            providerId: ORG_KEY_PROVIDER,
             base_url: FIXED_KEY_BASE_URL,
             credentialId: id,
           }),
@@ -650,16 +689,18 @@ describe("personal model credentials — routes", () => {
       expect(((await ownRead.json()) as { status: string }).status).toBe("pending");
     });
 
-    it("a configuration that disallows personal connections refuses a personal pairing mint with 403", async () => {
+    it("a configuration provided by the organization refuses a personal pairing mint with 409", async () => {
       // `test-oauth` joins its family's (openai) configuration.
-      await disallowPersonal(admin.orgId, OAUTH_PROVIDER);
+      await forceOrganizationSide(admin.orgId, OAUTH_PROVIDER);
       const res = await app.request(PAIRINGS, {
         method: "POST",
         headers: jsonHeaders(member),
         body: JSON.stringify({ providerId: OAUTH_PROVIDER, owner_type: "user" }),
       });
-      expect(res.status).toBe(403);
-      expect(((await res.json()) as { code: string }).code).toBe("personal_connections_disabled");
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { code: string }).code).toBe(
+        "model_config_provided_by_organization",
+      );
     });
 
     it("a reconnect pairing must target the caller's own subscription", async () => {

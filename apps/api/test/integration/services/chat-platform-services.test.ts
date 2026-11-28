@@ -230,7 +230,7 @@ describe("resolveChatModel", () => {
 
   it("serves a member-held model from that member's own subscription, never another's", async () => {
     const other = await createTestUser({ email: `member-${crypto.randomUUID()}@example.test` });
-    const configId = await seedModelConfigFor(ctx.orgId, TEST_OAUTH_PROVIDER_ID);
+    const configId = await seedModelConfigFor(ctx.orgId, TEST_OAUTH_PROVIDER_ID, null, "members");
     await db.insert(modelProviderCredentials).values({
       orgId: ctx.orgId,
       configId,
@@ -245,7 +245,7 @@ describe("resolveChatModel", () => {
       }),
       createdBy: other.id,
     });
-    // No organization connection: each member brings their own subscription.
+    // Provided by members: each member brings their own subscription.
     const [model] = await db
       .insert(orgModels)
       .values({

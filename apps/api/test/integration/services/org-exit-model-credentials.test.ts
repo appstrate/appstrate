@@ -23,6 +23,8 @@ import { createPairing } from "../../../src/services/model-providers/pairings.ts
 import { leaveOrganization, provisionMember } from "../../../src/services/organizations.ts";
 
 const FIXED_KEY_PROVIDER = "test-fixed-apikey";
+/** A second fixed endpoint, its configuration provided by members: the personal keys go here. */
+const PERSONAL_KEY_PROVIDER = "test-fixed-apikey-personal";
 const OAUTH_PROVIDER = "test-oauth";
 
 async function addMember(ctx: TestContext): Promise<string> {
@@ -65,10 +67,21 @@ describe("leaving an organization — model provider credentials and pairings", 
       authMode: "api_key",
       featuredModels: [],
     });
+    registerModelProvider({
+      providerId: PERSONAL_KEY_PROVIDER,
+      displayName: "Personal Key Provider",
+      iconUrl: "openai",
+      apiShape: "openai-completions",
+      defaultBaseUrl: "https://personal-key.test/v1",
+      baseUrlOverridable: false,
+      authMode: "api_key",
+      featuredModels: [],
+    });
     ctx = await createTestContext();
     leaver = await addMember(ctx);
     stayer = await addMember(ctx);
-    await seedModelConfigFor(ctx.orgId, OAUTH_PROVIDER);
+    await seedModelConfigFor(ctx.orgId, OAUTH_PROVIDER, null, "members");
+    await seedModelConfigFor(ctx.orgId, PERSONAL_KEY_PROVIDER, null, "members");
   });
 
   it("deletes the leaver's personal credentials and pairings, keeps org credentials, the subscription they connected included", async () => {
@@ -86,7 +99,7 @@ describe("leaving an organization — model provider credentials and pairings", 
       orgId: ctx.orgId,
       userId: leaver,
       label: "Leaver key",
-      providerId: FIXED_KEY_PROVIDER,
+      providerId: PERSONAL_KEY_PROVIDER,
       apiKey: "sk-leaver",
       ownerUserId: leaver,
     });
@@ -127,7 +140,7 @@ describe("leaving an organization — model provider credentials and pairings", 
       orgId: ctx.orgId,
       userId: stayer,
       label: "Stayer key",
-      providerId: FIXED_KEY_PROVIDER,
+      providerId: PERSONAL_KEY_PROVIDER,
       apiKey: "sk-stayer",
       ownerUserId: stayer,
     });

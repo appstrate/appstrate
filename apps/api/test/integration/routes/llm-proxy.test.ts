@@ -32,7 +32,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, spyOn
 import type { ModelProviderDefinition } from "@appstrate/core/module";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { llmUsage, modelProviderCredentials } from "@appstrate/db/schema";
+import { llmUsage, modelConfigs, modelProviderCredentials } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { truncateAll } from "../../helpers/db.ts";
@@ -61,7 +61,6 @@ import { openaiResponsesAdapter } from "../../../src/services/llm-proxy/openai-r
 import type { LlmProxyPrincipal } from "../../../src/services/llm-proxy/types.ts";
 import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
 import { loadModel } from "../../../src/services/org-models.ts";
-import { updateModelConfig } from "../../../src/services/model-configs.ts";
 import {
   CACHE_STATUS_HIT as HIT,
   CACHE_STATUS_MISS as MISS,
@@ -1510,18 +1509,17 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
   }
 
   /**
-   * An org with one openai configuration holding one model (`presetId`) and a personal key
-   * held by the org's user; `orgKey` adds an organization key to it.
+   * An org with one openai configuration provided by members, holding one model (`presetId`)
+   * and a personal key held by the org's user.
    */
-  async function buildPersonalHarness(options: { orgKey?: boolean } = {}): Promise<{
+  async function buildPersonalHarness(): Promise<{
     ctx: TestContext;
     configId: string;
     presetId: string;
     personalCredentialId: string;
-    orgCredentialId: string | null;
   }> {
     const ctx = await createTestContext({ orgSlug: "personalkeys" });
-    const configId = await seedModelConfigFor(ctx.orgId, "openai");
+    const configId = await seedModelConfigFor(ctx.orgId, "openai", null, "members");
     const model = await seedOrgModel({
       orgId: ctx.orgId,
       configId,
@@ -1530,8 +1528,27 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
       enabled: true,
     });
     const personalCredentialId = await addKey(ctx, configId, ctx.user.id, "sk-personal");
-    const orgCredentialId = options.orgKey ? await addKey(ctx, configId, null, "sk-org") : null;
-    return { ctx, configId, presetId: model.id, personalCredentialId, orgCredentialId };
+    return { ctx, configId, presetId: model.id, personalCredentialId };
+  }
+
+  /** The same model in a configuration provided by the organization, served by an organization key. */
+  async function buildOrganizationHarness(): Promise<{
+    ctx: TestContext;
+    configId: string;
+    presetId: string;
+    orgCredentialId: string;
+  }> {
+    const ctx = await createTestContext({ orgSlug: "orgkeys" });
+    const configId = await seedModelConfigFor(ctx.orgId, "openai");
+    const model = await seedOrgModel({
+      orgId: ctx.orgId,
+      configId,
+      label: "Preset",
+      modelId: "gpt-4o-2024-08-06",
+      enabled: true,
+    });
+    const orgCredentialId = await addKey(ctx, configId, null, "sk-org");
+    return { ctx, configId, presetId: model.id, orgCredentialId };
   }
 
   /**
@@ -1587,19 +1604,25 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
     expect(row!.payerUserId).toBe(h.ctx.user.id);
   });
 
-  it("a jwt_user's personal key ranks before the organization key of the same configuration", async () => {
-    const h = await buildPersonalHarness({ orgKey: true });
+  it("on a configuration provided by members, a member with no key of their own is refused, never served by another's", async () => {
+    const h = await buildPersonalHarness();
 
     const mine = await proxyAs(userPrincipal(h.ctx), h.presetId, { payerUserId: h.ctx.user.id });
     expect(mine.authorization).toBe("Bearer sk-personal");
 
-    // Another member, with no key of their own, is served by the organization.
     const bob = await memberContext(h.ctx, "member");
-    const theirs = await proxyAs(userPrincipal(bob), h.presetId, { payerUserId: bob.user.id });
-    expect(theirs.authorization).toBe("Bearer sk-org");
+    await expect(
+      proxyAs(userPrincipal(bob), h.presetId, { payerUserId: bob.user.id }),
+    ).rejects.toMatchObject({ status: 409, code: "model_credential_required" });
   });
 
-  it("an api_key principal never spends its user's personal key: the org key when there is one, a refusal otherwise", async () => {
+  it("on a configuration provided by the organization, a jwt_user is served by the organization key", async () => {
+    const h = await buildOrganizationHarness();
+    const result = await proxyAs(userPrincipal(h.ctx), h.presetId, { payerUserId: h.ctx.user.id });
+    expect(result.authorization).toBe("Bearer sk-org");
+  });
+
+  it("an api_key principal never spends its user's personal key: a configuration provided by members refuses it", async () => {
     const h = await buildPersonalHarness();
     const key = await seedApiKey({
       orgId: h.ctx.orgId,
@@ -1621,18 +1644,11 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
       }),
     ).rejects.toMatchObject({ status: 409, code: "model_credential_required" });
     expect(upstreamCalls).toBe(0);
-
-    await addKey(h.ctx, h.configId, null, "sk-org");
-    clearResolvedModelCache();
-    expect((await proxyAs(principal, h.presetId, { payerUserId: null })).authorization).toBe(
-      "Bearer sk-org",
-    );
   });
 
   it("a run serves the credential it launched with: the personal key, or the organization's", async () => {
-    const h = await buildPersonalHarness({ orgKey: true });
+    const h = await buildPersonalHarness();
     const run = { kind: "run", orgId: h.ctx.orgId } as const;
-
     const personal = await proxyAs(
       run,
       h.presetId,
@@ -1640,7 +1656,9 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
     );
     expect(personal.authorization).toBe("Bearer sk-personal");
 
-    const org = await proxyAs(run, h.presetId, runPayment(h.orgCredentialId, null));
+    const o = await buildOrganizationHarness();
+    const orgRun = { kind: "run", orgId: o.ctx.orgId } as const;
+    const org = await proxyAs(orgRun, o.presetId, runPayment(o.orgCredentialId, null));
     expect(org.authorization).toBe("Bearer sk-org");
   });
 
@@ -1663,7 +1681,7 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
     expect(await db.select().from(llmUsage)).toHaveLength(0);
   });
 
-  it("a run keeps its launch credential after its payer adds a key and after an admin connects the organization", async () => {
+  it("a run keeps its launch credential after its payer adds a key", async () => {
     const h = await buildPersonalHarness();
     const run = { kind: "run", orgId: h.ctx.orgId } as const;
     const launched = runPayment(h.personalCredentialId, h.ctx.user.id);
@@ -1679,14 +1697,9 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
       payerUserId: h.ctx.user.id,
     });
     expect(publicCall.authorization).toBe("Bearer sk-added-later");
-
-    // An admin connects the organization mid-run: the run still spends its launch key.
-    await addKey(h.ctx, h.configId, null, "sk-org");
-    clearResolvedModelCache();
-    expect((await proxyAs(run, h.presetId, launched)).authorization).toBe("Bearer sk-personal");
   });
 
-  it("a run whose personal credential was deleted is refused, never served by another member's key, and served by the org once it connects", async () => {
+  it("a run whose personal credential was deleted is refused, never served by another member's key nor by its payer's new one", async () => {
     const h = await buildPersonalHarness();
     const run = { kind: "run", orgId: h.ctx.orgId } as const;
     const bob = await memberContext(h.ctx, "member");
@@ -1706,20 +1719,28 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
     expect(upstreamCalls).toBe(0);
     expect(await db.select().from(llmUsage)).toHaveLength(0);
 
-    await addKey(h.ctx, h.configId, null, "sk-org");
+    // A run with no launch credential is served by the organization alone, which a
+    // configuration provided by members never connects: its payer's new key does not serve it.
+    await addKey(h.ctx, h.configId, h.ctx.user.id, "sk-new");
     clearResolvedModelCache();
-    expect((await proxyAs(run, h.presetId, runPayment(null, h.ctx.user.id))).authorization).toBe(
-      "Bearer sk-org",
-    );
+    await expect(proxyAs(run, h.presetId, runPayment(null, h.ctx.user.id))).rejects.toMatchObject({
+      status: 409,
+      code: "model_credential_required",
+    });
   });
 
-  it("a run on a personal credential is refused once its configuration switches personal connections off", async () => {
+  it("a run on a personal credential is refused once its configuration is provided by the organization", async () => {
     const h = await buildPersonalHarness();
     const run = { kind: "run", orgId: h.ctx.orgId } as const;
     const launched = runPayment(h.personalCredentialId, h.ctx.user.id);
     expect((await proxyAs(run, h.presetId, launched)).authorization).toBe("Bearer sk-personal");
 
-    await updateModelConfig(h.ctx.orgId, h.configId, { personalConnectionsAllowed: false });
+    // The service refuses the switch while a personal connection exists: force the state.
+    await db
+      .update(modelConfigs)
+      .set({ providedBy: "organization" })
+      .where(eq(modelConfigs.id, h.configId));
+    clearResolvedModelCache();
     await expect(proxyAs(run, h.presetId, launched)).rejects.toBeInstanceOf(
       LlmProxyUnsupportedModelError,
     );
@@ -1733,7 +1754,7 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
     const ctx = await createTestContext({ orgSlug: "proxysubscription" });
     const model = await seedOrgModel({
       orgId: ctx.orgId,
-      configId: await seedModelConfigFor(ctx.orgId, TEST_OAUTH_PROVIDER_ID),
+      configId: await seedModelConfigFor(ctx.orgId, TEST_OAUTH_PROVIDER_ID, null, "members"),
       modelId: TEST_OAUTH_MODEL_ID,
     });
     const subscription = await seedOrgModelProviderOAuth({

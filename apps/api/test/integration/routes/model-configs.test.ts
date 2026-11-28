@@ -5,7 +5,9 @@
  * gateway's endpoint) and holds its connections and its models. One per family and one
  * per gateway endpoint (409 `model_config_exists`, naming the existing one); `models:read`
  * lists, `models:write` creates and edits, `models:delete` deletes it with its connections
- * and models, clearing the default that named one.
+ * and models, clearing the default that named one. Its side (`provided_by`) changes only
+ * once the side it leaves holds no connection, and a configuration backing an alias or the
+ * default never turns to its members.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
@@ -45,9 +47,10 @@ interface ConfigInfo {
   provider_id: string;
   label: string;
   base_url: string | null;
-  personal_connections_allowed: boolean;
+  provided_by: "organization" | "members";
   accepts: { provider_id: string; auth_mode: string }[];
   org_connection: "active" | "needs_reconnection" | "none";
+  own_connection: "active" | "needs_reconnection" | "none";
   personal_connection_count: number | null;
   model_count: number;
 }
@@ -91,8 +94,9 @@ describe("POST /api/model-configs", () => {
     expect(config).toMatchObject({
       provider_id: "openai",
       base_url: null,
-      personal_connections_allowed: true,
+      provided_by: "organization",
       org_connection: "none",
+      own_connection: "none",
       personal_connection_count: 0,
       model_count: 0,
     });
@@ -102,18 +106,18 @@ describe("POST /api/model-configs", () => {
     );
   });
 
-  it("creates a gateway configuration with its endpoint and a personal switch", async () => {
+  it("creates a gateway configuration with its endpoint, provided by its members", async () => {
     const config = await create({
       provider_id: "openai-compatible",
       base_url: "https://gateway.example.test/v1",
       label: "Our gateway",
-      personal_connections_allowed: false,
+      provided_by: "members",
     });
     expect(config).toMatchObject({
       provider_id: "openai-compatible",
       base_url: "https://gateway.example.test/v1",
       label: "Our gateway",
-      personal_connections_allowed: false,
+      provided_by: "members",
     });
   });
 
@@ -228,7 +232,7 @@ describe("GET /api/model-configs", () => {
 });
 
 describe("PATCH /api/model-configs/:id", () => {
-  it("renames, moves a gateway's endpoint and switches personal connections", async () => {
+  it("renames, moves a gateway's endpoint and changes its side while it has no connection", async () => {
     const config = await create({
       provider_id: "openai-compatible",
       base_url: "https://a.example.test/v1",
@@ -237,13 +241,13 @@ describe("PATCH /api/model-configs/:id", () => {
     const res = await send("PATCH", `${CONFIGS}/${config.id}`, {
       label: "Renamed",
       base_url: "https://moved.example.test/v1",
-      personal_connections_allowed: false,
+      provided_by: "members",
     });
     expect(res.status, await res.clone().text()).toBe(200);
     expect(await res.json()).toMatchObject({
       label: "Renamed",
       base_url: "https://moved.example.test/v1",
-      personal_connections_allowed: false,
+      provided_by: "members",
     });
   });
 
@@ -670,5 +674,131 @@ describe("DELETE /api/model-configs/:id — scope of the removal", () => {
         .from(modelProviderCredentials)
         .where(eq(modelProviderCredentials.configId, theirs.id)),
     ).toHaveLength(1);
+  });
+});
+
+describe("PATCH /api/model-configs/:id — the side", () => {
+  const side = async (configId: string) =>
+    (await db.select().from(modelConfigs).where(eq(modelConfigs.id, configId)))[0]!.providedBy;
+
+  it("refuses leaving the organization's side while it holds organization connections, then accepts once they are gone", async () => {
+    const config = await create({ provider_id: "openai" });
+    const key = await seedOrgModelProviderKey({
+      orgId: owner.orgId,
+      providerId: "openai",
+      configId: config.id,
+    });
+
+    const refused = await send("PATCH", `${CONFIGS}/${config.id}`, { provided_by: "members" });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({
+      code: "model_config_has_connections",
+      connection_count: 1,
+    });
+    expect(await side(config.id)).toBe("organization");
+
+    await db.delete(modelProviderCredentials).where(eq(modelProviderCredentials.id, key.id));
+    const accepted = await send("PATCH", `${CONFIGS}/${config.id}`, { provided_by: "members" });
+    expect(accepted.status, await accepted.clone().text()).toBe(200);
+    expect(await accepted.json()).toMatchObject({ provided_by: "members" });
+  });
+
+  it("refuses leaving the members' side while they hold connections, counting only those", async () => {
+    const config = await create({ provider_id: "openai", provided_by: "members" });
+    const member = await memberContext(owner, "member");
+    const personal = await seedOrgModelProviderKey({
+      orgId: owner.orgId,
+      providerId: "openai",
+      configId: config.id,
+      ownerUserId: member.user.id,
+      createdBy: member.user.id,
+    });
+
+    const refused = await send("PATCH", `${CONFIGS}/${config.id}`, {
+      provided_by: "organization",
+    });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({
+      code: "model_config_has_connections",
+      connection_count: 1,
+    });
+
+    await db.delete(modelProviderCredentials).where(eq(modelProviderCredentials.id, personal.id));
+    const accepted = await send("PATCH", `${CONFIGS}/${config.id}`, {
+      provided_by: "organization",
+    });
+    expect(accepted.status, await accepted.clone().text()).toBe(200);
+    expect(await side(config.id)).toBe("organization");
+  });
+
+  it("keeps the side when the patch names the side it already has, whatever its connections", async () => {
+    const config = await create({ provider_id: "openai" });
+    await seedOrgModelProviderKey({
+      orgId: owner.orgId,
+      providerId: "openai",
+      configId: config.id,
+    });
+    const res = await send("PATCH", `${CONFIGS}/${config.id}`, { provided_by: "organization" });
+    expect(res.status, await res.clone().text()).toBe(200);
+  });
+
+  it("refuses turning to the members a configuration whose models back an alias, then the default", async () => {
+    const config = await create({ provider_id: "openai" });
+    const [alias] = await db
+      .insert(orgModels)
+      .values({
+        orgId: owner.orgId,
+        configId: config.id,
+        label: "Team model",
+        modelId: "gpt-5.5",
+        aliased: true,
+      })
+      .returning({ id: orgModels.id });
+
+    const aliased = await send("PATCH", `${CONFIGS}/${config.id}`, { provided_by: "members" });
+    expect(aliased.status).toBe(409);
+    expect(await aliased.json()).toMatchObject({
+      code: "model_config_holds_aliases",
+      alias_count: 1,
+    });
+
+    await db.update(orgModels).set({ aliased: false }).where(eq(orgModels.id, alias!.id));
+    await db
+      .update(organizations)
+      .set({ defaultModelId: alias!.id })
+      .where(eq(organizations.id, owner.orgId));
+    const isDefault = await send("PATCH", `${CONFIGS}/${config.id}`, { provided_by: "members" });
+    expect(isDefault.status).toBe(409);
+    expect(await isDefault.json()).toMatchObject({ code: "model_config_holds_default_model" });
+    expect(await side(config.id)).toBe("organization");
+
+    await db
+      .update(organizations)
+      .set({ defaultModelId: null })
+      .where(eq(organizations.id, owner.orgId));
+    const accepted = await send("PATCH", `${CONFIGS}/${config.id}`, { provided_by: "members" });
+    expect(accepted.status, await accepted.clone().text()).toBe(200);
+  });
+
+  it("states the caller's own connection on a configuration provided by members", async () => {
+    const config = await create({ provider_id: "openai", provided_by: "members" });
+    const member = await memberContext(owner, "member");
+    await seedOrgModelProviderKey({
+      orgId: owner.orgId,
+      providerId: "openai",
+      configId: config.id,
+      ownerUserId: member.user.id,
+      createdBy: member.user.id,
+    });
+
+    expect((await list(member))[0]).toMatchObject({
+      provided_by: "members",
+      org_connection: "none",
+      own_connection: "active",
+    });
+    expect((await list(owner))[0]).toMatchObject({
+      own_connection: "none",
+      personal_connection_count: 1,
+    });
   });
 });

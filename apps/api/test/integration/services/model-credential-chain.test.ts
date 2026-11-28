@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Who pays for a model (#1875, #2451). A model belongs to a configuration, and
- * the configuration's connections serve it in one order: the payer's personal
- * subscription, the payer's personal API key, an organization subscription, an
- * organization API key, then oldest first. Personal connections count only for
- * their owner, only while the configuration allows them, and never for an
- * alias; the LLM proxy and an alias never use a subscription. A built-in model
- * is served by the platform key. Pins the pure ranking (`rankCandidates`), the
- * chain in `loadModel`, a run's launch connection in `loadRunModel`, and the
- * `billed_to` listing.
+ * Who pays for a model (#1875, #2451). A model belongs to a configuration, and ONE side
+ * of the configuration serves it (`provided_by`): the organization's connections, or the
+ * payer's own (none without a payer). Inside that side: subscription before API key, then
+ * oldest first; the LLM proxy and an alias never use a subscription. A built-in model is
+ * served by the platform key. Pins the pure ranking (`rankCandidates`), the chain in
+ * `loadModel`, a run's launch connection in `loadRunModel`, and the `billed_to` listing.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { listPiModels } from "@appstrate/runner-pi/pi-model";
-import { modelProviderCredentials } from "@appstrate/db/schema";
+import {
+  modelConfigs,
+  modelProviderCredentials,
+  type ModelConfigProvidedBy,
+} from "@appstrate/db/schema";
 import type { OrgModelInfo } from "@appstrate/shared-types";
 import {
   createOrgModel,
@@ -31,7 +32,6 @@ import {
   type CandidateQuery,
   type ConnectionCandidate,
 } from "../../../src/services/model-providers/credential-chain.ts";
-import { updateModelConfig } from "../../../src/services/model-configs.ts";
 import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
 import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
@@ -68,7 +68,7 @@ describe("rankCandidates — the serving order", () => {
   ): ConnectionCandidate => ({ id, providerId, ownerUserId, createdAt: at(day) });
   const query: CandidateQuery = {
     configProviderId: "openai",
-    personalConnectionsAllowed: true,
+    providedBy: "members",
     modelId: TEST_OAUTH_MODEL_ID,
     aliased: false,
     payerUserId: "alice",
@@ -84,42 +84,47 @@ describe("rankCandidates — the serving order", () => {
   const ids = (q: Partial<CandidateQuery>) =>
     rankCandidates(connections, { ...query, ...q }).map((c) => c.id);
 
-  it("orders personal subscription, personal key, organization subscription, organization key", () => {
-    expect(ids({})).toEqual(["alice-sub", "alice-key", "org-sub", "org-key"]);
+  it("serves a members configuration with the payer's own connections only, subscription first", () => {
+    expect(ids({})).toEqual(["alice-sub", "alice-key"]);
+    expect(ids({ payerUserId: "bob" })).toEqual(["bob-key"]);
+  });
+
+  it("serves a members configuration with nothing when no member pays", () => {
+    expect(ids({ payerUserId: null })).toEqual([]);
+  });
+
+  it("serves an organization configuration with its organization connections only, whoever pays", () => {
+    expect(ids({ providedBy: "organization" })).toEqual(["org-sub", "org-key"]);
+    expect(ids({ providedBy: "organization", payerUserId: null })).toEqual(["org-sub", "org-key"]);
   });
 
   it("breaks a tie within a rank by age, oldest first", () => {
     const ranked = rankCandidates(
       [conn("newer", "openai", null, 9), conn("older", "openai", null, 1)],
-      query,
+      { ...query, providedBy: "organization" },
     );
     expect(ranked.map((c) => c.id)).toEqual(["older", "newer"]);
   });
 
-  it("counts a member's personal connections for that member only", () => {
-    expect(ids({ payerUserId: "bob" })).toEqual(["bob-key", "org-sub", "org-key"]);
-  });
-
-  it("drops every personal connection without a payer, when the configuration disallows them, and for an alias", () => {
-    expect(ids({ payerUserId: null })).toEqual(["org-sub", "org-key"]);
-    expect(ids({ personalConnectionsAllowed: false })).toEqual(["org-sub", "org-key"]);
-    // An alias is served by the organization, and never by a subscription.
-    expect(ids({ aliased: true })).toEqual(["org-key"]);
+  it("never serves an alias with a subscription", () => {
+    expect(ids({ providedBy: "organization", aliased: true })).toEqual(["org-key"]);
   });
 
   it("leaves the subscriptions out for the LLM proxy", () => {
-    expect(ids({ viaProxy: true })).toEqual(["alice-key", "org-key"]);
+    expect(ids({ viaProxy: true })).toEqual(["alice-key"]);
+    expect(ids({ providedBy: "organization", viaProxy: true })).toEqual(["org-key"]);
   });
 
   it("keeps only connections that serve the model", () => {
+    const org = { ...query, providedBy: "organization" as const };
     const ranked = rankCandidates(
       [conn("anthropic", "anthropic", null, 1), conn("openai", "openai", null, 2)],
-      { ...query, modelId: "gpt-5.5" },
+      { ...org, modelId: "gpt-5.5" },
     );
     expect(ranked.map((c) => c.id)).toEqual(["openai"]);
     // A fixed catalog provider does not serve an id outside its catalog.
     expect(
-      rankCandidates([conn("openai", "openai", null, 1)], { ...query, modelId: "nope" }),
+      rankCandidates([conn("openai", "openai", null, 1)], { ...org, modelId: "nope" }),
     ).toEqual([]);
   });
 });
@@ -150,8 +155,15 @@ describe("model resolution — the configuration's connections", () => {
   });
   afterAll(() => initSystemModelProviderKeys());
 
-  const anthropicConfig = () => seedModelConfigFor(ctx.orgId, "anthropic");
-  const openaiConfig = () => seedModelConfigFor(ctx.orgId, "openai");
+  const anthropicConfig = (side: ModelConfigProvidedBy = "organization") =>
+    seedModelConfigFor(ctx.orgId, "anthropic", null, side);
+  const openaiConfig = (side: ModelConfigProvidedBy = "organization") =>
+    seedModelConfigFor(ctx.orgId, "openai", null, side);
+  /** The state only 0062 leaves (the service refuses the switch while the abandoned side holds connections). */
+  const forceSide = async (configId: string, side: ModelConfigProvidedBy) => {
+    await db.update(modelConfigs).set({ providedBy: side }).where(eq(modelConfigs.id, configId));
+    clearResolvedModelCache();
+  };
 
   async function orgAnthropicKey(apiKey = "sk-org") {
     return seedOrgModelProviderKey({
@@ -180,21 +192,27 @@ describe("model resolution — the configuration's connections", () => {
   const personalAnthropicKey = (userId: string, apiKey: string) =>
     personalKey(userId, "anthropic", apiKey);
 
-  const anthropicModel = async (modelId = ANTHROPIC_A, label = "Claude") =>
-    createOrgModel(ctx.orgId, label, modelId, ctx.user.id, await anthropicConfig());
+  const anthropicModel = async (
+    modelId = ANTHROPIC_A,
+    label = "Claude",
+    side: ModelConfigProvidedBy = "organization",
+  ) => createOrgModel(ctx.orgId, label, modelId, ctx.user.id, await anthropicConfig(side));
+  const membersAnthropicModel = (modelId = ANTHROPIC_A, label = "Claude") =>
+    anthropicModel(modelId, label, "members");
 
   const deleteConnection = async (id: string) => {
     await db.delete(modelProviderCredentials).where(eq(modelProviderCredentials.id, id));
     clearResolvedModelCache();
   };
 
-  it("walks the serving order: personal subscription, personal key, organization subscription, organization key", async () => {
+  it("walks the serving order inside the side that provides the configuration, subscription first", async () => {
+    const configId = await openaiConfig();
     const model = await createOrgModel(
       ctx.orgId,
       "GPT",
       TEST_OAUTH_MODEL_ID,
       ctx.user.id,
-      await openaiConfig(),
+      configId,
     );
     const orgKey = await seedOrgModelProviderKey({
       orgId: ctx.orgId,
@@ -221,35 +239,31 @@ describe("model resolution — the configuration's connections", () => {
     const servedFor = async (payer: string | null, viaProxy = false) =>
       (await loadModel(ctx.orgId, model, payer, { viaProxy }))?.credentialId;
 
-    expect(await servedFor(ctx.user.id)).toBe(aliceSub.id);
-    // The proxy skips the subscriptions.
-    expect(await servedFor(ctx.user.id, true)).toBe(aliceKey.id);
-    // Bob and a call with no payer start at the organization.
+    // Provided by the organization: its connections serve every caller, a member's own never.
+    expect(await servedFor(ctx.user.id)).toBe(orgSub.id);
     expect(await servedFor(bob.user.id)).toBe(orgSub.id);
     expect(await servedFor(null)).toBe(orgSub.id);
+    // The proxy skips the subscriptions.
     expect(await servedFor(null, true)).toBe(orgKey.id);
+
+    // Provided by each member: the payer's own serve, nothing serves Bob nor a call without a payer.
+    await forceSide(configId, "members");
+    expect(await servedFor(ctx.user.id)).toBe(aliceSub.id);
+    expect(await servedFor(ctx.user.id, true)).toBe(aliceKey.id);
+    expect(await servedFor(bob.user.id)).toBeUndefined();
+    expect(await servedFor(null)).toBeUndefined();
 
     await deleteConnection(aliceSub.id);
     expect(await servedFor(ctx.user.id)).toBe(aliceKey.id);
     await deleteConnection(aliceKey.id);
-    expect(await servedFor(ctx.user.id)).toBe(orgSub.id);
-    await deleteConnection(orgSub.id);
-    expect(await servedFor(ctx.user.id)).toBe(orgKey.id);
+    expect(await servedFor(ctx.user.id)).toBeUndefined();
   });
 
-  it("ignores personal connections while the configuration disallows them", async () => {
+  it("serves an organization configuration with its organization connection, leaving a member's leftover unused", async () => {
     const org = await orgAnthropicKey();
     const model = await anthropicModel();
     await personalAnthropicKey(ctx.user.id, "sk-alice");
-    expect(await loadModel(ctx.orgId, model, ctx.user.id)).toMatchObject({
-      credentialSource: "user",
-      apiKey: "sk-alice",
-    });
 
-    // Switched through the service the route uses, which drops the resolved-model cache.
-    await updateModelConfig(ctx.orgId, await anthropicConfig(), {
-      personalConnectionsAllowed: false,
-    });
     expect(await loadModel(ctx.orgId, model, ctx.user.id)).toMatchObject({
       credentialSource: "org",
       credentialId: org.id,
@@ -258,17 +272,17 @@ describe("model resolution — the configuration's connections", () => {
     expect(billedTo(await listOrgModels(ctx.orgId, ctx.user.id), model)).toBe("org");
   });
 
-  it("leaves a model of a personal-off configuration unserved for a member when there is no organization connection", async () => {
+  it("leaves a model of an organization configuration unserved for a member holding only a leftover", async () => {
     const model = await anthropicModel();
     await personalAnthropicKey(ctx.user.id, "sk-alice");
-    await updateModelConfig(ctx.orgId, await anthropicConfig(), {
-      personalConnectionsAllowed: false,
-    });
 
-    expect(await loadModel(ctx.orgId, model, ctx.user.id)).toMatchObject({
+    const resolved = await loadModel(ctx.orgId, model, ctx.user.id);
+    expect(resolved).toMatchObject({
       credentialSource: null,
       apiKey: "",
+      providedBy: "organization",
     });
+    expect(() => requireBoundModel(resolved!, ctx.user.id)).toThrow(/organization connection/);
   });
 
   it("never serves an aliased model with a personal key", async () => {
@@ -292,7 +306,7 @@ describe("model resolution — the configuration's connections", () => {
   });
 
   it("resolves a model unserved for a member without a key, and on the member's own key once they add one", async () => {
-    const model = await anthropicModel();
+    const model = await membersAnthropicModel();
 
     const without = await loadModel(ctx.orgId, model, bob.user.id);
     expect(without).toMatchObject({ credentialSource: null, apiKey: "", providerId: "anthropic" });
@@ -306,18 +320,24 @@ describe("model resolution — the configuration's connections", () => {
   });
 
   it("refuses an unserved model as a spend with 409 model_credential_required", async () => {
-    const model = await anthropicModel();
+    const model = await membersAnthropicModel();
     const resolved = await loadModel(ctx.orgId, model, bob.user.id);
+    const refusal = (payer: string | null) => {
+      try {
+        requireBoundModel(resolved!, payer);
+      } catch (err) {
+        return err as ApiError;
+      }
+      throw new Error("not refused");
+    };
 
-    let thrown: unknown;
-    try {
-      requireBoundModel(resolved!, bob.user.id);
-    } catch (err) {
-      thrown = err;
-    }
-    expect(thrown).toBeInstanceOf(ApiError);
-    expect((thrown as ApiError).status).toBe(409);
-    expect((thrown as ApiError).code).toBe("model_credential_required");
+    const forBob = refusal(bob.user.id);
+    expect(forBob).toBeInstanceOf(ApiError);
+    expect(forBob.status).toBe(409);
+    expect(forBob.code).toBe("model_credential_required");
+    expect(forBob.message).toMatch(/each member's own connection, and you have none/);
+    // A call with no payer (schedule, API key, end user) on a members configuration: nothing serves.
+    expect(refusal(null).message).toMatch(/no member to pay for it/);
 
     await personalAnthropicKey(bob.user.id, "sk-bob");
     const withKey = await loadModel(ctx.orgId, model, bob.user.id);
@@ -325,7 +345,7 @@ describe("model resolution — the configuration's connections", () => {
   });
 
   it("gives each of two members their own connection when they resolve the same model concurrently", async () => {
-    const model = await anthropicModel();
+    const model = await membersAnthropicModel();
     await personalAnthropicKey(ctx.user.id, "sk-alice");
     await personalAnthropicKey(bob.user.id, "sk-bob");
 
@@ -410,6 +430,7 @@ describe("model resolution — the configuration's connections", () => {
       ctx.orgId,
       "openai-compatible",
       "https://gateway.example.test/v1",
+      "members",
     );
     const personalOnly = await createOrgModel(
       ctx.orgId,
@@ -430,8 +451,8 @@ describe("model resolution — the configuration's connections", () => {
     clearResolvedModelCache();
 
     const forAlice = await listOrgModels(ctx.orgId, ctx.user.id);
-    // Alice's own key ranks before the organization's.
-    expect(billedTo(forAlice, withOrg)).toBe("user");
+    // An organization configuration is the organization's, whatever Alice holds of it.
+    expect(billedTo(forAlice, withOrg)).toBe("org");
     expect(billedTo(forAlice, personalOnly)).toBe("user");
 
     const forBob = await listOrgModels(ctx.orgId, bob.user.id);
@@ -449,7 +470,7 @@ describe("model resolution — the configuration's connections", () => {
       "GPT",
       TEST_OAUTH_MODEL_ID,
       ctx.user.id,
-      await openaiConfig(),
+      await openaiConfig("members"),
     );
     const mine = await personalKey(ctx.user.id, "openai", "sk-alice");
     const subscription = await seedOrgModelProviderOAuth({
@@ -474,7 +495,7 @@ describe("model resolution — the configuration's connections", () => {
   });
 
   it("a run's personal connection serves only the payer the run recorded", async () => {
-    const model = await anthropicModel();
+    const model = await membersAnthropicModel();
     const mine = await personalAnthropicKey(ctx.user.id, "sk-alice");
 
     expect(
@@ -482,8 +503,8 @@ describe("model resolution — the configuration's connections", () => {
     ).toBeNull();
   });
 
-  it("a run's personal connection stops serving it once the configuration disallows personal connections", async () => {
-    const model = await anthropicModel();
+  it("a run's personal connection stops serving it once the configuration is provided by the organization", async () => {
+    const model = await membersAnthropicModel();
     const mine = await personalAnthropicKey(ctx.user.id, "sk-alice");
 
     expect(
@@ -492,9 +513,7 @@ describe("model resolution — the configuration's connections", () => {
       credentialId: mine.id,
       apiKey: "sk-alice",
     });
-    await updateModelConfig(ctx.orgId, await anthropicConfig(), {
-      personalConnectionsAllowed: false,
-    });
+    await forceSide(await anthropicConfig(), "organization");
     expect(
       await loadRunModel(ctx.orgId, model, { credentialId: mine.id, payerUserId: ctx.user.id }),
     ).toBeNull();
@@ -546,7 +565,7 @@ describe("model resolution — the configuration's connections", () => {
   });
 
   it("a personal connection whose key is not in the keyring is skipped for the member's next one", async () => {
-    const model = await anthropicModel();
+    const model = await membersAnthropicModel();
     const mine = await personalAnthropicKey(ctx.user.id, "sk-alice");
     // Sealed under a key id this process does not hold.
     const [version, , payload] = mine.credentialsEncrypted.split(":");

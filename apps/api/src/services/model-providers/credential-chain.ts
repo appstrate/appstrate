@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Context } from "hono";
+import type { ModelConfigProvidedBy } from "@appstrate/db/schema";
 import type { AppEnv } from "../../types/index.ts";
 import { isUserPrincipal } from "../../lib/principal.ts";
 import { lookupCatalogModel, piProviderOf, restrictsToOffer } from "../model-catalog.ts";
@@ -68,38 +69,46 @@ export interface ConnectionCandidate {
   createdAt: Date;
 }
 
+/**
+ * Whether a connection (`ownerUserId`, `null` for the organization's) is of the side a
+ * configuration's `provided_by` names. One of the other side serves nothing.
+ */
+export function connectionFitsSide(
+  providedBy: ModelConfigProvidedBy,
+  ownerUserId: string | null,
+): boolean {
+  return (ownerUserId === null) === (providedBy === "organization");
+}
+
 /** Who asks for a model of a configuration, and how. */
 export interface CandidateQuery {
   /** The configuration's provider. */
   configProviderId: string;
-  personalConnectionsAllowed: boolean;
+  providedBy: ModelConfigProvidedBy;
   modelId: string;
-  /** An alias is served by the organization only, never by a subscription. */
+  /** An alias is never served by a subscription (and lives in an `organization` configuration only). */
   aliased: boolean;
-  /** The member whose personal connections may serve (`null`: none). */
+  /** The member whose own connections serve a `members` configuration (`null`: none does). */
   payerUserId: string | null;
   /** The LLM proxy never serves a subscription. */
   viaProxy?: boolean;
 }
 
 /**
- * The connections that may serve the model, best first: personal subscription, personal
- * API key, organization subscription, organization API key, then oldest. Pure: no read.
- * `connections` are the configuration's; a member's personal ones count for that member
- * only, while the configuration allows them and the model is no alias.
+ * The connections that may serve the model, best first: subscription before API key, then
+ * oldest. Pure: no read. `connections` are the configuration's; only its side serves — the
+ * organization's for `organization`, the payer's own for `members`.
  */
 export function rankCandidates<T extends ConnectionCandidate>(
   connections: readonly T[],
   query: CandidateQuery,
 ): T[] {
-  const personalOk =
-    query.payerUserId !== null && query.personalConnectionsAllowed && !query.aliased;
-  const rank = (c: T): number =>
-    (c.ownerUserId === null ? 2 : 0) + (isSubscription(c.providerId) ? 0 : 1);
+  const rank = (c: T): number => (isSubscription(c.providerId) ? 0 : 1);
   return connections
     .filter(
       (c) =>
-        (c.ownerUserId === null || (personalOk && c.ownerUserId === query.payerUserId)) &&
+        connectionFitsSide(query.providedBy, c.ownerUserId) &&
+        (c.ownerUserId === null || c.ownerUserId === query.payerUserId) &&
         // A subscription is a bearer swap: neither the proxy nor an alias's body rewrite runs on one.
         !((query.viaProxy || query.aliased) && isSubscription(c.providerId)) &&
         servesModel(c.providerId, query.configProviderId, query.modelId),

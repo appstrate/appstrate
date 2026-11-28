@@ -15,7 +15,7 @@
 import { describe, it, expect, beforeEach, beforeAll, afterAll } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { modelProviderCredentials } from "@appstrate/db/schema";
+import { modelConfigs, modelProviderCredentials } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
@@ -33,6 +33,7 @@ import {
 import { getModelProvider } from "../../../src/services/model-providers/registry.ts";
 import { listCatalogModels } from "../../../src/services/model-catalog.ts";
 import { updateModelConfig } from "../../../src/services/model-configs.ts";
+import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
 import { seedModelConfigFor } from "../../helpers/seed.ts";
 
 const app = getTestApp();
@@ -160,19 +161,29 @@ describe("POST /api/model-providers-oauth/pair/redeem — canonical route", () =
     );
   });
 
-  it("refuses a personal redeem with 403 when the org turned personal credentials off after the mint", async () => {
-    const pairing = await mintPairing(ctx, "test-oauth", { ownerType: "user" });
-    await updateModelConfig(ctx.orgId, await seedModelConfigFor(ctx.orgId, "test-oauth"), {
-      personalConnectionsAllowed: false,
-    });
+  it("refuses a redeem with 409 when its configuration changed side after the mint", async () => {
+    const configId = await seedModelConfigFor(ctx.orgId, "test-oauth", null, "members");
+    const cases = [
+      {
+        ownerType: "user",
+        switchTo: "organization",
+        code: "model_config_provided_by_organization",
+      },
+      { ownerType: "org", switchTo: "members", code: "model_config_provided_by_members" },
+    ] as const;
+    for (const { ownerType, switchTo, code } of cases) {
+      const pairing = await mintPairing(ctx, "test-oauth", { ownerType });
+      // No connection yet: the service accepts the switch.
+      await updateModelConfig(ctx.orgId, configId, { providedBy: switchTo });
 
-    const res = await app.request("/api/model-providers-oauth/pair/redeem", {
-      method: "POST",
-      headers: bearerHeaders(pairing.token),
-      body: JSON.stringify(VALID_BODY("test-oauth")),
-    });
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { code: string }).code).toBe("personal_connections_disabled");
+      const res = await app.request("/api/model-providers-oauth/pair/redeem", {
+        method: "POST",
+        headers: bearerHeaders(pairing.token),
+        body: JSON.stringify(VALID_BODY("test-oauth")),
+      });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code, param: "config_id" });
+    }
     const rows = await db
       .select({ id: modelProviderCredentials.id })
       .from(modelProviderCredentials)
@@ -182,7 +193,7 @@ describe("POST /api/model-providers-oauth/pair/redeem — canonical route", () =
 
   it("a reconnect pairing never updates a credential its minter may not reconnect", async () => {
     const holder = await memberContext(ctx, "member");
-    await seedModelConfigFor(ctx.orgId, "test-oauth");
+    await seedModelConfigFor(ctx.orgId, "test-oauth", null, "members");
     const subscription = await createOAuthCredential({
       orgId: ctx.orgId,
       userId: holder.user.id,
@@ -229,7 +240,7 @@ describe("POST /api/model-providers-oauth/pair/redeem — canonical route", () =
 
   it("refuses to mint a reconnect pairing on another member's personal subscription", async () => {
     const holder = await memberContext(ctx, "member");
-    await seedModelConfigFor(ctx.orgId, "test-oauth");
+    await seedModelConfigFor(ctx.orgId, "test-oauth", null, "members");
     const subscription = await createOAuthCredential({
       orgId: ctx.orgId,
       userId: holder.user.id,
@@ -247,7 +258,7 @@ describe("POST /api/model-providers-oauth/pair/redeem — canonical route", () =
     expect(res.status).toBe(404);
   });
 
-  it("refuses an owner's personal reconnect once the organization turned personal credentials off", async () => {
+  it("refuses an owner's personal reconnect once its configuration is provided by the organization", async () => {
     const subscription = await createOAuthCredential({
       orgId: ctx.orgId,
       userId: ctx.user.id,
@@ -258,9 +269,12 @@ describe("POST /api/model-providers-oauth/pair/redeem — canonical route", () =
       refreshToken: "old-refresh",
     });
     const pairing = await mintPairing(ctx, "test-oauth", { credentialId: subscription });
-    await updateModelConfig(ctx.orgId, await seedModelConfigFor(ctx.orgId, "test-oauth"), {
-      personalConnectionsAllowed: false,
-    });
+    // The service refuses the switch while the personal connection exists: force the state 0062 leaves.
+    await db
+      .update(modelConfigs)
+      .set({ providedBy: "organization" })
+      .where(eq(modelConfigs.id, await seedModelConfigFor(ctx.orgId, "test-oauth")));
+    clearResolvedModelCache();
 
     const res = await app.request("/api/model-providers-oauth/pair/redeem", {
       method: "POST",
@@ -268,8 +282,10 @@ describe("POST /api/model-providers-oauth/pair/redeem — canonical route", () =
       body: JSON.stringify(VALID_BODY("test-oauth")),
     });
 
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { code: string }).code).toBe("personal_connections_disabled");
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { code: string }).code).toBe(
+      "model_config_provided_by_organization",
+    );
   });
 
   it("does NOT emit Deprecation / Link successor-version response headers", async () => {

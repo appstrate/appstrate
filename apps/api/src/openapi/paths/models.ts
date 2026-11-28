@@ -164,7 +164,15 @@ export const modelsPaths = {
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
-        "409": { $ref: "#/components/responses/ModelAlreadyAdded" },
+        "409": {
+          description:
+            "`model_already_added` — this model configuration already has a row for this `modelId`; the problem body carries `existing_model_id` (managed `aliased` models are exempt). `model_config_provided_by_members` (param `config_id`) — an aliased model is requested in a configuration provided by members: an alias is served by an organization API-key connection only.",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
         "503": { $ref: "#/components/responses/EncryptionKeyUnavailable" },
       },
     },
@@ -275,6 +283,15 @@ export const modelsPaths = {
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "`model_config_provided_by_members` (param `config_id`) — an aliased model is requested in a configuration provided by members: an alias is served by an organization API-key connection only.",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
         "422": { $ref: "#/components/responses/IdempotencyConflict" },
         "503": { $ref: "#/components/responses/EncryptionKeyUnavailable" },
       },
@@ -664,7 +681,7 @@ export const modelsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`model_already_added` — the update lands on a `modelId` another row of its configuration already holds; the problem body carries `existing_model_id`. `model_disabled` — `enabled: false` was sent for the current organization default: pick another default first, or clear it (`PUT /api/models/default` with `modelId: null`).",
+            "`model_already_added` — the update lands on a `modelId` another row of its configuration already holds; the problem body carries `existing_model_id`. `model_disabled` — `enabled: false` was sent for the current organization default: pick another default first, or clear it (`PUT /api/models/default` with `modelId: null`). `model_config_provided_by_members` (param `config_id`) — an aliased model is requested (made an alias, or an alias's `modelId` changed) in a configuration provided by members: an alias is served by an organization API-key connection only.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

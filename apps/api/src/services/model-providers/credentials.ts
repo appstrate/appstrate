@@ -22,13 +22,23 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { eq, gt, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { modelConfigs, modelProviderCredentials, orgModels, user } from "@appstrate/db/schema";
+import {
+  modelConfigs,
+  modelProviderCredentials,
+  orgModels,
+  user,
+  type ModelConfigProvidedBy,
+} from "@appstrate/db/schema";
 import { encryptCredentials, decryptCredentials } from "@appstrate/connect";
 import { MODEL_CREDENTIAL_OWNERS } from "@appstrate/core/model-payer";
 import { inTransaction, mergeSystemAndDb, scopedWhere } from "../../lib/db-helpers.ts";
 import { toISORequired } from "../../lib/date-helpers.ts";
-import { ApiError, forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
-import { resolveConnectionConfig, type ModelConfigRow } from "../model-configs.ts";
+import { forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
+import {
+  assertConnectionSide,
+  resolveConnectionConfig,
+  type ModelConfigRow,
+} from "../model-configs.ts";
 import { getModelProvider } from "./registry.ts";
 import type {
   CredentialDeathCause,
@@ -57,7 +67,7 @@ import { orgPermissions } from "../../lib/permissions.ts";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
 import type { AppEnv } from "../../types/index.ts";
 import { permissionDenied } from "../../middleware/require-permission.ts";
-import { requestPayerUserId, servesModel } from "./credential-chain.ts";
+import { connectionFitsSide, requestPayerUserId, servesModel } from "./credential-chain.ts";
 
 /**
  * Who is asking about model provider credentials, and what the org grants them.
@@ -346,20 +356,11 @@ export async function loadCredentialRow(
 
 // ─── Create ────────────────────────────────────────────────────────────────
 
-export function personalConnectionsDisabled(): ApiError {
-  return new ApiError({
-    status: 403,
-    code: "personal_connections_disabled",
-    title: "Forbidden",
-    detail: "This model configuration does not allow personal connections",
-  });
-}
-
 /**
  * The configuration a new connection is written under, settled in its transaction: the
  * named one (the org's, and the provider fits it), else the provider's family
- * configuration, created when missing and `mayCreateConfig`; a personal connection needs
- * it to allow them.
+ * configuration, created when missing and `mayCreateConfig`; it must be provided by the
+ * connection's side.
  */
 async function admitConfig(
   tx: DbOrTx,
@@ -373,12 +374,9 @@ async function admitConfig(
     input.orgId,
     input.providerId,
     named,
-    input.userId,
+    { userId: input.userId, ownerUserId },
     mayCreateConfig,
   );
-  if (ownerUserId !== null && !config.personalConnectionsAllowed) {
-    throw personalConnectionsDisabled();
-  }
   return config.id;
 }
 
@@ -570,7 +568,7 @@ export async function reconnectOAuthCredential(
       .select({
         credentialsEncrypted: modelProviderCredentials.credentialsEncrypted,
         ownerUserId: modelProviderCredentials.ownerUserId,
-        personalAllowed: modelConfigs.personalConnectionsAllowed,
+        providedBy: modelConfigs.providedBy,
       })
       .from(modelProviderCredentials)
       .innerJoin(modelConfigs, eq(modelConfigs.id, modelProviderCredentials.configId))
@@ -583,9 +581,9 @@ export async function reconnectOAuthCredential(
       authMode: getModelProvider(input.providerId)?.authMode ?? "api_key",
       providerId: input.providerId,
     };
-    const verdict = reconnectVerdict(minter, facts, input.providerId, row.personalAllowed);
-    if (verdict === "policy_off") throw personalConnectionsDisabled();
-    if (verdict === "absent") return false;
+    if (!reconnectVerdict(minter, facts, input.providerId)) return false;
+    // A pairing minted before its configuration changed sides is judged again here.
+    assertConnectionSide(row.providedBy, row.ownerUserId);
 
     // Only the old identity is read: an unreadable blob, or one under a missing key, is absent.
     const existing = decryptForDisplay(
@@ -696,8 +694,8 @@ interface CredentialBinding {
   /** `null` for an organization connection. */
   ownerUserId: string | null;
   configId: string;
-  /** Its configuration's switch. */
-  personalConnectionsAllowed: boolean;
+  /** Which side's connections serve its configuration. */
+  providedBy: ModelConfigProvidedBy;
 }
 
 /** A connection of the org, or `null` (another org's, unknown, or a built-in key's id). */
@@ -713,7 +711,7 @@ export async function loadCredentialBinding(
       providerId: modelProviderCredentials.providerId,
       ownerUserId: modelProviderCredentials.ownerUserId,
       configId: modelConfigs.id,
-      personalConnectionsAllowed: modelConfigs.personalConnectionsAllowed,
+      providedBy: modelConfigs.providedBy,
     })
     .from(modelProviderCredentials)
     .innerJoin(modelConfigs, eq(modelConfigs.id, modelProviderCredentials.configId))
@@ -731,8 +729,8 @@ export async function loadCredentialBinding(
  * The probe rule, shared by every door that spends a stored credential's key to
  * test it and by the `test` action the list serializes. An organization
  * credential is probed by `readsOrg`; a personal one by its owner alone, holding
- * `readsOrg` or `connects`, and only while its configuration allows personal
- * connections: {@link mayProbeCredential} refuses (403), the list omits `test`.
+ * `readsOrg` or `connects`. Only while it is of its configuration's side:
+ * {@link mayProbeCredential} refuses (409), the list omits `test`.
  */
 function mayProbe(caller: ModelCredentialCaller, ownerUserId: string | null): boolean {
   if (ownerUserId === null) return caller.readsOrg;
@@ -749,9 +747,7 @@ export async function mayProbeCredential(
 ): Promise<boolean> {
   const row = await loadCredentialBinding(caller.orgId, id);
   if (!row || !mayProbe(caller, row.ownerUserId)) return false;
-  if (row.ownerUserId !== null && !row.personalConnectionsAllowed) {
-    throw personalConnectionsDisabled();
-  }
+  assertConnectionSide(row.providedBy, row.ownerUserId);
   return true;
 }
 
@@ -792,45 +788,44 @@ interface CredentialFacts {
 
 /**
  * The reconnect rule, shared by the list's `reconnect` action, the pairing mint
- * and its redeem. `ok`: an OAuth credential of `providerId` the caller may edit.
- * `policy_off`: such a personal one while its configuration has personal
- * connections off (`personalAllowed` false). `absent`: anything else.
+ * and its redeem: an OAuth credential of `providerId` the caller may edit. Anything
+ * else reads as absent. Whether it is of its configuration's side is the caller's
+ * second question ({@link assertConnectionSide}).
  */
 export function reconnectVerdict(
   caller: ModelCredentialCaller,
   credential: CredentialFacts,
   providerId: string,
-  personalAllowed: boolean,
-): "ok" | "absent" | "policy_off" {
-  const reconnectable =
+): boolean {
+  return (
     credential.source === "custom" &&
     credential.authMode === "oauth2" &&
     credential.providerId === providerId &&
-    mayManageCredential(caller, credential.ownerUserId, "edit");
-  if (!reconnectable) return "absent";
-  return credential.ownerUserId === null || personalAllowed ? "ok" : "policy_off";
+    mayManageCredential(caller, credential.ownerUserId, "edit")
+  );
 }
 
 /**
  * The actions the caller may take on one credential, as the list serializes them.
- * `personalAllowed` is the switch of the credential's configuration.
+ * `providedBy` is its configuration's side: one of the other side serves nothing, so it
+ * can be edited or deleted, never tested or reconnected.
  */
 export function credentialActions(
   caller: ModelCredentialCaller,
   credential: CredentialFacts,
-  personalAllowed: boolean,
+  providedBy: ModelConfigProvidedBy,
 ): ModelProviderCredentialAction[] {
   if (credential.source === "built-in") return caller.readsOrg ? ["test"] : [];
   const { ownerUserId } = credential;
+  const serving = connectionFitsSide(providedBy, ownerUserId);
   const actions: ModelProviderCredentialAction[] = [];
   if (mayManageCredential(caller, ownerUserId, "edit")) actions.push("edit");
   if (mayManageCredential(caller, ownerUserId, "delete")) actions.push("delete");
-  if (mayProbe(caller, ownerUserId) && (ownerUserId === null || personalAllowed)) {
-    actions.push("test");
-  }
+  if (serving && mayProbe(caller, ownerUserId)) actions.push("test");
   if (
+    serving &&
     credential.providerId &&
-    reconnectVerdict(caller, credential, credential.providerId, personalAllowed) === "ok"
+    reconnectVerdict(caller, credential, credential.providerId)
   ) {
     actions.push("reconnect");
   }
@@ -1244,7 +1239,7 @@ export async function listOrgModelProviderCredentials(
       configId: modelConfigs.id,
       configProviderId: modelConfigs.providerId,
       configBaseUrl: modelConfigs.baseUrl,
-      personalAllowed: modelConfigs.personalConnectionsAllowed,
+      providedBy: modelConfigs.providedBy,
     })
     .from(modelProviderCredentials)
     .leftJoin(user, eq(user.id, modelProviderCredentials.ownerUserId))
@@ -1259,13 +1254,22 @@ export async function listOrgModelProviderCredentials(
         ],
       }),
     );
-  const servedBy = (r: { providerId: string; configId: string; configProviderId: string }) =>
-    models
-      .filter(
-        (m) =>
-          m.configId === r.configId && servesModel(r.providerId, r.configProviderId, m.modelId),
-      )
-      .map((m) => m.id);
+  // A connection of the side its configuration is not provided by serves nothing.
+  const servedBy = (r: {
+    providerId: string;
+    ownerUserId: string | null;
+    configId: string;
+    configProviderId: string;
+    providedBy: ModelConfigProvidedBy;
+  }) =>
+    connectionFitsSide(r.providedBy, r.ownerUserId)
+      ? models
+          .filter(
+            (m) =>
+              m.configId === r.configId && servesModel(r.providerId, r.configProviderId, m.modelId),
+          )
+          .map((m) => m.id)
+      : [];
 
   // Built-in credentials whose EVERY backing model is an alias:
   // hide the binding (apiShape + baseUrl) so the endpoint host doesn't reveal
@@ -1291,13 +1295,13 @@ export async function listOrgModelProviderCredentials(
   return mergeSystemAndDb({
     system,
     rows: rows.map(
-      ({ credential, ownerName, configId, configProviderId, configBaseUrl, personalAllowed }) => ({
+      ({ credential, ownerName, configId, configProviderId, configBaseUrl, providedBy }) => ({
         ...credential,
         ownerName,
         configId,
         configProviderId,
         configBaseUrl,
-        personalAllowed,
+        providedBy,
       }),
     ),
     mapSystem: (id, def): ModelProviderCredentialInfo => {
@@ -1321,7 +1325,7 @@ export async function listOrgModelProviderCredentials(
         allowed_actions: credentialActions(
           caller,
           { source: "built-in", ownerUserId: null, authMode: "api_key" },
-          true,
+          "organization",
         ),
         config_id: null,
         serves_model_ids: [],
@@ -1373,7 +1377,7 @@ export async function listOrgModelProviderCredentials(
             authMode,
             providerId: r.providerId,
           },
-          r.personalAllowed,
+          r.providedBy,
         ),
         config_id: r.configId,
         serves_model_ids: servedBy(r),

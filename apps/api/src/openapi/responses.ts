@@ -363,16 +363,6 @@ export const responses = {
       },
     },
   },
-  /** The 409 of `POST /api/models` — one row per `(config_id, modelId)` (`PATCH` words the same rule inline). */
-  ModelAlreadyAdded: {
-    description:
-      "`model_already_added` — this model configuration already has a row for this `modelId`. One row per `(config_id, modelId)`: `llm_usage` attributes spend to the model row's id, so a second row would split that model's reporting across the two. The problem body carries `existing_model_id`, the row that already holds it. Managed (`aliased`) models are exempt — an alias is a deliberate public identity over a backing model, so several may share one.",
-    content: {
-      "application/problem+json": {
-        schema: { $ref: "#/components/schemas/ProblemDetail" },
-      },
-    },
-  },
   /** The last owner leaving — the one exit that can empty the owner set. */
   LastOwner: {
     description:

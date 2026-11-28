@@ -2363,7 +2363,7 @@ export interface paths {
         head?: never;
         /**
          * Update a model configuration
-         * @description Merge semantics: an absent field is left unchanged, and a body that sets none is a `400`. A gateway's `base_url` cannot change while the configuration has any connection, organization or personal (`409 model_config_has_connections`): remove them first. Turning `personal_connections_allowed` off keeps the members' connections, which stop serving (and end the runs on one). **Permission:** `models:write`.
+         * @description Merge semantics: an absent field is left unchanged, and a body that sets none is a `400`. A gateway's `base_url` cannot change while the configuration has any connection, organization or personal (`409 model_config_has_connections`): remove them first. `provided_by` cannot change while connections of the side it leaves exist (`409 model_config_has_connections`), nor become `members` while one of its models backs an alias (`409 model_config_holds_aliases`) or is the organization default (`409 model_config_holds_default_model`). **Permission:** `models:write`.
          */
         patch: operations["updateModelConfig"];
         trace?: never;
@@ -2383,7 +2383,7 @@ export interface paths {
         put?: never;
         /**
          * Create a model provider credential
-         * @description Create a new LLM model provider credential. The plaintext API key is encrypted at rest under a versioned envelope. **Permission:** `model-provider-credentials:write` for an organization credential (`owner_type: org`, the default); `model-provider-credentials:connect` for a personal credential (`owner_type: user`), which belongs to the caller and serves only their own calls. The connection joins a model configuration (`config_id`, else its provider's family configuration, which only a caller holding `models:write` creates when it is missing: `409 model_config_required` otherwise). A personal connection is refused with `403 personal_connections_disabled` when that configuration does not allow personal connections.
+         * @description Create a new LLM model provider credential. The plaintext API key is encrypted at rest under a versioned envelope. **Permission:** `model-provider-credentials:write` for an organization credential (`owner_type: org`, the default); `model-provider-credentials:connect` for a personal credential (`owner_type: user`), which belongs to the caller and serves only their own calls. The connection joins a model configuration (`config_id`, else its provider's family configuration, which only a caller holding `models:write` creates when it is missing: `409 model_config_required` otherwise). A connection of the side that configuration is not provided by is refused with `409 model_config_provided_by_organization` (a personal connection) or `409 model_config_provided_by_members` (an organization connection).
          */
         post: operations["createModelProviderCredential"];
         delete?: never;
@@ -2443,7 +2443,7 @@ export interface paths {
         put?: never;
         /**
          * Test model provider credential configuration inline
-         * @description Test a model provider credential configuration without saving it first. If editing an existing credential, pass its `credentialId`: its provider, API shape and base URL are used, and its stored API key when `api_key` is omitted. `base_url` must then equal the credential's, unless the caller holds `model-provider-credentials:write` and supplies `api_key` for a provider accepting a base URL override (the owner of a personal connection cannot point it at another endpoint); a built-in (system) credential is refused with 403, and a personal credential with `403 personal_connections_disabled` while its model configuration does not allow personal connections. Without a stored credential, the provider's own API shape is used. A gateway provider (one accepting a base URL override) is probed at the endpoint of a stored configuration of the organization (`config_id`, whose provider must fit); a free `base_url` instead is accepted only from a caller holding `model-provider-credentials:write`, and a gateway with neither is `400` (param `config_id`). Any other provider is probed at its default `base_url`, which may be omitted. The test follows the provider's definition: a provider whose model listing is unauthenticated is tested with one minimal chat completion instead of `GET <base_url>/models`. **Permission:** `model-provider-credentials:read` or `:connect`; a `credentialId` the caller may not use answers `404`. Rate limited to 5 requests per minute.
+         * @description Test a model provider credential configuration without saving it first. If editing an existing credential, pass its `credentialId`: its provider, API shape and base URL are used, and its stored API key when `api_key` is omitted. `base_url` must then equal the credential's, unless the caller holds `model-provider-credentials:write` and supplies `api_key` for a provider accepting a base URL override (the owner of a personal connection cannot point it at another endpoint); a built-in (system) credential is refused with 403, and a credential of the side its model configuration is not provided by with `409 model_config_provided_by_organization` or `409 model_config_provided_by_members`. Without a stored credential, the provider's own API shape is used. A gateway provider (one accepting a base URL override) is probed at the endpoint of a stored configuration of the organization (`config_id`, whose provider must fit); a free `base_url` instead is accepted only from a caller holding `model-provider-credentials:write`, and a gateway with neither is `400` (param `config_id`). Any other provider is probed at its default `base_url`, which may be omitted. The test follows the provider's definition: a provider whose model listing is unauthenticated is tested with one minimal chat completion instead of `GET <base_url>/models`. **Permission:** `model-provider-credentials:read` or `:connect`; a `credentialId` the caller may not use answers `404`. Rate limited to 5 requests per minute.
          */
         post: operations["testModelProviderCredentialInline"];
         delete?: never;
@@ -2507,7 +2507,7 @@ export interface paths {
         put?: never;
         /**
          * Redeem a pairing token: post the OAuth credential bundle back to the platform
-         * @description Canonical pairing-redeem route used by `@appstrate/connect-helper`. Bearer-only — authenticated by the pairing token previously minted via `POST /api/model-providers-oauth/pairing` (carry as `Authorization: Bearer appp_<token>`). The pairing's `userId` / `orgId` / provider / owner and optional reconnect target are pinned at mint time, so a tampered helper cannot redirect the redeem to a different org, provider, owner or credential. The request carries no principal, so the member who minted the pairing is judged again on what the organization grants them at this moment, by the rules of the mint: a new connection needs `model-provider-credentials:write` (organization) or `model-provider-credentials:connect` (personal) and answers `403` without it, or once the member left; a reconnect needs the credential to still list `reconnect` for them and answers `404` otherwise. A personal credential answers `403 personal_connections_disabled` when its model configuration stopped allowing personal connections after the mint. The token is single-use and consumed before anything is judged, the request body included: a refused redeem spends it (a retry answers `410`) and is recorded on the pairing, which `GET /pairing/{id}` then reads as `failed`; a new pairing must be minted. Cookie/API-key requests 401. Server-side this re-derives identity slots defensively via the provider's `extractTokenIdentity` hook before creating or updating `model_provider_credentials`.
+         * @description Canonical pairing-redeem route used by `@appstrate/connect-helper`. Bearer-only — authenticated by the pairing token previously minted via `POST /api/model-providers-oauth/pairing` (carry as `Authorization: Bearer appp_<token>`). The pairing's `userId` / `orgId` / provider / owner and optional reconnect target are pinned at mint time, so a tampered helper cannot redirect the redeem to a different org, provider, owner or credential. The request carries no principal, so the member who minted the pairing is judged again on what the organization grants them at this moment, by the rules of the mint: a new connection needs `model-provider-credentials:write` (organization) or `model-provider-credentials:connect` (personal) and answers `403` without it, or once the member left; a reconnect needs the credential to still list `reconnect` for them and answers `404` otherwise. A credential of the side its model configuration is not provided by answers `409 model_config_provided_by_organization` or `409 model_config_provided_by_members`, the configuration having changed side since the mint. The token is single-use and consumed before anything is judged, the request body included: a refused redeem spends it (a retry answers `410`) and is recorded on the pairing, which `GET /pairing/{id}` then reads as `failed`; a new pairing must be minted. Cookie/API-key requests 401. Server-side this re-derives identity slots defensively via the provider's `extractTokenIdentity` hook before creating or updating `model_provider_credentials`.
          */
         post: operations["redeemOAuthModelProviderPairing"];
         delete?: never;
@@ -2527,7 +2527,7 @@ export interface paths {
         put?: never;
         /**
          * Mint a one-shot pairing token for the connect helper
-         * @description Creates a single-use pairing token surfaced in the dashboard as a `npx @appstrate/connect-helper@0.3.x <token>` command, pinned to the helper range this platform speaks. The user runs the command on their machine; the helper completes the loopback OAuth dance against the provider's authorization server, then POSTs the resulting credentials back to `/api/model-providers-oauth/pair/redeem` using this token as Bearer credentials. Two body shapes. A new connection sends `owner_type`, as on `POST /api/model-provider-credentials`: `org` (default) pairs an organization credential, which serves every caller of its configuration's models; `user` pairs the caller's personal credential, serving only their own calls. A reconnect sends `credentialId` and no `owner_type` (the credential names its own owner, and the two together are a `400`): it updates that exact credential in place, and is accepted exactly when the credential lists the `reconnect` action for the caller. The plaintext token is returned exactly once — only its SHA-256 hash is persisted. **Permission:** a new connection needs `model-provider-credentials:write` for `owner_type: org`, `model-provider-credentials:connect` for `owner_type: user` (`403` otherwise, and `403 personal_connections_disabled` for `user` while its model configuration does not allow personal connections). A reconnect the caller may not make answers `404`, except the caller's own personal credential while its model configuration does not allow personal connections, which answers `403 personal_connections_disabled`. Org-scoped: only `X-Org-Id` is required (no `X-Space-Id` — the resulting credential lives in `model_provider_credentials`, which has no space affinity).
+         * @description Creates a single-use pairing token surfaced in the dashboard as a `npx @appstrate/connect-helper@0.3.x <token>` command, pinned to the helper range this platform speaks. The user runs the command on their machine; the helper completes the loopback OAuth dance against the provider's authorization server, then POSTs the resulting credentials back to `/api/model-providers-oauth/pair/redeem` using this token as Bearer credentials. Two body shapes. A new connection sends `owner_type`, as on `POST /api/model-provider-credentials`: `org` (default) pairs an organization credential, which serves every caller of its configuration's models; `user` pairs the caller's personal credential, serving only their own calls. A reconnect sends `credentialId` and no `owner_type` (the credential names its own owner, and the two together are a `400`): it updates that exact credential in place, and is accepted exactly when the credential lists the `reconnect` action for the caller. The plaintext token is returned exactly once — only its SHA-256 hash is persisted. **Permission:** a new connection needs `model-provider-credentials:write` for `owner_type: org`, `model-provider-credentials:connect` for `owner_type: user` (`403` otherwise). A connection of the side its model configuration is not provided by is `409 model_config_provided_by_organization` (`user`) or `409 model_config_provided_by_members` (`org`). A reconnect the caller may not make answers `404`, and a reconnect of a credential of the side its configuration is not provided by answers the same `409`. Org-scoped: only `X-Org-Id` is required (no `X-Space-Id` — the resulting credential lives in `model_provider_credentials`, which has no space affinity).
          */
         post: operations["createOAuthModelProviderPairing"];
         delete?: never;
@@ -6846,8 +6846,11 @@ export interface components {
             label: string;
             /** @description The endpoint of a gateway configuration; `null` for a catalog provider. */
             base_url: string | null;
-            /** @description Whether members' own connections serve its models (for themselves only). */
-            personal_connections_allowed: boolean;
+            /**
+             * @description Whose connections serve its models. `organization` — the organization's connections, for every caller; `members` — each member's own connection, for that member only: schedules, API keys and end users cannot use its models, which never back an alias or the organization default. A connection of the other side serves nothing (`serves_model_ids: []`).
+             * @enum {string}
+             */
+            provided_by: "organization" | "members";
             /** @description The providers whose connections fit this configuration, API keys first. */
             accepts: {
                 provider_id: string;
@@ -6856,10 +6859,15 @@ export interface components {
                 auth_mode: "api_key" | "oauth2";
             }[];
             /**
-             * @description `active` — a live organization connection; `needs_reconnection` — only dead ones; `none` — no organization connection: schedules, API keys and end users cannot use its models.
+             * @description `active` — a live organization connection; `needs_reconnection` — only dead ones; `none` — no organization connection.
              * @enum {string}
              */
             org_connection: "active" | "needs_reconnection" | "none";
+            /**
+             * @description The caller's own personal connections, read as `org_connection` reads the organization's; `none` for a caller who pays with no personal connection (an API key, an end user).
+             * @enum {string}
+             */
+            own_connection: "active" | "needs_reconnection" | "none";
             /** @description Members holding a personal connection to it; `null` unless the caller holds `model-provider-credentials:read`. */
             personal_connection_count: number | null;
             model_count: number;
@@ -8375,15 +8383,6 @@ export interface components {
             };
             content: {
                 "application/problem+json": components["schemas"]["ProblemDetail"] | components["schemas"]["MissingIntegrationConnectionProblem"];
-            };
-        };
-        /** @description `model_already_added` — this model configuration already has a row for this `modelId`. One row per `(config_id, modelId)`: `llm_usage` attributes spend to the model row's id, so a second row would split that model's reporting across the two. The problem body carries `existing_model_id`, the row that already holds it. Managed (`aliased`) models are exempt — an alias is a deliberate public identity over a backing model, so several may share one. */
-        ModelAlreadyAdded: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/problem+json": components["schemas"]["ProblemDetail"];
             };
         };
         /** @description `last_owner` — the operation would leave the organization without an owner. Promote another member to owner first, or delete the organization. */
@@ -18560,10 +18559,11 @@ export interface operations {
                      */
                     base_url?: string;
                     /**
-                     * @description Whether members may connect their own keys or subscriptions.
-                     * @default true
+                     * @description Whose connections serve its models: the organization's (for every caller) or each member's own (for that member only).
+                     * @default organization
+                     * @enum {string}
                      */
-                    personal_connections_allowed?: boolean;
+                    provided_by?: "organization" | "members";
                 };
             };
         };
@@ -18641,7 +18641,8 @@ export interface operations {
                      * @description The endpoint of a gateway configuration (`baseUrlOverridable` provider): required at creation for a gateway, refused (`400`, param `base_url`) for any other provider. Stored canonical (lowercase host, no trailing slash): `https://h/v1` and `https://h/v1/` are one endpoint.
                      */
                     base_url?: string;
-                    personal_connections_allowed?: boolean;
+                    /** @enum {string} */
+                    provided_by?: "organization" | "members";
                 };
             };
         };
@@ -18661,7 +18662,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `model_config_exists` — another configuration of the organization already has this endpoint; the problem body carries `existing_config_id`. `model_config_has_connections` — `base_url` cannot move while the configuration has connections; the problem body carries `connection_count`. */
+            /** @description `model_config_exists` — another configuration of the organization already has this endpoint; the problem body carries `existing_config_id`. `model_config_has_connections` — `base_url` cannot move while the configuration has connections, or `provided_by` cannot change while the side it leaves has connections; the problem body carries `connection_count`. `model_config_holds_aliases` — `provided_by` cannot become `members` while aliases point at its models; the problem body carries `alias_count`. `model_config_holds_default_model` — `provided_by` cannot become `members` while one of its models is the organization default. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18762,7 +18763,7 @@ export interface operations {
                     api_key: string;
                     /**
                      * Format: uuid
-                     * @description The model configuration the connection joins (`GET /api/model-configs`); its endpoint is the connection's. Absent: the provider's family configuration, created when missing for a caller who holds `models:write` (`409 model_config_required` otherwise) — refused (`400`, param `config_id`) for a gateway provider (`baseUrlOverridable: true`), whose endpoint a configuration chooses. A provider that does not fit the configuration is `400 connection_provider_mismatch`; a personal connection to a configuration that does not allow them is `403 personal_connections_disabled`.
+                     * @description The model configuration the connection joins (`GET /api/model-configs`); its endpoint is the connection's. Absent: the provider's family configuration, created when missing for a caller who holds `models:write` (`409 model_config_required` otherwise) — refused (`400`, param `config_id`) for a gateway provider (`baseUrlOverridable: true`), whose endpoint a configuration chooses. A provider that does not fit the configuration is `400 connection_provider_mismatch`; a connection of the side the configuration is not provided by is `409 model_config_provided_by_organization` or `409 model_config_provided_by_members`.
                      */
                     config_id?: string;
                     /**
@@ -18796,7 +18797,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Forbidden — caller lacks `model-provider-credentials:write` (organization credential) or `model-provider-credentials:connect` (`owner_type: user`), or `personal_connections_disabled` — the configuration does not allow personal connections. */
+            /** @description Forbidden — caller lacks `model-provider-credentials:write` (organization credential) or `model-provider-credentials:connect` (`owner_type: user`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18814,7 +18815,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description `model_config_required` (param `config_id`) — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. */
+            /** @description `model_config_required` (param `config_id`) — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. `model_config_provided_by_organization` / `model_config_provided_by_members` (param `config_id`) — the connection is of the side the configuration is not provided by: a personal connection to a configuration provided by the organization, or an organization connection to one provided by members. A missing family configuration is created on the side of the connection that creates it. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18926,6 +18927,15 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+            /** @description `model_config_provided_by_organization` / `model_config_provided_by_members` (param `config_id`) — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalServerError"];
             503: components["responses"]["EncryptionKeyUnavailable"];
@@ -19061,6 +19071,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description `model_config_provided_by_organization` / `model_config_provided_by_members` (param `config_id`) — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalServerError"];
             503: components["responses"]["EncryptionKeyUnavailable"];
@@ -19178,6 +19197,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description `model_config_provided_by_organization` / `model_config_provided_by_members` (param `config_id`) — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalServerError"];
             503: components["responses"]["EncryptionKeyUnavailable"];
@@ -19232,7 +19260,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `model_config_required` (on `config_id`) — the pairing names no configuration, the organization has none for the provider's family, and the member who minted it no longer holds `models:write`, the only grant that creates one. */
+            /** @description `model_config_required` (on `config_id`) — the pairing names no configuration, the organization has none for the provider's family, and the member who minted it no longer holds `models:write`, the only grant that creates one. `model_config_provided_by_organization` / `model_config_provided_by_members` (on `config_id`) — the configuration changed side since the mint, so the connection is of the side it is not provided by. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19315,7 +19343,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Forbidden — a new connection whose caller lacks `model-provider-credentials:write` (`owner_type: org`) or `model-provider-credentials:connect` (`owner_type: user`); or `personal_connections_disabled` — a personal connection, or a reconnect of the caller's own personal credential, to a configuration that does not allow personal connections. */
+            /** @description Forbidden — a new connection whose caller lacks `model-provider-credentials:write` (`owner_type: org`) or `model-provider-credentials:connect` (`owner_type: user`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -19325,7 +19353,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `model_config_required` (on `config_id`) — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. Ask a member who manages models to create the configuration, or pass its `config_id`. */
+            /** @description `model_config_required` (on `config_id`) — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. Ask a member who manages models to create the configuration, or pass its `config_id`. `model_config_provided_by_organization` / `model_config_provided_by_members` (on `config_id`) — the connection, or the credential to reconnect, is of the side its configuration is not provided by. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19544,7 +19572,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["ModelAlreadyAdded"];
+            /** @description `model_already_added` — this model configuration already has a row for this `modelId`; the problem body carries `existing_model_id` (managed `aliased` models are exempt). `model_config_provided_by_members` (param `config_id`) — an aliased model is requested in a configuration provided by members: an alias is served by an organization API-key connection only. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             503: components["responses"]["EncryptionKeyUnavailable"];
         };
     };
@@ -19614,6 +19650,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description `model_config_provided_by_members` (param `config_id`) — an aliased model is requested in a configuration provided by members: an alias is served by an organization API-key connection only. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             422: components["responses"]["IdempotencyConflict"];
             503: components["responses"]["EncryptionKeyUnavailable"];
         };
@@ -19954,7 +19999,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `model_already_added` — the update lands on a `modelId` another row of its configuration already holds; the problem body carries `existing_model_id`. `model_disabled` — `enabled: false` was sent for the current organization default: pick another default first, or clear it (`PUT /api/models/default` with `modelId: null`). */
+            /** @description `model_already_added` — the update lands on a `modelId` another row of its configuration already holds; the problem body carries `existing_model_id`. `model_disabled` — `enabled: false` was sent for the current organization default: pick another default first, or clear it (`PUT /api/models/default` with `modelId: null`). `model_config_provided_by_members` (param `config_id`) — an aliased model is requested (made an alias, or an alias's `modelId` changed) in a configuration provided by members: an alias is served by an organization API-key connection only. */
             409: {
                 headers: {
                     [name: string]: unknown;

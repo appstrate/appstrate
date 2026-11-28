@@ -10,6 +10,7 @@ import { rateLimit } from "../middleware/rate-limit.ts";
 import { importOAuthModelProviderConnection } from "../services/model-providers/oauth-flow.ts";
 import { isOAuthModelProvider } from "../services/model-providers/registry.ts";
 import {
+  assertConnectionSide,
   findFamilyConfig,
   modelConfigRequired,
   resolveConnectionConfig,
@@ -34,7 +35,6 @@ import {
   getOrgModelProviderCredential,
   loadCredentialBinding,
   MANAGE_CREDENTIALS,
-  personalConnectionsDisabled,
   reconnectVerdict,
   requestModelCredentialCaller,
   resolveCredentialOwner,
@@ -280,24 +280,23 @@ export function createModelProvidersOAuthRouter() {
     if (input.credentialId !== undefined) {
       const credential = await getOrgModelProviderCredential(caller, input.credentialId);
       const binding = credential ? await loadCredentialBinding(orgId, credential.id) : null;
-      const verdict =
-        credential && binding
-          ? reconnectVerdict(
-              caller,
-              {
-                source: credential.source,
-                ownerUserId: credential.owner_id,
-                authMode: credential.authMode,
-                providerId: credential.providerId,
-              },
-              input.providerId,
-              binding.personalConnectionsAllowed,
-            )
-          : "absent";
-      if (verdict === "policy_off") throw personalConnectionsDisabled();
-      if (!credential || verdict === "absent") {
+      if (
+        !credential ||
+        !binding ||
+        !reconnectVerdict(
+          caller,
+          {
+            source: credential.source,
+            ownerUserId: credential.owner_id,
+            authMode: credential.authMode,
+            providerId: credential.providerId,
+          },
+          input.providerId,
+        )
+      ) {
         throw notFound("Model provider credential not found");
       }
+      assertConnectionSide(binding.providedBy, credential.owner_id);
       ownerUserId = credential.owner_id;
       reconnectCredentialId = credential.id;
     } else {
@@ -310,15 +309,13 @@ export function createModelProvidersOAuthRouter() {
             orgId,
             input.providerId,
             input.config_id,
-            user.id,
+            { userId: user.id, ownerUserId },
             false,
           )
         : await findFamilyConfig(orgId, input.providerId);
       // Only a `models:write` holder's redeem creates the family configuration.
       if (!config && !caller.createsConfigs) throw modelConfigRequired(input.providerId);
-      if (ownerUserId !== null && config && !config.personalConnectionsAllowed) {
-        throw personalConnectionsDisabled();
-      }
+      if (config) assertConnectionSide(config.providedBy, ownerUserId);
     }
 
     const platformUrl = getEnv().APP_URL;

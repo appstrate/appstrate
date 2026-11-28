@@ -2,7 +2,12 @@
 
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { modelConfigs, modelProviderCredentials, orgModels } from "@appstrate/db/schema";
+import {
+  modelConfigs,
+  modelProviderCredentials,
+  orgModels,
+  type ModelConfigProvidedBy,
+} from "@appstrate/db/schema";
 import { getSystemModels, isSystemModel, type ModelDefinition } from "./model-registry.ts";
 import {
   type CatalogScope,
@@ -336,7 +341,7 @@ interface ConfiguredModel {
   aliased?: boolean;
   configId: string;
   configProviderId: string;
-  personalConnectionsAllowed: boolean;
+  providedBy: ModelConfigProvidedBy;
 }
 
 /** The candidates that may serve `row` for `payerUserId`, best first. */
@@ -350,7 +355,7 @@ function candidatesFor<T extends ConfigConnection>(
     connections.filter((c) => c.configId === row.configId),
     {
       configProviderId: row.configProviderId,
-      personalConnectionsAllowed: row.personalConnectionsAllowed,
+      providedBy: row.providedBy,
       modelId: row.modelId,
       aliased: row.aliased === true,
       payerUserId,
@@ -370,7 +375,7 @@ export async function listOrgModels(
       configId: modelConfigs.id,
       configProviderId: modelConfigs.providerId,
       configBaseUrl: modelConfigs.baseUrl,
-      personalConnectionsAllowed: modelConfigs.personalConnectionsAllowed,
+      providedBy: modelConfigs.providedBy,
     })
     .from(orgModels)
     .innerJoin(modelConfigs, eq(modelConfigs.id, orgModels.configId))
@@ -631,7 +636,7 @@ function configuredModel(
     aliased: aliased === true,
     configId: config.id,
     configProviderId: config.providerId,
-    personalConnectionsAllowed: config.personalConnectionsAllowed,
+    providedBy: config.providedBy,
   };
 }
 
@@ -1025,6 +1030,8 @@ export interface ResolvedModel extends Pick<
   payerUserId?: string;
   /** Set on an unserved model: one of the caller's subscription connections is dead, a reconnect would serve. */
   deadSubscription?: true;
+  /** Set on an unserved model of a configuration: which side's connections would serve it. */
+  providedBy?: ModelConfigProvidedBy;
   /**
    * Model-alias flag (LLM-gateway alias pattern). When true the run executor
    * hands the sidecar the {@link aliasId} as the container's `MODEL_ID` and the
@@ -1318,16 +1325,19 @@ export async function resolveModel(
 }
 
 /**
- * Refuse a model no connection serves for this call. `payerUserId` words the fix: a
- * payer adds their own connection; a call with none needs an organization connection.
+ * Refuse a model no connection serves for this call. Its configuration's side and the payer
+ * word the fix: a member adds their own connection to a `members` configuration, which serves
+ * no call without a payer; an `organization` one needs an organization connection.
  */
 export function requireBoundModel(model: ResolvedModel, payerUserId: string | null): BoundModel {
   if (model.credentialSource === null) {
     throw conflict(
       "model_credential_required",
-      payerUserId
-        ? `No connection serves model '${model.label}' for you: add your own connection under Preferences → Models, or ask an administrator to connect the organization.`
-        : `No organization connection serves model '${model.label}': schedules, API keys and end users can only use models an organization connection serves. Ask an administrator to connect the organization to this model's configuration.`,
+      model.providedBy !== "members"
+        ? `No organization connection serves model '${model.label}': ask an administrator to connect the organization to this model's configuration.`
+        : payerUserId
+          ? `Model '${model.label}' is provided by each member's own connection, and you have none: add yours under Preferences → Models.`
+          : `Model '${model.label}' is provided by each member's own connection, and this call has no member to pay for it (a schedule, an API key, an end user or a delegated token): pick a model the organization provides.`,
     );
   }
   return { ...model, credentialSource: model.credentialSource };
@@ -1360,7 +1370,7 @@ export async function loadModel(
 /**
  * The model a run's proxy calls are served: a personal connection the run launched
  * with keeps serving that run, and only for the payer the run recorded, while its
- * configuration still allows personal connections and it still serves the (enabled,
+ * configuration is still provided by members and it still serves the (enabled,
  * unaliased) model of the same configuration; anything else is served as the model
  * is now, by the organization or the platform. `run` is `runs.model_credential_id`
  * and `runs.payer_user_id`.
@@ -1383,7 +1393,7 @@ export async function loadRunModel(
       !row.enabled ||
       row.aliased ||
       row.configId !== binding.configId ||
-      !row.personalConnectionsAllowed ||
+      row.providedBy !== "members" ||
       !servesModel(binding.providerId, row.configProviderId, row.modelId)
     ) {
       return null;
@@ -1421,7 +1431,7 @@ async function loadOrgModelHead(orgId: string, modelDbId: string): Promise<DbOrg
         configId: modelConfigs.id,
         configProviderId: modelConfigs.providerId,
         configBaseUrl: modelConfigs.baseUrl,
-        personalConnectionsAllowed: modelConfigs.personalConnectionsAllowed,
+        providedBy: modelConfigs.providedBy,
       })
       .from(orgModels)
       .innerJoin(modelConfigs, eq(modelConfigs.id, orgModels.configId))
@@ -1476,7 +1486,11 @@ async function resolveDbModel(
     baseUrl: effectiveBaseUrl(def, row.configBaseUrl),
     apiKey: "",
   });
-  return deadSubscription ? { ...unserved, deadSubscription: true } : unserved;
+  return {
+    ...unserved,
+    providedBy: row.providedBy,
+    ...(deadSubscription ? { deadSubscription: true as const } : {}),
+  };
 }
 
 /**

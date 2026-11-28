@@ -428,12 +428,10 @@ describe("Runs API", () => {
 
     it("leaves an OAuth subscription run's inference with its sidecar", async () => {
       await seedRunnableAgent();
-      // The launching member's own subscription ranks before the organization's,
-      // so the run's payer serves the model with it.
-      await seedOrgModelProviderOAuth({ orgId: ctx.orgId, createdBy: ctx.user.id });
+      // The default is a model of a configuration provided by the organization: its
+      // subscription serves the run.
       const credential = await seedOrgModelProviderOAuth({
         orgId: ctx.orgId,
-        ownerUserId: ctx.user.id,
         createdBy: ctx.user.id,
       });
       const modelDbId = await createOrgModel(
@@ -456,7 +454,7 @@ describe("Runs API", () => {
       const [row] = await db.select().from(runs).where(eq(runs.id, id));
       expect(row!.inferenceRoute).toBe("sidecar");
       expect(row!.modelId).toBe(modelDbId);
-      // The run froze the payer's own subscription as its credential.
+      // The run froze the organization subscription as its credential.
       expect(row!.modelCredentialId).toBe(credential.id);
 
       await waitForRunPipelineSettled();

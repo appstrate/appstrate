@@ -57,11 +57,11 @@ let USER_ID = "";
 /** An org-owned model whose configuration holds the org's own API key (not a system preset). */
 let orgPresetId = "";
 
-/** An openai org model whose configuration holds no organization key: each member's own key serves it. */
+/** An openai org model of a configuration provided by members: each member's own key serves it. */
 async function seedUnboundOpenAiPreset(): Promise<string> {
   const model = await seedOrgModel({
     orgId: ORG_ID,
-    configId: await seedModelConfigFor(ORG_ID, "openai"),
+    configId: await seedModelConfigFor(ORG_ID, "openai", null, "members"),
     label: "Shared GPT",
     modelId: "gpt-5.5",
     enabled: true,

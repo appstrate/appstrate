@@ -13,7 +13,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "bun:test";
 import * as jose from "jose";
 import { _resetCacheForTesting } from "@appstrate/env";
-import { orgModels, organizations } from "@appstrate/db/schema";
+import { modelConfigs, orgModels } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import { db, truncateAll } from "../../../../../../test/helpers/db.ts";
 import {
@@ -104,6 +104,8 @@ describe("personal model credentials — instance token", () => {
   let spaceId: string;
   let headers: Record<string, string>;
   let personalKeyId: string;
+  let configId: string;
+  let modelDbId: string;
 
   beforeEach(async () => {
     await truncateAll();
@@ -115,24 +117,21 @@ describe("personal model credentials — instance token", () => {
     await addOrgMember(orgId, member.id, "member");
     await seedSpaceMember({ spaceId, userId: member.id, presetRole: "builder" });
 
-    // An org default served by nothing but each member's own connection (the organization
-    // connection was removed after the default was set: `setDefaultModel` refuses it up front).
+    // A model of a configuration provided by members: each member's own connection serves it.
+    configId = await seedModelConfigFor(orgId, "openai", null, "members");
     const [model] = await db
       .insert(orgModels)
       .values({
         orgId,
         label: "Shared GPT",
         modelId: "gpt-5.5",
-        configId: await seedModelConfigFor(orgId, "openai"),
+        configId,
         aliased: false,
         source: "custom",
         createdBy: owner.id,
       })
       .returning({ id: orgModels.id });
-    await db
-      .update(organizations)
-      .set({ defaultModelId: model!.id })
-      .where(eq(organizations.id, orgId));
+    modelDbId = model!.id;
     personalKeyId = (
       await seedOrgModelProviderKey({
         orgId,
@@ -180,6 +179,12 @@ describe("personal model credentials — instance token", () => {
     await addOrgMember(orgId, admin.id, "admin");
     const { ensureInstanceClient } = await import("../../../services/oauth-admin.ts");
     const clientId = await ensureInstanceClient("http://localhost:3000");
+    // An organization subscription joins a configuration provided by the organization (forced:
+    // the service refuses the switch while the member's key exists).
+    await db
+      .update(modelConfigs)
+      .set({ providedBy: "organization" })
+      .where(eq(modelConfigs.id, configId));
 
     const res = await app.request("/api/model-providers-oauth/pairing", {
       method: "POST",
@@ -197,7 +202,11 @@ describe("personal model credentials — instance token", () => {
     const res = await app.request("/api/runs/inline", {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ manifest: inlineAgentManifest(), prompt: "do the thing" }),
+      body: JSON.stringify({
+        manifest: inlineAgentManifest(),
+        prompt: "do the thing",
+        modelId: modelDbId,
+      }),
     });
     expect(res.status, await res.clone().text()).toBe(201);
     const { id } = (await res.json()) as { id: string };

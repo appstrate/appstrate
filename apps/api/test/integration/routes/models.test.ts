@@ -21,7 +21,7 @@ import {
   seedSpacePackage,
 } from "../../helpers/seed.ts";
 import { db } from "@appstrate/db/client";
-import { orgModels, organizations, spacePackages } from "@appstrate/db/schema";
+import { modelConfigs, orgModels, organizations, spacePackages } from "@appstrate/db/schema";
 import { eq, and } from "drizzle-orm";
 import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
 import {
@@ -473,6 +473,27 @@ describe("Models API", () => {
         body: JSON.stringify({ modelId: "gpt-4o", config_id: configId, aliased: true }),
       });
       expect(res.status).toBe(400);
+    });
+
+    it("refuses an alias in a configuration provided by members with 409, nothing stored", async () => {
+      const configId = await seedModelConfigFor(ctx.orgId, "openai", null, "members");
+      const res = await app.request("/api/models", {
+        method: "POST",
+        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          label: "Appstrate Medium",
+          modelId: "gpt-4o",
+          config_id: configId,
+          aliased: true,
+        }),
+      });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({
+        code: "model_config_provided_by_members",
+        param: "config_id",
+      });
+      const rows = await db.select().from(orgModels).where(eq(orgModels.orgId, ctx.orgId));
+      expect(rows).toHaveLength(0);
     });
 
     it("rejects an input modality the runtime cannot boot with — 400, nothing stored", async () => {
@@ -1541,7 +1562,7 @@ describe("Models API", () => {
       expect(org!.defaultModelId).toBeNull();
     });
 
-    it("refuses as the default a model only personal connections serve — 409 model_org_connection_required — until the organization connects", async () => {
+    it("refuses as the default a model of a configuration provided by members — 409 model_org_connection_required — though members' keys serve it", async () => {
       const member = await memberContext(ctx, "member");
       const personal = await seedOrgModelProviderKey({
         orgId: ctx.orgId,
@@ -1576,7 +1597,12 @@ describe("Models API", () => {
         "model_org_connection_required",
       );
 
-      // CONTROL: an organization key of the configuration lifts the refusal.
+      // CONTROL: the configuration turned to the organization (forced: the service refuses the
+      // switch while members hold connections) with an organization key lifts the refusal.
+      await db
+        .update(modelConfigs)
+        .set({ providedBy: "organization" })
+        .where(eq(modelConfigs.id, personal.configId!));
       await seedOrgModelProviderKey({
         orgId: ctx.orgId,
         providerId: "openai",

@@ -57,7 +57,11 @@ import type { PackageType } from "@appstrate/core/validation";
 export type { PackageType };
 
 export type { RunArtifactsSummary } from "@appstrate/db/schema";
-import type { RunArtifactsSummary, ScheduleDisabledReason } from "@appstrate/db/schema";
+import type {
+  ModelConfigProvidedBy,
+  RunArtifactsSummary,
+  ScheduleDisabledReason,
+} from "@appstrate/db/schema";
 import type { ModelCredentialOwner, ModelPayer } from "@appstrate/core/model-payer";
 
 /**
@@ -1208,16 +1212,16 @@ export interface ModelProviderCredentialInfo {
    * The actions the caller may take on this credential. Built-in: `test` to an org-credentials reader.
    * Organization: `edit` / `delete` / `test` to holders of the org write / delete / read permission.
    * Personal: `edit` to its owner (connect or org write), `delete` to its owner (connect) or an org
-   * delete holder; while the org allows personal model credentials, `test` to its owner (connect or
-   * org read). OAuth: `reconnect` to whoever may `edit` it, a personal one only while the org allows
-   * personal model credentials.
+   * delete holder. `test` and, for OAuth, `reconnect` (to whoever may `edit` it) only while the
+   * connection is of the side its configuration's `provided_by` names.
    */
   allowed_actions: ModelProviderCredentialAction[];
   /** The model configuration this connection serves; `null` for a built-in credential. */
   config_id: string | null;
   /**
    * The models of its configuration this connection can serve (`servesModel`: a
-   * subscription serves only its catalog's ids); `[]` for a built-in credential.
+   * subscription serves only its catalog's ids); `[]` for a built-in credential and for a
+   * connection of the side its configuration's `provided_by` does not name (it serves nothing).
    */
   serves_model_ids: string[];
   created_by: string | null;
@@ -1225,8 +1229,11 @@ export interface ModelProviderCredentialInfo {
   updatedAt: string;
 }
 
-/** `GET /api/model-configs` item: whether an organization connection serves the configuration. */
-export type ModelConfigOrgConnection = "active" | "needs_reconnection" | "none";
+/** `GET /api/model-configs` item: the state of a side's connections of the configuration. */
+export type ModelConfigConnectionState = "active" | "needs_reconnection" | "none";
+
+/** Which side's connections serve a configuration's models. */
+export type { ModelConfigProvidedBy } from "@appstrate/db/schema";
 
 /**
  * A model configuration (`model_configs`): one catalog family of the organization, or one
@@ -1240,13 +1247,20 @@ export interface ModelConfigInfo {
   label: string;
   /** The endpoint of a gateway configuration; `null` for a catalog provider (its default endpoint). */
   base_url: string | null;
-  personal_connections_allowed: boolean;
+  /**
+   * `organization`: its organization connections serve every caller, schedules and the default
+   * model included. `members`: each member's own connection serves that member only, and nothing
+   * serves a call no member pays for.
+   */
+  provided_by: ModelConfigProvidedBy;
   /** The providers whose connections fit this configuration, API keys first. */
   accepts: { provider_id: string; display_name: string; auth_mode: "api_key" | "oauth2" }[];
   /** `active`: a live organization connection; `needs_reconnection`: only dead ones; `none`. */
-  org_connection: ModelConfigOrgConnection;
+  org_connection: ModelConfigConnectionState;
   /** Members with a personal connection; `null` unless the caller may read the organization's credentials. */
   personal_connection_count: number | null;
+  /** The caller's own personal connections, as {@link org_connection} reads the organization's. */
+  own_connection: ModelConfigConnectionState;
   model_count: number;
   createdAt: string;
   updatedAt: string;

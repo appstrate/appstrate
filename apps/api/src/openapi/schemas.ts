@@ -2386,9 +2386,10 @@ export const schemas = {
       "provider_name",
       "label",
       "base_url",
-      "personal_connections_allowed",
+      "provided_by",
       "accepts",
       "org_connection",
+      "own_connection",
       "personal_connection_count",
       "model_count",
       "createdAt",
@@ -2407,9 +2408,11 @@ export const schemas = {
         type: ["string", "null"],
         description: "The endpoint of a gateway configuration; `null` for a catalog provider.",
       },
-      personal_connections_allowed: {
-        type: "boolean",
-        description: "Whether members' own connections serve its models (for themselves only).",
+      provided_by: {
+        type: "string",
+        enum: ["organization", "members"],
+        description:
+          "Whose connections serve its models. `organization` — the organization's connections, for every caller; `members` — each member's own connection, for that member only: schedules, API keys and end users cannot use its models, which never back an alias or the organization default. A connection of the other side serves nothing (`serves_model_ids: []`).",
       },
       accepts: {
         type: "array",
@@ -2428,7 +2431,13 @@ export const schemas = {
         type: "string",
         enum: ["active", "needs_reconnection", "none"],
         description:
-          "`active` — a live organization connection; `needs_reconnection` — only dead ones; `none` — no organization connection: schedules, API keys and end users cannot use its models.",
+          "`active` — a live organization connection; `needs_reconnection` — only dead ones; `none` — no organization connection.",
+      },
+      own_connection: {
+        type: "string",
+        enum: ["active", "needs_reconnection", "none"],
+        description:
+          "The caller's own personal connections, read as `org_connection` reads the organization's; `none` for a caller who pays with no personal connection (an API key, an end user).",
       },
       personal_connection_count: {
         type: ["integer", "null"],
