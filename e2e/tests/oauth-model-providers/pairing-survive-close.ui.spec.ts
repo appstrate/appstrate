@@ -22,7 +22,7 @@ import {
   anthropicRow,
   deleteCredential,
   helperRedeem,
-  openModelToPersonalKeys,
+  provideModelByMembers,
   openPairingModal,
   readStore,
 } from "../../helpers/pairing.ts";
@@ -39,7 +39,7 @@ test.describe("OAuth Model Providers — pairing survives modal close @smoke", (
       }
     });
 
-    await openModelToPersonalKeys(apiClient);
+    await provideModelByMembers(apiClient);
     await page.goto(SETTINGS_PATH);
     const { token } = await openPairingModal(page);
 
@@ -76,7 +76,7 @@ test.describe("OAuth Model Providers — pairing survives modal close @smoke", (
   });
 
   test("pairing survives a full page reload", async ({ authedPage: page, apiClient }) => {
-    await openModelToPersonalKeys(apiClient);
+    await provideModelByMembers(apiClient);
     await page.goto(SETTINGS_PATH);
     const { token } = await openPairingModal(page);
     expect(await readStore(page)).not.toBeNull();

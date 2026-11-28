@@ -21,13 +21,13 @@ const model = (over: Partial<PickerModel> & { id: string }): PickerModel => ({
 const mistralConfig: PickerConfig = {
   id: "cfg_mistral",
   label: "Mistral",
-  personal_connections_allowed: false,
+  provided_by: "organization",
   org_connection: "active",
 };
 const anthropicConfig: PickerConfig = {
   id: "cfg_anthropic",
   label: "Anthropic",
-  personal_connections_allowed: true,
+  provided_by: "members",
   org_connection: "none",
 };
 const myKey: PickerCredential = {
@@ -113,7 +113,7 @@ describe("groupModelsForPicker", () => {
     expect(group!.entries[0]!.blocked).toBe("orgUnavailable");
   });
 
-  it("blocks a model whose configuration has no organization connection nor personal ones", () => {
+  it("blocks a model of an organization configuration with no organization connection", () => {
     const [group] = groupModelsForPicker([{ ...mistral, billed_to: null }], {
       configs: [{ ...mistralConfig, org_connection: "none" }],
     });
@@ -121,7 +121,7 @@ describe("groupModelsForPicker", () => {
     expect(group!.entries[0]!.blocked).toBe("orgConnectionMissing");
   });
 
-  describe("a model of a configuration open to personal connections, none of the person's", () => {
+  describe("a model of a members' configuration, none of the person's", () => {
     const context = { credentials: [], configs, canConnect: true };
 
     it("sits last, under its configuration, asking for a key with a link", () => {
@@ -142,15 +142,6 @@ describe("groupModelsForPicker", () => {
       });
       expect(group!.needs).toEqual({ service: "Anthropic", fix: "reconnect" });
       expect(group!.entries[0]!.blocked).toBe("personalReconnect");
-    });
-
-    it("asks to add a key when only the organization's connection is dead", () => {
-      const [group] = groupModelsForPicker([{ ...claudeUnserved, needs_reconnection: true }], {
-        ...context,
-        configs: [{ ...anthropicConfig, org_connection: "needs_reconnection" }],
-      });
-      expect(group!.needs).toEqual({ service: "Anthropic", fix: "add" });
-      expect(group!.entries[0]!.blocked).toBe("personalRequired");
     });
 
     it("ignores a dead key of another configuration", () => {
@@ -177,7 +168,7 @@ describe("groupModelsForPicker", () => {
   });
 
   describe("in a schedule", () => {
-    it("blocks a model only a personal connection serves, as without an organization connection", () => {
+    it("blocks a model of a members' configuration, even one the person pays for", () => {
       const groups = groupModelsForPicker([claude, mistral, builtIn], {
         credentials: [myKey],
         configs,
@@ -186,18 +177,13 @@ describe("groupModelsForPicker", () => {
       });
       const blocked = groups.flatMap((g) => g.entries).filter((e) => e.blocked);
       expect(blocked.map((e) => [e.model.id, e.blocked])).toEqual([
-        ["claude-sonnet", "orgConnectionMissing"],
+        ["claude-sonnet", "membersProvide"],
       ]);
-    });
-
-    it("serves through the organization connection a model the person pays for in person", () => {
-      const [group] = groupModelsForPicker([claude], {
-        credentials: [myKey],
-        configs: [{ ...anthropicConfig, org_connection: "active" }],
-        scheduled: true,
+      expect(groups.find((g) => g.key === "members:cfg_anthropic")).toMatchObject({
+        kind: "personal",
+        name: "Anthropic",
+        needs: null,
       });
-      expect(group).toMatchObject({ kind: "org", name: "Anthropic" });
-      expect(group!.entries[0]!.blocked).toBeNull();
     });
 
     it("offers no key to add: a key would not make the model schedulable", () => {
@@ -208,6 +194,15 @@ describe("groupModelsForPicker", () => {
         scheduled: true,
       });
       expect(group!.needs).toBeNull();
+      expect(group!.entries[0]!.blocked).toBe("membersProvide");
+    });
+
+    it("blocks an organization configuration's model by its organization connection", () => {
+      const [group] = groupModelsForPicker([{ ...mistral, billed_to: null }], {
+        configs: [{ ...mistralConfig, org_connection: "none" }],
+        scheduled: true,
+      });
+      expect(group).toMatchObject({ kind: "org", name: "Mistral" });
       expect(group!.entries[0]!.blocked).toBe("orgConnectionMissing");
     });
   });

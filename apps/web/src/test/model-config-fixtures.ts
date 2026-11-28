@@ -5,7 +5,7 @@ import type { ModelProviderCredentialInfo } from "../hooks/use-model-provider-cr
 
 const CREATED = "2026-11-01T10:00:00.000Z";
 
-/** A complete `ModelConfig`: Anthropic's, served by an organization key, open to members. */
+/** A complete `ModelConfig`: Anthropic's, provided by the organization, served by its key. */
 export function modelConfigFixture(overrides: Partial<ModelConfigInfo> = {}): ModelConfigInfo {
   return {
     id: "cfg_1",
@@ -13,13 +13,14 @@ export function modelConfigFixture(overrides: Partial<ModelConfigInfo> = {}): Mo
     provider_name: "Anthropic",
     label: "Anthropic",
     base_url: null,
-    personal_connections_allowed: true,
+    provided_by: "organization",
     accepts: [
       { provider_id: "anthropic", display_name: "Anthropic", auth_mode: "api_key" },
       { provider_id: "claude-code", display_name: "Claude Code", auth_mode: "oauth2" },
     ],
     org_connection: "active",
     personal_connection_count: 0,
+    own_connection: "none",
     model_count: 1,
     createdAt: CREATED,
     updatedAt: CREATED,

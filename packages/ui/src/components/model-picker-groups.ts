@@ -10,8 +10,8 @@
  * `GET /api/models` already says, FOR THE CALLER, who pays (`billed_to`): `system` (a built-in
  * model), `org` (an organization connection of its configuration), `user` (one of the caller's
  * own connections), or `null` (none serves it). The model's configuration (`config_id`) says
- * what would: an organization connection to add or reconnect, or — when it allows them — the
- * caller's own connection. The groups are that, plus the caller's own connections to NAME a
+ * what would, by the side that provides it (`provided_by`): an organization connection to add or
+ * reconnect, or the caller's own connection. The groups are that, plus the caller's own connections to NAME a
  * personal group (« Ma clé perso »); an organization group is named by its configuration.
  */
 
@@ -53,12 +53,17 @@ export interface PickerCredential {
 export interface PickerConfig {
   id: string;
   label: string;
-  personal_connections_allowed: boolean;
+  provided_by: "organization" | "members";
   org_connection: "active" | "needs_reconnection" | "none";
 }
 
 export type PickerReasonKind =
-  "disabled" | "orgUnavailable" | "orgConnectionMissing" | "personalRequired" | "personalReconnect";
+  | "disabled"
+  | "orgUnavailable"
+  | "orgConnectionMissing"
+  | "personalRequired"
+  | "personalReconnect"
+  | "membersProvide";
 
 export interface PickerEntry {
   model: PickerModel;
@@ -176,17 +181,21 @@ function place(model: PickerModel, context: PickerContext): Placement {
 
   if (model.billed_to === "org") return orgPlacement(model, config, null);
 
+  // A members' configuration serves only the member who pays (a personal connection serving the
+  // caller says it is one): a call nobody pays for (a schedule, the default model) is never
+  // served, whatever the caller holds.
+  if (scheduled && (model.billed_to === "user" || config?.provided_by === "members")) {
+    return {
+      key: `members:${model.config_id ?? "unknown"}`,
+      kind: "personal",
+      name: config?.label ?? model.provider_name ?? null,
+      subscription: false,
+      needs: null,
+      blocked: disabled ? "disabled" : "membersProvide",
+    };
+  }
+
   if (model.billed_to === "user") {
-    // A schedule has no payer of its own: the organization's connection serves it, or nothing.
-    if (scheduled) {
-      return orgPlacement(
-        model,
-        config,
-        config?.org_connection === "active" || !context.configs
-          ? null
-          : unservedByOrg(model, config),
-      );
-    }
     const serving = servingCredential(model, own);
     return {
       key: `personal:${serving?.id ?? "unknown"}`,
@@ -201,9 +210,8 @@ function place(model: PickerModel, context: PickerContext): Placement {
   // Nothing serves it for the caller: say what would. Until the configurations are known, no
   // reason is definitive.
   if (!context.configs) return orgPlacement(model, undefined, null);
-  if (config?.personal_connections_allowed && !scheduled) {
-    // The caller's own dead connection is theirs to reconnect; a dead organization one is not,
-    // they can only add their own.
+  if (config?.provided_by === "members") {
+    // The caller's own dead connection is theirs to reconnect.
     const dead = own.some(
       (credential) => credential.configId === config.id && credential.needsReconnection,
     );

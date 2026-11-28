@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * One configuration of Settings › Models, as a collapsible row. Collapsed: its logo, its label,
- * a one-line summary, its state, the repair it needs and the chevron. Open: its connections (the
- * organization's, the switch for members' own, theirs), then its models.
+ * One configuration of Settings › Models, as a collapsible row. Collapsed: its logo, its label
+ * (with « Chaque membre » when each member provides the connection), a one-line summary, its
+ * state, the repair it needs and the chevron. Open: its connections (those of the side that
+ * provides it, and any left over from the other side, serving nothing), then its models.
  *
  * Every deed is offered as the server allows it: a connection's by its `allowed_actions`, the
  * configuration's by the caller's permissions (`can`).
@@ -12,6 +13,7 @@
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  ArrowLeftRight,
   ChevronDown,
   FlaskConical,
   KeyRound,
@@ -20,6 +22,7 @@ import {
   RefreshCw,
   Server,
   Trash2,
+  Users,
 } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Badge } from "@appstrate/ui/components/badge";
@@ -43,8 +46,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@appstrate/ui/components/dropdown-menu";
-import { Label } from "@appstrate/ui/components/label";
-import { Switch } from "@appstrate/ui/components/switch";
 import { cn } from "@appstrate/ui/cn";
 import { useConnectionTest } from "../../hooks/use-connection-test";
 import {
@@ -55,28 +56,24 @@ import {
 import type { OrgModelInfo } from "../../hooks/use-models";
 import {
   configState,
+  connectionSummary,
   onlySubscriptions,
-  orgConnectionSummary,
   repairableConnections,
   type ConfigState,
   type ConnectChoice,
   type ModelConfigInfo,
 } from "../../lib/model-configs";
 import { PROVIDER_ICONS } from "../icons";
-import { ConfirmModal } from "../confirm-modal";
 import { InlineEditableLabel } from "../inline-editable-label";
-import { SaveFeedback } from "../settings/save-feedback";
-import { SettingRow } from "../settings/setting-row";
 import { TableRowActions } from "../table-row-actions";
 import { TestResultSpan } from "../test-result-span";
-import { IDLE_WRITE, type WriteState } from "../../lib/field-write-state";
 import { ConnectMenu } from "./connect-menu";
 import { ModelChips } from "./model-chips";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./row-layout";
 
 /** What the caller may do to a configuration (the connections answer for themselves). */
 export interface ConfigPermissions {
-  /** `models:write`: rename, endpoint, members' switch, the models. */
+  /** `models:write`: rename, endpoint, who provides the connection, the models. */
   writeModels: boolean;
   /** `models:delete`: delete the configuration. */
   deleteModels: boolean;
@@ -130,14 +127,13 @@ export function ModelConfigRow({
   defaultOpen = false,
   open: openProp,
   onOpenChange,
-  personalWrite = IDLE_WRITE,
   onConnect,
   onChooseModels,
   onOpenModel,
   onRename,
   onEditEndpoint,
   onDelete,
-  onTogglePersonal,
+  onChangeProvidedBy,
   connectionDeeds,
 }: {
   config: ModelConfigInfo;
@@ -155,15 +151,13 @@ export function ModelConfigRow({
   defaultOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  /** What the last write of the members' switch said, for this configuration. */
-  personalWrite?: WriteState;
   onConnect: (choice: ConnectChoice) => void;
   onChooseModels: () => void;
   onOpenModel: (model: OrgModelInfo) => void;
   onRename: (label: string) => Promise<void>;
   onEditEndpoint: () => void;
   onDelete: () => void;
-  onTogglePersonal: (allowed: boolean) => void;
+  onChangeProvidedBy: () => void;
   connectionDeeds: ConnectionDeeds;
 }) {
   const { t } = useTranslation(["settings", "common"]);
@@ -176,7 +170,6 @@ export function ModelConfigRow({
   const [renaming, setRenaming] = useState(false);
   const state = configState(config);
   const enabled = models.filter((m) => m.enabled || m.is_default);
-  const orgChoices = choices.filter((c) => c.owner === "org");
   // Dead organization connections are repaired in place: a new one would leave them dead.
   const repairable = repairableConnections(connections.org);
   const repair =
@@ -184,19 +177,22 @@ export function ModelConfigRow({
       <ReconnectButton connections={repairable} onPick={connectionDeeds.onReplace} />
     ) : (
       <ConnectMenu
-        choices={state === "reconnect" ? orgChoices : choices}
+        choices={choices}
         label={t("modelConfigs.connect.action")}
         variant="default"
         onPick={onConnect}
       />
     );
 
-  const orgSummary = orgConnectionSummary(config.org_connection, orgConnectionCount);
+  const sideSummary = connectionSummary(config, orgConnectionCount);
   const summary = [
     t("modelConfigs.summary.models", { count: enabled.length }),
-    "count" in orgSummary ? t(orgSummary.key, { count: orgSummary.count }) : t(orgSummary.key),
-    ...(config.personal_connections_allowed && config.personal_connection_count !== null
-      ? [t("modelConfigs.summary.personal", { count: config.personal_connection_count })]
+    ...(sideSummary
+      ? [
+          "count" in sideSummary
+            ? t(sideSummary.key, { count: sideSummary.count })
+            : t(sideSummary.key),
+        ]
       : []),
   ].join(" · ");
 
@@ -219,6 +215,7 @@ export function ModelConfigRow({
               onEditingChange={setRenaming}
               onSave={onRename}
             />
+            {config.provided_by === "members" && !renaming && <MembersBadge />}
           </ItemTitle>
           <ItemDescription>{summary}</ItemDescription>
         </ItemContent>
@@ -243,6 +240,13 @@ export function ModelConfigRow({
                   label: t("modelConfigs.editEndpoint"),
                   onSelect: onEditEndpoint,
                   hidden: !can.writeModels || config.base_url === null,
+                },
+                {
+                  id: "provided-by",
+                  icon: ArrowLeftRight,
+                  label: t("modelConfigs.side.action"),
+                  onSelect: onChangeProvidedBy,
+                  hidden: !can.writeModels,
                 },
                 {
                   id: "delete",
@@ -277,11 +281,8 @@ export function ModelConfigRow({
           <ConnectionsSection
             config={config}
             connections={connections}
-            can={can}
             choices={choices}
             onConnect={onConnect}
-            onTogglePersonal={onTogglePersonal}
-            personalWrite={personalWrite}
             deeds={connectionDeeds}
           />
           <Section
@@ -300,6 +301,17 @@ export function ModelConfigRow({
         </div>
       </CollapsibleContent>
     </Collapsible>
+  );
+}
+
+/** « Chaque membre »: each member provides the configuration's connection (none for the organization). */
+export function MembersBadge() {
+  const { t } = useTranslation("settings");
+  return (
+    <Badge variant="secondary" className="shrink-0">
+      <Users />
+      {t("modelConfigs.side.membersBadge")}
+    </Badge>
   );
 }
 
@@ -362,38 +374,36 @@ function Section({
 function ConnectionsSection({
   config,
   connections,
-  can,
   choices,
   onConnect,
-  onTogglePersonal,
-  personalWrite,
   deeds,
 }: {
   config: ModelConfigInfo;
   connections: { org: ModelProviderCredentialInfo[]; personal: ModelProviderCredentialInfo[] };
-  can: ConfigPermissions;
   choices: readonly ConnectChoice[];
   onConnect: (choice: ConnectChoice) => void;
-  onTogglePersonal: (allowed: boolean) => void;
-  personalWrite: WriteState;
   deeds: ConnectionDeeds;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  // Switching off stops every member's connection from serving: asked first when any exist.
-  const [confirmingOff, setConfirmingOff] = useState(false);
-  const personalCount = config.personal_connection_count;
+  const byMembers = config.provided_by === "members";
   const test = useConnectionTest(useTestModelProviderCredential());
   const line = (credential: ModelProviderCredentialInfo, owner?: string) => (
     <ConnectionLine
       key={credential.id}
       credential={credential}
       owner={owner}
+      // A connection of the side that does not provide it serves nothing until removed.
+      unused={byMembers !== (credential.owner_type === "user")}
       deeds={deeds}
       testing={test.testingIds.has(credential.id)}
       result={test.testResults[credential.id] ?? null}
       onTest={() => void test.handleTest(credential.id)}
     />
   );
+  const lists = [
+    byMembers ? connections.personal : connections.org,
+    byMembers ? connections.org : connections.personal,
+  ].filter((list) => list.length > 0);
 
   return (
     <Section
@@ -406,63 +416,29 @@ function ConnectionsSection({
         />
       }
     >
-      {config.org_connection === "none" && (
+      {byMembers ? (
         <Alert size="sm">
-          <AlertDescription>{t("modelConfigs.connections.noOrg")}</AlertDescription>
+          <AlertDescription>{t("modelConfigs.connections.membersHint")}</AlertDescription>
         </Alert>
+      ) : (
+        config.org_connection === "none" && (
+          <Alert size="sm">
+            <AlertDescription>{t("modelConfigs.connections.noOrg")}</AlertDescription>
+          </Alert>
+        )
       )}
-      {onlySubscriptions(connections.org) && (
+      {!byMembers && onlySubscriptions(connections.org) && (
         <Alert size="sm" variant="warning">
           <AlertDescription>{t("modelConfigs.connections.onlySubscriptions")}</AlertDescription>
         </Alert>
       )}
-      {connections.org.length > 0 && (
-        <ul className="flex flex-col divide-y rounded-md border">
-          {connections.org.map((c) => line(c))}
+      {lists.map((list) => (
+        <ul key={list[0]!.id} className="flex flex-col divide-y rounded-md border">
+          {list.map((c) =>
+            line(c, c.owner_type === "user" ? (c.owner_name ?? undefined) : undefined),
+          )}
         </ul>
-      )}
-      <SettingRow
-        variant="toggle"
-        className="pb-0"
-        label={
-          <Label htmlFor={`personal-${config.id}`} className="cursor-pointer">
-            {personalCount === null
-              ? t("modelConfigs.connections.personal")
-              : t("modelConfigs.connections.personalCount", { count: personalCount })}
-          </Label>
-        }
-        description={t("modelConfigs.connections.personalHint")}
-        status={<SaveFeedback {...personalWrite} />}
-      >
-        <Switch
-          id={`personal-${config.id}`}
-          checked={config.personal_connections_allowed}
-          disabled={!can.writeModels || personalWrite.pending}
-          onCheckedChange={(checked) => {
-            if (!checked && personalCount !== 0) setConfirmingOff(true);
-            else onTogglePersonal(checked);
-          }}
-        />
-      </SettingRow>
-      <ConfirmModal
-        open={confirmingOff}
-        onClose={() => setConfirmingOff(false)}
-        title={t("modelConfigs.connections.personalOffTitle")}
-        confirmLabel={t("modelConfigs.connections.personalOffAction")}
-        variant="default"
-        description={t("modelConfigs.connections.personalOffConfirm", {
-          label: config.label,
-        })}
-        onConfirm={() => {
-          onTogglePersonal(false);
-          setConfirmingOff(false);
-        }}
-      />
-      {connections.personal.length > 0 && (
-        <ul className="flex flex-col divide-y rounded-md border">
-          {connections.personal.map((c) => line(c, c.owner_name ?? undefined))}
-        </ul>
-      )}
+      ))}
     </Section>
   );
 }
@@ -470,6 +446,7 @@ function ConnectionsSection({
 function ConnectionLine({
   credential,
   owner,
+  unused,
   deeds,
   testing,
   result,
@@ -478,6 +455,8 @@ function ConnectionLine({
   credential: ModelProviderCredentialInfo;
   /** A member's connection: who holds it. */
   owner?: string;
+  /** Of the side that does not provide its configuration: it serves nothing. */
+  unused: boolean;
   deeds: ConnectionDeeds;
   testing: boolean;
   result: Parameters<typeof TestResultSpan>[0]["result"] | null;
@@ -522,13 +501,17 @@ function ConnectionLine({
           </div>
         )}
       </div>
-      <Badge variant={credential.needs_reconnection ? "warning" : "success"}>
-        {t(
-          credential.needs_reconnection
-            ? "modelConfigs.state.reconnect"
-            : "modelConfigs.connections.active",
-        )}
-      </Badge>
+      {unused ? (
+        <Badge variant="secondary">{t("modelConfigs.connections.unused")}</Badge>
+      ) : (
+        <Badge variant={credential.needs_reconnection ? "warning" : "success"}>
+          {t(
+            credential.needs_reconnection
+              ? "modelConfigs.state.reconnect"
+              : "modelConfigs.connections.active",
+          )}
+        </Badge>
+      )}
       <TableRowActions
         menuLabel={t("modelConfigs.connections.menu", { label: credential.label })}
         renaming={renaming}

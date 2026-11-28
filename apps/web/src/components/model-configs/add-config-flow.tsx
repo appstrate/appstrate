@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Ajouter une configuration », start to end: the service (and a gateway's endpoint), then its
- * models with the recommended ones ticked, then the offer to connect it for the organization.
- * Every step can be left: a configuration with no connection is « À connecter », a valid state.
+ * « Ajouter une configuration », start to end: the service (and a gateway's endpoint) and who
+ * provides the connection, then its models with the recommended ones ticked, then the offer to
+ * connect it on that side: for the organization, or with the person's own connection when each
+ * member provides it. Every step can be left: a configuration with no connection is
+ * « À connecter », a valid state.
  *
  * The configuration the first step creates is held here, not read back from the list: the next
  * dialog opens on the server's answer, whatever the list refetch does.
@@ -83,15 +85,21 @@ export function AddConfigFlow({
         // Leaving without saving leaves the flow: only a save goes on to the connection.
         onClose={onClose}
         onSaved={() => {
-          // The organization's first way to connect it: API keys first, as the server lists them.
+          // The first way to connect it on its side: API keys first, as the server lists them.
           const [choice] = connectChoices(
             config,
             registry ?? [],
-            { org: can("model-provider-credentials:write"), personal: false },
+            {
+              org: can("model-provider-credentials:write"),
+              personal: can("model-provider-credentials:connect"),
+            },
             [],
           );
-          if (choice && config.org_connection === "none")
-            setStep({ at: "connect", config, choice });
+          const unconnected =
+            config.provided_by === "organization"
+              ? config.org_connection === "none"
+              : config.own_connection === "none";
+          if (choice && unconnected) setStep({ at: "connect", config, choice });
           else onClose();
         }}
       />
@@ -104,7 +112,7 @@ export function AddConfigFlow({
         kind: "create",
         config: step.config,
         provider: step.choice.provider,
-        ownerType: "org",
+        ownerType: step.choice.owner,
       }}
       onClose={onClose}
     />

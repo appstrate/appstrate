@@ -12,7 +12,7 @@ import { configRow } from "./models.ts";
 
 /**
  * A personal subscription is added from Preferences › Models, on the row of the configuration it
- * joins (« Utiliser ma connexion », then the subscription in its menu).
+ * joins (« Connecter », then the subscription in its menu).
  */
 export const SETTINGS_PATH = "/preferences/models";
 export const STORAGE_KEY = "appstrate:web:pendingPairings";
@@ -46,21 +46,19 @@ export function credentialDialog(page: Page): Locator {
 }
 
 /**
- * Preferences only lists the configurations open to personal connections: make sure the family
- * of the pairing's provider has one (a `409 model_config_exists` means it already does).
+ * A personal subscription joins only a configuration each member provides: make sure the family
+ * of the pairing's provider has one (a `409 model_config_exists` means it already exists).
  */
-export async function openModelToPersonalKeys(apiClient: ApiClient): Promise<void> {
+export async function provideModelByMembers(apiClient: ApiClient): Promise<void> {
   const created = await apiClient.post("/model-configs", {
     provider_id: PROVIDER_ID,
-    personal_connections_allowed: true,
+    provided_by: "members",
   });
   expect([201, 409]).toContain(created.status());
   if (created.status() === 409) {
     const id = (await created.json()).existing_config_id as string;
-    const opened = await apiClient.patch(`/model-configs/${id}`, {
-      personal_connections_allowed: true,
-    });
-    expect(opened.status()).toBe(200);
+    const changed = await apiClient.patch(`/model-configs/${id}`, { provided_by: "members" });
+    expect(changed.status(), await changed.text()).toBe(200);
   }
 }
 

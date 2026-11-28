@@ -174,11 +174,11 @@ describe("models page skeleton", () => {
       expect(count(html, "@container/row")).toBe(3);
       expect(html).toContain("@xl/row:flex-nowrap");
     }
-    // Settings: the menu and the chevron; preferences: « Utiliser ma clé ».
+    // Settings: the menu and the chevron; preferences: « Connecter ».
     expect(count(settings, "size-7")).toBe(6);
     expect(preferences).not.toContain("size-7");
     // The ConnectMenu is a `sm` button (h-8); preferences also leads with its intro line.
-    expect(count(preferences, "h-8 w-32")).toBe(3);
+    expect(count(preferences, "h-8 w-24")).toBe(3);
     expect(preferences).toContain("mb-4 w-3/4");
     expect(settings).not.toContain("mb-4 w-3/4");
   });

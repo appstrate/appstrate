@@ -30,7 +30,7 @@ import {
   deleteCredential,
   helperRedeem,
   helperRedeemRefused,
-  openModelToPersonalKeys,
+  provideModelByMembers,
   openPairingModal,
   readStore,
 } from "../../helpers/pairing.ts";
@@ -93,7 +93,7 @@ async function answerStatusPolls(
 
 test.describe("OAuth Model Providers — pairing poll @smoke", () => {
   test("keeps polling through a 502", async ({ authedPage: page, apiClient }) => {
-    await openModelToPersonalKeys(apiClient);
+    await provideModelByMembers(apiClient);
     await page.goto(SETTINGS_PATH);
     const { token } = await openPairingModal(page);
     await closePairingModal(page);
@@ -118,7 +118,7 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
     authedPage: page,
     apiClient,
   }) => {
-    await openModelToPersonalKeys(apiClient);
+    await provideModelByMembers(apiClient);
     await page.goto(SETTINGS_PATH);
     const { token } = await openPairingModal(page);
     await closePairingModal(page);
@@ -154,7 +154,7 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
       if (r.method() === "POST" && new URL(r.url()).pathname === MINT_PATH) mints += 1;
     });
 
-    await openModelToPersonalKeys(apiClient);
+    await provideModelByMembers(apiClient);
     await page.goto(SETTINGS_PATH);
     const minted = await openPairingModal(page);
     await closePairingModal(page);
@@ -185,7 +185,7 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
     authedPage: page,
     apiClient,
   }) => {
-    await openModelToPersonalKeys(apiClient);
+    await provideModelByMembers(apiClient);
     await page.goto(SETTINGS_PATH);
     const { token } = await openPairingModal(page);
     await helperRedeemRefused(page, token);
@@ -204,7 +204,7 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
     authedPage: page,
     apiClient,
   }) => {
-    await openModelToPersonalKeys(apiClient);
+    await provideModelByMembers(apiClient);
     await page.goto(SETTINGS_PATH);
     const { token } = await openPairingModal(page);
     await closePairingModal(page);
@@ -218,7 +218,7 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
     authedPage: page,
     apiClient,
   }) => {
-    await openModelToPersonalKeys(apiClient);
+    await provideModelByMembers(apiClient);
     await page.goto(SETTINGS_PATH);
     await openPairingModal(page);
 

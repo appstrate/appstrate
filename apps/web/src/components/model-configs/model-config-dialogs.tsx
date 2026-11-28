@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The two forms of a configuration itself: « Ajouter une configuration » (a service of the
- * registry; a gateway's endpoint; its label; whether members may connect their own) and a
- * gateway's « Modifier l'endpoint ». A service that already has its configuration is not made
- * twice: the form offers to open it, and so does the server's `409 model_config_exists`.
+ * The forms of a configuration itself: « Ajouter une configuration » (a service of the registry;
+ * a gateway's endpoint; its label; who provides the connection), a gateway's « Modifier
+ * l'endpoint » and « Changer qui fournit la connexion ». A service that already has its
+ * configuration is not made twice: the form offers to open it, and so does the server's
+ * `409 model_config_exists`.
  */
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
-import { Label } from "@appstrate/ui/components/label";
-import { Switch } from "@appstrate/ui/components/switch";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { FormItem } from "@/components/app-ui/form-item";
 import { useAppForm } from "../../hooks/use-app-form";
@@ -24,14 +23,15 @@ import {
   createConfigBody,
   existingConfigFor,
   existingConfigIdOf,
+  providedByRefusalOf,
   type ModelConfigInfo,
 } from "../../lib/model-configs";
 import { errorMessage } from "../../lib/mutation-error";
 import { getProviderById } from "../../lib/provider-registry-helpers";
 import { FormModal } from "../form-modal";
-import { SettingRow } from "../settings/setting-row";
 import { EndpointFields } from "../model-form/endpoint-fields";
 import { ProviderPicker } from "../model-form/provider-picker";
+import { ProvidedByOptions } from "./provided-by-options";
 
 interface AddFields {
   label: string;
@@ -56,7 +56,7 @@ export function AddModelConfigDialog({
   const { t } = useTranslation(["settings", "common"]);
   const create = useCreateModelConfig({ errorHandledByCaller: true });
   const [providerId, setProviderId] = useState("");
-  const [personalAllowed, setPersonalAllowed] = useState(true);
+  const [providedBy, setProvidedBy] = useState<ModelConfigInfo["provided_by"]>("organization");
   const provider = getProviderById(providerId, registry);
   const existing = provider ? existingConfigFor(configs, provider) : undefined;
   const gateway = provider?.baseUrlOverridable === true;
@@ -84,7 +84,7 @@ export function AddModelConfigDialog({
           provider,
           label: data.label,
           baseUrl: data.baseUrl,
-          personalConnectionsAllowed: personalAllowed,
+          providedBy,
         }),
       },
       {
@@ -161,22 +161,7 @@ export function AddModelConfigDialog({
           >
             <Input type="text" {...register("label")} placeholder={provider.displayName} />
           </FormItem>
-          <SettingRow
-            variant="toggle"
-            className="pb-0"
-            label={
-              <Label htmlFor="cfg-personal" className="cursor-pointer">
-                {t("modelConfigs.add.personal")}
-              </Label>
-            }
-            description={t("modelConfigs.connections.personalHint")}
-          >
-            <Switch
-              id="cfg-personal"
-              checked={personalAllowed}
-              onCheckedChange={(checked) => setPersonalAllowed(checked)}
-            />
-          </SettingRow>
+          <ProvidedByOptions idPrefix="cfg" value={providedBy} onValueChange={setProvidedBy} />
         </>
       )}
     </FormModal>
@@ -234,6 +219,60 @@ export function ModelConfigEndpointDialog({
                 : t("validation.urlFormat", { ns: "common" }),
         })}
         baseUrlError={showError("baseUrl") ? errors.baseUrl?.message : undefined}
+      />
+    </FormModal>
+  );
+}
+
+/**
+ * « Changer qui fournit la connexion »: the other side, saved by a `PATCH`. The server refuses it
+ * while the side being left still holds connections, or, toward the members, while the
+ * configuration backs an alias or the organization default: the refusal stays in the dialog,
+ * with its count, until the person fixes it or leaves.
+ */
+export function ModelConfigProvidedByDialog({
+  config,
+  onClose,
+}: {
+  config: ModelConfigInfo;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation(["settings", "common"]);
+  const update = useUpdateModelConfig({ errorHandledByCaller: true });
+  const [providedBy, setProvidedBy] = useState(config.provided_by);
+  const refusal = update.error ? providedByRefusalOf(update.error, providedBy) : null;
+
+  return (
+    <FormModal
+      onClose={onClose}
+      title={t("modelConfigs.side.title", { label: config.label })}
+      onSubmit={(event) => {
+        event.preventDefault();
+        update.mutate(
+          { params: { path: { id: config.id } }, body: configUpdateBody({ providedBy }) },
+          { onSuccess: onClose },
+        );
+      }}
+      error={
+        refusal
+          ? "count" in refusal
+            ? t(refusal.key, { count: refusal.count })
+            : t(refusal.key)
+          : update.error
+            ? errorMessage(update.error)
+            : null
+      }
+      isPending={update.isPending}
+      submitLabel={t("btn.save", { ns: "common" })}
+      submitDisabled={providedBy === config.provided_by}
+    >
+      <ProvidedByOptions
+        idPrefix={`cfg-side-${config.id}`}
+        value={providedBy}
+        onValueChange={(next) => {
+          update.reset();
+          setProvidedBy(next);
+        }}
       />
     </FormModal>
   );

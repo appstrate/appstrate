@@ -6,9 +6,8 @@ import type { OrgModelInfo } from "../hooks/use-models";
 /**
  * Who pays for a model, for the caller, as a muted note beside the model a run
  * will use. Renders nothing for an organization credential: that is the common
- * case, and naming it would be noise. `null` means no usable
- * credential exists for the caller, so the run or chat is refused until one is
- * added.
+ * case, and naming it would be noise. `null` means no connection serves the
+ * model for the caller (on either side), so the run or chat is refused.
  */
 export function ModelBillingHint({ billedTo }: { billedTo: OrgModelInfo["billed_to"] }) {
   const { t } = useTranslation("settings");
@@ -17,9 +16,7 @@ export function ModelBillingHint({ billedTo }: { billedTo: OrgModelInfo["billed_
   }
   if (billedTo === null) {
     return (
-      <span className="text-muted-foreground text-xs">
-        {t("modelPicker.reason.personalRequired")}
-      </span>
+      <span className="text-muted-foreground text-xs">{t("modelPicker.reason.unserved")}</span>
     );
   }
   return null;

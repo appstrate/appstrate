@@ -49,13 +49,13 @@ const groups = groupModelsForPicker([unpaid, dead, live], {
     {
       id: "cfg_anthropic",
       label: "Anthropic",
-      personal_connections_allowed: true,
+      provided_by: "members",
       org_connection: "none",
     },
     {
       id: "cfg_mistral",
       label: "Mistral",
-      personal_connections_allowed: false,
+      provided_by: "organization",
       org_connection: "needs_reconnection",
     },
   ],

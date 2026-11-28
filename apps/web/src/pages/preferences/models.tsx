@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Preferences › Models: the organization's configurations that let members connect their own key
- * or subscription, one row each. A row says who serves the caller's calls to its models (their
- * own connection, the organization's, or nobody yet), offers « Utiliser ma clé », and holds the
- * menu of the caller's own connection. A configuration that refuses personal connections is
- * listed only where the caller still holds a connection: read-only, with its deletion.
+ * Preferences › Models: the organization's configurations, one row each, in one of three states
+ * (`personalServing`): « Fourni par l'organisation » (nothing to do), « Ma connexion · <label> »
+ * (its menu), or « À connecter » with « Connecter » (a configuration each member provides, the
+ * caller's own connection missing). A personal connection left on a configuration the
+ * organization provides serves nothing: its row offers to delete it.
  */
 
 import { useState } from "react";
@@ -48,7 +48,6 @@ import {
   connectChoices,
   connectionLabelBody,
   personalServing,
-  preferencesConfigs,
   type ConnectChoice,
   type ModelConfigInfo,
 } from "../../lib/model-configs";
@@ -71,10 +70,10 @@ export function PreferencesModelsPage() {
   const [confirmDelete, setConfirmDelete] = useState<ModelProviderCredentialInfo | null>(null);
 
   const own = ownPersonalCredentials(credentialsQuery.data ?? [], userId);
-  const configs = configsQuery.data && preferencesConfigs(configsQuery.data, own);
+  const configs = configsQuery.data;
   const error = configsQuery.error ?? credentialsQuery.error ?? registryQuery.error;
-  // A row drawn before the caller's connections and the registry would offer « Utiliser ma clé »
-  // to someone who already has one.
+  // A row drawn before the caller's connections and the registry would offer « Connecter » to
+  // someone who already has a connection.
   const loading = !configs || credentialsQuery.isLoading || registryQuery.isLoading;
 
   return (
@@ -166,16 +165,11 @@ function PersonalConfigRow({
   const mine = serving.by === "mine" ? serving.connection : null;
   const allowed = new Set(mine?.allowed_actions ?? []);
   const subscription = mine?.authMode === "oauth2";
-  // The organization switched personal connections off after the caller connected: it serves
-  // nothing now, and only its deletion is left.
-  const refused = !config.personal_connections_allowed;
+  const unused = serving.by === "org" ? serving.unused : null;
 
-  const description = refused
-    ? t("modelConfigs.preferences.personalDisabled")
-    : serving.by === "mine"
-      ? t("modelConfigs.preferences.servedByMine", {
-          account: serving.connection.oauth_email ?? serving.connection.label,
-        })
+  const description =
+    serving.by === "mine"
+      ? t("modelConfigs.preferences.servedByMine", { label: serving.connection.label })
       : serving.by === "org"
         ? t("modelConfigs.preferences.servedByOrg")
         : t("modelConfigs.preferences.servedByNone");
@@ -192,7 +186,7 @@ function PersonalConfigRow({
             </span>
           </ItemTitle>
           <ItemDescription>
-            {mine && renaming && !refused ? (
+            {mine && renaming ? (
               <InlineEditableLabel
                 value={mine.label}
                 editable={allowed.has("edit")}
@@ -206,13 +200,16 @@ function PersonalConfigRow({
           </ItemDescription>
         </ItemContent>
         <ItemActions className={MODEL_ROW_ACTIONS}>
-          {!refused && <ConfigStateBadge state={serving.state} />}
-          {!mine && (
-            <ConnectMenu
-              choices={choices}
-              label={t("modelConfigs.preferences.useMine")}
-              onPick={onConnect}
-            />
+          {serving.by === "mine" && <ConfigStateBadge state={serving.state} />}
+          {serving.by === "none" && (
+            <>
+              <ConfigStateBadge state="connect" />
+              <ConnectMenu
+                choices={choices}
+                label={t("modelConfigs.connect.action")}
+                onPick={onConnect}
+              />
+            </>
           )}
           {mine && (
             <div className={MODEL_ROW_MENUS}>
@@ -225,7 +222,7 @@ function PersonalConfigRow({
                     icon: Pencil,
                     label: t("btn.rename", { ns: "common" }),
                     onSelect: () => setRenaming(true),
-                    hidden: refused || !allowed.has("edit"),
+                    hidden: !allowed.has("edit"),
                   },
                   {
                     id: "replace",
@@ -234,8 +231,7 @@ function PersonalConfigRow({
                       ? t("modelConfigs.connect.reconnect")
                       : t("credentials.edit"),
                     onSelect: () => onReplace(mine),
-                    hidden:
-                      refused || (subscription ? !allowed.has("reconnect") : !allowed.has("edit")),
+                    hidden: subscription ? !allowed.has("reconnect") : !allowed.has("edit"),
                   },
                   {
                     id: "delete",
@@ -244,6 +240,23 @@ function PersonalConfigRow({
                     onSelect: () => onDelete(mine),
                     destructive: true,
                     hidden: !allowed.has("delete"),
+                  },
+                ]}
+              />
+            </div>
+          )}
+          {unused && (
+            <div className={MODEL_ROW_MENUS}>
+              <TableRowActions
+                menuLabel={t("modelConfigs.connections.menu", { label: unused.label })}
+                actions={[
+                  {
+                    id: "delete-unused",
+                    icon: Trash2,
+                    label: t("modelConfigs.preferences.deleteUnused"),
+                    onSelect: () => onDelete(unused),
+                    destructive: true,
+                    hidden: !unused.allowed_actions.includes("delete"),
                   },
                 ]}
               />

@@ -68,7 +68,7 @@ import {
 import { actsIn, useChatHost, useChatTransport } from "./runtime-context.ts";
 import { useConversationScope, useConversationTurnCan } from "./conversation-scope.ts";
 import { sentenceWithName } from "./sentence-with-name.tsx";
-import { personalConnectionsAllowed, sourceMessage, turnErrorState } from "./turn-error-state.ts";
+import { providedByMembers, sourceMessage, turnErrorState } from "./turn-error-state.ts";
 import { ContextIndicator } from "./context-gauge.tsx";
 import { ComposerPanelProvider } from "./composer-panel.ts";
 import { draftCrossesThreshold, estimateDraftTokens } from "./model-fit.ts";
@@ -904,7 +904,7 @@ export function MessageError() {
     // the request went out under the selected one.
     const failedId = turnModelId(message) ?? selectedId;
     const model = models?.find((candidate) => candidate.id === failedId);
-    return turnErrorState(message, t, can, personalConnectionsAllowed(modelConfigs, model));
+    return turnErrorState(message, t, can, providedByMembers(modelConfigs, model));
   }, [message, t, can, modelConfigs, models, selectedId]);
   const aui = useAui();
   if (!errorState) return null;

@@ -63,7 +63,16 @@ const UNSERVED = modelConfigFixture({
   provider_name: "Mistral",
   label: "Mistral",
   org_connection: "none",
-  personal_connections_allowed: false,
+  accepts: [{ provider_id: "anthropic", display_name: "Anthropic", auth_mode: "api_key" }],
+});
+const BY_MEMBERS = modelConfigFixture({
+  id: "cfg_3",
+  provider_id: "openai",
+  provider_name: "OpenAI",
+  label: "OpenAI",
+  provided_by: "members",
+  org_connection: "none",
+  personal_connection_count: 3,
   accepts: [{ provider_id: "anthropic", display_name: "Anthropic", auth_mode: "api_key" }],
 });
 const SONNET = model({ id: "mdl_sonnet", label: "Claude Sonnet", is_default: true });
@@ -226,8 +235,26 @@ describe("Settings › Models, for an administrator", () => {
     const row = rowOf(html, "Anthropic");
     expect(row).toContain("1 modèle");
     expect(row).toContain("1 connexion de l'organisation");
-    expect(row).toContain("0 connexion perso");
     expect(rowOf(html, "Mistral")).toContain(settingsFr["modelConfigs.summary.noOrgConnection"]);
+  });
+
+  it("marks a configuration each member provides, counting the members connected", () => {
+    const { html: members } = renderPage("settings", ADMIN, { configs: [SERVED, BY_MEMBERS] });
+    const row = rowOf(members, "OpenAI");
+    expect(row).toContain(settingsFr["modelConfigs.side.membersBadge"]);
+    expect(row).toContain("3 membres connectés");
+    expect(row).toContain(settingsFr["modelConfigs.state.active"]);
+    expect(rowOf(members, "Anthropic")).not.toContain(settingsFr["modelConfigs.side.membersBadge"]);
+  });
+
+  it("says why a model of a members' configuration cannot serve as the default", () => {
+    const gpt = model({ id: "mdl_gpt", label: "GPT", config_id: BY_MEMBERS.id, is_default: true });
+    const { html: members } = renderPage("settings", ADMIN, {
+      configs: [SERVED, BY_MEMBERS],
+      models: [{ ...SONNET, is_default: false }, gpt],
+      credentials: [connectionFixture({ serves_model_ids: [SONNET.id] })],
+    });
+    expect(members).toContain(settingsFr["modelPicker.reason.membersProvide"]);
   });
 
   it("says how many organization connections serve a configuration", () => {
@@ -245,77 +272,61 @@ describe("Settings › Models, for an administrator", () => {
 });
 
 describe("Preferences › Models", () => {
-  it("lists only the configurations open to personal connections", () => {
-    const { html } = renderPage("preferences", ADMIN);
-    expect(html).toContain("Anthropic");
-    expect(html).not.toContain("Mistral");
-  });
-
-  it("says the organization's connection serves the caller, and offers their own key", () => {
-    const { html } = renderPage("preferences", ADMIN);
-    expect(html).toContain(settingsFr["modelConfigs.preferences.servedByOrg"]);
-    expect(html).toContain(settingsFr["modelConfigs.preferences.useMine"]);
-  });
-
-  it("names the caller's own connection once they have one", () => {
-    const mine = connectionFixture({
-      id: "cred_me",
-      label: "Ma clé",
-      owner_type: "user",
-      owner_id: ME,
-      owner_name: "Moi",
-    });
-    const { html } = renderPage("preferences", ADMIN, { credentials: [mine] });
-    expect(html).toContain(
-      settingsFr["modelConfigs.preferences.servedByMine"].replace("{{account}}", "Ma clé"),
-    );
-    expect(html).not.toContain(settingsFr["modelConfigs.preferences.useMine"]);
-  });
-
-  it("says nobody serves the caller when the organization has no connection", () => {
-    const { html } = renderPage("preferences", ADMIN, {
-      configs: [{ ...SERVED, org_connection: "none" }],
-      credentials: [],
-    });
-    expect(html).toContain(settingsFr["modelConfigs.preferences.servedByNone"]);
-  });
-});
-
-describe("Preferences › Models, for a member who may not connect", () => {
-  const { html } = renderPage("preferences", MEMBER);
-
-  it("lists the open configurations, with no way to connect one's own", () => {
-    expect(html).toContain("Anthropic");
-    expect(html).toContain(settingsFr["modelConfigs.preferences.servedByOrg"]);
-    expect(html).not.toContain(settingsFr["modelConfigs.preferences.useMine"]);
-  });
-});
-
-describe("Preferences › Models, once the organization closed personal connections", () => {
-  const mineOnClosed = connectionFixture({
-    id: "cred_me_closed",
-    label: "Ma clé Mistral",
-    config_id: UNSERVED.id,
+  const configs = [SERVED, BY_MEMBERS];
+  const mine = connectionFixture({
+    id: "cred_me",
+    label: "Ma clé",
+    config_id: BY_MEMBERS.id,
     owner_type: "user",
     owner_id: ME,
     owner_name: "Moi",
-    allowed_actions: ["delete"],
   });
-  const { html } = renderPage("preferences", ADMIN, { credentials: [mineOnClosed] });
+  const connect = `>${settingsFr["modelConfigs.connect.action"]}<`;
 
-  it("still lists the configuration the caller holds a connection in, saying it serves nothing", () => {
-    const row = rowOf(html, "Mistral");
-    expect(row).toContain(settingsFr["modelConfigs.preferences.personalDisabled"]);
-    expect(row).not.toContain(settingsFr["modelConfigs.preferences.useMine"]);
-  });
-
-  it("leaves the deletion to its menu", () => {
-    expect(rowOf(html, "Mistral")).toContain("Actions de la connexion « Ma clé Mistral »");
+  it("lists every configuration, one the organization provides with nothing to do", () => {
+    const { html } = renderPage("preferences", ADMIN, { configs, credentials: [] });
+    const row = rowOf(html, "Anthropic");
+    expect(row).toContain(settingsFr["modelConfigs.preferences.servedByOrg"]);
+    expect(row).not.toContain(connect);
+    expect(row).not.toContain("Actions de la connexion");
   });
 
-  it("does not list a closed configuration the caller holds nothing in", () => {
-    const { html: other } = renderPage("preferences", ADMIN);
-    expect(other).not.toContain("Mistral");
+  it("asks to connect one's own on a configuration each member provides", () => {
+    const { html } = renderPage("preferences", ADMIN, { configs, credentials: [] });
+    const row = rowOf(html, "OpenAI");
+    expect(row).toContain(settingsFr["modelConfigs.preferences.servedByNone"]);
+    expect(row).toContain(settingsFr["modelConfigs.state.connect"]);
+    expect(row).toContain(connect);
+  });
+
+  it("names the caller's own connection once they have one, with its menu", () => {
+    const { html } = renderPage("preferences", ADMIN, { configs, credentials: [mine] });
+    const row = rowOf(html, "OpenAI");
+    expect(row).toContain(
+      settingsFr["modelConfigs.preferences.servedByMine"].replace("{{label}}", "Ma clé"),
+    );
+    expect(row).toContain("Actions de la connexion « Ma clé »");
+    expect(row).not.toContain(connect);
+  });
+
+  it("offers no way to connect to a member who may not", () => {
+    const { html } = renderPage("preferences", MEMBER, { configs, credentials: [] });
+    expect(rowOf(html, "OpenAI")).not.toContain(connect);
+  });
+
+  it("offers to delete a personal connection left on a configuration the organization provides", () => {
+    const leftover = connectionFixture({
+      id: "cred_left",
+      label: "Ma vieille clé",
+      owner_type: "user",
+      owner_id: ME,
+      owner_name: "Moi",
+      allowed_actions: ["delete"],
+    });
+    const { html } = renderPage("preferences", ADMIN, { configs, credentials: [leftover] });
+    const row = rowOf(html, "Anthropic");
+    expect(row).toContain(settingsFr["modelConfigs.preferences.servedByOrg"]);
+    expect(row).toContain("Actions de la connexion « Ma vieille clé »");
   });
 });
 
@@ -378,7 +389,7 @@ describe("A configuration row, open", () => {
   function renderRow(
     org: ModelProviderCredentialInfo[],
     personal: ModelProviderCredentialInfo[] = [],
-    over: { config?: ModelConfigInfo; writeModels?: boolean } = {},
+    over: { config?: ModelConfigInfo } = {},
   ): string {
     const config = over.config ?? SERVED;
     return render(
@@ -388,7 +399,7 @@ describe("A configuration row, open", () => {
         models={[SONNET]}
         connections={{ org, personal }}
         orgConnectionCount={org.length}
-        can={{ writeModels: over.writeModels ?? true, deleteModels: true }}
+        can={{ writeModels: true, deleteModels: true }}
         choices={connectChoices(config, [ANTHROPIC], { org: true, personal: false }, [])}
         defaultOpen
         onConnect={noop}
@@ -397,7 +408,7 @@ describe("A configuration row, open", () => {
         onRename={async () => {}}
         onEditEndpoint={noop}
         onDelete={noop}
-        onTogglePersonal={noop}
+        onChangeProvidedBy={noop}
         connectionDeeds={deeds}
       />,
     );
@@ -437,13 +448,14 @@ describe("A configuration row, open", () => {
     expect(html).toContain(settingsFr["modelConfigs.connections.noOrg"]);
   });
 
-  it("draws the members' switch, on as the configuration is, off for a caller who may not write", () => {
-    const switchOf = (html: string) =>
-      /<button[^>]*id="personal-cfg_1"[^>]*>/.exec(html)?.[0] ?? "";
-    const writer = switchOf(renderRow([orgKey]));
-    expect(writer).toContain('aria-checked="true"');
-    expect(writer).not.toContain(' disabled=""');
-    const reader = switchOf(renderRow([orgKey], [], { writeModels: false }));
-    expect(reader).toContain(' disabled=""');
+  it("says a members' configuration serves each member alone, with no organization alert", () => {
+    const html = renderRow([], [member], { config: BY_MEMBERS });
+    expect(html).toContain(settingsFr["modelConfigs.connections.membersHint"]);
+    expect(html).not.toContain(settingsFr["modelConfigs.connections.noOrg"]);
+    expect(html).not.toContain(settingsFr["modelConfigs.connections.unused"]);
+  });
+
+  it("flags a member's connection left on an organization configuration as unused", () => {
+    expect(renderRow([orgKey], [member])).toContain(settingsFr["modelConfigs.connections.unused"]);
   });
 });

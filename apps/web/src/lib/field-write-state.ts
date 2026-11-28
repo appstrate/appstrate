@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** The `SaveFeedback` state of a setting's write. */
-export type WriteState = { pending: boolean; success: boolean; error: boolean };
-/** A setting no write is touching. */
-export const IDLE_WRITE: WriteState = { pending: false, success: false, error: false };
+type WriteState = { pending: boolean; success: boolean; error: boolean };
 
 /**
  * The `SaveFeedback` of one setting when a mutation writes several: only a write

@@ -5,8 +5,8 @@
  * instance's own models.
  *
  * A **configuration** is a service the organization set up (its label, a gateway's endpoint, its
- * models, whether members may connect their own); its **connections** (the organization's, the
- * members') serve its models (`lib/model-configs.ts`). One row per configuration, collapsed to
+ * models, who provides the connection); the **connections** of that side (the organization's, or
+ * each member's own) serve its models (`lib/model-configs.ts`). One row per configuration, collapsed to
  * its state and the repair it needs, open on its connections and models.
  *
  * A model's own deeds (test, delete, its finer settings) are in its form, opened from its chip or
@@ -49,13 +49,15 @@ import { EmptyState, EmptyStateAction, ErrorState } from "../../components/page-
 import { ModelsPageSkeleton } from "../../components/loading-skeletons";
 import { ConfigStateBadge, ModelConfigRow } from "../../components/model-configs/model-config-row";
 import { DefaultModelSetting } from "../../components/model-configs/default-model-setting";
-import { ModelConfigEndpointDialog } from "../../components/model-configs/model-config-dialogs";
+import {
+  ModelConfigEndpointDialog,
+  ModelConfigProvidedByDialog,
+} from "../../components/model-configs/model-config-dialogs";
 import { AddConfigFlow } from "../../components/model-configs/add-config-flow";
 import { ModelChips } from "../../components/model-configs/model-chips";
 import { SettingsPageActions } from "../../components/settings/settings-page-actions";
 import { SettingsGroup } from "../../components/settings/setting-row";
 import { SettingsHeading } from "../../components/settings/settings-heading";
-import { IDLE_WRITE, fieldWriteState } from "../../lib/field-write-state";
 import type { MenuAction } from "../../lib/menu-action";
 import { ownPersonalCredentials } from "../../lib/personal-model-credentials";
 import { authStore } from "../../stores/auth-store";
@@ -104,6 +106,7 @@ export function OrgSettingsModelsPage() {
   const [choosingId, setChoosingId] = useState<string | null>(null);
   const [connecting, setConnecting] = useState<ConnectionFormTarget | null>(null);
   const [endpointId, setEndpointId] = useState<string | null>(null);
+  const [providedById, setProvidedById] = useState<string | null>(null);
   const [deletingConfigId, setDeletingConfigId] = useState<string | null>(null);
   const [deletingConnection, setDeletingConnection] = useState<ModelProviderCredentialInfo | null>(
     null,
@@ -115,6 +118,7 @@ export function OrgSettingsModelsPage() {
   const configOf = (id: string | null) => configs?.find((c) => c.id === id);
   const choosingConfig = configOf(choosingId);
   const endpointConfig = configOf(endpointId);
+  const providedByConfig = configOf(providedById);
   const deletingConfig = configOf(deletingConfigId);
   const editTarget = useMemo(
     () => models?.find((m) => m.id === editModelId && !isSystemModel(m)),
@@ -205,11 +209,6 @@ export function OrgSettingsModelsPage() {
                   )}
                   open={openIds.has(config.id)}
                   onOpenChange={(open) => setOpen(config.id, open)}
-                  personalWrite={
-                    updateConfig.variables?.params.path.id === config.id
-                      ? fieldWriteState(updateConfig, "personal_connections_allowed")
-                      : IDLE_WRITE
-                  }
                   onConnect={(choice) =>
                     setConnecting({
                       kind: "create",
@@ -228,12 +227,7 @@ export function OrgSettingsModelsPage() {
                   }}
                   onEditEndpoint={() => setEndpointId(config.id)}
                   onDelete={() => setDeletingConfigId(config.id)}
-                  onTogglePersonal={(allowed) =>
-                    updateConfig.mutate({
-                      params: { path: { id: config.id } },
-                      body: configUpdateBody({ personalConnectionsAllowed: allowed }),
-                    })
-                  }
+                  onChangeProvidedBy={() => setProvidedById(config.id)}
                   connectionDeeds={{
                     onRename: async (credential, label) => {
                       // A refusal is toasted by the mutation cache; the rejection keeps the label typed.
@@ -280,6 +274,14 @@ export function OrgSettingsModelsPage() {
           config={endpointConfig}
           registry={registry}
           onClose={() => setEndpointId(null)}
+        />
+      )}
+
+      {providedByConfig && (
+        <ModelConfigProvidedByDialog
+          key={providedByConfig.id}
+          config={providedByConfig}
+          onClose={() => setProvidedById(null)}
         />
       )}
 

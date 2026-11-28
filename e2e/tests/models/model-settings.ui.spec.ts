@@ -2,9 +2,9 @@
 
 /**
  * The settings of the models that are one control each, written at once, then read back through
- * the API: the organization's default model (Settings › Models, « Modèle par défaut »), a
- * configuration's switch for members' own connections, and a member connecting a personal API
- * key from Preferences › Models.
+ * the API: the organization's default model (Settings › Models, « Modèle par défaut »), who
+ * provides a configuration's connection (refused while the side being left holds one), and a
+ * member connecting a personal API key from Preferences › Models.
  *
  * Nothing here talks to a model provider: the keys are rows, never used.
  */
@@ -13,7 +13,6 @@ import { test, expect, createAuthedContext } from "../../fixtures/browser.fixtur
 import { MODELS_SETTINGS_PATH, SAVE, configRow, listModels } from "../../helpers/models.ts";
 import { createOrgOnlyClient, type ApiClient } from "../../helpers/api-client.ts";
 import { registerUser } from "../../helpers/seed.ts";
-import type { Locator, Page } from "@playwright/test";
 
 /** Two ids the catalog carries for Anthropic (neither is described by the spec). */
 const FIRST_MODEL = "claude-sonnet-4-5-20250929";
@@ -36,27 +35,29 @@ async function seedAnthropic(
   return { configId };
 }
 
+/** Anthropic's configuration, each member providing the connection, with no connection yet. */
+async function seedAnthropicByMembers(apiClient: Pick<ApiClient, "post">): Promise<string> {
+  const created = await apiClient.post("/model-configs", {
+    provider_id: "anthropic",
+    provided_by: "members",
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  return (await created.json()).id as string;
+}
+
 async function configuration(
   apiClient: Pick<ApiClient, "get">,
   configId: string,
-): Promise<{ personal_connections_allowed: boolean }> {
+): Promise<{ provided_by: "organization" | "members" }> {
   const res = await apiClient.get("/model-configs");
   expect(res.status()).toBe(200);
   const configs = (await res.json()).data as Array<{
     id: string;
-    personal_connections_allowed: boolean;
+    provided_by: "organization" | "members";
   }>;
   const found = configs.find((c) => c.id === configId);
   expect(found).toBeDefined();
   return found!;
-}
-
-async function openRow(page: Page, label: string): Promise<Locator> {
-  await page.goto(MODELS_SETTINGS_PATH);
-  const row = configRow(page, label);
-  await expect(row).toBeVisible();
-  await row.getByRole("button", { name: `Ouvrir « ${label} »` }).click();
-  return row;
 }
 
 test.describe("Model settings — UI", () => {
@@ -87,36 +88,47 @@ test.describe("Model settings — UI", () => {
     }
   });
 
-  test("switches members' own connections off and on for a configuration", async ({
+  test("changes who provides the connection, refused while a member holds one", async ({
     authedPage: page,
     apiClient,
   }) => {
-    const { configId } = await seedAnthropic(apiClient);
-    const opened = await apiClient.patch(`/model-configs/${configId}`, {
-      personal_connections_allowed: true,
+    const configId = await seedAnthropicByMembers(apiClient);
+    const own = await apiClient.post("/model-provider-credentials", {
+      providerId: "anthropic",
+      api_key: "sk-ant-own-e2e",
+      config_id: configId,
+      owner_type: "user",
     });
-    expect(opened.status()).toBe(200);
+    expect(own.status(), await own.text()).toBe(201);
+    const ownId = (await own.json()).id as string;
 
-    const row = await openRow(page, "Anthropic");
-    const toggle = row.getByRole("switch");
-    await expect(toggle).toBeChecked();
+    await page.goto(MODELS_SETTINGS_PATH);
+    const row = configRow(page, "Anthropic");
+    await expect(row.getByText("Chaque membre", { exact: true })).toBeVisible();
+    await row.getByRole("button", { name: "Actions de « Anthropic »" }).click();
+    await page.getByRole("menuitem", { name: "Changer qui fournit la connexion…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Qui fournit la connexion de « Anthropic »" });
+    await dialog.getByText("L'organisation fournit la clé", { exact: true }).click();
+    await dialog.getByRole("button", { name: SAVE, exact: true }).click();
 
-    // No member holds one yet: nothing to confirm, the switch writes at once.
-    await toggle.click();
-    await expect(toggle).not.toBeChecked();
+    // A member still holds a connection: it would serve nothing, so the change waits for its removal.
+    await expect(
+      dialog.getByText(
+        "1 membre a sa propre connexion. Retirez-la avant de changer : elle ne servirait plus.",
+      ),
+    ).toBeVisible();
+    expect((await configuration(apiClient, configId)).provided_by).toBe("members");
+
+    const removed = await apiClient.delete(`/model-provider-credentials/${ownId}`);
+    expect(removed.status(), await removed.text()).toBeLessThan(300);
+    await dialog.getByRole("button", { name: SAVE, exact: true }).click();
+    await expect(dialog).toBeHidden();
     await expect
-      .poll(async () => (await configuration(apiClient, configId)).personal_connections_allowed, {
+      .poll(async () => (await configuration(apiClient, configId)).provided_by, {
         timeout: 15_000,
       })
-      .toBe(false);
-
-    await toggle.click();
-    await expect(toggle).toBeChecked();
-    await expect
-      .poll(async () => (await configuration(apiClient, configId)).personal_connections_allowed, {
-        timeout: 15_000,
-      })
-      .toBe(true);
+      .toBe("organization");
+    await expect(row.getByText("Chaque membre", { exact: true })).toHaveCount(0);
   });
 
   test("lets a member connect their own API key from Preferences", async ({
@@ -127,11 +139,7 @@ test.describe("Model settings — UI", () => {
     orgOnlyClient,
   }) => {
     const orgId = browserCtx.org.orgId;
-    const { configId } = await seedAnthropic(apiClient);
-    const opened = await apiClient.patch(`/model-configs/${configId}`, {
-      personal_connections_allowed: true,
-    });
-    expect(opened.status()).toBe(200);
+    const configId = await seedAnthropicByMembers(apiClient);
 
     const member = await registerUser(request);
     const invited = await orgOnlyClient.post(`/orgs/${orgId}/members`, {
@@ -157,10 +165,12 @@ test.describe("Model settings — UI", () => {
       await page.goto("/preferences/models");
       const row = page.locator("[data-row]").filter({ hasText: "Anthropic" });
       await expect(row).toBeVisible();
-      // The organization's connection serves the member until they bring their own.
-      await expect(row.getByText("Servi par la connexion de l'organisation")).toBeVisible();
+      // Each member provides the connection: nothing serves this one until they bring theirs.
+      await expect(
+        row.getByText("Chaque membre fournit sa connexion : connectez la vôtre"),
+      ).toBeVisible();
 
-      await row.getByRole("button", { name: "Utiliser ma connexion", exact: true }).click();
+      await row.getByRole("button", { name: "Connecter", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Connecter « Anthropic »" });
       await dialog.getByPlaceholder("sk-...").fill("sk-ant-member-e2e");
       await dialog.getByRole("button", { name: SAVE, exact: true }).click();

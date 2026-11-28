@@ -75,14 +75,15 @@ const FIX = {
 
 /**
  * `memberText`: the whole sentence for a reader who cannot apply the fix `text` asks for.
- * `policyDisabledText`: the whole sentence when the organization refuses personal
- * credentials, which withdraws the `personalModels` fix altogether.
+ * `orgProvidedText`: the whole sentence when the failed model's configuration is provided by the
+ * organization: a personal connection would serve nothing there, so the `personalModels` fix is
+ * withdrawn altogether.
  * `otherwise`: what a reader lacking this fix's permissions is offered instead.
  */
 interface Fixable {
   text: string;
   memberText?: string;
-  policyDisabledText?: string;
+  orgProvidedText?: string;
   fix: keyof typeof FIX;
   otherwise?: Fixable;
 }
@@ -112,7 +113,7 @@ const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined }> = {
     otherwise: {
       text: "turn.error.needsReconnectionOwn",
       memberText: "turn.error.needsReconnectionMember",
-      policyDisabledText: "turn.error.needsReconnectionMember",
+      orgProvidedText: "turn.error.needsReconnectionMember",
       fix: "personalModels",
     },
   },
@@ -121,7 +122,7 @@ const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined }> = {
   chat_turn_in_flight: { text: "turn.error.turnInFlight" },
   model_credential_required: {
     text: "turn.error.modelCredentialRequired",
-    policyDisabledText: "turn.error.modelCredentialRequiredPolicy",
+    orgProvidedText: "turn.error.modelCredentialRequiredOrg",
     fix: "personalModels",
   },
 };
@@ -134,23 +135,21 @@ interface TurnErrorState {
 }
 
 function withFix(
-  { text, memberText, policyDisabledText, fix, otherwise }: Fixable,
+  { text, memberText, orgProvidedText, fix, otherwise }: Fixable,
   t: ChatTranslate,
   can: ChatCan,
-  personalConnections: boolean | undefined,
+  membersProvide: boolean | undefined,
 ): Pick<TurnErrorState, "text" | "action"> {
   const { permissions, label, href } = FIX[fix];
   const permitted = permissions.every((permission) => can(permission));
-  if (!permitted && otherwise) return withFix(otherwise, t, can, personalConnections);
-  // Until the policy is known, neither the link nor the refusal is claimed.
-  if (fix === "personalModels" && personalConnections === undefined) return { text: t(text) };
-  // A personal credential cannot be added while the organization refuses them:
-  // the link would lead to a form answering 403, so only the sentence is shown.
-  if (fix === "personalModels" && !personalConnections)
+  if (!permitted && otherwise) return withFix(otherwise, t, can, membersProvide);
+  // Until the configuration's side is known, neither the link nor the refusal is claimed.
+  if (fix === "personalModels" && membersProvide === undefined) return { text: t(text) };
+  // The organization provides the configuration: a personal connection would be refused
+  // (`model_config_provided_by_organization`), so only the sentence is shown.
+  if (fix === "personalModels" && !membersProvide)
     return {
-      text: policyDisabledText
-        ? t(policyDisabledText)
-        : `${t(text)} ${t("turn.error.contactAdmin")}`,
+      text: orgProvidedText ? t(orgProvidedText) : `${t(text)} ${t("turn.error.contactAdmin")}`,
     };
   if (permitted) return { text: t(text), action: { label: t(label), href } };
   return { text: memberText ? t(memberText) : `${t(text)} ${t("turn.error.contactAdmin")}` };
@@ -173,28 +172,28 @@ function classifiedState(
   reason: string | undefined,
   t: ChatTranslate,
   can: ChatCan,
-  personalConnections: boolean | undefined,
+  membersProvide: boolean | undefined,
 ): Pick<TurnErrorState, "text" | "action"> {
   if (reason && Object.prototype.hasOwnProperty.call(TURN_ERROR_REASON_KEY, reason)) {
     return { text: t(TURN_ERROR_REASON_KEY[reason]!) };
   }
   return category === "credential_unavailable"
-    ? withFix(DEAD_CREDENTIAL, t, can, personalConnections)
+    ? withFix(DEAD_CREDENTIAL, t, can, membersProvide)
     : { text: t(TURN_ERROR_KEY[category]) };
 }
 
 /**
- * Whether the configuration of the model that failed lets members bring their own connection:
- * the link to add one leads somewhere only then. `undefined` while the configurations or the
- * model are not known; `false` for a model outside every configuration (a built-in, an alias).
+ * Whether each member provides the connection of the failed model's configuration: the link to
+ * add one's own leads somewhere only then. `undefined` while the configurations or the model are
+ * not known; `false` for a model outside every configuration (a built-in, an alias).
  */
-export function personalConnectionsAllowed(
-  configs: readonly Pick<PickerConfig, "id" | "personal_connections_allowed">[] | undefined,
+export function providedByMembers(
+  configs: readonly Pick<PickerConfig, "id" | "provided_by">[] | undefined,
   model: { config_id?: string | null } | undefined,
 ): boolean | undefined {
   if (!configs || !model) return undefined;
   const config = configs.find((candidate) => candidate.id === model.config_id);
-  return config?.personal_connections_allowed ?? false;
+  return config?.provided_by === "members";
 }
 
 /** Errored outright, or cut by the deadline while failing (see `turnErrorState`). */
@@ -218,9 +217,9 @@ export function turnErrorState(
   message: AssistantState["message"],
   t: ChatTranslate,
   can: ChatCan,
-  // Whether the failed model's configuration lets members bring their own connection
-  // (`personalConnectionsAllowed`), `undefined` until it is known.
-  personalConnections: boolean | undefined,
+  // Whether each member provides the failed model's configuration (`providedByMembers`),
+  // `undefined` until it is known.
+  membersProvide: boolean | undefined,
 ): TurnErrorState | null {
   const turn = turnMetadataFromMessage(sourceMessage(message));
   // A turn cut by the wall-clock ceiling can ALSO have been failing upstream
@@ -241,13 +240,7 @@ export function turnErrorState(
   if (turnFailed(turn)) {
     return {
       // Optional on the persisted shape (unvalidated JSONB): default it.
-      ...classifiedState(
-        turn.errorCategory ?? "unknown",
-        turn.errorReason,
-        t,
-        can,
-        personalConnections,
-      ),
+      ...classifiedState(turn.errorCategory ?? "unknown", turn.errorReason, t, can, membersProvide),
       // Retry is a property of the CAUSE, not of the ceiling: a deadline turn
       // whose cause was rate limiting is retryable, one whose credential is
       // dead is not. Read the persisted verdict either way.
@@ -266,7 +259,7 @@ export function turnErrorState(
     const requestId = classified?.requestId ?? problemRequestId(err);
     if (classified) {
       return {
-        ...classifiedState(classified.category, classified.reason, t, can, personalConnections),
+        ...classifiedState(classified.category, classified.reason, t, can, membersProvide),
         retryable: classified.retryable,
         requestId,
       };
@@ -278,7 +271,7 @@ export function turnErrorState(
       return { text: t("turn.error.unknown"), retryable: true, requestId };
     }
     return {
-      ...(refusal.fix ? withFix(refusal, t, can, personalConnections) : { text: t(refusal.text) }),
+      ...(refusal.fix ? withFix(refusal, t, can, membersProvide) : { text: t(refusal.text) }),
       retryable: false,
       requestId,
     };

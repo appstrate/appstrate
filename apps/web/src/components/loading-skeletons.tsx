@@ -703,7 +703,7 @@ export function SettingsSkeleton({ rows = 3, className }: { rows?: number; class
  * Settings › Models and Preferences › Models: the default model's row (settings only), the
  * group heading, then the configurations as collapsed rows in their own layout (`row-layout.ts`:
  * logo, label over summary, then the state badge and the row's controls, under the text in a
- * narrow row): the menu and the chevron in settings, « Utiliser ma clé » in preferences.
+ * narrow row): the menu and the chevron in settings, « Connecter » in preferences.
  */
 export function ModelsPageSkeleton({ withDefault = true }: { withDefault?: boolean }) {
   return (
@@ -736,7 +736,8 @@ export function ModelsPageSkeleton({ withDefault = true }: { withDefault?: boole
                     <Skeleton className="size-7" />
                   </div>
                 ) : (
-                  <Skeleton className="h-8 w-32 rounded-md" />
+                  // « Connecter », a `sm` button.
+                  <Skeleton className="h-8 w-24 rounded-md" />
                 )}
               </div>
             </div>

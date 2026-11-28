@@ -20,7 +20,7 @@ export function testHost(overrides: Partial<ChatHost> = {}): ChatHost {
       {
         id: "cfg_test",
         label: "Anthropic",
-        personal_connections_allowed: true,
+        provided_by: "organization",
         org_connection: "active",
       },
     ],

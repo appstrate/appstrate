@@ -24,7 +24,7 @@ describe("ModelBillingHint", () => {
 
   it("asks for a credential when none serves the caller", () => {
     expect(render(<ModelBillingHint billedTo={null} />)).toContain(
-      settingsFr["modelPicker.reason.personalRequired"],
+      settingsFr["modelPicker.reason.unserved"],
     );
   });
 

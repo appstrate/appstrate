@@ -4,9 +4,10 @@
  * Model configurations and their connections, read off the wire (pure).
  *
  * A **configuration** is a provider family the organization set up (its label, a gateway's
- * endpoint, its models, whether members may bring their own connection). A **connection** is a
- * secret under it (an API key or a subscription): the organization's (`owner_type: org`) or a
- * member's own. The models belong to the configuration; its connections serve them.
+ * endpoint, its models, and who provides the connection: `provided_by`, the organization or each
+ * member). A **connection** is a secret under it (an API key or a subscription): the
+ * organization's (`owner_type: org`) or a member's own. The models belong to the configuration;
+ * the connections of the side that provides it serve them.
  *
  * Every request body the models pages send is built here, so a test pins its payload.
  */
@@ -42,23 +43,27 @@ export function systemModels(models: readonly OrgModelInfo[]): OrgModelInfo[] {
 }
 
 /**
- * What a configuration's row says of it: `active` (a live organization connection, or members'
- * own when only they serve it), `connect` (nothing serves it yet), `reconnect` (its
- * organization connections are all dead).
+ * What a configuration's row says of it. Provided by the organization: `active` (a live
+ * organization connection), `reconnect` (they are all dead), `connect` (none). Provided by each
+ * member: `active` once a member is connected (the caller, or anyone when the caller may count
+ * them), else `connect`.
  */
 export type ConfigState = "active" | "connect" | "reconnect";
 
 export function configState(
   config: Pick<
     ModelConfigInfo,
-    "org_connection" | "personal_connections_allowed" | "personal_connection_count"
+    "provided_by" | "org_connection" | "own_connection" | "personal_connection_count"
   >,
 ): ConfigState {
+  if (config.provided_by === "members") {
+    return config.own_connection === "active" || (config.personal_connection_count ?? 0) > 0
+      ? "active"
+      : "connect";
+  }
   if (config.org_connection === "active") return "active";
   if (config.org_connection === "needs_reconnection") return "reconnect";
-  return config.personal_connections_allowed && (config.personal_connection_count ?? 0) > 0
-    ? "active"
-    : "connect";
+  return "connect";
 }
 
 /** A configuration's connections the caller can read, the organization's apart from members'. */
@@ -74,19 +79,27 @@ export function connectionsOfConfig(
 }
 
 /**
- * What a collapsed row says of the organization's connections: none, their number when the caller
- * reads them (`orgCount`, `null` without `model-provider-credentials:read`), else the state alone.
+ * What a collapsed row says of the connections of the side that provides it, after its models.
+ * Organization: none, their number when the caller reads them (`orgCount`, `null` without
+ * `model-provider-credentials:read`), else the state alone. Members: how many are connected,
+ * only when the caller may count them (`personal_connection_count`), else nothing.
  */
-export type OrgConnectionSummary =
+export type ConnectionSummary =
   | { key: "modelConfigs.summary.noOrgConnection" }
   | { key: "modelConfigs.summary.orgConnection" }
-  | { key: "modelConfigs.summary.orgConnections"; count: number };
+  | { key: "modelConfigs.summary.orgConnections"; count: number }
+  | { key: "modelConfigs.summary.membersConnected"; count: number };
 
-export function orgConnectionSummary(
-  orgConnection: ModelConfigInfo["org_connection"],
+export function connectionSummary(
+  config: Pick<ModelConfigInfo, "provided_by" | "org_connection" | "personal_connection_count">,
   orgCount: number | null,
-): OrgConnectionSummary {
-  if (orgConnection === "none") return { key: "modelConfigs.summary.noOrgConnection" };
+): ConnectionSummary | null {
+  if (config.provided_by === "members") {
+    return config.personal_connection_count === null
+      ? null
+      : { key: "modelConfigs.summary.membersConnected", count: config.personal_connection_count };
+  }
+  if (config.org_connection === "none") return { key: "modelConfigs.summary.noOrgConnection" };
   if (orgCount === null || orgCount === 0) return { key: "modelConfigs.summary.orgConnection" };
   return { key: "modelConfigs.summary.orgConnections", count: orgCount };
 }
@@ -116,19 +129,6 @@ export function repairableConnections<
   );
 }
 
-/**
- * What Preferences › Models lists: the configurations that accept personal connections, and any
- * where the caller still holds one (the organization may have switched them off since: the
- * connection stays, serves nothing, and its owner may delete it).
- */
-export function preferencesConfigs<
-  C extends Pick<ModelConfigInfo, "id" | "personal_connections_allowed">,
->(configs: readonly C[], own: readonly Pick<ModelProviderCredentialInfo, "config_id">[]): C[] {
-  return configs.filter(
-    (c) => c.personal_connections_allowed || own.some((o) => o.config_id === c.id),
-  );
-}
-
 /** A way to connect a configuration: who owns the connection, and which kind of secret. */
 export interface ConnectChoice {
   owner: "org" | "user";
@@ -136,13 +136,14 @@ export interface ConnectChoice {
 }
 
 /**
- * The connect menu of a configuration: for the organization (`model-provider-credentials:write`),
- * then with the caller's own secret (`:connect`, where the configuration allows it and the caller
- * has none yet in it: `own`, their own connections; a replacement is the connection's own menu);
- * each by the kinds of secret the configuration accepts (API keys first, as the server lists them).
+ * The connect menu of a configuration, on the side that provides it only: for the organization
+ * (`model-provider-credentials:write`), or with the caller's own secret (`:connect`, while the
+ * caller has none yet in it: `own`, their own connections; a replacement is the connection's own
+ * menu); by the kinds of secret the configuration accepts (API keys first, as the server lists
+ * them).
  */
 export function connectChoices(
-  config: Pick<ModelConfigInfo, "id" | "accepts" | "personal_connections_allowed">,
+  config: Pick<ModelConfigInfo, "id" | "accepts" | "provided_by">,
   registry: readonly ProviderRegistryEntry[],
   can: { org: boolean; personal: boolean },
   own: readonly Pick<ModelProviderCredentialInfo, "config_id">[],
@@ -151,15 +152,15 @@ export function connectChoices(
     const provider = registry.find((p) => p.providerId === accepted.provider_id);
     return provider ? [provider] : [];
   });
-  const owners: ConnectChoice["owner"][] = [
-    ...(can.org ? (["org"] as const) : []),
-    ...(can.personal &&
-    config.personal_connections_allowed &&
-    !own.some((c) => c.config_id === config.id)
-      ? (["user"] as const)
-      : []),
-  ];
-  return owners.flatMap((owner) => providers.map((provider) => ({ owner, provider })));
+  const owner: ConnectChoice["owner"] | null =
+    config.provided_by === "organization"
+      ? can.org
+        ? "org"
+        : null
+      : can.personal && !own.some((c) => c.config_id === config.id)
+        ? "user"
+        : null;
+  return owner ? providers.map((provider) => ({ owner, provider })) : [];
 }
 
 /** The configuration already standing for a catalog provider (a gateway may have several). */
@@ -190,14 +191,14 @@ export function createConfigBody(input: {
   provider: Pick<ProviderRegistryEntry, "providerId" | "baseUrlOverridable">;
   label: string;
   baseUrl: string;
-  personalConnectionsAllowed: boolean;
+  providedBy: ModelConfigInfo["provided_by"];
 }): CreateConfigBody {
   const label = input.label.trim();
   return {
     provider_id: input.provider.providerId,
     ...(label ? { label } : {}),
     ...(input.provider.baseUrlOverridable ? { base_url: input.baseUrl.trim() } : {}),
-    personal_connections_allowed: input.personalConnectionsAllowed,
+    provided_by: input.providedBy,
   };
 }
 
@@ -271,8 +272,10 @@ export function seedModelsBody(configId: string, modelIds: readonly string[]): S
  * users, which only an organization connection can pay for, as the server's
  * `assertOrgServesDefault` checks per model: so the list is `groupModelsForPicker` with no human
  * payer (`scheduled`), where a model counts as served only when a live organization connection
- * serves it (`serves_model_ids`). `credentials` is `undefined` when the caller cannot read the connections: the configuration's own `org_connection` then decides, for every model of it. The others stay, greyed with their reason. A switched-off model
- * is listed only when it is the current default.
+ * serves it (`serves_model_ids`); a model of a configuration its members provide never is.
+ * `credentials` is `undefined` when the caller cannot read the connections: the configuration's
+ * own `org_connection` then decides, for every model of it. The others stay, greyed with their
+ * reason. A switched-off model is listed only when it is the current default.
  */
 export function defaultModelGroups(
   models: readonly OrgModelInfo[],
@@ -305,35 +308,75 @@ export function defaultModelGroups(
 type UpdateConfigBody =
   paths["/api/model-configs/{id}"]["patch"]["requestBody"]["content"]["application/json"];
 
-/** `PATCH /api/model-configs/{id}`: one field at a time (the endpoint, the label, members' switch). */
+/** `PATCH /api/model-configs/{id}`: one field at a time (the endpoint, the label, who provides it). */
 export function configUpdateBody(
-  change: { baseUrl: string } | { label: string } | { personalConnectionsAllowed: boolean },
+  change: { baseUrl: string } | { label: string } | { providedBy: ModelConfigInfo["provided_by"] },
 ): UpdateConfigBody {
   if ("baseUrl" in change) return { base_url: change.baseUrl.trim() };
   if ("label" in change) return { label: change.label.trim() };
-  return { personal_connections_allowed: change.personalConnectionsAllowed };
+  return { provided_by: change.providedBy };
 }
 
 /**
- * Who serves the caller's calls to a configuration's models, as Preferences › Models says it:
- * their own connection first (the server prefers it, a subscription before a key), else the organization's, else nobody.
+ * Why « Changer qui fournit la connexion » was refused, with the count the refusal carries: the
+ * connections of the side being left (`connection_count`, the members' own when leaving
+ * `members`), the aliases on its models (`alias_count`), or the organization default among them.
+ * `null` for any other failure, said by its `apiError.<code>` sentence.
+ */
+export type ProvidedByRefusal =
+  | { key: "modelConfigs.side.refused.memberConnections"; count: number }
+  | { key: "modelConfigs.side.refused.orgConnections"; count: number }
+  | { key: "modelConfigs.side.refused.aliases"; count: number }
+  | { key: "modelConfigs.side.refused.defaultModel" };
+
+export function providedByRefusalOf(
+  err: unknown,
+  target: ModelConfigInfo["provided_by"],
+): ProvidedByRefusal | null {
+  if (!(err instanceof ApiError)) return null;
+  const count = (field: string) => {
+    const value = err.details?.[field];
+    return typeof value === "number" ? value : null;
+  };
+  if (err.code === "model_config_has_connections") {
+    const n = count("connection_count");
+    if (n === null) return null;
+    return target === "organization"
+      ? { key: "modelConfigs.side.refused.memberConnections", count: n }
+      : { key: "modelConfigs.side.refused.orgConnections", count: n };
+  }
+  if (err.code === "model_config_holds_aliases") {
+    const n = count("alias_count");
+    return n === null ? null : { key: "modelConfigs.side.refused.aliases", count: n };
+  }
+  if (err.code === "model_config_holds_default_model") {
+    return { key: "modelConfigs.side.refused.defaultModel" };
+  }
+  return null;
+}
+
+/**
+ * What Preferences › Models says of a configuration for the caller. Provided by the organization:
+ * nothing to do, but a personal connection the caller still holds there (`unused`) serves
+ * nothing, and its owner may delete it. Provided by each member: the caller's own connection (a
+ * live one first, a subscription before a key, as the server serves), or none yet.
  */
 export type PersonalServing =
-  | { by: "mine"; connection: ModelProviderCredentialInfo; state: ConfigState }
-  | { by: "org"; state: ConfigState }
-  | { by: "none"; state: ConfigState };
+  | { by: "org"; unused: ModelProviderCredentialInfo | null }
+  | { by: "mine"; connection: ModelProviderCredentialInfo; state: "active" | "reconnect" }
+  | { by: "none" };
 
 export function personalServing(
-  config: Pick<ModelConfigInfo, "id" | "org_connection">,
+  config: Pick<ModelConfigInfo, "id" | "provided_by">,
   own: readonly ModelProviderCredentialInfo[],
 ): PersonalServing {
   const mine = own.filter((c) => c.config_id === config.id);
+  if (config.provided_by === "organization") return { by: "org", unused: mine[0] ?? null };
   const live = preferSubscription(
     mine.filter((c) => !c.needs_reconnection),
     (c) => c.authMode === "oauth2",
   );
   if (live) return { by: "mine", connection: live, state: "active" };
   if (mine[0]) return { by: "mine", connection: mine[0], state: "reconnect" };
-  if (config.org_connection === "active") return { by: "org", state: "active" };
-  return { by: "none", state: "connect" };
+  return { by: "none" };
 }
