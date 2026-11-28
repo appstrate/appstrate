@@ -38,7 +38,7 @@ Two opt-in modules, `@appstrate/module-claude-code` and `@appstrate/module-codex
 
 ## Adding a provider and a model
 
-A model belongs to a **configuration**: one provider family of the organization (`anthropic`, `openai`, …), or one endpoint of a custom endpoint provider. Its **connections** (an API key or a subscription, the organization's or a member's own) pay for the calls; a model is served by the connections of its configuration, never bound to one key. The configuration also decides whether members may add a connection of their own (`personal_connections_allowed`, default `true`).
+A model belongs to a **configuration**: one provider family of the organization (`anthropic`, `openai`, …), or one endpoint of a custom endpoint provider. Its **connections** (an API key or a subscription, the organization's or a member's own) pay for the calls; a model is served by the connections of its configuration, never bound to one key. The configuration also says who provides it (`provided_by`: `organization`, the default, or `members`): only the connections of that side serve its models.
 
 ```bash
 # 1. A custom endpoint provider takes its endpoint from a configuration (the other providers
@@ -72,7 +72,7 @@ appstrate api POST /api/models -d '{
 - For OpenRouter, `GET /api/models/openrouter?q=claude` searches its catalogue. The registry marks such a provider with `live_model_search: true`: its models are searched live, and any model id is accepted.
 - Each model returned by `GET /api/models` carries `pi_provider`, the key of the Pi registry provider it is served through (for example `moonshotai` for `moonshot`). It is `null` for a gateway and for an aliased system model.
 - Per-model overrides (`contextWindow`, `maxTokens`, `reasoning`, `input`, `cost`) are optional. Left out, they come from the model catalogue and follow catalogue updates.
-- The default model must be served by an organization connection (`model_org_connection_required` otherwise), since schedules, API keys and end users cannot use a member's own.
+- The default model must be served by an organization connection (`model_org_connection_required` otherwise), since schedules, API keys and end users cannot use a member's own. A model of a configuration provided by `members` is therefore never the default.
 
 The dashboard also seeds a provider's featured models the first time you connect it.
 
@@ -87,16 +87,20 @@ A provider's offer comes from the model registry that ships with your platform v
 
 A connection belongs to the organization (the default) or to one member. A personal connection is created with `"owner_type": "user"` on `POST /api/model-provider-credentials`, which takes the `model-provider-credentials:connect` permission, and joins a configuration like any other (`config_id`). It serves only its owner's own calls. Members manage theirs under **Preferences**.
 
-Each configuration decides whether members may bring their own: `personal_connections_allowed` on `POST` and `PATCH /api/model-configs`, default `true`. When it is `false`, adding or reconnecting a personal connection is refused (`403 personal_connections_disabled`) and the existing ones serve nothing.
+Each configuration is provided by exactly one side: `provided_by` on `POST` and `PATCH /api/model-configs`, `organization` (the default) or `members`. Only the connections of that side serve its models.
 
-A call is served by one connection of the model's configuration that can serve the model, in this order, then the oldest:
+- **`organization`**: the organization's connections serve every caller. A personal connection serves nothing there: adding, testing or reconnecting one is refused with `409 model_config_provided_by_organization`.
+- **`members`**: each member's own connection serves that member's calls. An organization connection serves nothing there, and adding, testing or reconnecting one is refused with `409 model_config_provided_by_members`. A connection created without `config_id` joins its provider's family configuration, created when missing with the side of that connection.
 
-1. the caller's personal subscription
-2. the caller's personal API key
-3. an organization subscription
-4. an organization API key
+Within the serving side, a call is served by one connection of the model's configuration that can serve the model: a subscription before an API key, then the oldest.
 
-Only a signed-in user pays from a personal connection. API keys, end-users and schedules never do, so they need an organization connection on the configuration, and so does the default model (`model_org_connection_required`). A model whose configuration holds no connection that can serve the caller is refused. The public LLM proxy never uses a subscription.
+Only a signed-in user pays from a personal connection. API keys, end-users, schedules and delegated tokens never do, so a call without such a payer is not served by a `members` configuration (`409 model_credential_required`), and a model of one is never the default model (`model_org_connection_required`). Aliased models live only in `organization` configurations (`409 model_config_provided_by_members` otherwise). A model whose configuration holds no connection that can serve the caller is refused. The public LLM proxy never uses a subscription.
+
+`PATCH /api/model-configs/{id}` refuses to change `provided_by` while it would leave connections serving nothing or models unservable:
+
+- `409 model_config_has_connections` while connections of the side being left exist (the problem carries `connection_count`): delete them first.
+- `409 model_config_holds_aliases` when switching to `members` while aliased models belong to the configuration (the problem carries `alias_count`).
+- `409 model_config_holds_default_model` when switching to `members` while one of its models is the organization default.
 
 ## System models and organization models
 

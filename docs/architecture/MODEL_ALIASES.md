@@ -212,25 +212,27 @@ model has no connection of its own.
 
 1. a built-in model: the platform key (`billed_to: system`);
 2. an organization model: the first live connection of its configuration, in the order
-   `rankCandidates` gives (`services/model-providers/credential-chain.ts`): the
-   payer's personal subscription, the payer's personal API key, an organization
-   subscription, an organization API key, then the oldest. A connection counts only
-   when it serves the model (`servesModel`: same family, the model in its provider's
-   offer unless the provider is a gateway or not restricted to its offer).
-   Personal connections count only when there is a payer, the configuration allows
-   them (`personal_connections_allowed`) and the model is no alias. `billed_to` is
-   `user` or `org` after the connection that serves.
+   `rankCandidates` gives (`services/model-providers/credential-chain.ts`): a
+   subscription before an API key, then the oldest. A configuration is provided by
+   exactly one side (`model_configs.provided_by`), and only that side's connections
+   are candidates (`connectionFitsSide`): the organization's for `organization`, the
+   payer's own for `members`; a connection of the other side serves nothing. A
+   connection counts only when it serves the model (`servesModel`: same family, the
+   model in its provider's offer unless the provider is a gateway or not restricted
+   to its offer). A `members` configuration serves nothing without a payer, and holds
+   no alias. `billed_to` is `user` or `org` after the connection that serves.
 
 When no candidate is live: a dead organization candidate makes the model unavailable
 (`needs_reconnection: true`); otherwise the model resolves with no connection and
-`requireBoundModel` refuses the call (`409 model_credential_required`). An alias and
+`requireBoundModel` refuses the call (`409 model_credential_required`, its message
+worded after the configuration's side and whether the call has a payer). An alias and
 the LLM proxy (`viaProxy`) never take a subscription: an alias's body rewrite and the
 proxy cannot run on a bearer swap. Making a custom model the organization default
 requires a live organization connection in its configuration
 (`409 model_org_connection_required`, or `409 model_needs_reconnection` when the
 only one is dead).
 
-The payer is the user whose personal connections may serve, or nobody. Only a user
+The payer is the user whose own connections serve a `members` configuration, or nobody. Only a user
 principal pays: `requestPayerUserId(c)` returns the caller's user id when
 `isUserPrincipal(c)` holds (`apps/api/src/lib/principal.ts`), `null` otherwise. Each
 door computes it once per request and passes it down.
@@ -254,10 +256,10 @@ The public LLM proxy (`/api/llm-proxy`) never serves a subscription (`viaProxy`
 skips oauth2 credentials), so `billed_to` describes runs and chat. A run's proxy
 calls on a member-paid model keep the personal credential it launched with
 (`runs.model_credential_id`, `loadRunModel`) while it still belongs to the
-model's configuration, serves the model and its configuration allows personal
-connections; a launch credential that no longer belongs to the recorded payer
-(`runs.payer_user_id`) returns no model, and one removed mid-run, or personal
-connections switched off on the configuration, makes `loadRunModel` return no model:
+model's configuration, serves the model and its configuration is still provided by
+`members`; a launch credential that no longer belongs to the recorded payer
+(`runs.payer_user_id`) returns no model, and one removed mid-run, or the configuration switched to the organization
+(`provided_by`), makes `loadRunModel` return no model:
 the run ends instead of falling back to another payer. Any other run is served
 as the model is now. A payer changes mid-call only through an administrator's act on
 the configuration or its connections. The sidecar's token door (`/internal/oauth-token/{credentialId}`) gives a

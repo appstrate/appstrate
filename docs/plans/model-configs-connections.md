@@ -37,7 +37,7 @@ Le vrai écart : le circuit perso n'a jamais `discover`.
 Deux concepts imbriqués, calqués sur intégration → connexion.
 
 **Configuration de modèle** (niveau organisation) : une famille de catalogue, un libellé, un endpoint
-(passerelles seulement), les modèles activés, et un réglage « connexions personnelles autorisées ».
+(passerelles seulement), les modèles activés, et qui la fournit (`provided_by`) : l'organisation ou chaque membre.
 
 **Connexion** (sous une configuration) : un secret (clé API ou abonnement OAuth), un état de santé, un
 propriétaire — `NULL` = connexion de l'organisation, sinon celle d'un membre.
@@ -51,26 +51,20 @@ Règles :
 2. **L'endpoint appartient à la configuration.** Fixé par l'admin, donc une connexion perso devient
    possible sur une passerelle.
 3. **Les modèles appartiennent à la configuration**, pas à une connexion. Cochables sans secret.
-4. **Pas de connexion d'org + perso autorisé** = chacun fournit la sienne. Un admin peut brancher sa
-   connexion perso comme tout membre ; c'est `owner_user_id` qui décide, pas le rôle.
+4. **Une configuration = un seul fournisseur** (`provided_by`, D6). `organization` : seules les
+   connexions de l'org servent. `members` : seule la connexion perso de l'appelant sert. Un admin peut
+   brancher sa connexion perso sur une configuration `members` comme tout membre ; c'est
+   `owner_user_id` qui décide, pas le rôle.
 5. **Abonnement autorisé en connexion d'org** (décision du 2026-11-28).
 6. **Modèle par défaut** : réglage d'organisation en tête de page, hors des configurations.
 
 ### Ordre de service au run
 
-Parmi les connexions de la configuration qui servent le modèle (`servesModel`) et que l'appelant peut
-utiliser :
-
-1. perso, abonnement
-2. perso, clé API
-3. org, abonnement
-4. org, clé API
-
-Puis la plus ancienne. Le proxy LLM écarte toujours les abonnements (`viaProxy`, inchangé). Un appel
-sans payeur humain (planification, clé d'API, end-user) n'a que les rangs 3 et 4.
-
-Cet ordre est une proposition : perso d'abord parce que le membre a choisi de payer, forfait avant
-usage parce que le coût marginal est nul.
+Parmi les connexions de la configuration qui servent le modèle (`servesModel`) **et sont du côté qui la
+fournit** (`connectionFitsSide`) : l'abonnement avant la clé API, puis la plus ancienne. Le proxy LLM
+écarte toujours les abonnements (`viaProxy`, inchangé). Une configuration `members` ne sert aucun appel
+sans payeur humain (planification, clé d'API, end-user, jeton délégué) ; elle n'a ni alias ni modèle par
+défaut.
 
 ## 3. Décisions
 
@@ -83,6 +77,17 @@ Actées :
   sous chacun.
 - D4 — abonnement autorisé en connexion d'org.
 - D5 — unification par famille de catalogue.
+- D6 — par configuration, exactement un côté fournit (2026-11-28). L'ordre de service d'origine
+  préférait implicitement la connexion perso du membre à celle de l'org (rangs 1 et 2 avant 3 et 4).
+  Il est supprimé : la préférence était implicite, changeait le payeur sans que l'admin l'ait décidé, et
+  rendait indécidable « qui paie ce modèle ? » dès qu'une configuration avait les deux sortes de
+  connexions. Désormais `provided_by` (`organization` | `members`) le dit, et une connexion du mauvais
+  côté est refusée à la création (`409 model_config_provided_by_organization` /
+  `model_config_provided_by_members`) au lieu de rester inerte. Conséquences : les alias vivent dans les
+  configurations `organization` seulement ; un modèle `members` ne peut pas être le modèle par défaut ;
+  changer de côté est refusé tant que le côté abandonné a des connexions
+  (`model_config_has_connections`), qu'un alias (`model_config_holds_aliases`) ou le modèle par défaut
+  (`model_config_holds_default_model`) en dépend. Remplace le réglage `personal_connections_allowed`.
 
 Retenues telles quelles dans #2453 (non revalidées avec Olivier, à lui confirmer à la relecture) :
 
@@ -105,7 +110,7 @@ Retenues telles quelles dans #2453 (non revalidées avec Olivier, à lui confirm
 model_configs
   id, org_id, provider_id, label,        -- provider_id : le fournisseur représentant de la famille
   base_url                      -- NULL sauf fournisseur à endpoint libre
-  personal_connections_allowed  -- booléen
+  provided_by                   -- 'organization' | 'members', défaut 'organization' (CHECK)
   created_by, created_at, updated_at
   unique (org_id, family_id) where base_url is null
   unique (org_id, family_id, base_url) where base_url is not null
@@ -165,7 +170,10 @@ les `NOT NULL` et supprime les colonnes retirées. Le script :
 3. Rattache chaque clé à sa configuration, remonte l'endpoint.
 4. Rattache chaque modèle ; fusionne les doublons nés de deux clés de même famille (garde le plus
    ancien, repointe le défaut d'org, les modèles fixés sur les agents et les planifications).
-5. `personal_connections_allowed` = réglage actuel de l'org.
+5. `provided_by` : `organization` si la configuration porte une connexion d'org ; `members` si elle ne
+   porte que des connexions perso et que le réglage actuel de l'org les autorisait ; sinon
+   `organization`. Une connexion perso restée sur une configuration `organization` ne sert rien : le
+   script la liste (`UNSERVED PERSONAL CONNECTION`: propriétaire, id, libellé), sans la supprimer.
 6. Vérification discriminante : pour chaque modèle, la connexion résolue sans payeur avant et après
    doit être la même ; tout écart est listé, pas agrégé.
 
@@ -264,11 +272,11 @@ Squelettes alignés sur la nouvelle structure ; étape d'accueil (`pages/onboard
 
 ## 7. Changements de comportement à annoncer
 
-1. Un modèle servi jusqu'ici par la clé d'org peut l'être par la connexion perso du membre, si la
-   configuration l'autorise : le payeur change.
+1. Une configuration est fournie par l'organisation ou par chaque membre, jamais les deux : le payeur
+   d'un modèle ne dépend plus de la connexion que l'appelant se trouve avoir (D6).
 2. Un modèle laissé « chacun sa clé » dans une famille qui a une clé d'org devient servi par l'org
    (Q4).
-3. Le réglage d'organisation des clés perso devient un réglage par configuration.
+3. Le réglage d'organisation des clés perso devient `provided_by`, par configuration.
 4. Clé perso possible sur une passerelle.
 5. API : routes et forme des modèles cassantes.
 
@@ -312,7 +320,9 @@ accroché à une clé ; le perso est un réglage de l'admin sur la configuration
   liste le changement de service par modèle.
 - **API** : voir §5 2c. Nouveaux refus : `model_config_exists`, `model_config_has_connections`,
   `model_config_required`, `connection_provider_mismatch`, `model_org_connection_required` ;
-  `personal_connections_disabled` remplace `personal_model_credentials_disabled`.
+  `personal_connections_disabled` a été supprimé au profit de `model_config_provided_by_organization` /
+  `model_config_provided_by_members`, de `model_config_holds_aliases` et de
+  `model_config_holds_default_model` (D6).
   `credential_in_use`, `model_scheduled`, `personal_credential_custom_endpoint` et
   `personal_credential_not_bindable` sont retirés.
 - **`@appstrate/core`** : `MODEL_BINDINGS` / `ModelBinding` retirés (majeure).
