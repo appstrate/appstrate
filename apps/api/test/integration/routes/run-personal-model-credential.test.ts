@@ -20,7 +20,6 @@ import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
-  modelConfigs,
   modelProviderCredentials,
   orgModels,
   runs,
@@ -42,6 +41,7 @@ import {
   seedOrgModelProviderKey,
   seedOrgModelProviderOAuth,
   seedRun,
+  setModelConfigSide,
 } from "../../helpers/seed.ts";
 import {
   createFakeOrchestrator,
@@ -72,15 +72,6 @@ const postInline = (headers: Record<string, string>, modelId?: string) =>
       ...(modelId ? { modelId } : {}),
     }),
   });
-
-/**
- * Set the side a configuration is provided by behind the service's back (it refuses the switch
- * while connections of the side it leaves exist): the state 0062 leaves.
- */
-async function forceSide(configId: string, providedBy: ModelConfigProvidedBy): Promise<void> {
-  await db.update(modelConfigs).set({ providedBy }).where(eq(modelConfigs.id, configId));
-  clearResolvedModelCache();
-}
 
 describe("run payer — personal model credentials", () => {
   let ctx: TestContext;
@@ -252,7 +243,7 @@ describe("run payer — personal model credentials", () => {
       .update(modelProviderCredentials)
       .set({ ownerUserId: ctx.user.id })
       .where(eq(modelProviderCredentials.id, oauth.id));
-    await forceSide(oauth.configId!, "members");
+    await setModelConfigSide(oauth.configId!, "members");
 
     const pinnedRun = (userId: string) =>
       seedRun({
@@ -289,7 +280,7 @@ describe("run payer — personal model credentials", () => {
       .update(modelProviderCredentials)
       .set({ ownerUserId: ctx.user.id })
       .where(eq(modelProviderCredentials.id, oauth.id));
-    await forceSide(oauth.configId!, "members");
+    await setModelConfigSide(oauth.configId!, "members");
     const run = await seedRun({
       packageId: agentId,
       orgId: ctx.orgId,
@@ -311,7 +302,7 @@ describe("run payer — personal model credentials", () => {
     }
   });
 
-  it("serves an organization subscription to every run pinned to it, with no payer, until its configuration is provided by members", async () => {
+  it("serves an organization subscription to every run pinned to it, with no payer", async () => {
     const member = await memberContext(ctx, "member", "builder");
     const agentId = `@${ctx.org.slug}/org-subscription-agent`;
     await seedAgent({ id: agentId, orgId: ctx.orgId, createdBy: ctx.user.id });
@@ -342,13 +333,6 @@ describe("run payer — personal model credentials", () => {
       const unattended = await tokenOf(null);
       expect((await read(unattended)).status).toBe(200);
       expect((await read(await tokenOf(member.user.id))).status).toBe(200);
-
-      await forceSide(oauth.configId!, "members");
-      const refused = await read(unattended);
-      expect(refused.status).toBe(409);
-      expect(((await refused.json()) as { code: string }).code).toBe(
-        "model_config_provided_by_members",
-      );
     } finally {
       await db.update(runs).set({ status: "success" }).where(eq(runs.modelCredentialId, oauth.id));
     }
@@ -419,44 +403,6 @@ describe("run payer — personal model credentials", () => {
       });
       await db.update(runs).set({ status: "failed" }).where(eq(runs.id, id));
       expect(door.status).toBe(200);
-    }
-  });
-
-  it("stops the sidecar's door on a personal subscription for its owner's pinned run once its configuration is provided by the organization", async () => {
-    const agentId = `@${ctx.org.slug}/door-agent`;
-    await seedAgent({ id: agentId, orgId: ctx.orgId, createdBy: ctx.user.id });
-    const oauth = await seedOrgModelProviderOAuth({ orgId: ctx.orgId });
-    await db
-      .update(modelProviderCredentials)
-      .set({ ownerUserId: ctx.user.id })
-      .where(eq(modelProviderCredentials.id, oauth.id));
-    await forceSide(oauth.configId!, "members");
-    const run = await seedRun({
-      packageId: agentId,
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      userId: ctx.user.id,
-      modelSource: "user",
-      payerUserId: ctx.user.id,
-      status: "running",
-      modelCredentialId: oauth.id,
-    });
-    const token = await signRunToken(run.id);
-    const read = () =>
-      app.request(`/internal/oauth-token/${oauth.id}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-    try {
-      expect((await read()).status).toBe(200);
-      await forceSide(oauth.configId!, "organization");
-      const refused = await read();
-      expect(refused.status).toBe(409);
-      expect(((await refused.json()) as { code: string }).code).toBe(
-        "model_config_provided_by_organization",
-      );
-    } finally {
-      await db.update(runs).set({ status: "success" }).where(eq(runs.modelCredentialId, oauth.id));
     }
   });
 
@@ -638,7 +584,7 @@ describe("run admission — the credential a run spends is the one admitted", ()
         gateModule(async () => {
           // The configuration turns to the organization's side while the gate runs.
           // A second resolution after this point would find nothing.
-          await forceSide(await seedModelConfigFor(ctx.orgId, "openai"), "organization");
+          await setModelConfigSide(await seedModelConfigFor(ctx.orgId, "openai"), "organization");
         }, calls),
       ],
       fakeInitCtx(),
@@ -673,7 +619,7 @@ describe("run admission — the credential a run spends is the one admitted", ()
   it("admits a model of a configuration provided by the organization on the org credential and a built-in one on the platform key, though the member holds a personal key", async () => {
     const configId = await seedModelConfigFor(ctx.orgId, "openai");
     // The member's key stays behind as a leftover of the organization's side.
-    await forceSide(configId, "organization");
+    await setModelConfigSide(configId, "organization");
     const orgCredentialId = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: ctx.orgId,

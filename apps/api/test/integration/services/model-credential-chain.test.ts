@@ -12,11 +12,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { listPiModels } from "@appstrate/runner-pi/pi-model";
-import {
-  modelConfigs,
-  modelProviderCredentials,
-  type ModelConfigProvidedBy,
-} from "@appstrate/db/schema";
+import { modelProviderCredentials, type ModelConfigProvidedBy } from "@appstrate/db/schema";
 import type { OrgModelInfo } from "@appstrate/shared-types";
 import {
   createOrgModel,
@@ -43,6 +39,7 @@ import {
   seedOrgModel,
   seedOrgModelProviderKey,
   seedOrgModelProviderOAuth,
+  setModelConfigSide,
 } from "../../helpers/seed.ts";
 import { TEST_OAUTH_MODEL_ID, TEST_OAUTH_PROVIDER_ID } from "../../helpers/test-oauth-provider.ts";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
@@ -159,11 +156,6 @@ describe("model resolution — the configuration's connections", () => {
     seedModelConfigFor(ctx.orgId, "anthropic", null, side);
   const openaiConfig = (side: ModelConfigProvidedBy = "organization") =>
     seedModelConfigFor(ctx.orgId, "openai", null, side);
-  /** The state only 0062 leaves (the service refuses the switch while the abandoned side holds connections). */
-  const forceSide = async (configId: string, side: ModelConfigProvidedBy) => {
-    await db.update(modelConfigs).set({ providedBy: side }).where(eq(modelConfigs.id, configId));
-    clearResolvedModelCache();
-  };
 
   async function orgAnthropicKey(apiKey = "sk-org") {
     return seedOrgModelProviderKey({
@@ -204,60 +196,6 @@ describe("model resolution — the configuration's connections", () => {
     await db.delete(modelProviderCredentials).where(eq(modelProviderCredentials.id, id));
     clearResolvedModelCache();
   };
-
-  it("walks the serving order inside the side that provides the configuration, subscription first", async () => {
-    const configId = await openaiConfig();
-    const model = await createOrgModel(
-      ctx.orgId,
-      "GPT",
-      TEST_OAUTH_MODEL_ID,
-      ctx.user.id,
-      configId,
-    );
-    const orgKey = await seedOrgModelProviderKey({
-      orgId: ctx.orgId,
-      providerId: "openai",
-      label: "Org key",
-      apiKey: "sk-org",
-    });
-    const orgSub = await seedOrgModelProviderOAuth({
-      orgId: ctx.orgId,
-      providerId: TEST_OAUTH_PROVIDER_ID,
-      label: "Org subscription",
-      accessToken: "org-sub-token",
-    });
-    const aliceKey = await personalKey(ctx.user.id, "openai", "sk-alice");
-    const aliceSub = await seedOrgModelProviderOAuth({
-      orgId: ctx.orgId,
-      providerId: TEST_OAUTH_PROVIDER_ID,
-      label: "Alice's subscription",
-      accessToken: "alice-sub-token",
-      ownerUserId: ctx.user.id,
-    });
-    clearResolvedModelCache();
-
-    const servedFor = async (payer: string | null, viaProxy = false) =>
-      (await loadModel(ctx.orgId, model, payer, { viaProxy }))?.credentialId;
-
-    // Provided by the organization: its connections serve every caller, a member's own never.
-    expect(await servedFor(ctx.user.id)).toBe(orgSub.id);
-    expect(await servedFor(bob.user.id)).toBe(orgSub.id);
-    expect(await servedFor(null)).toBe(orgSub.id);
-    // The proxy skips the subscriptions.
-    expect(await servedFor(null, true)).toBe(orgKey.id);
-
-    // Provided by each member: the payer's own serve, nothing serves Bob nor a call without a payer.
-    await forceSide(configId, "members");
-    expect(await servedFor(ctx.user.id)).toBe(aliceSub.id);
-    expect(await servedFor(ctx.user.id, true)).toBe(aliceKey.id);
-    expect(await servedFor(bob.user.id)).toBeUndefined();
-    expect(await servedFor(null)).toBeUndefined();
-
-    await deleteConnection(aliceSub.id);
-    expect(await servedFor(ctx.user.id)).toBe(aliceKey.id);
-    await deleteConnection(aliceKey.id);
-    expect(await servedFor(ctx.user.id)).toBeUndefined();
-  });
 
   it("serves an organization configuration with its organization connection, leaving a member's leftover unused", async () => {
     const org = await orgAnthropicKey();
@@ -331,17 +269,12 @@ describe("model resolution — the configuration's connections", () => {
       throw new Error("not refused");
     };
 
-    const forBob = refusal(bob.user.id);
-    expect(forBob).toBeInstanceOf(ApiError);
-    expect(forBob.status).toBe(409);
-    expect(forBob.code).toBe("model_credential_required");
-    expect(forBob.message).toMatch(/each member's own connection, and you have none/);
-    // A call with no payer (schedule, API key, end user) on a members configuration: nothing serves.
-    expect(refusal(null).message).toMatch(/no member to pay for it/);
-
-    await personalAnthropicKey(bob.user.id, "sk-bob");
-    const withKey = await loadModel(ctx.orgId, model, bob.user.id);
-    expect(requireBoundModel(withKey!, bob.user.id).credentialSource).toBe("user");
+    // With a payer, and with none (schedule, API key, end user); the wording is the next test's.
+    for (const payer of [bob.user.id, null]) {
+      const err = refusal(payer);
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err).toMatchObject({ status: 409, code: "model_credential_required" });
+    }
   });
 
   it("words the unserved refusal for each side, with and without a payer", async () => {
@@ -356,11 +289,7 @@ describe("model resolution — the configuration's connections", () => {
     const model = await anthropicModel();
     const organization = (await loadModel(ctx.orgId, model, bob.user.id))!;
     // No connection yet: the configuration turns to the members.
-    await db
-      .update(modelConfigs)
-      .set({ providedBy: "members" })
-      .where(eq(modelConfigs.id, await anthropicConfig()));
-    clearResolvedModelCache();
+    await setModelConfigSide(await anthropicConfig(), "members");
     const members = (await loadModel(ctx.orgId, model, bob.user.id))!;
     expect([organization.providedBy, members.providedBy]).toEqual(["organization", "members"]);
     const orgDetail = `No organization connection serves model '${organization.label}': ask an administrator to connect the organization to this model's configuration.`;

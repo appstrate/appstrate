@@ -12,7 +12,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { orgModels, organizations } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
-import { seedApiKey } from "../../helpers/seed.ts";
+import { seedApiKey, seedModelConfigFor, seedOrgModelProviderKey } from "../../helpers/seed.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
   authHeaders,
@@ -42,20 +42,13 @@ const apply = (body: unknown, as: TestContext = ctx) => post("/api/models/apply"
 
 /** A user-described gateway configuration (it takes any model id), optionally with an org key. */
 async function gatewayConfig(options: { label?: string; orgKey?: boolean } = {}): Promise<string> {
-  const res = await post("/api/model-configs", {
-    provider_id: "openai-compatible",
-    base_url: `https://${options.label ?? "gateway"}.example.test/v1`,
-    ...(options.label ? { label: options.label } : {}),
-  });
-  expect(res.status, await res.clone().text()).toBe(201);
-  const configId = ((await res.json()) as { id: string }).id;
+  const configId = await seedModelConfigFor(
+    ctx.orgId,
+    "openai-compatible",
+    `https://${options.label ?? "gateway"}.example.test/v1`,
+  );
   if (options.orgKey !== false) {
-    const key = await post("/api/model-provider-credentials", {
-      providerId: "openai-compatible",
-      api_key: "sk-gateway",
-      config_id: configId,
-    });
-    expect(key.status, await key.clone().text()).toBe(201);
+    await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai-compatible", configId });
   }
   return configId;
 }
@@ -123,9 +116,7 @@ describe("POST /api/models/apply", () => {
 
   it("writes nothing when one model is refused before the write", async () => {
     // A named provider takes only the ids of its catalog offer (`POST /api/models`'s own check).
-    const config = await post("/api/model-configs", { provider_id: "openai" });
-    expect(config.status).toBe(201);
-    const configId = ((await config.json()) as { id: string }).id;
+    const configId = await seedModelConfigFor(ctx.orgId, "openai");
     const res = await apply({
       config_id: configId,
       add: [{ modelId: "gpt-4o" }, { modelId: "no-such-model" }],
@@ -234,8 +225,7 @@ describe("POST /api/models/apply", () => {
 
   it("refuses a configuration of another organization as absent", async () => {
     const other = await createTestContext({ orgSlug: "choice-other" });
-    const res = await post("/api/model-configs", { provider_id: "openai" }, other);
-    const foreign = ((await res.json()) as { id: string }).id;
+    const foreign = await seedModelConfigFor(other.orgId, "openai");
 
     expect((await apply({ config_id: foreign, add: [{ modelId: "gpt-4o" }] })).status).toBe(404);
     expect(await modelsOf()).toEqual([]);

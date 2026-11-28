@@ -11,10 +11,6 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { ORG_ROLES } from "@appstrate/core/permissions";
-import { eq } from "drizzle-orm";
-import { db } from "@appstrate/db/client";
-import { modelConfigs, type ModelConfigProvidedBy } from "@appstrate/db/schema";
-import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
@@ -30,6 +26,7 @@ import {
   seedPackageShare,
   seedSpace,
   seedSpacePackage,
+  setModelConfigSide,
 } from "../../helpers/seed.ts";
 import { orgPermissions } from "../../../src/lib/permissions.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
@@ -40,11 +37,6 @@ import { registerModelProvider } from "../../../src/services/model-providers/reg
 const FIXED_ANTHROPIC = "test-fixed-anthropic";
 
 const app = getTestApp();
-
-async function setSide(configId: string, providedBy: ModelConfigProvidedBy): Promise<void> {
-  await db.update(modelConfigs).set({ providedBy }).where(eq(modelConfigs.id, configId));
-  clearResolvedModelCache();
-}
 
 let owner: TestContext;
 
@@ -100,7 +92,7 @@ describe("serves_model_ids", () => {
     });
     // The member's key stays behind when the configuration turns to the organization (forced:
     // the service refuses the switch while it exists).
-    await setSide(configId, "organization");
+    await setModelConfigSide(configId, "organization");
     const orgKey = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: owner.orgId,
@@ -149,7 +141,7 @@ describe("serves_model_ids", () => {
     expect(row(personal)?.serves_model_ids).toEqual([]);
 
     // CONTROL: the configuration provided by members, the same two connections.
-    await setSide(configId, "members");
+    await setModelConfigSide(configId, "members");
     rows = await listRows();
     expect(row(personal)?.serves_model_ids).toEqual([inCatalog.id]);
     expect(row(orgKey)?.serves_model_ids).toEqual([]);

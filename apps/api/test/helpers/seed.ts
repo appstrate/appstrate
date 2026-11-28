@@ -487,6 +487,7 @@ import { encryptCredentials } from "@appstrate/connect";
 import { modelConfigs } from "@appstrate/db/schema";
 import { isNull } from "drizzle-orm";
 import { getModelProvider } from "../../src/services/model-providers/registry.ts";
+import { clearResolvedModelCache } from "../../src/services/resolved-model-cache.ts";
 import {
   configProviderOf,
   connectionFitsConfig,
@@ -563,6 +564,18 @@ export async function seedModelConfigFor(
     })
     .returning({ id: modelConfigs.id });
   return row!.id;
+}
+
+/**
+ * Set the side a configuration is provided by behind the service's back, which refuses the
+ * switch while the side it leaves holds connections: the state 0062 leaves.
+ */
+export async function setModelConfigSide(
+  configId: string,
+  providedBy: ModelConfigProvidedBy,
+): Promise<void> {
+  await db.update(modelConfigs).set({ providedBy }).where(eq(modelConfigs.id, configId));
+  clearResolvedModelCache();
 }
 
 interface ModelProviderCredentialSeed {

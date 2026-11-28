@@ -15,7 +15,7 @@
 import { describe, it, expect, beforeEach, beforeAll, afterAll } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { modelConfigs, modelProviderCredentials } from "@appstrate/db/schema";
+import { modelProviderCredentials } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
@@ -33,8 +33,7 @@ import {
 import { getModelProvider } from "../../../src/services/model-providers/registry.ts";
 import { listCatalogModels } from "../../../src/services/model-catalog.ts";
 import { updateModelConfig } from "../../../src/services/model-configs.ts";
-import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
-import { seedModelConfigFor } from "../../helpers/seed.ts";
+import { seedModelConfigFor, setModelConfigSide } from "../../helpers/seed.ts";
 
 const app = getTestApp();
 
@@ -273,11 +272,7 @@ describe("POST /api/model-providers-oauth/pair/redeem — canonical route", () =
     });
     const pairing = await mintPairing(ctx, "test-oauth", { credentialId: subscription });
     // The service refuses the switch while the personal connection exists: force the state 0062 leaves.
-    await db
-      .update(modelConfigs)
-      .set({ providedBy: "organization" })
-      .where(eq(modelConfigs.id, await seedModelConfigFor(ctx.orgId, "test-oauth")));
-    clearResolvedModelCache();
+    await setModelConfigSide(await seedModelConfigFor(ctx.orgId, "test-oauth"), "organization");
 
     const res = await app.request("/api/model-providers-oauth/pair/redeem", {
       method: "POST",

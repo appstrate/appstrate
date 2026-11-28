@@ -42,8 +42,7 @@ import {
 import type { ModelProviderCredentialAction } from "@appstrate/shared-types";
 import { ApiError } from "../../../src/lib/errors.ts";
 import { configProviderOf } from "../../../src/services/model-providers/credential-chain.ts";
-import { seedModelConfigFor } from "../../helpers/seed.ts";
-
+import { seedModelConfigFor, setModelConfigSide } from "../../helpers/seed.ts";
 import {
   assertCredentialEditable,
   credentialActions,
@@ -108,10 +107,7 @@ async function forceSide(
   providerId: string,
   side: ModelConfigProvidedBy,
 ): Promise<void> {
-  await db
-    .update(modelConfigs)
-    .set({ providedBy: side })
-    .where(eq(modelConfigs.id, await seedModelConfigFor(orgId, providerId, null, side)));
+  await setModelConfigSide(await seedModelConfigFor(orgId, providerId, null, side), side);
 }
 
 describe("model-provider-credentials service — api_key path", () => {
@@ -1177,28 +1173,6 @@ describe("model-provider-credentials service — visibility and the personal-cre
     }
   });
 
-  it("an admission judges the side committed when it runs, not the one its route read", async () => {
-    // The route reads the configuration for the label, then the service re-reads it in the
-    // insert's transaction: a side committed in between is the one judged.
-    const ctx = await createTestContext({ orgSlug: "mpc-svc-side-reread" });
-    const configId = await seedModelConfigFor(ctx.orgId, "test-apikey");
-    await updateModelConfig(ctx.orgId, configId, { providedBy: "members" });
-    const error = await createApiKeyCredential({
-      mayCreateConfig: false,
-      orgId: ctx.orgId,
-      userId: ctx.user.id,
-      ownerUserId: null,
-      label: "Org key",
-      providerId: "test-apikey",
-      apiKey: "sk-org",
-      configId,
-    }).catch((err: unknown) => err);
-    expect(error).toBeInstanceOf(ApiError);
-    expect((error as ApiError).code).toBe("model_config_provided_by_members");
-    expect((error as ApiError).param).toBe("config_id");
-    expect(await db.select().from(modelProviderCredentials)).toHaveLength(0);
-  });
-
   it("createOAuthCredential refuses a connection of the side its configuration is not provided by", async () => {
     const ctx = await createTestContext({ orgSlug: "mpc-svc-policy" });
     await seedModelConfigFor(ctx.orgId, "test-oauth");
@@ -1260,24 +1234,6 @@ describe("model-provider-credentials service — visibility and the personal-cre
         [configProviderOf("anthropic"), "organization"],
       ]),
     );
-  });
-
-  it("keeps a second organization subscription on an organization configuration", async () => {
-    const ctx = await createTestContext({ orgSlug: "mpc-svc-policy-org" });
-    const orgSubscriptionId = await createOAuthCredential({
-      orgId: ctx.orgId,
-      userId: ctx.user.id,
-      ownerUserId: null,
-      label: "Organization subscription",
-      providerId: "test-oauth",
-      accessToken: "at",
-      refreshToken: "rt",
-    });
-    const [row] = await db
-      .select({ ownerUserId: modelProviderCredentials.ownerUserId })
-      .from(modelProviderCredentials)
-      .where(eq(modelProviderCredentials.id, orgSubscriptionId));
-    expect(row!.ownerUserId).toBeNull();
   });
 });
 

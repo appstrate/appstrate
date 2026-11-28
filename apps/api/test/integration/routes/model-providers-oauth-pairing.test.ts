@@ -21,6 +21,7 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
+import { seedModelConfigFor } from "../../helpers/seed.ts";
 
 const app = getTestApp();
 
@@ -60,7 +61,7 @@ describe("POST /api/model-providers-oauth/pairing", () => {
       body: JSON.stringify({ providerId: "test-oauth", owner_type: "user" }),
     });
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: "model_config_required", param: "config_id" });
+    expect(await res.json()).toMatchObject({ code: "model_config_required" });
     const configs = await db.select().from(modelConfigs).where(eq(modelConfigs.orgId, ctx.orgId));
     expect(configs).toHaveLength(0);
   });
@@ -73,18 +74,8 @@ describe("POST /api/model-providers-oauth/pairing", () => {
         body: JSON.stringify(body),
       });
 
-    const createConfig = async (body: Record<string, unknown>): Promise<string> => {
-      const res = await app.request("/api/model-configs", {
-        method: "POST",
-        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-        body: JSON.stringify(body),
-      });
-      expect(res.status).toBe(201);
-      return ((await res.json()) as { id: string }).id;
-    };
-
     it("records the named configuration on the pairing, where its redeem lands", async () => {
-      const configId = await createConfig({ provider_id: "openai" });
+      const configId = await seedModelConfigFor(ctx.orgId, "openai");
       const res = await mint({ providerId: "test-oauth", config_id: configId });
       expect(res.status, await res.clone().text()).toBe(201);
       const { id } = (await res.json()) as { id: string };
@@ -95,35 +86,30 @@ describe("POST /api/model-providers-oauth/pairing", () => {
       expect(row!.configId).toBe(configId);
     });
 
-    it("answers 404 for another organization's configuration", async () => {
+    it("refuses another organization's configuration, one beside credentialId, and one the provider does not fit", async () => {
       const foreign = await createTestContext({ orgSlug: "pairing-foreign" });
-      const res = await app.request("/api/model-configs", {
-        method: "POST",
-        headers: authHeaders(foreign, { "Content-Type": "application/json" }),
-        body: JSON.stringify({ provider_id: "openai" }),
-      });
-      const { id } = (await res.json()) as { id: string };
-      expect((await mint({ providerId: "test-oauth", config_id: id })).status).toBe(404);
-    });
+      const theirs = await seedModelConfigFor(foreign.orgId, "openai");
+      expect((await mint({ providerId: "test-oauth", config_id: theirs })).status).toBe(404);
 
-    it("refuses config_id together with credentialId: it names a new connection's configuration", async () => {
-      const configId = await createConfig({ provider_id: "openai" });
-      const res = await mint({
-        providerId: "test-oauth",
-        config_id: configId,
-        credentialId: crypto.randomUUID(),
-      });
-      await expectRejectedField(res, "config_id");
-    });
+      // config_id names a new connection's configuration.
+      const configId = await seedModelConfigFor(ctx.orgId, "openai");
+      await expectRejectedField(
+        await mint({
+          providerId: "test-oauth",
+          config_id: configId,
+          credentialId: crypto.randomUUID(),
+        }),
+        "config_id",
+      );
 
-    it("refuses a configuration the provider does not fit with connection_provider_mismatch", async () => {
-      const gateway = await createConfig({
-        provider_id: "openai-compatible",
-        base_url: "https://gateway.example.test/v1",
-      });
-      const res = await mint({ providerId: "test-oauth", config_id: gateway });
-      expect(res.status).toBe(400);
-      expect(await res.json()).toMatchObject({
+      const gateway = await seedModelConfigFor(
+        ctx.orgId,
+        "openai-compatible",
+        "https://gateway.example.test/v1",
+      );
+      const mismatch = await mint({ providerId: "test-oauth", config_id: gateway });
+      expect(mismatch.status).toBe(400);
+      expect(await mismatch.json()).toMatchObject({
         code: "connection_provider_mismatch",
         param: "config_id",
       });

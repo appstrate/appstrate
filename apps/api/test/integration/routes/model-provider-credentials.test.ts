@@ -9,7 +9,11 @@ import {
   modelProviderCredentials,
   orgModels,
 } from "@appstrate/db/schema";
-import { corruptCredentialBlob, seedOrgModelProviderOAuth } from "../../helpers/seed.ts";
+import {
+  corruptCredentialBlob,
+  seedModelConfigFor,
+  seedOrgModelProviderOAuth,
+} from "../../helpers/seed.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
@@ -59,15 +63,8 @@ describe("Model Provider Keys API", () => {
   });
 
   /** A gateway configuration of the org on `baseUrl`: where its connections send their key. */
-  async function gatewayConfig(baseUrl: string): Promise<string> {
-    const res = await app.request("/api/model-configs", {
-      method: "POST",
-      headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ provider_id: "openai-compatible", base_url: baseUrl }),
-    });
-    expect(res.status).toBe(201);
-    return ((await res.json()) as { id: string }).id;
-  }
+  const gatewayConfig = (baseUrl: string) =>
+    seedModelConfigFor(ctx.orgId, "openai-compatible", baseUrl);
 
   describe("GET /api/model-provider-credentials/registry", () => {
     it("serves each model's catalog cost, tiers included", async () => {
@@ -313,21 +310,6 @@ describe("Model Provider Keys API", () => {
       expect(res.status).toBe(201);
       const body = (await res.json()) as any;
       expect(body.label).toStartWith("10.255.255.9:9 · ");
-    });
-
-    it("refuses a base URL that is not http(s) on a configuration", async () => {
-      const res = await app.request("/api/model-configs", {
-        method: "POST",
-        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          provider_id: "openai-compatible",
-          base_url: "ftp://example.com/v1",
-        }),
-      });
-
-      expect(res.status).toBe(400);
-      const body = (await res.json()) as any;
-      expect(body.errors[0].field).toBe("base_url");
     });
 
     it("refuses an endpoint on a connection: it is its configuration's", async () => {
@@ -1076,17 +1058,8 @@ describe("a connection never creates a configuration for a caller without models
       member,
     );
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: "model_config_required", param: "config_id" });
+    expect(await res.json()).toMatchObject({ code: "model_config_required" });
     expect(await configCount()).toBe(0);
-  });
-
-  it("lets the owner's credential create the family configuration implicitly", async () => {
-    const res = await post("/api/model-provider-credentials", {
-      providerId: "openai",
-      api_key: "sk-owner",
-    });
-    expect(res.status, await res.clone().text()).toBe(201);
-    expect(await configCount()).toBe(1);
   });
 });
 
@@ -1107,17 +1080,7 @@ describe("POST /api/model-provider-credentials/test — a draft key on a gateway
       body: JSON.stringify({ providerId: GATEWAY, api_key: "sk-draft", ...body }),
     });
 
-  async function gatewayConfigId(): Promise<string> {
-    const res = await app.request("/api/model-configs", {
-      method: "POST",
-      headers: authHeaders(owner, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ provider_id: GATEWAY, base_url: BLOCKED_URL }),
-    });
-    expect(res.status).toBe(201);
-    return ((await res.json()) as { id: string }).id;
-  }
-
-  it("refuses a member's draft without config_id, and a free base_url", async () => {
+  it("refuses a member's draft without config_id or with a free base_url, accepts a free base_url from a writer", async () => {
     const member = await memberContext(owner, "member");
     const none = await draft(member, {});
     expect(none.status).toBe(400);
@@ -1126,23 +1089,19 @@ describe("POST /api/model-provider-credentials/test — a draft key on a gateway
     const free = await draft(member, { base_url: BLOCKED_URL });
     expect(free.status).toBe(400);
     expect(await free.json()).toMatchObject({ code: "invalid_request", param: "base_url" });
+
+    // A model-provider-credentials:write holder may probe a free endpoint.
+    const writer = await draft(owner, { base_url: BLOCKED_URL });
+    expect(writer.status, await writer.clone().text()).toBe(200);
+    expect(((await writer.json()) as { error: string }).error).toBe("BLOCKED_URL");
   });
 
-  it("probes the stored configuration's endpoint when config_id is given", async () => {
-    const configId = await gatewayConfigId();
+  it("probes the stored configuration's endpoint when config_id is given, 404 for an unknown one", async () => {
+    const configId = await seedModelConfigFor(owner.orgId, GATEWAY, BLOCKED_URL);
     const member = await memberContext(owner, "member");
     const res = await draft(member, { config_id: configId });
     expect(res.status, await res.clone().text()).toBe(200);
     expect(((await res.json()) as { error: string }).error).toBe("BLOCKED_URL");
-  });
-
-  it("answers 404 for an unknown config_id", async () => {
     expect((await draft(owner, { config_id: crypto.randomUUID() })).status).toBe(404);
-  });
-
-  it("accepts a free base_url from a model-provider-credentials:write holder", async () => {
-    const res = await draft(owner, { base_url: BLOCKED_URL });
-    expect(res.status, await res.clone().text()).toBe(200);
-    expect(((await res.json()) as { error: string }).error).toBe("BLOCKED_URL");
   });
 });

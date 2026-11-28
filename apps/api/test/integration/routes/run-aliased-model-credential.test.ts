@@ -23,6 +23,7 @@ import { db } from "@appstrate/db/client";
 import { modelProviderCredentials, runs } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { configIdOf, seedOrgModelProviderKey } from "../../helpers/seed.ts";
+import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import {
@@ -105,31 +106,6 @@ describe("run launch — model_credential_id on an aliased model", () => {
   });
 
   it("serves an aliased model with the organization connection, never the payer's personal one", async () => {
-    await seedDefaultModel(true);
-    await seedOrgModelProviderKey({
-      orgId: ctx.orgId,
-      createdBy: ctx.user.id,
-      ownerUserId: ctx.user.id,
-      label: "Own key",
-      providerId: "openai",
-      apiKey: "sk-personal-owner",
-    });
-    const res = await app.request("/api/runs/inline", {
-      method: "POST",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ manifest: inlineAgentManifest(), prompt: "do the thing" }),
-    });
-    expect(res.status).toBe(201);
-    const { id } = (await res.json()) as { id: string };
-    const [row] = await db.select().from(runs).where(eq(runs.id, id));
-    // The id itself is masked on an aliased run; the payer and source say the
-    // organization paid.
-    expect(row!.modelCredentialId).toBeNull();
-    expect(row!.modelSource).toBe("org");
-    expect(row!.payerUserId).toBeNull();
-  });
-
-  it("does not serve an aliased model through a personal connection alone", async () => {
     const credentialId = await seedDefaultModel(true);
     await seedOrgModelProviderKey({
       orgId: ctx.orgId,
@@ -139,13 +115,27 @@ describe("run launch — model_credential_id on an aliased model", () => {
       providerId: "openai",
       apiKey: "sk-personal-owner",
     });
+    const launch = () =>
+      app.request("/api/runs/inline", {
+        method: "POST",
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ manifest: inlineAgentManifest(), prompt: "do the thing" }),
+      });
+    const res = await launch();
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const [row] = await db.select().from(runs).where(eq(runs.id, id));
+    // The id itself is masked on an aliased run; the payer and source say the
+    // organization paid.
+    expect(row!.modelCredentialId).toBeNull();
+    expect(row!.modelSource).toBe("org");
+    expect(row!.payerUserId).toBeNull();
+
+    // The personal connection alone does not serve it.
     await db.delete(modelProviderCredentials).where(eq(modelProviderCredentials.id, credentialId));
-    const res = await app.request("/api/runs/inline", {
-      method: "POST",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ manifest: inlineAgentManifest(), prompt: "do the thing" }),
-    });
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as { code: string }).code).toBe("model_credential_required");
+    clearResolvedModelCache();
+    const refused = await launch();
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { code: string }).code).toBe("model_credential_required");
   });
 });

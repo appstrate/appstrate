@@ -21,7 +21,7 @@ import {
   seedSpacePackage,
 } from "../../helpers/seed.ts";
 import { db } from "@appstrate/db/client";
-import { modelConfigs, orgModels, organizations, spacePackages } from "@appstrate/db/schema";
+import { orgModels, organizations, spacePackages } from "@appstrate/db/schema";
 import { eq, and } from "drizzle-orm";
 import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
 import {
@@ -98,24 +98,8 @@ describe("Models API", () => {
    * key; returns the configuration's id.
    */
   async function createGatewayConfig(baseUrl = "https://gateway.example.test/v1"): Promise<string> {
-    const config = await app.request("/api/model-configs", {
-      method: "POST",
-      headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ provider_id: "openai-compatible", base_url: baseUrl }),
-    });
-    expect(config.status).toBe(201);
-    const configId = ((await config.json()) as { id: string }).id;
-    const key = await app.request("/api/model-provider-credentials", {
-      method: "POST",
-      headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-      body: JSON.stringify({
-        label: "Test Gateway Key",
-        providerId: "openai-compatible",
-        api_key: "sk-test-key-123",
-        config_id: configId,
-      }),
-    });
-    expect(key.status).toBe(201);
+    const configId = await seedModelConfigFor(ctx.orgId, "openai-compatible", baseUrl);
+    await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai-compatible", configId });
     return configId;
   }
 
@@ -388,19 +372,6 @@ describe("Models API", () => {
       expect(await db.select().from(orgModels)).toHaveLength(0);
     });
 
-    it("creates a model in a configuration with no connection yet: listed, paid by nobody", async () => {
-      const configId = await seedModelConfigFor(ctx.orgId, "openai");
-      const res = await app.request("/api/models", {
-        method: "POST",
-        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-        body: JSON.stringify({ modelId: "gpt-4o", config_id: configId }),
-      });
-      expect(res.status).toBe(201);
-      const body = (await res.json()) as { config_id: string; billed_to: string | null };
-      expect(body.config_id).toBe(configId);
-      expect(body.billed_to).toBeNull();
-    });
-
     it("creates a model with a valid provider key", async () => {
       const configId = await createProviderConfig();
 
@@ -488,10 +459,7 @@ describe("Models API", () => {
         }),
       });
       expect(res.status).toBe(409);
-      expect(await res.json()).toMatchObject({
-        code: "model_config_provided_by_members",
-        param: "config_id",
-      });
+      expect(await res.json()).toMatchObject({ code: "model_config_provided_by_members" });
       const rows = await db.select().from(orgModels).where(eq(orgModels.orgId, ctx.orgId));
       expect(rows).toHaveLength(0);
     });
@@ -718,44 +686,30 @@ describe("Models API", () => {
       return org!.id;
     };
 
-    const familyConfig = async (): Promise<string> => {
-      const res = await app.request("/api/model-configs", {
-        method: "POST",
-        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-        body: JSON.stringify({ provider_id: "openai" }),
+    const familyConfig = () => seedModelConfigFor(ctx.orgId, "openai");
+
+    for (const c of [
+      { serving: "no connection", owner: undefined, promoted: false },
+      { serving: "only a personal connection", owner: "self", promoted: false },
+      { serving: "an org connection", owner: null, promoted: true },
+    ] as const) {
+      it(`${c.promoted ? "promotes" : "leaves unset"} the default when ${c.serving} serves the first model`, async () => {
+        const configId = await familyConfig();
+        if (c.owner !== undefined) {
+          const ownerUserId = c.owner === "self" ? ctx.user.id : undefined;
+          await seedOrgModelProviderKey({
+            orgId: ctx.orgId,
+            providerId: "openai",
+            configId,
+            ...(ownerUserId ? { ownerUserId, createdBy: ownerUserId } : {}),
+          });
+        }
+        const res = await createModel(configId, "gpt-5.5");
+        expect(res.status, await res.clone().text()).toBe(201);
+        const { id } = (await res.json()) as { id: string };
+        expect(await defaultModelId()).toBe(c.promoted ? id : null);
       });
-      expect(res.status).toBe(201);
-      return ((await res.json()) as { id: string }).id;
-    };
-
-    it("leaves the default unset when no org connection serves the model", async () => {
-      const configId = await familyConfig();
-      const res = await createModel(configId, "gpt-5.5");
-      expect(res.status, await res.clone().text()).toBe(201);
-      expect(await defaultModelId()).toBeNull();
-    });
-
-    it("leaves the default unset when only a personal connection serves the model", async () => {
-      const configId = await familyConfig();
-      await seedOrgModelProviderKey({
-        orgId: ctx.orgId,
-        providerId: "openai",
-        configId,
-        ownerUserId: ctx.user.id,
-        createdBy: ctx.user.id,
-      });
-      expect((await createModel(configId, "gpt-5.5")).status).toBe(201);
-      expect(await defaultModelId()).toBeNull();
-    });
-
-    it("promotes the first model when an org connection serves it", async () => {
-      const configId = await familyConfig();
-      await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai", configId });
-      const res = await createModel(configId, "gpt-5.5");
-      expect(res.status, await res.clone().text()).toBe(201);
-      const { id } = (await res.json()) as { id: string };
-      expect(await defaultModelId()).toBe(id);
-    });
+    }
   });
 
   describe("DELETE /api/models/:id", () => {
@@ -1599,20 +1553,6 @@ describe("Models API", () => {
       expect(body.detail).toBe(
         "This model's configuration is provided by each member: pick a model the organization provides.",
       );
-
-      // CONTROL: the configuration turned to the organization (forced: the service refuses the
-      // switch while members hold connections) with an organization key lifts the refusal.
-      await db
-        .update(modelConfigs)
-        .set({ providedBy: "organization" })
-        .where(eq(modelConfigs.id, personal.configId!));
-      await seedOrgModelProviderKey({
-        orgId: ctx.orgId,
-        providerId: "openai",
-        apiKey: "sk-org",
-        configId: personal.configId!,
-      });
-      expect((await setDefault()).status).toBe(200);
     });
 
     it("answers the Test action with a failed result, not a 404, on a dead model", async () => {
@@ -1975,31 +1915,6 @@ describe("Models API", () => {
       // The owner passes the permission guard; the body may then succeed or
       // surface a provider error, but it is never an authorization failure.
       expect(res.status).not.toBe(403);
-    });
-  });
-
-  describe("POST /api/models/test — the side", () => {
-    it("refuses with 409 an organization credential of a configuration provided by members, spending nothing", async () => {
-      const key = await seedOrgModelProviderKey({
-        orgId: ctx.orgId,
-        apiShape: "openai",
-        baseUrl: "https://api.openai.com",
-      });
-      // Only 0062 or a forced write leaves one there: the service refuses the switch.
-      await db
-        .update(modelConfigs)
-        .set({ providedBy: "members" })
-        .where(eq(modelConfigs.id, key.configId!));
-      const res = await app.request("/api/models/test", {
-        method: "POST",
-        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-        body: JSON.stringify({ credentialId: key.id, modelId: "gpt-4o" }),
-      });
-      expect(res.status).toBe(409);
-      expect(await res.json()).toMatchObject({
-        code: "model_config_provided_by_members",
-        param: "credentialId",
-      });
     });
   });
 

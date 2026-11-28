@@ -19,6 +19,7 @@ import { db } from "@appstrate/db/client";
 import { auditEvents } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
+import { seedModelConfigFor } from "../../helpers/seed.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { TEST_OAUTH_PROVIDER_ID } from "../../helpers/test-oauth-provider.ts";
@@ -233,15 +234,8 @@ async function discover(ctx: TestContext, body: unknown): Promise<Response> {
 }
 
 /** A gateway configuration on `baseUrl`; returns its id. */
-async function createCustomConfig(ctx: TestContext, baseUrl: string): Promise<string> {
-  const res = await app.request("/api/model-configs", {
-    method: "POST",
-    headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-    body: JSON.stringify({ provider_id: "openai-compatible", base_url: baseUrl }),
-  });
-  expect(res.status).toBe(201);
-  return ((await res.json()) as { id: string }).id;
-}
+const createCustomConfig = (ctx: TestContext, baseUrl: string) =>
+  seedModelConfigFor(ctx.orgId, "openai-compatible", baseUrl);
 
 /** An organization connection of a gateway configuration on `baseUrl`. */
 async function createCustomCredential(

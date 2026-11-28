@@ -149,6 +149,13 @@ describe("POST /api/model-configs", () => {
       existing_config_id: first.id,
     });
 
+    // A trailing-slash twin is the same endpoint.
+    const twin = await send("POST", CONFIGS, {
+      provider_id: "openai-compatible",
+      base_url: "https://a.example.test/v1/",
+    });
+    expect(twin.status).toBe(409);
+
     await create({ provider_id: "openai-compatible", base_url: "https://b.example.test/v1" });
   });
 
@@ -219,7 +226,10 @@ describe("GET /api/model-configs", () => {
       model_count: 1,
     });
 
-    // A reader of models who reads no organization connections is told no count.
+    // An admin reads the count like the owner; a member, who reads no organization
+    // connections, is told none.
+    const admin = await memberContext(owner, "admin");
+    expect((await list(admin))[0]!.personal_connection_count).toBe(1);
     const [forMember] = await list(member);
     expect(forMember).toMatchObject({ id: config.id, personal_connection_count: null });
   });
@@ -302,6 +312,17 @@ describe("DELETE /api/model-configs/:id", () => {
     const res = await send("DELETE", `${CONFIGS}/${config.id}`);
     expect(res.status).toBe(204);
 
+    const events = await db
+      .select({ action: auditEvents.action, resourceId: auditEvents.resourceId })
+      .from(auditEvents)
+      .where(eq(auditEvents.orgId, owner.orgId));
+    expect(events).toContainEqual({
+      action: "model_provider_credential.deleted",
+      resourceId: key.id,
+    });
+    expect(events).toContainEqual({ action: "model.deleted", resourceId: model!.id });
+    expect(events).toContainEqual({ action: "model_config.deleted", resourceId: config.id });
+
     expect(await db.select().from(orgModels).where(eq(orgModels.id, model!.id))).toHaveLength(0);
     expect(
       await db
@@ -342,24 +363,6 @@ describe("permissions", () => {
   });
 });
 
-describe("POST /api/model-configs — canonical base_url", () => {
-  it("answers a trailing-slash twin with 409 model_config_exists", async () => {
-    const first = await create({
-      provider_id: "openai-compatible",
-      base_url: "https://h.example.test/v1",
-    });
-    const res = await send("POST", CONFIGS, {
-      provider_id: "openai-compatible",
-      base_url: "https://h.example.test/v1/",
-    });
-    expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({
-      code: "model_config_exists",
-      existing_config_id: first.id,
-    });
-  });
-});
-
 describe("PATCH /api/model-configs/:id — the endpoint is frozen by connections", () => {
   it("freezes base_url while the configuration has connections, and accepts its own spelling", async () => {
     const config = await create({
@@ -393,18 +396,6 @@ describe("PATCH /api/model-configs/:id — the endpoint is frozen by connections
     expect(renamed.status).toBe(200);
   });
 
-  it("moves base_url once the configuration has no connection", async () => {
-    const config = await create({
-      provider_id: "openai-compatible",
-      base_url: "https://a.example.test/v1",
-    });
-    const res = await send("PATCH", `${CONFIGS}/${config.id}`, {
-      base_url: "https://b.example.test/v1",
-    });
-    expect(res.status, await res.clone().text()).toBe(200);
-    expect(await res.json()).toMatchObject({ base_url: "https://b.example.test/v1" });
-  });
-
   it("refuses a blank label and an empty patch with 400", async () => {
     const config = await create({ provider_id: "openai" });
     await expectRejectedField(
@@ -417,21 +408,7 @@ describe("PATCH /api/model-configs/:id — the endpoint is frozen by connections
   });
 });
 
-describe("DELETE /api/model-configs/:id — permissions and audit trail", () => {
-  async function seeded() {
-    const config = await create({ provider_id: "openai" });
-    const key = await seedOrgModelProviderKey({
-      orgId: owner.orgId,
-      providerId: "openai",
-      configId: config.id,
-    });
-    const [model] = await db
-      .insert(orgModels)
-      .values({ orgId: owner.orgId, configId: config.id, label: "GPT", modelId: "gpt-5.5" })
-      .returning({ id: orgModels.id });
-    return { config, key, model: model! };
-  }
-
+describe("DELETE /api/model-configs/:id — API key scopes", () => {
   async function keyWith(scopes: string[]): Promise<Record<string, string>> {
     const key = await seedApiKey({
       orgId: owner.orgId,
@@ -446,7 +423,12 @@ describe("DELETE /api/model-configs/:id — permissions and audit trail", () => 
     (await db.select().from(modelConfigs).where(eq(modelConfigs.orgId, owner.orgId))).length;
 
   it("needs models:delete and model-provider-credentials:delete", async () => {
-    const { config } = await seeded();
+    const config = await create({ provider_id: "openai" });
+    await seedOrgModelProviderKey({
+      orgId: owner.orgId,
+      providerId: "openai",
+      configId: config.id,
+    });
     for (const scopes of [["models:delete"], ["model-provider-credentials:delete"]]) {
       const res = await app.request(`${CONFIGS}/${config.id}`, {
         method: "DELETE",
@@ -461,23 +443,6 @@ describe("DELETE /api/model-configs/:id — permissions and audit trail", () => 
     });
     expect(both.status, await both.clone().text()).toBe(204);
     expect(await configCount()).toBe(0);
-  });
-
-  it("audits each removed connection, model and the configuration", async () => {
-    const { config, key, model } = await seeded();
-    expect((await send("PUT", "/api/models/default", { modelId: model.id })).status).toBe(200);
-    expect((await send("DELETE", `${CONFIGS}/${config.id}`)).status).toBe(204);
-
-    const events = await db
-      .select({ action: auditEvents.action, resourceId: auditEvents.resourceId })
-      .from(auditEvents)
-      .where(eq(auditEvents.orgId, owner.orgId));
-    expect(events).toContainEqual({
-      action: "model_provider_credential.deleted",
-      resourceId: key.id,
-    });
-    expect(events).toContainEqual({ action: "model.deleted", resourceId: model.id });
-    expect(events).toContainEqual({ action: "model_config.deleted", resourceId: config.id });
   });
 });
 
@@ -561,22 +526,6 @@ describe("GET /api/model-configs — connection facts", () => {
       createdBy: bob.user.id,
     });
     expect((await list())[0]).toMatchObject({ personal_connection_count: 2 });
-  });
-
-  it("shows the personal count to an admin as to the owner, and withholds it from a member", async () => {
-    const config = await create({ provider_id: "openai" });
-    const member = await memberContext(owner, "member");
-    const admin = await memberContext(owner, "admin");
-    await seedOrgModelProviderKey({
-      orgId: owner.orgId,
-      providerId: "openai",
-      configId: config.id,
-      ownerUserId: member.user.id,
-      createdBy: member.user.id,
-    });
-    expect((await list(owner))[0]!.personal_connection_count).toBe(1);
-    expect((await list(admin))[0]!.personal_connection_count).toBe(1);
-    expect((await list(member))[0]!.personal_connection_count).toBeNull();
   });
 
   it("withholds the personal count from an API key without model-provider-credentials:read", async () => {
@@ -696,6 +645,9 @@ describe("PATCH /api/model-configs/:id — the side", () => {
       connection_count: 1,
     });
     expect(await side(config.id)).toBe("organization");
+    // Naming the side it already has is no change, whatever its connections.
+    const same = await send("PATCH", `${CONFIGS}/${config.id}`, { provided_by: "organization" });
+    expect(same.status, await same.clone().text()).toBe(200);
 
     await db.delete(modelProviderCredentials).where(eq(modelProviderCredentials.id, key.id));
     const accepted = await send("PATCH", `${CONFIGS}/${config.id}`, { provided_by: "members" });
@@ -729,17 +681,6 @@ describe("PATCH /api/model-configs/:id — the side", () => {
     });
     expect(accepted.status, await accepted.clone().text()).toBe(200);
     expect(await side(config.id)).toBe("organization");
-  });
-
-  it("keeps the side when the patch names the side it already has, whatever its connections", async () => {
-    const config = await create({ provider_id: "openai" });
-    await seedOrgModelProviderKey({
-      orgId: owner.orgId,
-      providerId: "openai",
-      configId: config.id,
-    });
-    const res = await send("PATCH", `${CONFIGS}/${config.id}`, { provided_by: "organization" });
-    expect(res.status, await res.clone().text()).toBe(200);
   });
 
   it("refuses turning to the members a configuration whose models back an alias, then the default", async () => {

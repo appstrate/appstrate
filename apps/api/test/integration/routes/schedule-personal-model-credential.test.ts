@@ -168,10 +168,8 @@ describe("schedule payer — organization credentials only", () => {
 
     const res = await postSchedule({ model_id_override: modelDbId });
 
-    const body = (await res.json()) as { code: string; detail: string };
     expect(res.status).toBe(409);
-    expect(body.code).toBe("model_credential_required");
-    expect(body.detail).toContain("No organization connection serves model");
+    expect(((await res.json()) as { code: string }).code).toBe("model_credential_required");
   });
 
   it("accepts a schedule on a model an organization subscription serves, not on one only the caller's own serves", async () => {

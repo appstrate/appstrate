@@ -326,6 +326,31 @@ describe("0062 — model configurations", () => {
     });
     expect(await connectionConfig(ids.claudeKey)).toBe(claudeConfig!.id);
     expect((await modelRow(ids.claude))!.configId).toBe(claudeConfig!.id);
+
+    // The duplicate merged, every pointer at it repointed to the kept row.
+    expect(await modelRow(ids.dup)).toBeUndefined();
+    expect((await orgRow(a.orgId)).defaultModelId).toBe(ids.kept);
+    const [placement] = await db
+      .select({ modelId: spacePackages.modelId })
+      .from(spacePackages)
+      .where(eq(spacePackages.packageId, ids.agent));
+    expect(placement!.modelId).toBe(ids.kept);
+    const [schedule] = await db
+      .select({ modelIdOverride: packageSchedules.modelIdOverride })
+      .from(packageSchedules)
+      .where(eq(packageSchedules.id, ids.schedule));
+    expect(schedule!.modelIdOverride).toBe(ids.kept);
+
+    // The retired setting is gone, the other keys kept.
+    expect((await orgRow(a.orgId)).orgSettings).toEqual({ dashboard_sso_enabled: true });
+
+    // A second --apply writes nothing.
+    const before = await db.select().from(modelConfigs);
+    lines.length = 0;
+    await run(true);
+    expect(lines).toContain("organizations to migrate: 0");
+    expect(await db.select().from(modelConfigs)).toEqual(before);
+    expect(await pending()).toBe(0);
   });
 
   it("gives the members a configuration only personal connections joined, where the organization allowed them", async () => {
@@ -430,40 +455,6 @@ describe("0062 — model configurations", () => {
     );
   });
 
-  it("--apply merges the duplicates and repoints the default, the space package and the schedule", async () => {
-    await run(true);
-
-    expect(await modelRow(ids.dup)).toBeUndefined();
-    const kept = (await modelRow(ids.kept))!;
-    expect(kept.configId).not.toBeNull();
-    expect((await orgRow(a.orgId)).defaultModelId).toBe(ids.kept);
-    const [placement] = await db
-      .select({ modelId: spacePackages.modelId })
-      .from(spacePackages)
-      .where(eq(spacePackages.packageId, ids.agent));
-    expect(placement!.modelId).toBe(ids.kept);
-    const [schedule] = await db
-      .select({ modelIdOverride: packageSchedules.modelIdOverride })
-      .from(packageSchedules)
-      .where(eq(packageSchedules.id, ids.schedule));
-    expect(schedule!.modelIdOverride).toBe(ids.kept);
-  });
-
-  it("--apply removes the retired setting and keeps the other keys", async () => {
-    await run(true);
-    expect((await orgRow(a.orgId)).orgSettings).toEqual({ dashboard_sso_enabled: true });
-  });
-
-  it("a second --apply writes nothing", async () => {
-    await run(true);
-    const before = await db.select().from(modelConfigs);
-    lines.length = 0;
-    await run(true);
-    expect(lines).toContain("organizations to migrate: 0");
-    expect(await db.select().from(modelConfigs)).toEqual(before);
-    expect(await pending()).toBe(0);
-  });
-
   it("an unbound gateway model creates, and flags, a configuration on the provider's default endpoint", async () => {
     const orphan = await model(b, {
       modelId: "anything",
@@ -543,27 +534,17 @@ describe("0062 — model configurations", () => {
     expect(lines.filter((l) => l.includes("merged into"))).toHaveLength(1);
   });
 
-  it("among duplicates that are all enabled, the oldest is kept", async () => {
-    // The newer row is inserted first, so row order cannot decide it.
-    const newer = await model(b, { modelId: "claude-x", providerId: "anthropic", minute: 20 });
-    const older = await model(b, { modelId: "claude-x", providerId: "anthropic", minute: 10 });
-
-    await run(true);
-    expect(await modelRow(newer)).toBeUndefined();
-    expect((await modelRow(older))!.configId).not.toBeNull();
-  });
-
-  it("reports the fields a merge drops", async () => {
+  it("among enabled duplicates keeps the oldest, and reports the fields the merge drops", async () => {
     const cost = { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
-    const kept = await model(b, { modelId: "claude-x", providerId: "anthropic", minute: 10 });
+    // The newer row is inserted first, so row order cannot decide it.
     const dropped = await model(b, {
       modelId: "claude-x",
       providerId: "anthropic",
       label: "Claude X (old label)",
       cost,
-      enabled: false,
-      minute: 11,
+      minute: 20,
     });
+    const kept = await model(b, { modelId: "claude-x", providerId: "anthropic", minute: 10 });
 
     await run(true);
     expect(await modelRow(dropped)).toBeUndefined();

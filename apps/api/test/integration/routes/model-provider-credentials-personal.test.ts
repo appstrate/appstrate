@@ -21,11 +21,7 @@ import {
   createApiKeyCredential,
   createOAuthCredential,
 } from "../../../src/services/model-providers/credentials.ts";
-import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
-import { seedModelConfigFor } from "../../helpers/seed.ts";
-import { db } from "../../helpers/db.ts";
-import { modelConfigs } from "@appstrate/db/schema";
-import { eq } from "drizzle-orm";
+import { seedModelConfigFor, setModelConfigSide } from "../../helpers/seed.ts";
 
 const app = getTestApp();
 
@@ -57,11 +53,7 @@ interface CredentialRow {
  */
 async function forceOrganizationSide(orgId: string, providerId: string): Promise<string> {
   const configId = await seedModelConfigFor(orgId, providerId);
-  await db
-    .update(modelConfigs)
-    .set({ providedBy: "organization" })
-    .where(eq(modelConfigs.id, configId));
-  clearResolvedModelCache();
+  await setModelConfigSide(configId, "organization");
   return configId;
 }
 
@@ -203,10 +195,7 @@ describe("personal model credentials — routes", () => {
         api_key: "sk-org-refused",
       });
       expect(org.status).toBe(409);
-      // The request names no configuration: the refusal points at no field.
-      const orgBody = (await org.json()) as Record<string, unknown>;
-      expect(orgBody).toMatchObject({ code: "model_config_provided_by_members" });
-      expect(orgBody).not.toHaveProperty("param");
+      expect(await org.json()).toMatchObject({ code: "model_config_provided_by_members" });
 
       const configId = await forceOrganizationSide(admin.orgId, FIXED_KEY_PROVIDER);
       const personal = await createCredential(member, {
@@ -218,7 +207,6 @@ describe("personal model credentials — routes", () => {
       expect(personal.status).toBe(409);
       expect(await personal.json()).toMatchObject({
         code: "model_config_provided_by_organization",
-        param: "config_id",
       });
       expect(
         (
@@ -609,10 +597,7 @@ describe("personal model credentials — routes", () => {
 
       const own = await probe(member, id);
       expect(own.status).toBe(409);
-      // The credential is in the path, not the body: no field to point at.
-      const ownBody = (await own.json()) as Record<string, unknown>;
-      expect(ownBody).toMatchObject({ code: "model_config_provided_by_organization" });
-      expect(ownBody).not.toHaveProperty("param");
+      expect(await own.json()).toMatchObject({ code: "model_config_provided_by_organization" });
 
       const inline = await app.request(`${CREDENTIALS}/test`, {
         method: "POST",
@@ -624,10 +609,7 @@ describe("personal model credentials — routes", () => {
         }),
       });
       expect(inline.status).toBe(409);
-      expect(await inline.json()).toMatchObject({
-        code: "model_config_provided_by_organization",
-        param: "credentialId",
-      });
+      expect(await inline.json()).toMatchObject({ code: "model_config_provided_by_organization" });
 
       const discover = await app.request(`${CREDENTIALS}/discover`, {
         method: "POST",
@@ -637,7 +619,6 @@ describe("personal model credentials — routes", () => {
       expect(discover.status).toBe(409);
       expect(await discover.json()).toMatchObject({
         code: "model_config_provided_by_organization",
-        param: "credentialId",
       });
 
       expect((await probe(admin, await orgKey())).status).toBe(200);

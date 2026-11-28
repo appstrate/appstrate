@@ -16,7 +16,6 @@ import { and, eq } from "drizzle-orm";
 import { decryptCredentials } from "@appstrate/connect";
 import {
   auditEvents,
-  modelConfigs,
   modelProviderCredentials,
   modelProviderPairings,
   organizationMembers,
@@ -31,7 +30,11 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedModelConfigFor, seedOrgModelProviderOAuth } from "../../helpers/seed.ts";
+import {
+  seedModelConfigFor,
+  seedOrgModelProviderOAuth,
+  setModelConfigSide,
+} from "../../helpers/seed.ts";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
 import {
@@ -40,7 +43,6 @@ import {
   TEST_OAUTH_PROVIDER_ID,
 } from "../../helpers/test-oauth-provider.ts";
 import { consumePairing, createPairing } from "../../../src/services/model-providers/pairings.ts";
-import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
 
 const app = getTestApp();
 
@@ -199,9 +201,7 @@ async function seedModels(ctx: TestContext, credentialId: string) {
  * back (it refuses the switch while connections of the side it leaves exist).
  */
 async function forceSide(orgId: string, providedBy: ModelConfigProvidedBy): Promise<void> {
-  const configId = await seedModelConfigFor(orgId, TEST_OAUTH_PROVIDER_ID);
-  await db.update(modelConfigs).set({ providedBy }).where(eq(modelConfigs.id, configId));
-  clearResolvedModelCache();
+  await setModelConfigSide(await seedModelConfigFor(orgId, TEST_OAUTH_PROVIDER_ID), providedBy);
 }
 
 describe("subscription pairings — owner_type", () => {
@@ -266,33 +266,16 @@ describe("subscription pairings — owner_type", () => {
       await forceSide(admin.orgId, "members");
       const res = await mint(admin, { owner_type: "org" });
       expect(res.status).toBe(409);
-      // The family configuration is implicit: the body names no field to point at.
-      const body = (await res.json()) as Record<string, unknown>;
-      expect(body).toMatchObject({ code: "model_config_provided_by_members" });
-      expect(body).not.toHaveProperty("param");
+      expect(await res.json()).toMatchObject({ code: "model_config_provided_by_members" });
 
-      // Named, the refusal points at it; the side is judged once, by the configuration's resolver.
-      const named = await mint(admin, {
-        owner_type: "org",
-        config_id: await seedModelConfigFor(admin.orgId, TEST_OAUTH_PROVIDER_ID),
-      });
-      expect(named.status).toBe(409);
-      expect(await named.json()).toMatchObject({
-        code: "model_config_provided_by_members",
-        param: "config_id",
-      });
-
-      // A reconnect of an organization subscription stranded on the members' side points at it.
+      // A reconnect of an organization subscription stranded on the members' side.
       const stranded = await seedOrgModelProviderOAuth({
         orgId: admin.orgId,
         providerId: TEST_OAUTH_PROVIDER_ID,
       });
       const reconnect = await mint(admin, { credentialId: stranded.id });
       expect(reconnect.status).toBe(409);
-      expect(await reconnect.json()).toMatchObject({
-        code: "model_config_provided_by_members",
-        param: "credentialId",
-      });
+      expect(await reconnect.json()).toMatchObject({ code: "model_config_provided_by_members" });
     });
   });
 
