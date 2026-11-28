@@ -7,6 +7,7 @@ import { X } from "lucide-react";
 
 import { cn } from "../cn.ts";
 import type { WithClassName } from "./primitive-props.ts";
+import { OVERLAY_CLASS } from "./dialog.tsx";
 import { useUiLabels } from "./ui-labels.ts";
 
 const Sheet = SheetPrimitive.Root;
@@ -21,8 +22,11 @@ function SheetOverlay({ className, ...props }: WithClassName<SheetPrimitive.Back
   return (
     <SheetPrimitive.Backdrop
       data-slot="dialog-overlay"
+      forceRender
       className={cn(
-        "data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 fixed inset-0 z-50 bg-black/80",
+        OVERLAY_CLASS,
+        // As long as the panel's slide, which sets the dialog's unmount.
+        "data-closed:duration-300 data-open:duration-500",
         className,
       )}
       {...props}
@@ -31,7 +35,7 @@ function SheetOverlay({ className, ...props }: WithClassName<SheetPrimitive.Back
 }
 
 const sheetVariants = cva(
-  "fixed z-50 gap-4 bg-background p-6 shadow-lg transition ease-in-out outline-none data-open:animate-in data-closed:animate-out data-closed:duration-300 data-open:duration-500",
+  "fixed z-50 gap-4 bg-background p-6 shadow-lg transition ease-in-out outline-none data-open:animate-in data-closed:animate-out data-closed:fill-mode-forwards data-closed:duration-300 data-open:duration-500",
   {
     variants: {
       side: {
