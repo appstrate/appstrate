@@ -49,9 +49,15 @@ export const NEW_CONVERSATION_CLASS = "max-md:justify-start max-md:gap-3 max-md:
 export const NEW_CONVERSATION_ICON_CLASS =
   "max-md:bg-sidebar-accent max-md:flex max-md:size-8 max-md:items-center max-md:justify-center max-md:rounded-full md:contents";
 
-/** The phone's search toggle, beside « new conversation »: a thumb's 44px. */
+/**
+ * The search toggle, beside « new conversation » on every format: the row's height, a thumb's 44 px on
+ * touch, Studio's 32 px under a mouse. Gone on the icon rail, where the list itself is not shown.
+ */
 export const SEARCH_TOGGLE_CLASS =
-  "text-sidebar-foreground/70 flex size-11 items-center justify-center rounded-md md:hidden";
+  "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent desktop-pointer:size-8 flex size-11 items-center justify-center rounded-md group-data-[collapsible=icon]:hidden [&>svg]:size-5 desktop-pointer:[&>svg]:size-4";
+
+/** « New conversation » keeps its label clear of the search toggle laid over its right end. */
+export const NEW_CONVERSATION_BESIDE_SEARCH_CLASS = "desktop-pointer:pr-9 pr-12";
 
 /** The conversation search field of the sidebar (a filled field below `md`, 44 px tall there). */
 export const SEARCH_INPUT_CLASS =

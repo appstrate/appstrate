@@ -97,6 +97,7 @@ import { readCollapsedGroups, setGroupFolded } from "./collapsed-groups.ts";
 import { ConversationGroupSkeleton } from "./conversation-skeleton.tsx";
 import { groupSessionsByDate, type SessionGroupKey } from "./session-groups.ts";
 import {
+  NEW_CONVERSATION_BESIDE_SEARCH_CLASS,
   NEW_CONVERSATION_CLASS,
   NEW_CONVERSATION_ICON_CLASS,
   SEARCH_TOGGLE_CLASS,
@@ -173,8 +174,7 @@ export function ChatConversationList({
 }) {
   const select = useSelectConversation();
   const [input, setInput] = useState("");
-  // On a phone the search is a magnifier beside "New conversation" that unfolds the field; from
-  // `md` up the field is always there.
+  // The search is a magnifier beside "New conversation" that unfolds the field below the row.
   const [searchOpen, setSearchOpen] = useState(false);
   const searchField = useRef<HTMLInputElement>(null);
   const term = useDebouncedTerm(input, SEARCH_DEBOUNCE_MS);
@@ -201,8 +201,8 @@ export function ChatConversationList({
   const hasAny = (base.data?.length ?? 0) > 0;
   // Shown while the list loads too, as most lists have rows: the rows must not move down on load.
   const showSearch = base.isLoading || hasAny || input !== "";
-  // Gone once the field shows: it carries its own magnifier.
-  const showSearchToggle = showSearch && !searchOpen && input === "";
+  // Gone once the field shows: it carries its own magnifier. A typed term keeps the field open.
+  const showSearchToggle = showSearch && !searchOpen;
 
   const row = (s: SessionSummary) => (
     <ConversationRow
@@ -217,17 +217,20 @@ export function ChatConversationList({
   );
   return (
     <>
-      {/* Starting a conversation is a write: a reader only rereads its own, and on a phone still
-          gets the magnifier that unfolds the search. */}
+      {/* Starting a conversation is a write: a reader only rereads its own, and still gets the
+          magnifier that unfolds the search. */}
       {(canWrite || showSearchToggle) && (
-        <SidebarGroup className={cn("pb-0", !canWrite && "md:hidden")}>
+        <SidebarGroup className="pb-0">
           <SidebarMenu>
             <SidebarMenuItem>
               {canWrite && (
                 <SidebarMenuButton
                   onClick={() => select?.(null)}
                   tooltip={t("threads.new")}
-                  className={cn(NEW_CONVERSATION_CLASS, showSearch && "max-md:pr-12")}
+                  className={cn(
+                    NEW_CONVERSATION_CLASS,
+                    showSearchToggle && NEW_CONVERSATION_BESIDE_SEARCH_CLASS,
+                  )}
                 >
                   {/* A phone's row has its icon in a round tile, as the rows below it have theirs. */}
                   <span className={NEW_CONVERSATION_ICON_CLASS}>
@@ -249,24 +252,18 @@ export function ChatConversationList({
                   }}
                   className={cn(
                     SEARCH_TOGGLE_CLASS,
-                    "active:bg-sidebar-accent",
                     canWrite ? "absolute top-0 right-0" : "ml-auto",
                   )}
                 >
-                  <SearchIcon className="size-5" />
+                  <SearchIcon />
                 </button>
               )}
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
       )}
-      {showSearch && (
-        <div
-          className={cn(
-            "relative px-2 pt-2 pb-1 group-data-[collapsible=icon]:hidden",
-            !searchOpen && input === "" && "max-md:hidden",
-          )}
-        >
+      {showSearch && searchOpen && (
+        <div className="relative px-2 pt-2 pb-1 group-data-[collapsible=icon]:hidden">
           <SearchIcon className="text-sidebar-foreground/50 pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2 max-md:left-6 max-md:size-4" />
           <SidebarInput
             ref={searchField}
@@ -276,7 +273,7 @@ export function ChatConversationList({
             placeholder={t("threads.search.placeholder")}
             aria-label={t("threads.search.placeholder")}
             onChange={(event) => setInput(event.target.value)}
-            // An empty field folds back into its magnifier on a phone.
+            // An empty field folds back into its magnifier.
             onBlur={() => input === "" && setSearchOpen(false)}
             onKeyDown={(event) => {
               if (event.key === "Escape" && input !== "") {
@@ -286,26 +283,20 @@ export function ChatConversationList({
             }}
             className={SEARCH_INPUT_CLASS}
           />
-          {/* Clears the field; on a phone it also folds it back into its magnifier, and stays there
-              to close an empty one. */}
-          {(input !== "" || searchOpen) && (
-            <button
-              type="button"
-              aria-label={t(input !== "" ? "threads.search.clear" : "threads.search.close")}
-              title={t(input !== "" ? "threads.search.clear" : "threads.search.close")}
-              data-testid="chat-search-clear"
-              onClick={() => {
-                setInput("");
-                setSearchOpen(false);
-              }}
-              className={cn(
-                "text-sidebar-foreground/70 hover:text-sidebar-foreground absolute top-1/2 right-3.5 -translate-y-1/2 rounded-md p-0.5 max-md:right-1 max-md:p-3.5",
-                input === "" && "md:hidden",
-              )}
-            >
-              <XIcon className="size-3.5 max-md:size-4" />
-            </button>
-          )}
+          {/* Clears the field and folds it back into its magnifier. */}
+          <button
+            type="button"
+            aria-label={t(input !== "" ? "threads.search.clear" : "threads.search.close")}
+            title={t(input !== "" ? "threads.search.clear" : "threads.search.close")}
+            data-testid="chat-search-clear"
+            onClick={() => {
+              setInput("");
+              setSearchOpen(false);
+            }}
+            className="text-sidebar-foreground/70 hover:text-sidebar-foreground absolute top-1/2 right-3.5 -translate-y-1/2 rounded-md p-0.5 max-md:right-1 max-md:p-3.5"
+          >
+            <XIcon className="size-3.5 max-md:size-4" />
+          </button>
         </div>
       )}
       <SidebarGroup
