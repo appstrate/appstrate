@@ -1229,11 +1229,11 @@ export interface ModelProviderCredentialInfo {
   updatedAt: string;
 }
 
-/** `GET /api/model-configs` item: the state of a side's connections of the configuration. */
+/** The state of one side's connections of a model configuration (`ModelConfigInfo`). */
 export type ModelConfigConnectionState = "active" | "needs_reconnection" | "none";
 
 /** Which side's connections serve a configuration's models. */
-export type { ModelConfigProvidedBy } from "@appstrate/db/schema";
+export type { ModelConfigProvidedBy };
 
 /**
  * A model configuration (`model_configs`): one catalog family of the organization, or one

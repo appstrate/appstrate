@@ -13,10 +13,11 @@ import { isSystemModelProviderCredential } from "../services/model-registry.ts";
 import {
   mayProbeCredential,
   createApiKeyCredential,
+  credentialDeletedAudit,
   credentialOwnerTypeSchema,
   dedupeCredentialLabel,
-  deriveCredentialLabel,
   deleteModelProviderCredential,
+  effectiveBaseUrl,
   getOrgModelProviderCredential,
   listOrgModelProviderCredentials,
   loadInferenceCredentials,
@@ -26,9 +27,12 @@ import {
   updateModelProviderCredential,
   type ModelCredentialCaller,
 } from "../services/model-providers/credentials.ts";
-import { connectionFitsConfig } from "../services/model-providers/credential-chain.ts";
-import { loadModelConfig } from "../services/model-configs.ts";
-import { effectiveBaseUrl } from "../services/model-providers/credentials.ts";
+import { db } from "@appstrate/db/client";
+import {
+  deriveConfigLabel,
+  requireConnectionConfig,
+  requireModelConfig,
+} from "../services/model-configs.ts";
 import { getModelProvider, listModelProviders } from "../services/model-providers/registry.ts";
 import { hasLiveModelSearch } from "../services/model-search.ts";
 import { listServedModels } from "../services/model-providers/model-listing.ts";
@@ -63,7 +67,7 @@ export const createSchema = z
     /**
      * Optional. When omitted, the server derives the label from the provider's
      * `displayName`, prefixed with the endpoint host for a connection of a gateway
-     * configuration (see {@link deriveCredentialLabel}). Either way it is
+     * configuration (see {@link deriveConfigLabel}). Either way it is
      * deduped against existing org credentials (suffixed ` (2)`, ` (3)`, … on
      * collision). See {@link dedupeCredentialLabel}.
      */
@@ -201,14 +205,7 @@ async function draftBaseUrl(
     if (body.base_url !== undefined) {
       throw invalidRequest("Provide either config_id or base_url, not both", "base_url");
     }
-    const config = await loadModelConfig(orgId, body.config_id);
-    if (!config) throw notFound("Model configuration not found");
-    if (!connectionFitsConfig(cfg.providerId, config.providerId)) {
-      throw invalidRequest(
-        `A ${cfg.providerId} connection does not fit the configuration '${config.label}'`,
-        "config_id",
-      );
-    }
+    const config = await requireConnectionConfig(db, orgId, cfg.providerId, body.config_id);
     return effectiveBaseUrl(cfg, config.baseUrl);
   }
   if (body.base_url !== undefined && !cfg.baseUrlOverridable) {
@@ -283,8 +280,8 @@ async function draftTestBaseUrl(
   cfg: ModelProviderDefinition,
   body: { config_id?: string; base_url?: string },
 ): Promise<string> {
+  if (body.config_id !== undefined) return draftBaseUrl(caller.orgId, cfg, body);
   if (!cfg.baseUrlOverridable) {
-    if (body.config_id !== undefined) return draftBaseUrl(caller.orgId, cfg, body);
     if (body.base_url !== undefined && !sameBaseUrl(body.base_url, cfg.defaultBaseUrl)) {
       throw invalidRequest(
         `Provider ${cfg.providerId} does not accept a base URL override`,
@@ -293,7 +290,6 @@ async function draftTestBaseUrl(
     }
     return cfg.defaultBaseUrl;
   }
-  if (body.config_id !== undefined) return draftBaseUrl(caller.orgId, cfg, body);
   if (body.base_url === undefined) {
     throw invalidRequest(
       `Provider ${cfg.providerId} is probed at a configuration's endpoint: pass config_id`,
@@ -413,13 +409,12 @@ export function createModelProviderCredentialsRouter() {
     }
 
     // Names the endpoint a gateway connection's label shows; the service re-reads it under lock.
-    const config = data.config_id ? await loadModelConfig(caller.orgId, data.config_id) : null;
-    if (data.config_id && !config) throw notFound("Model configuration not found");
+    const config = data.config_id ? await requireModelConfig(caller.orgId, data.config_id) : null;
     // Always dedupe — a user-supplied label is suffixed on collision too, so
     // labels stay unique within the org (same scheme as org models).
     const label = await dedupeCredentialLabel(
       caller.orgId,
-      data.label?.trim() || deriveCredentialLabel(cfg, config?.baseUrl ?? null),
+      data.label?.trim() || deriveConfigLabel(cfg.providerId, config?.baseUrl ?? null),
       ownerUserId,
     );
 
@@ -430,7 +425,7 @@ export function createModelProviderCredentialsRouter() {
         label,
         providerId,
         apiKey,
-        ...(config ? { configId: config.id } : {}),
+        configId: data.config_id,
         mayCreateConfig: caller.createsConfigs,
         ownerUserId,
       });
@@ -619,20 +614,7 @@ export function createModelProviderCredentialsRouter() {
     }
     try {
       const deleted = await deleteModelProviderCredential(caller, id);
-      await recordAuditFromContext(c, {
-        action: "model_provider_credential.deleted",
-        resourceType: "model_provider_credential",
-        resourceId: id,
-        before: {
-          ownerType: deleted.ownerUserId === null ? "org" : "user",
-          ownerId: deleted.ownerUserId,
-          providerId: deleted.providerId,
-          label: deleted.label,
-          ...(deleted.ownerUserId !== null && deleted.ownerUserId !== caller.userId
-            ? { breakGlass: true }
-            : {}),
-        },
-      });
+      await recordAuditFromContext(c, credentialDeletedAudit({ ...deleted, id }, caller.userId));
       return c.body(null, 204);
     } catch (err) {
       if (err instanceof ApiError) throw err;

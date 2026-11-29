@@ -29,6 +29,7 @@ import {
 } from "@appstrate/db/schema";
 import type { ModelConfigConnectionState, ModelConfigInfo } from "@appstrate/shared-types";
 import { ApiError, conflict, invalidRequest, notFound } from "../lib/errors.ts";
+import type { ModelCredentialCaller } from "./model-providers/credentials.ts";
 import {
   inTransaction,
   isUniqueViolation,
@@ -45,6 +46,7 @@ import {
   isGatewayProvider,
 } from "./model-providers/credential-chain.ts";
 import { clearResolvedModelCache } from "./resolved-model-cache.ts";
+import { defaultModel } from "./org-models.ts";
 
 export type ModelConfigRow = typeof modelConfigs.$inferSelect;
 
@@ -68,8 +70,23 @@ export async function loadModelConfig(
   return row ?? null;
 }
 
-/** A configuration's label by default: the provider's name, prefixed by a gateway's host. */
-function deriveConfigLabel(providerId: string, baseUrl: string | null): string {
+/** {@link loadModelConfig}, a missing configuration being the 404. */
+export async function requireModelConfig(
+  orgId: string,
+  id: string,
+  executor: DbOrTx = db,
+  lock?: "share" | "update",
+): Promise<ModelConfigRow> {
+  const config = await loadModelConfig(orgId, id, executor, lock);
+  if (!config) throw notFound("Model configuration not found");
+  return config;
+}
+
+/**
+ * The default label of a configuration, or of a connection of it: the provider's name,
+ * prefixed by a gateway configuration's host (`baseUrl`, set on a gateway's only).
+ */
+export function deriveConfigLabel(providerId: string, baseUrl: string | null): string {
   const name = getModelProvider(providerId)?.displayName ?? providerId;
   const host = baseUrl ? URL.parse(baseUrl)?.host : null;
   return host ? `${host} · ${name}` : name;
@@ -81,6 +98,19 @@ function modelConfigExists(existingId: string): ApiError {
     "This organization already has a configuration for this provider (and endpoint).",
     { existing_config_id: existingId },
   );
+}
+
+/** A unique violation on (provider, endpoint) as the 409 naming the configuration holding it. */
+async function asConfigExists(
+  err: unknown,
+  orgId: string,
+  providerId: string,
+  baseUrl: string | null,
+): Promise<never> {
+  if (!isUniqueViolation(err)) throw err;
+  const existing = await findConfig(db, orgId, providerId, baseUrl);
+  if (!existing) throw err;
+  throw modelConfigExists(existing.id);
 }
 
 async function findConfig(
@@ -109,17 +139,10 @@ async function findConfig(
 
 /** A connection without `config_id` needs a configuration only a `models:write` holder creates. */
 function modelConfigRequired(providerId: string): ApiError {
-  return new ApiError({
-    status: 409,
-    code: "model_config_required",
-    title: "Conflict",
-    detail: `This organization has no configuration for provider ${providerId}: pass config_id, or ask a member who manages models to create it`,
-  });
-}
-
-/** The side of a connection: `organization` for the organization's own, `members` for a member's. */
-function sideOf(ownerUserId: string | null): ModelConfigProvidedBy {
-  return ownerUserId === null ? "organization" : "members";
+  return conflict(
+    "model_config_required",
+    `This organization has no configuration for provider ${providerId}: pass config_id, or ask a member who manages models to create it`,
+  );
 }
 
 /**
@@ -127,21 +150,15 @@ function sideOf(ownerUserId: string | null): ModelConfigProvidedBy {
  * `providedBy`: a connection of the other side, an alias in a `members` configuration.
  */
 export function modelConfigProvidedBy(providedBy: ModelConfigProvidedBy): ApiError {
-  return new ApiError({
-    status: 409,
-    title: "Conflict",
-    ...(providedBy === "organization"
-      ? {
-          code: "model_config_provided_by_organization",
-          detail:
-            "This model configuration is provided by the organization: a personal connection serves nothing there.",
-        }
-      : {
-          code: "model_config_provided_by_members",
-          detail:
-            "This model configuration is provided by each member: only a member's own connection serves it, never an organization connection or an alias.",
-        }),
-  });
+  return providedBy === "organization"
+    ? conflict(
+        "model_config_provided_by_organization",
+        "This model configuration is provided by the organization: a personal connection serves nothing there.",
+      )
+    : conflict(
+        "model_config_provided_by_members",
+        "This model configuration is provided by each member: only a member's own connection serves it, never an organization connection or an alias.",
+      );
 }
 
 /** Refuse a connection (`ownerUserId`, `null` = the organization's) of the side `providedBy` does not name. */
@@ -159,18 +176,22 @@ interface ConnectionOwner {
 }
 
 /**
- * The configuration of a non-gateway provider's family. Created when missing only for a
- * caller who may create configurations (`mayCreate`: `models:write`), provided by the side of
- * the connection that creates it — or, `create: false`, left missing (`null`) for such a caller.
- * A gateway has no implicit one, its endpoint must be chosen.
+ * What a missing family configuration becomes: created (`create`, the caller holds
+ * `models:write`), left missing (`allow`, the same caller judged without writing), or refused.
+ */
+type MissingConfig = "create" | "allow" | "refuse";
+
+/**
+ * The configuration of a non-gateway provider's family, found, or else as `missing` says;
+ * one created is provided by the side of the connection that creates it. A gateway has no
+ * implicit one, its endpoint must be chosen.
  */
 async function ensureModelConfig(
   executor: DbOrTx,
   orgId: string,
   providerId: string,
   owner: ConnectionOwner,
-  mayCreate: boolean,
-  create: boolean,
+  missing: MissingConfig,
 ): Promise<ModelConfigRow | null> {
   const configProviderId = configProviderOf(providerId);
   if (isGatewayProvider(configProviderId)) {
@@ -181,15 +202,15 @@ async function ensureModelConfig(
   }
   const existing = await findConfig(executor, orgId, configProviderId, null, "share");
   if (existing) return existing;
-  if (!mayCreate) throw modelConfigRequired(providerId);
-  if (!create) return null;
+  if (missing === "refuse") throw modelConfigRequired(providerId);
+  if (missing === "allow") return null;
   await executor
     .insert(modelConfigs)
     .values({
       orgId,
       providerId: configProviderId,
       label: deriveConfigLabel(configProviderId, null),
-      providedBy: sideOf(owner.ownerUserId),
+      providedBy: owner.ownerUserId === null ? "organization" : "members",
       createdBy: owner.userId,
     })
     .onConflictDoNothing();
@@ -209,13 +230,42 @@ function connectionProviderMismatch(providerId: string, config: ModelConfigRow):
   });
 }
 
+/** The named configuration a connection of `providerId` joins: the org's, and fit for it. */
+export async function requireConnectionConfig(
+  executor: DbOrTx,
+  orgId: string,
+  providerId: string,
+  configId: string,
+  lock?: "share",
+): Promise<ModelConfigRow> {
+  const config = await requireModelConfig(orgId, configId, executor, lock);
+  if (!connectionFitsConfig(providerId, config.providerId)) {
+    throw connectionProviderMismatch(providerId, config);
+  }
+  return config;
+}
+
+async function admitConnectionConfig(
+  executor: DbOrTx,
+  orgId: string,
+  providerId: string,
+  named: string | null | undefined,
+  owner: ConnectionOwner,
+  missing: MissingConfig,
+): Promise<ModelConfigRow | null> {
+  const config =
+    named == null
+      ? await ensureModelConfig(executor, orgId, providerId, owner, missing)
+      : await requireConnectionConfig(executor, orgId, providerId, named, "share");
+  if (config) assertConnectionSide(config.providedBy, owner.ownerUserId);
+  return config;
+}
+
 /**
  * The configuration a new connection of `providerId` owned by `ownerUserId` (`null` = the
  * organization) joins: the named one (it must be the org's and fit the provider), else the
  * provider's family configuration, found, or created when `mayCreate` (the caller holds
  * `models:write`) and it is missing. Either way it must be provided by the connection's side.
- * `create: false` judges without writing (a pairing mint): a family configuration the caller
- * may create is then `null` while missing.
  * Read `FOR SHARE`: in the transaction that inserts the connection, this holds off a concurrent
  * side or endpoint change until it commits, and {@link updateModelConfig}'s guard then sees it.
  */
@@ -226,39 +276,31 @@ export async function resolveConnectionConfig(
   named: string | null | undefined,
   owner: ConnectionOwner,
   mayCreate: boolean,
-  create?: true,
-): Promise<ModelConfigRow>;
-export async function resolveConnectionConfig(
-  executor: DbOrTx,
-  orgId: string,
-  providerId: string,
-  named: string | null | undefined,
-  owner: ConnectionOwner,
-  mayCreate: boolean,
-  create: false,
-): Promise<ModelConfigRow | null>;
-export async function resolveConnectionConfig(
-  executor: DbOrTx,
-  orgId: string,
-  providerId: string,
-  named: string | null | undefined,
-  owner: ConnectionOwner,
-  mayCreate: boolean,
-  create = true,
-): Promise<ModelConfigRow | null> {
-  let config: ModelConfigRow | null;
-  if (named == null) {
-    config = await ensureModelConfig(executor, orgId, providerId, owner, mayCreate, create);
-    if (!config) return null;
-  } else {
-    config = await loadModelConfig(orgId, named, executor, "share");
-    if (!config) throw notFound("Model configuration not found");
-    if (!connectionFitsConfig(providerId, config.providerId)) {
-      throw connectionProviderMismatch(providerId, config);
-    }
-  }
-  assertConnectionSide(config.providedBy, owner.ownerUserId);
+): Promise<ModelConfigRow> {
+  const config = await admitConnectionConfig(
+    executor,
+    orgId,
+    providerId,
+    named,
+    owner,
+    mayCreate ? "create" : "refuse",
+  );
+  if (!config) throw new Error("resolveConnectionConfig: no configuration created");
   return config;
+}
+
+/**
+ * {@link resolveConnectionConfig}'s refusals, judged without writing (a pairing mint): a missing
+ * family configuration the caller may create passes, the redeem creates it.
+ */
+export async function assertConnectionConfigAdmits(
+  orgId: string,
+  providerId: string,
+  named: string | null | undefined,
+  owner: ConnectionOwner,
+  mayCreate: boolean,
+): Promise<void> {
+  await admitConnectionConfig(db, orgId, providerId, named, owner, mayCreate ? "allow" : "refuse");
 }
 
 // ─── CRUD ──────────────────────────────────────────────────────────────────
@@ -312,10 +354,7 @@ export async function createModelConfig(
       .returning({ id: modelConfigs.id });
     return row!.id;
   } catch (err) {
-    if (!isUniqueViolation(err)) throw err;
-    const existing = await findConfig(db, orgId, providerId, baseUrl);
-    if (!existing) throw err;
-    throw modelConfigExists(existing.id);
+    return await asConfigExists(err, orgId, providerId, baseUrl);
   }
 }
 
@@ -365,8 +404,7 @@ export async function updateModelConfig(
     await inTransaction(db, async (tx) => {
       // Locked in its own statement: a connection admission holds the row FOR SHARE until it
       // commits, so the guarded UPDATE below, a later statement with a fresh snapshot, sees it.
-      const config = await loadModelConfig(orgId, id, tx, "update");
-      if (!config) throw notFound("Model configuration not found");
+      const config = await requireModelConfig(orgId, id, tx, "update");
       providerId = config.providerId;
       if (patch.baseUrl !== undefined) {
         checkBaseUrl(config.providerId, patch.baseUrl);
@@ -411,10 +449,8 @@ export async function updateModelConfig(
       if (updated.length === 0) throw await updateRefusal(tx, orgId, id, abandoned);
     });
   } catch (err) {
-    if (!isUniqueViolation(err) || baseUrl === undefined || providerId === undefined) throw err;
-    const existing = await findConfig(db, orgId, providerId, baseUrl);
-    if (!existing) throw err;
-    throw modelConfigExists(existing.id);
+    if (baseUrl === undefined || providerId === undefined) throw err;
+    await asConfigExists(err, orgId, providerId, baseUrl);
   }
   // The endpoint and the side decide what serves a model.
   clearResolvedModelCache();
@@ -461,7 +497,7 @@ async function updateRefusal(
   );
 }
 
-/** What a configuration deletion removed, for the audit trail and the pointer cleanup. */
+/** What a configuration deletion removed, for the audit trail. */
 export interface DeletedModelConfig {
   config: Pick<ModelConfigRow, "id" | "providerId" | "label">;
   connections: { id: string; providerId: string; label: string; ownerUserId: string | null }[];
@@ -469,14 +505,13 @@ export interface DeletedModelConfig {
 }
 
 /**
- * Delete a configuration with its connections and models (FK cascade) and say what went. The
- * caller clears the default pointers that named a removed model and audits each removal.
+ * Delete a configuration with its connections and models (FK cascade), and the default pointers
+ * naming a removed model, in one transaction; say what went. The caller audits each removal.
  */
 export async function deleteModelConfig(orgId: string, id: string): Promise<DeletedModelConfig> {
   const removed = await inTransaction(db, async (tx) => {
     // Locked first: a connection admitted meanwhile (`FOR SHARE`) commits before the reads below.
-    const config = await loadModelConfig(orgId, id, tx, "update");
-    if (!config) throw notFound("Model configuration not found");
+    const config = await requireModelConfig(orgId, id, tx, "update");
     const connections = await tx
       .select({
         id: modelProviderCredentials.id,
@@ -495,6 +530,11 @@ export async function deleteModelConfig(orgId: string, id: string): Promise<Dele
     await tx
       .delete(modelConfigs)
       .where(scopedWhere(modelConfigs, { orgId, extra: [eq(modelConfigs.id, id)] }));
+    await defaultModel.clearDanglingPointers(
+      orgId,
+      models.map((m) => m.id),
+      tx,
+    );
     return {
       config: { id: config.id, providerId: config.providerId, label: config.label },
       connections,
@@ -519,18 +559,17 @@ function acceptedProviders(configProviderId: string): ModelConfigInfo["accepts"]
     }));
 }
 
-/** Who reads the configurations: whether they may read the organization's credentials, and who they are. */
-interface DescribeOptions {
-  readsCredentials: boolean;
-  /** The caller's user id, for their own connection's state; `null` for a caller who is no member. */
-  userId: string | null;
-}
+/**
+ * Who reads the configurations: whether they may read the organization's credentials, and the
+ * payer whose own connection's state is read (`null`: none).
+ */
+type DescribeOptions = Pick<ModelCredentialCaller, "readsOrg" | "userId">;
 
 /**
  * The wire shape of these configurations, from three grouped reads. `needs_reconnection` is the
  * authority on whether a connection is dead. `personal_connection_count` (the distinct members
  * holding a personal connection of it, whatever its side) is given only to a caller who may read
- * the organization's credentials (`readsCredentials`).
+ * the organization's credentials (`readsOrg`).
  */
 async function describeConfigs(
   orgId: string,
@@ -597,7 +636,7 @@ async function describeConfigs(
       provided_by: config.providedBy,
       accepts: acceptedProviders(config.providerId),
       org_connection: stateOf(config.id, null),
-      personal_connection_count: options.readsCredentials ? (personalOf.get(config.id) ?? 0) : null,
+      personal_connection_count: options.readsOrg ? (personalOf.get(config.id) ?? 0) : null,
       // A personal connection serves only a `members` configuration.
       own_connection:
         options.userId === null || config.providedBy !== "members"

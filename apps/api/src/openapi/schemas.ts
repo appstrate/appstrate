@@ -2,6 +2,7 @@
 
 import { MODEL_ERROR_CATEGORIES, MODEL_ERROR_REASONS } from "@appstrate/core/model-error";
 import {
+  MODEL_CONFIG_PROVIDED_BY,
   orgOfferModeValues,
   orgRoleEnum,
   packageSourceValues,
@@ -60,6 +61,7 @@ import {
 } from "./paths/integrations.ts";
 
 const ORG_ROLES = [...orgRoleEnum.enumValues];
+const MODEL_CONFIG_CONNECTION_STATES = ["active", "needs_reconnection", "none"] as const;
 
 /** Custom space-role id pattern, the server's own `srl_`+UUID rule. */
 export const SPACE_ROLE_ID_PATTERN = SPACE_ROLE_ID_REGEX.source;
@@ -2410,7 +2412,7 @@ export const schemas = {
       },
       provided_by: {
         type: "string",
-        enum: ["organization", "members"],
+        enum: [...MODEL_CONFIG_PROVIDED_BY],
         description:
           "Whose connections serve its models. `organization` — the organization's connections, for every caller; `members` — each member's own connection, for that member only: schedules, API keys and end users cannot use its models, which never back an alias or the organization default. A connection of the other side serves nothing (`serves_model_ids: []`).",
       },
@@ -2429,13 +2431,13 @@ export const schemas = {
       },
       org_connection: {
         type: "string",
-        enum: ["active", "needs_reconnection", "none"],
+        enum: [...MODEL_CONFIG_CONNECTION_STATES],
         description:
           "`active` — a live organization connection; `needs_reconnection` — only dead ones; `none` — no organization connection.",
       },
       own_connection: {
         type: "string",
-        enum: ["active", "needs_reconnection", "none"],
+        enum: [...MODEL_CONFIG_CONNECTION_STATES],
         description:
           "The caller's own personal connections, read as `org_connection` reads the organization's, on a configuration provided by members only: `none` on one provided by the organization (a personal connection serves nothing there), and for a caller who pays with no personal connection (an API key, an end user).",
       },

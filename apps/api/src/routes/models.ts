@@ -15,6 +15,7 @@ import {
   getOrgModel,
   getOrgModelRow,
   createOrgModelInConfig,
+  findConfigModelId,
   updateOrgModel,
   deleteOrgModel,
   setDefaultModel,
@@ -45,12 +46,10 @@ import {
 } from "../services/model-providers/credentials.ts";
 import {
   assertConnectionSide,
-  loadModelConfig,
+  requireModelConfig,
   type ModelConfigRow,
 } from "../services/model-configs.ts";
 import { db } from "@appstrate/db/client";
-import { orgModels } from "@appstrate/db/schema";
-import { and, eq } from "drizzle-orm";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { logger } from "../lib/logger.ts";
 import {
@@ -233,8 +232,7 @@ type ModelCreateFields = Omit<z.infer<typeof createModelSchema>, "config_id">;
 
 /** The org's configuration a model is written under, with a registered provider. */
 async function loadModelTargetConfig(orgId: string, configId: string): Promise<ModelConfigRow> {
-  const config = await loadModelConfig(orgId, configId);
-  if (!config) throw notFound("Model configuration not found");
+  const config = await requireModelConfig(orgId, configId);
   if (!getModelProvider(config.providerId)) {
     throw invalidRequest(`Provider ${config.providerId} is not registered`, "config_id");
   }
@@ -319,16 +317,14 @@ export function createModelsRouter() {
       const { modelId } = data;
       const config = await loadModelTargetConfig(orgId, data.config_id);
       const { label, capabilities, promote } = await prepareModelCreate(orgId, config, data);
-      const id = await createOrgModelInConfig(
-        orgId,
+      const id = await createOrgModelInConfig(orgId, {
         config,
         label,
         modelId,
-        user.id,
+        userId: user.id,
         capabilities,
-        db,
         promote,
-      );
+      });
       await recordAuditFromContext(c, {
         action: "model.created",
         resourceType: "model",
@@ -475,13 +471,15 @@ export function createModelsRouter() {
         try {
           const id = await createOrgModelInConfig(
             orgId,
-            config,
-            model.label,
-            model.modelId,
-            user.id,
-            model.capabilities,
+            {
+              config,
+              label: model.label,
+              modelId: model.modelId,
+              userId: user.id,
+              capabilities: model.capabilities,
+              promote: model.promote,
+            },
             tx,
-            model.promote,
           );
           created.set(model.modelId, id);
         } catch (err) {
@@ -509,21 +507,9 @@ export function createModelsRouter() {
         await switchModel(`enable.${index}`, id, true);
       let defaultId: string | null = null;
       if (data.default_model_id !== undefined) {
-        defaultId = created.get(data.default_model_id) ?? null;
-        if (!defaultId) {
-          const [existing] = await tx
-            .select({ id: orgModels.id })
-            .from(orgModels)
-            .where(
-              and(
-                eq(orgModels.orgId, orgId),
-                eq(orgModels.configId, config.id),
-                eq(orgModels.modelId, data.default_model_id),
-                eq(orgModels.aliased, false),
-              ),
-            );
-          defaultId = existing?.id ?? null;
-        }
+        defaultId =
+          created.get(data.default_model_id) ??
+          (await findConfigModelId(tx, orgId, config.id, data.default_model_id));
         if (!defaultId) {
           refusals.push({
             field: "default_model_id",
@@ -703,9 +689,7 @@ export function createModelsRouter() {
       throw notFound("Model not found");
     }
     // The provider is the configuration's: a model never changes configuration.
-    const config = await loadModelConfig(orgId, current.configId);
-    if (!config) throw notFound("Model not found");
-    const providerId = config.providerId;
+    const providerId = current.configProviderId;
     const effectiveAlias = data.aliased ?? current.aliased;
     if (effectiveAlias) {
       throwOnAliasViolation(

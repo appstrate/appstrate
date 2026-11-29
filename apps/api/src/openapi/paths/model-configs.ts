@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { MODEL_CONFIG_PROVIDED_BY } from "@appstrate/db/schema";
 import { STD_RESPONSE_HEADERS, REQUEST_ID_ONLY_HEADERS } from "../headers.ts";
 
 const problem = {
@@ -19,6 +20,12 @@ const baseUrlProperty = {
   format: "uri",
   description:
     "The endpoint of a gateway configuration (`baseUrlOverridable` provider): required at creation for a gateway, refused (`400`, param `base_url`) for any other provider. Stored canonical (lowercase host, no trailing slash): `https://h/v1` and `https://h/v1/` are one endpoint.",
+};
+
+const labelProperty = {
+  type: "string",
+  minLength: 1,
+  maxLength: 120,
 };
 
 export const modelConfigsPaths = {
@@ -59,7 +66,7 @@ export const modelConfigsPaths = {
       tags: ["Models"],
       summary: "Create a model configuration",
       description:
-        "Create a configuration. `provider_id` is normalised to its family's representative provider (`claude-code` → `anthropic`). One configuration per family for a catalog provider, one per endpoint for a gateway: an existing one is `409 model_config_exists` with `existing_config_id`. **Permission:** `models:write`.",
+        "Create a configuration. `provider_id` is normalised to its family's representative provider (`claude-code` → `anthropic`). One configuration per family for a catalog provider, one per endpoint for a gateway. **Permission:** `models:write`.",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }],
       requestBody: {
         required: true,
@@ -76,16 +83,14 @@ export const modelConfigsPaths = {
                     "A registered provider (`GET /api/model-provider-credentials/registry`).",
                 },
                 label: {
-                  type: "string",
-                  minLength: 1,
-                  maxLength: 120,
+                  ...labelProperty,
                   description:
                     "Display name. Default: the provider's name, prefixed by a gateway's host.",
                 },
                 base_url: baseUrlProperty,
                 provided_by: {
                   type: "string",
-                  enum: ["organization", "members"],
+                  enum: [...MODEL_CONFIG_PROVIDED_BY],
                   default: "organization",
                   description:
                     "Whose connections serve its models: the organization's (for every caller) or each member's own (for that member only).",
@@ -107,7 +112,7 @@ export const modelConfigsPaths = {
         "403": { $ref: "#/components/responses/Forbidden" },
         "409": {
           description:
-            "`model_config_exists` — the organization already has this configuration; the problem body carries `existing_config_id`.",
+            "`model_config_exists` — the organization already has a configuration for this family or endpoint; the problem body carries `existing_config_id`.",
           content: problem,
         },
       },
@@ -120,7 +125,7 @@ export const modelConfigsPaths = {
       tags: ["Models"],
       summary: "Update a model configuration",
       description:
-        "Merge semantics: an absent field is left unchanged, and a body that sets none is a `400`. A gateway's `base_url` cannot change while the configuration has any connection, organization or personal (`409 model_config_has_connections`): remove them first. `provided_by` cannot change while connections of the side it leaves exist (`409 model_config_has_connections`), nor become `members` while one of its models backs an alias (`409 model_config_holds_aliases`) or is the organization default (`409 model_config_holds_default_model`). **Permission:** `models:write`.",
+        "Merge semantics: an absent field is left unchanged, and a body that sets none is a `400`. A gateway's `base_url` cannot change while the configuration has any connection, and `provided_by` cannot change while connections of the side it leaves exist, nor become `members` while one of its models backs an alias or is the organization default (`409`, see the codes below). **Permission:** `models:write`.",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }, idParam],
       requestBody: {
         required: true,
@@ -129,9 +134,9 @@ export const modelConfigsPaths = {
             schema: {
               type: "object",
               properties: {
-                label: { type: "string", minLength: 1, maxLength: 120 },
+                label: labelProperty,
                 base_url: baseUrlProperty,
-                provided_by: { type: "string", enum: ["organization", "members"] },
+                provided_by: { type: "string", enum: [...MODEL_CONFIG_PROVIDED_BY] },
               },
               minProperties: 1,
               additionalProperties: false,

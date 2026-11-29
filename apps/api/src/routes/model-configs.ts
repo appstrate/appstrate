@@ -8,10 +8,13 @@ import { listResponse } from "@appstrate/core/list-query";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { endpointUrlSchema } from "../lib/endpoint-url.ts";
-import { internalError } from "../lib/errors.ts";
+import { internalError, notFound } from "../lib/errors.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
-import { clearModelPointers } from "../services/org-models.ts";
 import { requestPayerUserId } from "../services/model-providers/credential-chain.ts";
+import {
+  credentialDeletedAudit,
+  requestModelCredentialCaller,
+} from "../services/model-providers/credentials.ts";
 import {
   createModelConfig,
   deleteModelConfig,
@@ -46,18 +49,9 @@ export const updateModelConfigSchema = z
     message: "Set at least one of label, base_url, provided_by",
   });
 
-/** Who reads the configurations: whether they read the organization's connections, and whose own connection is "own". */
-function describeOptions(c: Context<AppEnv>) {
-  return {
-    readsCredentials: c.get("permissions")?.has("model-provider-credentials:read") ?? false,
-    userId: requestPayerUserId(c),
-  };
-}
-
-async function configResponse(c: Context<AppEnv>, id: string) {
-  const config = await getModelConfigInfo(c.get("orgId"), id, describeOptions(c));
-  if (!config) throw internalError();
-  return config;
+/** The configuration as the caller reads it; `undefined` once gone (deleted meanwhile). */
+function configResponse(c: Context<AppEnv>, id: string) {
+  return getModelConfigInfo(c.get("orgId"), id, requestModelCredentialCaller(c));
 }
 
 export function createModelConfigsRouter() {
@@ -65,7 +59,7 @@ export function createModelConfigsRouter() {
 
   // GET /api/model-configs — every configuration of the organization
   router.get("/", requirePermission("models", "read"), async (c) => {
-    const configs = await listModelConfigs(c.get("orgId"), describeOptions(c));
+    const configs = await listModelConfigs(c.get("orgId"), requestModelCredentialCaller(c));
     return c.json(listResponse(configs));
   });
 
@@ -78,7 +72,9 @@ export function createModelConfigsRouter() {
       baseUrl: data.base_url,
       providedBy: data.provided_by,
     });
+    // Just inserted: a missing row is a server-side inconsistency.
     const config = await configResponse(c, id);
+    if (!config) throw internalError();
     await recordAuditFromContext(c, {
       action: "model_config.created",
       resourceType: "model_config",
@@ -112,7 +108,10 @@ export function createModelConfigsRouter() {
         ...(data.provided_by !== undefined ? { providedBy: data.provided_by } : {}),
       },
     });
-    return c.json(await configResponse(c, id));
+    // A concurrent delete may have removed it since the update.
+    const config = await configResponse(c, id);
+    if (!config) throw notFound("Model configuration not found");
+    return c.json(config);
   });
 
   // DELETE /api/model-configs/:id — delete it with its connections and models. It removes
@@ -125,26 +124,12 @@ export function createModelConfigsRouter() {
       const id = c.req.param("id")!;
       const orgId = c.get("orgId");
       const removed = await deleteModelConfig(orgId, id);
-      await clearModelPointers(
-        orgId,
-        removed.models.map((m) => m.id),
-      );
+      const payerUserId = requestPayerUserId(c);
       for (const connection of removed.connections) {
-        await recordAuditFromContext(c, {
-          action: "model_provider_credential.deleted",
-          resourceType: "model_provider_credential",
-          resourceId: connection.id,
-          before: {
-            ownerType: connection.ownerUserId === null ? "org" : "user",
-            ownerId: connection.ownerUserId,
-            providerId: connection.providerId,
-            label: connection.label,
-            configId: id,
-            ...(connection.ownerUserId !== null && connection.ownerUserId !== c.get("user").id
-              ? { breakGlass: true }
-              : {}),
-          },
-        });
+        await recordAuditFromContext(
+          c,
+          credentialDeletedAudit({ ...connection, configId: id }, payerUserId),
+        );
       }
       for (const model of removed.models) {
         await recordAuditFromContext(c, {

@@ -5,7 +5,7 @@ import type { ModelConfigProvidedBy } from "@appstrate/db/schema";
 import type { AppEnv } from "../../types/index.ts";
 import { isUserPrincipal } from "../../lib/principal.ts";
 import { lookupCatalogModel, piProviderOf, restrictsToOffer } from "../model-catalog.ts";
-import { getModelProvider } from "./registry.ts";
+import { getModelProvider, isOAuthModelProvider } from "./registry.ts";
 
 /** The catalog family a provider's models belong to (a wrapper serves its catalog provider's ids). */
 function familyOf(providerId: string): string {
@@ -56,11 +56,6 @@ export function servesModel(
   return lookupCatalogModel(def, modelId) !== null || !restrictsToOffer(def);
 }
 
-/** A subscription (oauth2) connection: never served by the LLM proxy, first in its rank. */
-function isSubscription(providerId: string): boolean {
-  return getModelProvider(providerId)?.authMode === "oauth2";
-}
-
 /** A connection of a configuration, as the serving order reads it. */
 export interface ConnectionCandidate {
   id: string;
@@ -106,20 +101,20 @@ export function candidateServes(
     connectionFitsSide(query.providedBy, c.ownerUserId) &&
     (c.ownerUserId === null || c.ownerUserId === query.payerUserId) &&
     // A subscription is a bearer swap: neither the proxy nor an alias's body rewrite runs on one.
-    !((query.viaProxy || query.aliased) && isSubscription(c.providerId)) &&
+    !((query.viaProxy || query.aliased) && isOAuthModelProvider(c.providerId)) &&
     servesModel(c.providerId, query.configProviderId, query.modelId)
   );
 }
 
 /**
  * The connections that may serve the model ({@link candidateServes}), best first: subscription
- * before API key, then oldest. Pure: no read. `connections` are the configuration's.
+ * (oauth2) before API key, then oldest. Pure: no read. `connections` are the configuration's.
  */
 export function rankCandidates<T extends ConnectionCandidate>(
   connections: readonly T[],
   query: CandidateQuery,
 ): T[] {
-  const rank = (c: T): number => (isSubscription(c.providerId) ? 0 : 1);
+  const rank = (c: T): number => (isOAuthModelProvider(c.providerId) ? 0 : 1);
   return connections
     .filter((c) => candidateServes(c, query))
     .sort((a, b) => rank(a) - rank(b) || a.createdAt.getTime() - b.createdAt.getTime());

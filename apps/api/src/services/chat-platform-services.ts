@@ -46,7 +46,7 @@ import { db } from "@appstrate/db/client";
 /**
  * Resolve the chosen chat model preset to its real upstream binding for one
  * chat turn, for the session user `userId` (their own subscription serves a model
- * the organization leaves unbound). Only oauth-subscription (authMode `oauth2`)
+ * of a configuration provided by its members). Only oauth-subscription (authMode `oauth2`)
  * models take the Pi chat-engine path; everything else returns
  * `{ subscription: false }` so the chat module binds the same engine to the
  * llm-proxy instead.

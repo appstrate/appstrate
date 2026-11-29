@@ -9,8 +9,7 @@ import { requireAnyPermission } from "../middleware/require-permission.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { importOAuthModelProviderConnection } from "../services/model-providers/oauth-flow.ts";
 import { isOAuthModelProvider } from "../services/model-providers/registry.ts";
-import { assertConnectionSide, resolveConnectionConfig } from "../services/model-configs.ts";
-import { db } from "@appstrate/db/client";
+import { assertConnectionConfigAdmits, assertConnectionSide } from "../services/model-configs.ts";
 import {
   cancelPairing,
   consumePairing,
@@ -298,14 +297,12 @@ export function createModelProvidersOAuthRouter() {
       ownerUserId = resolveCredentialOwner(c, credentialOwnerTypeSchema.parse(input.owner_type));
       // The redeem's own guards: a pairing it would refuse is never minted. The family
       // configuration is created at redeem, not here, so an abandoned pairing leaves none.
-      await resolveConnectionConfig(
-        db,
+      await assertConnectionConfigAdmits(
         orgId,
         input.providerId,
         input.config_id,
         { userId: user.id, ownerUserId },
         caller.createsConfigs,
-        false,
       );
     }
 

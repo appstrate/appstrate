@@ -2335,7 +2335,7 @@ export interface paths {
         put?: never;
         /**
          * Create a model configuration
-         * @description Create a configuration. `provider_id` is normalised to its family's representative provider (`claude-code` → `anthropic`). One configuration per family for a catalog provider, one per endpoint for a gateway: an existing one is `409 model_config_exists` with `existing_config_id`. **Permission:** `models:write`.
+         * @description Create a configuration. `provider_id` is normalised to its family's representative provider (`claude-code` → `anthropic`). One configuration per family for a catalog provider, one per endpoint for a gateway. **Permission:** `models:write`.
          */
         post: operations["createModelConfig"];
         delete?: never;
@@ -2363,7 +2363,7 @@ export interface paths {
         head?: never;
         /**
          * Update a model configuration
-         * @description Merge semantics: an absent field is left unchanged, and a body that sets none is a `400`. A gateway's `base_url` cannot change while the configuration has any connection, organization or personal (`409 model_config_has_connections`): remove them first. `provided_by` cannot change while connections of the side it leaves exist (`409 model_config_has_connections`), nor become `members` while one of its models backs an alias (`409 model_config_holds_aliases`) or is the organization default (`409 model_config_holds_default_model`). **Permission:** `models:write`.
+         * @description Merge semantics: an absent field is left unchanged, and a body that sets none is a `400`. A gateway's `base_url` cannot change while the configuration has any connection, and `provided_by` cannot change while connections of the side it leaves exist, nor become `members` while one of its models backs an alias or is the organization default (`409`, see the codes below). **Permission:** `models:write`.
          */
         patch: operations["updateModelConfig"];
         trace?: never;
@@ -8213,6 +8213,16 @@ export interface components {
         };
     };
     responses: {
+        /** @description `model_config_provided_by_organization` / `model_config_provided_by_members` — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed. */
+        ModelConfigProvidedBySideRefused: {
+            headers: {
+                "Request-Id": components["headers"]["RequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
         /** @description The selected published version's archive is missing, corrupt, or lacks the content entry its type requires (`prompt.md` for an agent, `SKILL.md` for a skill) — `version_artifact_unavailable`. Nothing is substituted for it, not even the working copy, and nothing is written. When the version is about to run (a run or schedule) and `AFPS_SIGNATURE_POLICY` is `required`, the signature gate answers first: a corrupt archive is `bundle_invalid` and an unsigned or untrusted one `bundle_signature_invalid`, both 422. An archive past the decompression ceiling answers `422 package_archive_unreadable`. */
         VersionArtifactUnavailable: {
             headers: {
@@ -18582,7 +18592,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description `model_config_exists` — the organization already has this configuration; the problem body carries `existing_config_id`. */
+            /** @description `model_config_exists` — the organization already has a configuration for this family or endpoint; the problem body carries `existing_config_id`. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18927,15 +18937,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `model_config_provided_by_organization` / `model_config_provided_by_members` — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
+            409: components["responses"]["ModelConfigProvidedBySideRefused"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalServerError"];
             503: components["responses"]["EncryptionKeyUnavailable"];
@@ -19071,15 +19073,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `model_config_provided_by_organization` / `model_config_provided_by_members` — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
+            409: components["responses"]["ModelConfigProvidedBySideRefused"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalServerError"];
             503: components["responses"]["EncryptionKeyUnavailable"];
@@ -19197,15 +19191,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `model_config_provided_by_organization` / `model_config_provided_by_members` — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
+            409: components["responses"]["ModelConfigProvidedBySideRefused"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalServerError"];
             503: components["responses"]["EncryptionKeyUnavailable"];

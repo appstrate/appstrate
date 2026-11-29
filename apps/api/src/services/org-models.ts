@@ -46,7 +46,7 @@ import {
   servesModel,
   type ConnectionCandidate,
 } from "./model-providers/credential-chain.ts";
-import { loadModelConfig, modelConfigProvidedBy, type ModelConfigRow } from "./model-configs.ts";
+import { modelConfigProvidedBy, requireModelConfig, type ModelConfigRow } from "./model-configs.ts";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import { EncryptionKeyUnavailableError } from "../lib/stored-credential.ts";
 import type { ModelApiShape, PiModelDialect } from "@appstrate/core/sidecar-types";
@@ -64,7 +64,7 @@ import {
   type Tx,
 } from "../lib/db-helpers.ts";
 import { mapFetchErrorToTestResult } from "../lib/network-error.ts";
-import { getModelProvider } from "./model-providers/registry.ts";
+import { getModelProvider, isOAuthModelProvider } from "./model-providers/registry.ts";
 import { listedModelIds } from "./model-providers/model-listing.ts";
 import { resolveOAuthTokenForSidecar } from "./model-providers/token-resolver.ts";
 import {
@@ -114,7 +114,7 @@ export function resolveModelMetadata(
  * promotion, set-default, dangling-clear) are the generic `createDefaultPointer`
  * helper — shared byte-for-byte with `org-proxies`.
  */
-const defaultModel = createDefaultPointer({
+export const defaultModel = createDefaultPointer({
   table: orgModels,
   pointerField: "defaultModelId",
   isSystem: isSystemModel,
@@ -307,7 +307,7 @@ async function pickServing<T extends ConnectionCandidate>(
     if (s === "dead") {
       dead = true;
       if (connection.ownerUserId === null) deadOrg = true;
-      if (getModelProvider(connection.providerId)?.authMode === "oauth2") deadSubscription = true;
+      if (isOAuthModelProvider(connection.providerId)) deadSubscription = true;
     }
   }
   return { served: null, dead, deadOrg, deadSubscription };
@@ -389,7 +389,7 @@ export async function listOrgModels(
   // only a row whose configuration's provider is not registered is dropped.
   const rows = joined
     .filter((j) => getModelProvider(j.configProviderId))
-    .map((j) => ({ ...j.row, ...j }));
+    .map(({ row, ...rest }) => ({ ...row, ...rest }));
 
   const connections = await listConfigConnections(orgId, [...new Set(rows.map((r) => r.configId))]);
   // A connection is read once per call, however many models it serves.
@@ -533,6 +533,7 @@ export async function getOrgModelRow(
   | {
       label: string;
       configId: string;
+      configProviderId: string;
       aliased: boolean;
       modelId: string;
       contextWindow: number | null;
@@ -544,6 +545,7 @@ export async function getOrgModelRow(
     .select({
       label: orgModels.label,
       configId: modelConfigs.id,
+      configProviderId: modelConfigs.providerId,
       aliased: orgModels.aliased,
       modelId: orgModels.modelId,
       contextWindow: orgModels.contextWindow,
@@ -594,6 +596,21 @@ async function asDuplicateModel(
   executor: DbOrTx = db,
 ): Promise<never> {
   if (!isUniqueViolation(err)) throw err;
+  const existingId = await findConfigModelId(executor, orgId, configId, modelId);
+  throw conflict(
+    "model_already_added",
+    `Model '${modelId}' is already added to this configuration`,
+    existingId ? { existing_model_id: existingId } : undefined,
+  );
+}
+
+/** The id of the (non-aliased) model `modelId` of configuration `configId`, or `null`. */
+export async function findConfigModelId(
+  executor: DbOrTx,
+  orgId: string,
+  configId: string,
+  modelId: string,
+): Promise<string | null> {
   const [existing] = await executor
     .select({ id: orgModels.id })
     .from(orgModels)
@@ -609,11 +626,7 @@ async function asDuplicateModel(
       }),
     )
     .limit(1);
-  throw conflict(
-    "model_already_added",
-    `Model '${modelId}' is already added to this configuration`,
-    existing ? { existing_model_id: existing.id } : undefined,
-  );
+  return existing?.id ?? null;
 }
 
 export interface OrgModelCapabilities {
@@ -646,21 +659,25 @@ export function configuredModel(
  * {@link orgServesModel}, since the default is only ever a model an organization connection serves.
  * An alias is judged here, on the configuration read `FOR SHARE` ({@link assertAliasServable}).
  */
+export interface CreateModelInConfigInput {
+  config: ModelConfigRow;
+  label: string;
+  modelId: string;
+  userId: string;
+  capabilities?: OrgModelCapabilities;
+  promote: boolean;
+}
+
 export async function createOrgModelInConfig(
   orgId: string,
-  config: ModelConfigRow,
-  label: string,
-  modelId: string,
-  userId: string,
-  capabilities: OrgModelCapabilities | undefined,
-  executor: DbOrTx,
-  promote: boolean,
+  { config, label, modelId, userId, capabilities, promote }: CreateModelInConfigInput,
+  executor: DbOrTx = db,
 ): Promise<string> {
   // The catch sits OUTSIDE the transaction on purpose: a failed statement
   // aborts it, so `asDuplicateModel`'s lookup could not run inside.
   try {
     return await inTransaction(executor, async (tx) => {
-      const locked = await lockConfig(tx, orgId, config.id);
+      const locked = await requireModelConfig(orgId, config.id, tx, "share");
       if (capabilities?.aliased) await assertAliasServable(tx, orgId, locked, modelId);
       const [row] = await tx
         .insert(orgModels)
@@ -699,10 +716,9 @@ export async function createOrgModel(
   configId: string,
   capabilities?: OrgModelCapabilities,
 ): Promise<string> {
-  const config = await loadModelConfig(orgId, configId);
-  if (!config) throw notFound("Model configuration not found");
+  const config = await requireModelConfig(orgId, configId);
   const promote = await orgServesModel(orgId, config, modelId, capabilities?.aliased === true);
-  return createOrgModelInConfig(orgId, config, label, modelId, userId, capabilities, db, promote);
+  return createOrgModelInConfig(orgId, { config, label, modelId, userId, capabilities, promote });
 }
 
 export async function updateOrgModel(
@@ -753,7 +769,7 @@ export async function updateOrgModel(
       if (!locked) throw notFound("Model not found");
       // A row that is an alias already stays editable (switched off, relabelled) whatever serves it now.
       if ((data.aliased ?? current.aliased) && (!current.aliased || data.modelId !== undefined)) {
-        const config = await lockConfig(tx, orgId, current.configId);
+        const config = await requireModelConfig(orgId, current.configId, tx, "share");
         await assertAliasServable(tx, orgId, config, data.modelId ?? current.modelId);
       }
       if (data.enabled === false && (await defaultModel.getDefaultId(orgId, tx)) === modelDbId) {
@@ -781,15 +797,7 @@ export async function deleteOrgModel(orgId: string, modelDbId: string): Promise<
   clearResolvedModelCache();
   // If the deleted model was the org default, clear the now-dangling pointer so
   // the resolver falls cleanly to the system cascade (no stale-id badge).
-  await defaultModel.clearDanglingPointer(orgId, modelDbId);
-}
-
-/** Clear the default pointers that still name a deleted model (a configuration's removal). */
-export async function clearModelPointers(
-  orgId: string,
-  modelDbIds: readonly string[],
-): Promise<void> {
-  for (const id of modelDbIds) await defaultModel.clearDanglingPointer(orgId, id);
+  await defaultModel.clearDanglingPointers(orgId, [modelDbId]);
 }
 
 /**
@@ -824,7 +832,7 @@ export async function seedOrgModelsForConfig(
   const promote = await orgServesModel(orgId, config, first.id, false);
 
   return db.transaction(async (tx) => {
-    const locked = await lockConfig(tx, orgId, configId);
+    const locked = await requireModelConfig(orgId, configId, tx, "share");
     const existing = await tx
       .select({ id: orgModels.id })
       .from(orgModels)
@@ -954,19 +962,9 @@ export async function orgServesModel(
 }
 
 /**
- * `config` read `FOR SHARE` in the writing transaction: a concurrent side change
- * (`updateModelConfig`, `FOR UPDATE`) waits for it, or commits first and is seen here.
- */
-async function lockConfig(tx: Tx, orgId: string, configId: string): Promise<ModelConfigRow> {
-  const config = await loadModelConfig(orgId, configId, tx, "share");
-  if (!config) throw notFound("Model configuration not found");
-  return config;
-}
-
-/**
  * An alias lives in an `organization` configuration (409) and is served by an organization
- * API-key connection of it (400): the ranking's own rule. `config` is read under
- * {@link lockConfig}; reads the connections, decrypts nothing.
+ * API-key connection of it (400): the ranking's own rule. `config` is read `FOR SHARE`
+ * in the writing transaction (a concurrent side change waits for it); reads the connections, decrypts nothing.
  */
 async function assertAliasServable(
   tx: Tx,
@@ -986,7 +984,7 @@ async function assertAliasServable(
 
 /**
  * The write half of {@link setDefaultModel}, inside the caller's transaction: refuses a disabled
- * row (read under its lock) or one of a `members` configuration (read under {@link lockConfig}),
+ * row (read under its lock) or one of a `members` configuration (read `FOR SHARE`),
  * then stores the pointer. `custom` says the id is one of the org's
  * rows (a system id is trusted via the registry). The dead-credential check is the caller's,
  * made before the transaction — it decrypts, which no transaction should wait on.
@@ -1014,7 +1012,7 @@ export async function writeDefaultModel(
     }
     if (
       locked?.configId &&
-      (await lockConfig(tx, orgId, locked.configId)).providedBy === "members"
+      (await requireModelConfig(orgId, locked.configId, tx, "share")).providedBy === "members"
     ) {
       throw defaultNeedsOrgConnection("members");
     }
@@ -1070,8 +1068,8 @@ export interface ResolvedModel extends Pick<
   label: string;
   /**
    * Whose credential serves inference: the platform's (`system`, SYSTEM_PROVIDER_KEYS),
-   * an organization's (`org`), a member's own (`user`), or `null` for an unbound
-   * model that no credential serves for this caller.
+   * an organization's (`org`), a member's own (`user`), or `null` when no connection
+   * of the configuration's side serves this caller.
    */
   credentialSource: ModelPayer | null;
   /** The member whose own credential serves the call — set iff credentialSource === "user". */
@@ -1103,7 +1101,7 @@ export interface ResolvedModel extends Pick<
    * and the sidecar only swaps the bearer.
    */
   accountId?: string;
-  /** `model_provider_credentials` row id — passed to the sidecar so it can pull fresh OAuth tokens at request time. Unset for system (env-driven) keys and unbound models. */
+  /** `model_provider_credentials` row id — passed to the sidecar so it can pull fresh OAuth tokens at request time. Unset for system (env-driven) keys and models no connection serves for the caller. */
   credentialId?: string;
 }
 
@@ -1132,8 +1130,8 @@ interface DbModelCredentials {
 }
 
 /**
- * The credential a resolved model is served with; no `credentialId` for an unbound
- * model, an `ownerUserId` for a member's own credential.
+ * The credential a resolved model is served with; no `credentialId` when no connection of its
+ * configuration's side serves the caller, an `ownerUserId` for a member's own.
  */
 interface ServingCredentials extends DbModelCredentials {
   credentialId?: string;

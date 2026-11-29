@@ -358,8 +358,8 @@ interface CreateApiKeyCredentialInput {
   label: string;
   providerId: string;
   apiKey: string;
-  /** The configuration it serves, named by the request's `config_id`; absent = its provider's family configuration. */
-  configId?: string;
+  /** The configuration it serves, named by the request's `config_id`; absent or `null` = its provider's family configuration. */
+  configId?: string | null;
   /** The caller holds `models:write`: a missing family configuration is created for it. */
   mayCreateConfig: boolean;
   /** The member who owns a personal credential; `null` = organization credential. */
@@ -393,8 +393,12 @@ export async function createApiKeyCredential(
     },
     // A personal key is written under its owner's membership lock, the one the
     // organization exit holds while it deletes their credentials, so a credential
-    // created during the exit cannot outlive it.
+    // created during the exit cannot outlive it. Member first, then configuration:
+    // the order of {@link createOAuthCredential}.
     async (tx) => {
+      if (ownerUserId && !(await lockOrgMember(tx, input.orgId, ownerUserId))) {
+        throw forbidden("Not a member of this organization");
+      }
       const { id: configId } = await resolveConnectionConfig(
         tx,
         input.orgId,
@@ -403,9 +407,6 @@ export async function createApiKeyCredential(
         input,
         input.mayCreateConfig,
       );
-      if (ownerUserId && !(await lockOrgMember(tx, input.orgId, ownerUserId))) {
-        throw forbidden("Not a member of this organization");
-      }
       return configId;
     },
     executor,
@@ -441,8 +442,8 @@ export interface CreateOAuthCredentialInput {
   ownerUserId: string | null;
   label: string;
   providerId: string;
-  /** The configuration it serves; absent = its provider's family configuration. */
-  configId?: string;
+  /** The configuration it serves; absent or `null` = its provider's family configuration. */
+  configId?: string | null;
   accessToken: string;
   refreshToken: string;
   /** Epoch ms. `null` / unset = unknown expiry (sidecar treats as "always refresh"). */
@@ -870,19 +871,6 @@ export async function dedupeCredentialLabel(
 }
 
 /**
- * Default label: `<host> · <displayName>` for a connection of a gateway configuration,
- * the display name otherwise. A base label — run it through {@link dedupeCredentialLabel}.
- */
-export function deriveCredentialLabel(
-  cfg: Pick<ModelProviderDefinition, "displayName" | "baseUrlOverridable">,
-  configBaseUrl: string | null,
-): string {
-  if (!cfg.baseUrlOverridable || !configBaseUrl) return cfg.displayName;
-  const host = URL.parse(configBaseUrl)?.host;
-  return host ? `${host} · ${cfg.displayName}` : cfg.displayName;
-}
-
-/**
  * Persist refreshed OAuth tokens. Called by the refresh sweep / on-demand
  * resolver after a successful upstream refresh. Preserves blob fields the
  * upstream didn't return (e.g. `email`, `accountId` when not rotated).
@@ -1193,6 +1181,37 @@ export async function deleteModelProviderCredential(
   return deleted;
 }
 
+/**
+ * The audit event of a removed connection: `breakGlass` when it was a member's personal one
+ * and `payerUserId` (`requestPayerUserId`, `null` for a delegate) is not that member.
+ */
+export function credentialDeletedAudit(
+  connection: {
+    id: string;
+    ownerUserId: string | null;
+    providerId: string;
+    label: string;
+    configId?: string;
+  },
+  payerUserId: string | null,
+) {
+  return {
+    action: "model_provider_credential.deleted",
+    resourceType: "model_provider_credential",
+    resourceId: connection.id,
+    before: {
+      ownerType: connection.ownerUserId === null ? "org" : "user",
+      ownerId: connection.ownerUserId,
+      providerId: connection.providerId,
+      label: connection.label,
+      ...(connection.configId !== undefined ? { configId: connection.configId } : {}),
+      ...(connection.ownerUserId !== null && connection.ownerUserId !== payerUserId
+        ? { breakGlass: true }
+        : {}),
+    },
+  };
+}
+
 // ─── Aggregated UI surface (system env-driven + DB) ────────────────────────
 
 /**
@@ -1246,14 +1265,9 @@ export async function listOrgModelProviderCredentials(
         ],
       }),
     );
+  const connections = rows.map(({ credential, ...rest }) => ({ ...credential, ...rest }));
   // The serving order's own rule, a personal connection paying for its owner.
-  const servedBy = (r: {
-    providerId: string;
-    ownerUserId: string | null;
-    configId: string;
-    configProviderId: string;
-    providedBy: ModelConfigProvidedBy;
-  }) =>
+  const servedBy = (r: (typeof connections)[number]) =>
     models
       .filter(
         (m) =>
@@ -1291,16 +1305,7 @@ export async function listOrgModelProviderCredentials(
 
   return mergeSystemAndDb({
     system,
-    rows: rows.map(
-      ({ credential, ownerName, configId, configProviderId, configBaseUrl, providedBy }) => ({
-        ...credential,
-        ownerName,
-        configId,
-        configProviderId,
-        configBaseUrl,
-        providedBy,
-      }),
-    ),
+    rows: connections,
     mapSystem: (id, def): ModelProviderCredentialInfo => {
       const provider = getModelProvider(def.providerId);
       const aliasOnly = aliasOnlySystemCredentials.has(id);
