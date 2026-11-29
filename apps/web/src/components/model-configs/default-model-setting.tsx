@@ -83,7 +83,7 @@ export function DefaultModelSetting({
                 <AlertDescription>{labels.reasons[unserved]}</AlertDescription>
               </Alert>
             )}
-            {current && membersProvide && (
+            {membersProvide && (
               <Alert variant="warning" size="sm" data-testid="default-model-members">
                 <AlertTitle>{t("modelConfigs.default.membersProvide")}</AlertTitle>
                 <AlertDescription>{t("modelConfigs.default.membersProvideHint")}</AlertDescription>

@@ -236,7 +236,7 @@ export function seedModelsBody(configId: string, modelIds: readonly string[]): S
 }
 
 /**
- * The organization default's choices (`organizationDefault`): a model of an `organization`
+ * The organization default's choices (audience `organizationDefault`): a model of an `organization`
  * configuration counts as served only when `GET /api/models` says an organization connection
  * serves it (`billed_to: "org"`, the computation `assertOrgServesDefault` repeats), the others
  * staying greyed with their reason; a model of a `members` configuration is served to each member
@@ -257,7 +257,7 @@ export function defaultModelGroups(
           ? ("org" as const)
           : null,
     }));
-  return groupModelsForPicker(candidates, { configs, organizationDefault: true });
+  return groupModelsForPicker(candidates, { configs, audience: "organizationDefault" });
 }
 
 type UpdateConfigBody =

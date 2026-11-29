@@ -96,14 +96,14 @@ export interface PickerContext {
   configs?: readonly PickerConfig[];
   /** The caller may add or reconnect a connection of their own (`model-provider-credentials:connect`). */
   canConnect?: boolean;
-  /** A schedule runs alone: no member pays, so only an organization connection serves it. */
-  scheduled?: boolean;
   /**
-   * The organization's default model, served to every member rather than to the caller: an
-   * `organization` configuration's model by an organization connection, a `members` one's by each
-   * member's own, whatever the caller holds.
+   * Who the call is for, when it is not the caller's own (absent: the caller pays). `schedule` — it
+   * runs alone: no member pays, so only an organization connection serves it. `organizationDefault`
+   * — the organization's default model, served to every member: an `organization` configuration's
+   * model by an organization connection, a `members` one's by each member's own, whatever the
+   * caller holds.
    */
-  organizationDefault?: boolean;
+  audience?: "schedule" | "organizationDefault";
 }
 
 const KIND_ORDER = { org: 0, personal: 1, system: 2 } as const;
@@ -180,9 +180,8 @@ function place(model: PickerModel, context: PickerContext): Placement {
   // caller says it is one), so what the caller holds is beside the point when the call is not
   // theirs: a schedule, which no member pays for, is never served; the organization default is
   // served to each member by their own connection.
-  const scheduled = context.scheduled === true;
   if (
-    (scheduled || context.organizationDefault === true) &&
+    context.audience !== undefined &&
     (model.billed_to === "user" || config?.provided_by === "members")
   ) {
     return {
@@ -191,7 +190,7 @@ function place(model: PickerModel, context: PickerContext): Placement {
       name: config?.label ?? model.provider_name ?? null,
       subscription: false,
       needs: null,
-      blocked: scheduled ? "membersProvide" : null,
+      blocked: context.audience === "schedule" ? "membersProvide" : null,
     };
   }
 

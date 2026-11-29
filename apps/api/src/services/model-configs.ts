@@ -554,7 +554,8 @@ type DescribeOptions = Pick<ModelCredentialCaller, "readsOrg" | "userId">;
 /**
  * The agents (distinct packages) a switched-on space placement pins on a model of these
  * configurations, and the enabled schedules of an agent active in their space whose effective
- * model is one: its override, else its placement's pin (the scheduler's rule). A pin is the text
+ * model is one: its override, else its placement's pin, else the organization default (the
+ * scheduler's rule). A pin is the text
  * `org_models.id::text`, as the default model's.
  */
 function pinnedCounts(orgId: string, ids: string[]) {

@@ -173,7 +173,7 @@ describe("groupModelsForPicker", () => {
         credentials: [myKey],
         configs,
         canConnect: true,
-        scheduled: true,
+        audience: "schedule",
       });
       const blocked = groups.flatMap((g) => g.entries).filter((e) => e.blocked);
       expect(blocked.map((e) => [e.model.id, e.blocked])).toEqual([
@@ -191,7 +191,7 @@ describe("groupModelsForPicker", () => {
         credentials: [],
         configs,
         canConnect: true,
-        scheduled: true,
+        audience: "schedule",
       });
       expect(group!.needs).toBeNull();
       expect(group!.entries[0]!.blocked).toBe("membersProvide");
@@ -204,7 +204,7 @@ describe("groupModelsForPicker", () => {
         credentials: [myKey],
         configs,
         canConnect: true,
-        organizationDefault: true,
+        audience: "organizationDefault",
       });
       expect(groups.flatMap((g) => g.entries).filter((e) => e.blocked)).toEqual([]);
       expect(groups.find((g) => g.key === "members:cfg_anthropic")).toMatchObject({
@@ -220,7 +220,7 @@ describe("groupModelsForPicker", () => {
         credentials: [],
         configs,
         canConnect: true,
-        organizationDefault: true,
+        audience: "organizationDefault",
       });
       expect(group!.needs).toBeNull();
       expect(group!.entries[0]!.blocked).toBeNull();
@@ -229,7 +229,7 @@ describe("groupModelsForPicker", () => {
     it("blocks an organization configuration's model by its organization connection", () => {
       const [group] = groupModelsForPicker([{ ...mistral, billed_to: null }], {
         configs: [{ ...mistralConfig, org_connection: "none" }],
-        organizationDefault: true,
+        audience: "organizationDefault",
       });
       expect(group).toMatchObject({ kind: "org", name: "Mistral" });
       expect(group!.entries[0]!.blocked).toBe("orgConnectionMissing");
