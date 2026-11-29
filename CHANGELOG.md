@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Operators
+
+- `deploy/docker-compose.yml` gains a one-shot service, `appstrate-data-scripts`, between `appstrate-migrate` and the platform (#2461). With `MIGRATIONS_DATA_SCRIPTS` unset — production — it exits at once and nothing changes: a pending one-off data script still makes boot refuse until an operator runs it. A deployment whose data is disposable (staging) sets `MIGRATIONS_DATA_SCRIPTS=apply-disposable-data` to have each pending script applied before the platform starts (`docs/deployment/STAGING.md`). A compose file copied from an older release keeps working without it.
+
 ### Upgrade and client changes
 
 - Remote MCP integrations are now a closed catalog by default. On a remote integration whose manifest neither declares a tool in `tools_policy` nor sets `allow_undeclared_tools: true`, an agent keeps only the tools a space has approved. A run that selects any other tool continues without it and is marked degraded (`definition_not_approved`). Saving or publishing such an agent is refused until the tool is approved. After the upgrade, for each such integration, open its **Tools** tab, select **Read the server again**, then approve the tools under **Tools to review** in every space that uses them. To keep every listed tool usable without approval, publish a version of the integration that declares them or sets `allow_undeclared_tools: true`. Before deploying, run the read-only `bun run audit:undeclared-tools` (`--json` for a machine-readable report): it lists the agents that select an undeclared tool on a closed remote catalog, which lose that tool at deploy until it is approved or declared, and the tools servers list that no package declares, system integrations included. That second half reads the tool snapshots, a table this release creates: before the deploy it reports "No snapshot table yet" (`snapshotTable: false` in JSON) and runs after the deploy. See [Remote Tool Approvals](docs/site/integrations/remote-tool-approvals.mdx).
