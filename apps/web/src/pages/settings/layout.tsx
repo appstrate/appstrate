@@ -69,7 +69,6 @@ const RAIL_PLACEHOLDER: { scope: SettingsScope; labelKey: string; rows: number }
 
 interface ScopeNavigationProps {
   section: UnifiedSettingsSection;
-  separated: boolean;
   activeItem?: UnifiedSettingsNavItem;
   contextSelector?: ReactNode;
   label: (key: string) => string;
@@ -79,14 +78,13 @@ interface ScopeNavigationProps {
 
 function ScopeNavigation({
   section,
-  separated,
   activeItem,
   contextSelector,
   label,
   asList,
 }: ScopeNavigationProps) {
   return (
-    <RailGroup title={label(section.labelKey)} separated={separated}>
+    <RailGroup title={label(section.labelKey)}>
       {contextSelector}
       <nav className="mt-1.5 flex flex-col gap-0.5" aria-label={label(section.labelKey)}>
         {section.items.map((item) => (
@@ -177,13 +175,13 @@ export function UnifiedSettingsLayout() {
   // The groups and the rail's foot: beside the page from `md` up, the page itself on a phone.
   const sectionList = (asList: boolean) => (
     <>
-      <div className="flex-1">
+      {/* One run of groups, no rule between them: a group's title marks its scope. */}
+      <div className="flex-1 [&>section+section]:pt-0">
         {ready
-          ? sections.map((section, index) => (
+          ? sections.map((section) => (
               <ScopeNavigation
                 key={section.scope}
                 section={section}
-                separated={index > 0}
                 activeItem={activeItem}
                 contextSelector={selectors[section.scope]}
                 label={label}
@@ -192,8 +190,8 @@ export function UnifiedSettingsLayout() {
             ))
           : // Entries are gated per space, so none exists until the permissions
             // land: hold each group's place rather than insert rows later.
-            inSurface(RAIL_PLACEHOLDER, surface).map((group, index) => (
-              <RailGroup key={group.scope} title={label(group.labelKey)} separated={index > 0}>
+            inSurface(RAIL_PLACEHOLDER, surface).map((group) => (
+              <RailGroup key={group.scope} title={label(group.labelKey)}>
                 {selectors[group.scope]}
                 <div className="mt-1.5 flex flex-col gap-0.5" aria-hidden>
                   {Array.from({ length: group.rows }, (_, i) => (
