@@ -92,6 +92,7 @@ export const updateSchema = z
   .object({
     label: z.string().min(1).optional(),
     api_key: z.string().min(1).optional(),
+    suspended: z.boolean().optional(),
   })
   .strict();
 
@@ -578,6 +579,7 @@ export function createModelProviderCredentialsRouter() {
       await updateModelProviderCredential(caller, id, {
         label: data.label,
         apiKey: data.api_key,
+        suspended: data.suspended,
       });
       await recordAuditFromContext(c, {
         action: "model_provider_credential.updated",
@@ -586,6 +588,7 @@ export function createModelProviderCredentialsRouter() {
         after: {
           ...(data.label !== undefined ? { label: data.label } : {}),
           ...(data.api_key !== undefined ? { rotated: true } : {}),
+          ...(data.suspended !== undefined ? { suspended: data.suspended } : {}),
         },
       });
       // Return the bare updated resource (non-secret

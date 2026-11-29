@@ -252,6 +252,7 @@ column model_provider_credentials.owner_user_id text
 column model_provider_credentials.provider_id text not null
 column model_provider_credentials.refresh_checked_at timestamp with time zone
 column model_provider_credentials.refresh_failure_count integer not null default 0
+column model_provider_credentials.suspended boolean not null default false
 column model_provider_credentials.updated_at timestamp with time zone not null default now()
 column model_provider_pairings.config_id uuid
 column model_provider_pairings.consumed_at timestamp with time zone

@@ -44,6 +44,7 @@ import {
   useModelProviderCredentials,
   useProvidersRegistry,
   useRenameModelProviderCredential,
+  useSuspendModelProviderCredential,
   type ModelProviderCredentialInfo,
   type ProviderRegistryEntry,
 } from "../../hooks/use-model-provider-credentials";
@@ -70,6 +71,7 @@ export function PreferencesModelsPage() {
   const registryQuery = useProvidersRegistry();
   const registry = registryQuery.data;
   const renameCredential = useRenameModelProviderCredential();
+  const suspendCredential = useSuspendModelProviderCredential();
 
   const [connecting, setConnecting] = useState<ConnectionFormTarget | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ModelProviderCredentialInfo | null>(null);
@@ -111,6 +113,7 @@ export function PreferencesModelsPage() {
               onConnect={(choice) => setConnecting({ kind: "create", config, choice })}
               onRename={renameCredential}
               onReplace={(credential) => setConnecting({ kind: "edit", credential })}
+              onSuspend={suspendCredential}
               onDelete={setConfirmDelete}
             />
           ))}
@@ -137,6 +140,7 @@ function PersonalConfigRow({
   onConnect,
   onRename,
   onReplace,
+  onSuspend,
   onDelete,
 }: {
   config: ModelConfigInfo;
@@ -148,6 +152,7 @@ function PersonalConfigRow({
   onConnect: (choice: ConnectChoice) => void;
   onRename: (credential: ModelProviderCredentialInfo, label: string) => Promise<void>;
   onReplace: (credential: ModelProviderCredentialInfo) => void;
+  onSuspend: (credential: ModelProviderCredentialInfo, suspended: boolean) => void;
   onDelete: (credential: ModelProviderCredentialInfo) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
@@ -165,7 +170,12 @@ function PersonalConfigRow({
         : "connect";
   // `mine` and `unused` never coexist: one menu.
   const actions: MenuAction[] = mine
-    ? connectionActions(t, mine, { onRename: () => setRenaming(true), onReplace, onDelete })
+    ? connectionActions(t, mine, {
+        onRename: () => setRenaming(true),
+        onReplace,
+        onSuspend,
+        onDelete,
+      })
     : unused.map((credential) => ({
         id: `delete-${credential.id}`,
         icon: Trash2,
@@ -249,4 +259,5 @@ const ORG_SERVING: Record<ConfigState, string> = {
   active: "modelConfigs.preferences.servedByOrg",
   connect: "modelConfigs.preferences.servedByOrgMissing",
   reconnect: "modelConfigs.preferences.servedByOrgDead",
+  suspended: "modelConfigs.preferences.servedByOrgSuspended",
 };

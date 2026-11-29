@@ -48,6 +48,7 @@ export function connectionFixture(
     created_by: null,
     allowed_actions: ["edit", "delete", "test"],
     config_id: "cfg_1",
+    suspended: false,
     serves_model_ids: [],
     needs_reconnection: false,
     createdAt: CREATED,

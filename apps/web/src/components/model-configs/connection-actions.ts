@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { TFunction } from "i18next";
-import { FlaskConical, KeyRound, Link2, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import {
+  FlaskConical,
+  KeyRound,
+  Link2,
+  Pause,
+  Pencil,
+  Play,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import type { ModelProviderCredentialInfo } from "../../hooks/use-model-provider-credentials";
 import type { MenuAction } from "../../lib/menu-action";
 import type { ConnectChoice } from "../../lib/model-configs";
@@ -10,12 +19,14 @@ export interface ConnectionDeeds {
   onRename: (credential: ModelProviderCredentialInfo, label: string) => Promise<void>;
   /** A new key, or a subscription re-paired. */
   onReplace: (credential: ModelProviderCredentialInfo) => void;
+  /** Set it aside (the next connection serves) or resume it. */
+  onSuspend: (credential: ModelProviderCredentialInfo, suspended: boolean) => void;
   onDelete: (credential: ModelProviderCredentialInfo) => void;
 }
 
 /**
- * A connection's menu, each entry where its `allowed_actions` hold it. `onRename` and `onTest`
- * left out drop their entry.
+ * A connection's menu, each entry where its `allowed_actions` hold it. `onRename`, `onTest` and
+ * `onSuspend` left out drop their entry.
  */
 export function connectionActions(
   t: TFunction,
@@ -23,6 +34,7 @@ export function connectionActions(
   deeds: Pick<ConnectionDeeds, "onReplace" | "onDelete"> & {
     onRename?: () => void;
     onTest?: () => void;
+    onSuspend?: ConnectionDeeds["onSuspend"];
   },
 ): MenuAction[] {
   const allowed = new Set(credential.allowed_actions);
@@ -50,6 +62,18 @@ export function connectionActions(
       label: t("credentials.test", { ns: "settings" }),
       onSelect: deeds.onTest,
       hidden: !deeds.onTest || !allowed.has("test"),
+    },
+    {
+      id: "suspend",
+      icon: credential.suspended ? Play : Pause,
+      label: t(
+        credential.suspended
+          ? "modelConfigs.connections.resume"
+          : "modelConfigs.connections.suspend",
+        { ns: "settings" },
+      ),
+      onSelect: () => deeds.onSuspend?.(credential, !credential.suspended),
+      hidden: !deeds.onSuspend || !allowed.has("edit"),
     },
     {
       id: "delete",

@@ -42,22 +42,52 @@ export function systemModels(models: readonly OrgModelInfo[]): OrgModelInfo[] {
  * A row's state, from the providing side's connections. Provided by each member: the caller's own
  * first, else `active` once a member's connection the caller reads (`personal`) is live.
  */
-export type ConfigState = "active" | "connect" | "reconnect";
+export type ConfigState = "active" | "connect" | "reconnect" | "suspended";
 
 export function configState(
   config: Pick<ModelConfigInfo, "provided_by" | "org_connection" | "own_connection">,
-  personal: readonly Pick<ModelProviderCredentialInfo, "needs_reconnection">[],
+  personal: readonly Pick<ModelProviderCredentialInfo, "needs_reconnection" | "suspended">[],
 ): ConfigState {
   if (config.provided_by === "organization") return orgState(config);
   const own = stateOf(config.own_connection);
   if (own) return own;
-  return personal.some((c) => !c.needs_reconnection) ? "active" : "connect";
+  return personal.some(inService) ? "active" : "connect";
 }
 
-/** A connection summary (`active` / `needs_reconnection` / `none`) as a row state; `null` for none. */
+/** A connection summary (`ModelConfigInfo.org_connection`) as a row state; `null` for none. */
 function stateOf(connection: ModelConfigInfo["org_connection"]): ConfigState | null {
   if (connection === "active") return "active";
+  if (connection === "suspended") return "suspended";
   return connection === "needs_reconnection" ? "reconnect" : null;
+}
+
+/** A connection that serves now: neither dead nor suspended. */
+function inService(
+  connection: Pick<ModelProviderCredentialInfo, "needs_reconnection" | "suspended">,
+): boolean {
+  return !connection.needs_reconnection && !connection.suspended;
+}
+
+/**
+ * The place of each connection in service among its owner's, from 1: the one that serves, then
+ * the ones tried when it stops. `connections` are one side's, in the server's order (the order
+ * they are tried). An owner with a single connection in service gets no place: nothing to order.
+ */
+export function servingPlaces(
+  connections: readonly Pick<
+    ModelProviderCredentialInfo,
+    "id" | "owner_id" | "needs_reconnection" | "suspended"
+  >[],
+): Map<string, number> {
+  const byOwner = new Map<string | null, string[]>();
+  for (const connection of connections.filter(inService)) {
+    byOwner.set(connection.owner_id, [...(byOwner.get(connection.owner_id) ?? []), connection.id]);
+  }
+  const places = new Map<string, number>();
+  for (const ids of byOwner.values()) {
+    if (ids.length > 1) ids.forEach((id, index) => places.set(id, index + 1));
+  }
+  return places;
 }
 
 /** The organization's connections of a configuration, as a row state. */
@@ -197,6 +227,11 @@ export function keyUpdateBody(apiKey: string): UpdateConnectionBody {
   return { api_key: apiKey.trim() };
 }
 
+/** `PATCH /api/model-provider-credentials/{id}` of « Suspendre » / « Réactiver ». */
+export function connectionSuspendBody(suspended: boolean): UpdateConnectionBody {
+  return { suspended };
+}
+
 /** `PATCH /api/model-provider-credentials/{id}` of a rename: the label alone. */
 export function connectionLabelBody(label: string): UpdateConnectionBody {
   return { label: label.trim() };
@@ -306,7 +341,11 @@ export function providedByRefusalOf(
  */
 type PersonalServing =
   | { by: "org"; state: ConfigState; unused: ModelProviderCredentialInfo[] }
-  | { by: "mine"; connection: ModelProviderCredentialInfo; state: "active" | "reconnect" }
+  | {
+      by: "mine";
+      connection: ModelProviderCredentialInfo;
+      state: "active" | "reconnect" | "suspended";
+    }
   | { by: "none" };
 
 export function personalServing(
@@ -317,11 +356,10 @@ export function personalServing(
   if (config.provided_by === "organization") {
     return { by: "org", state: orgState(config), unused: mine };
   }
-  const live = preferSubscription(
-    mine.filter((c) => !c.needs_reconnection),
-    (c) => c.authMode === "oauth2",
-  );
+  const live = preferSubscription(mine.filter(inService), (c) => c.authMode === "oauth2");
   if (live) return { by: "mine", connection: live, state: "active" };
-  if (mine[0]) return { by: "mine", connection: mine[0], state: "reconnect" };
+  const dead = mine.find((c) => !c.suspended);
+  if (dead) return { by: "mine", connection: dead, state: "reconnect" };
+  if (mine[0]) return { by: "mine", connection: mine[0], state: "suspended" };
   return { by: "none" };
 }

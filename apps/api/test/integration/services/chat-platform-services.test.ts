@@ -285,6 +285,21 @@ describe("resolveChatModel", () => {
     expect(await resolveChatModel(ctx.orgId, presetId, member.user.id)).toMatchObject({
       subscription: true,
       model: { credentialId: orgSubscription.id, accessToken: "org-token" },
+      connectionLabel: "Organization subscription",
+    });
+  });
+
+  it("names the API key that serves a gateway turn", async () => {
+    const key = await seedOrgModelProviderKey({
+      orgId: ctx.orgId,
+      providerId: "openai",
+      label: "Organization key",
+    });
+    const presetId = await createOrgModel(ctx.orgId, "GPT", "gpt-5.5", ctx.user.id, key.configId!);
+
+    expect(await resolveChatModel(ctx.orgId, presetId, ctx.user.id)).toEqual({
+      subscription: false,
+      connectionLabel: "Organization key",
     });
   });
 

@@ -228,6 +228,11 @@ export type EnrichedRun = RunWireDto & {
   end_user_name: string | null;
   api_key_name: string | null;
   schedule_name: string | null;
+  /**
+   * Name of the model connection the run was launched on (`modelCredentialId`); `null` for a
+   * built-in or aliased model, an unserved one, and once that connection is deleted.
+   */
+  model_connection_label: string | null;
   /** Connections resolved for this run, for the "connexions utilisées" panel. Null when the agent declares no integrations. */
   connections_used: RunConnectionUsed[] | null;
   /** In declaration order; null when the run recorded none (no connection resolution ran). */
@@ -1219,9 +1224,14 @@ export interface ModelProviderCredentialInfo {
   /** The model configuration this connection serves; `null` for a built-in credential. */
   config_id: string | null;
   /**
+   * Set aside by whoever may `edit` it: it serves no call, the next connection of its
+   * configuration does, until it is resumed. Always `false` for a built-in credential.
+   */
+  suspended: boolean;
+  /**
    * The models of its configuration this connection can serve (`servesModel`: a
-   * subscription serves only its catalog's ids); `[]` for a built-in credential and for a
-   * connection of the side its configuration's `provided_by` does not name (it serves nothing).
+   * subscription serves only its catalog's ids); `[]` for a built-in credential, a suspended
+   * connection, and one of the side its configuration's `provided_by` does not name.
    */
   serves_model_ids: string[];
   created_by: string | null;
@@ -1230,7 +1240,7 @@ export interface ModelProviderCredentialInfo {
 }
 
 /** The state of one side's connections of a model configuration (`ModelConfigInfo`). */
-export type ModelConfigConnectionState = "active" | "needs_reconnection" | "none";
+export type ModelConfigConnectionState = "active" | "needs_reconnection" | "suspended" | "none";
 
 /** Which side's connections serve a configuration's models. */
 export type { ModelConfigProvidedBy };

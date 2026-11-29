@@ -62,6 +62,8 @@ export interface ConnectionCandidate {
   providerId: string;
   ownerUserId: string | null;
   createdAt: Date;
+  /** Set aside by whoever manages it: it serves nothing until resumed. */
+  suspended: boolean;
 }
 
 /**
@@ -106,18 +108,23 @@ export function candidateServes(
   );
 }
 
+/** The serving order: subscription (oauth2) before API key, then oldest. */
+export function compareServingOrder(
+  a: Pick<ConnectionCandidate, "providerId" | "createdAt">,
+  b: Pick<ConnectionCandidate, "providerId" | "createdAt">,
+): number {
+  const rank = (c: typeof a): number => (isOAuthModelProvider(c.providerId) ? 0 : 1);
+  return rank(a) - rank(b) || a.createdAt.getTime() - b.createdAt.getTime();
+}
+
 /**
- * The connections that may serve the model ({@link candidateServes}), best first: subscription
- * (oauth2) before API key, then oldest. Pure: no read. `connections` are the configuration's.
+ * The connections that may serve the model ({@link candidateServes}), in
+ * {@link compareServingOrder}. Pure: no read. `connections` are the configuration's.
  */
-export function rankCandidates<T extends ConnectionCandidate>(
-  connections: readonly T[],
-  query: CandidateQuery,
-): T[] {
-  const rank = (c: T): number => (isOAuthModelProvider(c.providerId) ? 0 : 1);
-  return connections
-    .filter((c) => candidateServes(c, query))
-    .sort((a, b) => rank(a) - rank(b) || a.createdAt.getTime() - b.createdAt.getTime());
+export function rankCandidates<
+  T extends Pick<ConnectionCandidate, "providerId" | "ownerUserId" | "createdAt">,
+>(connections: readonly T[], query: CandidateQuery): T[] {
+  return connections.filter((c) => candidateServes(c, query)).sort(compareServingOrder);
 }
 
 /**

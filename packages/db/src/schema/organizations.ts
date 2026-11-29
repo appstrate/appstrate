@@ -399,6 +399,11 @@ export const modelProviderCredentials = pgTable(
     // NULL on a flagged row = died before they were recorded; NULL whenever not flagged.
     needsReconnectionCause: text("needs_reconnection_cause").$type<CredentialDeathCause>(),
     needsReconnectionAt: timestamp("needs_reconnection_at", { withTimezone: true }),
+    /**
+     * Set aside by whoever manages it: it serves no call, the next connection of its
+     * configuration does, until it is resumed. Its secret stays stored and refreshed.
+     */
+    suspended: boolean("suspended").notNull().default(false),
     // NOTE — there is deliberately no `last_refresh_failure_at` here. There was
     // one, written beside `refresh_failure_count` on every transient refresh
     // failure and read by nothing: no route, no DTO, no OpenAPI field, no

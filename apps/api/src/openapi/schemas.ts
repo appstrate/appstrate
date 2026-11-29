@@ -61,7 +61,12 @@ import {
 } from "./paths/integrations.ts";
 
 const ORG_ROLES = [...orgRoleEnum.enumValues];
-const MODEL_CONFIG_CONNECTION_STATES = ["active", "needs_reconnection", "none"] as const;
+const MODEL_CONFIG_CONNECTION_STATES = [
+  "active",
+  "needs_reconnection",
+  "suspended",
+  "none",
+] as const;
 
 /** Custom space-role id pattern, the server's own `srl_`+UUID rule. */
 export const SPACE_ROLE_ID_PATTERN = SPACE_ROLE_ID_REGEX.source;
@@ -1684,6 +1689,7 @@ export const schemas = {
       "end_user_name",
       "api_key_name",
       "schedule_name",
+      "model_connection_label",
       "connections_used",
       "integrations_unbound",
       "package_ephemeral",
@@ -1863,6 +1869,11 @@ export const schemas = {
       schedule_name: {
         type: ["string", "null"],
         description: "Name of the schedule that triggered the run",
+      },
+      model_connection_label: {
+        type: ["string", "null"],
+        description:
+          "Name of the model connection the run was launched on (`modelCredentialId`). `null` for a built-in or aliased model, and once that connection is deleted. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended.",
       },
       runner_name: {
         type: ["string", "null"],
@@ -2309,6 +2320,7 @@ export const schemas = {
       "owner_name",
       "allowed_actions",
       "config_id",
+      "suspended",
       "serves_model_ids",
       "created_by",
       "createdAt",
@@ -2369,11 +2381,16 @@ export const schemas = {
         description:
           "The model configuration this connection serves (`GET /api/model-configs`); `null` for a built-in credential.",
       },
+      suspended: {
+        type: "boolean",
+        description:
+          "Set aside by whoever may `edit` it (`PATCH` with `suspended`): it serves no call and the next connection of its configuration does, until it is resumed. Its secret stays stored and refreshed, and `test` still reaches it. Always `false` on a built-in credential.",
+      },
       serves_model_ids: {
         type: "array",
         items: { type: "string" },
         description:
-          "The ids of its configuration's models this connection can serve (its offer: a gateway serves any id, a subscription its catalog's). `[]` on a built-in credential.",
+          "The ids of its configuration's models this connection can serve (its offer: a gateway serves any id, a subscription its catalog's). `[]` on a built-in credential and on a suspended one.",
       },
       created_by: { type: ["string", "null"] },
       createdAt: { type: "string", format: "date-time" },
@@ -2435,7 +2452,7 @@ export const schemas = {
         type: "string",
         enum: [...MODEL_CONFIG_CONNECTION_STATES],
         description:
-          "`active` — a live organization connection; `needs_reconnection` — only dead ones; `none` — no organization connection.",
+          "`active` — a live organization connection in service; `needs_reconnection` — the ones in service are all dead; `suspended` — every one is suspended; `none` — no organization connection.",
       },
       own_connection: {
         type: "string",

@@ -354,6 +354,7 @@
   "run.infoCompletedAt": "Completed",
   "run.infoUsage": "Usage",
   "run.usageModel": "Model",
+  "run.usageConnection": "Model connection",
   "run.usageLive": "Live",
   "run.usageContext": "Context",
   "run.contextGaugeAria": "Context used out of the model window",

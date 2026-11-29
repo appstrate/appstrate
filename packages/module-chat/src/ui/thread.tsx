@@ -74,7 +74,12 @@ import { ComposerPanelProvider } from "./composer-panel.ts";
 import { draftCrossesThreshold, estimateDraftTokens } from "./model-fit.ts";
 import { ConversationContextProvider, useConversationContext } from "./use-conversation-context.ts";
 import { useModelPicker } from "./model-picker.ts";
-import { turnModelId, turnModelLabel, turnModelSentenceKey } from "./turn-model.ts";
+import {
+  turnModelId,
+  turnConnectionLabel,
+  turnModelLabel,
+  turnModelSentenceKey,
+} from "./turn-model.ts";
 import {
   AttachmentChip,
   AttachmentThumbnail,
@@ -863,13 +868,16 @@ function TurnModelBadge() {
   // A plain string selector — never a derived object. See `turn-error-state.ts`.
   const label = useAuiState((s) => turnModelLabel(s.message));
   const sentenceKey = useAuiState((s) => turnModelSentenceKey(s.message));
+  const connection = useAuiState((s) => turnConnectionLabel(s.message));
   if (label === null) return null;
-  const sentence = t(sentenceKey, { model: label });
+  const sentence =
+    t(sentenceKey, { model: label }) +
+    (connection === null ? "" : ` · ${t("model.servedBy", { connection })}`);
   return (
     // `min-w-0` lets `truncate` shrink inside the flex row. Assistive tech reads
     // the full sentence: a bare model name says nothing out of context.
-    <span className="text-muted-foreground max-w-[14rem] min-w-0 truncate text-xs" title={sentence}>
-      <span aria-hidden="true">{label}</span>
+    <span className="text-muted-foreground max-w-[20rem] min-w-0 truncate text-xs" title={sentence}>
+      <span aria-hidden="true">{connection === null ? label : `${label} · ${connection}`}</span>
       <span className="sr-only">{sentence}</span>
     </span>
   );

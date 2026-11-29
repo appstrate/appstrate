@@ -36,6 +36,7 @@ const myKey: PickerCredential = {
   configId: "cfg_anthropic",
   subscription: false,
   needsReconnection: false,
+  suspended: false,
   modelIds: ["claude-sonnet"],
 };
 const mySubscription: PickerCredential = {
@@ -44,6 +45,7 @@ const mySubscription: PickerCredential = {
   configId: "cfg_anthropic",
   subscription: true,
   needsReconnection: false,
+  suspended: false,
   modelIds: ["claude-sonnet"],
 };
 
@@ -113,6 +115,13 @@ describe("groupModelsForPicker", () => {
     expect(group!.entries[0]!.blocked).toBe("orgUnavailable");
   });
 
+  it("blocks a model whose organization connections are all suspended", () => {
+    const [group] = groupModelsForPicker([{ ...mistral, billed_to: null }], {
+      configs: [{ ...mistralConfig, org_connection: "suspended" }],
+    });
+    expect(group!.entries[0]!.blocked).toBe("orgSuspended");
+  });
+
   it("blocks a model of an organization configuration with no organization connection", () => {
     const [group] = groupModelsForPicker([{ ...mistral, billed_to: null }], {
       configs: [{ ...mistralConfig, org_connection: "none" }],
@@ -142,6 +151,15 @@ describe("groupModelsForPicker", () => {
       });
       expect(group!.needs).toEqual({ service: "Anthropic", fix: "reconnect" });
       expect(group!.entries[0]!.blocked).toBe("personalReconnect");
+    });
+
+    it("says the person's connections are suspended, with nothing to add", () => {
+      const [group] = groupModelsForPicker([claudeUnserved], {
+        ...context,
+        credentials: [{ ...myKey, suspended: true, modelIds: [] }],
+      });
+      expect(group!.needs).toEqual({ service: "Anthropic", fix: null });
+      expect(group!.entries[0]!.blocked).toBe("personalSuspended");
     });
 
     it("ignores a dead key of another configuration", () => {

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`connectionLabel`** on the served variants of `ChatModelResolution`
+  (`@appstrate/core/chat-contract`) and on `AppstrateTurnMetadata`
+  (`@appstrate/core/chat-turn-metadata`): the name of the model connection that served a chat
+  turn, frozen at write time. Optional: absent when none served and for a built-in or aliased
+  model.
+
 ## [19.0.0] — 2026-11-29
 
 ### Added

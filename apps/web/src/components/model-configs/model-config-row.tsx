@@ -47,6 +47,7 @@ import {
   connectionSummary,
   onlySubscriptions,
   repairableConnections,
+  servingPlaces,
   type ConfigState,
   type ConnectChoice,
   type ModelConfigInfo,
@@ -75,11 +76,12 @@ export interface ConfigPermissions {
 
 const STATE_BADGE: Record<
   ConfigState,
-  { variant: "success" | "pending" | "warning"; key: string }
+  { variant: "success" | "pending" | "warning" | "secondary"; key: string }
 > = {
   active: { variant: "success", key: "modelConfigs.state.active" },
   connect: { variant: "pending", key: "modelConfigs.state.connect" },
   reconnect: { variant: "warning", key: "modelConfigs.state.reconnect" },
+  suspended: { variant: "secondary", key: "modelConfigs.state.suspended" },
 };
 
 export function ConfigStateBadge({ state }: { state: ConfigState }) {
@@ -147,8 +149,10 @@ export function ModelConfigRow({
   const enabled = models.filter((m) => m.enabled || m.is_default);
   // Dead connections are repaired in place: a new one would leave them dead.
   const repairable = repairableConnections(byMembers ? connections.personal : connections.org);
+  // A suspended connection is resumed from its own line, never replaced by a new one.
   const repair =
-    state === "active" ? null : state === "reconnect" && repairable.length > 0 ? (
+    state === "active" || state === "suspended" ? null : state === "reconnect" &&
+      repairable.length > 0 ? (
       <ConnectMenu
         action="reconnect"
         variant="default"
@@ -314,9 +318,9 @@ function ConnectionsSection({
   const byMembers = config.provided_by === "members";
   const test = useConnectionTest(useTestModelProviderCredential());
   // The serving side first; the other side's leftovers serve nothing.
-  const lists = byMembers
-    ? [connections.personal, connections.org]
-    : [connections.org, connections.personal];
+  const serving = byMembers ? connections.personal : connections.org;
+  const lists = [serving, byMembers ? connections.org : connections.personal];
+  const places = servingPlaces(serving);
 
   return (
     <Section
@@ -339,6 +343,9 @@ function ConnectionsSection({
           <AlertDescription>{t("modelConfigs.connections.onlySubscriptions")}</AlertDescription>
         </Alert>
       )}
+      {places.size > 0 && (
+        <p className="text-muted-foreground text-xs">{t("modelConfigs.connections.order")}</p>
+      )}
       {lists.map(
         (list) =>
           list[0] && (
@@ -348,6 +355,7 @@ function ConnectionsSection({
                   key={c.id}
                   credential={c}
                   unused={byMembers !== (c.owner_type === "user")}
+                  place={places.get(c.id) ?? null}
                   deeds={deeds}
                   testing={test.testingIds.has(c.id)}
                   result={test.testResults[c.id] ?? null}
@@ -364,6 +372,7 @@ function ConnectionsSection({
 function ConnectionLine({
   credential,
   unused,
+  place,
   deeds,
   testing,
   result,
@@ -372,6 +381,8 @@ function ConnectionLine({
   credential: ModelProviderCredentialInfo;
   /** Of the side that does not provide its configuration: it serves nothing. */
   unused: boolean;
+  /** Its place in the order its owner's connections are tried; `null` when it has none. */
+  place: number | null;
   deeds: ConnectionDeeds;
   testing: boolean;
   result: TestResult | null;
@@ -388,6 +399,14 @@ function ConnectionLine({
 
   return (
     <li data-row className="flex items-center gap-3 px-3 py-2">
+      {place !== null && (
+        <span
+          className="text-muted-foreground w-3 shrink-0 text-center text-xs tabular-nums"
+          title={t("modelConfigs.connections.place", { place })}
+        >
+          {place}
+        </span>
+      )}
       <div className="min-w-0 flex-1">
         {owner ? (
           <span className="block truncate text-sm font-medium">{owner}</span>
@@ -416,6 +435,8 @@ function ConnectionLine({
       </div>
       {unused ? (
         <Badge variant="secondary">{t("modelConfigs.connections.unused")}</Badge>
+      ) : credential.suspended ? (
+        <Badge variant="secondary">{t("modelConfigs.state.suspended")}</Badge>
       ) : (
         <Badge variant={credential.needs_reconnection ? "warning" : "success"}>
           {t(
@@ -432,6 +453,8 @@ function ConnectionLine({
         actions={connectionActions(t, credential, {
           ...deeds,
           onRename: owner ? undefined : () => setRenaming(true),
+          // The other side's leftover serves nothing: there is nothing to set aside.
+          onSuspend: unused ? undefined : deeds.onSuspend,
           onTest,
         })}
       />

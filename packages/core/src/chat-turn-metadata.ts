@@ -202,6 +202,11 @@ export interface AppstrateTurnMetadata {
    */
   modelId?: string;
   modelLabel?: string;
+  /**
+   * Name, frozen at write time, of the model connection that served the turn; absent when
+   * none did and for a built-in or aliased model.
+   */
+  connectionLabel?: string;
   /** The context of the turn's last settled model call; absent when no call settled. */
   context?: AppstrateTurnContext;
   /**

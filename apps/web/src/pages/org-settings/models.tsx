@@ -29,6 +29,7 @@ import {
   useModelProviderCredentials,
   useProvidersRegistry,
   useRenameModelProviderCredential,
+  useSuspendModelProviderCredential,
   type ModelProviderCredentialInfo,
 } from "../../hooks/use-model-provider-credentials";
 import {
@@ -91,6 +92,7 @@ export function OrgSettingsModelsPage() {
   const updateConfig = useUpdateModelConfig();
   const deleteConfig = useDeleteModelConfig();
   const renameCredential = useRenameModelProviderCredential();
+  const suspendCredential = useSuspendModelProviderCredential();
   const deleteModel = useDeleteModel();
 
   const [adding, setAdding] = useState(false);
@@ -216,6 +218,7 @@ export function OrgSettingsModelsPage() {
                   connectionDeeds={{
                     onRename: renameCredential,
                     onReplace: (credential) => setConnecting({ kind: "edit", credential }),
+                    onSuspend: suspendCredential,
                     onDelete: setDeletingConnection,
                   }}
                 />
