@@ -50,11 +50,7 @@ import {
   forceRefreshOAuthModelProviderToken,
   resolveOAuthTokenForSidecar,
 } from "../services/model-providers/token-resolver.ts";
-import {
-  personalModelCredentialsAllowed,
-  personalModelCredentialsDisabled,
-  serializeOAuthTokenResponse,
-} from "../services/model-providers/credentials.ts";
+import { serializeOAuthTokenResponse } from "../services/model-providers/credentials.ts";
 import {
   resolveLiveIntegrationCredentials,
   serializeIntegrationCredentialsWire,
@@ -895,8 +891,7 @@ function assertPlatformOriginOAuthAccess(runOrigin: "platform" | "remote"): void
  *      from such a run must not be able to enumerate the org's credentials.
  *   2. Org-membership: the credential row exists and `orgId === run.orgId`.
  *   3. Owner: a personal credential (`owner_user_id` set) serves only the run
- *      whose recorded payer (`runs.payer_user_id`) is its owner, and nothing
- *      while the organization has personal credentials off. An organization
+ *      whose recorded payer (`runs.payer_user_id`) is its owner. An organization
  *      credential serves every run of the organization.
  *   4. UUID well-formedness: malformed path params surface as 404 not 500.
  *
@@ -950,8 +945,5 @@ async function assertOAuthModelCredential(credentialId: string, run: VerifiedRun
   // credential may serve. An API-key run records no payer, so it never matches.
   if (row.ownerUserId !== null && row.ownerUserId !== run.payerUserId) {
     throw forbidden(`Credential ${credentialId} is another member's`);
-  }
-  if (row.ownerUserId !== null && !(await personalModelCredentialsAllowed(run.orgId))) {
-    throw personalModelCredentialsDisabled();
   }
 }
