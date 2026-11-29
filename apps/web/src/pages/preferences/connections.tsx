@@ -18,8 +18,12 @@ import { ItemList } from "../../components/item-list";
 import { PackageIcon } from "../../components/package-icon";
 import { InlineEditableLabel } from "../../components/inline-editable-label";
 import { TableRowActions } from "../../components/table-row-actions";
-import { ConnectionStatusBadge } from "../../components/integration-connect/connection-status-badge";
+import {
+  ConnectionRequestedScopesBadge,
+  ConnectionStatusBadge,
+} from "../../components/integration-connect/connection-status-badge";
 import { ConnectionDeleteConfirm } from "../../components/integration-connect/connection-delete-confirm";
+import { reconnectWithScopesAction } from "../../components/integration-connect/reconnect-with-scopes";
 import type { MeConnectionEntry, MeConnectionSourceGroup } from "@appstrate/shared-types";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { connectionLockHintKey } from "../../components/integration-connect/connection-ownership";
@@ -149,6 +153,7 @@ function ConnectionRow({
           />
           <ConnectionStatusBadge needsReconnection={conn.needs_reconnection} />
           <ConnectionScopeBadge scope={conn.scope} />
+          <ConnectionRequestedScopesBadge scopes={conn.requested_scopes} />
         </div>
 
         {/* Detail rows */}
@@ -211,6 +216,17 @@ function ConnectionRow({
             hidden: reconnectSpaceId === null,
             testId: `connection-reconnect-${conn.connection_id}`,
           },
+          reconnectWithScopesAction({
+            label: t("integration.connection.reconnectWithScopes"),
+            openPopup,
+            enabled: reconnectSpaceId !== null,
+            packageId,
+            authKey: conn.auth_key,
+            connectionId: conn.connection_id,
+            scopes: conn.requested_scopes,
+            space: reconnectSpaceId ? { orgId: conn.org.id, spaceId: reconnectSpaceId } : undefined,
+            testId: `connection-reconnect-scopes-${conn.connection_id}`,
+          }),
           {
             id: "delete",
             label: t("integration.connection.delete"),

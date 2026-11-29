@@ -2179,6 +2179,12 @@
                 "schema": {
                   "type": "string"
                 }
+              },
+              "Appstrate-Space-Approved-Tools": {
+                "description": "Comma-separated list, each element `encodeURIComponent(\"<integrationId>:<tool>\")` (a tool name may itself contain a comma or non-ASCII characters; decode each element after splitting on `,`). Present only when the exported agent selects tools that run in the current space because the space approved their definition (undeclared tools of a closed catalog the organization has not approved: an organization approval holds in any space of the organization). The archive does not carry that approval: whoever imports it elsewhere must review those tools there.",
+                "schema": {
+                  "type": "string"
+                }
               }
             },
             "content": {
@@ -7654,8 +7660,8 @@
       "post": {
         "operationId": "syncIntegrationFromServer",
         "tags": ["Integrations"],
-        "summary": "Propose manifest fields from the integration's connected MCP server",
-        "description": "Connects to the remote MCP server of the integration's draft (the working copy being edited, published or not) through the credential proxy, authorized against that draft — the same connection selection outside a run, `authorized_uris` allowlist, egress guard and 401 refresh as `/api/credential-proxy/proxy`, its listing journaled as one call of the connection (`GET /api/integrations/calls`); the server's own values (`Mcp-Session-Id`, cursors) are sent back as written, never substituted; an integration declaring no auths (AFPS §7.2) has nothing to inject, and its server is reached directly, egress-guarded on every hop, without a connection — and returns what it reports, as manifest fields for the editor to merge: every tool of `tools/list` (cursor pagination, at most 500 tools over 20 pages of at most 2 MiB each) as an empty `tools_policy` entry each and as an entry of `tools`, and as `default_tools` only the tools annotated `readOnlyHint: true` and not `destructiveHint: true`, `serverInfo.title` (else `name`) as `display_name`, `description`, `websiteUrl` as `homepage`, a raster of `serverInfo.icons` (else the site's icon) as `icon_source`, and `instructions` (at most 32 KiB, cut at a line boundary with an `instructions_truncated` warning). The whole sync is bounded to 20 seconds, the icon lookup included (best-effort: past the bound it finds none). Persists nothing. Only a Streamable HTTP server is supported. Requires write authority on the package in its home space and, when the draft declares auths, `credential-proxy:call-own` in the current space (with `credential-proxy:call`, a connection shared into the space is usable too). Rate limited to 10 requests per minute.",
+        "summary": "Propose identity fields from the integration's connected MCP server",
+        "description": "Opens a session on the remote MCP server of the integration's draft (the working copy being edited, published or not) and returns the identity it reports: manifest fields (`display_name`, `description`, `homepage`, `icon`), an icon source, the server's instructions and warnings. Lists no tool and persists nothing (tools: `…/tool-snapshot/refresh`). The session is the same as the snapshot's: through the credential proxy, authorized against the draft (the same connection selection outside a run, `authorized_uris` allowlist, egress guard and 401 refresh as `/api/credential-proxy/proxy`, journaled as one call of the connection, `GET /api/integrations/calls`); an integration declaring no auths (AFPS §7.2) is reached directly, egress-guarded on every hop, without a connection. The proposal holds `serverInfo.title` (else `name`) as `display_name`, `description`, `websiteUrl` as `homepage`, a raster of `serverInfo.icons` (else the site's icon) as `icon_source`, and `instructions` (at most 32 KiB, cut at a line boundary with an `instructions_truncated` warning; omitted when the package already has its own `INTEGRATION.md`). Bounded to 20 seconds, the icon lookup included (best-effort). Only a Streamable HTTP server is supported. Requires write authority on the package in its home space and, when the draft declares auths, `credential-proxy:call-own` in the current space. Rate limited to 10 requests per minute.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -7684,7 +7690,7 @@
                   "connection_id": {
                     "type": "string",
                     "format": "uuid",
-                    "description": "The connection to call the server with; omitted, the proxy's selection (`X-Connection-Id` semantics). Ignored for an integration declaring no auths, whose server is reached without a connection."
+                    "description": "The connection to call the server with, whose variables render a templated server URL; omitted, the proxy's selection (`X-Connection-Id` semantics). Refused for an integration declaring no auths, whose server is reached without a connection."
                   }
                 },
                 "additionalProperties": false
@@ -7707,27 +7713,12 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["manifest", "icon_source", "instructions", "tools", "warnings"],
+                  "required": ["manifest", "icon_source", "instructions", "warnings"],
                   "properties": {
                     "manifest": {
                       "type": "object",
-                      "required": ["default_tools", "tools_policy"],
-                      "description": "A partial AFPS integration manifest: only the fields the server reported.",
+                      "description": "A partial AFPS integration manifest: only the identity fields the server reported.",
                       "properties": {
-                        "default_tools": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          },
-                          "description": "The selection an agent inherits: only the tools the server annotates `readOnlyHint: true` and not `destructiveHint: true`, in server order; empty when it annotates none. Discovering a tool never selects it otherwise."
-                        },
-                        "tools_policy": {
-                          "type": "object",
-                          "additionalProperties": {
-                            "type": "object"
-                          },
-                          "description": "Every tool listed, each with an empty policy."
-                        },
                         "display_name": {
                           "type": "string"
                         },
@@ -7751,38 +7742,6 @@
                       "type": ["string", "null"],
                       "description": "The server's `initialize` instructions, for the editor to propose as `INTEGRATION.md`; null when it sent none, or when the package's draft already holds an `INTEGRATION.md` (whatever its content, empty included)."
                     },
-                    "tools": {
-                      "type": "array",
-                      "description": "Every tool listed, in server order, one entry per name (the first listed wins), for the editor to show and select from. MCP annotations are the server's untrusted hints: `read_only` only drives the `default_tools` pre-selection.",
-                      "items": {
-                        "type": "object",
-                        "required": ["name", "read_only", "destructive"],
-                        "properties": {
-                          "name": {
-                            "type": "string"
-                          },
-                          "title": {
-                            "type": "string",
-                            "maxLength": 200,
-                            "description": "The tool's `title` (else `annotations.title`), trimmed, at most 200 characters (a cut ends with `…`); absent when empty."
-                          },
-                          "description": {
-                            "type": "string",
-                            "maxLength": 1024,
-                            "description": "The tool's `description`, trimmed, at most 1024 characters (a cut ends with `…`); absent when empty."
-                          },
-                          "read_only": {
-                            "type": "boolean",
-                            "description": "True only when the server annotates the tool `readOnlyHint: true`."
-                          },
-                          "destructive": {
-                            "type": "boolean",
-                            "description": "True only when the server annotates the tool `destructiveHint: true`. An untrusted hint like `read_only`; a destructive tool is never in the proposal's `default_tools`, even when also annotated read-only."
-                          }
-                        },
-                        "additionalProperties": false
-                      }
-                    },
                     "warnings": {
                       "type": "array",
                       "items": {
@@ -7791,7 +7750,7 @@
                         "properties": {
                           "code": {
                             "type": "string",
-                            "enum": ["tools_truncated", "instructions_truncated"]
+                            "enum": ["instructions_truncated"]
                           },
                           "message": {
                             "type": "string"
@@ -7862,7 +7821,7 @@
             }
           },
           "422": {
-            "description": "`integration_not_remote` — the integration is not backed by a remote MCP server; `sync_transport_unsupported` — its server uses the SSE transport; `sync_url_templated` — its server URL is chosen per connection (`{$variable.…}`).",
+            "description": "`integration_not_remote` — the integration is not backed by a remote MCP server; `sync_transport_unsupported` — its server uses the SSE transport; `remote_url_unrenderable` — the server URL is built from connection variables (`{$variable.…}`) and the selected connection's do not render it.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -7935,6 +7894,793 @@
         }
       }
     },
+    "/api/integrations/{packageId}/tool-snapshot/refresh": {
+      "post": {
+        "operationId": "refreshIntegrationToolSnapshot",
+        "tags": ["Integrations"],
+        "summary": "List the remote server's tools again into the integration's snapshot",
+        "description": "Lists the tools of the integration's published remote MCP server now, bypassing the cached listing, through the credential proxy with the connection the caller's selection picks (or `connection_id`): the same selection, `authorized_uris` allowlist and egress guard as a credential-proxy call outside a run, journaled as one call of the connection. It reads the latest published version, not the draft. The listing is recorded as the snapshot of that connection (of the integration alone when it declares no auths); it feeds the per-space tool review (approve or block a tool) and the author's action to declare a listed tool in the integration. Requires `integrations:read` and `credential-proxy:call-own`. Rate limited to 10 requests per minute.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "name": "packageId",
+            "in": "path",
+            "required": true,
+            "description": "Integration package id (e.g. `@official/gmail`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^@[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "connection_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The connection to list with; omitted, the proxy's selection. Refused for an integration declaring no auths."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The snapshot as it now stands.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["tool_snapshot"],
+                  "properties": {
+                    "tool_snapshot": {
+                      "type": "object",
+                      "required": ["connection_id", "listed_at", "truncated", "tool_count"],
+                      "properties": {
+                        "connection_id": {
+                          "type": ["string", "null"],
+                          "format": "uuid",
+                          "description": "The connection listed with; null for an integration declaring no auths."
+                        },
+                        "listed_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "truncated": {
+                          "type": "boolean",
+                          "description": "The server lists more tools than are read."
+                        },
+                        "tool_count": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`validation_failed` — the request body is invalid.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`integrations:read` or `credential-proxy:call-own` missing, `credential_proxy_closed` — the space's `credential_proxy_open` is `false`, whatever the caller's role —, or the proxy refused the call (`unauthorized_target`, `blocked_target`).",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The integration is unknown, has no published version, or is not active in the space; `credential_not_found` — the caller has no connection of the integration to list with (or the one named by `connection_id`).",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The proxy's connection-selection conflicts: `must_choose_connection` when the caller holds several usable connections and the body names none, `needs_reconnection`.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`integration_not_remote` — the integration is not backed by a remote MCP server; `sync_transport_unsupported` — its server uses the SSE transport (only Streamable HTTP is listed); `remote_url_unrenderable` — the connection's variables do not render the server URL.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "description": "`internal_error` — the server was listed but the snapshot could not be recorded.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`bad_gateway` — the server could not be listed (no `Proxy-Status`); `upstream_credential_rejected` — it refused the connection's credential; `credential_unusable` — the stored credential cannot be sent as the integration declares; the proxy's other relayed codes carry their `Proxy-Status`.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              },
+              "Proxy-Status": {
+                "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit).",
+                "schema": {
+                  "type": "string",
+                  "example": "appstrate; received-status=401"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "`timeout` — the server did not answer the listing in time (no `Proxy-Status`).",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/integrations/{packageId}/tool-policy": {
+      "get": {
+        "operationId": "getIntegrationToolPolicy",
+        "tags": ["Integrations"],
+        "summary": "Read what the space decided about the integration's tools",
+        "description": "What a space can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) the caller's connections last listed (`definition` is null for a tool past the snapshot's size cap), the `approvals` (pinned definitions, several fingerprints per tool may coexist) and the `blocks` holding in the space: its own and the organization's, each row's `level` saying which. Requires `integrations:read`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "name": "packageId",
+            "in": "path",
+            "required": true,
+            "description": "Integration package id (e.g. `@official/gmail`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^@[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tool policy view.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["listed", "approvals", "blocks"],
+                  "properties": {
+                    "listed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["name", "fingerprint", "definition"],
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "fingerprint": {
+                            "type": "string"
+                          },
+                          "definition": {
+                            "type": ["object", "null"],
+                            "additionalProperties": true
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "approvals": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "tool_name",
+                          "fingerprint",
+                          "definition",
+                          "approved_by",
+                          "approved_at",
+                          "level"
+                        ],
+                        "properties": {
+                          "tool_name": {
+                            "type": "string"
+                          },
+                          "fingerprint": {
+                            "type": "string"
+                          },
+                          "definition": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "description": "The definition reviewed when it was approved."
+                          },
+                          "approved_by": {
+                            "type": ["string", "null"]
+                          },
+                          "approved_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "level": {
+                            "type": "string",
+                            "enum": ["space", "organization"],
+                            "description": "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it. Once the organization approves a tool, only the organization's approvals count for that tool, in every space: a space's approval of it counts for nothing (and is not listed) until the organization withdraws its own."
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "blocks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["tool_name", "blocked_by", "blocked_at", "level"],
+                        "properties": {
+                          "tool_name": {
+                            "type": "string"
+                          },
+                          "blocked_by": {
+                            "type": ["string", "null"]
+                          },
+                          "blocked_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "level": {
+                            "type": "string",
+                            "enum": ["space", "organization"],
+                            "description": "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it. Once the organization approves a tool, only the organization's approvals count for that tool, in every space: a space's approval of it counts for nothing (and is not listed) until the organization withdraws its own."
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/integrations/{packageId}/tool-policy/approvals": {
+      "post": {
+        "operationId": "approveIntegrationTools",
+        "tags": ["Integrations"],
+        "summary": "Approve (pin) the current definition of tools in the space",
+        "description": "Approves each `{ name, fingerprint }` as the server last listed it, in this space, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: from then on the tool runs here only at an approved definition, and an undeclared tool of a closed catalog runs at all. Another fingerprint already approved for the same tool stays approved. A tool the organization approved is the organization's to decide: only its approvals count for it, in every space, and approving it here is refused (`409 tool_governed_by_organization`). At most 32 definitions of one tool are approved at one level (`409 tool_approvals_limit`). Audited as `integration.tool.approved`, one event per tool newly approved. Requires `integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "name": "packageId",
+            "in": "path",
+            "required": true,
+            "description": "Integration package id (e.g. `@official/gmail`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^@[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["tools"],
+                "properties": {
+                  "tools": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "object",
+                      "required": ["name", "fingerprint"],
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
+                        },
+                        "fingerprint": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$",
+                          "description": "A SHA-256 tool definition fingerprint, as the tool policy lists it."
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Approved",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "403": {
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`tool_snapshot_stale` — the server no longer lists the named tools (`tools`) at that fingerprint: refresh the snapshot and review again; `tool_definition_unavailable` — the listed definition of the named tools (`tools`) was too large to keep, so it cannot be reviewed nor approved; `tool_approvals_limit` — the named tools (`tools`) would exceed 32 approved definitions at this level; `tool_hidden` — the named tools (`tools`) are ones the platform hides (`hidden_tools`, the connect tool), and cannot be approved. `tool_governed_by_organization` — the organization approved the named tools (`tools`): only the organization's approvals count for them, in every space, so a space cannot approve them; ask a holder of `org-integrations:configure` to approve the definition at the organization level.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/integrations/{packageId}/tool-policy/approvals/{toolName}": {
+      "delete": {
+        "operationId": "revokeIntegrationToolApproval",
+        "tags": ["Integrations"],
+        "summary": "Withdraw every approval of a tool in the space",
+        "description": "Removes all approved fingerprints of the tool set for this space; an organization approval of it stays and keeps holding here (a space approval of a tool the organization approved counted for nothing anyway). Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked`, one event per approval removed (tool and fingerprint). Requires `integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "name": "packageId",
+            "in": "path",
+            "required": true,
+            "description": "Integration package id (e.g. `@official/gmail`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^@[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$"
+            }
+          },
+          {
+            "name": "toolName",
+            "in": "path",
+            "required": true,
+            "description": "The tool's name as the server lists it, 1 to 128 characters (percent-encode a `/`).",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No approval of the tool remains",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "403": {
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/integrations/{packageId}/tool-policy/blocks": {
+      "post": {
+        "operationId": "blockIntegrationTools",
+        "tags": ["Integrations"],
+        "summary": "Block tools of the integration in the space",
+        "description": "Blocks the named tools, declared or not: a blocked tool is neither offered nor callable in this space. Already blocked names are ignored. Blocking an `api_call` tool also removes its `api_upload` companion; blocking an `api_upload` tool alone leaves the `api_call` and refuses an upload (a streamed request) through the credential proxy as it does in runs. A space has at most 500 tools per integration blocked, its own and the organization's together (`409 tool_blocks_limit`). Audited as `integration.tool.blocked`, one event per tool newly blocked. Requires `integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "name": "packageId",
+            "in": "path",
+            "required": true,
+            "description": "Integration package id (e.g. `@official/gmail`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^@[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["tools"],
+                "properties": {
+                  "tools": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Blocked",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "403": {
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`tool_blocks_limit` — a space would have more than 500 tools of this integration blocked, its own and the organization's together (`tools` names the ones the request would add): lift a block first.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/integrations/{packageId}/tool-policy/blocks/{toolName}": {
+      "delete": {
+        "operationId": "unblockIntegrationTool",
+        "tags": ["Integrations"],
+        "summary": "Lift the block on a tool in the space",
+        "description": "Lifts this space's own block. Answers 204 when the tool is no longer blocked here, whether or not it was (the audit event `integration.tool.unblocked` is recorded only when a block was lifted). A tool only the organization blocks is refused (`409 tool_governed_by_organization`): no space lifts an organization block. A tool both levels block stays blocked once the space's own block is lifted, its catalog entry `block_level: organization`. Requires `integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "name": "packageId",
+            "in": "path",
+            "required": true,
+            "description": "Integration package id (e.g. `@official/gmail`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^@[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$"
+            }
+          },
+          {
+            "name": "toolName",
+            "in": "path",
+            "required": true,
+            "description": "The tool's name as the server lists it, 1 to 128 characters (percent-encode a `/`).",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The space holds no block of the tool",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "403": {
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`tool_governed_by_organization` — only the organization blocks the tool (`tools`), and no space lifts an organization block.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/integrations/{packageId}": {
       "get": {
         "operationId": "getIntegration",
@@ -7978,6 +8724,7 @@
                     "manifest",
                     "auths",
                     "tool_catalog",
+                    "tool_snapshot",
                     "allow_undeclared_tools",
                     "active",
                     "block_user_connections",
@@ -8081,6 +8828,13 @@
                                   "items": {
                                     "type": "string"
                                   }
+                                },
+                                "requested_scopes": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "description": "The scopes a server asked for (HTTP 403 `insufficient_scope`) that the connection does not hold: the step-up the owner can grant by reconnecting with them (`initiateIntegrationConnect` with `connection_id` and `scopes`). Empty when none; cleared once a reconnect grants them. The owner's only."
                                 },
                                 "needs_reconnection": {
                                   "type": "boolean"
@@ -8229,13 +8983,37 @@
                       "type": "array",
                       "items": {
                         "type": "object",
-                        "required": ["name"],
+                        "required": ["name", "status", "origin", "modified"],
                         "properties": {
                           "name": {
                             "type": "string"
                           },
                           "description": {
                             "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": ["available", "missing", "pending", "blocked"],
+                            "description": "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool holding an approval (the space's or the organization's), declared or not, only at definitions nobody approved; or an undeclared tool of a closed catalog that nobody approved. `blocked`: the space or the organization refuses it, whatever its definition (`block_level`)."
+                          },
+                          "block_level": {
+                            "type": "string",
+                            "enum": ["space", "organization"],
+                            "description": "A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block."
+                          },
+                          "approval_level": {
+                            "type": "string",
+                            "enum": ["space", "organization"],
+                            "description": "A tool holding an approval only: who approved the definition in use (of a definition the server lists, else of any). `organization`: an organization approval, which holds in every space (it wins when both levels approved). `space`: this space's own."
+                          },
+                          "origin": {
+                            "type": "string",
+                            "enum": ["declared", "approved", "listed"],
+                            "description": "`declared`: in the manifest's catalog. `approved`: undeclared, approved in this space or for the whole organization. `listed`: only the server lists it."
+                          },
+                          "modified": {
+                            "type": "boolean",
+                            "description": "A tool holding an approval, declared or not: a listed definition is not one the space or the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it)."
                           },
                           "policy": {
                             "type": "object",
@@ -8253,6 +9031,50 @@
                           }
                         }
                       }
+                    },
+                    "tool_snapshot": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "connection_id",
+                            "listed_at",
+                            "truncated",
+                            "added",
+                            "missing",
+                            "modified"
+                          ],
+                          "properties": {
+                            "connection_id": {
+                              "type": ["string", "null"],
+                              "format": "uuid"
+                            },
+                            "listed_at": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "truncated": {
+                              "type": "boolean"
+                            },
+                            "added": {
+                              "type": "integer",
+                              "description": "Tools the server lists that the manifest does not declare and the space has neither approved nor blocked."
+                            },
+                            "missing": {
+                              "type": "integer",
+                              "description": "Tools the manifest or an approval names that no listing returns."
+                            },
+                            "modified": {
+                              "type": "integer",
+                              "description": "Entries of `tool_catalog` flagged `modified`: for a tool holding an approval, a listed definition neither the space nor the organization approved; for a declared tool holding none, a listed definition that changed since first seen."
+                            }
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The latest stored listing of the server behind `tool_catalog`, summarised; `null` when none was recorded yet."
                     },
                     "default_tools": {
                       "oneOf": [
@@ -9225,6 +10047,13 @@
                         "type": "string"
                       }
                     },
+                    "requested_scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The scopes a server asked for (HTTP 403 `insufficient_scope`) that the connection does not hold: the step-up the owner can grant by reconnecting with them (`initiateIntegrationConnect` with `connection_id` and `scopes`). Empty when none; cleared once a reconnect grants them. The owner's only."
+                    },
                     "needs_reconnection": {
                       "type": "boolean"
                     },
@@ -9966,6 +10795,13 @@
                             "type": "string"
                           }
                         },
+                        "requested_scopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The scopes a server asked for (HTTP 403 `insufficient_scope`) that the connection does not hold: the step-up the owner can grant by reconnecting with them (`initiateIntegrationConnect` with `connection_id` and `scopes`). Empty when none; cleared once a reconnect grants them. The owner's only."
+                        },
                         "needs_reconnection": {
                           "type": "boolean"
                         },
@@ -10331,6 +11167,13 @@
                               "type": "string"
                             }
                           },
+                          "requested_scopes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "The scopes a server asked for (HTTP 403 `insufficient_scope`) that the connection does not hold: the step-up the owner can grant by reconnecting with them (`initiateIntegrationConnect` with `connection_id` and `scopes`). Empty when none; cleared once a reconnect grants them. The owner's only."
+                          },
                           "needs_reconnection": {
                             "type": "boolean"
                           },
@@ -10583,6 +11426,13 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "requested_scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The scopes a server asked for (HTTP 403 `insufficient_scope`) that the connection does not hold: the step-up the owner can grant by reconnecting with them (`initiateIntegrationConnect` with `connection_id` and `scopes`). Empty when none; cleared once a reconnect grants them. The owner's only."
                     },
                     "needs_reconnection": {
                       "type": "boolean"
@@ -11047,6 +11897,7 @@
                     "manifest",
                     "auths",
                     "tool_catalog",
+                    "tool_snapshot",
                     "allow_undeclared_tools",
                     "active",
                     "block_user_connections",
@@ -11150,6 +12001,13 @@
                                   "items": {
                                     "type": "string"
                                   }
+                                },
+                                "requested_scopes": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "description": "The scopes a server asked for (HTTP 403 `insufficient_scope`) that the connection does not hold: the step-up the owner can grant by reconnecting with them (`initiateIntegrationConnect` with `connection_id` and `scopes`). Empty when none; cleared once a reconnect grants them. The owner's only."
                                 },
                                 "needs_reconnection": {
                                   "type": "boolean"
@@ -11298,13 +12156,37 @@
                       "type": "array",
                       "items": {
                         "type": "object",
-                        "required": ["name"],
+                        "required": ["name", "status", "origin", "modified"],
                         "properties": {
                           "name": {
                             "type": "string"
                           },
                           "description": {
                             "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": ["available", "missing", "pending", "blocked"],
+                            "description": "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool holding an approval (the space's or the organization's), declared or not, only at definitions nobody approved; or an undeclared tool of a closed catalog that nobody approved. `blocked`: the space or the organization refuses it, whatever its definition (`block_level`)."
+                          },
+                          "block_level": {
+                            "type": "string",
+                            "enum": ["space", "organization"],
+                            "description": "A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block."
+                          },
+                          "approval_level": {
+                            "type": "string",
+                            "enum": ["space", "organization"],
+                            "description": "A tool holding an approval only: who approved the definition in use (of a definition the server lists, else of any). `organization`: an organization approval, which holds in every space (it wins when both levels approved). `space`: this space's own."
+                          },
+                          "origin": {
+                            "type": "string",
+                            "enum": ["declared", "approved", "listed"],
+                            "description": "`declared`: in the manifest's catalog. `approved`: undeclared, approved in this space or for the whole organization. `listed`: only the server lists it."
+                          },
+                          "modified": {
+                            "type": "boolean",
+                            "description": "A tool holding an approval, declared or not: a listed definition is not one the space or the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it)."
                           },
                           "policy": {
                             "type": "object",
@@ -11322,6 +12204,50 @@
                           }
                         }
                       }
+                    },
+                    "tool_snapshot": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "connection_id",
+                            "listed_at",
+                            "truncated",
+                            "added",
+                            "missing",
+                            "modified"
+                          ],
+                          "properties": {
+                            "connection_id": {
+                              "type": ["string", "null"],
+                              "format": "uuid"
+                            },
+                            "listed_at": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "truncated": {
+                              "type": "boolean"
+                            },
+                            "added": {
+                              "type": "integer",
+                              "description": "Tools the server lists that the manifest does not declare and the space has neither approved nor blocked."
+                            },
+                            "missing": {
+                              "type": "integer",
+                              "description": "Tools the manifest or an approval names that no listing returns."
+                            },
+                            "modified": {
+                              "type": "integer",
+                              "description": "Entries of `tool_catalog` flagged `modified`: for a tool holding an approval, a listed definition neither the space nor the organization approved; for a declared tool holding none, a listed definition that changed since first seen."
+                            }
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The latest stored listing of the server behind `tool_catalog`, summarised; `null` when none was recorded yet."
                     },
                     "default_tools": {
                       "oneOf": [
@@ -12611,6 +13537,509 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/org-integrations/{scope}/{name}/tool-policy": {
+      "get": {
+        "operationId": "getOrgIntegrationToolPolicy",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Integrations"],
+        "summary": "Read what the organization decided about the integration's tools",
+        "description": "What the organization can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) any snapshot of the organization recorded (`definition` is null for a tool past the snapshot's size cap), and the organization's own `approvals` and `blocks` (`level: organization`), which hold in every space. Requires `org-integrations:configure`, which is never granted to an API key.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The organization's tool policy.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["listed", "approvals", "blocks"],
+                  "properties": {
+                    "listed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["name", "fingerprint", "definition"],
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "fingerprint": {
+                            "type": "string"
+                          },
+                          "definition": {
+                            "type": ["object", "null"],
+                            "additionalProperties": true
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "approvals": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "tool_name",
+                          "fingerprint",
+                          "definition",
+                          "approved_by",
+                          "approved_at",
+                          "level"
+                        ],
+                        "properties": {
+                          "tool_name": {
+                            "type": "string"
+                          },
+                          "fingerprint": {
+                            "type": "string"
+                          },
+                          "definition": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "description": "The definition reviewed when it was approved."
+                          },
+                          "approved_by": {
+                            "type": ["string", "null"]
+                          },
+                          "approved_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "level": {
+                            "type": "string",
+                            "enum": ["space", "organization"],
+                            "description": "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it. Once the organization approves a tool, only the organization's approvals count for that tool, in every space: a space's approval of it counts for nothing (and is not listed) until the organization withdraws its own."
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "blocks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["tool_name", "blocked_by", "blocked_at", "level"],
+                        "properties": {
+                          "tool_name": {
+                            "type": "string"
+                          },
+                          "blocked_by": {
+                            "type": ["string", "null"]
+                          },
+                          "blocked_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "level": {
+                            "type": "string",
+                            "enum": ["space", "organization"],
+                            "description": "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it. Once the organization approves a tool, only the organization's approvals count for that tool, in every space: a space's approval of it counts for nothing (and is not listed) until the organization withdraws its own."
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/org-integrations/{scope}/{name}/tool-policy/approvals": {
+      "post": {
+        "operationId": "approveOrgIntegrationTools",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Integrations"],
+        "summary": "Approve (pin) the current definition of tools for the whole organization",
+        "description": "Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at a definition the organization approved: from then on only the organization's approvals count for that tool, a space's approvals of it count for nothing, and no space approves it or withdraws the organization's. Another fingerprint already approved for the same tool stays approved; at most 32 definitions of one tool are approved at this level (`409 tool_approvals_limit`). Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["tools"],
+                "properties": {
+                  "tools": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "object",
+                      "required": ["name", "fingerprint"],
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
+                        },
+                        "fingerprint": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$",
+                          "description": "A SHA-256 tool definition fingerprint, as the tool policy lists it."
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Approved",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "403": {
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`tool_snapshot_stale` — the server no longer lists the named tools (`tools`) at that fingerprint: refresh the snapshot and review again; `tool_definition_unavailable` — the listed definition of the named tools (`tools`) was too large to keep, so it cannot be reviewed nor approved; `tool_approvals_limit` — the named tools (`tools`) would exceed 32 approved definitions at this level; `tool_hidden` — the named tools (`tools`) are ones the platform hides (`hidden_tools`, the connect tool), and cannot be approved.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/org-integrations/{scope}/{name}/tool-policy/approvals/{toolName}": {
+      "delete": {
+        "operationId": "revokeOrgIntegrationToolApproval",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Integrations"],
+        "summary": "Withdraw every organization approval of a tool",
+        "description": "Removes all fingerprints of the tool the organization approved; a space's own approvals of it, which counted for nothing while the organization held one, count again. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          },
+          {
+            "name": "toolName",
+            "in": "path",
+            "required": true,
+            "description": "The tool's name as the server lists it, 1 to 128 characters (percent-encode a `/`).",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No organization approval of the tool remains",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "403": {
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/org-integrations/{scope}/{name}/tool-policy/blocks": {
+      "post": {
+        "operationId": "blockOrgIntegrationTools",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Integrations"],
+        "summary": "Block tools of the integration in every space of the organization",
+        "description": "Blocks the named tools, declared or not, in every space: no space can lift an organization block. Already blocked names are ignored. Each space has at most 500 tools per integration blocked, its own and the organization's together (`409 tool_blocks_limit`, judged against the space blocking the most). Audited as `integration.tool.blocked` (`level: organization`), one event per tool newly blocked. Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["tools"],
+                "properties": {
+                  "tools": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Blocked",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "403": {
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`tool_blocks_limit` — a space would have more than 500 tools of this integration blocked, its own and the organization's together (`tools` names the ones the request would add): lift a block first.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/org-integrations/{scope}/{name}/tool-policy/blocks/{toolName}": {
+      "delete": {
+        "operationId": "unblockOrgIntegrationTool",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Integrations"],
+        "summary": "Lift the organization's block on a tool",
+        "description": "Lifts the organization's block; a space's own block of the tool stays. Answers 204 whether or not the organization blocked it (the audit event `integration.tool.unblocked`, `level: organization`, is recorded only when a block was lifted). Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          },
+          {
+            "name": "toolName",
+            "in": "path",
+            "required": true,
+            "description": "The tool's name as the server lists it, 1 to 128 characters (percent-encode a `/`).",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The organization does not block the tool",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "403": {
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -17981,6 +19410,7 @@
                                 "kind",
                                 "label",
                                 "scopes_granted",
+                                "requested_scopes",
                                 "connected_at",
                                 "needs_reconnection",
                                 "needs_reconnection_cause",
@@ -18015,6 +19445,13 @@
                                   "items": {
                                     "type": "string"
                                   }
+                                },
+                                "requested_scopes": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "description": "The scopes a server asked for (HTTP 403 `insufficient_scope`) that the connection does not hold; empty when none. Granted by reconnecting with them (`initiateIntegrationConnect` with `connection_id` and `scopes`)."
                                 },
                                 "connected_at": {
                                   "type": "string",
@@ -18904,6 +20341,13 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "requested_scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The scopes a server asked for (HTTP 403 `insufficient_scope`) that the connection does not hold: the step-up the owner can grant by reconnecting with them (`initiateIntegrationConnect` with `connection_id` and `scopes`). Empty when none; cleared once a reconnect grants them. The owner's only."
                     },
                     "needs_reconnection": {
                       "type": "boolean"
@@ -20926,6 +22370,15 @@
                           "type": "string",
                           "pattern": "^[0-9a-f]{16}$",
                           "description": "Set on a 2xx answered with the injected credential when it ends a rejection streak the sidecar knows of: the `credential_revision` of that credential. Only with a non-null `connection_id` and a 2xx `outcome`."
+                        },
+                        "required_scopes": {
+                          "type": "array",
+                          "minItems": 1,
+                          "maxItems": 20,
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Set on a `403` answered through a connection whose `WWW-Authenticate` challenge is `insufficient_scope` and names scopes: the valid scope tokens it named. The platform records them as the connection's step-up demand (`requested_scopes`, minus what it holds) when it is an OAuth2 connection the run's actor still reaches, and stamps the run's `metadata.scope_requests[]` with the connection's whole standing demand. Only with a non-null `connection_id` and a `403` `outcome`."
                         }
                       }
                     }
@@ -20940,7 +22393,7 @@
             "description": "Journaled (nothing with no actor)."
           },
           "400": {
-            "description": "`invalid_request`: a malformed body (more than 100 records, an unknown field, a value out of its bounds, a `credential_revision` on a record that cannot end a streak), or a record with a null `connection_id` names an integration the run did not resolve (`param` points at it); or `connection_not_in_run`: a record names a connection the run did not bind to its integration (`param` points at it).",
+            "description": "`invalid_request`: a malformed body (more than 100 records, an unknown field, a value out of its bounds, a `credential_revision` on a record that cannot end a streak, a `required_scopes` on a record that is no 403 through a connection), or a record with a null `connection_id` names an integration the run did not resolve (`param` points at it); or `connection_not_in_run`: a record names a connection the run did not bind to its integration (`param` points at it).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20960,6 +22413,137 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          }
+        }
+      }
+    },
+    "/internal/integration-credentials/{scope}/{name}/tools-observed": {
+      "post": {
+        "operationId": "reportIntegrationToolsObserved",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Internal"],
+        "summary": "Report the tools a run's boot listed from a remote integration",
+        "description": "Sidecar-only. Same Bearer run token and agent-dependency and activation checks as the GET endpoint. Sent once per connection after the sidecar registered the integration's tools; the sidecar awaits the report within its retry budget and a refusal never fails the boot. `tools` are the MCP descriptors as the server returned them (the platform computes their fingerprints itself); the sidecar caps them by count and bytes and sets `truncated`, which is sent only with `tools`. A report without `tools` (a local integration's unavailable list) records only `unavailable`, never a snapshot. `unavailable` lists the tools the agent selected that this run does not expose, each with its reason; the run's `metadata.unavailable_tools[]` is stamped with them (`integration_id`, `name`, `reason`; only the first 50 of one report are kept). The listing becomes the integration's tool snapshot only when the run is executed by the platform: a remote-origin run's sidecar is on the caller's machine and is no authority on organization state, so its listing is dropped; the platform's own endpoint integration never gets a snapshot.",
+        "security": [
+          {
+            "bearerExecToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          },
+          {
+            "name": "connection_id",
+            "in": "query",
+            "required": false,
+            "description": "The connection this run bound to the integration (a member of `runs.resolved_connections[<integration id>]`). Required unless the run bound none. An id the run did not bind is a `400 connection_not_in_run`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["unavailable"],
+                "properties": {
+                  "tools": {
+                    "type": "array",
+                    "maxItems": 500,
+                    "items": {
+                      "description": "An MCP tool descriptor as the server returned it. Entries are judged one by one, not by this schema: a valid one has a non-empty `name` (at most 128 characters) and an object `inputSchema`; any other entry is dropped."
+                    }
+                  },
+                  "truncated": {
+                    "type": "boolean"
+                  },
+                  "unavailable": {
+                    "type": "array",
+                    "maxItems": 500,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["name", "reason"],
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
+                        },
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "not_listed",
+                            "hidden_tools",
+                            "blocked_in_space",
+                            "definition_not_approved",
+                            "name_collision"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Report recorded."
+          },
+          "400": {
+            "description": "The `connection_id` selector is missing, malformed, or names a connection this run did not bind. `invalid_request` — absent or not a uuid; the platform never picks a connection on the caller's behalf. `connection_not_in_run` — a well-formed id that is not in `runs.resolved_connections` for this integration; the run token authorises this run's bound set only. A body that is not parseable JSON is an `invalid_request`; JSON of the wrong shape (or `truncated` without `tools`) is a `validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The definition this run executes is no longer readable (`run_definition_gone` / `run_agent_deleted`, as on the GET endpoint), so the run token's authorization set cannot be decided; or `connect_run_no_refresh` — the caller is an ephemeral connect run.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body exceeds 1 MiB plus the 256 KiB envelope margin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/InternalServerError"
@@ -21332,6 +22916,128 @@
                               },
                               "type": {
                                 "type": "string",
+                                "const": "integration_tools_review"
+                              },
+                              "runId": {
+                                "type": ["string", "null"],
+                                "description": "Originating run id, when the notification references one"
+                              },
+                              "payload": {
+                                "type": ["object", "null"],
+                                "additionalProperties": false,
+                                "description": "Render-without-join data.",
+                                "required": ["packageId", "display_name"],
+                                "properties": {
+                                  "packageId": {
+                                    "type": "string",
+                                    "description": "The remote integration whose tools to review."
+                                  },
+                                  "display_name": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "read_at": {
+                                "type": ["string", "null"],
+                                "format": "date-time",
+                                "description": "When the recipient marked it read; null if unread"
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "spaceId",
+                              "type",
+                              "runId",
+                              "payload",
+                              "read_at",
+                              "createdAt"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "Notification id"
+                              },
+                              "spaceId": {
+                                "type": "string",
+                                "description": "The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's."
+                              },
+                              "type": {
+                                "type": "string",
+                                "const": "connection_scopes_requested"
+                              },
+                              "runId": {
+                                "type": ["string", "null"],
+                                "description": "Originating run id, when the notification references one"
+                              },
+                              "payload": {
+                                "type": ["object", "null"],
+                                "additionalProperties": false,
+                                "description": "Render-without-join data.",
+                                "required": [
+                                  "packageId",
+                                  "integration_name",
+                                  "connection_id",
+                                  "label"
+                                ],
+                                "properties": {
+                                  "packageId": {
+                                    "type": "string"
+                                  },
+                                  "integration_name": {
+                                    "type": "string",
+                                    "description": "The integration's display name when the notice was written."
+                                  },
+                                  "connection_id": {
+                                    "type": "string",
+                                    "description": "The recipient's connection a server asked for scopes it does not hold (`insufficient_scope`); the scopes are its `requested_scopes`. One unread notice per connection."
+                                  },
+                                  "label": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "read_at": {
+                                "type": ["string", "null"],
+                                "format": "date-time",
+                                "description": "When the recipient marked it read; null if unread"
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "spaceId",
+                              "type",
+                              "runId",
+                              "payload",
+                              "read_at",
+                              "createdAt"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "Notification id"
+                              },
+                              "spaceId": {
+                                "type": "string",
+                                "description": "The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's."
+                              },
+                              "type": {
+                                "type": "string",
                                 "const": "agent_message"
                               },
                               "runId": {
@@ -21606,6 +23312,128 @@
                                   "status": {
                                     "type": "string",
                                     "enum": ["failed", "timeout"]
+                                  }
+                                }
+                              },
+                              "read_at": {
+                                "type": ["string", "null"],
+                                "format": "date-time",
+                                "description": "When the recipient marked it read; null if unread"
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "spaceId",
+                              "type",
+                              "runId",
+                              "payload",
+                              "read_at",
+                              "createdAt"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "Notification id"
+                              },
+                              "spaceId": {
+                                "type": "string",
+                                "description": "The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's."
+                              },
+                              "type": {
+                                "type": "string",
+                                "const": "integration_tools_review"
+                              },
+                              "runId": {
+                                "type": ["string", "null"],
+                                "description": "Originating run id, when the notification references one"
+                              },
+                              "payload": {
+                                "type": ["object", "null"],
+                                "additionalProperties": false,
+                                "description": "Render-without-join data.",
+                                "required": ["packageId", "display_name"],
+                                "properties": {
+                                  "packageId": {
+                                    "type": "string",
+                                    "description": "The remote integration whose tools to review."
+                                  },
+                                  "display_name": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "read_at": {
+                                "type": ["string", "null"],
+                                "format": "date-time",
+                                "description": "When the recipient marked it read; null if unread"
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "spaceId",
+                              "type",
+                              "runId",
+                              "payload",
+                              "read_at",
+                              "createdAt"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "Notification id"
+                              },
+                              "spaceId": {
+                                "type": "string",
+                                "description": "The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's."
+                              },
+                              "type": {
+                                "type": "string",
+                                "const": "connection_scopes_requested"
+                              },
+                              "runId": {
+                                "type": ["string", "null"],
+                                "description": "Originating run id, when the notification references one"
+                              },
+                              "payload": {
+                                "type": ["object", "null"],
+                                "additionalProperties": false,
+                                "description": "Render-without-join data.",
+                                "required": [
+                                  "packageId",
+                                  "integration_name",
+                                  "connection_id",
+                                  "label"
+                                ],
+                                "properties": {
+                                  "packageId": {
+                                    "type": "string"
+                                  },
+                                  "integration_name": {
+                                    "type": "string",
+                                    "description": "The integration's display name when the notice was written."
+                                  },
+                                  "connection_id": {
+                                    "type": "string",
+                                    "description": "The recipient's connection a server asked for scopes it does not hold (`insufficient_scope`); the scopes are its `requested_scopes`. One unread notice per connection."
+                                  },
+                                  "label": {
+                                    "type": "string"
                                   }
                                 }
                               },
@@ -22034,6 +23862,123 @@
                         },
                         "type": {
                           "type": "string",
+                          "const": "integration_tools_review"
+                        },
+                        "runId": {
+                          "type": ["string", "null"],
+                          "description": "Originating run id, when the notification references one"
+                        },
+                        "payload": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "description": "Render-without-join data.",
+                          "required": ["packageId", "display_name"],
+                          "properties": {
+                            "packageId": {
+                              "type": "string",
+                              "description": "The remote integration whose tools to review."
+                            },
+                            "display_name": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "read_at": {
+                          "type": ["string", "null"],
+                          "format": "date-time",
+                          "description": "When the recipient marked it read; null if unread"
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "spaceId",
+                        "type",
+                        "runId",
+                        "payload",
+                        "read_at",
+                        "createdAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "Notification id"
+                        },
+                        "spaceId": {
+                          "type": "string",
+                          "description": "The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's."
+                        },
+                        "type": {
+                          "type": "string",
+                          "const": "connection_scopes_requested"
+                        },
+                        "runId": {
+                          "type": ["string", "null"],
+                          "description": "Originating run id, when the notification references one"
+                        },
+                        "payload": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "description": "Render-without-join data.",
+                          "required": ["packageId", "integration_name", "connection_id", "label"],
+                          "properties": {
+                            "packageId": {
+                              "type": "string"
+                            },
+                            "integration_name": {
+                              "type": "string",
+                              "description": "The integration's display name when the notice was written."
+                            },
+                            "connection_id": {
+                              "type": "string",
+                              "description": "The recipient's connection a server asked for scopes it does not hold (`insufficient_scope`); the scopes are its `requested_scopes`. One unread notice per connection."
+                            },
+                            "label": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "read_at": {
+                          "type": ["string", "null"],
+                          "format": "date-time",
+                          "description": "When the recipient marked it read; null if unread"
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "spaceId",
+                        "type",
+                        "runId",
+                        "payload",
+                        "read_at",
+                        "createdAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "Notification id"
+                        },
+                        "spaceId": {
+                          "type": "string",
+                          "description": "The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's."
+                        },
+                        "type": {
+                          "type": "string",
                           "const": "agent_message"
                         },
                         "runId": {
@@ -22265,6 +24210,123 @@
                             "status": {
                               "type": "string",
                               "enum": ["failed", "timeout"]
+                            }
+                          }
+                        },
+                        "read_at": {
+                          "type": ["string", "null"],
+                          "format": "date-time",
+                          "description": "When the recipient marked it read; null if unread"
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "spaceId",
+                        "type",
+                        "runId",
+                        "payload",
+                        "read_at",
+                        "createdAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "Notification id"
+                        },
+                        "spaceId": {
+                          "type": "string",
+                          "description": "The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's."
+                        },
+                        "type": {
+                          "type": "string",
+                          "const": "integration_tools_review"
+                        },
+                        "runId": {
+                          "type": ["string", "null"],
+                          "description": "Originating run id, when the notification references one"
+                        },
+                        "payload": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "description": "Render-without-join data.",
+                          "required": ["packageId", "display_name"],
+                          "properties": {
+                            "packageId": {
+                              "type": "string",
+                              "description": "The remote integration whose tools to review."
+                            },
+                            "display_name": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "read_at": {
+                          "type": ["string", "null"],
+                          "format": "date-time",
+                          "description": "When the recipient marked it read; null if unread"
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "spaceId",
+                        "type",
+                        "runId",
+                        "payload",
+                        "read_at",
+                        "createdAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "Notification id"
+                        },
+                        "spaceId": {
+                          "type": "string",
+                          "description": "The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's."
+                        },
+                        "type": {
+                          "type": "string",
+                          "const": "connection_scopes_requested"
+                        },
+                        "runId": {
+                          "type": ["string", "null"],
+                          "description": "Originating run id, when the notification references one"
+                        },
+                        "payload": {
+                          "type": ["object", "null"],
+                          "additionalProperties": false,
+                          "description": "Render-without-join data.",
+                          "required": ["packageId", "integration_name", "connection_id", "label"],
+                          "properties": {
+                            "packageId": {
+                              "type": "string"
+                            },
+                            "integration_name": {
+                              "type": "string",
+                              "description": "The integration's display name when the notice was written."
+                            },
+                            "connection_id": {
+                              "type": "string",
+                              "description": "The recipient's connection a server asked for scopes it does not hold (`insufficient_scope`); the scopes are its `requested_scopes`. One unread notice per connection."
+                            },
+                            "label": {
+                              "type": "string"
                             }
                           }
                         },
@@ -31259,6 +33321,19 @@
                                     "enum": [401, 403],
                                     "description": "`upstream_credential_rejected`: the server's HTTP status."
                                   },
+                                  "required_scopes": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "maxItems": 20,
+                                    "description": "`upstream_credential_rejected`, when the server's `WWW-Authenticate` challenge (401, or 403 `insufficient_scope`) names the OAuth scopes it asks for: the scopes to reconnect with."
+                                  },
+                                  "connection_id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "description": "`upstream_credential_rejected`: the connection whose credential the server refused. With `required_scopes`, what a reconnect in place targets (`initiateIntegrationConnect` with this `connection_id` and those `scopes`)."
+                                  },
                                   "credential": {
                                     "type": "object",
                                     "required": ["status", "cause", "detail"],
@@ -31470,7 +33545,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "description": "`forbidden` — the principal holds neither `credential-proxy:call-own` nor `credential-proxy:call`, or authenticates with a session cookie or another credential the bearer-only proxy refuses (the chat's MCP loopback bearer included); `credential_proxy_closed` — the space's `credential_proxy_open` is `false`, whatever the caller's role; `call_permission_required` — an enforced org default governs the integration and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`Proxy-Status` error `http_request_denied`); the proxy's refusals of the server URL, before anything is sent: `unauthorized_target` (`http_request_denied`), `blocked_target` (`destination_ip_prohibited`), `credential_exfiltration_refused` (`http_request_denied`). `blocked_target` also answers the egress guard refusing a redirect hop, after the first hop was sent; for an integration declaring no auths, also plain `http` to a host the operator does not trust, on the server URL (nothing sent) or a hop.",
+            "description": "`forbidden` — the principal holds neither `credential-proxy:call-own` nor `credential-proxy:call`, or authenticates with a session cookie or another credential the bearer-only proxy refuses (the chat's MCP loopback bearer included); `credential_proxy_closed` — the space's `credential_proxy_open` is `false`, whatever the caller's role; `call_permission_required` — an enforced org default governs the integration and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`Proxy-Status` error `http_request_denied`); the proxy's refusals of the server URL, before anything is sent: `unauthorized_target` (`http_request_denied`), `blocked_target` (`destination_ip_prohibited`), `credential_exfiltration_refused` (`http_request_denied`). `blocked_target` also answers the egress guard refusing a redirect hop, after the first hop was sent; for an integration declaring no auths, also plain `http` to a host the operator does not trust, on the server URL (nothing sent) or a hop; `tool_blocked_in_space` — the space blocked that tool (declared or not), before any exchange.",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit).",
@@ -31489,7 +33564,7 @@
             }
           },
           "404": {
-            "description": "`not_found` — the integration is not active in this space, has no published version, or its catalog offers no tool of that `name` (hidden, the connect tool, an `api_call` tool, or undeclared while `allow_undeclared_tools` is not `true`), before any exchange; `credential_not_found` — no connection the caller reaches, or `connection_id` names nothing the caller reaches (the same body whether it is another member's connection out of reach or no connection at all), or `connection_id` is passed for an integration that declares no authentication (call it without `connection_id`).",
+            "description": "`not_found` — the integration is not active in this space, has no published version, or its catalog offers no tool of that `name` (hidden, the connect tool, an `api_call` tool, or undeclared while `allow_undeclared_tools` is not `true` and the space approved none of its definitions), before any exchange; `credential_not_found` — no connection the caller reaches, or `connection_id` names nothing the caller reaches (the same body whether it is another member's connection out of reach or no connection at all), or `connection_id` is passed for an integration that declares no authentication (call it without `connection_id`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -31499,7 +33574,7 @@
             }
           },
           "409": {
-            "description": "The connection selection of `/api/credential-proxy/proxy` refused, judged for the named tool: `must_choose_connection` (`errors[0].candidate_connections`, each with its `missing_scopes` for the tool; retry with one `id` in `connection_id`), `needs_reconnection`, `pinned_connection_unavailable`, and under an enforced org default that cannot bind `required_integration_unbound` (an empty set) or `connection_set_too_large`; `insufficient_scopes` — the connection lacks scopes the tool's `tools_policy` entry requires (`errors[0].missing_scopes`, `required_scopes`, `auth_key`, `connection_id`, `owned_by_actor`, `remedy`). With `X-Appstrate-Connect-Offers: 1` and `integrations:connect`, an item a connect flow clears carries a `connect_url` (a reconnection of the caller's own connection; never `insufficient_scopes`, whose `remedy` says what to do).",
+            "description": "The connection selection of `/api/credential-proxy/proxy` refused, judged for the named tool: `must_choose_connection` (`errors[0].candidate_connections`, each with its `missing_scopes` for the tool; retry with one `id` in `connection_id`), `needs_reconnection`, `pinned_connection_unavailable`, and under an enforced org default that cannot bind `required_integration_unbound` (an empty set) or `connection_set_too_large`; `tool_definition_not_approved` — the tool holds an approval (this space's or the organization's) or is undeclared on a closed catalog, and the server lists it at a definition nobody approved (review it in the integration's settings); `insufficient_scopes` — the connection lacks scopes the tool's `tools_policy` entry requires (`errors[0].missing_scopes`, `required_scopes`, `auth_key`, `connection_id`, `owned_by_actor`, `remedy`). With `X-Appstrate-Connect-Offers: 1` and `integrations:connect`, an item a connect flow clears carries a `connect_url` (a reconnection of the caller's own connection; never `insufficient_scopes`, whose `remedy` says what to do).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -31509,7 +33584,7 @@
             }
           },
           "422": {
-            "description": "`integration_not_remote` — the integration is not backed by a Streamable HTTP MCP server; `remote_url_unrenderable` — its server URL is built from the connection's variables and they do not render it; `upstream_invalid_params` — the server answered the `tools/call` JSON-RPC error -32602 (Invalid params): it refused the arguments or the tool name (`mcp_error: { code, message }`, its message untrusted text; `Proxy-Status: appstrate; error=http_request_error; received-status=<status>`, the HTTP status it came in).",
+            "description": "`integration_not_remote` — the integration is not backed by a remote MCP server; `sync_transport_unsupported` — its server uses the SSE transport, only Streamable HTTP is called; `remote_url_unrenderable` — its server URL is built from the connection's variables and they do not render it; `upstream_invalid_params` — the server answered the `tools/call` JSON-RPC error -32602 (Invalid params): it refused the arguments or the tool name (`mcp_error: { code, message }`, its message untrusted text; `Proxy-Status: appstrate; error=http_request_error; received-status=<status>`, the HTTP status it came in).",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit).",
@@ -31533,6 +33608,19 @@
                           "type": "integer",
                           "enum": [401, 403],
                           "description": "`upstream_credential_rejected`: the server's HTTP status."
+                        },
+                        "required_scopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "maxItems": 20,
+                          "description": "`upstream_credential_rejected`, when the server's `WWW-Authenticate` challenge (401, or 403 `insufficient_scope`) names the OAuth scopes it asks for: the scopes to reconnect with."
+                        },
+                        "connection_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "`upstream_credential_rejected`: the connection whose credential the server refused. With `required_scopes`, what a reconnect in place targets (`initiateIntegrationConnect` with this `connection_id` and those `scopes`)."
                         },
                         "credential": {
                           "type": "object",
@@ -31612,6 +33700,19 @@
                           "enum": [401, 403],
                           "description": "`upstream_credential_rejected`: the server's HTTP status."
                         },
+                        "required_scopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "maxItems": 20,
+                          "description": "`upstream_credential_rejected`, when the server's `WWW-Authenticate` challenge (401, or 403 `insufficient_scope`) names the OAuth scopes it asks for: the scopes to reconnect with."
+                        },
+                        "connection_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "`upstream_credential_rejected`: the connection whose credential the server refused. With `required_scopes`, what a reconnect in place targets (`initiateIntegrationConnect` with this `connection_id` and those `scopes`)."
+                        },
                         "credential": {
                           "type": "object",
                           "required": ["status", "cause", "detail"],
@@ -31662,7 +33763,7 @@
             }
           },
           "503": {
-            "description": "`encryption_key_unavailable` — the connection's stored credential is encrypted under a key id missing from the platform's keyring; nothing was sent (`Proxy-Status` error `proxy_configuration_error`).",
+            "description": "`encryption_key_unavailable` — the connection's stored credential is encrypted under a key id missing from the platform's keyring; nothing was sent (`Proxy-Status` error `proxy_configuration_error`); `tool_catalog_unavailable` — the server's catalog could not be read to judge a tool holding an approval, nothing was sent; retry once a listing reads it.",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit).",
@@ -31898,7 +33999,7 @@
             }
           },
           "403": {
-            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes.",
+            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool it blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes.",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit).",
@@ -32264,7 +34365,7 @@
             }
           },
           "403": {
-            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes.",
+            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool it blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes.",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit).",
@@ -32637,7 +34738,7 @@
             }
           },
           "403": {
-            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes.",
+            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool it blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes.",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit).",
@@ -33010,7 +35111,7 @@
             }
           },
           "403": {
-            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes.",
+            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool it blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes.",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit).",
@@ -33383,7 +35484,7 @@
             }
           },
           "403": {
-            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes.",
+            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool it blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes.",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit).",

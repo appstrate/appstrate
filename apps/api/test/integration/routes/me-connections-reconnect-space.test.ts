@@ -65,6 +65,7 @@ async function seedConnection(
       ...actor,
       credentialsEncrypted: "x",
       scopesGranted: [],
+      requestedScopes: ["mail.send"],
       label,
       ...(flag
         ? {
@@ -91,6 +92,7 @@ async function expectRenewal(
   expectedSpace: string,
 ) {
   const row = await listed(headers, connectionId);
+  expect(row.requested_scopes).toEqual(["mail.send"]);
   expect(row.allowed_actions).toContain("reconnect");
   expect(row.reconnect_space_id).toBe(expectedSpace);
   const start = await app.request(`/api/integrations/${packageId}/auths/api/connect/session`, {

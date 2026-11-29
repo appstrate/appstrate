@@ -23,6 +23,7 @@ import { $api, client, type paths } from "../api/client";
 import { invalidatePaths } from "../lib/query-keys";
 import { scopeHeader, spaceHeader } from "../lib/scoping-headers";
 import { splitPackageRef } from "../lib/package-paths";
+import { connectionChoiceBody } from "../lib/integration-server-sync";
 
 // Spec-pinned: the generated response shape verbatim (a rename/removal of any non-`manifest`
 // field breaks compilation), narrowing only the freeform AFPS `manifest` to IntegrationManifestView.
@@ -265,6 +266,143 @@ export function useIntegrationConnections(packageId: string | undefined) {
       select: (envelope): IntegrationConnection[] => envelope.data,
     },
   );
+}
+
+/** What the working space decided about the integration's tools (`integrations:configure` reads it to review). */
+export function useIntegrationToolPolicy(packageId: string | undefined, enabled: boolean) {
+  const scope = useOrgScope();
+  return $api.useQuery(
+    "get",
+    "/api/integrations/{packageId}/tool-policy",
+    { params: { path: { packageId: packageId ?? "" }, header: scope.header } },
+    { enabled: enabled && scope.enabled && !!packageId },
+  );
+}
+
+export type ToolPolicyAction = "approve" | "revoke" | "block" | "unblock";
+
+/** Where a tool-policy write lands: the working space, or every space of the organization. */
+export type ToolPolicyLevel = "space" | "organization";
+
+type ApprovedTools =
+  paths["/api/integrations/{packageId}/tool-policy/approvals"]["post"]["requestBody"]["content"]["application/json"]["tools"];
+
+/**
+ * The tool policy's four writes at one level (the organization's need `org-integrations:configure`).
+ * Each refreshes every integrations read: the detail's `tool_catalog` statuses move with the
+ * policy. A refusal is toasted by the mutation cache.
+ */
+export function useIntegrationToolPolicyActions(packageId: string, level: ToolPolicyLevel) {
+  const qc = useQueryClient();
+  const onSuccess = () => invalidateIntegrationQueries(qc);
+  const org = level === "organization";
+  const space = { packageId };
+  const tool = (toolName: string) => ({ ...splitPackageRef(packageId), toolName });
+  const approve = useMutation({
+    mutationFn: async (tools: ApprovedTools) => {
+      const body = { tools };
+      if (org) {
+        await client.POST("/api/org-integrations/{scope}/{name}/tool-policy/approvals", {
+          params: { path: splitPackageRef(packageId) },
+          body,
+        });
+      } else {
+        await client.POST("/api/integrations/{packageId}/tool-policy/approvals", {
+          params: { path: space },
+          body,
+        });
+      }
+    },
+    onSuccess,
+  });
+  const revoke = useMutation({
+    mutationFn: async (toolName: string) => {
+      if (org) {
+        await client.DELETE(
+          "/api/org-integrations/{scope}/{name}/tool-policy/approvals/{toolName}",
+          { params: { path: tool(toolName) } },
+        );
+      } else {
+        await client.DELETE("/api/integrations/{packageId}/tool-policy/approvals/{toolName}", {
+          params: { path: { ...space, toolName } },
+        });
+      }
+    },
+    onSuccess,
+  });
+  const block = useMutation({
+    mutationFn: async (name: string) => {
+      const body = { tools: [name] };
+      if (org) {
+        await client.POST("/api/org-integrations/{scope}/{name}/tool-policy/blocks", {
+          params: { path: splitPackageRef(packageId) },
+          body,
+        });
+      } else {
+        await client.POST("/api/integrations/{packageId}/tool-policy/blocks", {
+          params: { path: space },
+          body,
+        });
+      }
+    },
+    onSuccess,
+  });
+  const unblock = useMutation({
+    mutationFn: async (toolName: string) => {
+      if (org) {
+        await client.DELETE("/api/org-integrations/{scope}/{name}/tool-policy/blocks/{toolName}", {
+          params: { path: tool(toolName) },
+        });
+      } else {
+        await client.DELETE("/api/integrations/{packageId}/tool-policy/blocks/{toolName}", {
+          params: { path: { ...space, toolName } },
+        });
+      }
+    },
+    onSuccess,
+  });
+  const byName = { revoke, block, unblock };
+  const isPending = (action: ToolPolicyAction, name: string): boolean =>
+    action === "approve"
+      ? approve.isPending && !!approve.variables?.some((t) => t.name === name)
+      : byName[action].isPending && byName[action].variables === name;
+  return {
+    /** `onDone` runs once the write succeeded (a confirmation closes then). */
+    approve: (items: ApprovedTools, onDone?: () => void) =>
+      approve.mutate(items, { onSuccess: onDone }),
+    revoke: (toolName: string, onDone?: () => void) =>
+      revoke.mutate(toolName, { onSuccess: onDone }),
+    block: (name: string, onDone?: () => void) => block.mutate(name, { onSuccess: onDone }),
+    unblock: (toolName: string) => unblock.mutate(toolName),
+    /** Whether `action` is in flight for the tool `name`: a row waits on its own write only. */
+    isPending,
+    /** Whether any write is in flight for the tool `name`: its row is locked. */
+    isBusy: (name: string): boolean =>
+      isPending("approve", name) ||
+      (Object.keys(byName) as (keyof typeof byName)[]).some((action) => isPending(action, name)),
+  };
+}
+
+/**
+ * « Relire le serveur »: lists the remote server again and stores the snapshot. The refusal is
+ * shown by the caller under its button, with the connection choice it may offer.
+ */
+export function useToolSnapshotRefresh(packageId: string) {
+  const qc = useQueryClient();
+  const refresh = $api.useMutation("post", "/api/integrations/{packageId}/tool-snapshot/refresh", {
+    meta: { errorHandledByCaller: true },
+    onSuccess: () => invalidateIntegrationQueries(qc),
+  });
+  const request = (connectionId?: string) => ({
+    params: { path: { packageId } },
+    body: connectionChoiceBody(connectionId),
+  });
+  return {
+    isPending: refresh.isPending,
+    error: refresh.error,
+    run: (connectionId?: string) => refresh.mutate(request(connectionId)),
+    runAsync: (connectionId?: string) => refresh.mutateAsync(request(connectionId)),
+  };
 }
 
 /** Query options of an agent's connection readiness: readers of the same version share one key, so they cannot disagree. */

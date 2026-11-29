@@ -848,6 +848,13 @@
       "when": 1795978493000,
       "tag": "0120_model_credential_suspended",
       "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1795981370760,
+      "tag": "0121_integration_tools_and_scopes",
+      "breakpoints": true
     }
   ]
 }

@@ -14,9 +14,22 @@ import type { DbOrTx } from "./db-helpers.ts";
 import { ApiError } from "./errors.ts";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
-import { organizations, spaceMembers, spaceRoles, spaces } from "@appstrate/db/schema";
+import {
+  organizationMembers,
+  organizations,
+  spaceMembers,
+  spaceRoles,
+  spaces,
+} from "@appstrate/db/schema";
 import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
-import { partitionSpacePermissions, presetPermissions, type Permission } from "./permissions.ts";
+import {
+  orgPermissions,
+  partitionSpacePermissions,
+  presetPermissions,
+  type Action,
+  type Permission,
+  type Resource,
+} from "./permissions.ts";
 
 export interface SpaceAccessRow {
   id: string;
@@ -293,6 +306,64 @@ export async function loadSpaceMember(
     .limit(1);
 
   return row ? { ref: toRef(row) } : null;
+}
+
+/**
+ * The org members who hold `resource:action` in the space, each resolved exactly as their own
+ * request would be ({@link resolveSpaceRole}): a personal space yields its owner alone, a
+ * private or closed one only its members.
+ */
+export async function listSpacePermissionHolders<R extends Resource>(
+  spaceId: string,
+  resource: R,
+  action: Action<R>,
+): Promise<string[]> {
+  const wanted = `${resource}:${action}` as Permission;
+  const rows = await db
+    .select({
+      space: {
+        id: spaces.id,
+        visibility: spaces.visibility,
+        defaultRole: spaces.defaultRole,
+        ownerUserId: spaces.ownerUserId,
+      },
+      userId: organizationMembers.userId,
+      orgRole: organizationMembers.role,
+      ...PERSONAL_SPACE_DEFAULT_COLUMNS,
+      ...MEMBERSHIP_COLUMNS,
+    })
+    .from(spaces)
+    .innerJoin(organizations, eq(organizations.id, spaces.orgId))
+    .leftJoin(psr, personalSpaceDefaultOn)
+    .innerJoin(organizationMembers, eq(organizationMembers.orgId, spaces.orgId))
+    .leftJoin(
+      spaceMembers,
+      and(eq(spaceMembers.spaceId, spaces.id), eq(spaceMembers.userId, organizationMembers.userId)),
+    )
+    .leftJoin(spaceRoles, customRoleOn)
+    .where(eq(spaces.id, spaceId));
+
+  return rows
+    .filter((row) =>
+      spacePermissions(
+        resolveSpaceRole(row.orgRole, row.space, memberFromJoin(row), row.userId, row),
+      ).has(wanted),
+    )
+    .map((row) => row.userId);
+}
+
+/** The members of the organization whose org role grants `resource:action` (an org-level permission). */
+export async function listOrgPermissionHolders<R extends Resource>(
+  orgId: string,
+  resource: R,
+  action: Action<R>,
+): Promise<string[]> {
+  const wanted = `${resource}:${action}` as Permission;
+  const rows = await db
+    .select({ userId: organizationMembers.userId, role: organizationMembers.role })
+    .from(organizationMembers)
+    .where(eq(organizationMembers.orgId, orgId));
+  return rows.filter((row) => orgPermissions(row.role).has(wanted)).map((row) => row.userId);
 }
 
 /** Shape every explicit-membership query shares. */

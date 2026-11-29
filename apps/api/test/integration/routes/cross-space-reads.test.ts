@@ -51,7 +51,7 @@ import {
 } from "../../helpers/seed.ts";
 import { remoteIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { memberLoopbackHeaders } from "../../helpers/loopback.ts";
-import { createCredentialNeedsReconnectionNotification } from "../../../src/services/state/notifications.ts";
+import { createConnectionNotice } from "../../../src/services/state/notifications.ts";
 import { addMemory } from "../../../src/services/state/package-persistence.ts";
 
 const app = getTestApp();
@@ -150,7 +150,7 @@ describe("lists spanning the organization's spaces: the shared reach", () => {
       sha256: "0".repeat(64),
     });
     for (const recipient of [owner.user.id, member.user.id]) {
-      await createCredentialNeedsReconnectionNotification({
+      await createConnectionNotice("credential_needs_reconnection", {
         orgId: owner.orgId,
         spaceId,
         recipient: { type: "user", id: recipient },

@@ -55,6 +55,7 @@ import { JsonPathSyntaxError, parseJsonPath } from "@appstrate/afps-shared/jsonp
 import { variableRefs } from "@appstrate/afps-shared/connection-variables";
 import { loginBlockIssues, type LoginBlockView } from "@appstrate/afps-shared/runtime-expression";
 import { z } from "zod";
+import { SCOPE_TOKEN_RE } from "./www-authenticate.ts";
 import { isToolsWildcard, TOOLS_WILDCARD, type ManifestIntegrationEntry } from "./dependencies.ts";
 import {
   getMcpServerWorkspaceMount,
@@ -335,8 +336,8 @@ export interface AuthManifestIssue {
   message: string;
 }
 
-/** One OAuth scope, an RFC 6749 §3.3 `scope-token`: space-joined, one holding a space reads as several. */
-export const SCOPE_TOKEN_RE = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
+export { SCOPE_TOKEN_RE };
+/** One OAuth scope token (RFC 6749 §3.3). */
 export const scopeTokenSchema = z
   .string()
   .regex(SCOPE_TOKEN_RE, "must be one OAuth scope token (RFC 6749 §3.3)");
@@ -1341,9 +1342,10 @@ export function resolveIntegrationToolCatalog(
   return out;
 }
 
-function hiddenToolNames(
+/** Names the platform withholds from every surface: `hidden_tools`, connect primitives, hidden uploads. */
+export function hiddenToolNames(
   integration: IntegrationManifest,
-  apiCallConfigs: readonly ApiCallConfig[],
+  apiCallConfigs: readonly ApiCallConfig[] = getApiCallConfigs(integration),
 ): Set<string> {
   const hidden = new Set<string>([
     ...(integration.hidden_tools ?? []),
@@ -1486,7 +1488,7 @@ function unexposedDefaultTools(manifest: IntegrationManifest): {
   const catalog = new Set(
     resolveIntegrationToolCatalog({ integration: manifest }).map((e) => e.name),
   );
-  const hidden = hiddenToolNames(manifest, getApiCallConfigs(manifest));
+  const hidden = hiddenToolNames(manifest);
   return [...new Set(defaults)]
     .filter((name) => hidden.has(name) || (catalogIsKnown && !catalog.has(name)))
     .map((name) => ({
@@ -1790,7 +1792,12 @@ export interface AgentIntegrationScopeError {
   /** Dotted JSON path into the agent manifest (`integrations.<id>.<field>`). */
   field: string;
   /** Stable machine-readable code consumed by route layer / UI. */
-  code: "unknown_tool" | "scope_not_in_catalog" | "wildcard_not_authorized" | "invalid_format";
+  code:
+    | "unknown_tool"
+    | "tool_definition_changed"
+    | "scope_not_in_catalog"
+    | "wildcard_not_authorized"
+    | "invalid_format";
   /** Human-readable detail for surfaces that don't translate `code`. */
   message: string;
 }
@@ -1805,14 +1812,21 @@ export interface AgentIntegrationScopeError {
  * the sparse `tools_policy` table (the resolver falls back to its keys).
  *
  * Default semantics:
- *   - Empty resolved catalog → no tool validation (caller is responsible
- *     for surfacing "no exposable tools").
+ *   - A catalog that allows undeclared tools (`allow_undeclared_tools`) → no
+ *     tool-name validation: the server's own listing is the authority. A
+ *     closed catalog refuses any name it neither declares nor has approved,
+ *     including every name when it declares nothing.
+ *   - `options.approvedTools`: names the space or the organization approved; they count as known, except a hidden
+ *     name ({@link hiddenToolNames}). `options.withheldTools`: names approved only at a definition
+ *     the server moved past; refused as `tool_definition_changed` on an open or a closed catalog,
+ *     declared or not.
  *   - No `scope_catalog` on any auth → any scope accepted (the IdP is the
  *     ultimate authority at consent time).
  */
 export function validateAgentIntegrationScopes(
   selection: Pick<ManifestIntegrationEntry, "id" | "tools" | "scopes">,
   integrationManifest: IntegrationManifest,
+  options?: { approvedTools?: readonly string[]; withheldTools?: readonly string[] },
 ): AgentIntegrationScopeError[] {
   const errors: AgentIntegrationScopeError[] = [];
 
@@ -1830,13 +1844,29 @@ export function validateAgentIntegrationScopes(
       });
     }
   } else if (selection.tools && selection.tools.length > 0) {
-    const catalog = resolveIntegrationToolCatalog({
-      integration: integrationManifest,
-    });
-    if (catalog.length > 0) {
-      const allowed = new Set(catalog.map((e) => e.name));
-      for (const tool of selection.tools) {
-        if (allowed.has(tool)) continue;
+    // AFPS §7.1: a `local` or `none` source declaring no tools has no catalog to check against;
+    // a remote source, or one of unknown kind, declaring none is a closed empty catalog.
+    const catalog = resolveIntegrationToolCatalog({ integration: integrationManifest });
+    const sourceKind = getIntegrationSourceKind(integrationManifest);
+    const catalogIsEmptyAdvisory =
+      (sourceKind === "local" || sourceKind === "none") && catalog.length === 0;
+    const hidden = hiddenToolNames(integrationManifest);
+    const allowed =
+      !allowsUndeclaredTools(integrationManifest) && !catalogIsEmptyAdvisory
+        ? new Set([
+            ...catalog.map((e) => e.name),
+            ...(options?.approvedTools ?? []).filter((name) => !hidden.has(name)),
+          ])
+        : null;
+    const withheld = new Set(options?.withheldTools ?? []);
+    for (const tool of selection.tools) {
+      if (withheld.has(tool)) {
+        errors.push({
+          field: `integrations_configuration.${selection.id}.tools`,
+          code: "tool_definition_changed",
+          message: `The definition of tool "${tool}" of integration ${selection.id} changed since it was approved: it must be approved again before it can be selected`,
+        });
+      } else if (allowed && !allowed.has(tool)) {
         errors.push({
           field: `integrations_configuration.${selection.id}.tools`,
           code: "unknown_tool",

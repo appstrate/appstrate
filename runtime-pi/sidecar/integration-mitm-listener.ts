@@ -1021,7 +1021,11 @@ async function forwardInnerRequest(
   // before any login substitution): the final attempt's outcome, a replay included.
   const started = performance.now();
   const startedAtMs = Date.now();
-  const journalCall = (outcome: string, credential: DispatchedCall["credential"]) =>
+  const journalCall = (
+    outcome: string,
+    credential: DispatchedCall["credential"],
+    challenge?: string | null,
+  ) =>
     journal?.({
       method: req.method,
       host: new URL(url).hostname,
@@ -1029,6 +1033,7 @@ async function forwardInnerRequest(
       durationMs: performance.now() - started,
       startedAtMs,
       credential,
+      challenge,
     });
 
   let response: Response;
@@ -1135,6 +1140,7 @@ async function forwardInnerRequest(
   journalCall(
     String(response.status),
     lastAction.injectedHeader !== null ? { revision: lastAction.credentialRevision } : null,
+    response.headers.get("www-authenticate"),
   );
   emit({
     kind: "request-forwarded",

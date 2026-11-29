@@ -13,6 +13,7 @@ import { $api } from "../../../api/client.ts";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import { render } from "../../../test/render.tsx";
+import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
 import { IntegrationToolPicker } from "../integration-tool-picker.tsx";
 import type { ResourceEntry } from "../types.ts";
 
@@ -22,13 +23,59 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const ID = "@acme/gmail";
 
-function renderPicker(entry: ResourceEntry): string {
-  return render(<IntegrationToolPicker packageId={ID} entry={entry} onChange={() => {}} />);
+const detailKey = (spaceId?: string) =>
+  $api.queryOptions("get", "/api/integrations/{packageId}", {
+    params: {
+      path: { packageId: ID },
+      header: { "X-Org-Id": spaceId && "org_1", "X-Space-Id": spaceId },
+    },
+  }).queryKey;
+
+/** Seeds the integration's detail, read in `spaceId` (unscoped without one). */
+function seedDetail(
+  qc: QueryClient,
+  overrides: Record<string, unknown>,
+  spaceId?: string,
+): QueryClient {
+  qc.setQueryData(detailKey(spaceId), {
+    manifest: { auths: {} },
+    auths: [],
+    active: true,
+    allow_undeclared_tools: false,
+    tool_catalog: [],
+    ...overrides,
+  });
+  return qc;
+}
+
+/** A member of « Atelier » (`spc_a`, the working space) and « Équipe Léa » (`spc_lea`). */
+const memberClient = () =>
+  memberSpaceClient([
+    testSpace("spc_a", ["integrations:read"]),
+    testSpace("spc_lea", ["integrations:read"], "Équipe Léa"),
+  ]);
+
+/** The picker over `entry`; `inSpace` renders it for that member, reading `spaceId`. */
+function renderPicker(
+  entry: Partial<ResourceEntry>,
+  options: { queryClient?: QueryClient; inSpace?: boolean; spaceId?: string } = {},
+): string {
+  const node = (
+    <IntegrationToolPicker
+      packageId={ID}
+      spaceId={options.spaceId}
+      entry={{ id: ID, version: "*", ...entry }}
+      onChange={() => {}}
+    />
+  );
+  return options.inSpace
+    ? renderInSpace(node, { queryClient: options.queryClient ?? memberClient(), overview: false })
+    : render(node, { queryClient: options.queryClient });
 }
 
 describe("IntegrationToolPicker — required switch", () => {
   it("renders even when the integration detail is unavailable", () => {
-    const html = renderPicker({ id: ID, version: "*" });
+    const html = renderPicker({});
     expect(html).toContain(`integ-required-${ID}`);
     expect(html).toContain(i18n.t("settings:agentEditor.integrations.required.label"));
     expect(html).toContain(i18n.t("settings:agentEditor.integrations.tools.detailUnavailable"));
@@ -47,8 +94,8 @@ describe("IntegrationToolPicker — required switch", () => {
   });
 
   it("is checked only for an entry marked required", () => {
-    expect(renderPicker({ id: ID, version: "*", required: true })).toContain('data-checked=""');
-    expect(renderPicker({ id: ID, version: "*" })).not.toContain('data-checked=""');
+    expect(renderPicker({ required: true })).toContain('data-checked=""');
+    expect(renderPicker({})).not.toContain('data-checked=""');
   });
 });
 
@@ -56,19 +103,12 @@ describe("IntegrationToolPicker — required switch", () => {
 // integration's `default_tools` show as selected and require none, and a `"*"`, written or
 // inherited, takes the auth's `default_scopes` instead.
 describe("IntegrationToolPicker — inferred scopes", () => {
-  const DETAIL_KEY = $api.queryOptions("get", "/api/integrations/{packageId}", {
-    params: {
-      path: { packageId: ID },
-      header: { "X-Org-Id": undefined, "X-Space-Id": undefined },
-    },
-  }).queryKey;
   const INFERRED = `data-testid="integ-inferred-scope-${ID}-search.read"`;
   const WILDCARD_NOTICE = i18n.t("settings:agentEditor.integrations.wildcard.scopesNotice");
 
   /** The picker over an integration whose `search` tool requires `search.read`. */
   function renderOver(entry: Partial<ResourceEntry>, defaultTools?: string[] | "*"): string {
-    const qc = new QueryClient();
-    qc.setQueryData(DETAIL_KEY, {
+    const queryClient = seedDetail(new QueryClient(), {
       manifest: {
         auths: {
           primary: {
@@ -83,19 +123,10 @@ describe("IntegrationToolPicker — inferred scopes", () => {
         },
         ...(defaultTools !== undefined ? { default_tools: defaultTools } : {}),
       },
-      auths: [],
-      active: true,
       allow_undeclared_tools: true,
       tool_catalog: [{ name: "search", policy: { required_scopes: { primary: ["search.read"] } } }],
     });
-    return render(
-      <IntegrationToolPicker
-        packageId={ID}
-        entry={{ id: ID, version: "*", ...entry }}
-        onChange={() => {}}
-      />,
-      { queryClient: qc },
-    );
+    return renderPicker(entry, { queryClient });
   }
 
   it("shows the scopes of the tools the agent selects", () => {
@@ -123,25 +154,138 @@ describe("IntegrationToolPicker — inferred scopes", () => {
 
   it("keeps the wildcard choice and its scope notice available without any catalog", () => {
     for (const selected of [false, true]) {
-      const qc = new QueryClient();
-      qc.setQueryData(DETAIL_KEY, {
-        manifest: { auths: {} },
-        auths: [],
-        active: true,
-        allow_undeclared_tools: true,
-        tool_catalog: [],
-      });
-      const html = render(
-        <IntegrationToolPicker
-          packageId={ID}
-          entry={{ id: ID, version: "*", tools: selected ? "*" : [] }}
-          onChange={() => {}}
-        />,
-        { queryClient: qc },
+      const html = renderPicker(
+        { tools: selected ? "*" : [] },
+        { queryClient: seedDetail(new QueryClient(), { allow_undeclared_tools: true }) },
       );
       expect(html).toContain(`integ-wildcard-${ID}`);
       expect(html.includes(WILDCARD_NOTICE)).toBe(selected);
       expect(html.includes('data-checked=""')).toBe(selected);
     }
+  });
+});
+
+// A tool the space cannot serve (absent from the server, awaiting approval, blocked) is greyed and
+// cannot be added; one already selected stays selected and says it will not be there at launch.
+describe("IntegrationToolPicker — tool status", () => {
+  // The reader is in « Atelier »; `spaceName` reads the statuses in the space « Équipe Léa ».
+  function renderOver(tools: string[], spaceName?: string): string {
+    const spaceId = spaceName ? "spc_lea" : "spc_a";
+    const base = { modified: false, fingerprint: null, origin: "declared" };
+    const queryClient = seedDetail(
+      memberClient(),
+      {
+        tool_snapshot: { listed_at: "2026-11-20T10:00:00.000Z" },
+        tool_catalog: [
+          { ...base, name: "ok_tool", status: "available" },
+          { ...base, name: "gone_tool", status: "missing" },
+          { ...base, name: "new_tool", status: "pending", origin: "listed" },
+          { ...base, name: "no_tool", status: "blocked", modified: true },
+        ],
+      },
+      spaceId,
+    );
+    return renderPicker(
+      { tools },
+      { queryClient, inSpace: true, spaceId: spaceName ? spaceId : undefined },
+    );
+  }
+
+  it("names the space the statuses are read in when it is not the current one", () => {
+    const html = renderOver([], "Équipe Léa");
+    expect(html).toContain("En attente d’approbation dans Équipe Léa");
+    expect(html).toContain("Bloqué dans Équipe Léa");
+    expect(renderOver([])).toContain("En attente d’approbation dans cet espace");
+  });
+
+  it("shows the reason of each unusable tool and disables adding it", () => {
+    const html = renderOver([]);
+    expect(html).toContain("En attente d’approbation dans cet espace");
+    expect(html).toContain("Bloqué dans cet espace");
+    expect(html).toContain("Absent du serveur à la dernière lecture (");
+    expect(html).toContain(i18n.t("agents:packageTools.modified"));
+    const disabled = (name: string) =>
+      html
+        .match(new RegExp(`<button[^>]*aria-label="Sélectionner ${name}"[^>]*>`))?.[0]
+        ?.includes('disabled=""');
+    // missing, pending, blocked: not addable; the usable one is.
+    expect(["gone_tool", "new_tool", "no_tool"].map(disabled)).toEqual([true, true, true]);
+    expect(disabled("ok_tool")).toBe(false);
+    expect(html).not.toContain("tool-warning-");
+  });
+
+  it("keeps a selected unusable tool selected, with a warning", () => {
+    const html = renderOver(["gone_tool"]);
+    expect(html).toContain("tool-warning-gone_tool");
+    expect(html).toContain(i18n.t("agents:packageTools.unavailableSelected"));
+    expect(html).not.toContain("tool-warning-ok_tool");
+  });
+});
+
+// A tool with no declared permission is flagged only on an OAuth integration, the one that asks
+// for scopes, whatever the tool's origin.
+describe("IntegrationToolPicker — unknown permissions", () => {
+  function renderWith(authType: string, origin = "approved"): string {
+    const queryClient = seedDetail(new QueryClient(), {
+      auths: [{ auth_key: "primary", type: authType, connections: [] }],
+      tool_catalog: [
+        { name: "extra", status: "available", origin, modified: false, fingerprint: "f" },
+      ],
+    });
+    return renderPicker({ tools: [] }, { queryClient });
+  }
+
+  it("flags them on an OAuth integration only", () => {
+    const flag = i18n.t("agents:packageTools.scopesUnknown");
+    expect(renderWith("oauth2")).toContain(flag);
+    expect(renderWith("api_key")).not.toContain(flag);
+    expect(renderWith("oauth2", "declared")).toContain(flag);
+  });
+});
+
+describe("IntegrationToolPicker — a blocked api_call", () => {
+  function renderOver(tools: string[], blockLevel: "space" | "organization" = "space"): string {
+    const queryClient = seedDetail(
+      memberClient(),
+      {
+        manifest: {
+          auths: { primary: { type: "api_key" } },
+          _meta: { "dev.appstrate/api": { auths: { primary: {} } } },
+        },
+        tool_catalog: [
+          {
+            name: "api_call",
+            status: "blocked",
+            block_level: blockLevel,
+            origin: "declared",
+            modified: false,
+            fingerprint: null,
+          },
+        ],
+      },
+      "spc_a",
+    );
+    return renderPicker({ tools }, { queryClient, inSpace: true });
+  }
+
+  /** The api_call checkbox's own tag (its classes name `disabled:` variants, not the attribute). */
+  const apiCallTag = (html: string) =>
+    /<button[^>]*data-testid="integ-apicall-@acme\/gmail"[^>]*>/.exec(html)?.[0] ?? "";
+
+  it("says the space blocks it and cannot be added, but a kept selection stays", () => {
+    const fresh = renderOver([]);
+    expect(fresh).toContain('data-testid="tool-reason-api_call"');
+    expect(fresh).toContain("Bloqué dans cet espace");
+    expect(apiCallTag(fresh)).toContain(' disabled=""');
+    const kept = renderOver(["api_call"]);
+    expect(kept).toContain("Bloqué dans cet espace");
+    expect(apiCallTag(kept)).not.toBe("");
+    expect(apiCallTag(kept)).not.toContain(' disabled=""');
+  });
+
+  it("says the organization blocks it without naming a space it could be lifted in", () => {
+    const html = renderOver([], "organization");
+    expect(html).toContain(i18n.t("agents:packageTools.reason.blockedByOrganization"));
+    expect(html).not.toContain("Bloqué dans cet espace");
   });
 });

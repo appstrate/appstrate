@@ -82,6 +82,15 @@ export const integrationConnections = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    /**
+     * Scopes a server asked for (RFC 6750 `insufficient_scope`) that `scopes_granted` does not hold:
+     * the step-up demand the dashboard offers to grant. Bounded, valid scope tokens only; cleared
+     * by the credential write that grants them (`persistCredentialBundle`).
+     */
+    requestedScopes: text("requested_scopes")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     needsReconnection: boolean("needs_reconnection").notNull().default(false),
     // Why and when the credential died, written in the same UPDATE that flips `needs_reconnection`
     // and nulled by every clear. NULL on a flagged row = died before they were recorded.

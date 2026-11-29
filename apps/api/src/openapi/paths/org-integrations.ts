@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  MAX_APPROVED_FINGERPRINTS_PER_TOOL,
+  OBSERVED_TOOLS_MAX_COUNT,
+} from "@appstrate/core/sidecar-types";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
 import {
+  approveTools409,
+  approveToolsRequestBody,
   authKeyParam,
+  blockTools409,
+  blockToolsRequestBody,
   clientIdParam,
   droppedPinEffect,
   integrationClientsListSchema,
@@ -10,6 +18,10 @@ import {
   oauthClientSchema,
   oauthClientUpdateBodySchema,
   setDefaultClientBodySchema,
+  toolNameParam,
+  toolPolicyViewSchema,
+  toolPolicyWrite403,
+  toolPolicyWriteNote,
 } from "./integrations.ts";
 
 /**
@@ -26,6 +38,9 @@ const packageParams = [
   { $ref: "#/components/parameters/PackageScope" },
   { $ref: "#/components/parameters/PackageName" },
 ] as const;
+
+const TOOL_POLICY_WRITE_NOTE = toolPolicyWriteNote("org-integrations:configure");
+const orgToolPolicyWrite403 = toolPolicyWrite403("org-integrations:configure");
 
 const jsonBody = (schema: object) => ({
   required: true,
@@ -157,6 +172,117 @@ export const orgIntegrationsPaths = {
             },
           },
         },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/tool-policy": {
+    get: {
+      operationId: "getOrgIntegrationToolPolicy",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Read what the organization decided about the integration's tools",
+      description:
+        "What the organization can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) any snapshot of the organization recorded (`definition` is null for a tool past the snapshot's size cap), and the organization's own `approvals` and `blocks` (`level: organization`), which hold in every space. " +
+        PERMISSION_NOTE,
+      parameters: [...packageParams],
+      responses: {
+        "200": {
+          description: "The organization's tool policy.",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: toolPolicyViewSchema } },
+        },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/tool-policy/approvals": {
+    post: {
+      operationId: "approveOrgIntegrationTools",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Approve (pin) the current definition of tools for the whole organization",
+      description:
+        "Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at a definition the organization approved: from then on only the organization's approvals count for that tool, a space's approvals of it count for nothing, and no space approves it or withdraws the organization's. Another fingerprint already approved for the same tool stays approved; at most " +
+        MAX_APPROVED_FINGERPRINTS_PER_TOOL +
+        " definitions of one tool are approved at this level (`409 tool_approvals_limit`). Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. " +
+        TOOL_POLICY_WRITE_NOTE,
+      parameters: [...packageParams],
+      requestBody: approveToolsRequestBody,
+      responses: {
+        "204": { description: "Approved", headers: STD_RESPONSE_HEADERS },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": orgToolPolicyWrite403,
+        "404": { $ref: "#/components/responses/NotFound" },
+        "409": approveTools409,
+        "429": { $ref: "#/components/responses/RateLimited" },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/tool-policy/approvals/{toolName}": {
+    delete: {
+      operationId: "revokeOrgIntegrationToolApproval",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Withdraw every organization approval of a tool",
+      description:
+        "Removes all fingerprints of the tool the organization approved; a space's own approvals of it, which counted for nothing while the organization held one, count again. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. " +
+        TOOL_POLICY_WRITE_NOTE,
+      parameters: [...packageParams, toolNameParam],
+      responses: {
+        "204": {
+          description: "No organization approval of the tool remains",
+          headers: STD_RESPONSE_HEADERS,
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": orgToolPolicyWrite403,
+        "404": { $ref: "#/components/responses/NotFound" },
+        "429": { $ref: "#/components/responses/RateLimited" },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/tool-policy/blocks": {
+    post: {
+      operationId: "blockOrgIntegrationTools",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Block tools of the integration in every space of the organization",
+      description:
+        "Blocks the named tools, declared or not, in every space: no space can lift an organization block. Already blocked names are ignored. Each space has at most " +
+        OBSERVED_TOOLS_MAX_COUNT +
+        " tools per integration blocked, its own and the organization's together (`409 tool_blocks_limit`, judged against the space blocking the most). Audited as `integration.tool.blocked` (`level: organization`), one event per tool newly blocked. " +
+        TOOL_POLICY_WRITE_NOTE,
+      parameters: [...packageParams],
+      requestBody: blockToolsRequestBody,
+      responses: {
+        "204": { description: "Blocked", headers: STD_RESPONSE_HEADERS },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": orgToolPolicyWrite403,
+        "404": { $ref: "#/components/responses/NotFound" },
+        "409": blockTools409,
+        "429": { $ref: "#/components/responses/RateLimited" },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/tool-policy/blocks/{toolName}": {
+    delete: {
+      operationId: "unblockOrgIntegrationTool",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Lift the organization's block on a tool",
+      description:
+        "Lifts the organization's block; a space's own block of the tool stays. Answers 204 whether or not the organization blocked it (the audit event `integration.tool.unblocked`, `level: organization`, is recorded only when a block was lifted). " +
+        TOOL_POLICY_WRITE_NOTE,
+      parameters: [...packageParams, toolNameParam],
+      responses: {
+        "204": {
+          description: "The organization does not block the tool",
+          headers: STD_RESPONSE_HEADERS,
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": orgToolPolicyWrite403,
+        "404": { $ref: "#/components/responses/NotFound" },
+        "429": { $ref: "#/components/responses/RateLimited" },
       },
     },
   },

@@ -15,7 +15,7 @@ import { walkLinkPages } from "../../helpers/pagination.ts";
 import Ajv from "ajv";
 import {
   createAgentMessageNotifications,
-  createCredentialNeedsReconnectionNotification,
+  createConnectionNotice,
 } from "../../../src/services/state/notifications.ts";
 import { recordRunFinished } from "../../../src/services/state/run-reads.ts";
 import { notificationsPaths } from "../../../src/openapi/paths/notifications.ts";
@@ -62,7 +62,7 @@ describe("Notifications feed API (per-recipient)", () => {
 
   /** Seed one `credential_needs_reconnection` feed entry (it has no run) for `recipientUserId` (default: ctx.user). */
   async function seedNotice(name = "notice", recipientUserId = ctx.user.id): Promise<void> {
-    await createCredentialNeedsReconnectionNotification({
+    await createConnectionNotice("credential_needs_reconnection", {
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
       recipient: { type: "user", id: recipientUserId },
