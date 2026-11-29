@@ -8,6 +8,7 @@ import { describe, it, expect } from "bun:test";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  applyPendingDataScripts,
   assertNoPendingDataScripts,
   PENDING_DATA_SCRIPTS,
   type PendingDataScript,
@@ -97,5 +98,69 @@ describe("assertNoPendingDataScripts", () => {
     };
     await assertNoPendingDataScripts(null, [spy], database);
     expect(seen).toEqual([database]);
+  });
+});
+
+describe("applyPendingDataScripts", () => {
+  const database = { execute: () => Promise.resolve([]) };
+
+  it("runs only the pending TypeScript entries, in list order", async () => {
+    const ran: string[] = [];
+    await applyPendingDataScripts(
+      [
+        entry("scripts/migration/a.ts", "0001", 2),
+        entry("scripts/migration/done.ts", "0002", 0),
+        entry("scripts/migration/b.sql", "0003", 4),
+        entry("scripts/migration/c.ts", "0004", 1),
+      ],
+      database,
+      async (script) => {
+        ran.push(script);
+        return 0;
+      },
+    );
+    expect(ran).toEqual(["scripts/migration/a.ts", "scripts/migration/c.ts"]);
+  });
+
+  it("re-checks each entry just before it runs: an earlier script may have cleared it", async () => {
+    let cleared = false;
+    const ran: string[] = [];
+    const later: PendingDataScript = {
+      ...entry("scripts/migration/b.ts", "0002", 0),
+      pending: async () => (cleared ? 0 : 3),
+    };
+    await applyPendingDataScripts(
+      [entry("scripts/migration/a.ts", "0001", 1), later],
+      database,
+      async (script) => {
+        ran.push(script);
+        cleared = true;
+        return 0;
+      },
+    );
+    expect(ran).toEqual(["scripts/migration/a.ts"]);
+  });
+
+  it("stops at the first script that exits non-zero, naming it", async () => {
+    const ran: string[] = [];
+    const err = await applyPendingDataScripts(
+      [entry("scripts/migration/a.ts", "0001", 1), entry("scripts/migration/c.ts", "0002", 1)],
+      database,
+      async (script) => {
+        ran.push(script);
+        return 1;
+      },
+    ).catch((e: Error) => e);
+    expect(ran).toEqual(["scripts/migration/a.ts"]);
+    expect((err as Error).message).toContain("scripts/migration/a.ts --apply exited 1");
+  });
+
+  it("leaves a .sql entry pending for the assertion to refuse", async () => {
+    const scripts = [entry("scripts/migration/b.sql", "0001", 2)];
+    await applyPendingDataScripts(scripts, database, async () => {
+      throw new Error("must not run");
+    });
+    const err = await assertNoPendingDataScripts(null, scripts).catch((e: Error) => e.message);
+    expect(err).toContain("scripts/migration/b.sql (after drizzle 0001): 2 pending");
   });
 });

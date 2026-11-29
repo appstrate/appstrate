@@ -76,7 +76,10 @@ import {
   assertKeyringCoversCiphertexts,
   assertOAuthResourceColumnsPresent,
 } from "./boot-guards/schema-invariants.ts";
-import { assertNoPendingDataScripts } from "./boot-guards/pending-data-scripts.ts";
+import {
+  applyPendingDataScripts,
+  assertNoPendingDataScripts,
+} from "./boot-guards/pending-data-scripts.ts";
 
 /**
  * Max concurrent orphan stop+finalize pairs at boot. See the call site — kept
@@ -142,9 +145,12 @@ export async function bootCritical(): Promise<void> {
   const embeddedDataDir = isEmbeddedDb
     ? (await import("node:path")).resolve(env.PGLITE_DATA_DIR)
     : null;
-  await bootStep("critical", "pending-data-scripts", () =>
-    assertNoPendingDataScripts(embeddedDataDir),
-  );
+  // `DATA_SCRIPTS_ON_BOOT=apply` (staging only): run the pending scripts first; the assertion
+  // still refuses whatever is left.
+  await bootStep("critical", "pending-data-scripts", async () => {
+    if (env.DATA_SCRIPTS_ON_BOOT === "apply") await applyPendingDataScripts();
+    await assertNoPendingDataScripts(embeddedDataDir);
+  });
 
   await bootStep("critical", "assert-keyring-covers-ciphertexts", () =>
     assertKeyringCoversCiphertexts(),

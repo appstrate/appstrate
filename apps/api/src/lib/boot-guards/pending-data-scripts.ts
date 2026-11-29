@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { resolve } from "node:path";
 import { sql, type SQL } from "drizzle-orm";
 import { db, toRows } from "@appstrate/db/client";
 import { decryptCredentials } from "@appstrate/connect";
+import { logger } from "../logger.ts";
 
 /** `database` is injected for tests that probe a second embedded database. */
 export type PendingDatabase = { execute(query: SQL): PromiseLike<unknown> };
@@ -200,6 +202,60 @@ function commandFor(script: string, embeddedDataDir: string | null): string {
     : `run \`PGLITE_DATA_DIR=${embeddedDataDir} ${run}\` (dry run), then the same with ` +
         "`--apply`, from the platform's directory while it is stopped (an embedded database " +
         "opens in one process at a time)";
+}
+
+/** Runs one data script with `--apply` and resolves its exit code. Injected for tests. */
+export type DataScriptRunner = (script: string) => Promise<number>;
+
+/** `scripts/` sits at the repository root, five levels above this file (also `/app` in the image). */
+const REPO_ROOT = resolve(import.meta.dir, "../../../../..");
+
+/** The script runs in a process of its own, with this process's environment, from the repo root. */
+const runDataScript: DataScriptRunner = (script) =>
+  Bun.spawn([process.execPath, script, "--apply"], {
+    cwd: REPO_ROOT,
+    env: process.env,
+    stdout: "inherit",
+    stderr: "inherit",
+  }).exited;
+
+/**
+ * `DATA_SCRIPTS_ON_BOOT=apply` (a deployment whose data is disposable, never production): run
+ * every pending TypeScript entry of {@link PENDING_DATA_SCRIPTS} with `--apply`, in list order,
+ * each re-checked just before it runs. A `.sql` entry is left pending, so
+ * {@link assertNoPendingDataScripts}, which always follows, refuses on it. A script that exits
+ * non-zero stops the boot. `scripts`, `database` and `run` are injected for tests.
+ */
+export async function applyPendingDataScripts(
+  scripts: readonly PendingDataScript[] = PENDING_DATA_SCRIPTS,
+  database: PendingDatabase = db,
+  run: DataScriptRunner = runDataScript,
+): Promise<void> {
+  for (const entry of scripts) {
+    const pending = await entry.pending(database);
+    if (pending === 0) continue;
+    if (entry.script.endsWith(".sql")) {
+      logger.warn(
+        "Data script not applied: DATA_SCRIPTS_ON_BOOT=apply runs TypeScript scripts only",
+        {
+          script: entry.script,
+          pending,
+        },
+      );
+      continue;
+    }
+    logger.warn("Applying a pending data script (DATA_SCRIPTS_ON_BOOT=apply)", {
+      script: entry.script,
+      pending,
+    });
+    const code = await run(entry.script);
+    if (code !== 0) {
+      throw new Error(
+        `${entry.script} --apply exited ${code} (DATA_SCRIPTS_ON_BOOT=apply): its output is above. ` +
+          "Fix the data or the script, or reset this deployment's database, then restart.",
+      );
+    }
+  }
 }
 
 /**

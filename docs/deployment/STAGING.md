@@ -13,7 +13,7 @@ Staging runs the head of `main`. Nobody deploys it: every push to `main` does.
    within 20 minutes fails the job, and so does one that answers nothing for 5 minutes once the
    previous build has stopped: the new build failed to boot, and the job says so then.
 
-Before calling the hook, the job reads the commit staging runs and names, in a warning, every script
+Before calling the hook, the job reads the commit staging runs and names, in a notice, every script
 this deploy adds to `PENDING_DATA_SCRIPTS` (`apps/api/src/lib/boot-guards/pending-data-scripts.ts`).
 A failure repeats those names as its likely cause ("Schema and data" below).
 
@@ -49,20 +49,24 @@ environment, its volumes) and the tag.
 ## Schema and data
 
 `appstrate-migrate` applies the pending drizzle migrations on every deployment, before the
-application starts; the application only verifies (`MIGRATIONS_ON_BOOT=verify`) and refuses to boot while any is pending. That is the whole of what is automatic.
+application starts; the application only verifies (`MIGRATIONS_ON_BOOT=verify`) and refuses to boot
+while any is pending.
 
-The scripts in `scripts/migration/` are **not** run on staging, by the workflow or by anything else:
-they are run once, deliberately, by an operator, against a deployment whose rows need them
-(`docs/NO_TRANSITIONAL_CODE.md`). Staging's rows are not such rows. **Its data is disposable**: when
-a merge leaves existing rows in a shape the new build refuses, staging is reset, not repaired. An
-empty database needs no script. The usual case is a merge that adds an entry to
-`PENDING_DATA_SCRIPTS`: the job names the script, the platform refuses to boot on staging's rows,
-and staging is reset — or, to keep its rows, the script is run by hand with the procedure of
-`scripts/migration/README.md`.
+The one-off data scripts of `scripts/migration/` are applied by the platform itself, at boot:
+staging sets `DATA_SCRIPTS_ON_BOOT=apply` (`docs/ENV.md`). A merge that adds an entry to
+`PENDING_DATA_SCRIPTS` would otherwise stop staging on the next deploy, every time; with it, boot
+runs each pending TypeScript script with `--apply`, in list order, then refuses only if something
+is still pending. Production keeps the default, `refuse`: there, a script is rehearsed on a
+production dump and run deliberately by an operator (`scripts/migration/README.md`,
+`docs/NO_TRANSITIONAL_CODE.md`).
 
-What this costs: staging never shows a migration passing on real data. That evidence is the
-rehearsal on a production dump before each release (`scripts/migration/README.md`), and staging does
-not replace it.
+When boot cannot settle it — a script exits non-zero, a `.sql` entry (never run automatically) —
+the platform does not start, the job fails naming the script, and its output is in the boot log.
+Fix the script on `main`, or reset staging: **its data is still disposable**.
+
+What this does not prove: staging's rows are not production's. The evidence that a script passes
+on real data is the rehearsal on a production dump before each release, and staging does not
+replace it.
 
 ### Resetting staging
 
@@ -87,6 +91,7 @@ Whatever hosts it, staging is `deploy/docker-compose.yml` run with:
 | ------------------- | ------------------------------------------------------------------- |
 | `APPSTRATE_VERSION` | `main`                                                              |
 | environment         | `deploy/.env.example`, with secrets and third-party keys of its own |
+| data scripts        | `DATA_SCRIPTS_ON_BOOT=apply` ("Schema and data")                    |
 | deployment trigger  | the deploy hook, and nothing else                                   |
 
 A deployment started by the push itself (a git webhook, a branch watcher) would run before the

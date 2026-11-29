@@ -247,10 +247,10 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      # Data scripts never run on staging (docs/deployment/STAGING.md): a build
-      # that adds an entry to PENDING_DATA_SCRIPTS refuses to boot on any row the
-      # script would fix. Named now, before the wait, rather than read off a
-      # timeout.
+      # Staging runs each data script a build adds to PENDING_DATA_SCRIPTS at
+      # boot (DATA_SCRIPTS_ON_BOOT=apply, docs/deployment/STAGING.md). Named now,
+      # before the wait, so a script that fails reads as the likely cause rather
+      # than as a timeout.
       - name: Name the data scripts this deploy adds
         id: scripts
         env:
@@ -265,7 +265,7 @@ jobs:
           ADDED="$(comm -13 <(scripts_at "$BEFORE") <(scripts_at "$GITHUB_SHA") | paste -sd ' ' -)"
           echo "added=$ADDED" >> "$GITHUB_OUTPUT"
           if [ -n "$ADDED" ]; then
-            echo "::warning title=Data script added::This deploy adds $ADDED to PENDING_DATA_SCRIPTS. Staging refuses to boot if it holds rows the script fixes: reset it or run the script by hand (docs/deployment/STAGING.md)."
+            echo "::notice title=Data script added::This deploy adds $ADDED to PENDING_DATA_SCRIPTS. Staging applies it at boot (DATA_SCRIPTS_ON_BOOT=apply, docs/deployment/STAGING.md)."
           fi
 
       - name: Call the deploy hook
@@ -294,7 +294,7 @@ jobs:
           set -euo pipefail
           cause() {
             if [ -n "$ADDED" ]; then
-              echo "Likely cause: this deploy adds $ADDED to PENDING_DATA_SCRIPTS and staging holds rows it fixes. Reset staging or run the script by hand (docs/deployment/STAGING.md)."
+              echo "Likely cause: this deploy adds $ADDED to PENDING_DATA_SCRIPTS and staging failed to apply it at boot: the script's output is in the platform's boot log (or DATA_SCRIPTS_ON_BOOT=apply is not set there). Fix it on main, or reset staging (docs/deployment/STAGING.md)."
             else
               echo "Read the platform's boot log on the staging host."
             fi
