@@ -224,6 +224,11 @@ model has no connection of its own.
    no alias. A background call (schedule, API key, end user) is paid by the organization
    only, never by the schedule's creator: a `members` configuration refuses it with
    `model_credential_required`. `billed_to` is `user` or `org` after the connection that serves.
+   A suspended connection (`model_provider_credentials.suspended`, set by whoever may edit
+   it) stays a candidate but serves nothing (`connectionState` answers `suspended`): the
+   next one serves, and it is never counted as dead. A run served by organization API keys
+   resolves its connection at each call, so it moves on at once; a run pinned to a personal
+   connection ends when that connection is suspended.
 
 When no candidate is live: a dead organization candidate makes the model unavailable
 (`needs_reconnection: true`); otherwise the model resolves with no connection and

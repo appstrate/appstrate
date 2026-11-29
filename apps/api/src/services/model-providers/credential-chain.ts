@@ -121,10 +121,9 @@ export function compareServingOrder(
  * The connections that may serve the model ({@link candidateServes}), in
  * {@link compareServingOrder}. Pure: no read. `connections` are the configuration's.
  */
-export function rankCandidates<T extends ConnectionCandidate>(
-  connections: readonly T[],
-  query: CandidateQuery,
-): T[] {
+export function rankCandidates<
+  T extends Pick<ConnectionCandidate, "providerId" | "ownerUserId" | "createdAt">,
+>(connections: readonly T[], query: CandidateQuery): T[] {
   return connections.filter((c) => candidateServes(c, query)).sort(compareServingOrder);
 }
 

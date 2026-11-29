@@ -18734,6 +18734,7 @@ export interface operations {
                      *             "test"
                      *           ],
                      *           "config_id": "0f1e2d3c-4b5a-4968-8776-655443322110",
+                     *           "suspended": false,
                      *           "serves_model_ids": [],
                      *           "created_by": "usr_cm3abc123",
                      *           "createdAt": "2026-01-10T08:00:00Z",
