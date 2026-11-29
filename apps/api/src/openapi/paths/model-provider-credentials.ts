@@ -585,6 +585,11 @@ export const modelProviderCredentialsPaths = {
               properties: {
                 label: { type: "string", minLength: 1 },
                 api_key: { type: "string", minLength: 1 },
+                suspended: {
+                  type: "boolean",
+                  description:
+                    "`true` sets the connection aside: it serves no call and the next connection of its configuration does. `false` resumes it.",
+                },
               },
               additionalProperties: false,
             },

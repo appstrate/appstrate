@@ -6859,15 +6859,15 @@ export interface components {
                 auth_mode: "api_key" | "oauth2";
             }[];
             /**
-             * @description `active` — a live organization connection; `needs_reconnection` — only dead ones; `none` — no organization connection.
+             * @description `active` — a live organization connection in service; `needs_reconnection` — the ones in service are all dead; `suspended` — every one is suspended; `none` — no organization connection.
              * @enum {string}
              */
-            org_connection: "active" | "needs_reconnection" | "none";
+            org_connection: "active" | "needs_reconnection" | "suspended" | "none";
             /**
              * @description The caller's own personal connections, read as `org_connection` reads the organization's, on a configuration provided by members only: `none` on one provided by the organization (a personal connection serves nothing there), and for a caller who pays with no personal connection (an API key, an end user).
              * @enum {string}
              */
-            own_connection: "active" | "needs_reconnection" | "none";
+            own_connection: "active" | "needs_reconnection" | "suspended" | "none";
             /** @description The number of distinct members holding at least one personal connection of this configuration, whatever its `provided_by` (on one provided by the organization they serve nothing); `null` unless the caller holds `model-provider-credentials:read`. */
             personal_connection_count: number | null;
             /** @description The number of distinct agents a switched-on space placement pins on a model of this configuration (the agent's model in that space; a switched-off placement is excluded); `null` unless the caller holds `model-provider-credentials:read`. */
@@ -6962,7 +6962,9 @@ export interface components {
              * @description The model configuration this connection serves (`GET /api/model-configs`); `null` for a built-in credential.
              */
             config_id: string | null;
-            /** @description The ids of its configuration's models this connection can serve (its offer: a gateway serves any id, a subscription its catalog's). `[]` on a built-in credential. */
+            /** @description Set aside by whoever may `edit` it (`PATCH` with `suspended`): it serves no call and the next connection of its configuration does, until it is resumed. Its secret stays stored and refreshed, and `test` still reaches it. Always `false` on a built-in credential. */
+            suspended: boolean;
+            /** @description The ids of its configuration's models this connection can serve (its offer: a gateway serves any id, a subscription its catalog's). `[]` on a built-in credential and on a suspended one. */
             serves_model_ids: string[];
             created_by: string | null;
             /** Format: date-time */
@@ -19128,6 +19130,8 @@ export interface operations {
                 "application/json": {
                     label?: string;
                     api_key?: string;
+                    /** @description `true` sets the connection aside: it serves no call and the next connection of its configuration does. `false` resumes it. */
+                    suspended?: boolean;
                 };
             };
         };

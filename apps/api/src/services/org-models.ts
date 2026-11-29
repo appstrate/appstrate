@@ -255,18 +255,19 @@ type InferenceCredentials = NonNullable<Awaited<ReturnType<typeof loadInferenceC
 
 /**
  * What a connection can do for inference now: serve (`creds`), nothing because it is dead
- * but still listed (`dead`: revoked grant, blob that no longer decrypts), or nothing for a
- * reason a reconnect does not fix (`unavailable`: its row or provider is gone, or a key
- * this process lacks). `strict` turns a missing key on an ORGANIZATION connection into the
+ * but still listed (`dead`: revoked grant, blob that no longer decrypts), nothing until it is
+ * resumed (`suspended`), or nothing for a reason a reconnect does not fix (`unavailable`: its
+ * row or provider is gone, or a key this process lacks). `strict` turns a missing key on an ORGANIZATION connection into the
  * 503 it is; on a personal one it is skipped and logged, the payer's next one serving.
  */
-type ConnectionState = { creds: InferenceCredentials } | "dead" | "unavailable";
+type ConnectionState = { creds: InferenceCredentials } | "dead" | "suspended" | "unavailable";
 
 async function connectionState(
   orgId: string,
-  connection: Pick<ConnectionCandidate, "id" | "ownerUserId">,
+  connection: Pick<ConnectionCandidate, "id" | "ownerUserId" | "suspended">,
   strict: boolean,
 ): Promise<ConnectionState> {
+  if (connection.suspended) return "suspended";
   try {
     const creds = await loadInferenceCredentials(orgId, connection.id);
     if (creds) return { creds };
@@ -326,6 +327,7 @@ async function listConfigConnections(
       providerId: modelProviderCredentials.providerId,
       ownerUserId: modelProviderCredentials.ownerUserId,
       createdAt: modelProviderCredentials.createdAt,
+      suspended: modelProviderCredentials.suspended,
       configId: modelConfigs.id,
     })
     .from(modelProviderCredentials)
@@ -1434,7 +1436,7 @@ export async function loadRunModel(
     }
     const state = await connectionState(
       orgId,
-      { id: credentialId, ownerUserId: binding.ownerUserId },
+      { id: credentialId, ownerUserId: binding.ownerUserId, suspended: binding.suspended },
       false,
     );
     return typeof state === "object"

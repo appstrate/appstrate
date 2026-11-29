@@ -841,6 +841,13 @@
       "when": 1795858430197,
       "tag": "0119_model_configs",
       "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1795978493000,
+      "tag": "0120_model_credential_suspended",
+      "breakpoints": true
     }
   ]
 }

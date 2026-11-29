@@ -67,7 +67,12 @@ import { orgPermissions } from "../../lib/permissions.ts";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
 import type { AppEnv } from "../../types/index.ts";
 import { permissionDenied } from "../../middleware/require-permission.ts";
-import { candidateServes, connectionFitsSide, requestPayerUserId } from "./credential-chain.ts";
+import {
+  candidateServes,
+  compareServingOrder,
+  connectionFitsSide,
+  requestPayerUserId,
+} from "./credential-chain.ts";
 
 /**
  * Who is asking about model provider credentials, and what the org grants them.
@@ -617,6 +622,8 @@ interface UpdateModelProviderCredentialPatch {
   label?: string;
   /** Rotate an api_key credential. Rejected on OAuth rows — refresh path uses {@link updateOAuthCredentialTokens}. */
   apiKey?: string;
+  /** Set it aside (it serves no call, the next connection does) or resume it. */
+  suspended?: boolean;
 }
 
 export async function updateModelProviderCredential(
@@ -628,6 +635,7 @@ export async function updateModelProviderCredential(
   const orgId = caller.orgId;
   const updates: Record<string, unknown> = {};
   if (patch.label !== undefined) updates.label = patch.label;
+  if (patch.suspended !== undefined) updates.suspended = patch.suspended;
 
   if (patch.apiKey !== undefined) {
     // Rotate the api key — load the row to verify it's an api_key credential, then re-encrypt.
@@ -670,8 +678,9 @@ export async function updateModelProviderCredential(
         extra: [eq(modelProviderCredentials.id, id)],
       }),
     );
-  // Models backed by this credential may have a cached resolution carrying the
-  // old key/baseUrl — drop it so the rotation takes effect immediately.
+  // Models backed by this credential may have a cached resolution carrying the old
+  // key/baseUrl, or one made before it was suspended or resumed: drop it so the change
+  // takes effect immediately.
   clearResolvedModelCache();
 }
 
@@ -683,6 +692,7 @@ interface CredentialBinding {
   configId: string;
   /** Which side's connections serve its configuration. */
   providedBy: ModelConfigProvidedBy;
+  suspended: boolean;
 }
 
 /** A connection of the org, or `null` (another org's, unknown, or a built-in key's id). */
@@ -699,6 +709,7 @@ export async function loadCredentialBinding(
       ownerUserId: modelProviderCredentials.ownerUserId,
       configId: modelConfigs.id,
       providedBy: modelConfigs.providedBy,
+      suspended: modelProviderCredentials.suspended,
     })
     .from(modelProviderCredentials)
     .innerJoin(modelConfigs, eq(modelConfigs.id, modelProviderCredentials.configId))
@@ -1277,12 +1288,16 @@ export async function listOrgModelProviderCredentials(
         ],
       }),
     );
-  const connections = rows.map(({ credential, ...rest }) => ({ ...credential, ...rest }));
+  // Listed in the order they are tried.
+  const connections = rows
+    .map(({ credential, ...rest }) => ({ ...credential, ...rest }))
+    .sort(compareServingOrder);
   // The serving order's own rule, a personal connection paying for its owner.
   const servedBy = (r: (typeof connections)[number]) =>
     models
       .filter(
         (m) =>
+          !r.suspended &&
           m.configId === r.configId &&
           candidateServes(r, {
             configProviderId: r.configProviderId,
@@ -1342,6 +1357,7 @@ export async function listOrgModelProviderCredentials(
           "organization",
         ),
         config_id: null,
+        suspended: false,
         serves_model_ids: [],
         created_by: null,
         createdAt: now,
@@ -1385,6 +1401,7 @@ export async function listOrgModelProviderCredentials(
         owner_name: r.ownerName ?? null,
         allowed_actions: credentialActions(caller, facts, r.providedBy),
         config_id: r.configId,
+        suspended: r.suspended,
         serves_model_ids: servedBy(r),
         created_by: r.createdBy,
         createdAt: toISORequired(r.createdAt),

@@ -62,7 +62,13 @@ describe("rankCandidates — the serving order", () => {
     providerId: string,
     ownerUserId: string | null,
     day: number,
-  ): ConnectionCandidate => ({ id, providerId, ownerUserId, createdAt: at(day) });
+  ): ConnectionCandidate => ({
+    id,
+    providerId,
+    ownerUserId,
+    createdAt: at(day),
+    suspended: false,
+  });
   const query: CandidateQuery = {
     configProviderId: "openai",
     providedBy: "members",
@@ -525,5 +531,99 @@ describe("model resolution — the configuration's connections", () => {
       apiKey: "sk-alice-next",
     });
     expect(billedTo(await listOrgModels(ctx.orgId, ctx.user.id), model)).toBe("user");
+  });
+});
+
+describe("model resolution — a suspended connection", () => {
+  let ctx: TestContext;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "suspendorg" });
+  });
+
+  const setSuspended = async (id: string, suspended: boolean) => {
+    await db
+      .update(modelProviderCredentials)
+      .set({ suspended })
+      .where(eq(modelProviderCredentials.id, id));
+    clearResolvedModelCache();
+  };
+
+  /** An organization configuration served by a subscription then a key, and one model of it. */
+  async function subscriptionThenKey() {
+    const configId = await seedModelConfigFor(ctx.orgId, "openai", null, "organization");
+    const subscription = await seedOrgModelProviderOAuth({
+      orgId: ctx.orgId,
+      providerId: TEST_OAUTH_PROVIDER_ID,
+      label: "Subscription",
+      accessToken: "subscription-token",
+      configId,
+    });
+    const key = await seedOrgModelProviderKey({
+      orgId: ctx.orgId,
+      providerId: "openai",
+      label: "Key",
+      apiKey: "sk-org",
+      configId,
+    });
+    const model = await createOrgModel(
+      ctx.orgId,
+      "GPT",
+      TEST_OAUTH_MODEL_ID,
+      ctx.user.id,
+      configId,
+    );
+    return { subscription, key, model };
+  }
+
+  it("is skipped for the next connection, and serves again once resumed", async () => {
+    const { subscription, key, model } = await subscriptionThenKey();
+    expect(await loadModel(ctx.orgId, model, null)).toMatchObject({
+      credentialId: subscription.id,
+    });
+
+    await setSuspended(subscription.id, true);
+    expect(await loadModel(ctx.orgId, model, null)).toMatchObject({
+      credentialId: key.id,
+      apiKey: "sk-org",
+    });
+    expect(billedTo(await listOrgModels(ctx.orgId, null), model)).toBe("org");
+
+    await setSuspended(subscription.id, false);
+    expect(await loadModel(ctx.orgId, model, null)).toMatchObject({
+      credentialId: subscription.id,
+    });
+  });
+
+  it("leaves the model unserved when every connection is suspended, without calling it dead", async () => {
+    const { subscription, key, model } = await subscriptionThenKey();
+    await setSuspended(subscription.id, true);
+    await setSuspended(key.id, true);
+
+    expect(await loadModel(ctx.orgId, model, null)).toMatchObject({
+      credentialSource: null,
+      apiKey: "",
+    });
+    const listed = (await listOrgModels(ctx.orgId, null)).find((m) => m.id === model);
+    expect(listed).toMatchObject({ billed_to: null, needs_reconnection: false });
+  });
+
+  it("ends a run launched on a personal connection its owner then suspends", async () => {
+    const configId = await seedModelConfigFor(ctx.orgId, "anthropic", null, "members");
+    const model = await createOrgModel(ctx.orgId, "Claude", ANTHROPIC_A, ctx.user.id, configId);
+    const mine = await seedOrgModelProviderKey({
+      orgId: ctx.orgId,
+      providerId: "anthropic",
+      apiKey: "sk-alice",
+      ownerUserId: ctx.user.id,
+      configId,
+    });
+    const run = { credentialId: mine.id, payerUserId: ctx.user.id };
+    clearResolvedModelCache();
+    expect(await loadRunModel(ctx.orgId, model, run)).toMatchObject({ credentialId: mine.id });
+
+    await setSuspended(mine.id, true);
+    expect(await loadRunModel(ctx.orgId, model, run)).toBeNull();
   });
 });

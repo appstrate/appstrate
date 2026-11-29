@@ -14761,6 +14761,10 @@
                   "api_key": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "suspended": {
+                    "type": "boolean",
+                    "description": "`true` sets the connection aside: it serves no call and the next connection of its configuration does. `false` resumes it."
                   }
                 },
                 "additionalProperties": false
@@ -39866,6 +39870,7 @@
           "owner_name",
           "allowed_actions",
           "config_id",
+          "suspended",
           "serves_model_ids",
           "created_by",
           "createdAt",
@@ -39947,12 +39952,16 @@
             "format": "uuid",
             "description": "The model configuration this connection serves (`GET /api/model-configs`); `null` for a built-in credential."
           },
+          "suspended": {
+            "type": "boolean",
+            "description": "Set aside by whoever may `edit` it (`PATCH` with `suspended`): it serves no call and the next connection of its configuration does, until it is resumed. Its secret stays stored and refreshed, and `test` still reaches it. Always `false` on a built-in credential."
+          },
           "serves_model_ids": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "The ids of its configuration's models this connection can serve (its offer: a gateway serves any id, a subscription its catalog's). `[]` on a built-in credential."
+            "description": "The ids of its configuration's models this connection can serve (its offer: a gateway serves any id, a subscription its catalog's). `[]` on a built-in credential and on a suspended one."
           },
           "created_by": {
             "type": ["string", "null"]
@@ -40032,12 +40041,12 @@
           },
           "org_connection": {
             "type": "string",
-            "enum": ["active", "needs_reconnection", "none"],
-            "description": "`active` — a live organization connection; `needs_reconnection` — only dead ones; `none` — no organization connection."
+            "enum": ["active", "needs_reconnection", "suspended", "none"],
+            "description": "`active` — a live organization connection in service; `needs_reconnection` — the ones in service are all dead; `suspended` — every one is suspended; `none` — no organization connection."
           },
           "own_connection": {
             "type": "string",
-            "enum": ["active", "needs_reconnection", "none"],
+            "enum": ["active", "needs_reconnection", "suspended", "none"],
             "description": "The caller's own personal connections, read as `org_connection` reads the organization's, on a configuration provided by members only: `none` on one provided by the organization (a personal connection serves nothing there), and for a caller who pays with no personal connection (an API key, an end user)."
           },
           "personal_connection_count": {
