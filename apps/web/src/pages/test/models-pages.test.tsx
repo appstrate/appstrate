@@ -421,6 +421,7 @@ describe("A configuration row, open", () => {
   const deeds: ConnectionDeeds = {
     onRename: async () => {},
     onReplace: noop,
+    onSuspend: noop,
     onDelete: noop,
   };
   const orgKey = connectionFixture({ id: "k1", label: "Clé équipe" });
@@ -497,6 +498,19 @@ describe("A configuration row, open", () => {
     });
     expect(html).toContain("Compte mort");
     expect(html).toContain(`>${settingsFr["modelConfigs.connect.reconnect"]}<`);
+  });
+
+  it("numbers the connections in service in the order they are tried, and says the rule", () => {
+    const html = renderRow([orgSub, orgKey, { ...readOnly, suspended: true }]);
+    expect(html).toContain(settingsFr["modelConfigs.connections.order"]);
+    expect(html).toContain('title="Essayée en position 1"');
+    expect(html).toContain('title="Essayée en position 2"');
+    expect(html).not.toContain('title="Essayée en position 3"');
+    expect(html).toContain(`>${settingsFr["modelConfigs.state.suspended"]}<`);
+  });
+
+  it("says no order where a single connection serves", () => {
+    expect(renderRow([orgKey])).not.toContain(settingsFr["modelConfigs.connections.order"]);
   });
 
   it("warns that subscriptions alone do not serve remote runs nor API keys", () => {

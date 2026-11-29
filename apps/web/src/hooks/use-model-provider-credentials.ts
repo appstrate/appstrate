@@ -3,7 +3,7 @@
 import { useQueryClient, type MutationMeta, type QueryClient } from "@tanstack/react-query";
 import { $api, type components, type paths } from "../api/client";
 import { invalidatePaths, MODEL_CACHE_PATHS } from "../lib/query-keys";
-import { connectionLabelBody } from "../lib/model-configs";
+import { connectionLabelBody, connectionSuspendBody } from "../lib/model-configs";
 import { useInvalidatePaths } from "./use-invalidate-paths";
 import { useOrgOnlyScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
@@ -96,6 +96,16 @@ export function useRenameModelProviderCredential() {
       body: connectionLabelBody(label),
     });
   };
+}
+
+/** « Suspendre » / « Réactiver »: a refusal is toasted by the cache. */
+export function useSuspendModelProviderCredential() {
+  const update = useUpdateModelProviderCredential();
+  return (credential: Pick<ModelProviderCredentialInfo, "id">, suspended: boolean) =>
+    update.mutate({
+      params: { path: { id: credential.id } },
+      body: connectionSuspendBody(suspended),
+    });
 }
 
 export function useDeleteModelProviderCredential() {

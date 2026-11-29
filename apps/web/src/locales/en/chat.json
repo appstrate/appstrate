@@ -143,6 +143,7 @@
   "turn.error.managePersonalModels": "Add my personal key",
   "model.answeredBy": "Answered by {{model}}",
   "model.failedWith": "Failed with {{model}}",
+  "model.servedBy": "Connection: {{connection}}",
   "reasoning.running": "Thinking…",
   "reasoning.done": "Thought process",
   "turn.error.credentialUnavailable": "The selected model’s provider refused access: invalid or revoked key, or no credit left with the provider. Choose another model or fix its key, then send your message again.",

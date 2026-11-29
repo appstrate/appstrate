@@ -181,6 +181,12 @@ export function RunDetail({
       {meta ? (
         <p className="text-muted-foreground flex flex-wrap gap-x-1.5 text-xs">
           {run.model_label ? <span>{run.model_label}</span> : null}
+          {run.model_label && run.model_connection_label ? (
+            <>
+              <span aria-hidden>·</span>
+              <span>{run.model_connection_label}</span>
+            </>
+          ) : null}
           {run.model_label && run.cost != null ? <span aria-hidden>·</span> : null}
           {run.cost != null ? (
             <RunCostReadout cost={run.cost} pricingStatus={run.cost_pricing_status} />

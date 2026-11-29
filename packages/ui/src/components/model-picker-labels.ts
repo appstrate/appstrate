@@ -14,8 +14,10 @@ export function buildModelPickerLabels(t: Translate<Record<string, string>>): Mo
     disabled: t("providers.state.disabled"),
     orgUnavailable: t("modelPicker.reason.orgUnavailable"),
     orgConnectionMissing: t("modelPicker.reason.orgConnectionMissing"),
+    orgSuspended: t("modelPicker.reason.orgSuspended"),
     personalRequired: t("modelPicker.reason.personalRequired"),
     personalReconnect: t("modelPicker.reason.personalReconnect"),
+    personalSuspended: t("modelPicker.reason.personalSuspended"),
     membersProvide: t("modelPicker.reason.membersProvide"),
   };
   return {
