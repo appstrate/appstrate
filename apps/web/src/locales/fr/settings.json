@@ -945,7 +945,6 @@
   "models.generation.levels.xhigh": "Très élevé",
   "models.generation.levels.max": "Maximum",
   "workspaceSettings.sectionGeneral": "Espace de travail",
-  "unifiedSettings.organizationSelector": "Choisir une organisation",
   "unifiedSettings.workspaceSelector": "Choisir un espace de travail",
   "unifiedSettings.backTo": "Retour à {{title}}",
   "unifiedSettings.openPreferences": "Ouvrir les préférences",
