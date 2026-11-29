@@ -174,8 +174,7 @@ export function ConversationGroupSkeleton({ dated }: { dated: boolean }) {
 /**
  * `ChatConversationList` while the host has not mounted it yet (its permissions and chunk load):
  * a writer's list as it loads, the one that has « Nouvelle conversation » — that row real (the
- * surface's primary action), disabled; the search, which the list shows while it loads; then the
- * rows under a date group's label.
+ * surface's primary action), disabled, with its magnifier; then the rows under a date group's label.
  */
 export function ConversationListSkeleton({ newConversation }: { newConversation: string }) {
   return (
@@ -186,7 +185,7 @@ export function ConversationListSkeleton({ newConversation }: { newConversation:
             <SidebarMenuButton
               disabled
               tooltip={newConversation}
-              className={cn(NEW_CONVERSATION_CLASS, "max-md:pr-12")}
+              className={NEW_CONVERSATION_CLASS}
             >
               <span className={NEW_CONVERSATION_ICON_CLASS}>
                 <PlusIcon />
@@ -194,17 +193,11 @@ export function ConversationListSkeleton({ newConversation }: { newConversation:
               <span>{newConversation}</span>
             </SidebarMenuButton>
             <span aria-hidden className={cn(SEARCH_TOGGLE_CLASS, "absolute top-0 right-0")}>
-              <SearchIcon className="size-5" />
+              <SearchIcon />
             </span>
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarGroup>
-      <div
-        aria-hidden
-        className="px-2 pt-2 pb-1 group-data-[collapsible=icon]:hidden max-md:hidden"
-      >
-        <Skeleton className="h-8 w-full rounded-md" />
-      </div>
       <SidebarGroup className="min-h-0 flex-1 pt-0 group-data-[collapsible=icon]:hidden">
         <SidebarMenu>
           <ConversationGroupSkeleton dated />

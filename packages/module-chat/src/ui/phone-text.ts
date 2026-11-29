@@ -43,19 +43,20 @@ export const COMPOSER_SEND_CLASS = "flex shrink-0 items-center gap-2 md-short:or
 export const COMPOSER_TOOLS_CLASS = "min-w-0 flex-1 max-md:flex-none md-short:basis-full";
 
 /** "New conversation" in the sidebar: a row aligned left like the conversations below it on a phone. */
-export const NEW_CONVERSATION_CLASS = "max-md:justify-start max-md:gap-3 max-md:font-medium";
+export const NEW_CONVERSATION_CLASS =
+  "max-md:justify-start max-md:gap-3 max-md:font-medium desktop-pointer:pr-9 pr-12";
 
 /** The phone's « new conversation » icon, in a round tile as the rows below it have theirs. */
 export const NEW_CONVERSATION_ICON_CLASS =
   "max-md:bg-sidebar-accent max-md:flex max-md:size-8 max-md:items-center max-md:justify-center max-md:rounded-full md:contents";
 
-/** The phone's search toggle, beside « new conversation »: a thumb's 44px. */
+/** The search toggle, beside « new conversation »: the row's height, hidden on the icon rail. */
 export const SEARCH_TOGGLE_CLASS =
-  "text-sidebar-foreground/70 flex size-11 items-center justify-center rounded-md md:hidden";
+  "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent desktop-pointer:size-8 flex size-11 items-center justify-center rounded-md group-data-[collapsible=icon]:hidden [&>svg]:size-5 desktop-pointer:[&>svg]:size-4";
 
-/** The conversation search field of the sidebar (a filled field below `md`, 44 px tall there). */
+/** The conversation search field of the sidebar: a filled field, the rows' height. */
 export const SEARCH_INPUT_CLASS =
-  "pr-9 pl-7 text-base max-md:h-11 max-md:rounded-xl max-md:border-0 max-md:bg-muted max-md:focus-visible:ring-0 max-md:focus-visible:ring-offset-0 max-md:pl-10 max-md:shadow-none md:h-8 md:pr-7 md:py-0 md:text-base [&::-webkit-search-cancel-button]:hidden";
+  "bg-muted desktop-pointer:h-8 desktop-pointer:pl-7 desktop-pointer:pr-7 h-11 rounded-xl border-0 pr-12 pl-10 text-base shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 md:text-base [&::-webkit-search-cancel-button]:hidden";
 
 /** The user's bubble: the composer's size, so a message keeps its size when sent. */
 export const USER_MESSAGE_CLASS =

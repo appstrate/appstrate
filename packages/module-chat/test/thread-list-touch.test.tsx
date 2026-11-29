@@ -117,30 +117,25 @@ describe("a reader's row", () => {
   });
 });
 
-describe("the conversation search on a phone", () => {
+describe("the conversation search, on every format", () => {
   const html = render(["chat:read", "chat:write"]);
 
-  it("is a magnifier beside « New conversation », shown below md only", () => {
+  it("is a magnifier on the row of « New conversation », the row's height", () => {
     const toggle = html.match(/<button[^>]*data-testid="chat-search-toggle"[^>]*>/)?.[0];
     expect(toggle).toBeDefined();
-    expect(toggle).toContain("md:hidden");
+    expect(toggle).not.toContain("md:hidden");
     expect(toggle).toContain("size-11");
   });
 
   it("is there for a reader too, who has no « New conversation » beside it", () => {
     const html = render(["chat:read"]);
     const toggle = html.match(/<button[^>]*data-testid="chat-search-toggle"[^>]*>/)?.[0];
-    expect(toggle).toContain("md:hidden");
+    expect(toggle).toContain("ml-auto");
     expect(html).not.toContain("<span>threads.new</span>");
   });
 
-  it("keeps its field folded below md until the magnifier is tapped, always there from md", () => {
-    const field = html.match(/<div class="[^"]*max-md:hidden[^"]*"><svg[^>]*lucide-search/)?.[0];
-    expect(field).toBeDefined();
-  });
-
-  it("puts the field after « New conversation », never above it", () => {
-    expect(html.indexOf("threads.new")).toBeLessThan(html.indexOf('type="search"'));
+  it("keeps its field folded until the magnifier is clicked", () => {
+    expect(html).not.toContain('type="search"');
   });
 });
 
@@ -207,9 +202,9 @@ describe("the list while it loads", () => {
     ["a writer", ["chat:read", "chat:write"]],
     ["a reader", ["chat:read"]],
   ] as const) {
-    it(`stands where the loaded list will for ${who}: search, a date label, rows`, () => {
+    it(`stands where the loaded list will for ${who}: the magnifier, a date label, rows`, () => {
       const html = loading([...granted]);
-      expect(html).toContain('type="search"');
+      expect(html).toContain('data-testid="chat-search-toggle"');
       expect(html).not.toContain("threads.title");
       expect(html).toMatch(/data-sidebar="group-label"[^>]*class="[^"]*mt-1 h-10 justify-start/);
       const skeleton = html.match(/<div data-sidebar="menu-skeleton"[^>]*>/)?.[0];

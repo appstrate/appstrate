@@ -100,11 +100,11 @@ describe("composer row", () => {
   });
 });
 
-describe("the sidebar's search and new-conversation row on a phone", () => {
-  it("shows the search as a filled field with no border", () => {
-    expect(SEARCH_INPUT_CLASS).toContain("max-md:bg-muted");
-    expect(SEARCH_INPUT_CLASS).toContain("max-md:border-0");
-    expect(SEARCH_INPUT_CLASS).toContain("max-md:h-11");
+describe("the sidebar's search and new-conversation row", () => {
+  it("shows the search as a filled field with no border, the same on every format", () => {
+    const tokens = SEARCH_INPUT_CLASS.split(" ");
+    expect(tokens).toEqual(expect.arrayContaining(["bg-muted", "border-0", "h-11"]));
+    expect(tokens.filter((t) => t.includes("md:"))).toEqual(["md:text-base"]);
   });
 
   it("aligns the new-conversation row to the left, as the conversations are", () => {
