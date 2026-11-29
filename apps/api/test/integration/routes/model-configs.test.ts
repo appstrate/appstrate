@@ -755,5 +755,4 @@ describe("PATCH /api/model-configs/:id — the side", () => {
     expect(accepted.status, await accepted.clone().text()).toBe(200);
     expect(await side(config.id)).toBe("members");
   });
-
 });
