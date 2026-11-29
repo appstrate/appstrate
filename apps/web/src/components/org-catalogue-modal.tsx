@@ -19,7 +19,7 @@
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, ExternalLink, LibraryBig } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
@@ -526,6 +526,46 @@ export function OrgCatalogueModal({
       active={type === active}
     />
   ));
+  // The kinds on a phone, where the rail is not drawn: a row of chips, each one tap away. A
+  // package opened from the list has its own way back, so the row steps aside there.
+  const kindChips = (
+    <nav
+      aria-label={t("catalogue.kinds")}
+      className="no-scrollbar scroll-fade-x -mx-6 mb-6 flex gap-2 overflow-x-auto px-6"
+    >
+      {CATALOGUE_KINDS.map((type) => {
+        const Icon = PACKAGE_TYPE_ICON[type];
+        const current = type === active;
+        const count = library?.packages[type]?.length;
+        return (
+          <Link
+            key={type}
+            to={catalogueListAddress(type, view, location.search)}
+            aria-current={current ? "page" : undefined}
+            className={cn(
+              "inline-flex h-11 shrink-0 items-center gap-2 rounded-full border px-4 text-sm transition-colors",
+              current
+                ? "bg-primary text-primary-foreground border-primary font-medium"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+            )}
+          >
+            <Icon className="size-4 shrink-0" aria-hidden />
+            {t(TITLE_KEY[type])}
+            {count !== undefined && (
+              <span
+                className={cn(
+                  "inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-medium tabular-nums",
+                  current ? "bg-primary-foreground/20" : "bg-muted",
+                )}
+              >
+                {count}
+              </span>
+            )}
+          </Link>
+        );
+      })}
+    </nav>
+  );
   const rail = (
     <div className="flex h-full flex-col">
       <RailHeader icon={LibraryBig} title={t("common:nav.catalogue")} />
@@ -542,6 +582,7 @@ export function OrgCatalogueModal({
   return (
     <PanelLayout
       rail={rail}
+      phoneNavigation={previewed ? null : kindChips}
       // Where the reader is, kept in place while the pane scrolls: the kind
       // they are browsing, or the package they opened, with the way back.
       contentHeader={(stuck) =>
