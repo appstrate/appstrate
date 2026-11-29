@@ -103,7 +103,7 @@ describe("loading skeletons", () => {
     // The catalogue's kind chips, in the band and below `md` only.
     const catalogue = render(<OverlayPanelSkeleton list />);
     expect(count(catalogue, "rounded-full")).toBe(3);
-    expect(catalogue).toContain("h-[57px]");
+    expect(catalogue).toMatch(/absolute inset-x-0 top-0 [^"]*h-14/);
     // A settings scope's index: the list of sections on a phone, the page from `md` up.
     const index = render(<OverlayPanelSkeleton />, { initialEntries: ["/org-settings"] });
     expect(index).toContain('class="-mt-3 md:hidden"');

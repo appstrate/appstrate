@@ -4,10 +4,17 @@
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
+import { PANEL_BAR_HEIGHT } from "../panel-layout";
 
 export function RailHeader({ icon: Icon, title }: { icon: LucideIcon; title: string }) {
   return (
-    <div className="border-sidebar-border flex min-h-14 items-center gap-2 border-b pr-1.5 pl-4 text-sm font-semibold">
+    <div
+      className={cn(
+        "border-sidebar-border flex shrink-0 items-center gap-2 border-b pr-1.5 pl-4 text-sm font-semibold",
+        // Level with the content pane's band.
+        PANEL_BAR_HEIGHT,
+      )}
+    >
       <Icon className="text-muted-foreground size-4" />
       {title}
     </div>

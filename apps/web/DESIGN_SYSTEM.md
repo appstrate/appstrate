@@ -157,7 +157,10 @@ they start with `packages/` or `e2e/`.
   page that drew a `Dialog` of its own would be unmounted and mounted in turn,
   and the backdrop and the zoom would play twice (#2008). Rail pieces:
   `RailHeader`, `RailGroup`, `RailLink`, `ContextSelector`
-  (`components/settings/`). ONE shell (`pages/settings/layout.tsx`) draws two
+  (`components/settings/`). The rail's header and the content pane's sticky band are the
+  same fixed height, `PANEL_BAR_HEIGHT` (56 px, the close control centred in it), whatever
+  the band holds — never a height grown from its content, which put the band below the
+  rail's rule as soon as it drew a back button. ONE shell (`pages/settings/layout.tsx`) draws two
   dialogs, chosen by the URL (`lib/settings-surface.ts`): **Paramètres**, whose
   rail lists Organisation and Espace de travail and ends on the link « Ouvrir les
   préférences », and **Préférences** (`/preferences`), whose rail lists Compte.

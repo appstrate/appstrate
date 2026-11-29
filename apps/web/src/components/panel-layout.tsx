@@ -22,6 +22,15 @@ import { ScrollArea } from "@appstrate/ui/components/scroll-area";
 import { ErrorBoundary } from "./error-boundary";
 import { ViewAsBanner } from "./view-as-banner";
 
+/**
+ * The height of a panel's top bars: the rail's header (`RailHeader`) and the content pane's band
+ * line up across the two panes, at rest and stuck, whatever the band holds (a title, a back
+ * button, the catalogue's chips). Fixed rather than grown from its content so a taller control
+ * cannot push one bar past the other; the dialog's close control (`OverlayFrame`, 44 px at
+ * `top-1.5`) sits centred in it. A border is drawn inside the height (`border-box`).
+ */
+export const PANEL_BAR_HEIGHT = "h-14";
+
 interface PanelLayoutProps {
   /**
    * The sections, beside the page from `md` up. Below `md` two panes do not
@@ -59,13 +68,14 @@ export function PanelLayout({ rail, contentHeader, children }: PanelLayoutProps)
         className={cn(
           // Room under the band: the page below it starts with a title,
           // and a heading pinned to a bar reads as a label of that bar.
-          "duration-fast sticky top-0 z-20 -mx-6 mb-12 px-6 py-3 pr-14 transition-colors",
+          "duration-fast sticky top-0 z-20 -mx-6 mb-12 flex items-center px-6 pr-14 transition-colors",
+          // One height for every caller, whether it draws a button or a
+          // title, level with the rail's header.
+          PANEL_BAR_HEIGHT,
           stuck && "bg-background border-b",
         )}
       >
-        {/* One height for every caller, whether it draws a button or a
-            title, so two panels leave the same room above their page. */}
-        <div className="flex min-h-8 items-center">{contentHeader(stuck)}</div>
+        <div className="flex min-w-0 flex-1 items-center">{contentHeader(stuck)}</div>
       </div>
       {/* Preserve the pane spacing independently of its scroll viewport. */}
       <div aria-hidden className="-mt-12 h-px" />

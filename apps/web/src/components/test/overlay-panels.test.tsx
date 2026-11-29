@@ -3,7 +3,9 @@
 import { describe, it, expect } from "bun:test";
 import { i18nReady } from "../../i18n.ts";
 import { OverlayPanelSkeleton } from "../loading-skeletons.tsx";
-import { PanelLayout } from "../panel-layout.tsx";
+import { PANEL_BAR_HEIGHT, PanelLayout } from "../panel-layout.tsx";
+import { RailHeader } from "../settings/rail-shell.tsx";
+import { LibraryBig } from "lucide-react";
 import { render } from "../../test/render.tsx";
 
 await i18nReady;
@@ -32,5 +34,21 @@ describe("panel overlay panes", () => {
     expect(html).toContain("la-rail");
     expect(html).toContain("la-page");
     expect(html).not.toContain('role="dialog"');
+  });
+
+  it("line the rail's header and the content band up at one fixed height", () => {
+    // Fixed, not grown from content: a back button or a stuck border must not push the band
+    // past the rail's header (#2459).
+    const band = render(
+      <PanelLayout rail={null} contentHeader={() => <button type="button">retour</button>}>
+        <p>la-page</p>
+      </PanelLayout>,
+    );
+    const header = render(<RailHeader icon={LibraryBig} title="Catalogue" />);
+    for (const html of [band, header]) {
+      expect(html).toContain(PANEL_BAR_HEIGHT);
+      expect(html).not.toMatch(/min-h-(8|14)\b/);
+    }
+    expect(band).not.toContain("py-3");
   });
 });

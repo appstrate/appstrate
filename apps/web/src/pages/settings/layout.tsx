@@ -268,7 +268,7 @@ export function UnifiedSettingsLayout() {
                 variant="ghost"
                 size="sm"
                 // A 44 px touch target that leaves the band its height (`min-h-8`), like the close control.
-                className="-my-1.5 -ml-2 h-11 shrink-0 gap-0.5 pl-1.5 md:hidden"
+                className="-ml-2 h-11 shrink-0 gap-0.5 pl-1.5 md:hidden"
                 render={<Link to={listHref} />}
               >
                 <ChevronLeft />
