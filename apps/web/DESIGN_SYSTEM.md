@@ -1039,9 +1039,13 @@ movement uses `motion-reduce:animate-pulse`. No animation library.
 Every screen at 390 px: no horizontal page scroll, a grid has a single-column
 variant (`max-md:grid-cols-1`, `lg:grid-cols-…`; a card grid is `CardGrid`),
 header actions wrap (`PageHeader wrapActions`: the group of badges and buttons
-wraps under the title as a whole), the sidebar becomes a sheet, a panel's rail
-becomes a menu sheet (`PhoneNavigation`), and a panel overlay covers the page
-(`OverlayFrame` goes full screen below `sm`). Tabs tighten to `px-2`
+wraps under the title as a whole), the sidebar becomes a sheet, a panel overlay
+covers the page (`OverlayFrame` goes full screen below `sm`), and below `md` its
+rail is not drawn: settings shows the list of sections as a scope's index, each
+page leading back to it from the band (« ‹ Paramètres »), and the catalogue puts
+its kinds in a row of chips above the list (`PanelLayout`'s `phoneNavigation`).
+A rail split inside a page (`AgentDetailSplit`) folds its rail into a menu sheet
+(`PhoneNavigation`). Tabs tighten to `px-2`
 below `sm` (`UnderlineTabList`) so four of them fit 390 px.
 
 Chat controls have a 40 px minimum touch target. Drawer rows and menu entries use 44 px.
