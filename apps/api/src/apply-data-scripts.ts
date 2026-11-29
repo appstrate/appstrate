@@ -23,6 +23,7 @@ if (!process.env["DATABASE_URL"]) {
   process.exit(1);
 }
 
+const { getErrorMessage } = await import("@appstrate/core/errors");
 const { logger } = await import("./lib/logger.ts");
 const { applyPendingDataScripts, assertNoPendingDataScripts } =
   await import("./lib/boot-guards/pending-data-scripts.ts");
@@ -30,9 +31,7 @@ try {
   await applyPendingDataScripts();
   await assertNoPendingDataScripts(null);
 } catch (error) {
-  logger.error("Data scripts not applied", {
-    error: error instanceof Error ? error.message : String(error),
-  });
+  logger.error("Data scripts not applied", { error: getErrorMessage(error) });
   process.exit(1);
 }
 logger.info("Data scripts complete: none pending");

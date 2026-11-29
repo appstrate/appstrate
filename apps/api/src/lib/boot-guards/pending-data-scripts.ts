@@ -3,6 +3,7 @@
 import { resolve } from "node:path";
 import { sql, type SQL } from "drizzle-orm";
 import { db, reservePgConnection, toRows } from "@appstrate/db/client";
+import { withSessionAdvisoryLock } from "@appstrate/db/advisory-lock";
 import { decryptCredentials } from "@appstrate/connect";
 import { logger } from "../logger.ts";
 
@@ -230,14 +231,7 @@ const withDataScriptLock: DataScriptLock = async (work) => {
   const reserved = await reservePgConnection();
   if (!reserved) throw new Error("applying data scripts requires DATABASE_URL (PostgreSQL)");
   try {
-    await reserved.sql`SELECT pg_advisory_lock(${String(DATA_SCRIPTS_LOCK_KEY)}::bigint)`;
-    try {
-      await work();
-    } finally {
-      await reserved.sql`SELECT pg_advisory_unlock(${String(DATA_SCRIPTS_LOCK_KEY)}::bigint)`.catch(
-        () => {},
-      );
-    }
+    await withSessionAdvisoryLock(reserved.sql, DATA_SCRIPTS_LOCK_KEY, work);
   } finally {
     reserved.release();
   }
@@ -245,7 +239,7 @@ const withDataScriptLock: DataScriptLock = async (work) => {
 
 /**
  * The release step under `MIGRATIONS_DATA_SCRIPTS=apply` (a deployment whose data is disposable,
- * never production; `apps/api/src/migrate.ts`): run every pending TypeScript entry of
+ * never production; the compose `appstrate-data-scripts` service, `apps/api/src/apply-data-scripts.ts`): run every pending TypeScript entry of
  * {@link PENDING_DATA_SCRIPTS} with `--apply`, in list order, each re-checked just before it runs,
  * under an advisory lock. A `.sql` entry is left pending for {@link assertNoPendingDataScripts},
  * which the caller runs next. A script that exits non-zero throws. `scripts`, `database`, `run`

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Operators
+
+- `deploy/docker-compose.yml` gains a one-shot service, `appstrate-data-scripts`, between `appstrate-migrate` and the platform (#2461). With `MIGRATIONS_DATA_SCRIPTS` unset — production — it exits at once and nothing changes: a pending one-off data script still makes boot refuse until an operator runs it. A deployment whose data is disposable (staging) sets `MIGRATIONS_DATA_SCRIPTS=apply` to have each pending script applied before the platform starts (`docs/deployment/STAGING.md`). A compose file copied from an older release keeps working without it.
+
 ## [1.0.0-beta.72] - 2026-11-29
 
 ### Operators

@@ -142,7 +142,7 @@ services:
   # MIGRATIONS_DATA_SCRIPTS=apply, which only a deployment with disposable data
   # sets (staging, docs/deployment/STAGING.md). Production runs them deliberately.
   appstrate-data-scripts:
-    image: ghcr.io/appstrate/appstrate:${APPSTRATE_VERSION:-1.0.0-beta.71}
+    image: ghcr.io/appstrate/appstrate:${APPSTRATE_VERSION:-1.0.0-beta.72}
     restart: "no"
     command: ["bun", "apps/api/src/apply-data-scripts.ts"]
     env_file:
