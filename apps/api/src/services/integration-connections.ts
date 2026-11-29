@@ -2789,6 +2789,24 @@ export async function recordRequestedScopes(
       connectionId,
       owner: actorFromIds(announce.userId, announce.endUserId)!,
     });
+    void trackAudit(
+      recordAudit({
+        orgId: announce.orgId,
+        spaceId: announce.spaceId,
+        actorType: reach.actor.type,
+        actorId: reach.actor.id,
+        action: "integration.connection.scopes_requested",
+        resourceType: "integration_connection",
+        resourceId: connectionId,
+        after: {
+          packageId: integrationId,
+          authKey: announce.authKey,
+          scopesAdded: next.filter((s) => !announce.requested.includes(s)),
+          requestedScopes: next,
+          ...(run ? { runId: run.id } : {}),
+        },
+      }),
+    );
   }
   if (run && next.length > 0) {
     await recordRunScopeRequest(run.orgId, run.id, { integrationId, connectionId, scopes: next });

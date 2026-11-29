@@ -7,7 +7,7 @@
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
-import { notifications, packages } from "@appstrate/db/schema";
+import { auditEvents, notifications, packages } from "@appstrate/db/schema";
 import type { Actor } from "@appstrate/connect";
 import { MAX_REQUIRED_SCOPES } from "@appstrate/core/www-authenticate";
 import { db, truncateAll } from "../../helpers/db.ts";
@@ -227,6 +227,80 @@ describe("connection requested scopes", () => {
       expect((await notices())[0]!.readAt).toBeNull();
       await save(["read", "write", "admin"], connectionId);
       expect((await notices())[0]!.readAt).not.toBeNull();
+    });
+  });
+
+  describe("the audit trail", () => {
+    const demands = () =>
+      db
+        .select({
+          orgId: auditEvents.orgId,
+          spaceId: auditEvents.spaceId,
+          actorType: auditEvents.actorType,
+          actorId: auditEvents.actorId,
+          resourceType: auditEvents.resourceType,
+          resourceId: auditEvents.resourceId,
+          before: auditEvents.before,
+          after: auditEvents.after,
+        })
+        .from(auditEvents)
+        .where(eq(auditEvents.action, "integration.connection.scopes_requested"))
+        .orderBy(auditEvents.id);
+
+    it("records one event per demand that gains a scope, with the standing demand", async () => {
+      await recordRequestedScopes(connectionId, INTEGRATION, reach, ["write"], {
+        orgId: ctx.orgId,
+        id: "run_audit",
+      });
+      await until(async () => (await demands()).length === 1);
+      expect(await demands()).toEqual([
+        {
+          orgId: ctx.orgId,
+          spaceId: null, // the connection row's own space, as the needs_reconnection event reads it
+          actorType: "user",
+          actorId: ctx.user.id,
+          resourceType: "integration_connection",
+          resourceId: connectionId,
+          before: null,
+          after: {
+            packageId: INTEGRATION,
+            authKey: "oauth",
+            scopesAdded: ["write"],
+            requestedScopes: ["write"],
+            runId: "run_audit",
+          },
+        },
+      ]);
+      // A wider demand: only the newly asked scope is `scopesAdded`.
+      await recordRequestedScopes(connectionId, INTEGRATION, reach, ["write", "admin"]);
+      await until(async () => (await demands()).length === 2);
+      expect((await demands())[1]!.after).toEqual({
+        packageId: INTEGRATION,
+        authKey: "oauth",
+        scopesAdded: ["admin"],
+        requestedScopes: ["write", "admin"],
+      });
+    });
+
+    it("records nothing when the demand gains no scope", async () => {
+      await recordRequestedScopes(connectionId, INTEGRATION, reach, ["write"]);
+      await until(async () => (await demands()).length === 1);
+      await recordRequestedScopes(connectionId, INTEGRATION, reach, ["write", "read", "bad scope"]);
+      await settle();
+      expect(await demands()).toHaveLength(1);
+    });
+
+    it("records nothing on a connection that takes no demand (no minting client)", async () => {
+      const keyed = await saveIntegrationConnection(scope, {
+        packageId: INTEGRATION,
+        authKey: "key",
+        accountId: "key-account",
+        credentials: { api_key: "k" },
+        actor,
+      });
+      await recordRequestedScopes(keyed.id, INTEGRATION, reach, ["write"]);
+      await settle();
+      expect(await demands()).toEqual([]);
     });
   });
 });
