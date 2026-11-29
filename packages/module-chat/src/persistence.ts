@@ -677,6 +677,39 @@ async function touchSession(
   return { orgId: session.orgId, userId: session.userId };
 }
 
+/** The session's current title; `undefined` when the row is gone. */
+export async function readSessionTitle(sessionId: string): Promise<string | null | undefined> {
+  const [row] = await db
+    .select({ title: chatSessions.title })
+    .from(chatSessions)
+    .where(eq(chatSessions.id, sessionId));
+  return row ? row.title : undefined;
+}
+
+/**
+ * Replace the title a session took from its first message with a generated one, only while it
+ * still reads `expected`: a rename made meanwhile, by the user or anyone, stays. `updatedAt` is
+ * left alone, so the conversation keeps its place in the list. Returns the owner to signal, or
+ * null when nothing was written.
+ */
+export async function applyGeneratedTitle(
+  sessionId: string,
+  expected: string | null,
+  title: string,
+): Promise<SessionOwner | null> {
+  const [row] = await db
+    .update(chatSessions)
+    .set({ title })
+    .where(
+      and(
+        eq(chatSessions.id, sessionId),
+        expected === null ? isNull(chatSessions.title) : eq(chatSessions.title, expected),
+      ),
+    )
+    .returning({ orgId: chatSessions.orgId, userId: chatSessions.userId });
+  return row ?? null;
+}
+
 /**
  * The title a message being persisted proposes for its session: a user turn's
  * text, or nothing — an assistant turn never titles a conversation. Computed
@@ -684,7 +717,7 @@ async function touchSession(
  * no scan of `chat_messages`. Same rule as `deriveTitle`, which reads the
  * stored form of the same messages.
  */
-function titleCandidate(message: UIMessage): string | null {
+export function titleCandidate(message: UIMessage): string | null {
   if (message.role !== "user") return null;
   return titleFromText(uiMessageTitleText(message.parts));
 }

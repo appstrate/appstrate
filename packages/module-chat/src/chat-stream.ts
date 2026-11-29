@@ -29,7 +29,8 @@ import { orderDetailSpaces } from "./space-details.ts";
 import { chatThreadMessagesSchema } from "@appstrate/core/chat-message";
 import { resolveAgentPrompt, withStoredAgentPromptTexts } from "./agent-launch.ts";
 import { notifySessionUpdate } from "./realtime.ts";
-import { citedSkills } from "./message-text.ts";
+import { citedSkills, uiMessageTitleText } from "./message-text.ts";
+import { trackTurn } from "./inflight.ts";
 import { listModels, pickModel } from "./llm.ts";
 import { actingOrgRole, callerMcpOpener, dispatchFetch, platformMcpUrl } from "./platform-mcp.ts";
 import { platformMcpSurfaceKey } from "./pi-chat/mcp-surface-cache.ts";
@@ -51,6 +52,7 @@ import { scopedNameRegex } from "@appstrate/core/validation";
 import { DEFAULT_SKILL_SELECTION, normalizePins, type ChatSkillSelection } from "./skills.ts";
 export type { ChatEnv } from "./prompt.ts";
 import { finalizeChatStream } from "./finalize-stream.ts";
+import { titleFirstTurn } from "./session-title.ts";
 import {
   ensureSession,
   fileSpaceId,
@@ -58,6 +60,7 @@ import {
   persistUserMessage,
   persistAssistantMessage,
   storedHistory,
+  titleCandidate,
   touchSessionSpaces,
 } from "./persistence.ts";
 import { registerStopController, unregisterStopController } from "./stop-registry.ts";
@@ -271,6 +274,7 @@ export async function handleChatStream(
   c: Context<ChatEnv>,
   deps: ChatPlatformDeps,
   runEngine: ChatEngine = runPiChat,
+  generateTitle: typeof titleFirstTurn = titleFirstTurn,
 ): Promise<Response> {
   // The loopback strategy declares `principalKind: "user"` for whatever it verifies, so a token
   // may only ever be minted from one — `chat:*` is neither key- nor end-user-grantable today, and
@@ -695,6 +699,9 @@ export async function handleChatStream(
   const slot = acquirePiChatSlot();
   if (!slot) throw chatCapacityError();
   const modelBinding = resolution.binding;
+  // Only a subscription turn meters inline, on the subscription its engine spends.
+  const subscriptionCredentialId =
+    subscription.subscription && "model" in subscription ? subscription.model.credentialId : null;
 
   // Per-turn resumable stream id. It is the key for both the resumable producer
   // (live reconnect) and the stop registry, and is stored on the session as
@@ -824,6 +831,32 @@ export async function handleChatStream(
   const generation = new AbortController();
   registerStopController(streamId, generation);
 
+  // The first turn of a conversation names it from its exchange (`session-title.ts`), on the
+  // turn's own model binding and metering. The branch the client sends is the whole history, so
+  // one user message means this is the first turn — a regeneration of it included, which the
+  // generator skips once the title is no longer the one the message gave.
+  const firstMessage = lastMessage;
+  const titleTurn =
+    firstMessage && messages.filter((m) => m.role === "user").length === 1
+      ? (titledSessionId: string, assistant: UIMessage) =>
+          generateTitle({
+            sessionId: titledSessionId,
+            orgId,
+            userId: user.id,
+            derived: titleCandidate(firstMessage),
+            userText: uiMessageTitleText(firstMessage.parts),
+            assistant,
+            binding: modelBinding,
+            presetId: chosen.id,
+            mintBearer: mintInferenceAuth,
+            recordUsage: (record) =>
+              recordTurnUsage(
+                { ...record, credentialId: subscriptionCredentialId },
+                deps.recordChatUsage,
+              ),
+          })
+      : null;
+
   // Tee the engine stream into a resumable producer (decoupled from the client)
   // and persist the assistant turn when it finalizes — both run to completion
   // regardless of the client; the persist task is tracked for graceful shutdown.
@@ -835,7 +868,12 @@ export async function handleChatStream(
       precedingMessageId: userMessageId ?? null,
       onAssistant:
         sessionId && userMessageId
-          ? (assistant, preceding) => persistAssistantMessage(sessionId, assistant, preceding)
+          ? async (assistant, preceding) => {
+              await persistAssistantMessage(sessionId, assistant, preceding);
+              // After the reply is stored, off the turn's path: the client's stream does not
+              // wait for a title, a graceful shutdown does.
+              if (titleTurn) trackTurn(titleTurn(sessionId, assistant));
+            }
           : undefined,
       onSettled: async () => {
         unregisterStopController(streamId);
@@ -951,12 +989,10 @@ export async function handleChatStream(
         onError: (error) => logAndMarkStreamError(error, requestId),
         // Fire-and-forget metering — never blocks or fails the turn.
         recordUsage: (record) => {
-          // Only a subscription turn meters inline, on the subscription its engine spends.
-          const credentialId =
-            subscription.subscription && "model" in subscription
-              ? subscription.model.credentialId
-              : null;
-          recordTurnUsage({ ...record, credentialId }, deps.recordChatUsage);
+          recordTurnUsage(
+            { ...record, credentialId: subscriptionCredentialId },
+            deps.recordChatUsage,
+          );
         },
       }),
     );
