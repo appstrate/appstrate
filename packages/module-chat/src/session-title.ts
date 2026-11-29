@@ -31,11 +31,10 @@ export const TITLE_SYSTEM_PROMPT =
 /** How much of each side of the exchange the prompt carries. */
 const EXCERPT_CHARS = 1_000;
 /**
- * A cap, not a spend: the title is a handful of tokens. It still leaves room for reasoning, because
- * a model that reasons by default reasons here too unless its API can be told not to (Pi has no
- * way to switch it off for a model whose catalog entry maps no `off` level, e.g. GLM served by
- * Mistral), and the thinking counts against this cap: at 100, GLM-5.3-Flash spent all of it
- * thinking and wrote no title.
+ * A cap, not a spend: the title is a handful of tokens. It still leaves room for reasoning: a model
+ * that cannot switch it off (its catalog maps `off` to null, e.g. GLM-5.3-Flash) reasons here too,
+ * and the thinking counts against this cap. At 100, GLM-5.3-Flash stopped on `length` after some
+ * 430 characters of thinking and no text; at 1,000 it answered in about 125 tokens.
  */
 export const TITLE_MAX_TOKENS = 1_000;
 /** Past this the call is abandoned and the cut title stays. */
