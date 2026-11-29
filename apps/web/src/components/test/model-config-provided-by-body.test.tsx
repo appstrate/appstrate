@@ -47,6 +47,40 @@ describe("ModelConfigProvidedByBody", () => {
     expect(body(BY_MEMBERS, "members")).not.toContain(settingsFr["modelConfigs.side.toMembers"]);
   });
 
+  it("states how many agents and schedules stop being served, pluralised", () => {
+    const html = body(
+      modelConfigFixture({ pinned_agent_count: 1, pinned_schedule_count: 3 }),
+      "members",
+    );
+    expect(html).toContain("1 agent épinglé sur un de ses modèles");
+    expect(html).toContain("3 planifications actives l'utilisent");
+    const many = body(
+      modelConfigFixture({ pinned_agent_count: 4, pinned_schedule_count: 1 }),
+      "members",
+    );
+    expect(many).toContain("4 agents épinglés sur ses modèles");
+    expect(many).toContain("1 planification active l'utilise");
+  });
+
+  it("says nothing of counts that are zero, unknown, or not at stake", () => {
+    for (const config of [
+      modelConfigFixture({ pinned_agent_count: 0, pinned_schedule_count: 0 }),
+      modelConfigFixture({ pinned_agent_count: null, pinned_schedule_count: null }),
+    ]) {
+      expect(body(config, "members")).not.toContain("épinglé");
+      expect(body(config, "members")).not.toMatch(/actives? l'/);
+    }
+    const html = body(
+      modelConfigFixture({ pinned_agent_count: 2, pinned_schedule_count: 0 }),
+      "members",
+    );
+    expect(html).toContain("2 agents épinglés");
+    expect(html).not.toMatch(/actives? l'/);
+    expect(
+      body(modelConfigFixture({ pinned_agent_count: 2, pinned_schedule_count: 2 }), "organization"),
+    ).not.toContain("épinglés");
+  });
+
   it("says the refusal in place, with the count of connections still held", () => {
     const refused = new ApiError("model_config_has_connections", "refused", 409, undefined, {
       connection_count: 2,

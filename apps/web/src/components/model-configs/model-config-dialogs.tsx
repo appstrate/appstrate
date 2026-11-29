@@ -249,7 +249,25 @@ export function ModelConfigProvidedByBody({
       />
       {value === "members" && config.provided_by !== "members" && (
         <Alert size="sm" variant="warning">
-          <AlertDescription>{t("modelConfigs.side.toMembers")}</AlertDescription>
+          <AlertDescription>
+            {t("modelConfigs.side.toMembers")}
+            {config.pinned_agent_count || config.pinned_schedule_count ? (
+              <ul className="mt-1 list-disc pl-4">
+                {config.pinned_agent_count ? (
+                  <li>
+                    {t("modelConfigs.side.pinnedAgents", { count: config.pinned_agent_count })}
+                  </li>
+                ) : null}
+                {config.pinned_schedule_count ? (
+                  <li>
+                    {t("modelConfigs.side.pinnedSchedules", {
+                      count: config.pinned_schedule_count,
+                    })}
+                  </li>
+                ) : null}
+              </ul>
+            ) : null}
+          </AlertDescription>
         </Alert>
       )}
       <FieldError>
