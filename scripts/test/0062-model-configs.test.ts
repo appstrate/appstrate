@@ -311,7 +311,6 @@ describe("0062 — model configurations", () => {
     );
     expect(lines.filter((l) => l.includes("serving changes:"))).toHaveLength(1);
     expect(lines).toContain("models whose serving organization connection changes: 1");
-    expect(lines).toContain("rows of a provider no loaded module registers (own configuration): 0");
     expect(lines).toContain("configurations created for a provider no loaded module registers: 0");
     expect(lines).toContain(
       "configurations created on a gateway default endpoint for an unbound model: 0",
@@ -379,10 +378,10 @@ describe("0062 — model configurations", () => {
       `  [${b.orgId}] config ${openaiB.id} provided by members (personal connections only)`,
     );
     expect(lines).toContain(
-      `  [${b.orgId}] UNSERVED PERSONAL CONNECTION: owner ${b.user.id} connection ${personalAnthropic} "anthropic" of configuration ${anthropicB.id}, provided by the organization`,
+      unservedLine(b.orgId, b.user.id, personalAnthropic, "anthropic", anthropicB.id),
     );
     expect(lines).toContain(
-      `  [${a.orgId}] UNSERVED PERSONAL CONNECTION: owner ${a.user.id} connection ${personalMistral} "mistral" of configuration ${mistralA.id}, provided by the organization`,
+      unservedLine(a.orgId, a.user.id, personalMistral, "mistral", mistralA.id),
     );
     expect(lines).toContain("configurations provided by members: 1");
     expect(lines).toContain(
@@ -390,7 +389,16 @@ describe("0062 — model configurations", () => {
     );
   });
 
-  it("a personal-only configuration holding the default model stays the organization's, and says why", async () => {
+  const unservedLine = (
+    org: string,
+    owner: string,
+    connectionId: string,
+    label: string,
+    configId: string,
+  ) =>
+    `  [${org}] UNSERVED PERSONAL CONNECTION: owner ${owner} connection ${connectionId} "${label}" of configuration ${configId}, provided by the organization`;
+
+  it("a personal-only configuration holding the default model or aliases stays the organization's, and says why", async () => {
     // A duplicate holds the default first: the merge repoints it onto the kept row before the
     // side is decided.
     const personal = await connection(b, "openai", { ownerUserId: b.user.id, minute: 6 });
@@ -410,6 +418,20 @@ describe("0062 — model configurations", () => {
       .update(organizations)
       .set({ defaultModelId: dropped })
       .where(eq(organizations.id, b.orgId));
+    const personalMistral = await connection(b, "mistral", {
+      ownerUserId: b.user.id,
+      minute: 6,
+    });
+    for (const minute of [6, 7]) {
+      await model(b, {
+        modelId: "mistral-large",
+        providerId: "mistral",
+        credentialId: personalMistral,
+        aliased: true,
+        label: `alias ${minute}`,
+        minute,
+      });
+    }
 
     await run(false);
     expect(lines.some((l) => l.includes("KEPT ORGANIZATION") && l.includes("default"))).toBe(true);
@@ -422,41 +444,28 @@ describe("0062 — model configurations", () => {
     expect(lines).toContain(
       `  [${b.orgId}] KEPT ORGANIZATION: config ${openai.id} has personal connections only but holds the organization default model, which only an organization connection serves`,
     );
-    expect(lines).toContain(
-      `  [${b.orgId}] UNSERVED PERSONAL CONNECTION: owner ${b.user.id} connection ${personal} "openai" of configuration ${openai.id}, provided by the organization`,
-    );
-    expect(lines).toContain("configurations provided by members: 0");
-    expect(lines).toContain(
-      "configurations with personal connections only kept organization (default model or alias): 1",
-    );
-  });
-
-  it("a personal-only configuration holding aliases stays the organization's, and counts them", async () => {
-    const personal = await connection(b, "mistral", { ownerUserId: b.user.id, minute: 6 });
-    for (const minute of [6, 7]) {
-      await model(b, {
-        modelId: "mistral-large",
-        providerId: "mistral",
-        credentialId: personal,
-        aliased: true,
-        label: `alias ${minute}`,
-        minute,
-      });
-    }
-
-    await run(true);
+    expect(lines).toContain(unservedLine(b.orgId, b.user.id, personal, "openai", openai.id));
     const mistral = (await configsOf(b.orgId)).find((c) => c.providerId === "mistral")!;
     expect(mistral.providedBy).toBe("organization");
     expect(lines).toContain(
       `  [${b.orgId}] KEPT ORGANIZATION: config ${mistral.id} has personal connections only but holds 2 aliases, which only an organization connection serves`,
     );
     expect(lines).toContain(
-      `  [${b.orgId}] UNSERVED PERSONAL CONNECTION: owner ${b.user.id} connection ${personal} "mistral" of configuration ${mistral.id}, provided by the organization`,
+      unservedLine(b.orgId, b.user.id, personalMistral, "mistral", mistral.id),
+    );
+    expect(lines).toContain("configurations provided by members: 0");
+    expect(lines).toContain(
+      "configurations with personal connections only kept organization (default model or alias): 2",
     );
   });
 
-  it("an unbound gateway model creates, and flags, a configuration on the provider's default endpoint", async () => {
-    const orphan = await model(b, {
+  it("an unbound gateway model gets a flagged default-endpoint configuration, or reuses an existing one unflagged", async () => {
+    const created = await model(b, {
+      modelId: "anything",
+      providerId: "openai-compatible",
+      minute: 9,
+    });
+    const reused = await model(a, {
       modelId: "anything",
       providerId: "openai-compatible",
       minute: 9,
@@ -466,30 +475,17 @@ describe("0062 — model configurations", () => {
     const [cfg] = await db
       .select()
       .from(modelConfigs)
-      .where(eq(modelConfigs.id, (await modelRow(orphan))!.configId!));
+      .where(eq(modelConfigs.id, (await modelRow(created))!.configId!));
     expect(cfg!.providerId).toBe("openai-compatible");
     expect(cfg!.baseUrl).toBe(getModelProvider("openai-compatible")!.defaultBaseUrl);
     expect(lines.some((l) => l.includes(`[${b.orgId}] UNCHOSEN ENDPOINT`))).toBe(true);
+    expect((await modelRow(reused))!.configId).toBe(await connectionConfig(ids.gwDefault));
+    expect(await configsOf(a.orgId)).toHaveLength(5);
+    expect(lines.some((l) => l.includes(`[${a.orgId}] UNCHOSEN ENDPOINT`))).toBe(false);
     expect(lines).toContain(
       "configurations created on a gateway default endpoint for an unbound model: 1",
     );
     expect(await pending()).toBe(0);
-  });
-
-  it("an unbound gateway model reuses an existing default-endpoint configuration without flagging it", async () => {
-    const orphan = await model(a, {
-      modelId: "anything",
-      providerId: "openai-compatible",
-      minute: 9,
-    });
-
-    await run(true);
-    expect((await modelRow(orphan))!.configId).toBe(await connectionConfig(ids.gwDefault));
-    expect(await configsOf(a.orgId)).toHaveLength(5);
-    expect(lines.some((l) => l.includes("UNCHOSEN ENDPOINT"))).toBe(false);
-    expect(lines).toContain(
-      "configurations created on a gateway default endpoint for an unbound model: 0",
-    );
   });
 
   it("reports a model bound to a personal connection as served by none when no organization connection serves it", async () => {
@@ -599,7 +595,6 @@ describe("0062 — model configurations", () => {
     expect(endpoint.id).not.toBe(family.id);
     expect((await modelRow(strayModel))!.configId).toBe(family.id);
     expect(lines.some((l) => l.includes("UNREGISTERED PROVIDER"))).toBe(true);
-    expect(lines).toContain("rows of a provider no loaded module registers (own configuration): 3");
     expect(lines).toContain("configurations created for a provider no loaded module registers: 2");
     expect(await pending()).toBe(0);
   });

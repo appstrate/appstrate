@@ -182,7 +182,6 @@ export async function runModelConfigs(options: {
   ).map((r) => r.org_id);
   out(`organizations to migrate: ${orgIds.length}`);
 
-  let unregistered = 0;
   let unregisteredConfigs = 0;
   let unchosenEndpoints = 0;
   let lossyMerges = 0;
@@ -268,12 +267,6 @@ export async function runModelConfigs(options: {
           continue;
         }
         const key = connectionKey(c);
-        if (!getModelProvider(c.provider_id)) {
-          unregistered++;
-          out(
-            `  [${orgId}] unregistered provider, own configuration: connection ${c.id} ${c.provider_id}`,
-          );
-        }
         const cfg = await ensure(
           key.providerId,
           key.baseUrl,
@@ -303,8 +296,6 @@ export async function runModelConfigs(options: {
         // `provider_id` was NOT NULL until 0119, so an unmigrated row carries one.
         const providerId = m.provider_id!;
         if (!getModelProvider(providerId)) {
-          unregistered++;
-          out(`  [${orgId}] unregistered provider, own configuration: model ${m.id} ${providerId}`);
           target.set(m.id, (await ensure(providerId, null, "unregistered")).id);
           continue;
         }
@@ -372,10 +363,9 @@ export async function runModelConfigs(options: {
         const holdsOrg = held.some((c) => c.owner_user_id === null);
         const holdsDefault = defaultModelId !== null && target.get(defaultModelId) === cfgId;
         const aliases = models.filter((m) => m.aliased && target.get(m.id) === cfgId).length;
+        const personalOnly = !holdsOrg && personalAllowed;
         const providedBy: ModelConfigProvidedBy =
-          !holdsOrg && personalAllowed && !holdsDefault && aliases === 0
-            ? "members"
-            : "organization";
+          personalOnly && !holdsDefault && aliases === 0 ? "members" : "organization";
         if (providedBy === "members") {
           membersConfigs++;
           out(`  [${orgId}] config ${cfgId} provided by members (personal connections only)`);
@@ -387,7 +377,7 @@ export async function runModelConfigs(options: {
           cfg.provided_by = "members";
           continue;
         }
-        if (!holdsOrg && personalAllowed) {
+        if (personalOnly) {
           const why = [
             ...(holdsDefault ? ["holds the organization default model"] : []),
             ...(aliases > 0 ? [`holds ${aliases} alias${aliases === 1 ? "" : "es"}`] : []),
@@ -414,7 +404,7 @@ export async function runModelConfigs(options: {
         const connections = credentials
           .filter((c) => credConfig.get(c.id) === cfgId)
           .map((c) => ({
-            ...c,
+            id: c.id,
             providerId: c.provider_id,
             ownerUserId: c.owner_user_id,
             createdAt: new Date(c.created_at),
@@ -466,7 +456,6 @@ export async function runModelConfigs(options: {
     }
   }
 
-  out(`rows of a provider no loaded module registers (own configuration): ${unregistered}`);
   out(`configurations created for a provider no loaded module registers: ${unregisteredConfigs}`);
   out(
     `configurations created on a gateway default endpoint for an unbound model: ${unchosenEndpoints}`,

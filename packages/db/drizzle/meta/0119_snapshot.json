@@ -664,56 +664,6 @@
           "method": "btree",
           "with": {}
         },
-        "uq_model_configs_family": {
-          "name": "uq_model_configs_family",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "provider_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"model_configs\".\"base_url\" IS NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "uq_model_configs_endpoint": {
-          "name": "uq_model_configs_endpoint",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "provider_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "base_url",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"model_configs\".\"base_url\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "uq_model_configs_id_org_id": {
           "name": "uq_model_configs_id_org_id",
           "columns": [
@@ -757,7 +707,13 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "uq_model_configs_endpoint": {
+          "name": "uq_model_configs_endpoint",
+          "nullsNotDistinct": true,
+          "columns": ["org_id", "provider_id", "base_url"]
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "model_configs_provided_by_valid": {
