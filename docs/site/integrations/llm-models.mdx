@@ -95,7 +95,13 @@ Each configuration is provided by exactly one side: `provided_by` on `POST` and 
 
 Within the serving side, one connection of the model's configuration serves the call; the choice among several is ranked as described in [`MODEL_ALIASES.md`](https://github.com/appstrate/appstrate/blob/main/docs/architecture/MODEL_ALIASES.md).
 
-Only a signed-in user pays from a personal connection. API keys, end-users, schedules and delegated tokens never do, so a call without such a payer is not served by a `members` configuration (`409 model_credential_required`). Aliased models live only in `organization` configurations (`409 model_config_provided_by_members` otherwise). A model whose configuration holds no connection that can serve the caller is refused. The public LLM proxy never uses a subscription.
+Aliased models live only in `organization` configurations (`409 model_config_provided_by_members` otherwise). A model whose configuration holds no connection that can serve the caller is refused. The public LLM proxy never uses a subscription.
+
+### Calls without a member
+
+Only a signed-in user pays from a personal connection. API keys, end-users, schedules and delegated tokens have no member to pay, so only an organization connection serves them. A schedule is paid by the organization, never by the member who created it. A `members` configuration refuses such a call with `409 model_credential_required` ("this call has no member to pay for it"): give the schedule, the agent or the organization default a model of an `organization` configuration.
+
+### Changing the side of a configuration
 
 `PATCH /api/model-configs/{id}` refuses to change `provided_by` while it would leave connections serving nothing or models unservable:
 
@@ -103,7 +109,11 @@ Only a signed-in user pays from a personal connection. API keys, end-users, sche
 - `409 model_config_holds_aliases` when switching to `members` while aliased models belong to the configuration (the problem carries `alias_count`).
 - `409 model_config_holds_default_model` when switching to `members` while one of its models is the organization default.
 
-Nothing else blocks a switch to `members`, though it takes the configuration's models away from schedules, API-key runs and agents running without a member: they fail with `409 model_credential_required` from then on. The **Settings › Models** dialog warns about it before saving.
+Nothing else blocks a switch to `members`, though it takes the configuration's models away from schedules, API-key runs and agents running without a member: they fail with `409 model_credential_required` from then on. A caller who can read the organization's credentials gets `pinned_agent_count` (agents whose space placement pins a model of the configuration) and `pinned_schedule_count` (enabled schedules whose effective model, the schedule's override or else the agent's space pin, is one) on each configuration, `null` otherwise. The **Settings › Models** dialog « Changer qui fournit la connexion » shows both numbers before saving.
+
+### Subscriptions as organization connections
+
+A subscription (Claude Pro/Max, ChatGPT plan) is accepted as an organization connection and ranks before an API key. It is then one person's vendor account spent by every member, and by schedules, API keys and end-users. Anthropic's consumer terms reserve Pro and Max credentials for individual use and forbid third parties from storing them or routing requests through them on others' behalf; the OpenAI plans have their own terms. This is a known risk the operator accepts by connecting one, not legal advice. For team or automated use, connect an API key instead. The reasoning is in [`SUBSCRIPTION_COMPLIANCE.md`](https://github.com/appstrate/appstrate/blob/main/docs/architecture/SUBSCRIPTION_COMPLIANCE.md).
 
 ## System models and organization models
 

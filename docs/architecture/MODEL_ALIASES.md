@@ -221,7 +221,9 @@ model has no connection of its own.
    connection counts only when it serves the model (`servesModel`: same family, the
    model in its provider's offer unless the provider is a gateway or not restricted
    to its offer). A `members` configuration serves nothing without a payer, and holds
-   no alias. `billed_to` is `user` or `org` after the connection that serves.
+   no alias. A background call (schedule, API key, end user) is paid by the organization
+   only, never by the schedule's creator: a `members` configuration refuses it with
+   `model_credential_required`. `billed_to` is `user` or `org` after the connection that serves.
 
 When no candidate is live: a dead organization candidate makes the model unavailable
 (`needs_reconnection: true`); otherwise the model resolves with no connection and

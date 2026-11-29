@@ -5,6 +5,20 @@ rôles vivent dans le schéma (`packages/db/src/schema/organizations.ts`), `docs
 `docs/architecture/MODEL_ALIASES.md` et `apps/web/DESIGN_SYSTEM.md` ; ce fichier ne garde que ce qui
 n'est écrit nulle part ailleurs.
 
+## Décisions (2026-11-29, relecture de #2451)
+
+- **Abonnements d'organisation** : statu quo. Un abonnement (Claude Pro/Max, ChatGPT) reste accepté comme
+  connexion d'organisation et classé avant une clé API ; le risque (conditions grand public d'Anthropic)
+  est connu et accepté, documenté en avertissement opérateur (`SUBSCRIPTION_COMPLIANCE.md`, `llm-models.mdx`).
+- **Pas d'interrupteur d'organisation « interdire les connexions personnelles »** : une configuration
+  « Chaque membre » n'existe que si un admin la crée (`models:write`).
+- **Appels sans humain** (planification, clé API, utilisateur final) : payés par l'organisation seule,
+  jamais par le créateur de la planification ; une configuration `members` les refuse
+  (`409 model_credential_required`).
+- **Changement de côté organisation → membres** : refusé tant que la configuration porte des connexions
+  d'organisation, des alias ou le modèle par défaut ; sinon permis, avec un avertissement du dialogue
+  « Changer qui fournit la connexion » chiffré par `pinned_agent_count` et `pinned_schedule_count`.
+
 ## Questions ouvertes (non revalidées avec Olivier)
 
 - **Q2 — plusieurs connexions d'org par configuration.** Autorisées, sans ordre réglable (clé API +
@@ -25,6 +39,8 @@ n'est écrit nulle part ailleurs.
    suppression de `model_provider_credentials.base_url_override`, `org_models.provider_id` et
    `org_models.credential_id`.
 3. Passe `/audit-legacy` jusqu'à convergence.
+4. Avant le déploiement : répéter le script `0062` en dry run sur un dump de production restauré et lire
+   le rapport de bascule de facturation (`UNSERVED PERSONAL CONNECTION`).
 
 ## Script `0062` (`scripts/migration/0062-model-configs.ts`)
 
