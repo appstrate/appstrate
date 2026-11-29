@@ -248,7 +248,7 @@ jobs:
           persist-credentials: false
 
       # Staging applies each data script a build adds to PENDING_DATA_SCRIPTS
-      # before the platform starts (MIGRATIONS_DATA_SCRIPTS=apply,
+      # before the platform starts (MIGRATIONS_DATA_SCRIPTS=apply-disposable-data,
       # docs/deployment/STAGING.md). Named now, before the wait, so a script that
       # fails reads as the likely cause rather than as a timeout.
       - name: Name the data scripts this deploy adds
@@ -265,7 +265,7 @@ jobs:
           ADDED="$(comm -13 <(scripts_at "$BEFORE") <(scripts_at "$GITHUB_SHA") | paste -sd ' ' -)"
           echo "added=$ADDED" >> "$GITHUB_OUTPUT"
           if [ -n "$ADDED" ]; then
-            echo "::notice title=Data script added::This deploy adds $ADDED to PENDING_DATA_SCRIPTS. Staging applies it before the platform starts (MIGRATIONS_DATA_SCRIPTS=apply, docs/deployment/STAGING.md)."
+            echo "::notice title=Data script added::This deploy adds $ADDED to PENDING_DATA_SCRIPTS. Staging applies it before the platform starts (MIGRATIONS_DATA_SCRIPTS=apply-disposable-data, docs/deployment/STAGING.md)."
           fi
 
       - name: Call the deploy hook
@@ -294,7 +294,7 @@ jobs:
           set -euo pipefail
           cause() {
             if [ -n "$ADDED" ]; then
-              echo "Likely cause: this deploy adds $ADDED to PENDING_DATA_SCRIPTS and staging failed to apply it: the script's output is in the appstrate-data-scripts log (or MIGRATIONS_DATA_SCRIPTS=apply is not set there). Fix it on main, or reset staging (docs/deployment/STAGING.md)."
+              echo "Likely cause: this deploy adds $ADDED to PENDING_DATA_SCRIPTS and staging failed to apply it: the script's output is in the appstrate-data-scripts log (or MIGRATIONS_DATA_SCRIPTS=apply-disposable-data is not set there). Fix it on main, or reset staging (docs/deployment/STAGING.md)."
             else
               echo "Read the platform's boot log on the staging host."
             fi

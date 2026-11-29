@@ -55,6 +55,26 @@ own verification queries.
 | Reviewed as | permanent contract         | an operational task                    |
 | Example     | `ALTER TABLE … ADD COLUMN` | rewrite 521 ids from `doc_` to `file_` |
 
+"Deliberately, by an operator" has one exception, and it is a property of the deployment, not of
+the script: a deployment whose data is **disposable** may set
+`MIGRATIONS_DATA_SCRIPTS=apply-disposable-data` (`docs/ENV.md`), and the compose
+`appstrate-data-scripts` service then applies every pending script of `PENDING_DATA_SCRIPTS` (§4)
+before the platform starts, with no dump, no rehearsal and nobody reading the dry run. Staging does
+(`docs/deployment/STAGING.md`). A deployment whose rows matter never sets it: there the dump, the
+rehearsal and the dry run are what make a one-way rewrite safe, and nothing automatic replaces them.
+
+Two things follow for whoever writes a script the boot guard waits on:
+
+- **It runs unattended somewhere.** Run with `--apply` on rows nobody prepared, it finishes or exits
+  non-zero. It never waits on input, and a choice it leaves to the operator (rows to keep, an order
+  between scripts) has a default it takes alone and states in its header.
+- **It is a `.ts` script.** The service runs `bun <script> --apply`. A `.sql` script is a `psql`
+  file, the platform image carries no `psql`, and it has no dry-run contract: the service leaves it
+  pending, so the deployment stays down until it is reset or the script is run by hand.
+
+This is not a second replay path. The service names no script and no old form: it reads the list
+the boot guard already holds, and an entry leaves both by being deleted (§4).
+
 A write that **cannot be separated** from the schema change beside it is the one
 legitimate overlap. Two shapes qualify, and nothing else.
 

@@ -4,7 +4,7 @@
  * The compose `appstrate-data-scripts` service: one-shot, after `appstrate-migrate`, before the
  * platform starts.
  *
- * With `MIGRATIONS_DATA_SCRIPTS=apply` — a deployment whose data is disposable (staging,
+ * With `MIGRATIONS_DATA_SCRIPTS=apply-disposable-data` — a deployment whose data is disposable (staging,
  * `docs/deployment/STAGING.md`), never production — applies every pending one-off data script of
  * `PENDING_DATA_SCRIPTS`, then fails unless none is left, so the platform never starts on them.
  * Unset, it exits at once: the platform's boot refuses on a pending script instead, naming it for
@@ -14,12 +14,16 @@
 
 const mode = process.env["MIGRATIONS_DATA_SCRIPTS"] ?? "";
 if (mode === "") process.exit(0);
-if (mode !== "apply") {
-  process.stderr.write(`MIGRATIONS_DATA_SCRIPTS must be unset or \`apply\`, got \`${mode}\`\n`);
+if (mode !== "apply-disposable-data") {
+  process.stderr.write(
+    `MIGRATIONS_DATA_SCRIPTS must be unset or \`apply-disposable-data\`, got \`${mode}\`\n`,
+  );
   process.exit(1);
 }
 if (!process.env["DATABASE_URL"]) {
-  process.stderr.write("MIGRATIONS_DATA_SCRIPTS=apply requires DATABASE_URL (PostgreSQL)\n");
+  process.stderr.write(
+    "MIGRATIONS_DATA_SCRIPTS=apply-disposable-data requires DATABASE_URL (PostgreSQL)\n",
+  );
   process.exit(1);
 }
 

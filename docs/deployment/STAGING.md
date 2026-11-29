@@ -42,9 +42,11 @@ merge.
 
 ## The same compose as production
 
-Staging deploys `deploy/docker-compose.yml`, the file production runs. There is no staging compose
-and nothing staging-specific in the tree: what differs is where it runs (its domains, its
-environment, its volumes) and the tag.
+Staging deploys `deploy/docker-compose.yml`, the file production runs. There is no staging compose:
+what differs is where it runs (its domains, its environment, its volumes) and the tag. One line of
+that environment changes what a deployment does, `MIGRATIONS_DATA_SCRIPTS=apply-disposable-data`
+("Schema and data" below); the service that reads it is in production's compose too, and exits at
+once there.
 
 ## Schema and data
 
@@ -53,7 +55,7 @@ application starts; the application only verifies (`MIGRATIONS_ON_BOOT=verify`) 
 while any is pending.
 
 The one-off data scripts of `scripts/migration/` are applied by the next one-shot service,
-`appstrate-data-scripts`, because staging sets `MIGRATIONS_DATA_SCRIPTS=apply` (`docs/ENV.md`). A
+`appstrate-data-scripts`, because staging sets `MIGRATIONS_DATA_SCRIPTS=apply-disposable-data` (`docs/ENV.md`). A
 merge that adds an entry to `PENDING_DATA_SCRIPTS` would otherwise stop staging on the next deploy,
 every time; with it, the service runs each pending TypeScript script with `--apply`, in list
 order, under an advisory lock, before the platform starts. Production leaves the variable unset —
@@ -92,7 +94,7 @@ Whatever hosts it, staging is `deploy/docker-compose.yml` run with:
 | ------------------- | ------------------------------------------------------------------- |
 | `APPSTRATE_VERSION` | `main`                                                              |
 | environment         | `deploy/.env.example`, with secrets and third-party keys of its own |
-| data scripts        | `MIGRATIONS_DATA_SCRIPTS=apply` ("Schema and data")                 |
+| data scripts        | `MIGRATIONS_DATA_SCRIPTS=apply-disposable-data` ("Schema and data") |
 | deployment trigger  | the deploy hook, and nothing else                                   |
 
 A deployment started by the push itself (a git webhook, a branch watcher) would run before the

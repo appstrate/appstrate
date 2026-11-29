@@ -23,9 +23,11 @@ describe("apply-data-scripts entry", () => {
     expect((await runEntry("")).code).toBe(0);
   });
 
-  it("fails on any value other than `apply`", async () => {
+  it("fails on any value other than `apply-disposable-data`", async () => {
     const { code, stderr } = await runEntry("yes");
     expect(code).toBe(1);
-    expect(stderr).toContain("MIGRATIONS_DATA_SCRIPTS must be unset or `apply`, got `yes`");
+    expect(stderr).toContain(
+      "MIGRATIONS_DATA_SCRIPTS must be unset or `apply-disposable-data`, got `yes`",
+    );
   });
 });

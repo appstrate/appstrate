@@ -238,7 +238,7 @@ const withDataScriptLock: DataScriptLock = async (work) => {
 };
 
 /**
- * The release step under `MIGRATIONS_DATA_SCRIPTS=apply` (a deployment whose data is disposable,
+ * The release step under `MIGRATIONS_DATA_SCRIPTS=apply-disposable-data` (a deployment whose data is disposable,
  * never production; the compose `appstrate-data-scripts` service, `apps/api/src/apply-data-scripts.ts`): run every pending TypeScript entry of
  * {@link PENDING_DATA_SCRIPTS} with `--apply`, in list order, each re-checked just before it runs,
  * under an advisory lock. A `.sql` entry is left pending for {@link assertNoPendingDataScripts},
@@ -262,14 +262,17 @@ export async function applyPendingDataScripts(
         });
         continue;
       }
-      logger.warn("Applying a pending data script (MIGRATIONS_DATA_SCRIPTS=apply)", {
-        script: entry.script,
-        pending,
-      });
+      logger.warn(
+        "Applying a pending data script (MIGRATIONS_DATA_SCRIPTS=apply-disposable-data)",
+        {
+          script: entry.script,
+          pending,
+        },
+      );
       const code = await run(entry.script);
       if (code !== 0) {
         throw new Error(
-          `${entry.script} --apply exited ${code} (MIGRATIONS_DATA_SCRIPTS=apply): its output is above. ` +
+          `${entry.script} --apply exited ${code} (MIGRATIONS_DATA_SCRIPTS=apply-disposable-data): its output is above. ` +
             "Fix the data or the script, or reset this deployment's database, then redeploy.",
         );
       }
