@@ -127,14 +127,8 @@ function servingCredential(
   );
 }
 
-interface Placement {
-  key: string;
-  kind: PickerGroupKind;
-  name: string | null;
-  subscription: boolean;
-  needs: PickerGroup["needs"];
-  blocked: PickerReasonKind | null;
-}
+/** A group's identity, and why its models cannot be picked (`disabled` is applied on top). */
+type Placement = Omit<PickerGroup, "entries"> & { blocked: PickerReasonKind | null };
 
 /** The organization's group of a model's configuration, blocked by `blocked` when not served. */
 function orgPlacement(
@@ -150,7 +144,7 @@ function orgPlacement(
     name: config?.label ?? model.provider_name ?? null,
     subscription: false,
     needs: null,
-    blocked: model.enabled === false ? "disabled" : blocked,
+    blocked,
   };
 }
 
@@ -164,7 +158,6 @@ function unservedByOrg(model: PickerModel, config: PickerConfig | undefined): Pi
 
 function place(model: PickerModel, context: PickerContext): Placement {
   const own = context.credentials ?? [];
-  const disabled = model.enabled === false;
   const config = context.configs?.find((candidate) => candidate.id === model.config_id);
   const scheduled = context.scheduled === true;
 
@@ -175,7 +168,7 @@ function place(model: PickerModel, context: PickerContext): Placement {
       name: null,
       subscription: false,
       needs: null,
-      blocked: disabled ? "disabled" : null,
+      blocked: null,
     };
   }
 
@@ -191,7 +184,7 @@ function place(model: PickerModel, context: PickerContext): Placement {
       name: config?.label ?? model.provider_name ?? null,
       subscription: false,
       needs: null,
-      blocked: disabled ? "disabled" : "membersProvide",
+      blocked: "membersProvide",
     };
   }
 
@@ -203,7 +196,7 @@ function place(model: PickerModel, context: PickerContext): Placement {
       name: serving?.label ?? null,
       subscription: serving?.subscription ?? false,
       needs: null,
-      blocked: disabled ? "disabled" : null,
+      blocked: null,
     };
   }
 
@@ -225,7 +218,7 @@ function place(model: PickerModel, context: PickerContext): Placement {
         service,
         fix: context.canConnect === true ? (dead ? "reconnect" : "add") : null,
       },
-      blocked: disabled ? "disabled" : dead ? "personalReconnect" : "personalRequired",
+      blocked: dead ? "personalReconnect" : "personalRequired",
     };
   }
   return orgPlacement(model, config, unservedByOrg(model, config));
@@ -242,23 +235,16 @@ export function groupModelsForPicker(
 ): PickerGroup[] {
   const groups = new Map<string, PickerGroup>();
   for (const model of models) {
-    const placement = place(model, context);
-    let group = groups.get(placement.key);
+    const { blocked, ...identity } = place(model, context);
+    let group = groups.get(identity.key);
     if (!group) {
-      group = {
-        key: placement.key,
-        kind: placement.kind,
-        name: placement.name,
-        subscription: placement.subscription,
-        needs: placement.needs,
-        entries: [],
-      };
-      groups.set(placement.key, group);
+      group = { ...identity, entries: [] };
+      groups.set(identity.key, group);
     }
     group.entries.push({
       model,
       isDefault: model.is_default === true,
-      blocked: placement.blocked,
+      blocked: model.enabled === false ? "disabled" : blocked,
     });
   }
   const rank = (group: PickerGroup) => (group.needs ? 3 : KIND_ORDER[group.kind]);

@@ -10,46 +10,37 @@
  * `model_provider_credentials` and `org_models`. This fills them:
  *
  * - a connection with no configuration joins the configuration keyed on
- *   (`configProviderOf(provider_id)`, its `base_url_override` when the provider is a gateway,
- *   else none), created when missing — label the provider's display name (`host · name` for a
- *   gateway). A connection of an unregistered provider joins a configuration of its own provider
- *   id, reported (the platform cannot serve it while no module in `MODULES` registers it);
- * - each configuration a connection joins here is provided by (`provided_by`): `organization`
- *   when it holds an organization connection, `members` when it holds personal connections only
- *   and the organization's retired `personal_model_credentials` setting allowed them (absent =
- *   true), `organization` otherwise. A configuration holding the organization default model
- *   (`organizations.default_model_id`, after the merges below) or an alias (`org_models.aliased`)
- *   stays `organization` whatever its connections, reported as KEPT ORGANIZATION with the reason:
- *   only an organization connection serves either. A personal connection of an `organization`
- *   configuration serves nothing: each is reported as UNSERVED PERSONAL CONNECTION (owner, id,
- *   label), never deleted — its owner sees it unused and may delete it;
- * - a model bound to a connection (`credential_id`) joins that connection's configuration, an
- *   unbound one its provider's family configuration (a gateway's: its default endpoint);
+ *   (`configProviderOf(provider_id)`, its endpoint when the provider is a gateway: the override,
+ *   else the provider default), created when missing (one per key: an organization may hold more
+ *   afterwards, none exists before this runs). A connection of a provider no loaded module
+ *   registers joins a configuration of its own provider id, reported UNREGISTERED PROVIDER;
+ * - each configuration a connection joins here is `provided_by` `organization` when it holds an
+ *   organization connection, `members` when it holds personal connections only and the retired
+ *   `personal_model_credentials` setting allowed them (absent = true), `organization` otherwise.
+ *   One holding the organization default model (after the merges below) or an alias stays
+ *   `organization` (KEPT ORGANIZATION: only an organization connection serves either). A personal
+ *   connection of an `organization` configuration serves nothing: reported as UNSERVED PERSONAL
+ *   CONNECTION, never deleted;
+ * - a model bound to a connection joins that connection's configuration, an unbound one its
+ *   provider's family configuration (a gateway's: its default endpoint, reported UNCHOSEN
+ *   ENDPOINT: an endpoint nobody picked, to edit or delete);
  * - two NON-aliased models landing on the same (configuration, model id) are one (the new unique
- *   index is partial on `aliased = false`; an alias keeps its own row and pointers, even when it
- *   shares its backing model's id): the enabled one is kept, then the oldest;
+ *   index is partial on `aliased = false`): the enabled one is kept, then the oldest;
  *   `organizations.default_model_id`, `space_packages.model_id` and
  *   `package_schedules.model_id_override` are repointed to it and the others deleted
- *   (`runs.model_id` and `llm_usage` are history and are not touched); the fields of the deleted
- *   row that differ from the kept one (label, cost, capabilities) are lost and reported;
+ *   (`runs.model_id` and `llm_usage` are history); the fields of the deleted row that differ
+ *   (label, cost, capabilities) are lost and reported;
  * - the retired `personal_model_credentials` key is removed from `org_settings`.
  *
- * Two kinds of configuration are created without anyone having chosen them and are flagged
- * apart: one for a provider no loaded module registers, and one on a gateway provider's
- * `defaultBaseUrl` for an unbound gateway model (an endpoint nobody picked: edit or delete it).
+ * The report lists, per model, the connection that served it before (its binding) and the
+ * organization connection serving it after, every difference by id. Personal connections are not
+ * compared: who pays with one depends on the caller.
  *
- * The report lists, per model, the connection that served it before (its binding, personal or
- * not) and the organization connection serving it after (the oldest organization connection of its configuration that
- * serves the model), every difference by id. Personal connections are not compared: who pays
- * with one depends on the caller.
- *
- * Run after drizzle `0119` has applied and BEFORE the app starts: the platform refuses to boot
- * until it has run (the `0062` entry of `PENDING_DATA_SCRIPTS`,
- * `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). Dry run by default: plans and reports,
- * writes nothing. With `--apply`, one transaction per organization; it exits 1 unless no row is
- * left without a configuration. Idempotent. Counts UNMEASURED: rehearse on a restored dump and
- * record them in the README's Log. Targets `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with
- * neither (`lib/database-target.ts`).
+ * Run after drizzle `0119` and BEFORE the app starts: the platform refuses to boot until it has
+ * run (the `0062` entry of `PENDING_DATA_SCRIPTS`). Dry run by default. With `--apply`, one
+ * transaction per organization; exits 1 unless no row is left without a configuration.
+ * Idempotent. Counts UNMEASURED: rehearse on a restored dump and record them in the README's Log.
+ * Targets `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with neither (`lib/database-target.ts`).
  */
 
 import { parseArgs } from "node:util";
@@ -70,7 +61,6 @@ import type { ModelConfigProvidedBy } from "@appstrate/db/schema";
 
 interface CredentialRow {
   id: string;
-  org_id: string;
   provider_id: string;
   label: string;
   owner_user_id: string | null;
@@ -81,7 +71,6 @@ interface CredentialRow {
 
 interface ModelRow {
   id: string;
-  org_id: string;
   model_id: string;
   label: string;
   provider_id: string | null;
@@ -113,7 +102,6 @@ const differingFields = (keep: ModelRow, drop: ModelRow): string[] =>
 
 interface ConfigRow {
   id: string;
-  org_id: string;
   provider_id: string;
   base_url: string | null;
   provided_by: ModelConfigProvidedBy;
@@ -191,31 +179,28 @@ export async function runModelConfigs(options: {
   let servingChanges = 0;
   for (const orgId of orgIds) {
     const work = async (tx: typeof db) => {
-      const settings = toRows<{ personal: unknown }>(
+      const org = toRows<{ personal: unknown; default_model_id: string | null }>(
         await tx.execute(
-          sql`SELECT org_settings->'personal_model_credentials' AS personal FROM organizations WHERE id = ${orgId}`,
+          sql`SELECT org_settings->'personal_model_credentials' AS personal, default_model_id FROM organizations WHERE id = ${orgId}`,
         ),
       )[0];
-      const personalAllowed = settings?.personal !== false;
-      let defaultModelId =
-        toRows<{ default_model_id: string | null }>(
-          await tx.execute(sql`SELECT default_model_id FROM organizations WHERE id = ${orgId}`),
-        )[0]?.default_model_id ?? null;
+      const personalAllowed = org?.personal !== false;
+      let defaultModelId = org?.default_model_id ?? null;
       const credentials = toRows<CredentialRow>(
         await tx.execute(sql`
-          SELECT id, org_id, provider_id, label, owner_user_id, base_url_override, config_id,
+          SELECT id, provider_id, label, owner_user_id, base_url_override, config_id,
                  created_at
           FROM model_provider_credentials WHERE org_id = ${orgId} ORDER BY created_at, id`),
       );
       const models = toRows<ModelRow>(
         await tx.execute(sql`
-          SELECT id, org_id, model_id, label, provider_id, credential_id, config_id, enabled,
+          SELECT id, model_id, label, provider_id, credential_id, config_id, enabled,
                  aliased, input, context_window, max_tokens, reasoning, cost, created_at
           FROM org_models WHERE org_id = ${orgId} ORDER BY created_at, id`),
       );
       const configs = toRows<ConfigRow>(
         await tx.execute(
-          sql`SELECT id, org_id, provider_id, base_url, provided_by FROM model_configs WHERE org_id = ${orgId}`,
+          sql`SELECT id, provider_id, base_url, provided_by FROM model_configs WHERE org_id = ${orgId}`,
         ),
       );
       const byKey = new Map(configs.map((c) => [configKey(c.provider_id, c.base_url), c]));
@@ -244,11 +229,10 @@ export async function runModelConfigs(options: {
               await tx.execute(sql`
                 INSERT INTO model_configs (org_id, provider_id, label, base_url)
                 VALUES (${orgId}, ${providerId}, ${label}, ${baseUrl})
-                RETURNING id, org_id, provider_id, base_url, provided_by`),
+                RETURNING id, provider_id, base_url, provided_by`),
             )[0]!
           : {
               id: `planned:${providerId}:${baseUrl ?? ""}`,
-              org_id: orgId,
               provider_id: providerId,
               base_url: baseUrl,
               provided_by: "organization",

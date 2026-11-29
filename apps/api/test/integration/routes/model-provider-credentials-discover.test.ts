@@ -434,36 +434,21 @@ describe("POST /api/model-provider-credentials/discover", () => {
     expect(res.status).toBe(404);
   });
 
-  it("refuses an OAuth provider — subscription tokens are never spent on enumeration", async () => {
-    const res = await discover(ctx, {
-      providerId: TEST_OAUTH_PROVIDER_ID,
-      api_key: "good-key",
-    });
-    expect(res.status).toBe(400);
-  });
-
-  it("refuses an unknown providerId", async () => {
-    const res = await discover(ctx, { providerId: "not-a-provider", api_key: "good-key" });
-    expect(res.status).toBe(400);
-  });
-
-  it("refuses both forms at once", async () => {
-    const res = await discover(ctx, {
-      credentialId: "00000000-0000-0000-0000-000000000000",
-      providerId: "openai-compatible",
-      api_key: "good-key",
-    });
-    expect(res.status).toBe(400);
+  it("refuses with 400 an OAuth provider (subscription tokens are never spent on enumeration), an unknown providerId, both forms at once and neither", async () => {
+    const unknownId = "00000000-0000-0000-0000-000000000000";
+    for (const body of [
+      { providerId: TEST_OAUTH_PROVIDER_ID, api_key: "good-key" },
+      { providerId: "not-a-provider", api_key: "good-key" },
+      { credentialId: unknownId, providerId: "openai-compatible", api_key: "good-key" },
+      {},
+    ]) {
+      expect((await discover(ctx, body)).status, JSON.stringify(body)).toBe(400);
+    }
   });
 
   it("refuses the snake_case credential_id — the id keeps its camelCase name", async () => {
     const { id } = await createCustomCredential(ctx, GOOD_BASE_URL);
     await expectRejectedField(await discover(ctx, { credential_id: id }), "credential_id");
-  });
-
-  it("refuses neither form", async () => {
-    const res = await discover(ctx, {});
-    expect(res.status).toBe(400);
   });
 
   it("enumerates a draft key against a stored configuration's endpoint", async () => {

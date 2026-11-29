@@ -113,6 +113,12 @@ export const mcpTransportResponses = {
  * Reusable OpenAPI response definitions — RFC 9457 Problem Details format.
  */
 export const responses = {
+  ModelConfigNotResolved: {
+    description:
+      "The connection (or the pairing, or the credential to reconnect) names no usable model configuration. `model_config_required` — no `config_id`, the organization has no configuration for the provider's family and the caller does not hold `models:write`, the only grant that creates one; pass `config_id` or ask a member who manages models. `model_config_ambiguous` — no `config_id` and several configurations of the family could take it, even counting only those of its side; pass `config_id` (the problem body carries `config_count`). `model_config_provided_by_organization` / `model_config_provided_by_members` — the connection is of the side its configuration is not provided by (at redeem: the configuration changed side since the mint).",
+    headers: REQUEST_ID_ONLY_HEADERS,
+    content: problemContent,
+  },
   ModelConfigProvidedBySideRefused: {
     description:
       "`model_config_provided_by_organization` / `model_config_provided_by_members` — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed.",

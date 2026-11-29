@@ -17,6 +17,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
+import type { TestResult } from "@appstrate/shared-types";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
@@ -373,7 +374,7 @@ function ConnectionLine({
   unused: boolean;
   deeds: ConnectionDeeds;
   testing: boolean;
-  result: Parameters<typeof TestResultSpan>[0]["result"] | null;
+  result: TestResult | null;
   onTest: () => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);

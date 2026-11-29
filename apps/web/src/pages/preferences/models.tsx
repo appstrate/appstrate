@@ -56,6 +56,7 @@ import {
   type ModelConfigInfo,
 } from "../../lib/model-configs";
 import { ownPersonalCredentials } from "../../lib/personal-model-credentials";
+import { getProviderById } from "../../lib/provider-registry-helpers";
 import { authStore } from "../../stores/auth-store";
 
 export function PreferencesModelsPage() {
@@ -98,7 +99,7 @@ export function PreferencesModelsPage() {
             <PersonalConfigRow
               key={config.id}
               config={config}
-              provider={registry?.find((p) => p.providerId === config.provider_id)}
+              provider={getProviderById(config.provider_id, registry ?? [])}
               own={own}
               canConnect={canConnect}
               choices={connectChoices(

@@ -142,22 +142,15 @@ describe("POST /api/model-providers-oauth/pairing", () => {
     }
   });
 
-  it("returns 400 when providerId fails the regex", async () => {
-    const res = await app.request("/api/model-providers-oauth/pairing", {
-      method: "POST",
-      headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ providerId: "Bad!Id" }),
-    });
-    expect(res.status).toBe(400);
-  });
-
-  it("returns 400 for an unknown registered providerId", async () => {
-    const res = await app.request("/api/model-providers-oauth/pairing", {
-      method: "POST",
-      headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ providerId: "nonexistent-provider" }),
-    });
-    expect(res.status).toBe(400);
+  it("returns 400 when providerId fails the regex or names no registered provider", async () => {
+    for (const providerId of ["Bad!Id", "nonexistent-provider"]) {
+      const res = await app.request("/api/model-providers-oauth/pairing", {
+        method: "POST",
+        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ providerId }),
+      });
+      expect(res.status, providerId).toBe(400);
+    }
   });
 });
 

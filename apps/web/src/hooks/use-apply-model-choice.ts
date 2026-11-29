@@ -8,7 +8,7 @@ import { rowToEntry } from "../lib/model-form-payload";
 import { refusalMessage } from "../lib/mutation-error";
 import type { ModelChoicePlan } from "../lib/model-choice";
 
-export type ModelChoiceBody =
+type ModelChoiceBody =
   paths["/api/models/apply"]["post"]["requestBody"]["content"]["application/json"];
 
 /** The body of a choice (models added, switched back on, switched off) in a configuration; the server applies it in one transaction. */
@@ -26,7 +26,7 @@ export function modelChoiceBody(input: {
 }
 
 /** A refused choice: nothing was written. */
-export interface ModelChoiceRefusal {
+interface ModelChoiceRefusal {
   /** The upstream ids the refusal names, one per refused entry. */
   failedModelIds: string[];
   /** What the server said of the first refusal it has a sentence for, else `null`. */

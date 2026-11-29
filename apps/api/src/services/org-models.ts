@@ -659,7 +659,7 @@ export function configuredModel(
  * {@link orgServesModel}, since the default is only ever a model an organization connection serves.
  * An alias is judged here, on the configuration read `FOR SHARE` ({@link assertAliasServable}).
  */
-export interface CreateModelInConfigInput {
+interface CreateModelInConfigInput {
   config: ModelConfigRow;
   label: string;
   modelId: string;
@@ -1149,7 +1149,7 @@ interface ServingCredentials extends DbModelCredentials {
  * `cost` for a model the catalog leaves unpriced. Callers fall through to
  * row values or final defaults.
  */
-export interface CatalogDefaults {
+interface CatalogDefaults {
   label?: string;
   input?: ModelInputModality[];
   contextWindow?: number;

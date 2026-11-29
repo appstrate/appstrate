@@ -12,6 +12,8 @@ import { test, expect } from "../../fixtures/browser.fixture.ts";
 import {
   MODELS_SETTINGS_PATH,
   configRow,
+  listConfigs,
+  listConnections,
   openConfigRow,
   seedGateway,
   seedModel,
@@ -48,10 +50,9 @@ test.describe("Model configurations — UI", () => {
     await expect(row.getByTitle(keyLabel, { exact: true })).toHaveCount(0);
     await expect(row.getByText("À connecter", { exact: true })).toBeVisible();
 
-    const keys = (await (await apiClient.get("/model-provider-credentials")).json()).data as Array<{
-      id: string;
-    }>;
-    expect(keys.find((k) => k.id === other.credentialId)).toBeDefined();
+    expect(
+      (await listConnections(apiClient)).find((k) => k.id === other.credentialId),
+    ).toBeDefined();
   });
 
   test("deletes a configuration with its connections", async ({ authedPage: page, apiClient }) => {
@@ -66,13 +67,7 @@ test.describe("Model configurations — UI", () => {
     await expect(dialog).toBeHidden();
     await expect(configRow(page, label)).toHaveCount(0);
 
-    const configs = (await (await apiClient.get("/model-configs")).json()).data as Array<{
-      id: string;
-    }>;
-    expect(configs.find((c) => c.id === configId)).toBeUndefined();
-    const keys = (await (await apiClient.get("/model-provider-credentials")).json()).data as Array<{
-      id: string;
-    }>;
-    expect(keys.find((k) => k.id === keyId)).toBeUndefined();
+    expect((await listConfigs(apiClient)).find((c) => c.id === configId)).toBeUndefined();
+    expect((await listConnections(apiClient)).find((k) => k.id === keyId)).toBeUndefined();
   });
 });

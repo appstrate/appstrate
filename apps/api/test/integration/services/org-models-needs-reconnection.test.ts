@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `listOrgModels` used to DROP any model whose OAuth credential was flagged
- * `needsReconnection`: the model was invisible in the UI, so it could not be
- * acted on (a deadlock observed in production, when a model still pinned its
- * credential).
- *
- * The row is now listed with `needs_reconnection: true` instead. These tests
- * pin both halves of that contract:
- *   - the read path SHOWS the dead model (regression), while a model whose
+ * A model whose OAuth credential is flagged `needsReconnection` is listed with
+ * `needs_reconnection: true`, never hidden (it would be unactionable in the UI).
+ * Both halves of the contract:
+ *   - the read path SHOWS the dead model, while a model whose
  *     configuration's provider is unregistered is still dropped (nothing to
  *     render), and
  *   - the write + runtime paths stay FAIL-CLOSED — it cannot become the org
@@ -321,8 +317,7 @@ describe("org-models — a dead organization connection and a member's leftover 
       modelId: "gpt-5.5",
       enabled: true,
     });
-    // Alice's own key sits in the organization's configuration (a leftover 0062 reports): it
-    // serves nothing there.
+    // Alice's own key sits in the organization's configuration (a leftover): it serves nothing there.
     await seedOrgModelProviderKey({
       orgId: ctx.orgId,
       createdBy: alice.user.id,

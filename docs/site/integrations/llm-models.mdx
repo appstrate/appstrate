@@ -73,7 +73,7 @@ appstrate api POST /api/models -d '{
 - For OpenRouter, `GET /api/models/openrouter?q=claude` searches its catalogue. The registry marks such a provider with `live_model_search: true`: its models are searched live, and any model id is accepted.
 - Each model returned by `GET /api/models` carries `pi_provider`, the key of the Pi registry provider it is served through (for example `moonshotai` for `moonshot`). It is `null` for a gateway and for an aliased system model.
 - Per-model overrides (`contextWindow`, `maxTokens`, `reasoning`, `input`, `cost`) are optional. Left out, they come from the model catalogue and follow catalogue updates.
-- The default model must be served by an organization connection (`model_org_connection_required` otherwise), since schedules, API keys and end users cannot use a member's own. A model of a configuration provided by `members` is therefore never the default.
+- The default model must be served by an organization connection (`model_org_connection_required` otherwise): schedules, API keys and end users cannot use a member's own.
 
 The dashboard also seeds a provider's featured models the first time you connect it.
 
@@ -91,7 +91,7 @@ A connection belongs to the organization (the default) or to one member. A perso
 Each configuration is provided by exactly one side: `provided_by` on `POST` and `PATCH /api/model-configs`, `organization` (the default) or `members`. Only the connections of that side serve its models.
 
 - **`organization`**: the organization's connections serve every caller. A personal connection serves nothing there: adding, testing or reconnecting one is refused with `409 model_config_provided_by_organization`.
-- **`members`**: each member's own connection serves that member's calls. An organization connection serves nothing there, and adding, testing or reconnecting one is refused with `409 model_config_provided_by_members`. A connection created without `config_id` joins its family's only configuration of its side, created when missing with that side.
+- **`members`**: each member's own connection serves that member's calls. An organization connection serves nothing there, and adding, testing or reconnecting one is refused with `409 model_config_provided_by_members`.
 
 Within the serving side, one connection of the model's configuration serves the call; the choice among several is ranked as described in [`MODEL_ALIASES.md`](https://github.com/appstrate/appstrate/blob/main/docs/architecture/MODEL_ALIASES.md).
 

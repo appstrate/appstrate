@@ -8213,6 +8213,16 @@ export interface components {
         };
     };
     responses: {
+        /** @description The connection (or the pairing, or the credential to reconnect) names no usable model configuration. `model_config_required` — no `config_id`, the organization has no configuration for the provider's family and the caller does not hold `models:write`, the only grant that creates one; pass `config_id` or ask a member who manages models. `model_config_ambiguous` — no `config_id` and several configurations of the family could take it, even counting only those of its side; pass `config_id` (the problem body carries `config_count`). `model_config_provided_by_organization` / `model_config_provided_by_members` — the connection is of the side its configuration is not provided by (at redeem: the configuration changed side since the mint). */
+        ModelConfigNotResolved: {
+            headers: {
+                "Request-Id": components["headers"]["RequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
         /** @description `model_config_provided_by_organization` / `model_config_provided_by_members` — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed. */
         ModelConfigProvidedBySideRefused: {
             headers: {
@@ -18816,15 +18826,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description `model_config_required` — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. `model_config_ambiguous` — no `config_id` was given and the organization has several configurations of the provider's family that could take the connection, even counting only those of its side; pass `config_id`. The problem body carries `config_count`. `model_config_provided_by_organization` / `model_config_provided_by_members` — the connection is of the side the configuration is not provided by: a personal connection to a configuration provided by the organization, or an organization connection to one provided by members. A missing family configuration is created on the side of the connection that creates it. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
+            409: components["responses"]["ModelConfigNotResolved"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalServerError"];
         };
@@ -19237,15 +19239,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `model_config_required` — the pairing names no configuration, the organization has none for the provider's family, and the member who minted it no longer holds `models:write`, the only grant that creates one. `model_config_ambiguous` — no `config_id` was given and the organization has several configurations of the provider's family that could take the connection, even counting only those of its side; pass `config_id`. The problem body carries `config_count`. `model_config_provided_by_organization` / `model_config_provided_by_members` — the configuration changed side since the mint, so the connection is of the side it is not provided by. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
+            409: components["responses"]["ModelConfigNotResolved"];
             /** @description Gone — pairing token expired or already consumed. */
             410: {
                 headers: {
@@ -19330,15 +19324,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `model_config_required` — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. Ask a member who manages models to create the configuration, or pass its `config_id`. `model_config_ambiguous` — no `config_id` was given and the organization has several configurations of the provider's family that could take the connection, even counting only those of its side; pass `config_id`. The problem body carries `config_count`. `model_config_provided_by_organization` / `model_config_provided_by_members` — the connection, or the credential to reconnect, is of the side its configuration is not provided by. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
+            409: components["responses"]["ModelConfigNotResolved"];
             429: components["responses"]["RateLimited"];
         };
     };

@@ -54,6 +54,7 @@ import { SettingsGroup } from "../../components/settings/setting-row";
 import { SettingsHeading } from "../../components/settings/settings-heading";
 import type { MenuAction } from "../../lib/menu-action";
 import { ownPersonalCredentials } from "../../lib/personal-model-credentials";
+import { getProviderById } from "../../lib/provider-registry-helpers";
 import { authStore } from "../../stores/auth-store";
 import {
   configUpdateBody,
@@ -187,7 +188,7 @@ export function OrgSettingsModelsPage() {
                 <ModelConfigRow
                   key={config.id}
                   config={config}
-                  provider={registry?.find((p) => p.providerId === config.provider_id)}
+                  provider={getProviderById(config.provider_id, registry ?? [])}
                   models={modelsOfConfig(models, config.id)}
                   connections={connections}
                   orgConnectionCount={countsOrgConnections ? connections.org.length : null}

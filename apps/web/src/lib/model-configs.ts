@@ -48,19 +48,21 @@ export function configState(
   config: Pick<ModelConfigInfo, "provided_by" | "org_connection" | "own_connection">,
   personal: readonly Pick<ModelProviderCredentialInfo, "needs_reconnection">[],
 ): ConfigState {
-  if (config.provided_by === "members") {
-    if (config.own_connection === "active") return "active";
-    if (config.own_connection === "needs_reconnection") return "reconnect";
-    return personal.some((c) => !c.needs_reconnection) ? "active" : "connect";
-  }
-  return orgState(config);
+  if (config.provided_by === "organization") return orgState(config);
+  const own = stateOf(config.own_connection);
+  if (own) return own;
+  return personal.some((c) => !c.needs_reconnection) ? "active" : "connect";
+}
+
+/** A connection summary (`active` / `needs_reconnection` / `none`) as a row state; `null` for none. */
+function stateOf(connection: ModelConfigInfo["org_connection"]): ConfigState | null {
+  if (connection === "active") return "active";
+  return connection === "needs_reconnection" ? "reconnect" : null;
 }
 
 /** The organization's connections of a configuration, as a row state. */
 function orgState(config: Pick<ModelConfigInfo, "org_connection">): ConfigState {
-  if (config.org_connection === "active") return "active";
-  if (config.org_connection === "needs_reconnection") return "reconnect";
-  return "connect";
+  return stateOf(config.org_connection) ?? "connect";
 }
 
 /** A configuration's connections the caller can read, the organization's apart from members'. */

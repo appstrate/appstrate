@@ -26,7 +26,7 @@ import { recordAuditAs, recordAuditFromContext } from "../services/audit.ts";
 import { connectHelperCommand } from "../lib/connect-helper.ts";
 import {
   credentialOwnerTypeSchema,
-  getOrgModelProviderCredential,
+  customCredentialFacts,
   loadCredentialBinding,
   MANAGE_CREDENTIALS,
   reconnectVerdict,
@@ -37,14 +37,8 @@ import {
 /**
  * Body shape posted by `npx @appstrate/connect-helper <token>` after it
  * completes the loopback OAuth dance against the provider's authorization
- * server. The helper funnels the `OAuthCredentials` returned by `pi-ai`
- * into this contract; everything except `access_token`/`refresh_token`/`label`
+ * server. Everything except `access_token`/`refresh_token`/`label`
  * is advisory and re-derived server-side when possible.
- *
- * The browser-OAuth `/initiate` + `/callback` pair this route replaces was
- * fundamentally incompatible with the public CLI client_ids — the providers'
- * authorization servers only allowlist `http://localhost:PORT/...`
- * redirect_uris, so any platform-hosted callback URL is rejected.
  */
 export const importBody = z
   .object({
@@ -272,27 +266,20 @@ export function createModelProvidersOAuthRouter() {
     let ownerUserId: string | null;
     let reconnectCredentialId: string | null = null;
     if (input.credentialId !== undefined) {
-      const credential = await getOrgModelProviderCredential(caller, input.credentialId);
-      const binding = credential ? await loadCredentialBinding(orgId, credential.id) : null;
+      const binding = await loadCredentialBinding(orgId, input.credentialId);
       if (
-        !credential ||
         !binding ||
         !reconnectVerdict(
           caller,
-          {
-            source: credential.source,
-            ownerUserId: credential.owner_id,
-            authMode: credential.authMode,
-            providerId: credential.providerId,
-          },
+          customCredentialFacts(binding.ownerUserId, binding.providerId),
           input.providerId,
         )
       ) {
         throw notFound("Model provider credential not found");
       }
-      assertConnectionSide(binding.providedBy, credential.owner_id);
-      ownerUserId = credential.owner_id;
-      reconnectCredentialId = credential.id;
+      assertConnectionSide(binding.providedBy, binding.ownerUserId);
+      ownerUserId = binding.ownerUserId;
+      reconnectCredentialId = input.credentialId;
     } else {
       ownerUserId = resolveCredentialOwner(c, credentialOwnerTypeSchema.parse(input.owner_type));
       // The redeem's own guards: a pairing it would refuse is never minted. The family

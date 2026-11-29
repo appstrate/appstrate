@@ -497,7 +497,7 @@ async function updateRefusal(
 }
 
 /** What a configuration deletion removed, for the audit trail. */
-export interface DeletedModelConfig {
+interface DeletedModelConfig {
   config: Pick<ModelConfigRow, "id" | "providerId" | "label">;
   connections: { id: string; providerId: string; label: string; ownerUserId: string | null }[];
   models: { id: string; modelId: string; label: string }[];
@@ -519,9 +519,7 @@ export async function deleteModelConfig(orgId: string, id: string): Promise<Dele
         ownerUserId: modelProviderCredentials.ownerUserId,
       })
       .from(modelProviderCredentials)
-      .where(
-        and(eq(modelProviderCredentials.orgId, orgId), eq(modelProviderCredentials.configId, id)),
-      );
+      .where(configConnectionsWhere(orgId, id));
     const models = await tx
       .select({ id: orgModels.id, modelId: orgModels.modelId, label: orgModels.label })
       .from(orgModels)

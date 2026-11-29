@@ -4,10 +4,9 @@
  * Regression guard for the no-forging contract (issue: remove all OAuth
  * fingerprint forging). The generic llm-proxy gateway must REFUSE any
  * OAuth-subscription connection rather than forward a bare bearer upstream —
- * subscription providers are served only by their own SDK gateway. Since
- * #2451 the proxy's serving order leaves subscriptions out, so a model only a
- * subscription serves is refused as unserved. A silent fall-through here would
- * re-open the forging path.
+ * subscription providers are served only by their own SDK gateway. The proxy's
+ * serving order leaves subscriptions out, so a model only a subscription serves
+ * is refused as unserved. A silent fall-through here would re-open the forging path.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";

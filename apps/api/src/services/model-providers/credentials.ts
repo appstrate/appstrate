@@ -31,7 +31,7 @@ import {
 } from "@appstrate/db/schema";
 import { encryptCredentials, decryptCredentials } from "@appstrate/connect";
 import { MODEL_CREDENTIAL_OWNERS } from "@appstrate/core/model-payer";
-import { inTransaction, mergeSystemAndDb, scopedWhere } from "../../lib/db-helpers.ts";
+import { inTransaction, isUuid, mergeSystemAndDb, scopedWhere } from "../../lib/db-helpers.ts";
 import { toISORequired } from "../../lib/date-helpers.ts";
 import { forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
 import {
@@ -524,9 +524,8 @@ interface ReconnectOAuthCredentialInput {
 }
 
 /**
- * Replace an existing OAuth credential's token bundle in place. The row id,
- * label, discovered models, and every `org_models.credential_id` reference
- * stay stable. Fresh identity wins; omitted identity slots are preserved when
+ * Replace an existing OAuth credential's token bundle in place. The row id and
+ * label stay stable. Fresh identity wins; omitted identity slots are preserved when
  * the old blob is still decryptable. A corrupt OAuth blob is recoverable by
  * design — reconnect is the user-facing repair path for that state too.
  *
@@ -563,13 +562,15 @@ export async function reconnectOAuthCredential(
       ? await loadModelConfig(input.orgId, row.configId, tx, "share")
       : null;
     if (!config) return false;
-    const facts: CredentialFacts = {
-      source: "custom",
-      ownerUserId: row.ownerUserId,
-      authMode: getModelProvider(input.providerId)?.authMode ?? "api_key",
-      providerId: input.providerId,
-    };
-    if (!reconnectVerdict(minter, facts, input.providerId)) return false;
+    if (
+      !reconnectVerdict(
+        minter,
+        customCredentialFacts(row.ownerUserId, input.providerId),
+        input.providerId,
+      )
+    ) {
+      return false;
+    }
     // A pairing minted before its configuration changed sides is judged again here.
     assertConnectionSide(config.providedBy, row.ownerUserId);
 
@@ -674,8 +675,6 @@ export async function updateModelProviderCredential(
   clearResolvedModelCache();
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** A connection of the org as the access rules read it: its type, owner and configuration. */
 interface CredentialBinding {
   providerId: string;
@@ -693,7 +692,7 @@ export async function loadCredentialBinding(
   executor: DbOrTx = db,
 ): Promise<CredentialBinding | null> {
   // A built-in key's id (`anthropic`, …) is not a uuid: no row, never a 22P02.
-  if (!UUID_RE.test(credentialId)) return null;
+  if (!isUuid(credentialId)) return null;
   const [row] = await executor
     .select({
       providerId: modelProviderCredentials.providerId,
@@ -772,6 +771,19 @@ interface CredentialFacts {
   ownerUserId: string | null;
   authMode: "api_key" | "oauth2";
   providerId?: string | null;
+}
+
+/** A stored (custom) credential of `providerId` as the action rules read it. */
+export function customCredentialFacts(
+  ownerUserId: string | null,
+  providerId: string,
+): CredentialFacts {
+  return {
+    source: "custom",
+    ownerUserId,
+    authMode: getModelProvider(providerId)?.authMode ?? "api_key",
+    providerId,
+  };
 }
 
 /**
@@ -1348,14 +1360,14 @@ export async function listOrgModelProviderCredentials(
       // Flagged or undecryptable: the model list badges the same cases and points here.
       const undecryptable = blob === null && !r.needsReconnection;
       const needsReconnection = r.needsReconnection || blob === null;
-      const authMode = cfg?.authMode ?? "api_key";
+      const facts = customCredentialFacts(r.ownerUserId, r.providerId);
       return {
         id: r.id,
         label: r.label,
         apiShape: cfg?.apiShape ?? "openai-completions",
         base_url: cfg ? effectiveBaseUrl(cfg, r.configBaseUrl) : "",
         source: "custom",
-        authMode,
+        authMode: facts.authMode,
         providerId: r.providerId,
         // A member's personal account email is shown to its owner alone.
         oauth_email:
@@ -1371,16 +1383,7 @@ export async function listOrgModelProviderCredentials(
         owner_type: r.ownerUserId === null ? "org" : "user",
         owner_id: r.ownerUserId,
         owner_name: r.ownerName ?? null,
-        allowed_actions: credentialActions(
-          caller,
-          {
-            source: "custom",
-            ownerUserId: r.ownerUserId,
-            authMode,
-            providerId: r.providerId,
-          },
-          r.providedBy,
-        ),
+        allowed_actions: credentialActions(caller, facts, r.providedBy),
         config_id: r.configId,
         serves_model_ids: servedBy(r),
         created_by: r.createdBy,
@@ -1442,9 +1445,7 @@ export async function loadInferenceCredentials(
     };
   }
 
-  // 2) Unified credentials table (api-key + OAuth). Inlined — the previous
-  // `loadDbCredential` helper had only this one caller and added no
-  // value beyond the registry-overlay projection.
+  // 2) Unified credentials table (api-key + OAuth).
   const loaded = await loadCredentialRow(id, orgId);
   // A blob that will not decrypt is as dead as a missing row for inference —
   // the raw load keeps such a credential alive for the metadata callers, this

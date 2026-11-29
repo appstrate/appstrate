@@ -16,6 +16,7 @@ import {
   SAVE,
   addConfiguration,
   connectDialog,
+  listConnections,
   listModels,
   modelChoiceDialog,
   modelRow,
@@ -192,9 +193,7 @@ test.describe("Custom endpoint model — UI", () => {
       base_url: `${mockOrigin}/v1`,
     });
     // The key joined the configuration the models belong to.
-    const keys = (await (await apiClient.get("/model-provider-credentials")).json()).data as Array<{
-      config_id: string;
-    }>;
+    const keys = await listConnections(apiClient);
     expect(keys.filter((k) => k.config_id === created!.config_id)).toHaveLength(1);
   });
 

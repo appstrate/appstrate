@@ -4,8 +4,7 @@
  * The organization settings a reader sees: the personal space role is resolved
  * to its default when the org never set it, a PATCH of one key never writes the
  * default of another into the stored JSON, and the retired
- * `personal_model_credentials` (now the side each model configuration is
- * provided by, `provided_by`, #2451) is refused rather than ignored.
+ * `personal_model_credentials` is refused rather than ignored.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";

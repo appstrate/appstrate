@@ -96,6 +96,24 @@ export async function listModels(
   return (await res.json()).data as Array<Record<string, unknown>>;
 }
 
+/** The org's connections, as `GET /api/model-provider-credentials` lists them. */
+export async function listConnections(
+  apiClient: Pick<ApiClient, "get">,
+): Promise<Array<{ id: string; config_id: string }>> {
+  const res = await apiClient.get("/model-provider-credentials");
+  expect(res.status()).toBe(200);
+  return (await res.json()).data as Array<{ id: string; config_id: string }>;
+}
+
+/** The org's configurations, as `GET /api/model-configs` lists them. */
+export async function listConfigs(
+  apiClient: Pick<ApiClient, "get">,
+): Promise<Array<{ id: string }>> {
+  const res = await apiClient.get("/model-configs");
+  expect(res.status()).toBe(200);
+  return (await res.json()).data as Array<{ id: string }>;
+}
+
 /** The model `seedModel` adds unless told otherwise (a catalog id of Anthropic). */
 const DEFAULT_SEED_MODEL = "claude-sonnet-4-5-20250929";
 
