@@ -33,8 +33,11 @@ import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
+import { PANEL_BAR_HEIGHT } from "./settings/rail-shell";
+import { CATALOGUE_KINDS } from "../lib/catalogue-link";
 import { usePageBreadcrumb } from "../hooks/use-overlay-breadcrumb";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
+import { isSettingsIndex } from "../lib/route-access";
 import { useCurrentOrgId } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
@@ -972,6 +975,22 @@ export function PanelTitleBlock() {
  * the address names it (a settings page), so its first paint already has the page's shape.
  */
 export function OverlayPanelSkeleton({ list, children }: { list?: boolean; children?: ReactNode }) {
+  const { pathname } = useLocation();
+  // A settings scope's index is, on a phone, the list of sections; from `md` up it lands on a page.
+  const sectionList = !list && isSettingsIndex(pathname);
+  const page = (
+    <>
+      <PanelTitleBlock />
+      {children ??
+        (list ? (
+          <Waiting>
+            <CollectionBlocks frameless columns />
+          </Waiting>
+        ) : (
+          <SettingsSkeleton />
+        ))}
+    </>
+  );
   return (
     <>
       <aside className="bg-sidebar border-sidebar-border flex w-56 shrink-0 flex-col gap-2 border-r p-3 max-md:hidden">
@@ -979,18 +998,46 @@ export function OverlayPanelSkeleton({ list, children }: { list?: boolean; child
           <Skeleton key={i} className="h-7 w-full" />
         ))}
       </aside>
-      {/* `PanelLayout`'s pane: its band (`py-3` around a `min-h-8` line) leaves 57px above the
-          page, whose title row is `mb-6 min-h-9`. */}
-      <div className="min-w-0 flex-1 p-6 pt-[57px]">
-        <PanelTitleBlock />
-        {children ??
-          (list ? (
-            <Waiting>
-              <CollectionBlocks frameless columns />
-            </Waiting>
+      <div className="min-w-0 flex-1 px-6 pb-6">
+        {/* `PanelLayout`'s band, clear of the close control's corner. On a phone it carries the
+            catalogue's kinds as chips, or the settings surface's name (the list's title, a page's
+            way back to it). */}
+        <div
+          className={cn(
+            "-mx-6 flex items-center gap-1.5 overflow-hidden px-6 pr-14",
+            PANEL_BAR_HEIGHT,
+          )}
+          aria-hidden
+        >
+          {list ? (
+            CATALOGUE_KINDS.map((kind) => (
+              <Skeleton key={kind} className="h-8 w-24 shrink-0 rounded-full md:hidden" />
+            ))
           ) : (
-            <SettingsSkeleton />
-          ))}
+            <Skeleton className="h-5 w-28 md:hidden" />
+          )}
+        </div>
+        {sectionList ? (
+          <>
+            {/* The settings layout's list of sections: each group's rows. */}
+            <div className="-mt-3 md:hidden" aria-hidden>
+              {Array.from({ length: 2 }, (_, group) => (
+                <div key={group} className="py-3">
+                  <Skeleton className="mb-2 h-3 w-24" />
+                  {Array.from({ length: 5 }, (_, i) => (
+                    <div key={i} className="flex h-11 items-center gap-3 px-2">
+                      <Skeleton className="size-4 shrink-0 rounded-sm" />
+                      <Skeleton className="h-3.5 w-3/5" />
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <div className="max-md:hidden">{page}</div>
+          </>
+        ) : (
+          page
+        )}
       </div>
     </>
   );

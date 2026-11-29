@@ -197,6 +197,9 @@ export const SETTINGS_INDEX = {
 
 const SETTINGS_PREFIXES = Object.values(SETTINGS_INDEX);
 
+/** A scope's index itself, not one of its pages: on a phone, the list of sections. */
+export const isSettingsIndex = (path: string) => SETTINGS_PREFIXES.some((index) => index === path);
+
 export const isSettingsPath = (path: string) =>
   SETTINGS_PREFIXES.some((prefix) => isUnder(path, prefix));
 

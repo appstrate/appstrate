@@ -99,6 +99,20 @@ describe("loading skeletons", () => {
     expect(render(<ListPageSkeleton />)).toContain("bg-card");
   });
 
+  it("draws an overlay's phone navigation where the page has it", () => {
+    // The catalogue's kind chips, in the band.
+    const catalogue = render(<OverlayPanelSkeleton list />);
+    expect(count(catalogue, "rounded-full")).toBe(3);
+    // A settings scope's index: the list's touch-sized rows on a phone, the page from `md` up.
+    const index = render(<OverlayPanelSkeleton />, { initialEntries: ["/org-settings"] });
+    expect(index).toContain("h-11");
+    expect(index).toContain('<div class="max-md:hidden">');
+    // A settings page draws its page alone.
+    const page = render(<OverlayPanelSkeleton />, { initialEntries: ["/org-settings/members"] });
+    expect(page).not.toContain("h-11");
+    expect(page).not.toContain('<div class="max-md:hidden">');
+  });
+
   it("draws the dashboard's title row with the line under it", () => {
     const html = render(<DashboardSkeleton />);
     expect(html).toContain("data-page-header");
