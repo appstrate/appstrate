@@ -17,7 +17,7 @@
  * nothing is « here » (`useHereSpaceId`) and every deed names its space.
  */
 import { PendingButton } from "@/components/app-ui/pending-button";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -89,6 +89,7 @@ import {
 } from "./catalogue-columns";
 import { RailLink } from "./settings/rail-link";
 import { RailGroup, RailHeader } from "./settings/rail-shell";
+import { RailCount } from "./settings/rail-link";
 import { SettingsHeading } from "./settings/settings-heading";
 
 const TITLE_KEY: Record<PackageType, string> = {
@@ -515,46 +516,46 @@ export function OrgCatalogueModal({
       options={views.map(({ id, label }) => ({ value: id, label }))}
     />
   );
-  const kindRows = CATALOGUE_KINDS.map((type) => (
+  // The kinds, drawn as the rail's rows from `md` up and as chips in the band below.
+  const kinds = CATALOGUE_KINDS.map((type) => ({
+    type,
+    to: catalogueListAddress(type, view, location.search),
+    icon: PACKAGE_TYPE_ICON[type],
+    label: t(TITLE_KEY[type]),
+    count: library?.packages[type]?.length,
+    current: type === active,
+  }));
+  const kindRows = kinds.map((kind) => (
     <RailLink
-      key={type}
-      item={{
-        to: catalogueListAddress(type, view, location.search),
-        icon: PACKAGE_TYPE_ICON[type],
-      }}
-      label={t(TITLE_KEY[type])}
-      count={library?.packages[type]?.length}
-      active={type === active}
+      key={kind.type}
+      item={{ to: kind.to, icon: kind.icon }}
+      label={kind.label}
+      count={kind.count}
+      active={kind.current}
     />
   ));
-  // The current kind's chip in view: again once the counts land (they widen the chips before
-  // it) and when the row comes back from a package preview.
+  // The current kind's chip in view, on arrival, once the counts land (they widen the chips
+  // before it) and when the row comes back from a package preview — not on every refetch, which
+  // would undo the reader's own scroll.
   const kindChipsRef = useRef<HTMLElement>(null);
+  const countsLoaded = library !== undefined;
+  const chipsShown = !previewed;
   useEffect(() => {
     kindChipsRef.current
       ?.querySelector('[aria-current="page"]')
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [active, library, previewed]);
-  // The kinds on a phone, where the rail is not drawn: a row of chips in the band, beside the
-  // close control, so they stay one tap away while the list scrolls. `-ml-6 pl-6` lets them
-  // scroll out under the band's left padding, faded. A package opened from the list has its own
-  // way back, so the row steps aside there.
+  }, [active, countsLoaded, chipsShown]);
+  // Below `md` the kinds sit in the band, beside the close control, so they stay in reach while
+  // the list scrolls; `-ml-6 pl-6` lets them scroll out faded under the band's padding. A package
+  // opened from the list has its own way back, so the row steps aside there.
   const kindChips = (
     <nav
       ref={kindChipsRef}
       aria-label={t("catalogue.kinds")}
       className="no-scrollbar scroll-fade-x -ml-6 flex min-w-0 flex-1 scroll-px-6 gap-1.5 overflow-x-auto pl-6 md:hidden"
     >
-      {CATALOGUE_KINDS.map((type) => (
-        <KindChip
-          key={type}
-          to={catalogueListAddress(type, view, location.search)}
-          icon={PACKAGE_TYPE_ICON[type]}
-          current={type === active}
-          count={library?.packages[type]?.length}
-        >
-          {t(TITLE_KEY[type])}
-        </KindChip>
+      {kinds.map((kind) => (
+        <KindChip key={kind.type} {...kind} />
       ))}
     </nav>
   );
@@ -771,46 +772,45 @@ export function OrgCatalogueModal({
 }
 
 /**
- * One of the catalogue's kinds on a phone. The current one scrolls into view: a kind reached by
- * an address or a tap at the row's edge would otherwise stay half hidden behind its fade.
+ * One of the catalogue's kinds on a phone, a link like the rail's row it stands for. The pill is
+ * drawn at the view switcher's height (32 px) inside a 44 px touch target.
  */
 function KindChip({
   to,
   icon: Icon,
+  label,
   current,
   count,
-  children,
 }: {
   to: string;
   icon: LucideIcon;
+  label: string;
   current: boolean;
   count?: number;
-  children: ReactNode;
 }) {
   return (
     <Link
       to={to}
       aria-current={current ? "page" : undefined}
-      className={cn(
-        // The height of the view switcher below (`CollectionTabs`): a filter row, not a toolbar.
-        "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors",
-        current
-          ? "bg-primary text-primary-foreground border-primary font-medium"
-          : "text-muted-foreground hover:bg-accent hover:text-foreground",
-      )}
+      className="group flex h-11 shrink-0 items-center focus-visible:outline-none"
     >
-      <Icon className="size-3.5 shrink-0" aria-hidden />
-      {children}
-      {count !== undefined && (
-        <span
-          className={cn(
-            "inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full px-1 text-[11px] font-medium tabular-nums",
-            current ? "bg-primary-foreground/20" : "bg-muted",
-          )}
-        >
-          {count}
-        </span>
-      )}
+      <span
+        className={cn(
+          "group-focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors group-focus-visible:ring-2",
+          current
+            ? "bg-primary text-primary-foreground border-primary font-medium"
+            : "text-muted-foreground group-hover:bg-accent group-hover:text-foreground",
+        )}
+      >
+        <Icon className="size-3.5 shrink-0" aria-hidden />
+        {label}
+        {count !== undefined && (
+          <RailCount
+            count={count}
+            className={cn(current && "bg-primary-foreground/20 text-primary-foreground")}
+          />
+        )}
+      </span>
     </Link>
   );
 }

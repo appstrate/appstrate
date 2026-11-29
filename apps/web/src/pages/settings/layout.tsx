@@ -41,7 +41,12 @@ import { useOrg } from "../../hooks/use-org";
 import { useViewer } from "../../hooks/use-viewer";
 import { useLandAfterOrgSwitch } from "../../lib/modal-route";
 import { overlayIntent } from "../../lib/overlay-chunks";
-import { SETTINGS_INDEX, settingsScopeFromPath, type SettingsScope } from "../../lib/route-access";
+import {
+  isSettingsIndex,
+  SETTINGS_INDEX,
+  settingsScopeFromPath,
+  type SettingsScope,
+} from "../../lib/route-access";
 import { inSurface, SETTINGS_SURFACES, surfaceOfScope } from "../../lib/settings-surface";
 import { useOverlayBreadcrumb } from "../../hooks/use-overlay-breadcrumb";
 import { MD_AND_UP, useMediaQuery } from "../../hooks/use-media-query";
@@ -127,10 +132,8 @@ export function UnifiedSettingsLayout() {
 
   const activeItem = activeSettingsItem(sections, location.pathname);
   // A scope's index on a phone: the list of sections is the page (`SettingsIndexRedirect` stays put).
-  const listIsPage = useSectionListIsPage();
-  const showsList =
-    listIsPage && Object.values(SETTINGS_INDEX).some((index) => index === location.pathname);
-  const listHref = SETTINGS_INDEX[activeScope];
+  const showsList = useSectionListIsPage() && isSettingsIndex(location.pathname);
+  const indexHref = SETTINGS_INDEX[activeScope];
   const activeSection = sections.find((section) => section.scope === activeScope);
   const contentKey = settingsContentKey(location.pathname, currentOrg?.id ?? null, spaceId);
   const label = (key: string) => t(key, { ns: "settings" });
@@ -142,7 +145,7 @@ export function UnifiedSettingsLayout() {
   useOverlayBreadcrumb(
     activeSectionLabel && activeItem && activeSectionHref
       ? [
-          { label: title, href: SETTINGS_INDEX[activeScope] },
+          { label: title, href: indexHref },
           // A dialog of one section (Preferences) has no section to tell apart.
           ...(sections.length > 1 ? [{ label: activeSectionLabel, href: activeSectionHref }] : []),
           // A link once a page under the item (a webhook) extends the trail.
@@ -202,7 +205,7 @@ export function UnifiedSettingsLayout() {
                 key={section.scope}
                 section={section}
                 separated={index > 0}
-                activeItem={asList ? undefined : activeItem}
+                activeItem={activeItem}
                 contextSelector={selectors[section.scope]}
                 label={label}
                 asList={asList}
@@ -267,9 +270,10 @@ export function UnifiedSettingsLayout() {
               <Button
                 variant="ghost"
                 size="sm"
-                // A 44 px touch target that leaves the band its height (`min-h-8`), like the close control.
+                // A 44 px touch target, like the close control.
                 className="-ml-2 h-11 shrink-0 gap-0.5 pl-1.5 md:hidden"
-                render={<Link to={listHref} />}
+                render={<Link to={indexHref} />}
+                aria-label={t("unifiedSettings.backTo", { ns: "settings", title })}
               >
                 <ChevronLeft />
                 {title}
@@ -345,8 +349,8 @@ export function SettingsIndexRedirect() {
   const sections = useSettingsSections();
   const { ready } = usePermissions();
   const { pathname, state } = useLocation();
-  // On a phone the index IS the list of sections, which the layout draws.
   const listIsPage = useSectionListIsPage();
+  // On a phone the index IS the list of sections, which the layout draws.
   if (listIsPage) return null;
   // Until the permissions load every entry reads as refused.
   if (!ready) return <SettingsSkeleton />;

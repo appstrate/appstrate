@@ -33,10 +33,11 @@ import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
-import { PANEL_BAR_HEIGHT } from "./panel-layout";
+import { PANEL_BAR_HEIGHT } from "./settings/rail-shell";
+import { CATALOGUE_KINDS } from "../lib/catalogue-link";
 import { usePageBreadcrumb } from "../hooks/use-overlay-breadcrumb";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
-import { SETTINGS_INDEX } from "../lib/route-access";
+import { isSettingsIndex } from "../lib/route-access";
 import { useCurrentOrgId } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
@@ -976,33 +977,18 @@ export function PanelTitleBlock() {
 export function OverlayPanelSkeleton({ list, children }: { list?: boolean; children?: ReactNode }) {
   const { pathname } = useLocation();
   // A settings scope's index is, on a phone, the list of sections; from `md` up it lands on a page.
-  const sectionList = !list && Object.values(SETTINGS_INDEX).some((index) => index === pathname);
-  const page = list ? (
+  const sectionList = !list && isSettingsIndex(pathname);
+  const page = (
     <>
-      {/* The catalogue's kinds as chips, which stand in for its rail on a phone: in the band,
-          clear of the close control's corner (`pr-14`). */}
-      <div
-        className={cn(
-          "absolute inset-x-0 top-0 flex items-center gap-1.5 overflow-hidden px-6 pr-14 md:hidden",
-          PANEL_BAR_HEIGHT,
-        )}
-        aria-hidden
-      >
-        {Array.from({ length: 3 }, (_, i) => (
-          <Skeleton key={i} className="h-8 w-24 shrink-0 rounded-full" />
+      <PanelTitleBlock />
+      {children ??
+        (list ? (
+          <Waiting>
+            <CollectionBlocks frameless columns />
+          </Waiting>
+        ) : (
+          <SettingsSkeleton />
         ))}
-      </div>
-      <PanelTitleBlock />
-      {children ?? (
-        <Waiting>
-          <CollectionBlocks frameless columns />
-        </Waiting>
-      )}
-    </>
-  ) : (
-    <>
-      <PanelTitleBlock />
-      {children ?? <SettingsSkeleton />}
     </>
   );
   return (
@@ -1012,12 +998,28 @@ export function OverlayPanelSkeleton({ list, children }: { list?: boolean; child
           <Skeleton key={i} className="h-7 w-full" />
         ))}
       </aside>
-      {/* `PanelLayout`'s pane: its band (`PANEL_BAR_HEIGHT`, 56 px) sits above the page, whose
-          title row is `mb-6 min-h-9`. */}
-      <div className="relative min-w-0 flex-1 p-6 pt-14">
+      <div className="min-w-0 flex-1 px-6 pb-6">
+        {/* `PanelLayout`'s band, clear of the close control's corner. On a phone it carries the
+            catalogue's kinds as chips, or the settings surface's name (the list's title, a page's
+            way back to it). */}
+        <div
+          className={cn(
+            "-mx-6 flex items-center gap-1.5 overflow-hidden px-6 pr-14",
+            PANEL_BAR_HEIGHT,
+          )}
+          aria-hidden
+        >
+          {list ? (
+            CATALOGUE_KINDS.map((kind) => (
+              <Skeleton key={kind} className="h-8 w-24 shrink-0 rounded-full md:hidden" />
+            ))
+          ) : (
+            <Skeleton className="h-5 w-28 md:hidden" />
+          )}
+        </div>
         {sectionList ? (
           <>
-            {/* The settings layout's list of sections (its title is in the band): each group's rows. */}
+            {/* The settings layout's list of sections: each group's rows. */}
             <div className="-mt-3 md:hidden" aria-hidden>
               {Array.from({ length: 2 }, (_, group) => (
                 <div key={group} className="py-3">

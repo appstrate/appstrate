@@ -4,7 +4,15 @@
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
-import { PANEL_BAR_HEIGHT } from "../panel-layout";
+
+/**
+ * The height of a panel's top bars: the rail's header (`RailHeader`) and the content pane's band
+ * line up across the two panes, at rest and stuck, whatever the band holds (a title, a back
+ * button, the catalogue's chips). Fixed rather than grown from its content so a taller control
+ * cannot push one bar past the other; the dialog's close control (`OverlayFrame`, 44 px at
+ * `top-1.5`) sits centred in it. A border is drawn inside the height (`border-box`).
+ */
+export const PANEL_BAR_HEIGHT = "h-14";
 
 export function RailHeader({ icon: Icon, title }: { icon: LucideIcon; title: string }) {
   return (

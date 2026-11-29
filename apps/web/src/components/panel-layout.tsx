@@ -21,15 +21,7 @@ import { cn } from "@appstrate/ui/cn";
 import { ScrollArea } from "@appstrate/ui/components/scroll-area";
 import { ErrorBoundary } from "./error-boundary";
 import { ViewAsBanner } from "./view-as-banner";
-
-/**
- * The height of a panel's top bars: the rail's header (`RailHeader`) and the content pane's band
- * line up across the two panes, at rest and stuck, whatever the band holds (a title, a back
- * button, the catalogue's chips). Fixed rather than grown from its content so a taller control
- * cannot push one bar past the other; the dialog's close control (`OverlayFrame`, 44 px at
- * `top-1.5`) sits centred in it. A border is drawn inside the height (`border-box`).
- */
-export const PANEL_BAR_HEIGHT = "h-14";
+import { PANEL_BAR_HEIGHT } from "./settings/rail-shell";
 
 interface PanelLayoutProps {
   /**
