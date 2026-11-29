@@ -228,6 +228,11 @@ export type EnrichedRun = RunWireDto & {
   end_user_name: string | null;
   api_key_name: string | null;
   schedule_name: string | null;
+  /**
+   * Name of the model connection the run was launched on (`modelCredentialId`); `null` for a
+   * built-in or aliased model, an unserved one, and once that connection is deleted.
+   */
+  model_connection_label: string | null;
   /** Connections resolved for this run, for the "connexions utilisées" panel. Null when the agent declares no integrations. */
   connections_used: RunConnectionUsed[] | null;
   /** In declaration order; null when the run recorded none (no connection resolution ran). */

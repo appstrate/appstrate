@@ -358,6 +358,7 @@ describe("Runs API", () => {
         agent_scope?: string | null;
         model_label?: string | null;
         model_source?: string | null;
+        model_connection_label?: string | null;
       };
       // The trigger response is the bare Run DTO (same shape as GET /runs/:id).
       // The legacy `runId` alias was removed with the strict rule (#657).
@@ -367,6 +368,8 @@ describe("Runs API", () => {
       expect(body.agent_scope).toContain("runorg");
       expect(body.model_label).toBe("Echo Default GPT");
       expect(body.model_source).toBe("org");
+      // The connection the run was launched on, by name.
+      expect(body.model_connection_label).toBe("Echo Default GPT credential");
 
       // The echo must match the persisted run-row snapshot — same source of truth.
       const [row] = await db.select().from(runs).where(eq(runs.id, body.id!));

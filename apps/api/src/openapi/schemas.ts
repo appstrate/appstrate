@@ -1689,6 +1689,7 @@ export const schemas = {
       "end_user_name",
       "api_key_name",
       "schedule_name",
+      "model_connection_label",
       "connections_used",
       "integrations_unbound",
       "package_ephemeral",
@@ -1868,6 +1869,11 @@ export const schemas = {
       schedule_name: {
         type: ["string", "null"],
         description: "Name of the schedule that triggered the run",
+      },
+      model_connection_label: {
+        type: ["string", "null"],
+        description:
+          "Name of the model connection the run was launched on (`modelCredentialId`). `null` for a built-in or aliased model, and once that connection is deleted. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended.",
       },
       runner_name: {
         type: ["string", "null"],

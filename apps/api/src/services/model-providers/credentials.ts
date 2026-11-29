@@ -686,6 +686,7 @@ export async function updateModelProviderCredential(
 
 /** A connection of the org as the access rules read it: its type, owner and configuration. */
 interface CredentialBinding {
+  label: string;
   providerId: string;
   /** `null` for an organization connection. */
   ownerUserId: string | null;
@@ -707,6 +708,7 @@ export async function loadCredentialBinding(
     .select({
       providerId: modelProviderCredentials.providerId,
       ownerUserId: modelProviderCredentials.ownerUserId,
+      label: modelProviderCredentials.label,
       configId: modelConfigs.id,
       providedBy: modelConfigs.providedBy,
       suspended: modelProviderCredentials.suspended,

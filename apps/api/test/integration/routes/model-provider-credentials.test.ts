@@ -213,6 +213,40 @@ describe("Model Provider Keys API", () => {
       // May include system model provider keys loaded at boot — just verify shape
     });
 
+    it("lists a configuration's connections in the order they are tried", async () => {
+      const configId = await seedModelConfigFor(ctx.orgId, "openai", null, "organization");
+      const at = (day: number) => new Date(`2026-01-0${day}`);
+      const seedKey = async (label: string, day: number) => {
+        const row = await seedOrgModelProviderKey({
+          orgId: ctx.orgId,
+          providerId: "openai",
+          label,
+          configId,
+        });
+        await db
+          .update(modelProviderCredentials)
+          .set({ createdAt: at(day) })
+          .where(eq(modelProviderCredentials.id, row.id));
+      };
+      // Inserted newest first, the subscription last: the order cannot come from insertion.
+      await seedKey("Newer key", 3);
+      await seedKey("Older key", 1);
+      await seedOrgModelProviderOAuth({
+        orgId: ctx.orgId,
+        providerId: "test-oauth",
+        label: "Subscription",
+        configId,
+      });
+
+      const res = await app.request("/api/model-provider-credentials", {
+        headers: authHeaders(ctx),
+      });
+      const body = (await res.json()) as any;
+      expect(
+        body.data.filter((c: any) => c.config_id === configId).map((c: any) => c.label),
+      ).toEqual(["Subscription", "Older key", "Newer key"]);
+    });
+
     it("returns 401 without authentication", async () => {
       const res = await app.request("/api/model-provider-credentials");
       expect(res.status).toBe(401);

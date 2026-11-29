@@ -189,6 +189,7 @@ function buildPiTurnMetadata(input: {
   lastToolName?: string;
   modelId: string;
   modelLabel: string;
+  connectionLabel?: string;
   context?: AppstrateTurnContext;
   summary?: AppstrateTurnSummary;
 }): ChatMessageMetadata {
@@ -199,6 +200,7 @@ function buildPiTurnMetadata(input: {
     // model spent its budget whether or not it produced text.
     modelId: input.modelId,
     modelLabel: input.modelLabel,
+    ...(input.connectionLabel ? { connectionLabel: input.connectionLabel } : {}),
     ...(input.clientError
       ? {
           errorCategory: input.clientError.category,
@@ -257,6 +259,8 @@ export function closePiTurn(input: {
   modelId: string;
   /** Its display name frozen at write time — never resolved back into a model. */
   modelLabel: string;
+  /** The connection that serves the turn, when one is named. */
+  connectionLabel?: string;
   requestId?: string;
   context?: AppstrateTurnContext;
   summary?: AppstrateTurnSummary;
@@ -289,6 +293,7 @@ export function closePiTurn(input: {
       ...(input.lastToolName ? { lastToolName: input.lastToolName } : {}),
       modelId: input.modelId,
       modelLabel: input.modelLabel,
+      ...(input.connectionLabel ? { connectionLabel: input.connectionLabel } : {}),
       ...(input.context ? { context: input.context } : {}),
       ...(input.summary ? { summary: input.summary } : {}),
     }),

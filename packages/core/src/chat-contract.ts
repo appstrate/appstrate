@@ -71,11 +71,14 @@ export interface SubscriptionChatModel {
  *     is resolvable either way, so this is purely which error the user sees.
  *   - `{ subscription: true, model }` — an oauth2 model with a fresh token → the
  *     engine talks to the provider directly with it, instead of the llm-proxy.
+ *
+ * `connectionLabel` names the model connection that serves the turn, for the transcript;
+ * absent when none does, and for a built-in or aliased model, whose backing is not shown.
  */
 export type ChatModelResolution =
-  | { subscription: false }
+  | { subscription: false; connectionLabel?: string }
   | { subscription: true; needsReconnection: true }
-  | { subscription: true; model: SubscriptionChatModel };
+  | { subscription: true; model: SubscriptionChatModel; connectionLabel?: string };
 
 /**
  * A chat composer file attachment to resolve to a durable file. The chat module

@@ -372,6 +372,26 @@ describe("the model a turn bound to", () => {
     });
   });
 
+  it("names the connection that served the turn, and nothing when none is named", async () => {
+    const close = (connectionLabel?: string) =>
+      closePiTurn({
+        finishReason: "stop",
+        streamStarted: true,
+        aborted: false,
+        abortReason: undefined,
+        stepCount: 1,
+        stepCapReached: false,
+        ...MODEL,
+        ...(connectionLabel ? { connectionLabel } : {}),
+        newId: () => "unused",
+      }).chunks;
+
+    expect(turnMetadataFromMessage(await assemble(close("Team subscription")))).toMatchObject({
+      connectionLabel: "Team subscription",
+    });
+    expect(turnMetadataFromMessage(await assemble(close()))).not.toHaveProperty("connectionLabel");
+  });
+
   it("is stamped on a turn that FAILED — which model failed is the question asked of one", async () => {
     // The discriminating half of the test above: a stamp that only survived the
     // happy path would leave every error card unattributed, which is exactly

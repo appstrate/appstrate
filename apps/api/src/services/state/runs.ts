@@ -38,6 +38,7 @@ import {
   files,
   fileLinks,
   chatSessions,
+  modelProviderCredentials,
   type PricingStatus,
   type InferenceRoute,
 } from "@appstrate/db/schema";
@@ -223,6 +224,11 @@ function enrichedRunSelect(actor: Actor | null) {
     endUserName: sql<string | null>`coalesce(${endUsers.name}, ${endUsers.externalId})`,
     apiKeyName: apiKeys.name,
     scheduleName: schedules.name,
+    // By primary key, so the three reads need no extra join.
+    modelConnectionLabel: sql<string | null>`(
+      select ${modelProviderCredentials.label} from ${modelProviderCredentials}
+      where ${modelProviderCredentials.id} = ${runs.modelCredentialId}
+    )`,
     packageEphemeral: packages.ephemeral,
     unread: unreadRunCondition(actor),
     // OUTPUT file count — correlated scalar subquery over `files`,
@@ -253,6 +259,7 @@ type EnrichedRunRow = {
   endUserName: string | null;
   apiKeyName: string | null;
   scheduleName: string | null;
+  modelConnectionLabel: string | null;
   packageEphemeral: boolean | null;
   unread: boolean;
   outputFileCount: number;
@@ -417,6 +424,7 @@ function mapEnrichedRun(r: EnrichedRunRow, canReadAgentInput: boolean): Enriched
     end_user_name: r.endUserName ?? null,
     api_key_name: r.apiKeyName ?? null,
     schedule_name: r.scheduleName ?? null,
+    model_connection_label: r.modelConnectionLabel ?? null,
     connections_used: projectConnectionsUsed(snapshot),
     integrations_unbound: projectIntegrationsUnbound(r.run.integrationsUnbound, r.run.id),
     package_ephemeral: r.packageEphemeral ?? false,

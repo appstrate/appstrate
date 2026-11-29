@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Upgrade and client changes
 
+- A model connection can be suspended (#2470). `PATCH /api/model-provider-credentials/{id}` takes `suspended`; a suspended connection serves no call and the next connection of its configuration does, until it is resumed. `ModelProviderCredential` gains the required `suspended`, and its `serves_model_ids` is `[]` while suspended. `ModelConfig.org_connection` and `own_connection` gain the value `suspended` (every connection of that side is suspended): a client that switches on the three former values must handle it. Migration `0120` adds `model_provider_credentials.suspended` (no data script).
+- `GET /api/model-provider-credentials` lists a configuration's connections in the order they are tried: subscription first, then oldest (#2470).
+- A run names the model connection it was launched on: `Run.model_connection_label`, required, `null` for a built-in or aliased model (#2470). A chat reply's metadata carries it as `connectionLabel`.
+
 - A model of a `members` configuration may now be the organization default (#2464). `PUT /api/models/default` accepts it (`model_org_connection_required` is answered for an `organization` configuration only), and `PATCH /api/model-configs/{id}` no longer refuses `provided_by: members` on the configuration holding the default: `model_config_holds_default_model` is retired. Each member is served the default by their own connection; schedules, API keys and end users relying on it are refused with `409 model_credential_required`. `pinned_schedule_count` now also counts the enabled schedules whose effective model falls back to the organization default.
 
 ## [1.0.0-beta.72] - 2026-11-29

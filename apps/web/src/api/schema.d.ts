@@ -7760,6 +7760,8 @@ export interface components {
             api_key_name: string | null;
             /** @description Name of the schedule that triggered the run */
             schedule_name: string | null;
+            /** @description Name of the model connection the run was launched on (`modelCredentialId`). `null` for a built-in or aliased model, and once that connection is deleted. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended. */
+            model_connection_label: string | null;
             /** @description Human-friendly label for the runner that triggered the run — CLI host (`os.hostname()`), GitHub Action workflow, or whatever the caller passes via `X-Appstrate-Runner-Name`. Stamped at INSERT and never updated. */
             runner_name: string | null;
             /** @description Free-form classifier driving the dashboard icon (`cli`, `github-action`, …). Sourced from `X-Appstrate-Runner-Kind` or inferred from the auth context. */
@@ -9766,6 +9768,7 @@ export interface operations {
                      *       "end_user_name": null,
                      *       "api_key_name": null,
                      *       "schedule_name": null,
+                     *       "model_connection_label": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -23381,6 +23384,7 @@ export interface operations {
                      *       "end_user_name": null,
                      *       "api_key_name": null,
                      *       "schedule_name": "Weekday morning sort",
+                     *       "model_connection_label": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -27018,6 +27022,7 @@ export interface operations {
                      *       "end_user_name": null,
                      *       "api_key_name": null,
                      *       "schedule_name": null,
+                     *       "model_connection_label": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": true,
@@ -27488,6 +27493,7 @@ export interface operations {
                      *       "end_user_name": null,
                      *       "api_key_name": null,
                      *       "schedule_name": "Weekday morning sort",
+                     *       "model_connection_label": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -27597,6 +27603,7 @@ export interface operations {
                      *       "end_user_name": null,
                      *       "api_key_name": null,
                      *       "schedule_name": null,
+                     *       "model_connection_label": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
