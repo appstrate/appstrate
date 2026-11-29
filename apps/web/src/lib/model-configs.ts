@@ -236,10 +236,12 @@ export function seedModelsBody(configId: string, modelIds: readonly string[]): S
 }
 
 /**
- * The organization default's choices. The default also serves calls with no member to pay
- * (`scheduled`), so a model counts as served only when `GET /api/models` says an organization
- * connection serves it (`billed_to: "org"`, the computation `assertOrgServesDefault` repeats); the
- * others stay, greyed with their reason. A switched-off model is listed only when it is the default.
+ * The organization default's choices (`organizationDefault`): a model of an `organization`
+ * configuration counts as served only when `GET /api/models` says an organization connection
+ * serves it (`billed_to: "org"`, the computation `assertOrgServesDefault` repeats), the others
+ * staying greyed with their reason; a model of a `members` configuration is served to each member
+ * by their own connection, whatever the caller holds. A switched-off model is listed only when it
+ * is the default.
  */
 export function defaultModelGroups(
   models: readonly OrgModelInfo[],
@@ -255,7 +257,7 @@ export function defaultModelGroups(
           ? ("org" as const)
           : null,
     }));
-  return groupModelsForPicker(candidates, { configs, scheduled: true });
+  return groupModelsForPicker(candidates, { configs, organizationDefault: true });
 }
 
 type UpdateConfigBody =
@@ -293,9 +295,6 @@ export function providedByRefusalOf(
   if (err.code === "model_config_holds_aliases") {
     const n = count("alias_count");
     return n === null ? null : { key: "modelConfigs.side.refused.aliases", count: n };
-  }
-  if (err.code === "model_config_holds_default_model") {
-    return { key: "modelConfigs.side.refused.defaultModel" };
   }
   return null;
 }

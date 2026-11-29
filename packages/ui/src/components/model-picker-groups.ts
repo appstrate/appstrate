@@ -96,11 +96,14 @@ export interface PickerContext {
   configs?: readonly PickerConfig[];
   /** The caller may add or reconnect a connection of their own (`model-provider-credentials:connect`). */
   canConnect?: boolean;
-  /**
-   * No human pays: only an organization connection serves the call. A schedule runs alone, and so
-   * do the API keys and end users the organization's default model serves.
-   */
+  /** A schedule runs alone: no member pays, so only an organization connection serves it. */
   scheduled?: boolean;
+  /**
+   * The organization's default model, served to every member rather than to the caller: an
+   * `organization` configuration's model by an organization connection, a `members` one's by each
+   * member's own, whatever the caller holds.
+   */
+  organizationDefault?: boolean;
 }
 
 const KIND_ORDER = { org: 0, personal: 1, system: 2 } as const;
@@ -159,7 +162,6 @@ function unservedByOrg(model: PickerModel, config: PickerConfig | undefined): Pi
 function place(model: PickerModel, context: PickerContext): Placement {
   const own = context.credentials ?? [];
   const config = context.configs?.find((candidate) => candidate.id === model.config_id);
-  const scheduled = context.scheduled === true;
 
   if (model.billed_to === "system") {
     return {
@@ -175,16 +177,21 @@ function place(model: PickerModel, context: PickerContext): Placement {
   if (model.billed_to === "org") return orgPlacement(model, config, null);
 
   // A members' configuration serves only the member who pays (a personal connection serving the
-  // caller says it is one): a call nobody pays for (a schedule, the default model) is never
-  // served, whatever the caller holds.
-  if (scheduled && (model.billed_to === "user" || config?.provided_by === "members")) {
+  // caller says it is one), so what the caller holds is beside the point when the call is not
+  // theirs: a schedule, which no member pays for, is never served; the organization default is
+  // served to each member by their own connection.
+  const scheduled = context.scheduled === true;
+  if (
+    (scheduled || context.organizationDefault === true) &&
+    (model.billed_to === "user" || config?.provided_by === "members")
+  ) {
     return {
       key: `members:${model.config_id ?? "unknown"}`,
       kind: "personal",
       name: config?.label ?? model.provider_name ?? null,
       subscription: false,
       needs: null,
-      blocked: "membersProvide",
+      blocked: scheduled ? "membersProvide" : null,
     };
   }
 

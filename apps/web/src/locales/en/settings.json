@@ -410,8 +410,8 @@
   "modelPicker.reason.orgConnectionMissing": "No organization connection",
   "modelPicker.reason.unserved": "No connection serves this model",
   "modelPicker.reason.personalRequired": "Personal connection required",
+  "modelPicker.reason.membersProvide": "Provided by each member: serves no schedule",
   "modelPicker.reason.personalReconnect": "Personal connection to reconnect",
-  "modelPicker.reason.membersProvide": "Provided by each member: serves neither schedules nor the default model",
   "modelPicker.addKey": "Add your {{service}} connection →",
   "modelPicker.addKeyAny": "Add your personal connection →",
   "modelPicker.reconnectKey": "Reconnect your {{service}} connection →",
@@ -1567,6 +1567,8 @@
   "modelConfigs.default.label": "Default model",
   "modelConfigs.default.description": "Used when an agent does not set its model.",
   "modelConfigs.default.none": "No default model",
+  "modelConfigs.default.membersProvide": "Each member uses it with their own connection",
+  "modelConfigs.default.membersProvideHint": "A member without one is asked to add theirs. Schedules, API keys and end users relying on the default model are not served: give them a model the organization provides.",
   "modelConfigs.default.unserved": "“{{model}}” cannot serve as the default model. Pick another one.",
   "modelConfigs.add.action": "Add a configuration",
   "modelConfigs.add.title": "Add a configuration",
@@ -1619,6 +1621,5 @@
   "modelConfigs.side.refused.orgConnections_other": "{{count}} organization connections are stored. Remove them before changing: they would no longer serve.",
   "modelConfigs.side.refused.aliases_one": "{{count}} alias points at a model of this configuration. Remove it before handing it to the members: an alias is served by the organization only.",
   "modelConfigs.side.refused.aliases_other": "{{count}} aliases point at this configuration's models. Remove them before handing it to the members: an alias is served by the organization only.",
-  "modelConfigs.side.refused.defaultModel": "One of this configuration's models is the organization default. Pick another one before handing it to the members.",
   "modelConfigs.preferences.deleteUnused": "Delete my connection “{{label}}”"
 }

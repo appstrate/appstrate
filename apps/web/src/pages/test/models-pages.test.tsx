@@ -279,7 +279,7 @@ describe("Settings › Models, for an administrator", () => {
     expect(row).toContain(`>${settingsFr["modelConfigs.connect.reconnect"]}<`);
   });
 
-  it("says why a model of a members' configuration cannot serve as the default", () => {
+  it("accepts a model of a members' configuration as the default, saying what it cannot serve", () => {
     const gpt = model({
       id: "mdl_gpt",
       label: "GPT",
@@ -291,7 +291,8 @@ describe("Settings › Models, for an administrator", () => {
       configs: [SERVED, BY_MEMBERS],
       models: [{ ...SONNET, is_default: false }, gpt],
     });
-    expect(members).toContain(settingsFr["modelPicker.reason.membersProvide"]);
+    expect(members).toContain(settingsFr["modelConfigs.default.membersProvide"]);
+    expect(members).not.toContain(settingsFr["modelPicker.reason.membersProvide"]);
   });
 
   it("says when there is no configuration yet, with the way to add one", () => {

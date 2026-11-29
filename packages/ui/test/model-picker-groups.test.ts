@@ -196,11 +196,40 @@ describe("groupModelsForPicker", () => {
       expect(group!.needs).toBeNull();
       expect(group!.entries[0]!.blocked).toBe("membersProvide");
     });
+  });
+
+  describe("for the organization default", () => {
+    it("offers a model of a members' configuration in one group, whether the caller pays for it or not", () => {
+      const groups = groupModelsForPicker([claude, claudeUnserved, mistral, builtIn], {
+        credentials: [myKey],
+        configs,
+        canConnect: true,
+        organizationDefault: true,
+      });
+      expect(groups.flatMap((g) => g.entries).filter((e) => e.blocked)).toEqual([]);
+      expect(groups.find((g) => g.key === "members:cfg_anthropic")).toMatchObject({
+        kind: "personal",
+        name: "Anthropic",
+        needs: null,
+      });
+      expect(groups.find((g) => g.key === "members:cfg_anthropic")!.entries).toHaveLength(2);
+    });
+
+    it("offers no key to add: each member serves it with their own", () => {
+      const [group] = groupModelsForPicker([claudeUnserved], {
+        credentials: [],
+        configs,
+        canConnect: true,
+        organizationDefault: true,
+      });
+      expect(group!.needs).toBeNull();
+      expect(group!.entries[0]!.blocked).toBeNull();
+    });
 
     it("blocks an organization configuration's model by its organization connection", () => {
       const [group] = groupModelsForPicker([{ ...mistral, billed_to: null }], {
         configs: [{ ...mistralConfig, org_connection: "none" }],
-        scheduled: true,
+        organizationDefault: true,
       });
       expect(group).toMatchObject({ kind: "org", name: "Mistral" });
       expect(group!.entries[0]!.blocked).toBe("orgConnectionMissing");

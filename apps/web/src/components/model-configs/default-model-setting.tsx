@@ -2,7 +2,8 @@
 
 /**
  * « Modèle par défaut » of Settings › Models (`defaultModelGroups`). A default no longer served
- * says so under the picker.
+ * says so under the picker, and so does one each member provides: it serves no call without a
+ * member to pay.
  */
 
 import { useMemo } from "react";
@@ -37,6 +38,8 @@ export function DefaultModelSetting({
   const unserved = groups
     .flatMap((group) => group.entries)
     .find((entry) => entry.model.id === current?.id)?.blocked;
+  const membersProvide =
+    configs.find((config) => config.id === current?.config_id)?.provided_by === "members";
 
   return (
     <SettingRow
@@ -78,6 +81,12 @@ export function DefaultModelSetting({
                   {t("modelConfigs.default.unserved", { model: current.label })}
                 </AlertTitle>
                 <AlertDescription>{labels.reasons[unserved]}</AlertDescription>
+              </Alert>
+            )}
+            {current && membersProvide && (
+              <Alert variant="warning" size="sm" data-testid="default-model-members">
+                <AlertTitle>{t("modelConfigs.default.membersProvide")}</AlertTitle>
+                <AlertDescription>{t("modelConfigs.default.membersProvideHint")}</AlertDescription>
               </Alert>
             )}
           </div>

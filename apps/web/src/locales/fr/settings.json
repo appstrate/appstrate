@@ -410,8 +410,8 @@
   "modelPicker.reason.orgConnectionMissing": "Sans connexion de l'organisation",
   "modelPicker.reason.unserved": "Aucune connexion ne sert ce modèle",
   "modelPicker.reason.personalRequired": "Connexion personnelle requise",
+  "modelPicker.reason.membersProvide": "Fourni par chaque membre : ne sert pas les planifications",
   "modelPicker.reason.personalReconnect": "Connexion personnelle à reconnecter",
-  "modelPicker.reason.membersProvide": "Fourni par chaque membre : ne sert ni les planifications ni le modèle par défaut",
   "modelPicker.addKey": "Ajouter votre connexion {{service}} →",
   "modelPicker.addKeyAny": "Ajouter votre connexion personnelle →",
   "modelPicker.reconnectKey": "Reconnecter votre connexion {{service}} →",
@@ -1567,6 +1567,8 @@
   "modelConfigs.default.label": "Modèle par défaut",
   "modelConfigs.default.description": "Utilisé quand un agent ne fixe pas son modèle.",
   "modelConfigs.default.none": "Aucun modèle par défaut",
+  "modelConfigs.default.membersProvide": "Chaque membre l'utilise avec sa propre connexion",
+  "modelConfigs.default.membersProvideHint": "Un membre sans connexion est invité à ajouter la sienne. Les planifications, les clés API et les utilisateurs finaux qui s'en remettent au modèle par défaut ne sont pas servis : donnez-leur un modèle fourni par l'organisation.",
   "modelConfigs.default.unserved": "« {{model}} » ne peut pas servir de modèle par défaut. Choisissez-en un autre.",
   "modelConfigs.add.action": "Ajouter une configuration",
   "modelConfigs.add.title": "Ajouter une configuration",
@@ -1619,6 +1621,5 @@
   "modelConfigs.side.refused.orgConnections_other": "{{count}} connexions de l'organisation sont enregistrées. Retirez-les avant de changer : elles ne serviraient plus.",
   "modelConfigs.side.refused.aliases_one": "{{count}} alias pointe vers un modèle de cette configuration. Retirez-le avant de la confier aux membres : un alias n'est servi que par l'organisation.",
   "modelConfigs.side.refused.aliases_other": "{{count}} alias pointent vers les modèles de cette configuration. Retirez-les avant de la confier aux membres : un alias n'est servi que par l'organisation.",
-  "modelConfigs.side.refused.defaultModel": "Un modèle de cette configuration est le modèle par défaut de l'organisation. Choisissez-en un autre avant de la confier aux membres.",
   "modelConfigs.preferences.deleteUnused": "Supprimer ma connexion « {{label}} »"
 }
