@@ -10,10 +10,15 @@ import { requestScopeChange } from "../../hooks/use-unsaved-changes";
  * workspace carry their context selector. Settings' rail ends on a link to
  * Preferences. The keyed content outlet prevents data from the previous scope
  * flashing after a context switch.
+ *
+ * On a phone the two panes do not fit, and the rail is a page instead: a
+ * scope's index lists the sections (the list-detail pattern iOS and Material
+ * collapse a split view into), and every page leads back to it from the band.
  */
 import { useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
+import { ChevronLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { spaceLabel } from "../../lib/space-label";
 import { orgTile, spaceTile } from "../../lib/identity-tile-props";
@@ -24,6 +29,7 @@ import { RailLink } from "../../components/settings/rail-link";
 import { RailGroup, RailHeader } from "../../components/settings/rail-shell";
 import { ContextSelector } from "../../components/settings/context-selector";
 import { cn } from "@appstrate/ui/cn";
+import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { PanelLayout } from "../../components/panel-layout";
 import { PanelTitleBlock, SettingsSkeleton } from "../../components/loading-skeletons";
@@ -38,6 +44,7 @@ import { overlayIntent } from "../../lib/overlay-chunks";
 import { SETTINGS_INDEX, settingsScopeFromPath, type SettingsScope } from "../../lib/route-access";
 import { inSurface, SETTINGS_SURFACES, surfaceOfScope } from "../../lib/settings-surface";
 import { useOverlayBreadcrumb } from "../../hooks/use-overlay-breadcrumb";
+import { MD_AND_UP, useMediaQuery } from "../../hooks/use-media-query";
 import { breadcrumbStore } from "../../stores/breadcrumb-store";
 import {
   activeSettingsItem,
@@ -61,6 +68,8 @@ interface ScopeNavigationProps {
   activeItem?: UnifiedSettingsNavItem;
   contextSelector?: ReactNode;
   label: (key: string) => string;
+  /** The phone's list of sections, a page of its own: touch-sized rows. */
+  asList: boolean;
 }
 
 function ScopeNavigation({
@@ -69,6 +78,7 @@ function ScopeNavigation({
   activeItem,
   contextSelector,
   label,
+  asList,
 }: ScopeNavigationProps) {
   return (
     <RailGroup title={label(section.labelKey)} separated={separated}>
@@ -80,11 +90,20 @@ function ScopeNavigation({
             item={item}
             label={label(item.labelKey)}
             active={activeItem?.to === item.to}
+            asList={asList}
           />
         ))}
       </nav>
     </RailGroup>
   );
+}
+
+/**
+ * Whether a scope's index shows the list of sections rather than land on the
+ * first one: on a phone, where that list is the page the rail stands for.
+ */
+function useSectionListIsPage(): boolean {
+  return !useMediaQuery(MD_AND_UP);
 }
 
 export function UnifiedSettingsLayout() {
@@ -107,6 +126,11 @@ export function UnifiedSettingsLayout() {
   const { ready } = usePermissions();
 
   const activeItem = activeSettingsItem(sections, location.pathname);
+  // A scope's index on a phone: the list of sections is the page (`SettingsIndexRedirect` stays put).
+  const listIsPage = useSectionListIsPage();
+  const showsList =
+    listIsPage && Object.values(SETTINGS_INDEX).some((index) => index === location.pathname);
+  const listHref = SETTINGS_INDEX[activeScope];
   const activeSection = sections.find((section) => section.scope === activeScope);
   const contentKey = settingsContentKey(location.pathname, currentOrg?.id ?? null, spaceId);
   const label = (key: string) => t(key, { ns: "settings" });
@@ -168,9 +192,9 @@ export function UnifiedSettingsLayout() {
     organization: organizationSelector,
     workspace: workspaceSelector,
   };
-  const rail = (
-    <div className="flex h-full flex-col">
-      <RailHeader icon={surfaceIcon} title={title} />
+  // The groups and the rail's foot: beside the page from `md` up, the page itself on a phone.
+  const sectionList = (asList: boolean) => (
+    <>
       <div className="flex-1">
         {ready
           ? sections.map((section, index) => (
@@ -178,9 +202,10 @@ export function UnifiedSettingsLayout() {
                 key={section.scope}
                 section={section}
                 separated={index > 0}
-                activeItem={activeItem}
+                activeItem={asList ? undefined : activeItem}
                 contextSelector={selectors[section.scope]}
                 label={label}
+                asList={asList}
               />
             ))
           : // Entries are gated per space, so none exists until the permissions
@@ -190,7 +215,10 @@ export function UnifiedSettingsLayout() {
                 {selectors[group.scope]}
                 <div className="mt-1.5 flex flex-col gap-0.5" aria-hidden>
                   {Array.from({ length: group.rows }, (_, i) => (
-                    <div key={i} className="flex h-8 items-center gap-2 px-2">
+                    <div
+                      key={i}
+                      className={cn("flex items-center gap-2 px-2", asList ? "h-11" : "h-8")}
+                    >
                       <Skeleton className="size-4 shrink-0 rounded-sm" />
                       <Skeleton className="h-3.5 w-3/5" />
                     </div>
@@ -211,6 +239,12 @@ export function UnifiedSettingsLayout() {
         )}
         <AppVersion />
       </div>
+    </>
+  );
+  const rail = (
+    <div className="flex h-full flex-col">
+      <RailHeader icon={surfaceIcon} title={title} />
+      {sectionList(false)}
     </div>
   );
 
@@ -220,22 +254,49 @@ export function UnifiedSettingsLayout() {
       // The same band as the catalogue: invisible at rest, the section's name
       // once the page has scrolled past its own heading — and an opaque surface
       // under the close control, so the page does not scroll beneath it.
-      contentHeader={(stuck) =>
-        activeItem ? (
-          <span
-            className={cn(
-              "duration-fast truncate text-sm font-semibold transition-opacity",
-              stuck ? "opacity-100" : "opacity-0",
+      contentHeader={(stuck) => {
+        const name = showsList ? title : activeItem && label(activeItem.labelKey);
+        return (
+          <div className="flex min-w-0 items-center gap-1">
+            {/* A page's way back to the list of sections, which the rail is on a phone. */}
+            {!showsList && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="-ml-2 shrink-0 gap-0.5 pl-1.5 md:hidden"
+                render={<Link to={listHref} />}
+              >
+                <ChevronLeft />
+                {title}
+              </Button>
             )}
-          >
-            {label(activeItem.labelKey)}
-          </span>
-        ) : null
-      }
+            {name && (
+              <span
+                className={cn(
+                  "duration-fast truncate text-sm font-semibold transition-opacity",
+                  stuck ? "opacity-100" : "opacity-0",
+                  // Beside the way back the name would repeat the page's own title, and the band is narrow.
+                  !showsList && "max-md:hidden",
+                )}
+              >
+                {name}
+              </span>
+            )}
+          </div>
+        );
+      }}
     >
-      {/* Until the permissions land no entry is reachable, so none is active yet: hold the
-          title row's place rather than push the page down when it appears. */}
-      {!ready && <PanelTitleBlock />}
+      {showsList ? (
+        <>
+          <SettingsHeading title={title} />
+          {/* The rail's groups, inset the way the page's content is. */}
+          <div className="-mx-3 flex flex-col">{sectionList(true)}</div>
+        </>
+      ) : (
+        // Until the permissions land no entry is reachable, so none is active yet: hold the
+        // title row's place rather than push the page down when it appears.
+        !ready && <PanelTitleBlock />
+      )}
       {activeItem && (
         <div className="mb-6 flex min-h-9 items-center justify-between gap-3 md:gap-4">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -269,12 +330,16 @@ export function UnifiedSettingsLayout() {
 
 /**
  * A scope's index (`/org-settings`, `/workspace-settings`, `/preferences`)
- * lands on the first entry the rail lists for this caller in that scope.
+ * lands on the first entry the rail lists for this caller in that scope, from
+ * `md` up; on a phone it stays, and the layout draws the list of sections.
  */
 export function SettingsIndexRedirect() {
   const sections = useSettingsSections();
   const { ready } = usePermissions();
   const { pathname, state } = useLocation();
+  // On a phone the index IS the list of sections, which the layout draws.
+  const listIsPage = useSectionListIsPage();
+  if (listIsPage) return null;
   // Until the permissions load every entry reads as refused.
   if (!ready) return <SettingsSkeleton />;
   // The entry's state rides along: it holds the page beneath the overlay, which would otherwise be
