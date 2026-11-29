@@ -9,10 +9,19 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
+import { eq } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
+import { modelConfigs, modelProviderPairings } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
-import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
+import {
+  createTestContext,
+  authHeaders,
+  memberContext,
+  type TestContext,
+} from "../../helpers/auth.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
+import { seedModelConfigFor } from "../../helpers/seed.ts";
 
 const app = getTestApp();
 
@@ -44,6 +53,69 @@ describe("POST /api/model-providers-oauth/pairing", () => {
     expect(new Date(body.expiresAt).getTime()).toBeGreaterThan(Date.now());
   });
 
+  it("refuses a member's pairing with 409 model_config_required when no configuration exists", async () => {
+    const member = await memberContext(ctx, "member");
+    const res = await app.request("/api/model-providers-oauth/pairing", {
+      method: "POST",
+      headers: authHeaders(member, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ providerId: "test-oauth", owner_type: "user" }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "model_config_required" });
+    const configs = await db.select().from(modelConfigs).where(eq(modelConfigs.orgId, ctx.orgId));
+    expect(configs).toHaveLength(0);
+  });
+
+  describe("with config_id", () => {
+    const mint = (body: Record<string, unknown>) =>
+      app.request("/api/model-providers-oauth/pairing", {
+        method: "POST",
+        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+        body: JSON.stringify(body),
+      });
+
+    it("records the named configuration on the pairing, where its redeem lands", async () => {
+      const configId = await seedModelConfigFor(ctx.orgId, "openai");
+      const res = await mint({ providerId: "test-oauth", config_id: configId });
+      expect(res.status, await res.clone().text()).toBe(201);
+      const { id } = (await res.json()) as { id: string };
+      const [row] = await db
+        .select({ configId: modelProviderPairings.configId })
+        .from(modelProviderPairings)
+        .where(eq(modelProviderPairings.id, id));
+      expect(row!.configId).toBe(configId);
+    });
+
+    it("refuses another organization's configuration, one beside credentialId, and one the provider does not fit", async () => {
+      const foreign = await createTestContext({ orgSlug: "pairing-foreign" });
+      const theirs = await seedModelConfigFor(foreign.orgId, "openai");
+      expect((await mint({ providerId: "test-oauth", config_id: theirs })).status).toBe(404);
+
+      // config_id names a new connection's configuration.
+      const configId = await seedModelConfigFor(ctx.orgId, "openai");
+      await expectRejectedField(
+        await mint({
+          providerId: "test-oauth",
+          config_id: configId,
+          credentialId: crypto.randomUUID(),
+        }),
+        "config_id",
+      );
+
+      const gateway = await seedModelConfigFor(
+        ctx.orgId,
+        "openai-compatible",
+        "https://gateway.example.test/v1",
+      );
+      const mismatch = await mint({ providerId: "test-oauth", config_id: gateway });
+      expect(mismatch.status).toBe(400);
+      expect(await mismatch.json()).toMatchObject({
+        code: "connection_provider_mismatch",
+        param: "config_id",
+      });
+    });
+  });
+
   it("returns 401 without auth", async () => {
     const res = await app.request("/api/model-providers-oauth/pairing", {
       method: "POST",
@@ -70,22 +142,15 @@ describe("POST /api/model-providers-oauth/pairing", () => {
     }
   });
 
-  it("returns 400 when providerId fails the regex", async () => {
-    const res = await app.request("/api/model-providers-oauth/pairing", {
-      method: "POST",
-      headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ providerId: "Bad!Id" }),
-    });
-    expect(res.status).toBe(400);
-  });
-
-  it("returns 400 for an unknown registered providerId", async () => {
-    const res = await app.request("/api/model-providers-oauth/pairing", {
-      method: "POST",
-      headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ providerId: "nonexistent-provider" }),
-    });
-    expect(res.status).toBe(400);
+  it("returns 400 when providerId fails the regex or names no registered provider", async () => {
+    for (const providerId of ["Bad!Id", "nonexistent-provider"]) {
+      const res = await app.request("/api/model-providers-oauth/pairing", {
+        method: "POST",
+        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ providerId }),
+      });
+      expect(res.status, providerId).toBe(400);
+    }
   });
 });
 

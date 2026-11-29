@@ -22,8 +22,14 @@ describe("ModelBillingHint", () => {
     );
   });
 
-  it("asks for a credential when none serves the caller", () => {
+  it("says nothing serves the model when no side does", () => {
     expect(render(<ModelBillingHint billedTo={null} />)).toContain(
+      settingsFr["modelPicker.reason.unserved"],
+    );
+  });
+
+  it("asks for the caller's own connection when each member provides the model", () => {
+    expect(render(<ModelBillingHint billedTo={null} membersProvide />)).toContain(
       settingsFr["modelPicker.reason.personalRequired"],
     );
   });

@@ -2,7 +2,7 @@
 
 /**
  * Personal model credentials over HTTP: who may create, see, edit and delete a
- * credential owned by one member, what an admin sees, the org policy switch,
+ * credential owned by one member, what an admin sees, the side a configuration is provided by,
  * and the pairing doors that mint subscriptions.
  */
 
@@ -21,16 +21,18 @@ import {
   createApiKeyCredential,
   createOAuthCredential,
 } from "../../../src/services/model-providers/credentials.ts";
-import { updateOrgSettings } from "../../../src/services/organizations.ts";
+import { forceModelConfigSide, seedModelConfigFor } from "../../helpers/seed.ts";
 
 const app = getTestApp();
 
 const CREDENTIALS = "/api/model-provider-credentials";
 const PAIRINGS = "/api/model-providers-oauth/pairing";
-/** Baseline test provider: overridable, so a personal credential on it is refused. */
+/** Baseline test provider: overridable, so its connections join a configuration of an endpoint. */
 const CUSTOM_ENDPOINT_PROVIDER = "test-apikey";
 /** Fixed endpoint, so a personal key can be created on it. */
 const FIXED_KEY_PROVIDER = "test-fixed-apikey";
+/** Same fixed endpoint, its configuration provided by the organization: organization keys go here. */
+const ORG_KEY_PROVIDER = "test-fixed-apikey-org";
 /** A private endpoint: a probe is refused as BLOCKED_URL before any network call. */
 const FIXED_KEY_BASE_URL = "http://10.255.255.9:9/v1";
 const OAUTH_PROVIDER = "test-oauth";
@@ -82,10 +84,23 @@ describe("personal model credentials — routes", () => {
       authMode: "api_key",
       featuredModels: [],
     });
+    registerModelProvider({
+      providerId: ORG_KEY_PROVIDER,
+      displayName: "Fixed Key Provider (organization)",
+      iconUrl: "openai",
+      apiShape: "openai-completions",
+      defaultBaseUrl: FIXED_KEY_BASE_URL,
+      baseUrlOverridable: false,
+      authMode: "api_key",
+      featuredModels: [],
+    });
     admin = await createTestContext();
     member = await memberContext(admin, "member");
     otherMember = await memberContext(admin, "member");
     guest = await memberContext(admin, "guest");
+    // Personal connections are the subject here: both configurations are provided by members.
+    await seedModelConfigFor(admin.orgId, FIXED_KEY_PROVIDER, null, "members");
+    await seedModelConfigFor(admin.orgId, OAUTH_PROVIDER, null, "members");
   });
 
   describe("creating", () => {
@@ -128,49 +143,84 @@ describe("personal model credentials — routes", () => {
       expect(await listCredentials(admin)).toHaveLength(0);
     });
 
-    it("a personal credential on a custom-endpoint provider is refused with 400", async () => {
+    it("a personal credential joins a gateway configuration: the endpoint is the configuration's", async () => {
+      const config = await app.request("/api/model-configs", {
+        method: "POST",
+        headers: jsonHeaders(admin),
+        body: JSON.stringify({
+          provider_id: CUSTOM_ENDPOINT_PROVIDER,
+          base_url: "https://llm.example.test/v1",
+          provided_by: "members",
+        }),
+      });
+      expect(config.status).toBe(201);
+      const configId = ((await config.json()) as { id: string }).id;
+
       const res = await createCredential(member, {
         providerId: CUSTOM_ENDPOINT_PROVIDER,
         api_key: "sk-member-custom",
         owner_type: "user",
+        config_id: configId,
       });
-      expect(res.status).toBe(400);
-      const body = (await res.json()) as { code: string };
-      expect(body.code).toBe("personal_credential_custom_endpoint");
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as CredentialRow & { config_id: string; base_url: string };
+      expect(body.owner_id).toBe(member.user.id);
+      expect(body.config_id).toBe(configId);
+      expect(body.base_url).toBe("https://llm.example.test/v1");
+
+      // Without a configuration a member picks no endpoint of its own.
+      const unfiled = await createCredential(member, {
+        providerId: CUSTOM_ENDPOINT_PROVIDER,
+        api_key: "sk-member-custom",
+        owner_type: "user",
+      });
+      expect(unfiled.status).toBe(400);
+      expect(((await unfiled.json()) as { param: string }).param).toBe("config_id");
     });
 
-    it("the org policy off refuses personal credentials with 403, not organization ones", async () => {
-      await updateOrgSettings(admin.orgId, { personal_model_credentials: false });
+    it("refuses a connection of the side its configuration is not provided by with 409", async () => {
+      const org = await createCredential(admin, {
+        providerId: FIXED_KEY_PROVIDER,
+        api_key: "sk-org-refused",
+      });
+      expect(org.status).toBe(409);
+      expect(await org.json()).toMatchObject({ code: "model_config_provided_by_members" });
 
+      const configId = await forceModelConfigSide(admin.orgId, FIXED_KEY_PROVIDER, "organization");
       const personal = await createCredential(member, {
         providerId: FIXED_KEY_PROVIDER,
         api_key: "sk-member-off",
         owner_type: "user",
+        config_id: configId,
       });
-      expect(personal.status).toBe(403);
-      expect(((await personal.json()) as { code: string }).code).toBe(
-        "personal_model_credentials_disabled",
-      );
-
-      const org = await createCredential(admin, {
-        providerId: FIXED_KEY_PROVIDER,
-        api_key: "sk-org-still-on",
+      expect(personal.status).toBe(409);
+      expect(await personal.json()).toMatchObject({
+        code: "model_config_provided_by_organization",
       });
-      expect(org.status).toBe(201);
+      expect(
+        (
+          await createCredential(admin, {
+            providerId: FIXED_KEY_PROVIDER,
+            api_key: "sk-org-on",
+          })
+        ).status,
+      ).toBe(201);
     });
   });
 
   describe("visibility", () => {
     it("a member lists only its own credentials, never the organization's", async () => {
       await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: admin.user.id,
         ownerUserId: null,
         label: "Org key",
-        providerId: FIXED_KEY_PROVIDER,
+        providerId: ORG_KEY_PROVIDER,
         apiKey: "sk-org",
       });
       await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: member.user.id,
         label: "Member key",
@@ -179,6 +229,7 @@ describe("personal model credentials — routes", () => {
         ownerUserId: member.user.id,
       });
       await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: otherMember.user.id,
         label: "Other member key",
@@ -193,14 +244,16 @@ describe("personal model credentials — routes", () => {
 
     it("the admin sees every credential with its owner fields", async () => {
       await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: admin.user.id,
         ownerUserId: null,
         label: "Org key",
-        providerId: FIXED_KEY_PROVIDER,
+        providerId: ORG_KEY_PROVIDER,
         apiKey: "sk-org",
       });
       await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: member.user.id,
         label: "Member key",
@@ -221,9 +274,8 @@ describe("personal model credentials — routes", () => {
     });
   });
 
-  describe("allowed actions and bindability", () => {
+  describe("allowed actions", () => {
     interface ActionRow extends CredentialRow {
-      bindable: boolean;
       allowed_actions: string[];
     }
 
@@ -233,16 +285,18 @@ describe("personal model credentials — routes", () => {
       return ((await res.json()) as { data: ActionRow[] }).data;
     }
 
-    it("the admin sees an organization key as bindable and editable, a member's personal one as delete only", async () => {
+    it("the admin sees an organization key as editable, a member's personal one as delete only", async () => {
       await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: admin.user.id,
         ownerUserId: null,
         label: "Org key",
-        providerId: FIXED_KEY_PROVIDER,
+        providerId: ORG_KEY_PROVIDER,
         apiKey: "sk-org",
       });
       await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: member.user.id,
         label: "Member key",
@@ -254,14 +308,14 @@ describe("personal model credentials — routes", () => {
       const rows = await listRows(admin);
       const org = rows.find((c) => c.label === "Org key");
       const personal = rows.find((c) => c.label === "Member key");
-      expect(org!.bindable).toBe(true);
       expect(org!.allowed_actions).toContain("edit");
-      expect(personal!.bindable).toBe(false);
       expect(personal!.allowed_actions).toEqual(["delete"]);
+      expect(org).not.toHaveProperty("bindable");
     });
 
     it("a member sees its own personal credential with edit, delete and test", async () => {
       await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: member.user.id,
         label: "Member key",
@@ -323,6 +377,7 @@ describe("personal model credentials — routes", () => {
 
     it("a personal label does not suffix a label held by another member's personal credential", async () => {
       await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: otherMember.user.id,
         label: "Shared label",
@@ -344,7 +399,8 @@ describe("personal model credentials — routes", () => {
 
   describe("editing and deleting", () => {
     it("a member edits its own personal credential", async () => {
-      const id = await createApiKeyCredential({
+      const { id } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: member.user.id,
         label: "Before",
@@ -362,7 +418,8 @@ describe("personal model credentials — routes", () => {
     });
 
     it("a member cannot edit or delete another member's credential: 404, and it survives", async () => {
-      const id = await createApiKeyCredential({
+      const { id } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: otherMember.user.id,
         label: "Other member key",
@@ -389,12 +446,13 @@ describe("personal model credentials — routes", () => {
     });
 
     it("a member cannot edit or delete an organization credential: 404", async () => {
-      const id = await createApiKeyCredential({
+      const { id } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: admin.user.id,
         ownerUserId: null,
         label: "Org key",
-        providerId: FIXED_KEY_PROVIDER,
+        providerId: ORG_KEY_PROVIDER,
         apiKey: "sk-org",
       });
 
@@ -413,7 +471,8 @@ describe("personal model credentials — routes", () => {
     });
 
     it("the admin deletes a member's personal credential (break-glass)", async () => {
-      const id = await createApiKeyCredential({
+      const { id } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: member.user.id,
         label: "Member key",
@@ -431,7 +490,8 @@ describe("personal model credentials — routes", () => {
     });
 
     it("a member deletes its own personal credential", async () => {
-      const id = await createApiKeyCredential({
+      const { id } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: member.user.id,
         label: "Member key",
@@ -454,13 +514,14 @@ describe("personal model credentials — routes", () => {
 
     const orgKey = () =>
       createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: admin.user.id,
         ownerUserId: null,
         label: "Org key",
-        providerId: FIXED_KEY_PROVIDER,
+        providerId: ORG_KEY_PROVIDER,
         apiKey: "sk-org",
-      });
+      }).then((created) => created.id);
 
     it("a member with connect gets 404 testing an organization credential", async () => {
       const res = await probe(member, await orgKey());
@@ -474,7 +535,8 @@ describe("personal model credentials — routes", () => {
     });
 
     it("a member tests its own personal credential", async () => {
-      const id = await createApiKeyCredential({
+      const { id } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: member.user.id,
         label: "Member key",
@@ -488,7 +550,8 @@ describe("personal model credentials — routes", () => {
     });
 
     it("a member gets 404 testing another member's personal credential", async () => {
-      const id = await createApiKeyCredential({
+      const { id } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: otherMember.user.id,
         label: "Other member key",
@@ -499,8 +562,9 @@ describe("personal model credentials — routes", () => {
       expect((await probe(member, id)).status).toBe(404);
     });
 
-    it("the org policy off refuses probes that spend a member's personal key", async () => {
-      const id = await createApiKeyCredential({
+    it("a configuration provided by the organization refuses probes that spend a member's personal key", async () => {
+      const { id } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: member.user.id,
         label: "Member key",
@@ -509,7 +573,8 @@ describe("personal model credentials — routes", () => {
         ownerUserId: member.user.id,
       });
       // `discover` needs org write, and a personal credential is visible to its owner alone.
-      const adminOwn = await createApiKeyCredential({
+      const { id: adminOwn } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: admin.orgId,
         userId: admin.user.id,
         label: "Admin key",
@@ -517,13 +582,11 @@ describe("personal model credentials — routes", () => {
         apiKey: "sk-admin",
         ownerUserId: admin.user.id,
       });
-      await updateOrgSettings(admin.orgId, { personal_model_credentials: false });
+      await forceModelConfigSide(admin.orgId, FIXED_KEY_PROVIDER, "organization");
 
       const own = await probe(member, id);
-      expect(own.status).toBe(403);
-      expect(((await own.json()) as { code: string }).code).toBe(
-        "personal_model_credentials_disabled",
-      );
+      expect(own.status).toBe(409);
+      expect(await own.json()).toMatchObject({ code: "model_config_provided_by_organization" });
 
       const inline = await app.request(`${CREDENTIALS}/test`, {
         method: "POST",
@@ -534,20 +597,18 @@ describe("personal model credentials — routes", () => {
           credentialId: id,
         }),
       });
-      expect(inline.status).toBe(403);
-      expect(((await inline.json()) as { code: string }).code).toBe(
-        "personal_model_credentials_disabled",
-      );
+      expect(inline.status).toBe(409);
+      expect(await inline.json()).toMatchObject({ code: "model_config_provided_by_organization" });
 
       const discover = await app.request(`${CREDENTIALS}/discover`, {
         method: "POST",
         headers: jsonHeaders(admin),
         body: JSON.stringify({ credentialId: adminOwn }),
       });
-      expect(discover.status).toBe(403);
-      expect(((await discover.json()) as { code: string }).code).toBe(
-        "personal_model_credentials_disabled",
-      );
+      expect(discover.status).toBe(409);
+      expect(await discover.json()).toMatchObject({
+        code: "model_config_provided_by_organization",
+      });
 
       expect((await probe(admin, await orgKey())).status).toBe(200);
     });
@@ -559,7 +620,7 @@ describe("personal model credentials — routes", () => {
           method: "POST",
           headers: jsonHeaders(ctx),
           body: JSON.stringify({
-            providerId: FIXED_KEY_PROVIDER,
+            providerId: ORG_KEY_PROVIDER,
             base_url: FIXED_KEY_BASE_URL,
             credentialId: id,
           }),
@@ -573,20 +634,6 @@ describe("personal model credentials — routes", () => {
       const adminRes = await inline(admin);
       expect(adminRes.status).toBe(200);
       expect(((await adminRes.json()) as { error: string }).error).toBe("BLOCKED_URL");
-    });
-
-    it("the inline test refuses a member a custom-endpoint provider", async () => {
-      const res = await app.request(`${CREDENTIALS}/test`, {
-        method: "POST",
-        headers: jsonHeaders(member),
-        body: JSON.stringify({
-          providerId: CUSTOM_ENDPOINT_PROVIDER,
-          base_url: "https://llm.example.test/v1",
-          api_key: "sk-member",
-        }),
-      });
-      expect(res.status).toBe(400);
-      expect(((await res.json()) as { param: string }).param).toBe("providerId");
     });
   });
 
@@ -614,19 +661,6 @@ describe("personal model credentials — routes", () => {
       });
       expect(ownRead.status).toBe(200);
       expect(((await ownRead.json()) as { status: string }).status).toBe("pending");
-    });
-
-    it("the org policy off refuses a pairing mint with 403", async () => {
-      await updateOrgSettings(admin.orgId, { personal_model_credentials: false });
-      const res = await app.request(PAIRINGS, {
-        method: "POST",
-        headers: jsonHeaders(member),
-        body: JSON.stringify({ providerId: OAUTH_PROVIDER, owner_type: "user" }),
-      });
-      expect(res.status).toBe(403);
-      expect(((await res.json()) as { code: string }).code).toBe(
-        "personal_model_credentials_disabled",
-      );
     });
 
     it("a reconnect pairing must target the caller's own subscription", async () => {

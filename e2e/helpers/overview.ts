@@ -23,19 +23,3 @@ export async function createOverviewContext(
   );
   return context;
 }
-
-/** An org model, so « Lancer » is not held back for want of one. Nothing reaches the provider. */
-export async function seedModel(client: {
-  post(path: string, data?: unknown): Promise<import("@playwright/test").APIResponse>;
-}): Promise<void> {
-  const credential = await client.post("/model-provider-credentials", {
-    providerId: "anthropic",
-    api_key: "sk-ant-e2e",
-  });
-  if (credential.status() !== 201) throw new Error(`credential: ${await credential.text()}`);
-  const model = await client.post("/models", {
-    modelId: "claude-sonnet-4-5-20250929",
-    credentialId: (await credential.json()).id,
-  });
-  if (model.status() !== 201) throw new Error(`model: ${await model.text()}`);
-}

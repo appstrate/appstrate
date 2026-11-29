@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Pure logic behind the `models.unpriced` badge in `models.tsx`. Split from the
- * page so it is testable without importing the component tree (no DOM in tests).
+ * Pure logic behind the `models.unpriced` flag on a model chip
+ * (`components/model-configs/model-chips.tsx`), testable without the component tree.
  */
 
-import type { OrgModelInfo } from "../../hooks/use-models";
+import type { OrgModelInfo } from "../hooks/use-models";
+import { isSystemModel } from "./model-configs";
 
 export type ModelPricingFields = Pick<OrgModelInfo, "source" | "aliased" | "cost">;
 
@@ -18,5 +19,5 @@ export type ModelPricingFields = Pick<OrgModelInfo, "source" | "aliased" | "cost
  * `built-in` rows too (system models cannot be edited, so no remedy to offer).
  */
 export function isModelUnpriced(model: ModelPricingFields): boolean {
-  return model.source !== "built-in" && !model.aliased && model.cost == null;
+  return !isSystemModel(model) && model.cost == null;
 }

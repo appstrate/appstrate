@@ -139,7 +139,7 @@
   "tool.detail.error": "Erreur",
   "tool.detail.metadata": "Métadonnées",
   "turn.error.modelCredentialRequired": "Ce modèle demande votre clé perso ou votre abonnement perso, que vous n'avez pas encore ajouté. Ajoutez-le dans Mes clés de modèles pour l'utiliser.",
-  "turn.error.modelCredentialRequiredPolicy": "Ce modèle nécessite une clé org : les clés perso et les abonnements perso sont désactivés. Demandez à un administrateur d'en configurer une.",
+  "turn.error.modelCredentialRequiredOrg": "Ce modèle est fourni par l'organisation, et aucune de ses connexions ne le sert. Demandez à un administrateur d'en configurer une.",
   "turn.error.managePersonalModels": "Ajouter ma clé perso",
   "model.answeredBy": "Répondu par {{model}}",
   "model.failedWith": "Échec avec {{model}}",

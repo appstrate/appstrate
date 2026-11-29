@@ -30,16 +30,12 @@ export function ProviderPicker({
   id,
   registry,
   providerId,
-  disabled,
   onChange,
-  "aria-describedby": describedBy,
 }: {
   id?: string;
-  "aria-describedby"?: string;
   /** The entries on offer. */
   registry: readonly ProviderRegistryEntry[];
   providerId: string;
-  disabled: boolean;
   onChange: (providerId: string) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
@@ -90,10 +86,9 @@ export function ProviderPicker({
     <Select
       value={overridable ? CUSTOM_ENDPOINT_ID : providerId}
       items={Object.fromEntries(rows.map((row) => [rowValue(row), rowLabel(row)]))}
-      disabled={disabled}
       onValueChange={(picked) => onChange(pickedProviderId(picked, registry))}
     >
-      <SelectTrigger id={id} aria-describedby={describedBy}>
+      <SelectTrigger id={id}>
         <SelectValue placeholder={t("models.form.providerPlaceholder")} />
       </SelectTrigger>
       <SelectContent>
