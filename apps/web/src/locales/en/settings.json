@@ -1571,8 +1571,6 @@
   "modelConfigs.add.title": "Add a configuration",
   "modelConfigs.add.submit": "Next",
   "modelConfigs.add.service": "Provider",
-  "modelConfigs.add.exists": "The organization already has a configuration for this provider: “{{label}}”.",
-  "modelConfigs.add.openExisting": "Open",
   "modelConfigs.add.label": "Name",
   "modelConfigs.add.labelHint": "Optional: the provider's name by default.",
   "modelConfigs.endpoint.title": "Endpoint of “{{label}}”",

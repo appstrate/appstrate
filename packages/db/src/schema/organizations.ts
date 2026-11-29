@@ -11,7 +11,6 @@ import {
   jsonb,
   index,
   uniqueIndex,
-  unique,
   primaryKey,
   check,
   foreignKey,
@@ -312,8 +311,6 @@ export const modelConfigs = pgTable(
     index("idx_model_configs_org_id").on(t.orgId),
     // Referencing-side index for the `user` SET NULL action (0048).
     index("idx_model_configs_created_by").on(t.createdBy),
-    // One configuration per catalog family (no base URL), and one per endpoint of a gateway.
-    unique("uq_model_configs_endpoint").on(t.orgId, t.providerId, t.baseUrl).nullsNotDistinct(),
     // Target of the composite `(config_id, org_id)` FKs below: a connection, a model or a
     // pairing can only point at a configuration of its own organization.
     uniqueIndex("uq_model_configs_id_org_id").on(t.id, t.orgId),

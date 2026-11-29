@@ -8,7 +8,6 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useModelConfigs } from "../../hooks/use-model-configs";
 import { useProvidersRegistry } from "../../hooks/use-model-provider-credentials";
 import { usePermissions } from "../../hooks/use-permissions";
 import { connectChoices, type ConnectChoice, type ModelConfigInfo } from "../../lib/model-configs";
@@ -29,21 +28,19 @@ export function AddConfigFlow({
   onFocus,
 }: {
   onClose: () => void;
-  /** The configuration the flow made or found: the host may open its row. */
+  /** The configuration the flow made: the host may open its row. */
   onFocus?: (configId: string) => void;
 }) {
   const { t } = useTranslation("settings");
   const { can } = usePermissions();
   const registryQuery = useProvidersRegistry();
-  const configsQuery = useModelConfigs();
   const [step, setStep] = useState<Step>({ at: "service" });
   const registry = registryQuery.data;
-  const configs = configsQuery.data;
 
   if (step.at === "service") {
-    if (!registry || !configs) {
-      // The lists the first step draws are not there yet (the onboarding opens it cold).
-      const error = registryQuery.error ?? configsQuery.error;
+    if (!registry) {
+      // The registry the first step draws is not there yet (the onboarding opens it cold).
+      const error = registryQuery.error;
       return (
         <Modal onClose={onClose} title={t("modelConfigs.add.title")}>
           {error ? (
@@ -57,15 +54,10 @@ export function AddConfigFlow({
     return (
       <AddModelConfigDialog
         registry={registry}
-        configs={configs}
         onClose={onClose}
         onCreated={(created) => {
           onFocus?.(created.id);
           setStep({ at: "models", config: created });
-        }}
-        onOpenExisting={(id) => {
-          onFocus?.(id);
-          onClose();
         }}
       />
     );

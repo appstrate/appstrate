@@ -150,26 +150,6 @@ export function connectChoices(
   return owner ? providers.map((provider) => ({ owner, provider })) : [];
 }
 
-/** The configuration already standing for a catalog provider (a gateway may have several). */
-export function existingConfigFor(
-  configs: readonly ModelConfigInfo[],
-  provider: Pick<ProviderRegistryEntry, "providerId" | "baseUrlOverridable">,
-): ModelConfigInfo | undefined {
-  if (provider.baseUrlOverridable) return undefined;
-  return configs.find(
-    (c) =>
-      c.provider_id === provider.providerId ||
-      c.accepts.some((a) => a.provider_id === provider.providerId),
-  );
-}
-
-/** The configuration a `409 model_config_exists` points at (`existing_config_id`), else `null`. */
-export function existingConfigIdOf(err: unknown): string | null {
-  if (!(err instanceof ApiError) || err.code !== "model_config_exists") return null;
-  const id = err.details?.existing_config_id;
-  return typeof id === "string" ? id : null;
-}
-
 type CreateConfigBody =
   paths["/api/model-configs"]["post"]["requestBody"]["content"]["application/json"];
 

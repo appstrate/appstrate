@@ -124,7 +124,7 @@ export async function seedModel(
 
 /**
  * A gateway configuration (OpenAI-compatible) with its organization key. Without a `baseUrl` it
- * sits on a host no registry entry knows, one per label (a configuration is one per endpoint).
+ * sits on a host no registry entry knows, one per label.
  */
 export async function seedGateway(
   apiClient: Pick<ApiClient, "post">,
@@ -161,20 +161,27 @@ export async function openConfigRow(page: Page, label: string): Promise<Locator>
 
 /**
  * Anthropic's configuration with each member providing the connection (`provided_by: "members"`)
- * and no connection yet; returns its id. An Anthropic configuration the org already has is
- * switched to it (`409 model_config_exists` names it).
+ * and no connection yet; returns its id. The org's Anthropic configuration, when it has one, is
+ * switched to it.
  */
 export async function provideModelByMembers(
-  apiClient: Pick<ApiClient, "post" | "patch">,
+  apiClient: Pick<ApiClient, "get" | "post" | "patch">,
 ): Promise<string> {
-  const created = await apiClient.post("/model-configs", {
-    provider_id: "anthropic",
+  const listed = await apiClient.get("/model-configs");
+  expect(listed.status()).toBe(200);
+  const configs = (await listed.json()).data as Array<{ id: string; provider_id: string }>;
+  const existing = configs.find((c) => c.provider_id === "anthropic");
+  if (!existing) {
+    const created = await apiClient.post("/model-configs", {
+      provider_id: "anthropic",
+      provided_by: "members",
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    return (await created.json()).id as string;
+  }
+  const changed = await apiClient.patch(`/model-configs/${existing.id}`, {
     provided_by: "members",
   });
-  expect([201, 409]).toContain(created.status());
-  if (created.status() === 201) return (await created.json()).id as string;
-  const id = (await created.json()).existing_config_id as string;
-  const changed = await apiClient.patch(`/model-configs/${id}`, { provided_by: "members" });
   expect(changed.status(), await changed.text()).toBe(200);
-  return id;
+  return existing.id;
 }

@@ -2,8 +2,8 @@
 
 /**
  * `/api/model-configs` (#2451): a model configuration names a provider family (or a
- * gateway's endpoint) and holds its connections and its models. One per family and one
- * per gateway endpoint (409 `model_config_exists`, naming the existing one); `models:read`
+ * gateway's endpoint) and holds its connections and its models. An organization may hold
+ * several of one family or endpoint, a derived label numbered to tell them apart; `models:read`
  * lists, `models:write` creates and edits, `models:delete` deletes it with its connections
  * and models, clearing the default that named one. Its side (`provided_by`) changes only
  * once the side it leaves holds no connection, and a configuration backing an alias or the
@@ -134,39 +134,15 @@ describe("POST /api/model-configs", () => {
     });
   });
 
-  it("refuses a second configuration of a family with 409 model_config_exists, naming it", async () => {
+  it("holds several configurations of a family or endpoint, numbering the derived label", async () => {
     const first = await create({ provider_id: "anthropic" });
+    const second = await create({ provider_id: "anthropic", provided_by: "members" });
+    expect([first.label, second.label]).toEqual(["Anthropic", "Anthropic 2"]);
+    expect(second.provided_by).toBe("members");
 
-    const res = await send("POST", CONFIGS, { provider_id: "anthropic" });
-    expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({
-      code: "model_config_exists",
-      existing_config_id: first.id,
-    });
-    expect(await list()).toHaveLength(1);
-  });
-
-  it("refuses a second gateway configuration on the same endpoint, not on another", async () => {
-    const first = await gateway("https://a.example.test/v1");
-
-    const dup = await send("POST", CONFIGS, {
-      provider_id: "openai-compatible",
-      base_url: "https://a.example.test/v1",
-    });
-    expect(dup.status).toBe(409);
-    expect(await dup.json()).toMatchObject({
-      code: "model_config_exists",
-      existing_config_id: first.id,
-    });
-
-    // A trailing-slash twin is the same endpoint.
-    const twin = await send("POST", CONFIGS, {
-      provider_id: "openai-compatible",
-      base_url: "https://a.example.test/v1/",
-    });
-    expect(twin.status).toBe(409);
-
-    await gateway("https://b.example.test/v1");
+    await gateway("https://a.example.test/v1");
+    await gateway("https://a.example.test/v1/");
+    expect(await list()).toHaveLength(4);
   });
 
   it("refuses a gateway without base_url, a family with one, an unknown provider and a non-http endpoint", async () => {
@@ -265,18 +241,6 @@ describe("PATCH /api/model-configs/:id", () => {
       label: "Renamed",
       base_url: "https://moved.example.test/v1",
       provided_by: "members",
-    });
-  });
-
-  it("refuses moving a gateway onto another configuration's endpoint with 409", async () => {
-    const a = await gateway("https://a.example.test");
-    const b = await gateway("https://b.example.test");
-
-    const res = await send("PATCH", `${CONFIGS}/${b.id}`, { base_url: "https://a.example.test" });
-    expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({
-      code: "model_config_exists",
-      existing_config_id: a.id,
     });
   });
 
@@ -443,20 +407,9 @@ describe("POST /api/model-configs — the family's provider", () => {
   });
   afterAll(() => seedTestModelProviders());
 
-  it("files a wrapper's configuration under its family's provider, one per family", async () => {
+  it("files a wrapper's configuration under its family's provider", async () => {
     const wrapped = await create({ provider_id: "test-oauth" });
     expect(wrapped.provider_id).toBe("openai");
-
-    // The wrapper's configuration IS the family's: the family head finds it taken.
-    const head = await send("POST", CONFIGS, { provider_id: "openai" });
-    expect(head.status).toBe(409);
-    expect(await head.json()).toMatchObject({
-      code: "model_config_exists",
-      existing_config_id: wrapped.id,
-    });
-    const again = await send("POST", CONFIGS, { provider_id: "test-oauth" });
-    expect(again.status).toBe(409);
-    expect(await list()).toHaveLength(1);
   });
 
   it("keeps a wrapper's own id when its family is no registered provider", async () => {

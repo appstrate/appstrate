@@ -230,7 +230,7 @@ export const modelProviderCredentialsPaths = {
       tags: ["Model Provider Credentials"],
       summary: "Create a model provider credential",
       description:
-        "Create a new LLM model provider credential. The plaintext API key is encrypted at rest under a versioned envelope. **Permission:** `model-provider-credentials:write` for an organization credential (`owner_type: org`, the default); `model-provider-credentials:connect` for a personal credential (`owner_type: user`), which belongs to the caller and serves only their own calls. The connection joins a model configuration (`config_id`, else its provider's family configuration, which only a caller holding `models:write` creates when it is missing: `409 model_config_required` otherwise). A connection of the side that configuration is not provided by is refused with `409 model_config_provided_by_organization` (a personal connection) or `409 model_config_provided_by_members` (an organization connection).",
+        "Create a new LLM model provider credential. The plaintext API key is encrypted at rest under a versioned envelope. **Permission:** `model-provider-credentials:write` for an organization credential (`owner_type: org`, the default); `model-provider-credentials:connect` for a personal credential (`owner_type: user`), which belongs to the caller and serves only their own calls. The connection joins a model configuration (`config_id`, else the family's only configuration, or its only one of the connection's side: `409 model_config_ambiguous` when several remain; with none, one is created for a caller holding `models:write`, `409 model_config_required` otherwise). A connection of the side that configuration is not provided by is refused with `409 model_config_provided_by_organization` (a personal connection) or `409 model_config_provided_by_members` (an organization connection).",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }],
       requestBody: {
         required: true,
@@ -261,7 +261,7 @@ export const modelProviderCredentialsPaths = {
                   type: "string",
                   format: "uuid",
                   description:
-                    "The model configuration the connection joins (`GET /api/model-configs`); its endpoint is the connection's. Absent: the provider's family configuration, created when missing for a caller who holds `models:write` (`409 model_config_required` otherwise) — refused (`400`, param `config_id`) for a gateway provider (`baseUrlOverridable: true`), whose endpoint a configuration chooses. A provider that does not fit the configuration is `400 connection_provider_mismatch`; a connection of the side the configuration is not provided by is `409 model_config_provided_by_organization` or `409 model_config_provided_by_members`.",
+                    "The model configuration the connection joins (`GET /api/model-configs`); its endpoint is the connection's. Absent: the family's only configuration, or its only one of the connection's side (`409 model_config_ambiguous` when several remain); with none, one is created for a caller who holds `models:write` (`409 model_config_required` otherwise) — refused (`400`, param `config_id`) for a gateway provider (`baseUrlOverridable: true`), whose endpoint a configuration chooses. A provider that does not fit the configuration is `400 connection_provider_mismatch`; a connection of the side the configuration is not provided by is `409 model_config_provided_by_organization` or `409 model_config_provided_by_members`.",
                 },
                 owner_type: {
                   type: "string",
@@ -316,7 +316,7 @@ export const modelProviderCredentialsPaths = {
         },
         "409": {
           description:
-            "`model_config_required` — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. `model_config_provided_by_organization` / `model_config_provided_by_members` — the connection is of the side the configuration is not provided by: a personal connection to a configuration provided by the organization, or an organization connection to one provided by members. A missing family configuration is created on the side of the connection that creates it.",
+            "`model_config_required` — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. `model_config_ambiguous` — no `config_id` was given and the organization has several configurations of the provider's family that could take the connection, even counting only those of its side; pass `config_id`. The problem body carries `config_count`. `model_config_provided_by_organization` / `model_config_provided_by_members` — the connection is of the side the configuration is not provided by: a personal connection to a configuration provided by the organization, or an organization connection to one provided by members. A missing family configuration is created on the side of the connection that creates it.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

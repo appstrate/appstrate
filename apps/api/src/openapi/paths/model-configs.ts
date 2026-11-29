@@ -66,7 +66,7 @@ export const modelConfigsPaths = {
       tags: ["Models"],
       summary: "Create a model configuration",
       description:
-        "Create a configuration. `provider_id` is normalised to its family's representative provider (`claude-code` → `anthropic`). One configuration per family for a catalog provider, one per endpoint for a gateway. **Permission:** `models:write`.",
+        "Create a configuration. `provider_id` is normalised to its family's representative provider (`claude-code` → `anthropic`). An organization may hold several configurations of one family or endpoint, for instance one provided by the organization and one by its members; a label left out is the provider's, numbered when another configuration already carries it. **Permission:** `models:write`.",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }],
       requestBody: {
         required: true,
@@ -110,11 +110,6 @@ export const modelConfigsPaths = {
         "400": { $ref: "#/components/responses/ValidationError" },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
-        "409": {
-          description:
-            "`model_config_exists` — the organization already has a configuration for this family or endpoint; the problem body carries `existing_config_id`.",
-          content: problem,
-        },
       },
     },
   },
@@ -156,7 +151,7 @@ export const modelConfigsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`model_config_exists` — another configuration of the organization already has this endpoint; the problem body carries `existing_config_id`. `model_config_has_connections` — `base_url` cannot move while the configuration has connections, or `provided_by` cannot change while the side it leaves has connections; the problem body carries `connection_count`. `model_config_holds_aliases` — `provided_by` cannot become `members` while aliases point at its models; the problem body carries `alias_count`. `model_config_holds_default_model` — `provided_by` cannot become `members` while one of its models is the organization default.",
+            "`model_config_has_connections` — `base_url` cannot move while the configuration has connections, or `provided_by` cannot change while the side it leaves has connections; the problem body carries `connection_count`. `model_config_holds_aliases` — `provided_by` cannot become `members` while aliases point at its models; the problem body carries `alias_count`. `model_config_holds_default_model` — `provided_by` cannot become `members` while one of its models is the organization default.",
           content: problem,
         },
       },

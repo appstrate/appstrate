@@ -43,7 +43,7 @@ export const modelProvidersOAuthPaths = {
                   type: "string",
                   format: "uuid",
                   description:
-                    "New connection: the model configuration it joins, kept on the pairing and used at redeem. Absent: the provider's family configuration, created at redeem when missing, and only for a minter who holds `models:write` (`409 model_config_required` at mint and at redeem otherwise). Never sent with `credentialId`: a reconnect keeps its configuration.",
+                    "New connection: the model configuration it joins, kept on the pairing and used at redeem. Absent: the family's only configuration, or its only one of the connection's side (`409 model_config_ambiguous` when several remain); with none, one is created at redeem, and only for a minter who holds `models:write` (`409 model_config_required` at mint and at redeem otherwise). Never sent with `credentialId`: a reconnect keeps its configuration.",
                 },
               },
               additionalProperties: false,
@@ -105,7 +105,7 @@ export const modelProvidersOAuthPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`model_config_required` — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. Ask a member who manages models to create the configuration, or pass its `config_id`. `model_config_provided_by_organization` / `model_config_provided_by_members` — the connection, or the credential to reconnect, is of the side its configuration is not provided by.",
+            "`model_config_required` — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. Ask a member who manages models to create the configuration, or pass its `config_id`. `model_config_ambiguous` — no `config_id` was given and the organization has several configurations of the provider's family that could take the connection, even counting only those of its side; pass `config_id`. The problem body carries `config_count`. `model_config_provided_by_organization` / `model_config_provided_by_members` — the connection, or the credential to reconnect, is of the side its configuration is not provided by.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -277,7 +277,7 @@ export const modelProvidersOAuthPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`model_config_required` — the pairing names no configuration, the organization has none for the provider's family, and the member who minted it no longer holds `models:write`, the only grant that creates one. `model_config_provided_by_organization` / `model_config_provided_by_members` — the configuration changed side since the mint, so the connection is of the side it is not provided by.",
+            "`model_config_required` — the pairing names no configuration, the organization has none for the provider's family, and the member who minted it no longer holds `models:write`, the only grant that creates one. `model_config_ambiguous` — no `config_id` was given and the organization has several configurations of the provider's family that could take the connection, even counting only those of its side; pass `config_id`. The problem body carries `config_count`. `model_config_provided_by_organization` / `model_config_provided_by_members` — the configuration changed side since the mint, so the connection is of the side it is not provided by.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

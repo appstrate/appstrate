@@ -20,8 +20,6 @@ import {
   connectionsOfConfig,
   createConfigBody,
   defaultModelGroups,
-  existingConfigFor,
-  existingConfigIdOf,
   isSystemModel,
   keyUpdateBody,
   modelsOfConfig,
@@ -210,33 +208,6 @@ describe("connectChoices", () => {
 
   it("skips a kind of secret the registry does not know", () => {
     expect(connectChoices(config, [ANTHROPIC], { org: true, personal: false }, [])).toHaveLength(1);
-  });
-});
-
-describe("existingConfigFor", () => {
-  const configs = [modelConfigFixture()];
-
-  it("finds the family's configuration, by its provider or a provider it accepts", () => {
-    expect(existingConfigFor(configs, ANTHROPIC)?.id).toBe("cfg_1");
-    expect(existingConfigFor(configs, CLAUDE_CODE)?.id).toBe("cfg_1");
-  });
-
-  it("never stands in for a gateway, which has one configuration per endpoint", () => {
-    expect(existingConfigFor(configs, GATEWAY)).toBeUndefined();
-  });
-});
-
-describe("existingConfigIdOf", () => {
-  it("reads the configuration a 409 points at", () => {
-    const err = new ApiError("model_config_exists", "exists", 409, undefined, {
-      existing_config_id: "cfg_1",
-    });
-    expect(existingConfigIdOf(err)).toBe("cfg_1");
-  });
-
-  it("is null for any other failure", () => {
-    expect(existingConfigIdOf(new ApiError("forbidden", "no", 403))).toBeNull();
-    expect(existingConfigIdOf(new Error("boom"))).toBeNull();
   });
 });
 

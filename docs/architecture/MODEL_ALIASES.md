@@ -205,8 +205,9 @@ billing/audit; the module-facing service accessor (`listLlmUsage`, exposed as
 
 The model is resolved first, by the cascade, which is actor-free. Who pays then
 follows from the model's **configuration** (`model_configs`, `services/model-configs.ts`):
-one per organization and catalog family, or per (provider, endpoint) for a gateway
-(`baseUrlOverridable`). A configuration holds the connections
+a catalog family, or a (provider, endpoint) for a gateway (`baseUrlOverridable`), as the
+organization offers it; it may hold several of one family, each with its own side. A
+configuration holds the connections
 (`model_provider_credentials.config_id`) and the models (`org_models.config_id`); a
 model has no connection of its own.
 

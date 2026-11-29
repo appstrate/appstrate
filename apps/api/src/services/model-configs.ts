@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Model configurations (`model_configs`): one per catalog family of the organization, or
- * per endpoint of a gateway provider. A configuration owns its models (`org_models.config_id`)
- * and its connections (`model_provider_credentials.config_id`); which connection serves a model
- * is decided in `org-models.ts` from the configuration's connections.
+ * Model configurations (`model_configs`): a provider family, or a gateway endpoint, as the
+ * organization offers it. An organization may hold several of one family or endpoint, each
+ * with its own side (`provided_by`), so Sonnet can be paid by the organization and Opus by
+ * each member. A configuration owns its models (`org_models.config_id`) and its connections
+ * (`model_provider_credentials.config_id`); which connection serves a model is decided in
+ * `org-models.ts` from the configuration's connections.
  */
 
 import {
@@ -30,13 +32,7 @@ import {
 import type { ModelConfigConnectionState, ModelConfigInfo } from "@appstrate/shared-types";
 import { ApiError, conflict, invalidRequest, notFound } from "../lib/errors.ts";
 import type { ModelCredentialCaller } from "./model-providers/credentials.ts";
-import {
-  inTransaction,
-  isUniqueViolation,
-  isUuid,
-  scopedWhere,
-  type DbOrTx,
-} from "../lib/db-helpers.ts";
+import { inTransaction, isUuid, scopedWhere, type DbOrTx } from "../lib/db-helpers.ts";
 import { toISORequired } from "../lib/date-helpers.ts";
 import { getModelProvider, listModelProviders } from "./model-providers/registry.ts";
 import {
@@ -92,49 +88,46 @@ export function deriveConfigLabel(providerId: string, baseUrl: string | null): s
   return host ? `${host} · ${name}` : name;
 }
 
-function modelConfigExists(existingId: string): ApiError {
-  return conflict(
-    "model_config_exists",
-    "This organization already has a configuration for this provider (and endpoint).",
-    { existing_config_id: existingId },
-  );
-}
-
-/** A unique violation on (provider, endpoint) as the 409 naming the configuration holding it. */
-async function asConfigExists(
-  err: unknown,
-  orgId: string,
-  providerId: string,
-  baseUrl: string | null,
-): Promise<never> {
-  if (!isUniqueViolation(err)) throw err;
-  const existing = await findConfig(db, orgId, providerId, baseUrl);
-  if (!existing) throw err;
-  throw modelConfigExists(existing.id);
-}
-
-async function findConfig(
+/**
+ * `label`, or else the provider's derived label, numbered (`Anthropic 2`) when another
+ * configuration of the organization already carries it.
+ */
+async function configLabel(
   executor: DbOrTx,
   orgId: string,
   providerId: string,
   baseUrl: string | null,
-  lock?: "share",
-): Promise<ModelConfigRow | null> {
-  const query = executor
+  requested: string | undefined,
+): Promise<string> {
+  const explicit = requested?.trim();
+  if (explicit) return explicit;
+  const derived = deriveConfigLabel(providerId, baseUrl);
+  const taken = new Set(
+    (
+      await executor
+        .select({ label: modelConfigs.label })
+        .from(modelConfigs)
+        .where(scopedWhere(modelConfigs, { orgId }))
+    ).map((row) => row.label),
+  );
+  let label = derived;
+  for (let n = 2; taken.has(label); n++) label = `${derived} ${n}`;
+  return label;
+}
+
+/** The configurations of a non-gateway family, read `FOR SHARE`, oldest first. */
+function familyConfigs(executor: DbOrTx, orgId: string, providerId: string) {
+  return executor
     .select()
     .from(modelConfigs)
     .where(
       scopedWhere(modelConfigs, {
         orgId,
-        extra: [
-          eq(modelConfigs.providerId, providerId),
-          baseUrl === null ? isNull(modelConfigs.baseUrl) : eq(modelConfigs.baseUrl, baseUrl),
-        ],
+        extra: [eq(modelConfigs.providerId, providerId), isNull(modelConfigs.baseUrl)],
       }),
     )
-    .limit(1);
-  const [row] = lock ? await query.for(lock) : await query;
-  return row ?? null;
+    .orderBy(modelConfigs.createdAt)
+    .for("share");
 }
 
 /** A connection without `config_id` needs a configuration only a `models:write` holder creates. */
@@ -181,10 +174,20 @@ interface ConnectionOwner {
  */
 type MissingConfig = "create" | "allow" | "refuse";
 
+/** Several configurations of the family could take the connection: it must name one. */
+function modelConfigAmbiguous(providerId: string, candidates: number): ApiError {
+  return conflict(
+    "model_config_ambiguous",
+    `This organization has ${candidates} configurations of provider ${providerId} for this connection: pass config_id`,
+    { config_count: candidates },
+  );
+}
+
 /**
- * The configuration of a non-gateway provider's family, found, or else as `missing` says;
- * one created is provided by the side of the connection that creates it. A gateway has no
- * implicit one, its endpoint must be chosen.
+ * The configuration a connection that names none joins, for a non-gateway provider: the
+ * family's only configuration, else the only one of the connection's side; several of that
+ * side are ambiguous. With none, as `missing` says; one created is provided by the side of the
+ * connection that creates it. A gateway has no implicit one, its endpoint must be chosen.
  */
 async function ensureModelConfig(
   executor: DbOrTx,
@@ -200,24 +203,32 @@ async function ensureModelConfig(
       "config_id",
     );
   }
-  const existing = await findConfig(executor, orgId, configProviderId, null, "share");
-  if (existing) return existing;
+  if (missing === "create") {
+    // Two connections creating the family's first configuration at once make one, not two.
+    await executor.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtext(${`model-config-family:${orgId}:${configProviderId}`})::bigint)`,
+    );
+  }
+  const configs = await familyConfigs(executor, orgId, configProviderId);
+  if (configs.length === 1) return configs[0]!;
+  if (configs.length > 1) {
+    const side = configs.filter((c) => connectionFitsSide(c.providedBy, owner.ownerUserId));
+    if (side.length === 1) return side[0]!;
+    throw modelConfigAmbiguous(providerId, side.length || configs.length);
+  }
   if (missing === "refuse") throw modelConfigRequired(providerId);
   if (missing === "allow") return null;
-  await executor
+  const [row] = await executor
     .insert(modelConfigs)
     .values({
       orgId,
       providerId: configProviderId,
-      label: deriveConfigLabel(configProviderId, null),
+      label: await configLabel(executor, orgId, configProviderId, null, undefined),
       providedBy: owner.ownerUserId === null ? "organization" : "members",
       createdBy: owner.userId,
     })
-    .onConflictDoNothing();
-  // A concurrent insert won the unique index: read the row it wrote.
-  const row = await findConfig(executor, orgId, configProviderId, null, "share");
-  if (!row) throw new Error("ensureModelConfig: configuration vanished after insert");
-  return row;
+    .returning();
+  return row!;
 }
 
 function connectionProviderMismatch(providerId: string, config: ModelConfigRow): ApiError {
@@ -340,22 +351,18 @@ export async function createModelConfig(
   const providerId = configProviderOf(input.providerId);
   checkBaseUrl(providerId, input.baseUrl);
   const baseUrl = input.baseUrl ? canonicalBaseUrl(input.baseUrl) : null;
-  try {
-    const [row] = await db
-      .insert(modelConfigs)
-      .values({
-        orgId,
-        providerId,
-        label: input.label?.trim() || deriveConfigLabel(providerId, baseUrl),
-        baseUrl,
-        providedBy: input.providedBy ?? "organization",
-        createdBy: userId,
-      })
-      .returning({ id: modelConfigs.id });
-    return row!.id;
-  } catch (err) {
-    return await asConfigExists(err, orgId, providerId, baseUrl);
-  }
+  const [row] = await db
+    .insert(modelConfigs)
+    .values({
+      orgId,
+      providerId,
+      label: await configLabel(db, orgId, providerId, baseUrl, input.label),
+      baseUrl,
+      providedBy: input.providedBy ?? "organization",
+      createdBy: userId,
+    })
+    .returning({ id: modelConfigs.id });
+  return row!.id;
 }
 
 interface UpdateModelConfigPatch {
@@ -398,60 +405,52 @@ export async function updateModelConfig(
   const set: Partial<typeof modelConfigs.$inferInsert> = { updatedAt: new Date() };
   if (patch.label !== undefined) set.label = patch.label;
   if (patch.providedBy !== undefined) set.providedBy = patch.providedBy;
-  let baseUrl: string | undefined;
-  let providerId: string | undefined;
-  try {
-    await inTransaction(db, async (tx) => {
-      // Locked in its own statement: a connection admission holds the row FOR SHARE until it
-      // commits, so the guarded UPDATE below, a later statement with a fresh snapshot, sees it.
-      const config = await requireModelConfig(orgId, id, tx, "update");
-      providerId = config.providerId;
-      if (patch.baseUrl !== undefined) {
-        checkBaseUrl(config.providerId, patch.baseUrl);
-        baseUrl = canonicalBaseUrl(patch.baseUrl);
-        set.baseUrl = baseUrl;
-      }
-      // A stored key is sent to its configuration's endpoint: moving the endpoint would re-aim
-      // every key. A side change would leave the abandoned side's connections serving nothing,
-      // and a `members` configuration serves no alias and no default model.
-      const movesEndpoint = baseUrl !== undefined && baseUrl !== config.baseUrl;
-      const switchesSide = patch.providedBy !== undefined && patch.providedBy !== config.providedBy;
-      const toMembers = switchesSide && patch.providedBy === "members";
-      const abandoned = movesEndpoint ? undefined : config.providedBy;
-      const guards = [
-        ...(movesEndpoint || switchesSide
-          ? [
-              notExists(
-                tx
-                  .select({ one: sql`1` })
-                  .from(modelProviderCredentials)
-                  .where(configConnectionsWhere(orgId, id, abandoned)),
-              ),
-            ]
-          : []),
-        ...(toMembers
-          ? [
-              notExists(
-                tx
-                  .select({ one: sql`1` })
-                  .from(orgModels)
-                  .where(configAliasesWhere(orgId, id)),
-              ),
-              notExists(configHoldsDefault(tx, orgId, id)),
-            ]
-          : []),
-      ];
-      const updated = await tx
-        .update(modelConfigs)
-        .set(set)
-        .where(scopedWhere(modelConfigs, { orgId, extra: [eq(modelConfigs.id, id), ...guards] }))
-        .returning({ id: modelConfigs.id });
-      if (updated.length === 0) throw await updateRefusal(tx, orgId, id, abandoned);
-    });
-  } catch (err) {
-    if (baseUrl === undefined || providerId === undefined) throw err;
-    await asConfigExists(err, orgId, providerId, baseUrl);
-  }
+  await inTransaction(db, async (tx) => {
+    // Locked in its own statement: a connection admission holds the row FOR SHARE until it
+    // commits, so the guarded UPDATE below, a later statement with a fresh snapshot, sees it.
+    const config = await requireModelConfig(orgId, id, tx, "update");
+    let baseUrl: string | undefined;
+    if (patch.baseUrl !== undefined) {
+      checkBaseUrl(config.providerId, patch.baseUrl);
+      baseUrl = set.baseUrl = canonicalBaseUrl(patch.baseUrl);
+    }
+    // A stored key is sent to its configuration's endpoint: moving the endpoint would re-aim
+    // every key. A side change would leave the abandoned side's connections serving nothing,
+    // and a `members` configuration serves no alias and no default model.
+    const movesEndpoint = baseUrl !== undefined && baseUrl !== config.baseUrl;
+    const switchesSide = patch.providedBy !== undefined && patch.providedBy !== config.providedBy;
+    const toMembers = switchesSide && patch.providedBy === "members";
+    const abandoned = movesEndpoint ? undefined : config.providedBy;
+    const guards = [
+      ...(movesEndpoint || switchesSide
+        ? [
+            notExists(
+              tx
+                .select({ one: sql`1` })
+                .from(modelProviderCredentials)
+                .where(configConnectionsWhere(orgId, id, abandoned)),
+            ),
+          ]
+        : []),
+      ...(toMembers
+        ? [
+            notExists(
+              tx
+                .select({ one: sql`1` })
+                .from(orgModels)
+                .where(configAliasesWhere(orgId, id)),
+            ),
+            notExists(configHoldsDefault(tx, orgId, id)),
+          ]
+        : []),
+    ];
+    const updated = await tx
+      .update(modelConfigs)
+      .set(set)
+      .where(scopedWhere(modelConfigs, { orgId, extra: [eq(modelConfigs.id, id), ...guards] }))
+      .returning({ id: modelConfigs.id });
+    if (updated.length === 0) throw await updateRefusal(tx, orgId, id, abandoned);
+  });
   // The endpoint and the side decide what serves a model.
   clearResolvedModelCache();
 }

@@ -2,8 +2,6 @@
 
 /**
  * Invariants the model writers hold, stated by the database:
- *   - `model_configs`: one configuration per (org, provider, endpoint), a missing
- *     endpoint counting as one (`uq_model_configs_endpoint`, NULLS NOT DISTINCT);
  *   - `org_models`: one non-aliased model per (configuration, model id)
  *     (`uq_org_models_config_model`), deleted with its configuration, never with
  *     a connection;
@@ -52,32 +50,6 @@ beforeEach(async () => {
     })
     .returning({ id: modelProviderCredentials.id });
   credentialId = credential!.id;
-});
-
-describe("model_configs — one per family, one per gateway endpoint", () => {
-  const config = (providerId: string, baseUrl: string | null = null) =>
-    db
-      .insert(modelConfigs)
-      .values({ orgId: ctx.orgId, providerId, label: providerId, baseUrl })
-      .returning({ id: modelConfigs.id });
-
-  it("accepts one family configuration per provider, and gateways on distinct endpoints", async () => {
-    await config("anthropic");
-    await config("openai-compatible", "https://a.example.test/v1");
-    await config("openai-compatible", "https://b.example.test/v1");
-  });
-
-  it("refuses a second family configuration of a provider", async () => {
-    await config("anthropic");
-    expect(await refusal(config("anthropic"))).toContain("uq_model_configs_endpoint");
-  });
-
-  it("refuses a second gateway configuration on the same endpoint", async () => {
-    await config("openai-compatible", "https://a.example.test/v1");
-    expect(await refusal(config("openai-compatible", "https://a.example.test/v1"))).toContain(
-      "uq_model_configs_endpoint",
-    );
-  });
 });
 
 describe("org_models — one model id per configuration", () => {

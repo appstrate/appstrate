@@ -15,7 +15,6 @@ CREATE TABLE "model_configs" (
 	"created_by" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "uq_model_configs_endpoint" UNIQUE NULLS NOT DISTINCT("org_id","provider_id","base_url"),
 	CONSTRAINT "model_configs_provided_by_valid" CHECK (provided_by IN ('organization', 'members'))
 );
 --> statement-breakpoint

@@ -2335,7 +2335,7 @@ export interface paths {
         put?: never;
         /**
          * Create a model configuration
-         * @description Create a configuration. `provider_id` is normalised to its family's representative provider (`claude-code` → `anthropic`). One configuration per family for a catalog provider, one per endpoint for a gateway. **Permission:** `models:write`.
+         * @description Create a configuration. `provider_id` is normalised to its family's representative provider (`claude-code` → `anthropic`). An organization may hold several configurations of one family or endpoint, for instance one provided by the organization and one by its members; a label left out is the provider's, numbered when another configuration already carries it. **Permission:** `models:write`.
          */
         post: operations["createModelConfig"];
         delete?: never;
@@ -2383,7 +2383,7 @@ export interface paths {
         put?: never;
         /**
          * Create a model provider credential
-         * @description Create a new LLM model provider credential. The plaintext API key is encrypted at rest under a versioned envelope. **Permission:** `model-provider-credentials:write` for an organization credential (`owner_type: org`, the default); `model-provider-credentials:connect` for a personal credential (`owner_type: user`), which belongs to the caller and serves only their own calls. The connection joins a model configuration (`config_id`, else its provider's family configuration, which only a caller holding `models:write` creates when it is missing: `409 model_config_required` otherwise). A connection of the side that configuration is not provided by is refused with `409 model_config_provided_by_organization` (a personal connection) or `409 model_config_provided_by_members` (an organization connection).
+         * @description Create a new LLM model provider credential. The plaintext API key is encrypted at rest under a versioned envelope. **Permission:** `model-provider-credentials:write` for an organization credential (`owner_type: org`, the default); `model-provider-credentials:connect` for a personal credential (`owner_type: user`), which belongs to the caller and serves only their own calls. The connection joins a model configuration (`config_id`, else the family's only configuration, or its only one of the connection's side: `409 model_config_ambiguous` when several remain; with none, one is created for a caller holding `models:write`, `409 model_config_required` otherwise). A connection of the side that configuration is not provided by is refused with `409 model_config_provided_by_organization` (a personal connection) or `409 model_config_provided_by_members` (an organization connection).
          */
         post: operations["createModelProviderCredential"];
         delete?: never;
@@ -18592,15 +18592,6 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description `model_config_exists` — the organization already has a configuration for this family or endpoint; the problem body carries `existing_config_id`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
         };
     };
     deleteModelConfig: {
@@ -18672,7 +18663,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `model_config_exists` — another configuration of the organization already has this endpoint; the problem body carries `existing_config_id`. `model_config_has_connections` — `base_url` cannot move while the configuration has connections, or `provided_by` cannot change while the side it leaves has connections; the problem body carries `connection_count`. `model_config_holds_aliases` — `provided_by` cannot become `members` while aliases point at its models; the problem body carries `alias_count`. `model_config_holds_default_model` — `provided_by` cannot become `members` while one of its models is the organization default. */
+            /** @description `model_config_has_connections` — `base_url` cannot move while the configuration has connections, or `provided_by` cannot change while the side it leaves has connections; the problem body carries `connection_count`. `model_config_holds_aliases` — `provided_by` cannot become `members` while aliases point at its models; the problem body carries `alias_count`. `model_config_holds_default_model` — `provided_by` cannot become `members` while one of its models is the organization default. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18773,7 +18764,7 @@ export interface operations {
                     api_key: string;
                     /**
                      * Format: uuid
-                     * @description The model configuration the connection joins (`GET /api/model-configs`); its endpoint is the connection's. Absent: the provider's family configuration, created when missing for a caller who holds `models:write` (`409 model_config_required` otherwise) — refused (`400`, param `config_id`) for a gateway provider (`baseUrlOverridable: true`), whose endpoint a configuration chooses. A provider that does not fit the configuration is `400 connection_provider_mismatch`; a connection of the side the configuration is not provided by is `409 model_config_provided_by_organization` or `409 model_config_provided_by_members`.
+                     * @description The model configuration the connection joins (`GET /api/model-configs`); its endpoint is the connection's. Absent: the family's only configuration, or its only one of the connection's side (`409 model_config_ambiguous` when several remain); with none, one is created for a caller who holds `models:write` (`409 model_config_required` otherwise) — refused (`400`, param `config_id`) for a gateway provider (`baseUrlOverridable: true`), whose endpoint a configuration chooses. A provider that does not fit the configuration is `400 connection_provider_mismatch`; a connection of the side the configuration is not provided by is `409 model_config_provided_by_organization` or `409 model_config_provided_by_members`.
                      */
                     config_id?: string;
                     /**
@@ -18825,7 +18816,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description `model_config_required` — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. `model_config_provided_by_organization` / `model_config_provided_by_members` — the connection is of the side the configuration is not provided by: a personal connection to a configuration provided by the organization, or an organization connection to one provided by members. A missing family configuration is created on the side of the connection that creates it. */
+            /** @description `model_config_required` — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. `model_config_ambiguous` — no `config_id` was given and the organization has several configurations of the provider's family that could take the connection, even counting only those of its side; pass `config_id`. The problem body carries `config_count`. `model_config_provided_by_organization` / `model_config_provided_by_members` — the connection is of the side the configuration is not provided by: a personal connection to a configuration provided by the organization, or an organization connection to one provided by members. A missing family configuration is created on the side of the connection that creates it. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19246,7 +19237,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `model_config_required` — the pairing names no configuration, the organization has none for the provider's family, and the member who minted it no longer holds `models:write`, the only grant that creates one. `model_config_provided_by_organization` / `model_config_provided_by_members` — the configuration changed side since the mint, so the connection is of the side it is not provided by. */
+            /** @description `model_config_required` — the pairing names no configuration, the organization has none for the provider's family, and the member who minted it no longer holds `models:write`, the only grant that creates one. `model_config_ambiguous` — no `config_id` was given and the organization has several configurations of the provider's family that could take the connection, even counting only those of its side; pass `config_id`. The problem body carries `config_count`. `model_config_provided_by_organization` / `model_config_provided_by_members` — the configuration changed side since the mint, so the connection is of the side it is not provided by. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19294,7 +19285,7 @@ export interface operations {
                     owner_type?: "org" | "user";
                     /**
                      * Format: uuid
-                     * @description New connection: the model configuration it joins, kept on the pairing and used at redeem. Absent: the provider's family configuration, created at redeem when missing, and only for a minter who holds `models:write` (`409 model_config_required` at mint and at redeem otherwise). Never sent with `credentialId`: a reconnect keeps its configuration.
+                     * @description New connection: the model configuration it joins, kept on the pairing and used at redeem. Absent: the family's only configuration, or its only one of the connection's side (`409 model_config_ambiguous` when several remain); with none, one is created at redeem, and only for a minter who holds `models:write` (`409 model_config_required` at mint and at redeem otherwise). Never sent with `credentialId`: a reconnect keeps its configuration.
                      */
                     config_id?: string;
                 };
@@ -19339,7 +19330,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `model_config_required` — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. Ask a member who manages models to create the configuration, or pass its `config_id`. `model_config_provided_by_organization` / `model_config_provided_by_members` — the connection, or the credential to reconnect, is of the side its configuration is not provided by. */
+            /** @description `model_config_required` — no `config_id` was given, the organization has no configuration for the provider's family, and the caller does not hold `models:write`, the only grant that creates one. Ask a member who manages models to create the configuration, or pass its `config_id`. `model_config_ambiguous` — no `config_id` was given and the organization has several configurations of the provider's family that could take the connection, even counting only those of its side; pass `config_id`. The problem body carries `config_count`. `model_config_provided_by_organization` / `model_config_provided_by_members` — the connection, or the credential to reconnect, is of the side its configuration is not provided by. */
             409: {
                 headers: {
                     [name: string]: unknown;

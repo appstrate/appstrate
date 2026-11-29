@@ -707,13 +707,7 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "uq_model_configs_endpoint": {
-          "name": "uq_model_configs_endpoint",
-          "nullsNotDistinct": true,
-          "columns": ["org_id", "provider_id", "base_url"]
-        }
-      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
         "model_configs_provided_by_valid": {

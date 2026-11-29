@@ -1571,8 +1571,6 @@
   "modelConfigs.add.title": "Ajouter une configuration",
   "modelConfigs.add.submit": "Suivant",
   "modelConfigs.add.service": "Fournisseur",
-  "modelConfigs.add.exists": "L'organisation a déjà une configuration pour ce fournisseur : « {{label}} ».",
-  "modelConfigs.add.openExisting": "Ouvrir",
   "modelConfigs.add.label": "Nom",
   "modelConfigs.add.labelHint": "Facultatif : le nom du fournisseur par défaut.",
   "modelConfigs.endpoint.title": "Endpoint de « {{label}} »",

@@ -19,7 +19,7 @@ export function useModelConfigs() {
   );
 }
 
-/** `meta`: the creation dialog shows its refusal (`model_config_exists`) itself. */
+/** `meta`: the creation dialog shows its refusal itself. */
 export function useCreateModelConfig(meta?: MutationMeta) {
   const invalidate = useInvalidatePaths(...MODEL_CACHE_PATHS);
   return $api.useMutation("post", "/api/model-configs", { meta, onSuccess: invalidate });

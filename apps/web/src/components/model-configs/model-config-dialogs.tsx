@@ -8,7 +8,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { FieldError } from "@appstrate/ui/components/field";
@@ -20,8 +19,6 @@ import { parsesAsUrl } from "../../lib/model-discovery";
 import {
   configUpdateBody,
   createConfigBody,
-  existingConfigFor,
-  existingConfigIdOf,
   providedByRefusalOf,
   type ModelConfigInfo,
 } from "../../lib/model-configs";
@@ -44,28 +41,21 @@ const validateBaseUrl = (t: TFunction, v: string) =>
       ? undefined
       : t("validation.urlFormat", { ns: "common" });
 
-/** A service already configured is not made twice: the form, like `409 model_config_exists`, opens it. */
 export function AddModelConfigDialog({
   registry,
-  configs,
   onClose,
   onCreated,
-  onOpenExisting,
 }: {
   registry: readonly ProviderRegistryEntry[];
-  configs: readonly ModelConfigInfo[];
   onClose: () => void;
   /** The new configuration: its models are chosen next. */
   onCreated: (config: ModelConfigInfo) => void;
-  /** A service already configured: its row opens instead. */
-  onOpenExisting: (configId: string) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const create = useCreateModelConfig({ errorHandledByCaller: true });
   const [providerId, setProviderId] = useState("");
   const [providedBy, setProvidedBy] = useState<ModelConfigInfo["provided_by"]>("organization");
   const provider = getProviderById(providerId, registry);
-  const existing = provider ? existingConfigFor(configs, provider) : undefined;
   const gateway = provider?.baseUrlOverridable === true;
 
   const {
@@ -84,7 +74,7 @@ export function AddModelConfigDialog({
   };
 
   const onSubmit = handleSubmit((data) => {
-    if (!provider || existing) return;
+    if (!provider) return;
     create.mutate(
       {
         body: createConfigBody({
@@ -94,13 +84,7 @@ export function AddModelConfigDialog({
           providedBy,
         }),
       },
-      {
-        onSuccess: (config) => onCreated(config),
-        onError: (err) => {
-          const id = existingConfigIdOf(err);
-          if (id) onOpenExisting(id);
-        },
-      },
+      { onSuccess: (config) => onCreated(config) },
     );
   });
 
@@ -109,10 +93,10 @@ export function AddModelConfigDialog({
       onClose={onClose}
       title={t("modelConfigs.add.title")}
       onSubmit={onSubmit}
-      error={create.error && !existingConfigIdOf(create.error) ? errorMessage(create.error) : null}
+      error={create.error ? errorMessage(create.error) : null}
       isPending={create.isPending}
       submitLabel={t("modelConfigs.add.submit")}
-      submitDisabled={!provider || !!existing}
+      submitDisabled={!provider}
       formProps={{ noValidate: true }}
     >
       <FormItem id="cfg-provider" label={t("modelConfigs.add.service")}>
@@ -124,27 +108,7 @@ export function AddModelConfigDialog({
         />
       </FormItem>
 
-      {existing && (
-        <Alert
-          size="sm"
-          action={
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => onOpenExisting(existing.id)}
-            >
-              {t("modelConfigs.add.openExisting")}
-            </Button>
-          }
-        >
-          <AlertDescription>
-            {t("modelConfigs.add.exists", { label: existing.label })}
-          </AlertDescription>
-        </Alert>
-      )}
-
-      {provider && !existing && (
+      {provider && (
         <>
           <EndpointFields
             idPrefix="cfg"

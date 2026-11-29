@@ -10,7 +10,7 @@ Every agent needs a model. Models are not integrations: they are configured sepa
 | Layer              | What it is                                                                                                                                    | API                                            |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
 | **Model provider** | A vendor entry contributed by a module: wire format, default endpoint, how to authenticate. Read-only.                                        | `GET /api/model-provider-credentials/registry` |
-| **Configuration**  | One provider family of the organization (or one gateway endpoint), and who provides its connections: the organization or each member.         | `/api/model-configs`                           |
+| **Configuration**  | A provider family (or a gateway endpoint), and who provides its connections: the organization or each member. Several may share a family.     | `/api/model-configs`                           |
 | **Connection**     | An API key or a subscription for a configuration, stored encrypted. It belongs to the organization or to one member.                          | `/api/model-provider-credentials`              |
 | **Model**          | A model of a configuration, with optional overrides (context window, max tokens, reasoning, cost). Served by the configuration's connections. | `/api/models`                                  |
 
@@ -39,11 +39,11 @@ Two opt-in modules, `@appstrate/module-claude-code` and `@appstrate/module-codex
 
 ## Adding a provider and a model
 
-A model belongs to a **configuration**: one provider family of the organization (`anthropic`, `openai`, …), or one endpoint of a custom endpoint provider. Its **connections** (an API key or a subscription, the organization's or a member's own) pay for the calls; a model is served by the connections of its configuration, never bound to one key.
+A model belongs to a **configuration**: a provider family (`anthropic`, `openai`, …), or an endpoint of a custom endpoint provider. An organization may hold several of one family, for instance Sonnet in a configuration the organization provides and Opus in one each member provides. Its **connections** (an API key or a subscription, the organization's or a member's own) pay for the calls; a model is served by the connections of its configuration, never bound to one key.
 
 ```bash
 # 1. A custom endpoint provider takes its endpoint from a configuration (the other providers
-#    get their family's configuration implicitly, created when missing)
+#    get their family's configuration implicitly when it is the only one, created when missing)
 appstrate api POST /api/model-configs -d '{
   "provider_id": "openai-compatible",
   "base_url": "https://llm.internal.example.com/v1"
@@ -65,7 +65,7 @@ appstrate api POST /api/models -d '{
 ```
 
 - `label` is optional on every call. The platform derives one and avoids duplicates.
-- A configuration's endpoint changes with `PATCH /api/model-configs/{id}`, while it has no connection (`model_config_has_connections` otherwise). A connection omitting `config_id` joins its provider's family configuration, a gateway needs one named.
+- A configuration's endpoint changes with `PATCH /api/model-configs/{id}`, while it has no connection (`model_config_has_connections` otherwise). A connection omitting `config_id` joins its family's only configuration, else the only one of its side (`409 model_config_ambiguous` when several remain), and one is created with its side when there is none; a gateway needs one named.
 - A named provider only accepts model ids from its own offer (`model_not_offered` otherwise). The offer is the provider's records in the model registry bundled with your platform version, plus the newer ones the instance has read from the [live model catalog](#where-the-offer-comes-from). Gateways (OpenAI-compatible, Anthropic-compatible) and OpenRouter accept any id.
 - `POST /api/model-provider-credentials/test` and `POST /api/model-provider-credentials/{id}/test` check a key before or after saving. `POST /api/models/{id}/test` checks one model.
 - `POST /api/model-provider-credentials/discover` lists the models an endpoint serves (`config_id` or `base_url` in the body).
@@ -91,7 +91,7 @@ A connection belongs to the organization (the default) or to one member. A perso
 Each configuration is provided by exactly one side: `provided_by` on `POST` and `PATCH /api/model-configs`, `organization` (the default) or `members`. Only the connections of that side serve its models.
 
 - **`organization`**: the organization's connections serve every caller. A personal connection serves nothing there: adding, testing or reconnecting one is refused with `409 model_config_provided_by_organization`.
-- **`members`**: each member's own connection serves that member's calls. An organization connection serves nothing there, and adding, testing or reconnecting one is refused with `409 model_config_provided_by_members`. A connection created without `config_id` joins its provider's family configuration, created when missing with the side of that connection.
+- **`members`**: each member's own connection serves that member's calls. An organization connection serves nothing there, and adding, testing or reconnecting one is refused with `409 model_config_provided_by_members`. A connection created without `config_id` joins its family's only configuration of its side, created when missing with that side.
 
 Within the serving side, one connection of the model's configuration serves the call; the choice among several is ranked as described in [`MODEL_ALIASES.md`](https://github.com/appstrate/appstrate/blob/main/docs/architecture/MODEL_ALIASES.md).
 

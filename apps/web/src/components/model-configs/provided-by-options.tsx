@@ -19,17 +19,38 @@ import type { ModelConfigInfo } from "../../lib/model-configs";
 
 type ProvidedBy = ModelConfigInfo["provided_by"];
 
-const OPTIONS: readonly {
+const OPTIONS = [
+  {
+    value: "organization",
+    icon: Building2,
+    serves: true,
+    label: "modelConfigs.side.organization.label",
+    description: "modelConfigs.side.organization.description",
+    consequences: [
+      "modelConfigs.side.organization.unattended",
+      "modelConfigs.side.organization.defaultModel",
+    ],
+  },
+  {
+    value: "members",
+    icon: Users,
+    serves: false,
+    label: "modelConfigs.side.members.label",
+    description: "modelConfigs.side.members.description",
+    consequences: [
+      "modelConfigs.side.members.unattended",
+      "modelConfigs.side.members.defaultModel",
+    ],
+  },
+] as const satisfies readonly {
   value: ProvidedBy;
   icon: LucideIcon;
-  /** Whether this side serves what the consequence lines name. */
+  /** Whether this side serves what its consequence lines name. */
   serves: boolean;
-}[] = [
-  { value: "organization", icon: Building2, serves: true },
-  { value: "members", icon: Users, serves: false },
-];
-
-const CONSEQUENCES = ["unattended", "defaultModel"] as const;
+  label: string;
+  description: string;
+  consequences: readonly string[];
+}[];
 
 export function ProvidedByOptions({
   value,
@@ -56,7 +77,7 @@ export function ProvidedByOptions({
         onValueChange={(next) => onValueChange(next as ProvidedBy)}
         className="grid-cols-1 gap-3 @md:grid-cols-2"
       >
-        {OPTIONS.map(({ value: side, icon: Icon, serves }) => {
+        {OPTIONS.map(({ value: side, icon: Icon, serves, label, description, consequences }) => {
           const id = `${idPrefix}-provided-by-${side}`;
           const Mark = serves ? Check : X;
           return (
@@ -73,15 +94,11 @@ export function ProvidedByOptions({
                 <Icon className="size-5" />
               </span>
               <span className="flex flex-col gap-1 pr-6">
-                <span className="text-foreground text-sm leading-snug font-medium">
-                  {t(`modelConfigs.side.${side}.label`)}
-                </span>
-                <FieldDescription className="text-xs">
-                  {t(`modelConfigs.side.${side}.description`)}
-                </FieldDescription>
+                <span className="text-foreground text-sm leading-snug font-medium">{t(label)}</span>
+                <FieldDescription className="text-xs">{t(description)}</FieldDescription>
               </span>
               <ul className="flex flex-col gap-1">
-                {CONSEQUENCES.map((line) => (
+                {consequences.map((line) => (
                   <li
                     key={line}
                     className="text-muted-foreground flex items-start gap-1.5 text-xs font-normal"
@@ -94,7 +111,7 @@ export function ProvidedByOptions({
                           : "text-muted-foreground/70 mt-px size-3.5 shrink-0"
                       }
                     />
-                    {t(`modelConfigs.side.${side}.${line}`)}
+                    {t(line)}
                   </li>
                 ))}
               </ul>

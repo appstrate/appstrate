@@ -1063,6 +1063,57 @@ describe("a connection never creates a configuration for a caller without models
   });
 });
 
+describe("a connection without config_id among several configurations of its family", () => {
+  let owner: TestContext;
+
+  beforeEach(async () => {
+    await truncateAll();
+    owner = await createTestContext({ orgSlug: "mpc-config-choice" });
+  });
+
+  const config = async (providedBy: "organization" | "members") => {
+    const [row] = await db
+      .insert(modelConfigs)
+      .values({ orgId: owner.orgId, providerId: "openai", label: providedBy, providedBy })
+      .returning({ id: modelConfigs.id });
+    return row!.id;
+  };
+
+  const connect = (body: Record<string, unknown>) =>
+    app.request("/api/model-provider-credentials", {
+      method: "POST",
+      headers: authHeaders(owner, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ providerId: "openai", api_key: "sk-test", ...body }),
+    });
+
+  const joined = async () =>
+    (
+      await db
+        .select({ configId: modelProviderCredentials.configId })
+        .from(modelProviderCredentials)
+        .where(eq(modelProviderCredentials.orgId, owner.orgId))
+    ).map((row) => row.configId);
+
+  it("joins the only configuration of the connection's side", async () => {
+    await config("organization");
+    const members = await config("members");
+
+    const res = await connect({ owner_type: "user" });
+    expect(res.status, await res.clone().text()).toBe(201);
+    expect(await joined()).toEqual([members]);
+  });
+
+  it("refuses with 409 model_config_ambiguous when several of its side remain", async () => {
+    await config("organization");
+    await config("organization");
+
+    const res = await connect({});
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "model_config_ambiguous", config_count: 2 });
+    expect(await joined()).toEqual([]);
+  });
+});
+
 describe("POST /api/model-provider-credentials/test — a draft key on a gateway", () => {
   const GATEWAY = "openai-compatible";
   const BLOCKED_URL = "http://10.255.255.9:9/v1";
