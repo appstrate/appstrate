@@ -59,9 +59,12 @@ export const SEARCH_TOGGLE_CLASS =
 /** « New conversation » keeps its label clear of the search toggle laid over its right end. */
 export const NEW_CONVERSATION_BESIDE_SEARCH_CLASS = "desktop-pointer:pr-9 pr-12";
 
-/** The conversation search field of the sidebar (a filled field below `md`, 44 px tall there). */
+/**
+ * The conversation search field of the sidebar: a filled field with no border on every format, the
+ * rows' height (44 px on touch, 32 px under a mouse). The shared Input defaults to `md:text-sm`.
+ */
 export const SEARCH_INPUT_CLASS =
-  "pr-9 pl-7 text-base max-md:h-11 max-md:rounded-xl max-md:border-0 max-md:bg-muted max-md:focus-visible:ring-0 max-md:focus-visible:ring-offset-0 max-md:pl-10 max-md:shadow-none md:h-8 md:pr-7 md:py-0 md:text-base [&::-webkit-search-cancel-button]:hidden";
+  "bg-muted desktop-pointer:h-8 desktop-pointer:pl-7 desktop-pointer:pr-7 h-11 rounded-xl border-0 pr-11 pl-10 text-base shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 md:text-base [&::-webkit-search-cancel-button]:hidden";
 
 /** The user's bubble: the composer's size, so a message keeps its size when sent. */
 export const USER_MESSAGE_CLASS =

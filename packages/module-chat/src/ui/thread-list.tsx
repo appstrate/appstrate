@@ -264,7 +264,7 @@ export function ChatConversationList({
       )}
       {showSearch && searchOpen && (
         <div className="relative px-2 pt-2 pb-1 group-data-[collapsible=icon]:hidden">
-          <SearchIcon className="text-sidebar-foreground/50 pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2 max-md:left-6 max-md:size-4" />
+          <SearchIcon className="text-sidebar-foreground/50 desktop-pointer:left-4 desktop-pointer:size-3.5 pointer-events-none absolute top-1/2 left-6 size-4 -translate-y-1/2" />
           <SidebarInput
             ref={searchField}
             type="search"
@@ -293,9 +293,9 @@ export function ChatConversationList({
               setInput("");
               setSearchOpen(false);
             }}
-            className="text-sidebar-foreground/70 hover:text-sidebar-foreground absolute top-1/2 right-3.5 -translate-y-1/2 rounded-md p-0.5 max-md:right-1 max-md:p-3.5"
+            className="text-sidebar-foreground/70 hover:text-sidebar-foreground desktop-pointer:right-3.5 desktop-pointer:p-0.5 absolute top-1/2 right-1 -translate-y-1/2 rounded-md p-3.5"
           >
-            <XIcon className="size-3.5 max-md:size-4" />
+            <XIcon className="desktop-pointer:size-3.5 size-4" />
           </button>
         </div>
       )}
