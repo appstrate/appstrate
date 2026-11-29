@@ -76,6 +76,19 @@ export async function scheduleToolReviewNotifications(params: {
         connectionId === null
           ? holders
           : await usersReachingConnection(spaceId, connectionId, holders);
+      if (recipients.length === 0) {
+        logger.info("tool review reaches nobody", {
+          orgId,
+          spaceId,
+          packageId,
+          connectionId,
+          pendingTools: catalog
+            .filter((entry) => entry.status === "pending" && names.includes(entry.name))
+            .slice(0, 20)
+            .map((entry) => entry.name),
+        });
+        continue;
+      }
       await insertToolReviewNotifications({
         orgId,
         spaceId,

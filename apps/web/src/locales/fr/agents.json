@@ -316,6 +316,7 @@
   "integrationTools.withoutScopes_other": "{{count}} outils sans permission déclarée",
   "integrationTools.policy.review.title": "Outils à examiner",
   "integrationTools.policy.review.description": "Le serveur liste des outils que l’intégration ne déclare pas : ils restent indisponibles dans cet espace tant que leur définition n’est pas approuvée. Un outil épinglé (approuvé dans cet espace ou par l’organisation) dont le serveur a changé la définition attend aussi ici une nouvelle approbation. Approuver rend la définition affichée appelable par tous les agents de l’espace ; vérifiez-la ci-dessous. Ces décisions s’appliquent tout de suite et ne font pas partie du brouillon. Les indications « lecture seule » ou « destructif » viennent du serveur : elles ne sont pas vérifiées.",
+  "integrationTools.policy.review.scope": "Approuver porte sur la définition que le serveur affiche (nom, description, paramètres). Cela ne garantit pas ce que fait le serveur quand l'outil est appelé.",
   "integrationTools.policy.review.none": "Aucun outil à examiner.",
   "integrationTools.policy.review.changed": "Définition modifiée depuis l’approbation",
   "integrationTools.policy.review.hint.readOnly": "Lecture seule selon le serveur",

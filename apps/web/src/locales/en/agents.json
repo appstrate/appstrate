@@ -316,6 +316,7 @@
   "integrationTools.withoutScopes_other": "{{count}} tools without a declared permission",
   "integrationTools.policy.review.title": "Tools to review",
   "integrationTools.policy.review.description": "The server lists tools the integration does not declare: they stay unavailable in this space until their definition is approved. A pinned tool (approved in this space or by the organization) whose definition the server changed also waits here for a new approval. Approving makes the definition shown callable by every agent of the space, so check it below. These decisions apply immediately and are not part of the draft. The “read-only” and “destructive” hints come from the server: they are not verified.",
+  "integrationTools.policy.review.scope": "Approving covers the definition the server lists (name, description, parameters). It does not vouch for what the server does when the tool is called.",
   "integrationTools.policy.review.none": "No tool to review.",
   "integrationTools.policy.review.changed": "Definition changed since approval",
   "integrationTools.policy.review.hint.readOnly": "Read-only, as declared by the server",

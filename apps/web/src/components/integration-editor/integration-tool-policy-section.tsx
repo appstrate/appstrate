@@ -459,97 +459,104 @@ export function ToolPolicyView({
               {t("integrationTools.policy.review.none")}
             </p>
           ) : (
-            <ul className="flex flex-col gap-3">
-              {items.map((item) => {
-                const { fingerprint } = item;
-                return (
-                  <li
-                    key={`${item.name}:${item.fingerprint}`}
-                    className="flex flex-col gap-3 rounded-lg border p-4"
-                    data-testid={`tool-review-${item.name}`}
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="flex min-w-0 flex-col gap-1">
-                        <span className="text-sm font-medium break-words">{item.name}</span>
-                        {item.description && (
-                          // The whole description is in the definition below.
-                          <span className="text-muted-foreground line-clamp-3 text-sm break-words">
-                            {item.description}
-                          </span>
-                        )}
-                        <div className="flex flex-wrap items-center gap-2 empty:hidden">
-                          {item.approved && (
-                            <Badge variant="outline" className="w-fit">
-                              {t("integrationTools.policy.review.changed")}
-                            </Badge>
+            <>
+              <p className="text-muted-foreground mb-3 text-sm" data-testid="tool-review-scope">
+                {t("integrationTools.policy.review.scope")}
+              </p>
+              <ul className="flex flex-col gap-3">
+                {items.map((item) => {
+                  const { fingerprint } = item;
+                  return (
+                    <li
+                      key={`${item.name}:${item.fingerprint}`}
+                      className="flex flex-col gap-3 rounded-lg border p-4"
+                      data-testid={`tool-review-${item.name}`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <span className="text-sm font-medium break-words">{item.name}</span>
+                          {item.description && (
+                            // The whole description is in the definition below.
+                            <span className="text-muted-foreground line-clamp-3 text-sm break-words">
+                              {item.description}
+                            </span>
                           )}
-                          {/* The server's own claims about itself: labelled as such, never a verdict. */}
-                          {item.hints.readOnly && (
-                            <Badge variant="secondary" className="w-fit font-normal">
-                              {t("integrationTools.policy.review.hint.readOnly")}
-                            </Badge>
-                          )}
-                          {item.hints.destructive && (
-                            <Badge variant="destructive" className="w-fit font-normal">
-                              {t("integrationTools.policy.review.hint.destructive")}
-                            </Badge>
-                          )}
+                          <div className="flex flex-wrap items-center gap-2 empty:hidden">
+                            {item.approved && (
+                              <Badge variant="outline" className="w-fit">
+                                {t("integrationTools.policy.review.changed")}
+                              </Badge>
+                            )}
+                            {/* The server's own claims about itself: labelled as such, never a verdict. */}
+                            {item.hints.readOnly && (
+                              <Badge variant="secondary" className="w-fit font-normal">
+                                {t("integrationTools.policy.review.hint.readOnly")}
+                              </Badge>
+                            )}
+                            {item.hints.destructive && (
+                              <Badge variant="destructive" className="w-fit font-normal">
+                                {t("integrationTools.policy.review.hint.destructive")}
+                              </Badge>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex shrink-0 flex-wrap gap-2">
-                        {fingerprint !== null && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={busy(item.name)}
-                            aria-label={t("integrationTools.policy.aria.approve", {
-                              name: item.name,
-                            })}
-                            onClick={() => onApprove([{ name: item.name, fingerprint }])}
-                          >
-                            {pending("approve", item.name) && <Spinner />}
-                            {t("integrationTools.policy.approve")}
-                          </Button>
-                        )}
-                        {organization && fingerprint !== null && (
+                        <div className="flex shrink-0 flex-wrap gap-2">
+                          {fingerprint !== null && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={busy(item.name)}
+                              aria-label={t("integrationTools.policy.aria.approve", {
+                                name: item.name,
+                              })}
+                              onClick={() => onApprove([{ name: item.name, fingerprint }])}
+                            >
+                              {pending("approve", item.name) && <Spinner />}
+                              {t("integrationTools.policy.approve")}
+                            </Button>
+                          )}
+                          {organization && fingerprint !== null && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={busy(item.name)}
+                              aria-label={t("integrationTools.policy.aria.orgApprove", {
+                                name: item.name,
+                              })}
+                              onClick={() =>
+                                ask({ kind: "orgApprove", item: { name: item.name, fingerprint } })
+                              }
+                            >
+                              {organization.pending("approve", item.name) && <Spinner />}
+                              {t("integrationTools.policy.organization.approve")}
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             size="sm"
                             variant="outline"
                             disabled={busy(item.name)}
-                            aria-label={t("integrationTools.policy.aria.orgApprove", {
+                            aria-label={t("integrationTools.policy.aria.block", {
                               name: item.name,
                             })}
-                            onClick={() =>
-                              ask({ kind: "orgApprove", item: { name: item.name, fingerprint } })
-                            }
+                            onClick={() => ask({ kind: "block", name: item.name })}
                           >
-                            {organization.pending("approve", item.name) && <Spinner />}
-                            {t("integrationTools.policy.organization.approve")}
+                            {pending("block", item.name) && <Spinner />}
+                            {t("integrationTools.policy.block")}
                           </Button>
-                        )}
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={busy(item.name)}
-                          aria-label={t("integrationTools.policy.aria.block", { name: item.name })}
-                          onClick={() => ask({ kind: "block", name: item.name })}
-                        >
-                          {pending("block", item.name) && <Spinner />}
-                          {t("integrationTools.policy.block")}
-                        </Button>
+                        </div>
                       </div>
-                    </div>
-                    {/* Many cards: only a changed definition, the one worth a diff, opens by itself. */}
-                    <DefinitionCompare
-                      item={item}
-                      defaultOpen={items.length <= 3 || item.approved !== null}
-                    />
-                  </li>
-                );
-              })}
-            </ul>
+                      {/* Many cards: only a changed definition, the one worth a diff, opens by itself. */}
+                      <DefinitionCompare
+                        item={item}
+                        defaultOpen={items.length <= 3 || item.approved !== null}
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
           )}
         </section>
       )}

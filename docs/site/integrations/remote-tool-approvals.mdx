@@ -58,7 +58,7 @@ Tools in `hidden_tools` (and the connect and login tools the platform keeps out 
 
 ## Approve a tool
 
-Open the integration, then its **Tools** tab. Under **Tools to review** are the tools the server lists that the package does not declare, and the approved ones whose definition changed (**Definition changed since approval**). **View the definition** shows what the server lists, next to the approved one when there is one. **Approve** accepts that exact definition, identified by its fingerprint.
+Open the integration, then its **Tools** tab. Under **Tools to review** are the tools the server lists that the package does not declare, and the approved ones whose definition changed (**Definition changed since approval**). **View the definition** shows what the server lists, next to the approved one when there is one. **Approve** accepts that exact definition, identified by its fingerprint. An approval covers the definition the server lists, not what the server does when the tool is called.
 
 - A tool that no snapshot contains cannot be reviewed: read the server again first.
 - If the definition changed between your review and your click, the approval is refused (`tool_snapshot_stale`): review the new one.

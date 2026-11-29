@@ -101,6 +101,15 @@ describe("ToolPolicyView review", () => {
     expect(html).toContain("Définition actuelle");
   });
 
+  it("says that an approval covers the listed definition, not what the server does", () => {
+    const { html } = view(
+      { listed: [{ name: "search", fingerprint: "b", definition: {} }], approvals: [], blocks: [] },
+      [{ name: "search", status: "pending" }],
+    );
+    expect(html).toContain("Cela ne garantit pas ce que fait le serveur");
+    expect(view(empty, []).html).not.toContain("Cela ne garantit pas ce que fait le serveur");
+  });
+
   it("shows a first definition as a JSON tree, with no diff", () => {
     const item = {
       name: "search",
