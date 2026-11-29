@@ -353,22 +353,6 @@
   border-radius: 0.5rem;
 }
 
-/* Dialogs and sheets stack: settings and the catalogue are overlays, and their
-   pages open dialogs of their own. A nested dialog's backdrop is transparent
-   (it is kept only to catch the click that closes it, see
-   `DIALOG_OVERLAY_CLASS`); the dialog underneath dims instead, so it reads as
-   behind without turning the margin nearly black under a second
-   `bg-black/80`. Unlayered on purpose: no utility expresses a pseudo-element
-   keyed on that state for every dialog popup at once. */
-[data-nested-dialog-open]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background-color: rgb(0 0 0 / 0.5);
-  pointer-events: none;
-}
-
 /* Without scroll-driven animations (Firefox stable), shadcn's `scroll-fade-*`
    falls back to a static fade on both edges, whatever the scroll position,
    marking edges that hide nothing. No fade there instead: the row or the

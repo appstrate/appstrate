@@ -19,12 +19,16 @@ const DialogClose = DialogPrimitive.Close;
 /**
  * The backdrop of a dialog, a sheet and an alert dialog. Base UI unmounts the dialog when its
  * popup's animation ends, not its backdrop's: a backdrop whose fade ends first holds its last
- * frame, or it flashes back to opaque until then. A nested dialog keeps its backdrop
- * (`forceRender`), the element its outside press must land on, drawn transparent: the dialog
- * underneath dims instead (`[data-nested-dialog-open]`).
+ * frame, or it flashes back to opaque until then.
+ *
+ * A nested dialog keeps its backdrop (`forceRender`): its outside press lands there, and it dims
+ * the dialog underneath as a layer of its own, over that dialog's border and stacked content
+ * alike. Under it the outer backdrop lightens, so the margin stays as dark as with one dialog:
+ * 1 − (1 − 0.6) × (1 − 0.5) = 0.8. It fades only into that state, alongside the nested fade-in:
+ * a `Modal` unmounts at once on close, and the backdrop must darken back in the same frame.
  */
 export const DIALOG_OVERLAY_CLASS =
-  "data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards data-open:fade-in-0 fixed inset-0 z-50 bg-black/80 [&:has(~[data-nested])]:bg-transparent";
+  "data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards data-open:fade-in-0 fixed inset-0 z-50 bg-black/80 [&:has(~[data-nested-dialog-open])]:bg-black/60 [&:has(~[data-nested-dialog-open])]:transition-colors [&:has(~[data-nested])]:bg-black/50";
 
 function DialogOverlay({ className, ...props }: WithClassName<DialogPrimitive.Backdrop.Props>) {
   return (
