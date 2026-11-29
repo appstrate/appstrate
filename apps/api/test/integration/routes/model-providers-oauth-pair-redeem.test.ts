@@ -34,6 +34,7 @@ import { getModelProvider } from "../../../src/services/model-providers/registry
 import { listCatalogModels } from "../../../src/services/model-catalog.ts";
 import { updateModelConfig } from "../../../src/services/model-configs.ts";
 import { seedModelConfigFor } from "../../helpers/seed.ts";
+import { configProviderOf } from "../../../src/services/model-providers/credential-chain.ts";
 
 const app = getTestApp();
 
@@ -349,5 +350,101 @@ describe("POST /api/model-providers-oauth/pair/redeem — reported model list", 
     expect(redeem.status).toBe(200);
     const { available_model_ids } = (await redeem.json()) as { available_model_ids: string[] };
     expect(available_model_ids).toContain("claude-opus-5");
+  });
+});
+
+/**
+ * A subscription pairing that names no configuration, while the organization holds several of
+ * the provider's family: the mint and the redeem pick the one of the connection's side, and
+ * refuse when that leaves more than one.
+ */
+describe("POST /api/model-providers-oauth/pair/redeem — several configurations of the family", () => {
+  let ctx: TestContext;
+
+  beforeAll(() => seedTestModelProviders());
+  afterAll(() => seedTestModelProviders());
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext();
+  });
+
+  const SUBSCRIPTION = {
+    providerId: "claude-code",
+    access_token: "sk-ant-oat-fake",
+    refresh_token: "sk-ant-ort-fake",
+    expiresAt: Date.now() + 3600_000,
+  };
+
+  async function addConfig(providedBy: "organization" | "members"): Promise<string> {
+    const res = await app.request("/api/model-configs", {
+      method: "POST",
+      headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        provider_id: configProviderOf("claude-code"),
+        provided_by: providedBy,
+      }),
+    });
+    expect(res.status, await res.clone().text()).toBe(201);
+    return ((await res.json()) as { id: string }).id;
+  }
+
+  async function redeem(token: string): Promise<Response> {
+    return app.request("/api/model-providers-oauth/pair/redeem", {
+      method: "POST",
+      headers: bearerHeaders(token),
+      body: JSON.stringify(SUBSCRIPTION),
+    });
+  }
+
+  async function configOf(credentialId: string): Promise<string | null> {
+    const [row] = await db
+      .select({ configId: modelProviderCredentials.configId })
+      .from(modelProviderCredentials)
+      .where(eq(modelProviderCredentials.id, credentialId));
+    return row!.configId;
+  }
+
+  it("lands each side's subscription in that side's configuration", async () => {
+    const org = await addConfig("organization");
+    const members = await addConfig("members");
+
+    for (const [ownerType, expected] of [
+      ["org", org],
+      ["user", members],
+    ] as const) {
+      const pairing = await mintPairing(ctx, "claude-code", { ownerType });
+      const res = await redeem(pairing.token);
+      expect(res.status, await res.clone().text()).toBe(200);
+      const { credentialId } = (await res.json()) as { credentialId: string };
+      expect(await configOf(credentialId)).toBe(expected);
+    }
+  });
+
+  it("refuses the mint with 409 model_config_ambiguous when the side holds several", async () => {
+    await addConfig("organization");
+    await addConfig("organization");
+    const res = await app.request("/api/model-providers-oauth/pairing", {
+      method: "POST",
+      headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ providerId: "claude-code", owner_type: "org" }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "model_config_ambiguous", config_count: 2 });
+  });
+
+  it("refuses the redeem when a second configuration of the side appeared after the mint", async () => {
+    await addConfig("organization");
+    const pairing = await mintPairing(ctx, "claude-code", { ownerType: "org" });
+    await addConfig("organization");
+
+    const res = await redeem(pairing.token);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "model_config_ambiguous", config_count: 2 });
+    const stored = await db
+      .select({ id: modelProviderCredentials.id })
+      .from(modelProviderCredentials)
+      .where(eq(modelProviderCredentials.orgId, ctx.orgId));
+    expect(stored).toHaveLength(0);
   });
 });
