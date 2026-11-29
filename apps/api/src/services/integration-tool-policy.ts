@@ -2,7 +2,7 @@
 
 /**
  * The decisions on the tools of a remote integration, for one space or for the whole organization:
- * which definitions are approved for undeclared tools, and which tools are blocked. One
+ * which definitions are approved (pinned), and which tools are blocked. One
  * implementation for both levels; reads judge against the stored snapshots (a space's: those of
  * the connections the detail view uses; the organization's: all of them); every write is one the
  * dashboard makes for a person.
@@ -10,11 +10,7 @@
 
 import { and, count, desc, eq, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
-import {
-  allowsUndeclaredTools,
-  hiddenToolNames,
-  resolveEffectiveToolSelection,
-} from "@appstrate/core/integration";
+import { hiddenToolNames, resolveEffectiveToolSelection } from "@appstrate/core/integration";
 import {
   MAX_APPROVED_FINGERPRINTS_PER_TOOL,
   OBSERVED_TOOLS_MAX_COUNT,
@@ -36,10 +32,11 @@ import {
 } from "./integration-connections.ts";
 import { readIntegrationManifestForConnect } from "./integration-service.ts";
 import {
+  approvedToolStanding,
   atLevel,
-  currentlyApprovedToolNames,
   declaredToolNames,
   holdingAt,
+  isClosedRemoteCatalog,
   loadToolSpacePolicy,
   namedToolSelection,
   readToolPolicyRows,
@@ -107,13 +104,8 @@ async function loadListedTools(target: ToolPolicyTarget) {
       else known.definition ??= definition;
     }
   }
-  return {
-    manifest,
-    listed,
-    // The tool names the manifest declares, and those the platform withholds from every surface.
-    declared: new Set(declaredToolNames(manifest)),
-    hidden: hiddenToolNames(manifest),
-  };
+  // The tool names the platform withholds from every surface.
+  return { listed, hidden: hiddenToolNames(manifest) };
 }
 
 /** What the level can review: the tools listed, and the approvals and blocks holding there. */
@@ -156,31 +148,17 @@ async function lockToolPolicy(tx: Tx, level: ToolPolicyLevel, packageId: string)
 }
 
 /**
- * Approves the current definition of undeclared tools at the target's level. Another fingerprint
- * of the same tool stays approved: two instances behind a templated URL each have theirs. Answers
- * the rows it added.
+ * Approves (pins) the current definition of listed tools at the target's level, declared or not,
+ * on a closed or an open catalog: from then on the tool runs only at an approved definition.
+ * Another fingerprint of the same tool stays approved: two instances behind a templated URL each
+ * have theirs. Answers the rows it added.
  */
 export async function approveTools(
   target: ToolPolicyTarget,
   tools: readonly { name: string; fingerprint: string }[],
   approvedBy: string,
 ): Promise<{ toolName: string; fingerprint: string }[]> {
-  const { manifest, listed, declared, hidden } = await loadListedTools(target);
-  if (allowsUndeclaredTools(manifest)) {
-    throw conflict(
-      "tool_catalog_open",
-      `Integration '${target.packageId}' allows undeclared tools: none needs an approval.`,
-      { tools: namesOf(tools) },
-    );
-  }
-  const alreadyDeclared = namesOf(tools.filter((t) => declared.has(t.name)));
-  if (alreadyDeclared.length > 0) {
-    throw conflict(
-      "tool_already_declared",
-      `The manifest already declares ${alreadyDeclared.join(", ")}: a declared tool needs no approval.`,
-      { tools: alreadyDeclared },
-    );
-  }
+  const { listed, hidden } = await loadListedTools(target);
   const withheld = namesOf(tools.filter((t) => hidden.has(t.name)));
   if (withheld.length > 0) {
     throw conflict(
@@ -375,7 +353,8 @@ export async function unblockTool(
 
 /**
  * `<integrationId>:<tool>` for each tool an agent selects that only this space's approval makes
- * usable: what an export carries out of the space without the approval that backs it. The
+ * usable at all (undeclared, on a closed remote catalog): what an export carries out of the space
+ * without the approval that backs it. A pinned declared tool runs elsewhere without one. The
  * selection is the one a run spawns with ({@link namedToolSelection}): a wildcard on a closed
  * remote catalog names every approved tool, and `default_tools` stand when the agent wrote none.
  */
@@ -387,17 +366,18 @@ export async function selectedApprovedTools(
     parseManifestIntegrations(agentManifest).map(async (entry) => {
       const read = await readIntegrationManifestForConnect(scope, entry.id);
       if (!read.ok) return [];
-      // Judged: an open catalog, a declared or a hidden tool stands on no approval.
+      if (!isClosedRemoteCatalog(read.manifest)) return [];
       const policy = await loadToolSpacePolicy(scope, entry.id, read.manifest);
-      const approved = await currentlyApprovedToolNames({
+      const { standing } = await approvedToolStanding({
         orgId: scope.orgId,
         packageId: entry.id,
         manifest: read.manifest,
         policy,
       });
+      const declared = new Set(declaredToolNames(read.manifest));
       const selection = resolveEffectiveToolSelection(entry.tools, read.manifest);
       return namedToolSelection(read.manifest, selection, policy)
-        .filter((tool) => approved.has(tool))
+        .filter((tool) => standing.has(tool) && !declared.has(tool))
         .map((tool) => `${entry.id}:${tool}`);
     }),
   );

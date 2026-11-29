@@ -169,9 +169,10 @@ interface McpHostUpstream {
    */
   blockedTools?: readonly string[];
   /**
-   * Approved definitions of the undeclared tools of a closed catalog (name → fingerprints, `[]` =
-   * none approved). A listed tool in the map is exposed only when the fingerprint of its RAW
-   * definition is among them; a tool absent from the map (every declared tool) is never gated.
+   * Approved definitions of the gated tools (name → fingerprints, `[]` = none approved): every
+   * selected tool holding an approval, and the undeclared tools of a closed catalog. A listed tool
+   * in the map is exposed only when the fingerprint of its RAW definition is among them; a tool
+   * absent from the map is never gated.
    */
   approvedToolFingerprints?: Readonly<Record<string, readonly string[]>>;
   /**
@@ -439,7 +440,7 @@ export class McpHost {
       seenNames.add(tool.name);
       const exclusion = toolExclusion(tool.name, allowlist, hiddenSet, blockedSet);
       if (exclusion === null) {
-        // Only a tool with an approved entry is fingerprinted (declared and open catalogs have none).
+        // Only a tool with an entry in the map is fingerprinted.
         // Own-property lookup: a tool named `constructor` must not resolve to Object.prototype.
         const fingerprints = upstream.approvedToolFingerprints;
         const approved =

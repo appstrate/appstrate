@@ -640,13 +640,19 @@ const toolCatalogEntrySchema = {
       type: "string",
       enum: ["available", "missing", "pending", "blocked"],
       description:
-        "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists an undeclared tool (or a new definition of an approved one) on a closed catalog and neither the space nor the organization approved it. `blocked`: the space or the organization refuses it, whatever its definition (`blocked_at`).",
+        "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool holding an approval (the space's or the organization's), declared or not, only at definitions nobody approved; or an undeclared tool of a closed catalog that nobody approved. `blocked`: the space or the organization refuses it, whatever its definition (`blocked_at`).",
     },
     blocked_at: {
       type: "string",
       enum: ["space", "organization"],
       description:
         "A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block.",
+    },
+    approval_level: {
+      type: "string",
+      enum: ["space", "organization"],
+      description:
+        "A tool holding an approval only: who approved the definition in use (of a definition the server lists, else of any). `organization`: an organization approval, which holds in every space (it wins when both levels approved). `space`: this space's own.",
     },
     origin: {
       type: "string",
@@ -657,7 +663,7 @@ const toolCatalogEntrySchema = {
     modified: {
       type: "boolean",
       description:
-        "Declared tool: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it). Approved undeclared tool: a listed definition is not one the space approved.",
+        "A tool holding an approval, declared or not: a listed definition is not one the space or the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it).",
     },
     policy: {
       type: "object",
@@ -997,7 +1003,7 @@ export const approveToolsRequestBody = {
 /** The refusals of a tool-policy approval, at either level. */
 export const approveTools409 = {
   description:
-    "`tool_snapshot_stale` — the server no longer lists the named tools (`tools`) at that fingerprint: refresh the snapshot and review again; `tool_definition_unavailable` — the listed definition of the named tools (`tools`) was too large to keep, so it cannot be reviewed nor approved; `tool_approvals_limit` — the named tools (`tools`) would exceed 32 approved definitions. Refusals by the manifest's state: `tool_already_declared` — the manifest declares the named tools (`tools`): a declared tool needs no approval; `tool_catalog_open` — the integration allows undeclared tools (none needs an approval; `tools` names the request's tools); `tool_hidden` — the named tools (`tools`) are ones the platform hides (`hidden_tools`, the connect tool).",
+    "`tool_snapshot_stale` — the server no longer lists the named tools (`tools`) at that fingerprint: refresh the snapshot and review again; `tool_definition_unavailable` — the listed definition of the named tools (`tools`) was too large to keep, so it cannot be reviewed nor approved; `tool_approvals_limit` — the named tools (`tools`) would exceed 32 approved definitions; `tool_hidden` — the named tools (`tools`) are ones the platform hides (`hidden_tools`, the connect tool), and cannot be approved.",
   headers: STD_RESPONSE_HEADERS,
   content: problemJson,
 } as const;
@@ -1685,7 +1691,7 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Read what the space decided about the integration's tools",
       description:
-        "What a space can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) the caller's connections last listed (`definition` is null for a tool past the snapshot's size cap), the `approvals` of undeclared tools' definitions (several fingerprints per tool may coexist) and the `blocks` holding in the space: its own and the organization's, each row's `level` saying which. Requires `integrations:read`.",
+        "What a space can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) the caller's connections last listed (`definition` is null for a tool past the snapshot's size cap), the `approvals` (pinned definitions, several fingerprints per tool may coexist) and the `blocks` holding in the space: its own and the organization's, each row's `level` saying which. Requires `integrations:read`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1710,9 +1716,9 @@ export const integrationsPaths = {
     post: {
       operationId: "approveIntegrationTools",
       tags: ["Integrations"],
-      summary: "Approve the current definition of undeclared tools in the space",
+      summary: "Approve (pin) the current definition of tools in the space",
       description:
-        "Approves each `{ name, fingerprint }` as the server last listed it, for an undeclared tool of the integration, in this space. Another fingerprint already approved for the same tool stays approved; an organization approval holds here too. Requires `integrations:configure` and a dashboard session. Audited as `integration.tool.approved`, one event per tool newly approved. Rate limited to 30 requests per minute.",
+        "Approves each `{ name, fingerprint }` as the server last listed it, in this space, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: from then on the tool runs here only at an approved definition, and an undeclared tool of a closed catalog runs at all. Another fingerprint already approved for the same tool stays approved; an organization approval holds here too. Requires `integrations:configure` and a dashboard session. Audited as `integration.tool.approved`, one event per tool newly approved. Rate limited to 30 requests per minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

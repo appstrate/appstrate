@@ -432,6 +432,7 @@ function IntegrationToolPanel({ packageId, spaceId, entry, onChange }: Integrati
                 origin: tool.origin,
                 modified: tool.modified,
                 blocked_at: tool.blocked_at,
+                approval_level: tool.approval_level,
                 scopesUnknown:
                   hasOAuthAuth(detail.auths) &&
                   isToolWithoutPermission({ status: tool.status, permissions }),

@@ -12,7 +12,6 @@ import { isToolsWildcard } from "@appstrate/core/dependencies";
 import {
   allowsUndeclaredTools,
   hiddenToolNames,
-  judgeToolApprovals,
   resolveIntegrationToolCatalog,
   type IntegrationManifest,
   type IntegrationToolCatalogEntry,
@@ -93,6 +92,7 @@ async function readRawToolPolicyForSpaces(
       id,
       {
         approvals: [] as { tool_name: string; fingerprint: string }[],
+        organizationApprovals: [] as { tool_name: string; fingerprint: string }[],
         blocks: new Set<string>(),
         organizationBlocks: new Set<string>(),
       },
@@ -138,6 +138,7 @@ async function readRawToolPolicyForSpaces(
     for (const policy of holders(spaceId)) {
       if (!policy.approvals.some((a) => a.tool_name === tool_name && a.fingerprint === fingerprint))
         policy.approvals.push({ tool_name, fingerprint });
+      if (spaceId === null) policy.organizationApprovals.push({ tool_name, fingerprint });
     }
   }
   for (const { spaceId, tool_name } of blocks) {
@@ -151,6 +152,7 @@ async function readRawToolPolicyForSpaces(
       id,
       {
         approvals: p.approvals,
+        organizationApprovals: p.organizationApprovals,
         blocks: [...p.blocks],
         organizationBlocks: [...p.organizationBlocks],
       },
@@ -208,15 +210,15 @@ export async function readToolPolicyRows(
 }
 
 /**
- * Judges a stored policy for every reader: an approval of a tool the manifest declares or hides,
- * or of any tool of an open catalog, stands for nothing (the manifest wins, even over an approval
- * recorded before it changed).
+ * Judges a stored policy for every reader: an approval of a tool the manifest hides stands for
+ * nothing (the manifest wins, even over an approval recorded before it changed).
  */
 export function judgeToolSpacePolicy(
   raw: ToolSpacePolicy,
   manifest: IntegrationManifest,
 ): ToolSpacePolicy {
-  return { ...raw, approvals: judgeToolApprovals(manifest, raw.approvals) };
+  const hidden = hiddenToolNames(manifest);
+  return { ...raw, approvals: raw.approvals.filter((a) => !hidden.has(a.tool_name)) };
 }
 
 /**
@@ -304,12 +306,12 @@ export function approvedFingerprintsByTool(policy: ToolSpacePolicy): Map<string,
   return byTool;
 }
 
-/** The undeclared tools the space approved a definition of, blocked or not. */
+/** The tools the space approved a definition of, blocked or not. */
 export function allApprovedToolNames(policy: ToolSpacePolicy): Set<string> {
   return new Set(policy.approvals.map((a) => a.tool_name));
 }
 
-/** The undeclared tools the space approved a definition of and does not block. */
+/** The tools the space approved a definition of and does not block. */
 export function unblockedApprovedToolNames(policy: ToolSpacePolicy): Set<string> {
   const blocked = new Set(policy.blocks);
   return new Set([...allApprovedToolNames(policy)].filter((name) => !blocked.has(name)));
@@ -319,7 +321,7 @@ export function unblockedApprovedToolNames(policy: ToolSpacePolicy): Set<string>
 export const declaredToolNames = (manifest: IntegrationManifest): string[] =>
   resolveIntegrationToolCatalog({ integration: manifest }).map((e) => e.name);
 
-/** A remote server whose undeclared tools need a space approval. */
+/** A remote server whose undeclared tools need an approval to run at all. */
 export const isClosedRemoteCatalog = (manifest: IntegrationManifest): boolean =>
   manifest.source?.kind === "remote" && !allowsUndeclaredTools(manifest);
 
@@ -337,10 +339,11 @@ export function namedToolSelection(
   if (!isToolsWildcard(selection)) return selection ?? [];
   if (!isClosedRemoteCatalog(manifest)) return [];
   const platformTools = syntheticToolNames(manifest);
-  return [
-    ...declaredToolNames(manifest),
-    ...[...unblockedApprovedToolNames(policy)].slice(0, OBSERVED_TOOLS_MAX_COUNT),
-  ].filter((name) => !platformTools.has(name));
+  const declared = declaredToolNames(manifest);
+  const approved = [...unblockedApprovedToolNames(policy)].filter((n) => !declared.includes(n));
+  return [...declared, ...approved.slice(0, OBSERVED_TOOLS_MAX_COUNT)].filter(
+    (name) => !platformTools.has(name),
+  );
 }
 
 type EffectiveToolStatus = "available" | "missing" | "pending" | "blocked";
@@ -352,17 +355,21 @@ export interface EffectiveToolEntry extends IntegrationToolCatalogEntry {
   status: EffectiveToolStatus;
   origin: EffectiveToolOrigin;
   /**
-   * Declared tool: a listing carries a definition that changed since first seen (a signal only,
-   * nothing acknowledges it). Undeclared approved tool: a listed fingerprint is not approved.
+   * A tool holding an approval: a listed fingerprint is not approved. A declared tool holding none:
+   * a listing carries a definition that changed since first seen (a signal only).
    */
   modified: boolean;
   /** A `blocked` tool: who blocked it (the organization when both levels did). */
   blocked_at?: ToolPolicyLevelName;
+  /** A tool holding an approval: who approved the definition in use (the organization when both did). */
+  approval_level?: ToolPolicyLevelName;
 }
 
 /** The decisions holding in a space on one integration's tools (its own and the organization's), judged against its manifest. */
 export interface ToolSpacePolicy {
   approvals: readonly { tool_name: string; fingerprint: string }[];
+  /** The subset of `approvals` the organization set. */
+  organizationApprovals: readonly { tool_name: string; fingerprint: string }[];
   /** Every tool blocked in the space, whichever level blocked it. */
   blocks: readonly string[];
   /** The subset of `blocks` the organization set: a space cannot lift them. */
@@ -390,9 +397,9 @@ interface ResolveEffectiveToolCatalogInput {
 
 /**
  * The catalog an agent can actually use in a space: the manifest's declared tools, plus the
- * undeclared ones the server lists, judged against the space's approvals and blocks.
- * Declared tools are never held back by a changed definition (`modified` only signals it);
- * on a closed catalog an undeclared tool needs an approval of its current fingerprint.
+ * undeclared ones the server lists, judged against the space's approvals and blocks. One rule: a
+ * listed tool holding an approval is available only at an approved definition; one holding none is
+ * available when declared or on an open catalog, pending otherwise.
  * Declared tools first in catalog order, the rest by name.
  */
 export function resolveEffectiveToolCatalog(
@@ -432,25 +439,30 @@ export function resolveEffectiveToolCatalog(
     const listed = listings.get(entry.name);
     let status: EffectiveToolStatus;
     let modified = false;
+    // The level of an approval of a listed definition; unlisted, of any approval of the tool.
+    const byOrganization = (policy?.organizationApprovals ?? []).some(
+      (a) =>
+        a.tool_name === entry.name &&
+        (!listed || listed.some((l) => l.fingerprint === a.fingerprint)),
+    );
+    const level = approvals.has(entry.name)
+      ? { approval_level: byOrganization ? ("organization" as const) : ("space" as const) }
+      : {};
     if (!listed) {
       status = absenceIsMissing ? "missing" : "available";
     } else {
       const approved = approvals.get(entry.name);
-      modified =
-        origin === "declared"
-          ? listed.some((l) => l.changed_at !== null)
-          : approved !== undefined && listed.some((l) => !approved.has(l.fingerprint));
-      if (origin === "declared" || open) {
-        status = "available";
-      } else if (approved && listed.some((l) => approved.has(l.fingerprint))) {
-        status = "available";
+      if (approved) {
+        modified = listed.some((l) => !approved.has(l.fingerprint));
+        status = listed.some((l) => approved.has(l.fingerprint)) ? "available" : "pending";
       } else {
-        status = "pending";
+        modified = origin === "declared" && listed.some((l) => l.changed_at !== null);
+        status = origin === "declared" || open ? "available" : "pending";
       }
     }
-    if (!blocked.has(entry.name)) return { ...entry, status, origin, modified };
+    if (!blocked.has(entry.name)) return { ...entry, status, origin, modified, ...level };
     const blocked_at = blockedByOrganization.has(entry.name) ? "organization" : "space";
-    return { ...entry, status: "blocked", origin, modified, blocked_at };
+    return { ...entry, status: "blocked", origin, modified, ...level, blocked_at };
   };
 
   const undeclared = [...new Set([...listings.keys(), ...approvals.keys()])]
@@ -503,19 +515,20 @@ export async function loadEffectiveToolCatalog(input: {
 }
 
 /**
- * The approved undeclared tools whose approval still stands: every one but those the stored
- * listings show only at definitions the space did not approve (the catalog's `pending`). What
- * an agent may name and an export reports, so neither counts an approval the server moved past.
- * A tool no listing shows keeps its approval: absence of evidence is not a changed definition.
+ * The approved tools split by whether their approval still stands: `moved` are those the stored
+ * listings show only at definitions the space did not approve (the catalog's `pending`), `standing`
+ * the rest. What an agent may name and an export reports, so neither counts an approval the server
+ * moved past. A tool no listing shows keeps its approval: absence of evidence is not a changed
+ * definition.
  */
-export async function currentlyApprovedToolNames(input: {
+export async function approvedToolStanding(input: {
   orgId: string;
   packageId: string;
   manifest: IntegrationManifest;
   policy: ToolSpacePolicy;
-}): Promise<Set<string>> {
+}): Promise<{ standing: Set<string>; moved: Set<string> }> {
   const approved = allApprovedToolNames(input.policy);
-  if (approved.size === 0) return approved;
+  if (approved.size === 0) return { standing: approved, moved: new Set() };
   const snapshots = await readPackageToolSnapshots(input);
   const catalog = resolveEffectiveToolCatalog({
     integration: input.manifest,
@@ -523,5 +536,6 @@ export async function currentlyApprovedToolNames(input: {
     snapshots,
   });
   const pending = new Set(catalog.filter((e) => e.status === "pending").map((e) => e.name));
-  return new Set([...approved].filter((name) => !pending.has(name)));
+  const moved = new Set([...approved].filter((name) => pending.has(name)));
+  return { standing: new Set([...approved].filter((name) => !moved.has(name))), moved };
 }

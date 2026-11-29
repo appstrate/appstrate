@@ -2,9 +2,9 @@
 
 /**
  * The verdict on a remote integration's tools, set where the tools are listed: each row of the
- * tools table carries its own approve / withdraw / block / unblock deeds (and the author's
- * « declare in the integration »), and the undeclared tools that wait for a review get a card with
- * the definition to read before approving. What the agents may call follows from it
+ * tools table carries its own pin / withdraw / block / unblock deeds (and the author's
+ * « declare in the integration »), and the tools that wait for a review (undeclared, or pinned at a
+ * definition the server changed) get a card with the definition to read before approving. What the agents may call follows from it
  * (`tool_catalog` statuses). The working space's decisions are for a reader who may configure the
  * integration in the space; the organization's, which hold in every space and which no space
  * lifts, for a holder of `org-integrations:configure`. An author editing the draft also declares
@@ -12,7 +12,7 @@
  */
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Ban, ChevronRight, ListPlus, Undo2, Unlock, FilePlus2 } from "lucide-react";
+import { Ban, ChevronRight, ListPlus, Pin, Undo2, Unlock, FilePlus2 } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { Badge } from "@appstrate/ui/components/badge";
 import {
@@ -85,6 +85,7 @@ type Approval = { name: string; fingerprint: string };
 type Confirm =
   | { kind: "block" | "revoke" | "orgBlock" | "orgRevoke"; name: string }
   | { kind: "orgApprove"; item: Approval }
+  | { kind: "orgPin"; name: string; items: Approval[] }
   | { kind: "approveAll"; items: Approval[] };
 
 /** One level's writes: what each tool's deeds call, and which wait. */
@@ -121,6 +122,11 @@ const CONFIRM_KEYS = {
     title: "integrationTools.policy.confirm.orgApprove.title",
     description: "integrationTools.policy.confirm.orgApprove.description",
     label: "integrationTools.policy.organization.approve",
+  },
+  orgPin: {
+    title: "integrationTools.policy.confirm.orgPin.title",
+    description: "integrationTools.policy.confirm.orgPin.description",
+    label: "integrationTools.policy.organization.pin",
   },
   orgRevoke: {
     title: "integrationTools.policy.confirm.orgRevoke.title",
@@ -260,6 +266,17 @@ export function ToolPolicyView({
   const blocked = new Set([...spaceBlocked, ...orgBlocked]);
   const busy = (name: string) => isBusy(name) || (organization?.isBusy(name) ?? false);
   const inCatalog = new Set(tools.map((tool) => tool.name));
+  const usable = new Set(
+    tools.filter((tool) => tool.status === "available").map((tool) => tool.name),
+  );
+  // Pinning a usable tool that holds no approval at that level approves the definitions listed
+  // now: it grants nothing more, so it lives on the row (approving one to grant it sits on its card).
+  const pinnable = (name: string, held: ReadonlySet<string>): Approval[] =>
+    usable.has(name) && !held.has(name)
+      ? (decided?.listed ?? [])
+          .filter((listed) => listed.name === name && listed.definition !== null)
+          .map((listed) => ({ name, fingerprint: listed.fingerprint }))
+      : [];
   const declarable = new Set(declaration ? declarableTools(tools) : []);
   const toDeclare = [...declarable].filter((name) => !declaration?.declared.has(name));
 
@@ -272,6 +289,8 @@ export function ToolPolicyView({
         return pending(target.kind, target.name);
       case "orgApprove":
         return organization?.pending("approve", target.item.name) ?? false;
+      case "orgPin":
+        return organization?.pending("approve", target.name) ?? false;
       case "orgBlock":
         return organization?.pending("block", target.name) ?? false;
       case "orgRevoke":
@@ -292,7 +311,7 @@ export function ToolPolicyView({
         testId: `tool-declare-${name}`,
       });
     }
-    // Approving lives on the review card only, beside the definition it makes callable.
+    // Approving to grant lives on the review card only, beside the definition it makes callable.
     if (!decided) return out;
     if (review) {
       if (spaceBlocked.has(name)) {
@@ -302,6 +321,17 @@ export function ToolPolicyView({
           icon: Unlock,
           disabled,
           onSelect: () => onUnblock(name),
+        });
+      }
+      const pin = pinnable(name, new Set([...approved, ...orgApproved]));
+      if (pin.length > 0) {
+        out.push({
+          id: "pin",
+          label: t("integrationTools.policy.pin"),
+          icon: Pin,
+          disabled,
+          onSelect: () => onApprove(pin),
+          testId: `tool-pin-${name}`,
         });
       }
       if (approved.has(name)) {
@@ -333,6 +363,16 @@ export function ToolPolicyView({
           icon: Unlock,
           disabled,
           onSelect: () => organization.onUnblock(name),
+        });
+      }
+      const orgPin = pinnable(name, orgApproved);
+      if (orgPin.length > 0) {
+        out.push({
+          id: "orgPin",
+          label: t("integrationTools.policy.organization.pin"),
+          icon: Pin,
+          disabled,
+          onSelect: () => ask({ kind: "orgPin", name, items: orgPin }),
         });
       }
       if (orgApproved.has(name)) {
@@ -536,6 +576,8 @@ export function ToolPolicyView({
               return onRevoke(confirm.name, close);
             case "orgApprove":
               return organization?.onApprove([confirm.item], close);
+            case "orgPin":
+              return organization?.onApprove(confirm.items, close);
             case "orgBlock":
               return organization?.onBlock(confirm.name, close);
             case "orgRevoke":

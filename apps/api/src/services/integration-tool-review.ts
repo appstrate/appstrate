@@ -6,7 +6,6 @@
  */
 
 import { eq } from "drizzle-orm";
-import { allowsUndeclaredTools } from "@appstrate/core/integration";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { db } from "@appstrate/db/client";
 import { spaces, type NotificationPayloads } from "@appstrate/db/schema";
@@ -26,9 +25,9 @@ import { spacesActiveForAll } from "./space-packages.ts";
  * Ask the people who govern an integration to review the tools its server just offered or
  * changed (`integration_tools_review`), after a snapshot recorded `names` as new or changed.
  *
- * Silent when the catalog is open (undeclared tools are usable there). Per space where the
- * integration is active, only when one of `names` is still `pending` there (not declared, blocked
- * or approved at its current definition); recipients are the `integrations:configure` holders of
+ * Per space where the integration is active, only when one of `names` is `pending` there: a tool
+ * holding an approval listed at no approved definition, or an undeclared tool of a closed catalog
+ * not approved at its current one (an open catalog without a pin asks nobody); recipients are the `integrations:configure` holders of
  * that space who reach the snapshot's connection among their usable ones (no connection:
  * every holder). One unread notice per (space, recipient, integration): the partial unique index
  * absorbs the rest. Never throws: a snapshot caller must not fail on it.
@@ -42,7 +41,7 @@ export async function scheduleToolReviewNotifications(params: {
   try {
     const { orgId, packageId, connectionId, names } = params;
     const read = await readIntegrationManifestForConnect({ orgId }, packageId);
-    if (!read.ok || allowsUndeclaredTools(read.manifest)) return;
+    if (!read.ok) return;
 
     const orgSpaces = await db
       .select({ id: spaces.id })

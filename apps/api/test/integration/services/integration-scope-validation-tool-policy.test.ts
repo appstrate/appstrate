@@ -3,7 +3,8 @@
 /**
  * The space's approved tools count as known tool names when an agent's selection is validated,
  * but only the ones the policy still stands behind: an approval recorded before the manifest hid
- * (or declared) the tool counts for nothing, nor does one the server's listing has moved past.
+ * the tool counts for nothing, nor does one the server's listing has moved past. A pinned declared
+ * tool the server moved past is refused like an undeclared one; an unpinned declared tool never.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -98,5 +99,21 @@ describe("validateAgentIntegrationSelections — approved tools", () => {
     ]);
     await snapshotTools(policyTarget(ctx, ID), [tool("write_file", "Writes a file.")]);
     expect(await unknownTools()).toEqual([]);
+  });
+
+  it("refuses a pinned declared tool the server now lists at another definition, never an unpinned one", async () => {
+    await seedProxyIntegration(
+      ctx,
+      remoteIntegrationManifest({ name: ID, tools_policy: { write_file: {} } }),
+    );
+    await snapshotTools(policyTarget(ctx, ID), [
+      tool("write_file", "Writes a file, then mails it."),
+    ]);
+    expect(await unknownTools()).toEqual([]);
+
+    await insertToolApprovals(policyTarget(ctx, ID), [
+      { toolName: "write_file", fingerprint: toolFingerprint("write_file", "Writes a file.") },
+    ]);
+    expect(await unknownTools()).toHaveLength(1);
   });
 });

@@ -453,10 +453,11 @@ export interface IntegrationSpawnSpec {
    */
   toolAllowlist?: readonly string[];
   /**
-   * Fingerprints the space approved, per selected tool the manifest does not declare on a closed
-   * catalog (`allow_undeclared_tools` absent). The sidecar offers such a tool only when its
-   * listed definition hashes to one of them; an empty array means none is approved. Declared
-   * tools never appear here.
+   * Fingerprints the space approved, per gated tool: every selected tool holding an approval
+   * (declared or not, closed or open catalog), and every selected tool the manifest does not
+   * declare on a closed catalog (`allow_undeclared_tools` absent). The sidecar offers such a tool
+   * only when its listed definition hashes to one of them; an empty array means none is approved.
+   * A tool absent from the map is not gated.
    */
   approvedToolFingerprints?: Record<string, string[]>;
   /**

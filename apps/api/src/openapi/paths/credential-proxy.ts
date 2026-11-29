@@ -1171,9 +1171,10 @@ export const credentialProxyPaths = {
             "with its `missing_scopes` for the tool; retry with one `id` in `connection_id`), " +
             "`needs_reconnection`, `pinned_connection_unavailable`, and under an enforced org " +
             "default that cannot bind `required_integration_unbound` (an empty set) or " +
-            "`connection_set_too_large`; `tool_definition_not_approved` — the tool is undeclared " +
-            "on a closed catalog and the server lists it at a definition this space did not " +
-            "approve (review it in the integration's settings); `insufficient_scopes` — the " +
+            "`connection_set_too_large`; `tool_definition_not_approved` — the tool holds an " +
+            "approval (this space's or the organization's) or is undeclared on a closed catalog, " +
+            "and the server lists it at a definition nobody approved (review it in the " +
+            "integration's settings); `insufficient_scopes` — the " +
             "connection lacks scopes the tool's `tools_policy` entry requires " +
             "(`errors[0].missing_scopes`, `required_scopes`, `auth_key`, `connection_id`, " +
             "`owned_by_actor`, `remedy`). With `X-Appstrate-Connect-Offers: 1` and " +
@@ -1226,7 +1227,7 @@ export const credentialProxyPaths = {
             "`encryption_key_unavailable` — the connection's stored credential is encrypted under " +
             "a key id missing from the platform's keyring; nothing was sent (`Proxy-Status` error " +
             "`proxy_configuration_error`); `tool_catalog_unavailable` — the server's catalog could " +
-            "not be read to judge an approved undeclared tool, nothing was sent; retry once a " +
+            "not be read to judge a tool holding an approval, nothing was sent; retry once a " +
             "listing reads it.",
           headers: PROXY_STATUS_HEADER,
           content: problemContent,

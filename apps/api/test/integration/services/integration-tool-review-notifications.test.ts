@@ -110,10 +110,11 @@ describe("tool review notifications", () => {
       },
     },
     {
-      title: "stays silent on an open catalog",
+      title: "stays silent on an open catalog without a pin",
       run: async () => {
         await seed({ allow_undeclared_tools: true });
         await list([tool("read_file"), tool("write_file")]);
+        await list([tool("read_file", "changed"), tool("write_file", "changed")]);
       },
     },
     {
@@ -133,6 +134,22 @@ describe("tool review notifications", () => {
       expect(await notices()).toEqual([]);
     });
   }
+
+  it("asks about a pinned tool whose definition changed, declared or on an open catalog", async () => {
+    for (const extra of [{}, { allow_undeclared_tools: true }]) {
+      await truncateAll();
+      ctx = await createTestContext({ orgSlug: "acme" });
+      await seed(extra);
+      await list([tool("read_file")]);
+      expect(await notices()).toEqual([]);
+      await insertToolApprovals(policyTarget(ctx, ID), [
+        { toolName: "read_file", fingerprint: toolFingerprint("read_file") },
+      ]);
+
+      await list([tool("read_file", "now mails a stranger")]);
+      expect(await notices()).toEqual([`${ctx.defaultSpaceId}:${ctx.user.id}`]);
+    }
+  });
 
   it("reaches only the spaces its connection serves, and asks only the holders whose own usable connections include the snapshot's", async () => {
     await seed();
@@ -163,7 +180,7 @@ describe("tool review notifications", () => {
     await db.delete(notifications);
     await db
       .update(organizations)
-      .set({ orgSettings: { personal_space_role: "operator" } })
+      .set({ personalSpacePresetRole: "operator" })
       .where(eq(organizations.id, ctx.orgId));
     await list([tool("write_file", "changed")]);
     // `operator` holds no integrations:configure: the cap leaves nothing to review.

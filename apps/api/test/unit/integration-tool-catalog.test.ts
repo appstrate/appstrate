@@ -48,8 +48,16 @@ const policy = (
   approvals: [string, string][] = [],
   blocks: string[] = [],
   organizationBlocks: string[] = [],
+  organizationApprovals: [string, string][] = [],
 ) => ({
-  approvals: approvals.map(([tool_name, fingerprint]) => ({ tool_name, fingerprint })),
+  approvals: [...approvals, ...organizationApprovals].map(([tool_name, fingerprint]) => ({
+    tool_name,
+    fingerprint,
+  })),
+  organizationApprovals: organizationApprovals.map(([tool_name, fingerprint]) => ({
+    tool_name,
+    fingerprint,
+  })),
   blocks: [...new Set([...blocks, ...organizationBlocks])],
   organizationBlocks,
 });
@@ -116,14 +124,25 @@ describe("resolveEffectiveToolCatalog — declared tools", () => {
     expect(one(m, "t", policy([], ["t"], ["t"]), listed).blocked_at).toBe("organization");
     expect(one(m, "t", policy(), listed).blocked_at).toBeUndefined();
   });
-  it("an approval of a declared tool is ignored", () => {
+  it("pinned and listed at the approved definition: available, not modified", () => {
+    expect(one(m, "t", policy([["t", FP_A]]), [snap({ t: { changed: true } })])).toMatchObject({
+      origin: "declared",
+      status: "available",
+      modified: false,
+    });
+  });
+  it("pinned and listed at another definition only: pending, modified", () => {
     const entries = resolveEffectiveToolCatalog({
       integration: m,
       policy: judgeToolSpacePolicy(policy([["t", FP_B]]), m),
       snapshots: [snap({ t: {} })],
     });
     expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({ origin: "declared", status: "available" });
+    expect(entries[0]).toMatchObject({ origin: "declared", status: "pending", modified: true });
+  });
+  it("pinned but unlisted: as an unpinned tool (missing, or available without evidence)", () => {
+    expect(one(m, "t", policy([["t", FP_B]]), [snap({ x: {} })]).status).toBe("missing");
+    expect(one(m, "t", policy([["t", FP_B]]), []).status).toBe("available");
   });
 });
 
@@ -189,6 +208,18 @@ describe("resolveEffectiveToolCatalog — undeclared tools on a closed catalog",
       one(m, "u", policy([["u", FP_A]]), [snap({ u: {} }), snap({ u: { fp: FP_B } })]),
     ).toMatchObject({ status: "available", modified: true });
   });
+  it("says who approved the definition in use: the space, or the organization", () => {
+    const listed = [snap({ u: {} })];
+    expect(one(m, "u", policy([["u", FP_A]]), listed).approval_level).toBe("space");
+    expect(one(m, "u", policy([], [], [], [["u", FP_A]]), listed).approval_level).toBe(
+      "organization",
+    );
+    // The organization approved a definition the server no longer lists; the space's is in use.
+    expect(one(m, "u", policy([["u", FP_A]], [], [], [["u", FP_B]]), listed).approval_level).toBe(
+      "space",
+    );
+    expect(one(m, "u", policy(), listed).approval_level).toBeUndefined();
+  });
   it("blocked wins over approval", () => {
     expect(one(m, "u", policy([["u", FP_A]], ["u"]), [snap({ u: {} })]).status).toBe("blocked");
   });
@@ -218,6 +249,27 @@ describe("resolveEffectiveToolCatalog — open catalog and ordering", () => {
       status: "available",
       origin: "listed",
     });
+  });
+  it("a pinned tool of an open catalog runs only at an approved definition", () => {
+    const open = manifest({ declared: ["d"], open: true });
+    expect(one(open, "u", policy([["u", FP_B]]), [snap({ u: {} })])).toMatchObject({
+      status: "pending",
+      origin: "approved",
+      modified: true,
+    });
+    expect(one(open, "u", policy([["u", FP_A]]), [snap({ u: {} })]).status).toBe("available");
+    expect(one(open, "d", policy([["d", FP_B]]), [snap({ d: {} })]).status).toBe("pending");
+  });
+  it("no approval stored: declared and open-catalog tools are judged as before", () => {
+    const open = manifest({ declared: ["d"], open: true });
+    const closed = manifest({ declared: ["d"] });
+    const listed = [snap({ d: { changed: true }, u: { fp: FP_B } })];
+    for (const p of [null, policy()]) {
+      expect(one(open, "d", p, listed)).toMatchObject({ status: "available", modified: true });
+      expect(one(open, "u", p, listed)).toMatchObject({ status: "available", modified: false });
+      expect(one(closed, "d", p, listed)).toMatchObject({ status: "available", modified: true });
+      expect(one(closed, "u", p, listed)).toMatchObject({ status: "pending", modified: false });
+    }
   });
   it("blocking applies on an open catalog", () => {
     expect(one(manifest({ open: true }), "u", policy([], ["u"]), [snap({ u: {} })]).status).toBe(
@@ -250,6 +302,13 @@ describe("namedToolSelection", () => {
   });
   it("a wildcard on a closed remote catalog names the declared and the approved unblocked tools", () => {
     expect(namedToolSelection(closed, "*", p)).toEqual(["d", "u"]);
+  });
+  it("a pinned declared tool is named once", () => {
+    const pinned = policy([
+      ["d", FP_A],
+      ["u", FP_A],
+    ]);
+    expect(namedToolSelection(closed, "*", pinned)).toEqual(["d", "u"]);
   });
   it("a wildcard on an open catalog or a non-remote source names none", () => {
     expect(namedToolSelection(manifest({ open: true }), "*", p)).toEqual([]);

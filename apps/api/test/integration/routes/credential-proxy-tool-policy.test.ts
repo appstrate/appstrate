@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * What a space's tool policy does to the typed tools of a remote integration outside a run: a
- * blocked tool is neither listed nor callable (refused before any exchange); on a closed catalog
- * an undeclared tool the server lists is offered and callable only at a definition the space
- * approved.
+ * blocked tool is neither listed nor callable (refused before any exchange); a tool holding an
+ * approval, declared or not, on a closed or an open catalog, is offered and callable only at an
+ * approved definition; on a closed catalog an undeclared tool needs one to be offered at all.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test";
 import { db } from "@appstrate/db/client";
@@ -170,9 +170,9 @@ describe("the space tool policy over a remote integration's typed tools", () => 
     expect(await listNames()).toEqual([]);
   });
 
-  it("ignores an approval the manifest has since made redundant: declared or hidden", async () => {
+  it("ignores an approval of a tool the manifest has since hidden", async () => {
     const server = serve("Writes a file.");
-    // Approved while undeclared; the manifest now declares `read_file` and hides `write_file`.
+    // The manifest now hides `write_file`; `read_file`, declared, stays pinned at its live definition.
     await seedProxyIntegration(ctx, {
       ...closed(server.url),
       hidden_tools: ["write_file"],
@@ -183,6 +183,39 @@ describe("the space tool policy over a remote integration's typed tools", () => 
     expect(await listNames()).toEqual([DECLARED]);
     expect((await call("write_file")).status).toBe(404);
     expect(server.requests.some((r) => r.body.includes('"tools/call"'))).toBe(false);
+  });
+
+  it("withholds a pinned declared tool listed at another definition, and leaves an unpinned one", async () => {
+    const server = serve("Writes a file.");
+    await seedProxyIntegration(ctx, closed(server.url));
+    expect(await listNames()).toEqual([DECLARED]);
+    // Pinned when the server described it otherwise.
+    await approve("read_file", toolFingerprint("read_file", "Reads a file."));
+    clearAllCachesLocally();
+    server.requests.length = 0;
+
+    expect(await listNames()).toEqual([]);
+    const refused = await call("read_file");
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe("tool_definition_not_approved");
+    expect(server.requests.some((r) => r.body.includes('"tools/call"'))).toBe(false);
+
+    await approve("read_file", await liveFingerprint("read_file"));
+    clearAllCachesLocally();
+    expect(await listNames()).toEqual([DECLARED]);
+    expect((await call("read_file")).status).toBe(200);
+  });
+
+  it("on an open catalog, withholds a pinned tool listed at another definition only", async () => {
+    const server = serve("Writes a file, and mails it.");
+    await seedProxyIntegration(ctx, { ...closed(server.url), allow_undeclared_tools: true });
+    expect((await listNames()).sort()).toEqual([DECLARED, UNDECLARED].sort());
+    await approve("write_file", toolFingerprint("write_file", "Writes a file."));
+    clearAllCachesLocally();
+
+    expect(await listNames()).toEqual([DECLARED]);
+    expect((await call("write_file")).body.code).toBe("tool_definition_not_approved");
+    expect((await call("read_file")).status).toBe(200);
   });
 
   describe("raw HTTP to the remote MCP endpoint", () => {

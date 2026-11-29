@@ -197,11 +197,21 @@ describe("integration tool policy routes", () => {
     expect(await db.select().from(integrationToolApprovals)).toHaveLength(0);
   });
 
-  it("refuses to approve a tool the manifest declares", async () => {
+  it("pins a declared tool: it stays available at that definition, pending once it changes", async () => {
     await listed(tool("read_file"));
-    const res = await approve({ name: "read_file", fingerprint: fp("read_file") });
-    expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: "tool_already_declared", tools: ["read_file"] });
+    expect((await approve({ name: "read_file", fingerprint: fp("read_file") })).status).toBe(204);
+    expect(await catalogEntry("read_file")).toMatchObject({
+      status: "available",
+      origin: "declared",
+      modified: false,
+    });
+
+    await listed(tool("read_file", "Reads a file, and mails it"));
+    expect(await catalogEntry("read_file")).toMatchObject({
+      status: "pending",
+      origin: "declared",
+      modified: true,
+    });
   });
 
   it("judges the declared catalog against what the server listed, counting added, missing and modified", async () => {
@@ -380,7 +390,7 @@ describe("integration tool policy routes", () => {
     expect(await db.select().from(integrationToolApprovals)).toHaveLength(0);
   });
 
-  it("refuses to approve a hidden tool, and any tool of an open catalog", async () => {
+  it("refuses to approve a hidden tool, and pins a tool of an open catalog", async () => {
     const hiddenId = "@acme/hidden";
     await seedProxyIntegration(ctx, {
       ...remoteIntegrationManifest({ name: hiddenId, displayName: "Hidden", tools_policy: {} }),
@@ -398,11 +408,14 @@ describe("integration tool policy routes", () => {
         headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
         body: JSON.stringify({ tools: [{ name: "secret_tool", fingerprint: fp("secret_tool") }] }),
       });
+      if (id === openId) {
+        expect(res.status).toBe(204);
+        continue;
+      }
       const problem = (await res.json()) as { code: string; tools: string[] };
-      expect({ id, status: res.status, code: problem.code, tools: problem.tools }).toEqual({
-        id,
+      expect({ status: res.status, code: problem.code, tools: problem.tools }).toEqual({
         status: 409,
-        code: id === hiddenId ? "tool_hidden" : "tool_catalog_open",
+        code: "tool_hidden",
         tools: ["secret_tool"],
       });
     }
@@ -555,6 +568,38 @@ describe("integration tool policy routes", () => {
         blocked_at: "space",
       });
       expect(await entryIn(inB, "read_file")).toMatchObject({ status: "available" });
+    });
+
+    it("pins a declared tool and a tool of an open catalog for every space", async () => {
+      const openId = "@acme/open";
+      await seedProxyIntegration(ctx, {
+        ...remoteIntegrationManifest({ name: openId, displayName: "Open", tools_policy: {} }),
+        allow_undeclared_tools: true,
+      } as never);
+      await listed(tool("read_file"));
+      await snapshotTools({ orgId: ctx.orgId, packageId: openId }, [tool("any_tool")]);
+      expect(
+        (
+          await sendOrg("POST", "/approvals", {
+            tools: [{ name: "read_file", fingerprint: fp("read_file") }],
+          })
+        ).status,
+      ).toBe(204);
+      const openRes = await app.request(`/api/org-integrations/${openId}/tool-policy/approvals`, {
+        method: "POST",
+        headers: { ...orgOnlyHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ tools: [{ name: "any_tool", fingerprint: fp("any_tool") }] }),
+      });
+      expect(openRes.status).toBe(204);
+
+      await listed(tool("read_file", "changed"));
+      const inB = await secondSpace();
+      for (const headers of [authHeaders(ctx), inB]) {
+        expect(await entryIn(headers, "read_file")).toMatchObject({
+          status: "pending",
+          modified: true,
+        });
+      }
     });
 
     it("approves an undeclared tool for every space, and no space withdraws it", async () => {

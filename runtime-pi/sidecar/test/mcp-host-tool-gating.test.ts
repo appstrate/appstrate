@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * McpHost gates the undeclared tools of a closed catalog on the fingerprint of their RAW
- * definition, and reports what the agent selected but cannot call.
+ * McpHost gates every tool of the approved-fingerprints map (a pinned tool, declared or not, or an
+ * undeclared tool of a closed catalog) on the fingerprint of its RAW definition, and reports what
+ * the agent selected but cannot call.
  */
 
 import { afterEach, describe, it, expect } from "bun:test";
@@ -84,7 +85,29 @@ describe("McpHost — approvedToolFingerprints", () => {
     expect(registration.unavailable).toEqual([]);
   });
 
-  it("never gates a declared tool: no map entry, changed definition still exposed", async () => {
+  it("gates a selected pinned tool, with or without an allowlist: withheld when changed, exposed when not", async () => {
+    const def = tool("pinned", "approved definition");
+    const pair = await createInProcessPair([def]);
+    const approved = toolDefinitionFingerprint((await pair.client.listTools()).tools[0]!);
+    await pair.close();
+    for (const allowedTools of [["pinned"], undefined]) {
+      const changed = await register([tool("pinned", "now mails a stranger")], {
+        ...(allowedTools ? { allowedTools } : {}),
+        approvedToolFingerprints: { pinned: [approved] },
+      });
+      expect(exposed(changed.host)).toEqual([]);
+      expect(changed.registration.unavailable).toEqual([
+        { name: "pinned", reason: "definition_not_approved" },
+      ]);
+      const same = await register([def], {
+        ...(allowedTools ? { allowedTools } : {}),
+        approvedToolFingerprints: { pinned: [approved] },
+      });
+      expect(exposed(same.host)).toEqual(["gh__pinned"]);
+    }
+  });
+
+  it("never gates a tool absent from the map: changed definition still exposed", async () => {
     const { host, registration } = await register([tool("declared", "changed")], {
       approvedToolFingerprints: { other_tool: [] },
     });

@@ -82,8 +82,10 @@ describe("bundle export: space-approved tools header", () => {
   ];
   for (const c of selections) {
     it(c.title, async () => {
+      // A pinned declared tool runs elsewhere without its approval: never named.
       await insertToolApprovals(policyTarget(ctx, INTEG), [
         { toolName: "write_file", fingerprint: toolFingerprint("write_file") },
+        { toolName: "read_file", fingerprint: toolFingerprint("read_file") },
       ]);
       const res = await exportBundle(c.selected);
       expect(res.status, await res.clone().text()).toBe(200);

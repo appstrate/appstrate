@@ -254,8 +254,8 @@ async function withConnectOffers(
 
 /**
  * The catalog's `"*"` selection, less the `api_call` tools the platform itself serves, and what the
- * space blocked. On a closed catalog a listed tool the manifest does not declare is offered only
- * at a definition the space approved; `listed` unread, only the declared tools are.
+ * space blocked. A tool holding an approval, declared or not, on a closed or an open catalog, is
+ * offered only when `listed` shows it at an approved definition; `listed` unread, never.
  */
 export function offeredRemoteToolNames(
   manifest: IntegrationManifest,
@@ -268,16 +268,13 @@ export function offeredRemoteToolNames(
     ...(open && listed ? { listedTools: listed } : {}),
   });
   const approved = approvedFingerprintsByTool(policy);
-  const approvedListed = open
-    ? []
-    : (listed ?? []).filter(
-        (tool) =>
-          tool.fingerprint !== undefined && approved.get(tool.name)?.includes(tool.fingerprint),
-      );
+  const approvedListed = (listed ?? []).filter(
+    (tool) => tool.fingerprint !== undefined && approved.get(tool.name)?.includes(tool.fingerprint),
+  );
   const synthetic = syntheticToolNames(manifest);
   const blocked = new Set(policy.blocks);
   return new Set(
-    [...catalog, ...approvedListed]
+    [...catalog.filter((entry) => !approved.has(entry.name)), ...approvedListed]
       .map((entry) => entry.name)
       .filter((name) => !synthetic.has(name) && !blocked.has(name)),
   );
@@ -582,15 +579,14 @@ export async function callRemoteTool(
     open ? [{ name: input.name }] : undefined,
     policy,
   );
-  // On a closed catalog, an undeclared tool the space approved is judged on the listing below
-  // (the policy is judged: an open catalog or a declared tool has no approvals).
-  const approvedUndeclared = unblockedApprovedToolNames(policy).has(input.name);
-  if (!offered.has(input.name) && !approvedUndeclared) {
+  // A tool holding an approval is judged on the listing below, declared or not.
+  const pinned = unblockedApprovedToolNames(policy).has(input.name);
+  if (!offered.has(input.name) && !pinned) {
     throw notFound(`Integration '${input.integrationId}' offers no tool named '${input.name}'`);
   }
   const resolved = await resolveRemoteConnection(input, manifest, input.name);
   const { connectionId, url } = resolved;
-  if (approvedUndeclared) {
+  if (pinned) {
     // The listing offers it only at a definition the space approved.
     const catalog = await listRemoteTools({ ...input, manifest, policy, resolved });
     if (!catalog.listed) {

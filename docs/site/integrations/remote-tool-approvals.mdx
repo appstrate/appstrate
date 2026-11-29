@@ -25,12 +25,12 @@ The **Tools** tab shows the date of the last read, how many tools were added, go
 
 In a space, every tool has a status and an origin.
 
-| Status      | Meaning                                                                                                                                                          |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `available` | The agent can select and call it.                                                                                                                                |
-| `missing`   | Declared or approved, but the server no longer lists it ("Not on the server at the last read"). Only judged from a complete listing.                             |
-| `pending`   | Waiting for an approval in this space ("Awaiting approval in this space"): an undeclared tool on a closed catalog, or an approved tool whose definition changed. |
-| `blocked`   | A person blocked it in this space ("Blocked in this space") or for the whole organization ("Blocked by the organization"); `blocked_at` says which.              |
+| Status      | Meaning                                                                                                                                                                            |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `available` | The agent can select and call it.                                                                                                                                                  |
+| `missing`   | Declared or approved, but the server no longer lists it ("Not on the server at the last read"). Only judged from a complete listing.                                               |
+| `pending`   | Waiting for an approval in this space ("Awaiting approval in this space"): an undeclared tool on a closed catalog, or an approved tool, declared or not, whose definition changed. |
+| `blocked`   | A person blocked it in this space ("Blocked in this space") or for the whole organization ("Blocked by the organization"); `blocked_at` says which.                                |
 
 | Origin     | Meaning                                                                                   |
 | ---------- | ----------------------------------------------------------------------------------------- |
@@ -38,7 +38,12 @@ In a space, every tool has a status and an origin.
 | `approved` | Not declared, but a person approved its definition in this space or for the organization. |
 | `listed`   | Not declared and not approved: the server lists it, nothing more.                         |
 
-A **declared** tool whose definition changes is only flagged "definition changed". It is never held back: the integration's author vouched for its name.
+One rule decides when an approval is needed:
+
+- **A tool that holds at least one approval**, in the space or for the organization, runs only in an approved definition. This holds for a declared tool and on an open catalog too: approving a tool pins its definition.
+- **An undeclared tool on a closed catalog** needs an approval to run at all.
+
+A tool that holds no approval and is declared, or listed on an open catalog, is usable as the server lists it. If a declared tool's definition changes, it is only flagged "definition changed".
 
 ## Closed and open catalogs
 
@@ -47,7 +52,7 @@ What happens to an undeclared tool depends on `allow_undeclared_tools` in the in
 | Catalog                                   | Undeclared tool                                                                                             |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | **Closed** (default)                      | Unavailable in a space until a person holding `integrations:configure` approves its exact definition there. |
-| **Open** (`allow_undeclared_tools: true`) | Usable without approval. Blocking still applies.                                                            |
+| **Open** (`allow_undeclared_tools: true`) | Usable without approval, unless someone pinned it by approving a definition. Blocking still applies.        |
 
 Tools in `hidden_tools` (and the connect and login tools the platform keeps out of reach) are never offered and can never be approved, whatever the catalog.
 
@@ -59,10 +64,13 @@ Open the integration, then its **Tools** tab. Under **Tools to review** are the 
 - If the definition changed between your review and your click, the approval is refused (`tool_snapshot_stale`): review the new one.
 - One tool can have several approved definitions, for instance when a templated server URL points each connection at its own instance. At most 32 per tool (`409 tool_approvals_limit`). **Withdraw approval** removes every approved definition of the tool, so to stay under the limit withdraw the tool, then approve the definition to keep.
 - A definition too large to be kept cannot be reviewed, so it cannot be approved (`tool_definition_unavailable`).
-- On an open catalog nothing needs an approval: approving is refused with `409 tool_catalog_open`.
-- A hidden tool cannot be approved (`409 tool_hidden`), and neither can a declared one (`409 tool_already_declared`).
+- A hidden tool cannot be approved (`409 tool_hidden`).
 
-A **Tools to review** notification goes to the holders of `integrations:configure` when a snapshot brings a new or changed undeclared tool that is still awaiting approval. It is sent only for a closed catalog and only in the spaces where the integration is active and the tool is pending (not declared, blocked, or already approved at its current definition). For a snapshot of a connection, only the holders who can use that connection are notified. Each person has at most one unread notice per space and integration: a new listing does not stack another.
+### Pin a definition
+
+A tool that needs no approval (a declared tool, or any tool of an open catalog) can still be approved: **Pin this definition** on its row approves the definition the server lists now, and **Pin for the organization** does it for every space. From then on the tool runs only in an approved definition: if the server changes it, the tool turns `pending` and appears under **Tools to review** until someone approves the new definition. **Withdraw approval** unpins it.
+
+A **Tools to review** notification goes to the holders of `integrations:configure` when a snapshot brings a new or changed tool that is awaiting approval: an undeclared tool on a closed catalog, or a pinned tool whose definition changed, on either catalog. It is sent only in the spaces where the integration is active and the tool is pending (not blocked, and not already approved at its current definition). An open catalog with no pinned tool notifies nobody. For a snapshot of a connection, only the holders who can use that connection are notified. Each person has at most one unread notice per space and integration: a new listing does not stack another.
 
 Approvals made in a space hold in that space only. To approve a tool in every space at once, approve it for the organization (see [Organization level](#organization-level)).
 
@@ -73,7 +81,7 @@ Approving is the space's decision. Declaring is the author's: it adds the tool t
 On the **Tools** tab of the integration editor, **Declare in the integration** (on a tool under **Tools to review** or **Undeclared tools**) adds one listed tool to the draft, and **Declare all listed tools** adds every tool the last read lists and the package does not declare yet. Both work from the recorded snapshot: read the server again first if none exists.
 
 - **Who**: anyone with write access to the integration in its home space. This is not the `integrations:configure` right that approving needs.
-- **Effect**: the tool is added to the draft only. Save the draft, then publish a version. From that version on the tool is declared everywhere the integration is active, with no per-space approval.
+- **Effect**: the tool is added to the draft only. Save the draft, then publish a version. From that version on the tool is declared everywhere the integration is active, with no per-space approval. Declaring does not remove an approval: a space or an organization that approved the tool keeps it pinned to its approved definitions.
 - **Approving instead**: approving makes the tool usable in this space only, and leaves the manifest untouched. Declaring, once published, covers the whole organization.
 - **Nothing is removed**: declaring only adds. A declared tool the server stops listing stays in the list as `missing`.
 

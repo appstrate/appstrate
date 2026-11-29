@@ -56,6 +56,7 @@ import type {
   ApiCallSpec,
   UnavailableToolReason,
 } from "@appstrate/core/sidecar-types";
+import { OBSERVED_TOOLS_MAX_COUNT } from "@appstrate/core/sidecar-types";
 
 import { UNAVAILABLE_INTEGRATION_REASONS } from "@appstrate/afps-runtime/bundle";
 import { isVariableTemplate } from "@appstrate/afps-shared/connection-variables";
@@ -68,6 +69,7 @@ import {
   namedToolSelection,
   declaredToolNames,
   loadToolSpacePolicy,
+  unblockedApprovedToolNames,
 } from "./integration-tool-catalog.ts";
 import {
   decryptStoredCredential,
@@ -392,9 +394,9 @@ async function resolveOne(
   // privilege: the catch-all tool is never auto-granted). `authorized_uris`
   // come from each api_call auth. Each api_call belongs to ONE auth: a spec
   // keeps only its connection's (below).
-  // What the space decided about this integration's tools: blocked ones are hidden, and on a
-  // closed remote catalog an undeclared tool the agent names is offered only at a definition the
-  // space approved (declared tools are never held back by a changed definition).
+  // What the space decided about this integration's tools: blocked ones are hidden, a tool holding
+  // an approval is offered only at an approved definition, and on a closed remote catalog an
+  // undeclared tool the agent names needs one to be offered at all.
   const policy = await loadToolSpacePolicy({ orgId, spaceId }, integrationId, manifest);
   const judgedConfigs = selectedApiCallConfigs(manifest, effectiveSelection).map((cfg) => ({
     cfg,
@@ -561,30 +563,46 @@ async function resolveOne(
   // their own, never named to the server.
   const platformTools = syntheticToolNames(manifest);
   const namedSelection = namedToolSelection(manifest, effectiveSelection, policy);
-  const approvedToolFingerprints = closedRemote
-    ? Object.fromEntries(
-        namedSelection
-          .filter((name) => !declaredNames.has(name))
-          .map((name) => [name, approvedByTool.get(name) ?? []]),
-      )
-    : {};
+  // Checked against an approved definition by the sidecar: every exposed tool holding an approval
+  // (under an open wildcard, every approved one), and every selected undeclared tool of a closed
+  // remote catalog (`[]`: none approved).
+  const gatedNames = (
+    wildcardSelection && !closedWildcard
+      ? [...unblockedApprovedToolNames(policy)]
+      : namedSelection.filter(
+          (name) => approvedByTool.has(name) || (closedRemote && !declaredNames.has(name)),
+        )
+  ).filter((name) => !platformTools.has(name));
+  const approvedToolFingerprints = Object.fromEntries(
+    gatedNames
+      .slice(0, OBSERVED_TOOLS_MAX_COUNT)
+      .map((name) => [name, approvedByTool.get(name) ?? []]),
+  );
+  // Past the bound a spec carries, a gated tool cannot be checked: it is withheld instead.
+  const uncheckable = gatedNames.slice(OBSERVED_TOOLS_MAX_COUNT);
   // The tools a spec exposes. A connection's login primitive is its auth's, never the agent's.
   // Blocked by the space, not hidden by the manifest: the sidecar reports them as such.
   // The `api_call` tools are removed above, never sent.
   const blockedTools = policy.blocks.filter((name) => !platformTools.has(name));
   const blockedSurface = blockedTools.length > 0 ? { blockedTools } : {};
+  const fingerprintSurface =
+    Object.keys(approvedToolFingerprints).length > 0 ? { approvedToolFingerprints } : {};
   const toolSurface = (loginToolName: string | undefined) => {
-    const hiddenTools = [...new Set(manifest.hidden_tools ?? [])];
+    const hiddenTools = [...new Set([...(manifest.hidden_tools ?? []), ...uncheckable])];
     if (wildcardSelection && !closedWildcard) {
       if (loginToolName && !hiddenTools.includes(loginToolName)) hiddenTools.push(loginToolName);
-      return { ...(hiddenTools.length > 0 ? { hiddenTools } : {}), ...blockedSurface };
+      return {
+        ...(hiddenTools.length > 0 ? { hiddenTools } : {}),
+        ...blockedSurface,
+        ...fingerprintSurface,
+      };
     }
     const toolAllowlist = namedSelection.filter((t) => t !== loginToolName);
     return {
       toolAllowlist,
       ...(hiddenTools.length > 0 ? { hiddenTools } : {}),
       ...blockedSurface,
-      ...(Object.keys(approvedToolFingerprints).length > 0 ? { approvedToolFingerprints } : {}),
+      ...fingerprintSurface,
     };
   };
 

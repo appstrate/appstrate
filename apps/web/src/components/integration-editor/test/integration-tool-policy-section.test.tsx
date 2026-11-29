@@ -291,6 +291,37 @@ describe("ToolPolicyView row actions", () => {
     expect(controls.rowActions({ name: "plain" }).some((action) => action.disabled)).toBe(false);
   });
 
+  it("pins a usable tool holding no approval at its listed definitions, from its row", () => {
+    const listedPolicy: ToolPolicy = {
+      ...policy,
+      listed: [
+        ...policy.listed,
+        { name: "plain", fingerprint: "p1", definition: {} },
+        { name: "plain", fingerprint: "p2", definition: {} },
+        { name: "plain", fingerprint: "big", definition: null },
+        { name: "approved", fingerprint: "p", definition: {} },
+      ],
+    };
+    const approved: { name: string; fingerprint: string }[][] = [];
+    const { ids, controls } = view(listedPolicy, tools, {
+      onApprove: (items) => approved.push(items),
+    });
+    expect(ids("plain")).toEqual(["pin", "block"]);
+    // Already pinned, or waiting for a review: no row pin.
+    expect(ids("approved")).toEqual(["revoke", "block"]);
+    expect(ids("waiting")).toEqual(["block"]);
+    controls
+      .rowActions({ name: "plain" })
+      .find((action) => action.id === "pin")
+      ?.onSelect?.();
+    expect(approved).toEqual([
+      [
+        { name: "plain", fingerprint: "p1" },
+        { name: "plain", fingerprint: "p2" },
+      ],
+    ]);
+  });
+
   it("offers no decision to a reader who cannot configure, nor before the policy is read", () => {
     expect(view(policy, tools, { review: false }).ids("waiting")).toEqual([]);
     expect(view(null, tools).ids("waiting")).toEqual([]);
@@ -338,6 +369,21 @@ describe("ToolPolicyView organization level", () => {
     expect(ids("org_ok")).toEqual(["block", "orgRevoke", "orgBlock"]);
     expect(ids("space_shut")).toEqual(["unblock", "orgBlock"]);
     expect(ids("waiting")).toEqual(["block", "orgBlock"]);
+  });
+
+  it("offers the organization's pin beside the space's, on a tool the organization has not approved", () => {
+    const listedPolicy: ToolPolicy = {
+      ...policy,
+      listed: [
+        ...policy.listed,
+        { name: "plain", fingerprint: "p1", definition: {} },
+        { name: "org_ok", fingerprint: "o", definition: {} },
+      ],
+    };
+    const rows: Row[] = [...tools, { name: "plain", status: "available", origin: "declared" }];
+    const { ids } = view(listedPolicy, rows, { organization: orgWrites() });
+    expect(ids("plain")).toEqual(["pin", "block", "orgPin", "orgBlock"]);
+    expect(ids("org_ok")).toEqual(["block", "orgRevoke", "orgBlock"]);
   });
 
   it("offers the organization's deeds alone to a reader who cannot decide for the space", () => {

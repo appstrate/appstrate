@@ -205,9 +205,9 @@ export const orgIntegrationsPaths = {
       operationId: "approveOrgIntegrationTools",
       "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
-      summary: "Approve the current definition of undeclared tools for the whole organization",
+      summary: "Approve (pin) the current definition of tools for the whole organization",
       description:
-        "Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for an undeclared tool of the integration: the approval holds in every space, and no space withdraws it. Another fingerprint already approved for the same tool stays approved. Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. " +
+        "Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at an approved definition, and no space withdraws it. Another fingerprint already approved for the same tool stays approved. Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. " +
         TOOL_POLICY_WRITE_NOTE,
       parameters: [...packageParams],
       requestBody: approveToolsRequestBody,

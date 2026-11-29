@@ -1341,31 +1341,6 @@ export function resolveIntegrationToolCatalog(
   return out;
 }
 
-/**
- * The approvals of a space that can still count for an integration: an approval of a tool the
- * manifest declares, of a name the platform withholds ({@link hiddenToolNames}), or on a catalog
- * that is open (`allow_undeclared_tools`, where nothing needs approving) is dropped. Generic over
- * the row: whatever else it carries is kept.
- */
-export function judgeToolApprovals<T extends { tool_name: string }>(
-  manifest: IntegrationManifest,
-  approvals: readonly T[],
-): T[] {
-  const counts = approvalCounts(manifest);
-  return approvals.filter((a) => counts(a.tool_name));
-}
-
-/** Whether an approval of the named tool can count: the rule {@link judgeToolApprovals} applies per name. */
-function approvalCounts(
-  manifest: IntegrationManifest,
-  catalog = resolveIntegrationToolCatalog({ integration: manifest }),
-): (name: string) => boolean {
-  if (allowsUndeclaredTools(manifest)) return () => false;
-  const declared = new Set(catalog.map((e) => e.name));
-  const hidden = hiddenToolNames(manifest);
-  return (name) => !declared.has(name) && !hidden.has(name);
-}
-
 /** Names the platform withholds from every surface: `hidden_tools`, connect primitives, hidden uploads. */
 export function hiddenToolNames(
   integration: IntegrationManifest,
@@ -1836,14 +1811,15 @@ export interface AgentIntegrationScopeError {
  *     closed catalog refuses any name it neither declares nor has approved,
  *     including every name when it declares nothing.
  *   - `options.approvedTools`: names the space approved; they count as known, except a hidden
- *     name ({@link judgeToolApprovals}).
+ *     name ({@link hiddenToolNames}). `options.withheldTools`: names approved only at a definition
+ *     the server moved past; refused like unknown names, declared or not.
  *   - No `scope_catalog` on any auth → any scope accepted (the IdP is the
  *     ultimate authority at consent time).
  */
 export function validateAgentIntegrationScopes(
   selection: Pick<ManifestIntegrationEntry, "id" | "tools" | "scopes">,
   integrationManifest: IntegrationManifest,
-  options?: { approvedTools?: readonly string[] },
+  options?: { approvedTools?: readonly string[]; withheldTools?: readonly string[] },
 ): AgentIntegrationScopeError[] {
   const errors: AgentIntegrationScopeError[] = [];
 
@@ -1868,11 +1844,12 @@ export function validateAgentIntegrationScopes(
     const catalogIsEmptyAdvisory =
       (sourceKind === "local" || sourceKind === "none") && catalog.length === 0;
     if (!allowsUndeclaredTools(integrationManifest) && !catalogIsEmptyAdvisory) {
-      const counts = approvalCounts(integrationManifest, catalog);
+      const hidden = hiddenToolNames(integrationManifest);
       const allowed = new Set([
         ...catalog.map((e) => e.name),
-        ...(options?.approvedTools ?? []).filter(counts),
+        ...(options?.approvedTools ?? []).filter((name) => !hidden.has(name)),
       ]);
+      for (const name of options?.withheldTools ?? []) allowed.delete(name);
       for (const tool of selection.tools) {
         if (allowed.has(tool)) continue;
         errors.push({

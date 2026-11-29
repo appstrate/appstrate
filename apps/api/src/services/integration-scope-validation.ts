@@ -53,7 +53,7 @@ import type { IntegrationManifest } from "@appstrate/core/integration";
 import type { ValidationFieldError } from "@appstrate/core/api-errors";
 import { db } from "@appstrate/db/client";
 import {
-  currentlyApprovedToolNames,
+  approvedToolStanding,
   isClosedRemoteCatalog,
   loadToolSpacePolicy,
 } from "./integration-tool-catalog.ts";
@@ -261,7 +261,7 @@ function selectsNoCallableTool(
   entry: ManifestIntegrationEntry,
   integrationManifest: IntegrationManifest,
   catalog: ReadonlyArray<{ name: string }>,
-  approvedTools: readonly string[],
+  approvals: { approvedTools: readonly string[]; withheldTools: readonly string[] },
   surfaceIsKnown: boolean,
 ): boolean {
   const effective = resolveEffectiveToolSelection(entry.tools, integrationManifest);
@@ -276,8 +276,9 @@ function selectsNoCallableTool(
   // refuse: the integration told us its tools and then hid all of them, so the
   // selection provably registers nothing.
   if (!surfaceIsKnown) return false;
-  const callable = new Set([...catalog.map((e) => e.name), ...approvedTools]);
-  return !effective.some((t) => callable.has(t));
+  const withheld = new Set(approvals.withheldTools);
+  const callable = new Set([...catalog.map((e) => e.name), ...approvals.approvedTools]);
+  return !effective.some((t) => callable.has(t) && !withheld.has(t));
 }
 
 /**
@@ -461,25 +462,31 @@ export async function validateAgentIntegrationSelections(
     // subtracts `hidden_tools` and appends the synthetic api_call/api_upload
     // entries, so this is the set the sidecar will actually register.
     // Undeclared tools the space approved: callable and nameable like declared ones.
-    // An approval the server's current definition moved past counts for nothing: the picker
-    // shows that tool as pending, and the run would go without it.
-    const approvedTools = toolPolicySpaceId
-      ? [
-          ...(await currentlyApprovedToolNames({
-            orgId,
-            packageId: entry.id,
-            manifest: judgedManifest,
-            policy: await loadToolSpacePolicy(
-              { orgId, spaceId: toolPolicySpaceId },
-              entry.id,
-              judgedManifest,
-            ),
-          })),
-        ]
-      : [];
+    // An approval the server's current definition moved past is withheld, declared tool or not:
+    // the picker shows that tool as pending, and the run would go without it.
+    const { standing, moved } = toolPolicySpaceId
+      ? await approvedToolStanding({
+          orgId,
+          packageId: entry.id,
+          manifest: judgedManifest,
+          policy: await loadToolSpacePolicy(
+            { orgId, spaceId: toolPolicySpaceId },
+            entry.id,
+            judgedManifest,
+          ),
+        })
+      : { standing: new Set<string>(), moved: new Set<string>() };
     const catalog = resolveIntegrationToolCatalog({ integration: judgedManifest });
-    if (approvalsFollow)
-      approvedTools.push(...approvableSelection(entry.tools, judgedManifest, catalog));
+    // Approvals still to come may re-approve what moved: nothing is withheld then.
+    const approvals = approvalsFollow
+      ? {
+          approvedTools: [
+            ...standing,
+            ...approvableSelection(entry.tools, judgedManifest, catalog),
+          ],
+          withheldTools: [],
+        }
+      : { approvedTools: [...standing], withheldTools: [...moved] };
 
     // The integration told us its tool surface when it declares `tools_policy`,
     // or when its local server enumerates `tools`. Absent both, the surface is
@@ -491,7 +498,7 @@ export async function validateAgentIntegrationSelections(
 
     if (
       pinnedManifest &&
-      selectsNoCallableTool(entry, pinnedManifest, catalog, approvedTools, surfaceIsKnown)
+      selectsNoCallableTool(entry, pinnedManifest, catalog, approvals, surfaceIsKnown)
     ) {
       errors.push({
         field: `integrations_configuration.${entry.id}.tools`,
@@ -524,7 +531,7 @@ export async function validateAgentIntegrationSelections(
     const issues = validateAgentIntegrationScopes(
       { id: entry.id, tools: entry.tools, scopes: entry.scopes },
       judgedManifest,
-      { approvedTools },
+      approvals,
     );
     for (const issue of issues) {
       errors.push({

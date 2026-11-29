@@ -2,13 +2,16 @@
 
 /**
  * Spawn resolver — the space's tool policy reaches the sidecar: the blocked tools through
- * `blockedTools`, and on a closed remote catalog the fingerprints approved for each undeclared
- * tool the agent names through `approvedToolFingerprints` (never for a declared tool, never on an
- * open catalog).
+ * `blockedTools`, and through `approvedToolFingerprints` the fingerprints approved for every
+ * exposed tool holding an approval (declared or not, closed or open catalog) and for each
+ * undeclared tool the agent names on a closed remote catalog (`[]` when none is approved).
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { MAX_APPROVED_FINGERPRINTS_PER_TOOL } from "@appstrate/core/sidecar-types";
+import {
+  MAX_APPROVED_FINGERPRINTS_PER_TOOL,
+  OBSERVED_TOOLS_MAX_COUNT,
+} from "@appstrate/core/sidecar-types";
 import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { insertToolApprovals, insertToolBlocks, policyTarget } from "../../helpers/tool-policy.ts";
@@ -126,12 +129,34 @@ describe("resolveIntegrationSpawns — space tool policy", () => {
       allowlist: ["search", "write"],
     },
     {
-      title: "leaves a wildcard on an open catalog unrestricted",
+      title: "leaves a wildcard on an open catalog unrestricted, its pinned tools gated",
       open: true,
       approved: ["write"],
       tools: "*",
+      fingerprints: { write: [FINGERPRINT] },
+      allowlist: undefined,
+    },
+    {
+      title: "leaves a wildcard on an open catalog ungated when nothing is pinned",
+      open: true,
+      approved: [],
+      tools: "*",
       fingerprints: undefined,
       allowlist: undefined,
+    },
+    {
+      title: "gates a pinned declared tool of a closed catalog",
+      open: false,
+      approved: ["search"],
+      tools: ["search"],
+      fingerprints: { search: [FINGERPRINT] },
+    },
+    {
+      title: "gates a pinned tool of an open catalog, declared or not, and only those",
+      open: true,
+      approved: ["search", "write"],
+      tools: ["search", "write", "other"],
+      fingerprints: { search: [FINGERPRINT], write: [FINGERPRINT] },
     },
   ];
   for (const c of cases) {
@@ -158,6 +183,19 @@ describe("resolveIntegrationSpawns — space tool policy", () => {
     const sent = (await spawn(["write"])).approvedToolFingerprints!.write!;
     expect(sent).toHaveLength(MAX_APPROVED_FINGERPRINTS_PER_TOOL);
     expect(sent[0]).toBe((total - 1).toString(16).padStart(64, "0"));
+  });
+
+  it("withholds the pinned tools past the bound a spec carries rather than leave them unchecked", async () => {
+    await seed(true);
+    const names = Array.from({ length: OBSERVED_TOOLS_MAX_COUNT + 2 }, (_, i) => `t${i}`);
+    await insertToolApprovals(
+      policyTarget(ctx, INTEG),
+      names.map((toolName) => ({ toolName, fingerprint: FINGERPRINT })),
+    );
+    const spec = await spawn("*");
+    const gated = Object.keys(spec.approvedToolFingerprints!);
+    expect(gated).toHaveLength(OBSERVED_TOOLS_MAX_COUNT);
+    expect([...gated, ...spec.hiddenTools!].sort()).toEqual([...names].sort());
   });
 });
 

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** A tool approved in this space reads « Approuvé » only while that approval is what the space uses. */
+/**
+ * A tool holding an approval reads « Approuvé » only while that approval is what the space uses,
+ * naming the level that approved it.
+ */
 
 import { describe, expect, it } from "bun:test";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
@@ -15,13 +18,25 @@ const APPROVED = "Approuvé dans cet espace";
 
 function renderTool(tool: Partial<PackageTool>): string {
   return render(
-    <PackageToolCatalog tools={[{ name: "export_notes", origin: "approved", ...tool }]} />,
+    <PackageToolCatalog
+      tools={[{ name: "export_notes", origin: "approved", approval_level: "space", ...tool }]}
+    />,
   );
 }
 
 describe("PackageToolCatalog, approved tools", () => {
   it("marks an available approved tool", () => {
     expect(renderTool({ status: "available" })).toContain(APPROVED);
+  });
+
+  it("names the organization for an organization approval, never this space", () => {
+    const html = renderTool({ status: "available", approval_level: "organization" });
+    expect(html).toContain("Approuvé par l’organisation");
+    expect(html).not.toContain(APPROVED);
+  });
+
+  it("marks a pinned declared tool too", () => {
+    expect(renderTool({ status: "available", origin: "declared" })).toContain(APPROVED);
   });
 
   it("drops the mark once the definition moved and the tool waits for a new approval", () => {

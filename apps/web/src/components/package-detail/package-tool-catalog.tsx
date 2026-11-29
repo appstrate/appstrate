@@ -17,9 +17,11 @@ import { matchesSearch } from "../../lib/strings";
 import { formatDateField } from "../../lib/format-date";
 import { isUsableToolStatus, type ToolCatalogEntry } from "../../lib/integration-tool-policy";
 
-/** What the table shows of a tool; a catalog without a space verdict leaves `status`, `origin`, `modified`, `blocked_at` out. */
+/** What the table shows of a tool; a catalog without a space verdict leaves `status`, `origin`, `modified`, `blocked_at`, `approval_level` out. */
 export type PackageTool = Pick<ToolCatalogEntry, "name" | "description"> &
-  Partial<Pick<ToolCatalogEntry, "status" | "origin" | "modified" | "blocked_at">> & {
+  Partial<
+    Pick<ToolCatalogEntry, "status" | "origin" | "modified" | "blocked_at" | "approval_level">
+  > & {
     permissions?: Readonly<Record<string, readonly string[]>>;
     /** Required scopes are unknown on an authenticated integration. */
     scopesUnknown?: boolean;
@@ -92,8 +94,12 @@ function ToolNameCell({
         )}
         <div className="flex flex-wrap gap-1.5 empty:hidden">
           {/* An approval whose definition moved, or a blocked tool, is no longer what it approved. */}
-          {tool.origin === "approved" && reason === null && (
-            <Badge variant="secondary">{t("packageTools.approved", { space })}</Badge>
+          {tool.approval_level !== undefined && reason === null && (
+            <Badge variant="secondary">
+              {tool.approval_level === "organization"
+                ? t("packageTools.approvedByOrganization")
+                : t("packageTools.approved", { space })}
+            </Badge>
           )}
           {tool.scopesUnknown && <Badge variant="outline">{t("packageTools.scopesUnknown")}</Badge>}
           {tool.modified && (

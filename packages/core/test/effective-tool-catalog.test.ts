@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import {
-  validateAgentIntegrationScopes,
-  judgeToolApprovals,
-  type IntegrationManifest,
-} from "../src/integration.ts";
+import { validateAgentIntegrationScopes, type IntegrationManifest } from "../src/integration.ts";
 import { integrationSpawnSpecSchema } from "../src/sidecar-types.ts";
 
 const FP_A = "a".repeat(64);
-const FP_B = "b".repeat(64);
 
 function manifest(opts: { declared?: string[]; open?: boolean }): IntegrationManifest {
   return {
@@ -47,6 +42,17 @@ describe("validateAgentIntegrationScopes — approved tools and empty catalogs",
       approvedTools: ["h"],
     });
     expect(errors.map((e) => e.code)).toEqual(["unknown_tool"]);
+  });
+  it("a withheld name is refused, declared or approved", () => {
+    const m = manifest({ declared: ["d"] });
+    const codes = (tools: string[]) =>
+      validateAgentIntegrationScopes(sel(tools), m, {
+        approvedTools: ["u"],
+        withheldTools: ["d", "u"],
+      }).map((e) => e.code);
+    expect(codes(["d"])).toEqual(["unknown_tool"]);
+    expect(codes(["u"])).toEqual(["unknown_tool"]);
+    expect(validateAgentIntegrationScopes(sel(["d"]), m, { withheldTools: [] })).toEqual([]);
   });
   it("only local and none sources declaring no tools skip the name check (AFPS §7.1)", () => {
     for (const [source, refused] of [
@@ -88,19 +94,5 @@ describe("integrationSpawnSpecSchema — approvedToolFingerprints and blockedToo
     const result = parse({ approvedToolFingerprints: many });
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error.message).toContain("approvedToolFingerprints");
-  });
-});
-
-describe("judgeToolApprovals", () => {
-  const rows = [
-    { tool_name: "d", fingerprint: FP_A, note: 1 },
-    { tool_name: "h", fingerprint: FP_A, note: 2 },
-    { tool_name: "u", fingerprint: FP_B, note: 3 },
-  ];
-  it("drops declared and hidden names on a closed catalog, keeps the row as given", () => {
-    expect(judgeToolApprovals(hiddenManifest(false), rows)).toEqual(rows.slice(2));
-  });
-  it("drops every approval on an open catalog", () => {
-    expect(judgeToolApprovals(hiddenManifest(true), rows)).toEqual([]);
   });
 });
