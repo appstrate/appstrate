@@ -8,7 +8,6 @@
 
 import { expect, type APIResponse, type Locator, type Page } from "@playwright/test";
 import type { ApiClient } from "./api-client.ts";
-import { configRow } from "./models.ts";
 
 /**
  * A personal subscription is added from Preferences › Models, on the row of the configuration it
@@ -35,10 +34,12 @@ interface DisplayedPairing {
   command: string;
 }
 
-/** The row of the configuration the pairing joins, on the Preferences page. */
-/** The Anthropic configuration's row, where a Claude Code subscription is paired. */
+/**
+ * The Anthropic configuration's row on the Preferences page, where a Claude Code subscription is
+ * paired: one line per configuration, found by its title (it has no open/fold toggle).
+ */
 export function anthropicRow(page: Page): Locator {
-  return configRow(page, CONFIG_LABEL);
+  return page.locator("[data-row]").filter({ has: page.getByTitle(CONFIG_LABEL, { exact: true }) });
 }
 
 export function credentialDialog(page: Page): Locator {
