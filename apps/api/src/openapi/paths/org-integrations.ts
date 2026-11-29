@@ -207,7 +207,7 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Approve (pin) the current definition of tools for the whole organization",
       description:
-        "Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at an approved definition, and no space withdraws it. Another fingerprint already approved for the same tool stays approved. Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. " +
+        "Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at a definition the organization approved: from then on only the organization's approvals count for that tool, a space's approvals of it count for nothing, and no space approves it or withdraws the organization's. Another fingerprint already approved for the same tool stays approved; at most 32 definitions of one tool are approved at this level (`409 tool_approvals_limit`). Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. " +
         TOOL_POLICY_WRITE_NOTE,
       parameters: [...packageParams],
       requestBody: approveToolsRequestBody,
@@ -228,7 +228,7 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Withdraw every organization approval of a tool",
       description:
-        "Removes all fingerprints of the tool the organization approved; a space's own approvals stay. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. " +
+        "Removes all fingerprints of the tool the organization approved; a space's own approvals of it, which counted for nothing while the organization held one, count again. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. " +
         TOOL_POLICY_WRITE_NOTE,
       parameters: [...packageParams, toolNameParam],
       responses: {

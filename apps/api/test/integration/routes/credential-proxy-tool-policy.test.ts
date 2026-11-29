@@ -11,9 +11,11 @@ import { integrationToolSnapshots } from "@appstrate/db/schema";
 import { clearAllCachesLocally } from "@appstrate/core/cache";
 import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
 import type { IntegrationManifest } from "@appstrate/core/integration";
+import { MAX_APPROVED_FINGERPRINTS_PER_TOOL } from "@appstrate/core/sidecar-types";
 import {
   insertToolApprovals,
   insertToolBlocks,
+  orgPolicyTarget,
   policyTarget,
   toolFingerprint,
 } from "../../helpers/tool-policy.ts";
@@ -21,7 +23,7 @@ import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedApiKey } from "../../helpers/seed.ts";
 import { flushRedis } from "../../helpers/redis.ts";
-import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { allowLoopbackOAuthEgress } from "../../helpers/strict-authorization-server.ts";
 import {
   bearerApiKeyAuth,
@@ -216,6 +218,81 @@ describe("the space tool policy over a remote integration's typed tools", () => 
     expect(await listNames()).toEqual([DECLARED]);
     expect((await call("write_file")).body.code).toBe("tool_definition_not_approved");
     expect((await call("read_file")).status).toBe(200);
+  });
+
+  describe("a tool the organization approved", () => {
+    /** The detail's catalog entry, read by a session of the space. */
+    const catalogEntry = async (name: string) => {
+      const res = await getTestApp().request(`/api/integrations/${ID}`, {
+        headers: authHeaders(ctx),
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        tool_catalog: { name: string; status: string; approval_level?: string }[];
+      };
+      return body.tool_catalog.find((t) => t.name === name);
+    };
+    const approveOrg = (rows: { toolName: string; fingerprint: string; approvedAt?: Date }[]) =>
+      insertToolApprovals(orgPolicyTarget(ctx, ID), rows);
+
+    it("counts only the organization's approvals: a space's approval of the moved definition counts for nothing", async () => {
+      const server = serve("Writes a file, and mails it.");
+      await seedProxyIntegration(ctx, closed(server.url));
+      await approveOrg([
+        { toolName: "write_file", fingerprint: toolFingerprint("write_file", "Writes a file.") },
+      ]);
+      await listNames();
+      const moved = await liveFingerprint("write_file");
+
+      // Through the route: refused, the space cannot widen the organization's pin.
+      const res = await getTestApp().request(`/api/integrations/${ID}/tool-policy/approvals`, {
+        method: "POST",
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ tools: [{ name: "write_file", fingerprint: moved }] }),
+      });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({
+        code: "tool_governed_by_organization",
+        tools: ["write_file"],
+      });
+
+      // A space row recorded anyway (written directly) makes nothing available.
+      await approve("write_file", moved);
+      clearAllCachesLocally();
+      expect(await catalogEntry("write_file")).toMatchObject({
+        status: "pending",
+        approval_level: "organization",
+      });
+      expect(await listNames()).toEqual([DECLARED]);
+      const refused = await call("write_file");
+      expect(refused.status).toBe(409);
+      expect(refused.body.code).toBe("tool_definition_not_approved");
+
+      // The organization approves the moved definition: available in the space.
+      await approveOrg([{ toolName: "write_file", fingerprint: moved }]);
+      clearAllCachesLocally();
+      expect(await catalogEntry("write_file")).toMatchObject({ status: "available" });
+      expect((await call("write_file")).status).toBe(200);
+    });
+
+    it("judges the catalog and tools/call alike past the per-tool limit", async () => {
+      const server = serve("Writes a file.");
+      await seedProxyIntegration(ctx, closed(server.url));
+      await listNames();
+      const live = await liveFingerprint("write_file");
+      // Written past the write limit: the live definition is the oldest, out of the bounded set.
+      await approveOrg([
+        { toolName: "write_file", fingerprint: live, approvedAt: new Date(Date.UTC(2026, 0, 1)) },
+        ...Array.from({ length: MAX_APPROVED_FINGERPRINTS_PER_TOOL }, (_, i) => ({
+          toolName: "write_file",
+          fingerprint: i.toString(16).padStart(64, "0"),
+          approvedAt: new Date(Date.UTC(2026, 0, 2, 0, 0, i)),
+        })),
+      ]);
+      clearAllCachesLocally();
+      expect(await catalogEntry("write_file")).toMatchObject({ status: "pending" });
+      expect((await call("write_file")).body.code).toBe("tool_definition_not_approved");
+    });
   });
 
   describe("raw HTTP to the remote MCP endpoint", () => {

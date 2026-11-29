@@ -43,16 +43,27 @@ describe("validateAgentIntegrationScopes — approved tools and empty catalogs",
     });
     expect(errors.map((e) => e.code)).toEqual(["unknown_tool"]);
   });
-  it("a withheld name is refused, declared or approved", () => {
+  it("a withheld name is refused as changed on a closed catalog, declared or approved", () => {
     const m = manifest({ declared: ["d"] });
     const codes = (tools: string[]) =>
       validateAgentIntegrationScopes(sel(tools), m, {
         approvedTools: ["u"],
         withheldTools: ["d", "u"],
       }).map((e) => e.code);
-    expect(codes(["d"])).toEqual(["unknown_tool"]);
-    expect(codes(["u"])).toEqual(["unknown_tool"]);
+    expect(codes(["d"])).toEqual(["tool_definition_changed"]);
+    expect(codes(["u"])).toEqual(["tool_definition_changed"]);
+    expect(codes(["x"])).toEqual(["unknown_tool"]);
     expect(validateAgentIntegrationScopes(sel(["d"]), m, { withheldTools: [] })).toEqual([]);
+  });
+  it("a withheld name is refused as changed on an open catalog too", () => {
+    const m = manifest({ open: true, declared: ["d"] });
+    const errors = validateAgentIntegrationScopes(sel(["d", "u", "x"]), m, {
+      withheldTools: ["d", "u"],
+    });
+    expect(errors.map((e) => [e.code, e.message.includes("approved again")])).toEqual([
+      ["tool_definition_changed", true],
+      ["tool_definition_changed", true],
+    ]);
   });
   it("only local and none sources declaring no tools skip the name check (AFPS §7.1)", () => {
     for (const [source, refused] of [

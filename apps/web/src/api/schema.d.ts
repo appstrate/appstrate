@@ -1957,7 +1957,7 @@ export interface paths {
         put?: never;
         /**
          * Approve (pin) the current definition of tools in the space
-         * @description Approves each `{ name, fingerprint }` as the server last listed it, in this space, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: from then on the tool runs here only at an approved definition, and an undeclared tool of a closed catalog runs at all. Another fingerprint already approved for the same tool stays approved; an organization approval holds here too. Requires `integrations:configure` and a dashboard session. Audited as `integration.tool.approved`, one event per tool newly approved. Rate limited to 30 requests per minute.
+         * @description Approves each `{ name, fingerprint }` as the server last listed it, in this space, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: from then on the tool runs here only at an approved definition, and an undeclared tool of a closed catalog runs at all. Another fingerprint already approved for the same tool stays approved. A tool the organization approved is the organization's to decide: only its approvals count for it, in every space, and approving it here is refused (`409 tool_governed_by_organization`). At most 32 definitions of one tool are approved at one level (`409 tool_approvals_limit`). Requires `integrations:configure` and a dashboard session. Audited as `integration.tool.approved`, one event per tool newly approved. Rate limited to 30 requests per minute.
          */
         post: operations["approveIntegrationTools"];
         delete?: never;
@@ -1978,7 +1978,7 @@ export interface paths {
         post?: never;
         /**
          * Withdraw every approval of a tool in the space
-         * @description Removes all approved fingerprints of the tool set for this space; an organization approval of it stays and keeps holding here. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked`, one event per approval removed (tool and fingerprint). Requires `integrations:configure` and a dashboard session. Rate limited to 30 requests per minute.
+         * @description Removes all approved fingerprints of the tool set for this space; an organization approval of it stays and keeps holding here (a space approval of a tool the organization approved counted for nothing anyway). Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked`, one event per approval removed (tool and fingerprint). Requires `integrations:configure` and a dashboard session. Rate limited to 30 requests per minute.
          */
         delete: operations["revokeIntegrationToolApproval"];
         options?: never;
@@ -2018,7 +2018,7 @@ export interface paths {
         post?: never;
         /**
          * Lift the block on a tool in the space
-         * @description Lifts this space's own block. Answers 204 whether or not the tool was blocked here (the audit event `integration.tool.unblocked` is recorded only when a block was lifted); a tool the organization blocks stays blocked, its catalog entry `blocked_at: organization`. Requires `integrations:configure` and a dashboard session. Rate limited to 30 requests per minute.
+         * @description Lifts this space's own block. Answers 204 when the tool is no longer blocked here, whether or not it was (the audit event `integration.tool.unblocked` is recorded only when a block was lifted). A tool only the organization blocks is refused (`409 tool_governed_by_organization`): no space lifts an organization block. A tool both levels block stays blocked once the space's own block is lifted, its catalog entry `block_level: organization`. Requires `integrations:configure` and a dashboard session. Rate limited to 30 requests per minute.
          */
         delete: operations["unblockIntegrationTool"];
         options?: never;
@@ -3183,7 +3183,7 @@ export interface paths {
         put?: never;
         /**
          * Approve (pin) the current definition of tools for the whole organization
-         * @description Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at an approved definition, and no space withdraws it. Another fingerprint already approved for the same tool stays approved. Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.
+         * @description Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at a definition the organization approved: from then on only the organization's approvals count for that tool, a space's approvals of it count for nothing, and no space approves it or withdraws the organization's. Another fingerprint already approved for the same tool stays approved; at most 32 definitions of one tool are approved at this level (`409 tool_approvals_limit`). Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.
          */
         post: operations["approveOrgIntegrationTools"];
         delete?: never;
@@ -3204,7 +3204,7 @@ export interface paths {
         post?: never;
         /**
          * Withdraw every organization approval of a tool
-         * @description Removes all fingerprints of the tool the organization approved; a space's own approvals stay. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.
+         * @description Removes all fingerprints of the tool the organization approved; a space's own approvals of it, which counted for nothing while the organization held one, count again. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.
          */
         delete: operations["revokeOrgIntegrationToolApproval"];
         options?: never;
@@ -9384,7 +9384,7 @@ export interface operations {
                     "X-Bundle-Integrity"?: string;
                     /** @description Resolved version label of the served bundle: a concrete semver for `source=published`, or `"draft"` for `source=draft`. Lets a CLI/runner attribute its run via `POST /api/runs/remote` `kind: "registry"` without parsing the manifest. */
                     "X-Bundle-Version"?: string;
-                    /** @description Comma-separated list, each element `encodeURIComponent("<integrationId>:<tool>")` (a tool name may itself contain a comma or non-ASCII characters; decode each element after splitting on `,`). Present only when the exported agent selects tools that run in the current space because the space approved their definition (undeclared tools of a closed catalog). The archive does not carry that approval: whoever imports it elsewhere must review those tools there. */
+                    /** @description Comma-separated list, each element `encodeURIComponent("<integrationId>:<tool>")` (a tool name may itself contain a comma or non-ASCII characters; decode each element after splitting on `,`). Present only when the exported agent selects tools that run in the current space because the space approved their definition (undeclared tools of a closed catalog the organization has not approved: an organization approval holds in any space of the organization). The archive does not carry that approval: whoever imports it elsewhere must review those tools there. */
                     "Appstrate-Space-Approved-Tools"?: string;
                     [name: string]: unknown;
                 };
@@ -14945,7 +14945,7 @@ export interface operations {
                             name: string;
                             description?: string;
                             /**
-                             * @description What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool holding an approval (the space's or the organization's), declared or not, only at definitions nobody approved; or an undeclared tool of a closed catalog that nobody approved. `blocked`: the space or the organization refuses it, whatever its definition (`blocked_at`).
+                             * @description What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool holding an approval (the space's or the organization's), declared or not, only at definitions nobody approved; or an undeclared tool of a closed catalog that nobody approved. `blocked`: the space or the organization refuses it, whatever its definition (`block_level`).
                              * @enum {string}
                              */
                             status: "available" | "missing" | "pending" | "blocked";
@@ -14953,7 +14953,7 @@ export interface operations {
                              * @description A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block.
                              * @enum {string}
                              */
-                            blocked_at?: "space" | "organization";
+                            block_level?: "space" | "organization";
                             /**
                              * @description A tool holding an approval only: who approved the definition in use (of a definition the server lists, else of any). `organization`: an organization approval, which holds in every space (it wins when both levels approved). `space`: this space's own.
                              * @enum {string}
@@ -16659,7 +16659,7 @@ export interface operations {
                             name: string;
                             description?: string;
                             /**
-                             * @description What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool holding an approval (the space's or the organization's), declared or not, only at definitions nobody approved; or an undeclared tool of a closed catalog that nobody approved. `blocked`: the space or the organization refuses it, whatever its definition (`blocked_at`).
+                             * @description What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool holding an approval (the space's or the organization's), declared or not, only at definitions nobody approved; or an undeclared tool of a closed catalog that nobody approved. `blocked`: the space or the organization refuses it, whatever its definition (`block_level`).
                              * @enum {string}
                              */
                             status: "available" | "missing" | "pending" | "blocked";
@@ -16667,7 +16667,7 @@ export interface operations {
                              * @description A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block.
                              * @enum {string}
                              */
-                            blocked_at?: "space" | "organization";
+                            block_level?: "space" | "organization";
                             /**
                              * @description A tool holding an approval only: who approved the definition in use (of a definition the server lists, else of any). `organization`: an organization approval, which holds in every space (it wins when both levels approved). `space`: this space's own.
                              * @enum {string}
@@ -16770,7 +16770,7 @@ export interface operations {
                             /** Format: date-time */
                             approved_at: string;
                             /**
-                             * @description `space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it.
+                             * @description `space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it. Once the organization approves a tool, only the organization's approvals count for that tool, in every space: a space's approval of it counts for nothing (and is not listed) until the organization withdraws its own.
                              * @enum {string}
                              */
                             level: "space" | "organization";
@@ -16781,7 +16781,7 @@ export interface operations {
                             /** Format: date-time */
                             blocked_at: string;
                             /**
-                             * @description `space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it.
+                             * @description `space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it. Once the organization approves a tool, only the organization's approvals count for that tool, in every space: a space's approval of it counts for nothing (and is not listed) until the organization withdraws its own.
                              * @enum {string}
                              */
                             level: "space" | "organization";
@@ -16852,7 +16852,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `tool_snapshot_stale` — the server no longer lists the named tools (`tools`) at that fingerprint: refresh the snapshot and review again; `tool_definition_unavailable` — the listed definition of the named tools (`tools`) was too large to keep, so it cannot be reviewed nor approved; `tool_approvals_limit` — the named tools (`tools`) would exceed 32 approved definitions; `tool_hidden` — the named tools (`tools`) are ones the platform hides (`hidden_tools`, the connect tool), and cannot be approved. */
+            /** @description `tool_snapshot_stale` — the server no longer lists the named tools (`tools`) at that fingerprint: refresh the snapshot and review again; `tool_definition_unavailable` — the listed definition of the named tools (`tools`) was too large to keep, so it cannot be reviewed nor approved; `tool_approvals_limit` — the named tools (`tools`) would exceed 32 approved definitions at this level; `tool_hidden` — the named tools (`tools`) are ones the platform hides (`hidden_tools`, the connect tool), and cannot be approved. `tool_governed_by_organization` — the organization approved the named tools (`tools`): only the organization's approvals count for them, in every space, so a space cannot approve them; ask a holder of `org-integrations:configure` to approve the definition at the organization level. */
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -16988,7 +16988,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The tool is not blocked */
+            /** @description The space holds no block of the tool */
             204: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -17010,6 +17010,17 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+            /** @description `tool_governed_by_organization` — only the organization blocks the tool (`tools`), and no space lifts an organization block. */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             429: components["responses"]["RateLimited"];
         };
     };
@@ -22015,7 +22026,7 @@ export interface operations {
                             /** Format: date-time */
                             approved_at: string;
                             /**
-                             * @description `space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it.
+                             * @description `space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it. Once the organization approves a tool, only the organization's approvals count for that tool, in every space: a space's approval of it counts for nothing (and is not listed) until the organization withdraws its own.
                              * @enum {string}
                              */
                             level: "space" | "organization";
@@ -22026,7 +22037,7 @@ export interface operations {
                             /** Format: date-time */
                             blocked_at: string;
                             /**
-                             * @description `space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it.
+                             * @description `space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it. Once the organization approves a tool, only the organization's approvals count for that tool, in every space: a space's approval of it counts for nothing (and is not listed) until the organization withdraws its own.
                              * @enum {string}
                              */
                             level: "space" | "organization";
@@ -22087,7 +22098,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `tool_snapshot_stale` — the server no longer lists the named tools (`tools`) at that fingerprint: refresh the snapshot and review again; `tool_definition_unavailable` — the listed definition of the named tools (`tools`) was too large to keep, so it cannot be reviewed nor approved; `tool_approvals_limit` — the named tools (`tools`) would exceed 32 approved definitions; `tool_hidden` — the named tools (`tools`) are ones the platform hides (`hidden_tools`, the connect tool), and cannot be approved. */
+            /** @description `tool_snapshot_stale` — the server no longer lists the named tools (`tools`) at that fingerprint: refresh the snapshot and review again; `tool_definition_unavailable` — the listed definition of the named tools (`tools`) was too large to keep, so it cannot be reviewed nor approved; `tool_approvals_limit` — the named tools (`tools`) would exceed 32 approved definitions at this level; `tool_hidden` — the named tools (`tools`) are ones the platform hides (`hidden_tools`, the connect tool), and cannot be approved. */
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];

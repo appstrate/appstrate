@@ -53,7 +53,7 @@ interface Detail {
     status: string;
     origin: string;
     modified: boolean;
-    blocked_at?: string;
+    block_level?: string;
   }[];
   tool_snapshot: {
     connection_id: string | null;
@@ -544,30 +544,37 @@ describe("integration tool policy routes", () => {
       for (const headers of [authHeaders(ctx), inB]) {
         expect(await entryIn(headers, "read_file")).toMatchObject({
           status: "blocked",
-          blocked_at: "organization",
+          block_level: "organization",
         });
       }
       expect((await view()).blocks).toEqual([
         expect.objectContaining({ tool_name: "read_file", level: "organization" }),
       ]);
 
-      // A space's unblock lifts its own row only: none here, so nothing changes.
-      expect((await send("DELETE", "/blocks/read_file")).status).toBe(204);
+      // A space's unblock lifts its own row only: none here, so it is refused and nothing changes.
+      const refused = await send("DELETE", "/blocks/read_file");
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({
+        code: "tool_governed_by_organization",
+        tools: ["read_file"],
+      });
       expect(await entryIn(authHeaders(ctx), "read_file")).toMatchObject({
         status: "blocked",
-        blocked_at: "organization",
+        block_level: "organization",
       });
       expect(await auditActions()).toEqual(["integration.tool.blocked"]);
 
       // The space's own block beside it: the organization's still shows, and outlives it.
       await send("POST", "/blocks", { tools: ["read_file"] });
-      expect((await entryIn(authHeaders(ctx), "read_file"))?.blocked_at).toBe("organization");
+      expect((await entryIn(authHeaders(ctx), "read_file"))?.block_level).toBe("organization");
       expect((await sendOrg("DELETE", "/blocks/read_file")).status).toBe(204);
       expect(await entryIn(authHeaders(ctx), "read_file")).toMatchObject({
         status: "blocked",
-        blocked_at: "space",
+        block_level: "space",
       });
       expect(await entryIn(inB, "read_file")).toMatchObject({ status: "available" });
+      // With the space's own block gone too, an unblock with nothing to lift answers 204.
+      expect((await send("DELETE", "/blocks/read_file")).status).toBe(204);
     });
 
     it("pins a declared tool and a tool of an open catalog for every space", async () => {
@@ -752,7 +759,7 @@ describe("integration tool policy routes", () => {
       expect((await send("POST", "/blocks", { tools: ["tool_1"] })).status).toBe(204);
     });
 
-    it("counts the organization's approval limit apart from a space's", async () => {
+    it("refuses past the organization's limit, and no space approves past it", async () => {
       await listed(tool("write_file", "live"));
       await insertToolApprovals(
         orgPolicyTarget(ctx, ID),
@@ -765,7 +772,33 @@ describe("integration tool policy routes", () => {
       const refused = await sendOrg("POST", "/approvals", { tools });
       expect(refused.status).toBe(409);
       expect(await refused.json()).toMatchObject({ code: "tool_approvals_limit" });
-      expect((await send("POST", "/approvals", { tools })).status).toBe(204);
+      const inSpace = await send("POST", "/approvals", { tools });
+      expect(inSpace.status).toBe(409);
+      expect(await inSpace.json()).toMatchObject({ code: "tool_governed_by_organization" });
+      expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({ status: "pending" });
+    });
+
+    it("lists no space approval of a tool the organization approved, and counts it again once the organization withdraws", async () => {
+      await listed(tool("write_file", "v2"));
+      await insertToolApprovals(orgPolicyTarget(ctx, ID), [
+        { toolName: "write_file", fingerprint: fp("write_file", "v1") },
+      ]);
+      await insertToolApprovals(policyTarget(ctx, ID), [
+        { toolName: "write_file", fingerprint: fp("write_file", "v2") },
+      ]);
+      expect((await view()).approvals).toEqual([
+        expect.objectContaining({ tool_name: "write_file", level: "organization" }),
+      ]);
+      expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({ status: "pending" });
+
+      expect((await sendOrg("DELETE", "/approvals/write_file")).status).toBe(204);
+      expect((await view()).approvals).toEqual([
+        expect.objectContaining({ tool_name: "write_file", level: "space" }),
+      ]);
+      expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({
+        status: "available",
+        approval_level: "space",
+      });
     });
 
     it("judges an organization approval against the org's snapshots: a stale fingerprint is refused", async () => {

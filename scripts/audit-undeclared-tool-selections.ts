@@ -8,19 +8,24 @@
  *
  * Read-only. A MEASUREMENT, not a gate: always exits 0. It counts the agent artifacts that select
  * a tool a closed remote catalog does not declare (unusable until approved after deploy), and the
- * tools servers list that no package declares (from the recorded snapshots).
+ * tools servers list that no package declares (from the recorded snapshots — a table this release
+ * creates, so that half reports itself as skipped on a pre-deploy database and runs after the deploy).
  *
  * All logic lives in the service so it resolves its deps and stays testable —
  * same split as `scripts/audit-empty-integration-selections.ts`.
  */
 
+import { closeDb } from "@appstrate/db/client";
 import { auditUndeclaredToolSelections } from "../apps/api/src/services/audit-undeclared-tool-selections.ts";
 
 const asJson = process.argv.includes("--json");
-const { selections, undeclaredListed } = await auditUndeclaredToolSelections();
+const { selections, undeclaredListed, snapshotTable } = await auditUndeclaredToolSelections();
+await closeDb();
 
 if (asJson) {
-  process.stdout.write(JSON.stringify({ selections, undeclaredListed }, null, 2) + "\n");
+  process.stdout.write(
+    JSON.stringify({ selections, undeclaredListed, snapshotTable }, null, 2) + "\n",
+  );
 } else {
   if (selections.length === 0) {
     process.stdout.write(
@@ -40,7 +45,11 @@ if (asJson) {
   }
 
   process.stdout.write("\n");
-  if (undeclaredListed.length === 0) {
+  if (!snapshotTable) {
+    process.stdout.write(
+      "No snapshot table yet: the half on tools servers list runs after the deploy.\n",
+    );
+  } else if (undeclaredListed.length === 0) {
     process.stdout.write(
       "No undeclared tool listed by a server. Empty is normal before the first deploy:\n" +
         "snapshots are recorded once a remote integration has been listed.\n",
@@ -64,4 +73,5 @@ if (asJson) {
   }
 }
 
-process.exit(0);
+// Not `process.exit`: Bun drops queued pipe writes on it.
+process.exitCode = 0;

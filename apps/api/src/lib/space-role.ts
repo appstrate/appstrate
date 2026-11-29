@@ -23,6 +23,7 @@ import {
 } from "@appstrate/db/schema";
 import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
 import {
+  orgPermissions,
   partitionSpacePermissions,
   presetPermissions,
   type Action,
@@ -349,6 +350,20 @@ export async function listSpacePermissionHolders<R extends Resource>(
       ).has(wanted),
     )
     .map((row) => row.userId);
+}
+
+/** The members of the organization whose org role grants `resource:action` (an org-level permission). */
+export async function listOrgPermissionHolders<R extends Resource>(
+  orgId: string,
+  resource: R,
+  action: Action<R>,
+): Promise<string[]> {
+  const wanted = `${resource}:${action}` as Permission;
+  const rows = await db
+    .select({ userId: organizationMembers.userId, role: organizationMembers.role })
+    .from(organizationMembers)
+    .where(eq(organizationMembers.orgId, orgId));
+  return rows.filter((row) => orgPermissions(row.role).has(wanted)).map((row) => row.userId);
 }
 
 /** Shape every explicit-membership query shares. */

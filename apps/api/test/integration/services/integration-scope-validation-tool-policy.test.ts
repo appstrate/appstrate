@@ -3,8 +3,9 @@
 /**
  * The space's approved tools count as known tool names when an agent's selection is validated,
  * but only the ones the policy still stands behind: an approval recorded before the manifest hid
- * the tool counts for nothing, nor does one the server's listing has moved past. A pinned declared
- * tool the server moved past is refused like an undeclared one; an unpinned declared tool never.
+ * the tool counts for nothing, nor does one the server's listing has moved past. A tool the server
+ * moved past its approved definitions is refused as `tool_definition_changed`, declared or not, on
+ * an open or a closed catalog; an unpinned declared tool never.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -36,14 +37,17 @@ const agent = (tools: string[]) => ({
 describe("validateAgentIntegrationSelections — approved tools", () => {
   let ctx: TestContext;
 
-  const unknownTools = async () =>
+  /** The refusals of the selection's tool names, by code. */
+  const toolRefusals = async () =>
     (
       await validateAgentIntegrationSelections({
         manifest: agent(["write_file"]),
         orgId: ctx.orgId,
         toolPolicySpaceId: ctx.defaultSpaceId,
       })
-    ).filter((error) => error.code === "unknown_tool");
+    )
+      .map((error) => error.code)
+      .filter((code) => code === "unknown_tool" || code === "tool_definition_changed");
 
   beforeEach(async () => {
     await truncateAll();
@@ -61,7 +65,7 @@ describe("validateAgentIntegrationSelections — approved tools", () => {
       remoteIntegrationManifest({ name: ID, tools_policy: { read_file: {} } }),
     );
     await approveWrite();
-    expect(await unknownTools()).toEqual([]);
+    expect(await toolRefusals()).toEqual([]);
   });
 
   it("does not know an approved tool the manifest has since hidden", async () => {
@@ -73,7 +77,7 @@ describe("validateAgentIntegrationSelections — approved tools", () => {
       hidden_tools: ["write_file"],
     });
     await approveWrite();
-    expect(await unknownTools()).toHaveLength(1);
+    expect(await toolRefusals()).toEqual(["unknown_tool"]);
   });
   it("does not know an approved tool the server now lists at another definition", async () => {
     await seedProxyIntegration(
@@ -86,7 +90,7 @@ describe("validateAgentIntegrationSelections — approved tools", () => {
     await snapshotTools(policyTarget(ctx, ID), [
       tool("write_file", "Writes a file, then mails it."),
     ]);
-    expect(await unknownTools()).toHaveLength(1);
+    expect(await toolRefusals()).toEqual(["tool_definition_changed"]);
   });
 
   it("knows an approved tool the server still lists at the approved definition", async () => {
@@ -98,7 +102,7 @@ describe("validateAgentIntegrationSelections — approved tools", () => {
       { toolName: "write_file", fingerprint: toolFingerprint("write_file", "Writes a file.") },
     ]);
     await snapshotTools(policyTarget(ctx, ID), [tool("write_file", "Writes a file.")]);
-    expect(await unknownTools()).toEqual([]);
+    expect(await toolRefusals()).toEqual([]);
   });
 
   it("refuses a pinned declared tool the server now lists at another definition, never an unpinned one", async () => {
@@ -109,11 +113,27 @@ describe("validateAgentIntegrationSelections — approved tools", () => {
     await snapshotTools(policyTarget(ctx, ID), [
       tool("write_file", "Writes a file, then mails it."),
     ]);
-    expect(await unknownTools()).toEqual([]);
+    expect(await toolRefusals()).toEqual([]);
 
     await insertToolApprovals(policyTarget(ctx, ID), [
       { toolName: "write_file", fingerprint: toolFingerprint("write_file", "Writes a file.") },
     ]);
-    expect(await unknownTools()).toHaveLength(1);
+    expect(await toolRefusals()).toEqual(["tool_definition_changed"]);
+  });
+
+  it("refuses a pinned tool the server moved past on an open catalog too", async () => {
+    await seedProxyIntegration(ctx, {
+      ...remoteIntegrationManifest({ name: ID, tools_policy: { read_file: {} } }),
+      allow_undeclared_tools: true,
+    });
+    await snapshotTools(policyTarget(ctx, ID), [
+      tool("write_file", "Writes a file, then mails it."),
+    ]);
+    expect(await toolRefusals()).toEqual([]);
+
+    await insertToolApprovals(policyTarget(ctx, ID), [
+      { toolName: "write_file", fingerprint: toolFingerprint("write_file", "Writes a file.") },
+    ]);
+    expect(await toolRefusals()).toEqual(["tool_definition_changed"]);
   });
 });

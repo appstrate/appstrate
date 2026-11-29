@@ -25,9 +25,9 @@ import {
   resolveIntegrationToolCatalog,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
-import { db } from "@appstrate/db/client";
+import { db, toRows } from "@appstrate/db/client";
 import { integrationToolSnapshots, packageVersions, packages } from "@appstrate/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import {
   getOrgWideIntegrationManifest,
@@ -65,6 +65,21 @@ export interface UndeclaredToolAudit {
   selections: UndeclaredSelection[];
   /** Empty before the first snapshot is recorded — normal before the first deploy. */
   undeclaredListed: UndeclaredListed[];
+  /**
+   * Whether `integration_tool_snapshots` exists. The release that creates it is the one this audit
+   * runs before: on a pre-deploy database `undeclaredListed` is not measured, it runs after the deploy.
+   */
+  snapshotTable: boolean;
+}
+
+/** Whether the snapshot table exists yet (it does from the migration that introduces it on). */
+export async function snapshotTableExists(): Promise<boolean> {
+  const [row] = toRows<{ present: boolean }>(
+    await db.execute(
+      sql`SELECT to_regclass('public.integration_tool_snapshots') IS NOT NULL AS present`,
+    ),
+  );
+  return row?.present === true;
 }
 
 /** Names of `selected` that the manifest neither declares nor hides, each once. */
@@ -76,8 +91,14 @@ function undeclaredAmong(manifest: IntegrationManifest, selected: readonly strin
   return [...new Set(selected)].filter((name) => !declared.has(name) && !hidden.has(name));
 }
 
-export async function auditUndeclaredToolSelections(): Promise<UndeclaredToolAudit> {
-  const audit: UndeclaredToolAudit = { selections: [], undeclaredListed: [] };
+export async function auditUndeclaredToolSelections(
+  deps: { snapshotTableExists: () => Promise<boolean> } = { snapshotTableExists },
+): Promise<UndeclaredToolAudit> {
+  const audit: UndeclaredToolAudit = {
+    selections: [],
+    undeclaredListed: [],
+    snapshotTable: await deps.snapshotTableExists(),
+  };
 
   const agents = await db
     .select({ id: packages.id, orgId: packages.orgId, draftManifest: packages.draftManifest })
@@ -137,6 +158,8 @@ export async function auditUndeclaredToolSelections(): Promise<UndeclaredToolAud
       }
     }
   }
+
+  if (!audit.snapshotTable) return audit;
 
   // Driven by the snapshots, not by org-owned packages: system integrations (`org_id` NULL) are
   // the main closed catalogs and their snapshots are recorded per organization.

@@ -1791,7 +1791,12 @@ export interface AgentIntegrationScopeError {
   /** Dotted JSON path into the agent manifest (`integrations.<id>.<field>`). */
   field: string;
   /** Stable machine-readable code consumed by route layer / UI. */
-  code: "unknown_tool" | "scope_not_in_catalog" | "wildcard_not_authorized" | "invalid_format";
+  code:
+    | "unknown_tool"
+    | "tool_definition_changed"
+    | "scope_not_in_catalog"
+    | "wildcard_not_authorized"
+    | "invalid_format";
   /** Human-readable detail for surfaces that don't translate `code`. */
   message: string;
 }
@@ -1812,7 +1817,8 @@ export interface AgentIntegrationScopeError {
  *     including every name when it declares nothing.
  *   - `options.approvedTools`: names the space approved; they count as known, except a hidden
  *     name ({@link hiddenToolNames}). `options.withheldTools`: names approved only at a definition
- *     the server moved past; refused like unknown names, declared or not.
+ *     the server moved past; refused as `tool_definition_changed` on an open or a closed catalog,
+ *     declared or not.
  *   - No `scope_catalog` on any auth → any scope accepted (the IdP is the
  *     ultimate authority at consent time).
  */
@@ -1843,15 +1849,23 @@ export function validateAgentIntegrationScopes(
     const sourceKind = getIntegrationSourceKind(integrationManifest);
     const catalogIsEmptyAdvisory =
       (sourceKind === "local" || sourceKind === "none") && catalog.length === 0;
-    if (!allowsUndeclaredTools(integrationManifest) && !catalogIsEmptyAdvisory) {
-      const hidden = hiddenToolNames(integrationManifest);
-      const allowed = new Set([
-        ...catalog.map((e) => e.name),
-        ...(options?.approvedTools ?? []).filter((name) => !hidden.has(name)),
-      ]);
-      for (const name of options?.withheldTools ?? []) allowed.delete(name);
-      for (const tool of selection.tools) {
-        if (allowed.has(tool)) continue;
+    const hidden = hiddenToolNames(integrationManifest);
+    const allowed =
+      !allowsUndeclaredTools(integrationManifest) && !catalogIsEmptyAdvisory
+        ? new Set([
+            ...catalog.map((e) => e.name),
+            ...(options?.approvedTools ?? []).filter((name) => !hidden.has(name)),
+          ])
+        : null;
+    const withheld = new Set(options?.withheldTools ?? []);
+    for (const tool of selection.tools) {
+      if (withheld.has(tool)) {
+        errors.push({
+          field: `integrations_configuration.${selection.id}.tools`,
+          code: "tool_definition_changed",
+          message: `The definition of tool "${tool}" of integration ${selection.id} changed since it was approved: it must be approved again before it can be selected`,
+        });
+      } else if (allowed && !allowed.has(tool)) {
         errors.push({
           field: `integrations_configuration.${selection.id}.tools`,
           code: "unknown_tool",

@@ -30,7 +30,7 @@ In a space, every tool has a status and an origin.
 | `available` | The agent can select and call it.                                                                                                                                                  |
 | `missing`   | Declared or approved, but the server no longer lists it ("Not on the server at the last read"). Only judged from a complete listing.                                               |
 | `pending`   | Waiting for an approval in this space ("Awaiting approval in this space"): an undeclared tool on a closed catalog, or an approved tool, declared or not, whose definition changed. |
-| `blocked`   | A person blocked it in this space ("Blocked in this space") or for the whole organization ("Blocked by the organization"); `blocked_at` says which.                                |
+| `blocked`   | A person blocked it in this space ("Blocked in this space") or for the whole organization ("Blocked by the organization"); `block_level` says which.                               |
 
 | Origin     | Meaning                                                                                   |
 | ---------- | ----------------------------------------------------------------------------------------- |
@@ -40,7 +40,7 @@ In a space, every tool has a status and an origin.
 
 One rule decides when an approval is needed:
 
-- **A tool that holds at least one approval**, in the space or for the organization, runs only in an approved definition. This holds for a declared tool and on an open catalog too: approving a tool pins its definition.
+- **A tool that holds at least one approval**, in the space or for the organization, runs only in an approved definition. This holds for a declared tool and on an open catalog too: approving a tool pins its definition. When the organization approved the tool, only the organization's approvals count (see [Organization level](#organization-level)).
 - **An undeclared tool on a closed catalog** needs an approval to run at all.
 
 A tool that holds no approval and is declared, or listed on an open catalog, is usable as the server lists it. If a declared tool's definition changes, it is only flagged "definition changed".
@@ -62,15 +62,16 @@ Open the integration, then its **Tools** tab. Under **Tools to review** are the 
 
 - A tool that no snapshot contains cannot be reviewed: read the server again first.
 - If the definition changed between your review and your click, the approval is refused (`tool_snapshot_stale`): review the new one.
-- One tool can have several approved definitions, for instance when a templated server URL points each connection at its own instance. At most 32 per tool (`409 tool_approvals_limit`). **Withdraw approval** removes every approved definition of the tool, so to stay under the limit withdraw the tool, then approve the definition to keep.
+- One tool can have several approved definitions, for instance when a templated server URL points each connection at its own instance. At most 32 per tool at one level, the space's or the organization's (`409 tool_approvals_limit`); since a tool's approvals that count come from one level only, that is also the most any space judges it against. **Withdraw approval** removes every approved definition of the tool, so to stay under the limit withdraw the tool, then approve the definition to keep.
 - A definition too large to be kept cannot be reviewed, so it cannot be approved (`tool_definition_unavailable`).
 - A hidden tool cannot be approved (`409 tool_hidden`).
+- A tool the organization approved cannot be approved in a space (`409 tool_governed_by_organization`): its review card says the organization must review it, and offers **Approve for the organization** to a holder of `org-integrations:configure`.
 
 ### Pin a definition
 
 A tool that needs no approval (a declared tool, or any tool of an open catalog) can still be approved: **Pin this definition** on its row approves the definition the server lists now, and **Pin for the organization** does it for every space. From then on the tool runs only in an approved definition: if the server changes it, the tool turns `pending` and appears under **Tools to review** until someone approves the new definition. **Withdraw approval** unpins it.
 
-A **Tools to review** notification goes to the holders of `integrations:configure` when a snapshot brings a new or changed tool that is awaiting approval: an undeclared tool on a closed catalog, or a pinned tool whose definition changed, on either catalog. It is sent only in the spaces where the integration is active and the tool is pending (not blocked, and not already approved at its current definition). An open catalog with no pinned tool notifies nobody. For a snapshot of a connection, only the holders who can use that connection are notified. Each person has at most one unread notice per space and integration: a new listing does not stack another.
+A **Tools to review** notification goes to the holders of `integrations:configure` when a snapshot brings a new or changed tool that is awaiting approval: an undeclared tool on a closed catalog, or a pinned tool whose definition changed, on either catalog. It is sent only in the spaces where the integration is active and the tool is pending (not blocked, and not already approved at its current definition). An open catalog with no pinned tool notifies nobody. For a snapshot of a connection, only the holders who can use that connection are notified. A tool the organization approved is reviewed by the organization alone: its notice goes to the holders of `org-integrations:configure` (whichever connections they can use), and to no holder of the space right only. Each person has at most one unread notice per space and integration: a new listing does not stack another.
 
 Approvals made in a space hold in that space only. To approve a tool in every space at once, approve it for the organization (see [Organization level](#organization-level)).
 
@@ -89,17 +90,17 @@ An integration created [from an MCP URL](/integrations/custom-integrations#pack-
 
 ## Block a tool
 
-**Block** (or **Block a tool…** to name one) makes a tool neither offered nor callable in the space, declared or not, on an open or a closed catalog. It applies to the tools of every integration source (remote, local or none) and to `api_call` and `api_upload`; blocking `api_upload` alone applies to runs only. A policy route accepts any name the server listed (1 to 128 characters). A space holds at most 500 blocks per integration, its own and the organization's together; past that, blocking is refused with `409 tool_blocks_limit` until one is lifted. **Unblock** reverses it.
+**Block** (or **Block a tool…** to name one) makes a tool neither offered nor callable in the space, declared or not, on an open or a closed catalog. It applies to the tools of every integration source (remote, local or none) and to `api_call` and `api_upload`; blocking `api_upload` alone applies to runs only. A policy route accepts any name the server listed (1 to 128 characters). A space holds at most 500 blocks per integration, its own and the organization's together; past that, blocking is refused with `409 tool_blocks_limit` until one is lifted. **Unblock** reverses it. A space's unblock of a tool only the organization blocks is refused (`409 tool_governed_by_organization`).
 
 ## Organization level
 
 A policy has two levels: the space and the organization. A decision taken for the organization holds in every space of it.
 
-- **Who**: a space decision needs `integrations:configure` in that space; an organization decision needs `org-integrations:configure`. On the **Tools** tab, holders of the organization right see **Approve for the organization**, **Block for the organization**, **Withdraw the organization’s approval** and **Unblock for the organization** next to the space actions.
-- **A block for the organization wins**: a space cannot lift it. The space's **Unblock** acts on the space's own blocks only; the tool is shown **Blocked by the organization** until someone lifts the organization block.
-- **Approvals add up**: a tool is approved in a space when the space or the organization approved its definition. Withdrawing at one level leaves the other level's approvals in place.
-- **Limits**: at most 32 approved definitions per tool at each level. The 500-block limit counts the organization's blocks plus each space's own, so an organization block is refused when it would take any space past 500.
-- **Routes**: `GET /api/org-integrations/{scope}/{name}/tool-policy` reads the organization's rows and the tools every snapshot of the organization lists; `POST`/`DELETE` on `…/tool-policy/approvals` and `…/tool-policy/blocks` write them. The space read (`GET /api/integrations/{packageId}/tool-policy`) returns both levels' rows, each with its `level`.
+- **Who**: a space decision needs `integrations:configure` in that space; an organization decision needs `org-integrations:configure`. On the **Tools** tab, holders of the organization right see, next to the space actions, **Approve for the organization** (on a review card), **Pin for the organization**, **Block for the organization**, **Withdraw the organization’s approval** and **Unblock for the organization** (on a tool's row).
+- **A block for the organization wins**: a space cannot lift it. The space's **Unblock** acts on the space's own blocks only, and is refused on a tool only the organization blocks (`409 tool_governed_by_organization`); the tool is shown **Blocked by the organization** (`block_level: organization`) until someone lifts the organization block.
+- **The organization's decision on a tool's definition wins**: when the organization holds at least one approval of a tool, only the organization's approvals count for that tool, in every space. A space's approval of it counts for nothing (the space read does not list it), a space cannot approve it (`409 tool_governed_by_organization`), pin it or withdraw it, and when its definition moves only the organization can approve the new one. Withdrawing the organization's approvals gives the tool back to each space: the approvals a space gave it count again. A tool the organization never approved is decided by each space, as above. The catalog entry's `approval_level` names the level whose approvals count.
+- **Limits**: at most 32 approved definitions per tool at each level, and a tool's counting approvals come from one level only. The 500-block limit counts the organization's blocks plus each space's own, so an organization block is refused when it would take any space past 500.
+- **Routes**: `GET /api/org-integrations/{scope}/{name}/tool-policy` reads the organization's rows and the tools every snapshot of the organization lists; `POST`/`DELETE` on `…/tool-policy/approvals` and `…/tool-policy/blocks` write them. The space read (`GET /api/integrations/{packageId}/tool-policy`) returns both levels' rows that hold there, each with its `level`.
 
 ## Who can change a policy
 
@@ -108,6 +109,8 @@ Approving, withdrawing, blocking and unblocking are decisions about what agents 
 ## In the agent editor
 
 The agent editor greys out tools that are unavailable and says why, but never removes a selection. Selections are judged against the approvals of the agent's home space. A tool that is merely `missing` or `pending` stays selected, so the agent works again as soon as the server lists it or someone approves it.
+
+Saving or publishing an agent refuses a selected tool whose approvals the server moved past (it lists the tool only at definitions nobody approved), declared or not, on an open or a closed catalog: `400 validation_failed` with the field code `tool_definition_changed` on `integrations_configuration.<id>.tools`. Approve the current definition again, or drop the tool from the selection.
 
 ## When a run cannot have a tool
 
@@ -136,7 +139,11 @@ A server's `401` or `403 insufficient_scope` challenge is surfaced with the scop
 
 ## Exporting an agent
 
-`GET /api/agents/{scope}/{name}/bundle` adds an `Appstrate-Space-Approved-Tools` response header when the agent uses tools only because this space approved them. Each element is `encodeURIComponent("<integrationId>:<tool>")`, percent-encoded because a tool name may contain a comma, and the elements are joined by commas. The archive does not carry the approvals: the importing space must approve those tools again.
+`GET /api/agents/{scope}/{name}/bundle` adds an `Appstrate-Space-Approved-Tools` response header when the agent uses tools only because this space approved them; a tool the organization approved is not named, since it stays approved in every space of the organization. Each element is `encodeURIComponent("<integrationId>:<tool>")`, percent-encoded because a tool name may contain a comma, and the elements are joined by commas. The archive does not carry the approvals: the importing space must approve those tools again.
+
+## Before deploying this release
+
+`bun run audit:undeclared-tools` (add `--json` for a machine-readable report) measures, read-only, the agent artifacts that select an undeclared tool of a closed remote catalog: those tools stay unusable until approved after the deploy. Its second half, the undeclared tools servers list, reads the tool snapshots, a table this release creates: on a database not yet migrated it reports "No snapshot table yet" (`snapshotTable: false`) and that half runs after the deploy.
 
 ## Error codes
 

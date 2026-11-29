@@ -14,7 +14,10 @@ import {
   remoteIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
 import { integrationToolSnapshots } from "@appstrate/db/schema";
-import { auditUndeclaredToolSelections } from "../../../src/services/audit-undeclared-tool-selections.ts";
+import {
+  auditUndeclaredToolSelections,
+  snapshotTableExists,
+} from "../../../src/services/audit-undeclared-tool-selections.ts";
 
 const INTEGRATION_ID = "@audorg/remote";
 const AGENT_ID = "@audorg/agent";
@@ -141,6 +144,36 @@ describe("auditUndeclaredToolSelections", () => {
         count: 2,
       },
     ]);
+  });
+
+  it("sees the snapshot table this release creates", async () => {
+    expect(await snapshotTableExists()).toBe(true);
+    expect((await auditUndeclaredToolSelections()).snapshotTable).toBe(true);
+  });
+
+  // Dropping the table would break every other test sharing the database: the absence is injected.
+  it("still reports the selections, and skips the listed half, before the snapshot table exists", async () => {
+    await seed(remote(), ["declared_tool", "extra_tool"]);
+    await db.insert(integrationToolSnapshots).values({
+      orgId: ctx.orgId,
+      packageId: INTEGRATION_ID,
+      connectionId: null,
+      tools: [
+        {
+          name: "listed_tool",
+          fingerprint: "fp",
+          first_seen_at: new Date().toISOString(),
+          changed_at: null,
+          definition: null,
+        },
+      ],
+    });
+    const audit = await auditUndeclaredToolSelections({
+      snapshotTableExists: async () => false,
+    });
+    expect(audit.snapshotTable).toBe(false);
+    expect(audit.undeclaredListed).toEqual([]);
+    expect(audit.selections.map((s) => s.tools)).toEqual([["extra_tool"], ["extra_tool"]]);
   });
 
   it("reports a system integration from a snapshot recorded for an org", async () => {

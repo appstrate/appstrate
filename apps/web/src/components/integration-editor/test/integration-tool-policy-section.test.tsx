@@ -283,7 +283,7 @@ describe("ToolPolicyView row actions", () => {
 
   it("keeps a block the catalog no longer carries as a row to unblock", () => {
     const { controls, ids } = view(policy, tools);
-    expect(controls.extraRows).toEqual([{ name: "gone", status: "blocked", blocked_at: "space" }]);
+    expect(controls.extraRows).toEqual([{ name: "gone", status: "blocked", block_level: "space" }]);
     expect(ids("gone")).toEqual(["unblock"]);
   });
 
@@ -412,7 +412,7 @@ describe("ToolPolicyView organization level", () => {
   it("keeps an organization block the catalog no longer carries as a row shown as the organization's", () => {
     const { controls, ids } = view(policy, tools, { organization: orgWrites() });
     expect(controls.extraRows).toEqual([
-      { name: "org_gone", status: "blocked", blocked_at: "organization" },
+      { name: "org_gone", status: "blocked", block_level: "organization" },
     ]);
     expect(ids("org_gone")).toEqual(["orgUnblock"]);
   });
@@ -421,6 +421,54 @@ describe("ToolPolicyView organization level", () => {
     const aria = 'aria-label="Approuver waiting pour l’organisation"';
     expect(view(policy, tools, { organization: orgWrites() }).html).toContain(aria);
     expect(view(policy, tools).html).not.toContain(aria);
+  });
+
+  describe("a tool the organization approved, whose definition moved", () => {
+    // `moved` holds an organization approval of `m1`; the server lists `m2`. Even a space
+    // approval row of it (which the server never lists for such a tool) offers nothing.
+    const moved: ToolPolicy = {
+      listed: [
+        { name: "moved", fingerprint: "m2", definition: { description: "v2" } },
+        { name: "waiting", fingerprint: "w", definition: {} },
+      ],
+      approvals: [
+        approval("moved", "m1", { description: "v1" }, "organization"),
+        approval("moved", "s1"),
+      ],
+      blocks: [],
+    };
+    const rows: Row[] = [
+      { name: "moved", status: "pending", origin: "approved" },
+      { name: "waiting", status: "pending", origin: "listed" },
+    ];
+
+    it("offers no space approve, pin or withdrawal", () => {
+      const { ids, html } = view(moved, rows);
+      expect(ids("moved")).toEqual(["block"]);
+      expect(html).toContain('data-testid="tool-review-moved"');
+      expect(html).not.toContain('aria-label="Approuver moved"');
+      // « Approuver tout » counts only what the space may approve: one tool, so no button.
+      expect(html).not.toContain('data-testid="tool-approve-all"');
+    });
+
+    it("tells a space holder that the organization must review it", () => {
+      const { html } = view(moved, rows);
+      expect(html).toContain('data-testid="tool-review-organization-moved"');
+      expect(html).toContain("seule l’organisation peut approuver sa nouvelle définition");
+      expect(html).not.toContain('data-testid="tool-review-organization-waiting"');
+    });
+
+    it("offers the organization's approval to its holder instead", () => {
+      const { html } = view(moved, rows, { organization: orgWrites() });
+      expect(html).toContain('aria-label="Approuver moved pour l’organisation"');
+      expect(html).not.toContain('aria-label="Approuver moved"');
+      expect(html).not.toContain('data-testid="tool-review-organization-moved"');
+    });
+  });
+
+  it("offers no space unblock on a block only the organization set", () => {
+    const { ids } = view(policy, tools);
+    expect(ids("org_shut")).not.toContain("unblock");
   });
 
   it("locks a row while the organization's write on it is in flight", () => {

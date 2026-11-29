@@ -7,7 +7,8 @@
  * definition the server changed) get a card with the definition to read before approving. What the agents may call follows from it
  * (`tool_catalog` statuses). The working space's decisions are for a reader who may configure the
  * integration in the space; the organization's, which hold in every space and which no space
- * lifts, for a holder of `org-integrations:configure`. An author editing the draft also declares
+ * lifts, for a holder of `org-integrations:configure`; a tool the organization approved is the
+ * organization's alone to approve again (only its approvals count for it). An author editing the draft also declares
  * the listed tools, which needs no policy.
  */
 import { useState, type ReactNode } from "react";
@@ -253,14 +254,18 @@ export function ToolPolicyView({
   };
   const decided = review || organization ? policy : null;
   const items = review && decided ? reviewItems(tools, decided) : [];
-  const approvable = items.flatMap((item) =>
-    item.fingerprint === null ? [] : [{ name: item.name, fingerprint: item.fingerprint }],
-  );
   // Each level withdraws and lifts its own rows only: a space never lifts the organization's.
   const namesAt = (rows: readonly { tool_name: string; level: string }[], level: string) =>
     new Set(rows.filter((row) => row.level === level).map((row) => row.tool_name));
   const approved = namesAt(decided?.approvals ?? [], "space");
+  // A tool the organization approved is the organization's alone: only its approvals count for it,
+  // so no space approves, pins or withdraws it.
   const orgApproved = namesAt(decided?.approvals ?? [], "organization");
+  const approvable = items.flatMap((item) =>
+    item.fingerprint === null || orgApproved.has(item.name)
+      ? []
+      : [{ name: item.name, fingerprint: item.fingerprint }],
+  );
   const spaceBlocked = namesAt(decided?.blocks ?? [], "space");
   const orgBlocked = namesAt(decided?.blocks ?? [], "organization");
   const blocked = new Set([...spaceBlocked, ...orgBlocked]);
@@ -334,7 +339,7 @@ export function ToolPolicyView({
           testId: `tool-pin-${name}`,
         });
       }
-      if (approved.has(name)) {
+      if (approved.has(name) && !orgApproved.has(name)) {
         out.push({
           id: "revoke",
           label: t("integrationTools.policy.revoke"),
@@ -418,7 +423,7 @@ export function ToolPolicyView({
       .map((name) => ({
         name,
         status: "blocked" as const,
-        blocked_at: orgBlocked.has(name) ? ("organization" as const) : ("space" as const),
+        block_level: orgBlocked.has(name) ? ("organization" as const) : ("space" as const),
       })),
   };
 
@@ -466,6 +471,7 @@ export function ToolPolicyView({
               <ul className="flex flex-col gap-3">
                 {items.map((item) => {
                   const { fingerprint } = item;
+                  const governed = orgApproved.has(item.name);
                   return (
                     <li
                       key={`${item.name}:${item.fingerprint}`}
@@ -501,7 +507,7 @@ export function ToolPolicyView({
                           </div>
                         </div>
                         <div className="flex shrink-0 flex-wrap gap-2">
-                          {fingerprint !== null && (
+                          {fingerprint !== null && !governed && (
                             <Button
                               type="button"
                               size="sm"
@@ -519,7 +525,7 @@ export function ToolPolicyView({
                             <Button
                               type="button"
                               size="sm"
-                              variant="outline"
+                              variant={governed ? "default" : "outline"}
                               disabled={busy(item.name)}
                               aria-label={t("integrationTools.policy.aria.orgApprove", {
                                 name: item.name,
@@ -547,6 +553,14 @@ export function ToolPolicyView({
                           </Button>
                         </div>
                       </div>
+                      {governed && !organization && (
+                        <p
+                          className="text-muted-foreground text-sm"
+                          data-testid={`tool-review-organization-${item.name}`}
+                        >
+                          {t("integrationTools.policy.review.organizationDecides")}
+                        </p>
+                      )}
                       {/* Many cards: only a changed definition, the one worth a diff, opens by itself. */}
                       <DefinitionCompare
                         item={item}

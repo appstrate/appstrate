@@ -640,9 +640,9 @@ const toolCatalogEntrySchema = {
       type: "string",
       enum: ["available", "missing", "pending", "blocked"],
       description:
-        "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool holding an approval (the space's or the organization's), declared or not, only at definitions nobody approved; or an undeclared tool of a closed catalog that nobody approved. `blocked`: the space or the organization refuses it, whatever its definition (`blocked_at`).",
+        "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool holding an approval (the space's or the organization's), declared or not, only at definitions nobody approved; or an undeclared tool of a closed catalog that nobody approved. `blocked`: the space or the organization refuses it, whatever its definition (`block_level`).",
     },
-    blocked_at: {
+    block_level: {
       type: "string",
       enum: ["space", "organization"],
       description:
@@ -906,7 +906,7 @@ const toolPolicyLevelSchema = {
   type: "string",
   enum: ["space", "organization"],
   description:
-    "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it.",
+    "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it. Once the organization approves a tool, only the organization's approvals count for that tool, in every space: a space's approval of it counts for nothing (and is not listed) until the organization withdraws its own.",
 } as const;
 
 /** The tool policy of one level: what was listed, and the approvals and blocks holding there. */
@@ -1003,9 +1003,19 @@ export const approveToolsRequestBody = {
 /** The refusals of a tool-policy approval, at either level. */
 export const approveTools409 = {
   description:
-    "`tool_snapshot_stale` — the server no longer lists the named tools (`tools`) at that fingerprint: refresh the snapshot and review again; `tool_definition_unavailable` — the listed definition of the named tools (`tools`) was too large to keep, so it cannot be reviewed nor approved; `tool_approvals_limit` — the named tools (`tools`) would exceed 32 approved definitions; `tool_hidden` — the named tools (`tools`) are ones the platform hides (`hidden_tools`, the connect tool), and cannot be approved.",
+    "`tool_snapshot_stale` — the server no longer lists the named tools (`tools`) at that fingerprint: refresh the snapshot and review again; `tool_definition_unavailable` — the listed definition of the named tools (`tools`) was too large to keep, so it cannot be reviewed nor approved; `tool_approvals_limit` — the named tools (`tools`) would exceed 32 approved definitions at this level; `tool_hidden` — the named tools (`tools`) are ones the platform hides (`hidden_tools`, the connect tool), and cannot be approved.",
   headers: STD_RESPONSE_HEADERS,
   content: problemJson,
+} as const;
+
+/** A space's approval refused: its tools are governed by an organization approval. */
+const toolGovernedByOrganizationApproval =
+  "`tool_governed_by_organization` — the organization approved the named tools (`tools`): only the organization's approvals count for them, in every space, so a space cannot approve them; ask a holder of `org-integrations:configure` to approve the definition at the organization level.";
+
+/** The refusals of a space's tool approval: those of either level, and the organization's governance. */
+const approveSpaceTools409 = {
+  ...approveTools409,
+  description: `${approveTools409.description} ${toolGovernedByOrganizationApproval}`,
 } as const;
 
 /** The body of a tool-policy block, at either level. */
@@ -1718,7 +1728,7 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Approve (pin) the current definition of tools in the space",
       description:
-        "Approves each `{ name, fingerprint }` as the server last listed it, in this space, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: from then on the tool runs here only at an approved definition, and an undeclared tool of a closed catalog runs at all. Another fingerprint already approved for the same tool stays approved; an organization approval holds here too. Requires `integrations:configure` and a dashboard session. Audited as `integration.tool.approved`, one event per tool newly approved. Rate limited to 30 requests per minute.",
+        "Approves each `{ name, fingerprint }` as the server last listed it, in this space, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: from then on the tool runs here only at an approved definition, and an undeclared tool of a closed catalog runs at all. Another fingerprint already approved for the same tool stays approved. A tool the organization approved is the organization's to decide: only its approvals count for it, in every space, and approving it here is refused (`409 tool_governed_by_organization`). At most 32 definitions of one tool are approved at one level (`409 tool_approvals_limit`). Requires `integrations:configure` and a dashboard session. Audited as `integration.tool.approved`, one event per tool newly approved. Rate limited to 30 requests per minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1735,7 +1745,7 @@ export const integrationsPaths = {
         "403": dashboardSessionRequired,
         "429": { $ref: "#/components/responses/RateLimited" },
         "404": { $ref: "#/components/responses/NotFound" },
-        "409": approveTools409,
+        "409": approveSpaceTools409,
       },
     },
   },
@@ -1745,7 +1755,7 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Withdraw every approval of a tool in the space",
       description:
-        "Removes all approved fingerprints of the tool set for this space; an organization approval of it stays and keeps holding here. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked`, one event per approval removed (tool and fingerprint). Requires `integrations:configure` and a dashboard session. Rate limited to 30 requests per minute.",
+        "Removes all approved fingerprints of the tool set for this space; an organization approval of it stays and keeps holding here (a space approval of a tool the organization approved counted for nothing anyway). Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked`, one event per approval removed (tool and fingerprint). Requires `integrations:configure` and a dashboard session. Rate limited to 30 requests per minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1790,7 +1800,7 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Lift the block on a tool in the space",
       description:
-        "Lifts this space's own block. Answers 204 whether or not the tool was blocked here (the audit event `integration.tool.unblocked` is recorded only when a block was lifted); a tool the organization blocks stays blocked, its catalog entry `blocked_at: organization`. Requires `integrations:configure` and a dashboard session. Rate limited to 30 requests per minute.",
+        "Lifts this space's own block. Answers 204 when the tool is no longer blocked here, whether or not it was (the audit event `integration.tool.unblocked` is recorded only when a block was lifted). A tool only the organization blocks is refused (`409 tool_governed_by_organization`): no space lifts an organization block. A tool both levels block stays blocked once the space's own block is lifted, its catalog entry `block_level: organization`. Requires `integrations:configure` and a dashboard session. Rate limited to 30 requests per minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1798,11 +1808,20 @@ export const integrationsPaths = {
         toolNameParam,
       ],
       responses: {
-        "204": { description: "The tool is not blocked", headers: STD_RESPONSE_HEADERS },
+        "204": {
+          description: "The space holds no block of the tool",
+          headers: STD_RESPONSE_HEADERS,
+        },
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": dashboardSessionRequired,
         "429": { $ref: "#/components/responses/RateLimited" },
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "`tool_governed_by_organization` — only the organization blocks the tool (`tools`), and no space lifts an organization block.",
+          headers: STD_RESPONSE_HEADERS,
+          content: problemJson,
+        },
       },
     },
   },

@@ -147,11 +147,20 @@ async function lockToolPolicy(tx: Tx, level: ToolPolicyLevel, packageId: string)
   );
 }
 
+/** The refusal of a space's decision on a tool the organization decides alone. */
+const toolGovernedByOrganization = (tools: readonly string[]) =>
+  conflict(
+    "tool_governed_by_organization",
+    `The organization decides ${tools.join(", ")}: a space can neither approve a tool the organization approved nor lift a block the organization set.`,
+    { tools: [...tools] },
+  );
+
 /**
  * Approves (pins) the current definition of listed tools at the target's level, declared or not,
  * on a closed or an open catalog: from then on the tool runs only at an approved definition.
  * Another fingerprint of the same tool stays approved: two instances behind a templated URL each
- * have theirs. Answers the rows it added.
+ * have theirs. A space cannot approve a tool the organization approved (only the organization's
+ * approvals count for it). Answers the rows it added.
  */
 export async function approveTools(
   target: ToolPolicyTarget,
@@ -189,6 +198,22 @@ export async function approveTools(
   // carries per tool: past it an approval would be silently left out.
   return db.transaction(async (tx) => {
     await lockToolPolicy(tx, target.level, target.packageId);
+    if (target.level.spaceId !== null) {
+      // Read under the organization's lock held shared: no organization approval lands meanwhile.
+      const governed = await tx
+        .selectDistinct({ toolName: integrationToolApprovals.toolName })
+        .from(integrationToolApprovals)
+        .where(
+          and(
+            approvalsAt({ level: { ...target.level, spaceId: null }, packageId: target.packageId }),
+            inArray(
+              integrationToolApprovals.toolName,
+              distinct.map((t) => t.name),
+            ),
+          ),
+        );
+      if (governed.length > 0) throw toolGovernedByOrganization(governed.map((r) => r.toolName));
+    }
     const held = await tx
       .select({
         tool_name: integrationToolApprovals.toolName,
@@ -338,7 +363,8 @@ export async function blockTools(
 
 /**
  * Lifts the block on a tool set at the target's level; answers whether there was one. A space
- * never lifts the organization's.
+ * never lifts the organization's: a space's unblock of a tool only the organization blocks is
+ * refused (`409 tool_governed_by_organization`) rather than answered as if it changed something.
  */
 export async function unblockTool(
   target: Pick<ToolPolicyTarget, "level" | "packageId">,
@@ -348,13 +374,28 @@ export async function unblockTool(
     .delete(integrationToolBlocks)
     .where(and(blocksAt(target), eq(integrationToolBlocks.toolName, toolName)))
     .returning({ id: integrationToolBlocks.id });
-  return deleted.length > 0;
+  if (deleted.length > 0) return true;
+  if (target.level.spaceId !== null) {
+    const [organizationBlock] = await db
+      .select({ id: integrationToolBlocks.id })
+      .from(integrationToolBlocks)
+      .where(
+        and(
+          blocksAt({ level: { ...target.level, spaceId: null }, packageId: target.packageId }),
+          eq(integrationToolBlocks.toolName, toolName),
+        ),
+      )
+      .limit(1);
+    if (organizationBlock) throw toolGovernedByOrganization([toolName]);
+  }
+  return false;
 }
 
 /**
  * `<integrationId>:<tool>` for each tool an agent selects that only this space's approval makes
  * usable at all (undeclared, on a closed remote catalog): what an export carries out of the space
- * without the approval that backs it. A pinned declared tool runs elsewhere without one. The
+ * without the approval that backs it. A pinned declared tool runs elsewhere without one, and a tool
+ * the organization approved stays approved in any space of the organization. The
  * selection is the one a run spawns with ({@link namedToolSelection}): a wildcard on a closed
  * remote catalog names every approved tool, and `default_tools` stand when the agent wrote none.
  */
@@ -374,10 +415,12 @@ export async function selectedApprovedTools(
         manifest: read.manifest,
         policy,
       });
+      // An organization approval holds in every space of the organization: not this space's to carry.
+      const governed = new Set(policy.organizationApprovals.map((a) => a.tool_name));
       const declared = new Set(declaredToolNames(read.manifest));
       const selection = resolveEffectiveToolSelection(entry.tools, read.manifest);
       return namedToolSelection(read.manifest, selection, policy)
-        .filter((tool) => standing.has(tool) && !declared.has(tool))
+        .filter((tool) => standing.has(tool) && !declared.has(tool) && !governed.has(tool))
         .map((tool) => `${entry.id}:${tool}`);
     }),
   );

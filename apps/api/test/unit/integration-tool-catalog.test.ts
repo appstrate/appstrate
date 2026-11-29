@@ -2,6 +2,7 @@
 
 import { describe, it, expect } from "bun:test";
 import type { IntegrationManifest } from "@appstrate/core/integration";
+import { MAX_APPROVED_FINGERPRINTS_PER_TOOL } from "@appstrate/core/sidecar-types";
 import {
   allApprovedToolNames,
   judgeToolSpacePolicy,
@@ -115,14 +116,14 @@ describe("resolveEffectiveToolCatalog — declared tools", () => {
     const listed = [snap({ t: {} })];
     expect(one(m, "t", policy([], ["t"]), listed)).toMatchObject({
       status: "blocked",
-      blocked_at: "space",
+      block_level: "space",
     });
     expect(one(m, "t", policy([], [], ["t"]), listed)).toMatchObject({
       status: "blocked",
-      blocked_at: "organization",
+      block_level: "organization",
     });
-    expect(one(m, "t", policy([], ["t"], ["t"]), listed).blocked_at).toBe("organization");
-    expect(one(m, "t", policy(), listed).blocked_at).toBeUndefined();
+    expect(one(m, "t", policy([], ["t"], ["t"]), listed).block_level).toBe("organization");
+    expect(one(m, "t", policy(), listed).block_level).toBeUndefined();
   });
   it("pinned and listed at the approved definition: available, not modified", () => {
     expect(one(m, "t", policy([["t", FP_A]]), [snap({ t: { changed: true } })])).toMatchObject({
@@ -208,17 +209,30 @@ describe("resolveEffectiveToolCatalog — undeclared tools on a closed catalog",
       one(m, "u", policy([["u", FP_A]]), [snap({ u: {} }), snap({ u: { fp: FP_B } })]),
     ).toMatchObject({ status: "available", modified: true });
   });
-  it("says who approved the definition in use: the space, or the organization", () => {
+  it("names the level whose approvals count for the tool: the space, or the organization", () => {
     const listed = [snap({ u: {} })];
     expect(one(m, "u", policy([["u", FP_A]]), listed).approval_level).toBe("space");
     expect(one(m, "u", policy([], [], [], [["u", FP_A]]), listed).approval_level).toBe(
       "organization",
     );
-    // The organization approved a definition the server no longer lists; the space's is in use.
-    expect(one(m, "u", policy([["u", FP_A]], [], [], [["u", FP_B]]), listed).approval_level).toBe(
-      "space",
-    );
+    // The organization approved a definition the server no longer lists: still its tool, pending.
+    expect(one(m, "u", policy([], [], [], [["u", FP_B]]), listed)).toMatchObject({
+      status: "pending",
+      approval_level: "organization",
+    });
     expect(one(m, "u", policy(), listed).approval_level).toBeUndefined();
+  });
+  it("judges a tool's approvals bounded as the spawn spec and tools/call read them", () => {
+    // Newest first, as the policy read gives them: the listed definition is the 33rd.
+    const approvals: [string, string][] = [
+      ...Array.from({ length: MAX_APPROVED_FINGERPRINTS_PER_TOOL }, (_, i): [string, string] => [
+        "u",
+        i.toString(16).padStart(64, "0"),
+      ]),
+      ["u", FP_A],
+    ];
+    expect(one(m, "u", policy(approvals), [snap({ u: {} })]).status).toBe("pending");
+    expect(one(m, "u", policy(approvals.slice(1)), [snap({ u: {} })]).status).toBe("available");
   });
   it("blocked wins over approval", () => {
     expect(one(m, "u", policy([["u", FP_A]], ["u"]), [snap({ u: {} })]).status).toBe("blocked");

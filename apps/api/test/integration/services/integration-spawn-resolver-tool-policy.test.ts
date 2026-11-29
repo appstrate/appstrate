@@ -14,7 +14,12 @@ import {
 } from "@appstrate/core/sidecar-types";
 import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import { truncateAll } from "../../helpers/db.ts";
-import { insertToolApprovals, insertToolBlocks, policyTarget } from "../../helpers/tool-policy.ts";
+import {
+  insertToolApprovals,
+  insertToolBlocks,
+  orgPolicyTarget,
+  policyTarget,
+} from "../../helpers/tool-policy.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedSpacePackage } from "../../helpers/seed.ts";
 import { seedProxyConnection } from "../../helpers/credential-proxy-fixtures.ts";
@@ -183,6 +188,31 @@ describe("resolveIntegrationSpawns — space tool policy", () => {
     const sent = (await spawn(["write"])).approvedToolFingerprints!.write!;
     expect(sent).toHaveLength(MAX_APPROVED_FINGERPRINTS_PER_TOOL);
     expect(sent[0]).toBe((total - 1).toString(16).padStart(64, "0"));
+  });
+
+  it("carries only the organization's fingerprints of a tool the organization approved", async () => {
+    await seed();
+    const [orgA, orgB, spaceB] = ["a", "b", "c"].map((c) => c.repeat(64)) as [
+      string,
+      string,
+      string,
+    ];
+    await insertToolApprovals(orgPolicyTarget(ctx, INTEG), [
+      { toolName: "write", fingerprint: orgA },
+    ]);
+    await insertToolApprovals(policyTarget(ctx, INTEG), [
+      { toolName: "write", fingerprint: spaceB },
+      { toolName: "other", fingerprint: spaceB },
+    ]);
+    // The space's approval of a tool the organization did not approve still counts.
+    expect((await spawn(["write", "other"])).approvedToolFingerprints).toEqual({
+      write: [orgA],
+      other: [spaceB],
+    });
+    await insertToolApprovals(orgPolicyTarget(ctx, INTEG), [
+      { toolName: "write", fingerprint: orgB, approvedAt: new Date(Date.now() + 1000) },
+    ]);
+    expect((await spawn(["write"])).approvedToolFingerprints).toEqual({ write: [orgB, orgA] });
   });
 
   it("withholds the pinned tools past the bound a spec carries rather than leave them unchecked", async () => {

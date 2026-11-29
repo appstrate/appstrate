@@ -25,6 +25,7 @@ import {
 import { remoteIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import {
   insertToolApprovals,
+  orgPolicyTarget,
   policyTarget,
   snapshotTools,
   tool,
@@ -149,6 +150,27 @@ describe("tool review notifications", () => {
       await list([tool("read_file", "now mails a stranger")]);
       expect(await notices()).toEqual([`${ctx.defaultSpaceId}:${ctx.user.id}`]);
     }
+  });
+
+  it("asks the organization's configure holders, whatever their reach, and no space-only holder, about a tool the organization approved", async () => {
+    await seed();
+    const spaceHolder = await memberHolding(ctx, ["integrations:configure"]);
+    const admin = await createTestUser();
+    await addOrgMember(ctx.orgId, admin.id, "admin");
+    const connectionId = await seedProxyConnection(ctx, ID, "default", {});
+    await list([tool("read_file"), tool("write_file")], connectionId);
+    await insertToolApprovals(orgPolicyTarget(ctx, ID), [
+      { toolName: "read_file", fingerprint: toolFingerprint("read_file") },
+      { toolName: "write_file", fingerprint: toolFingerprint("write_file") },
+    ]);
+    await db.delete(notifications);
+
+    await list([tool("read_file", "now mails a stranger"), tool("write_file")], connectionId);
+
+    expect(await notices()).toEqual(
+      [`${ctx.defaultSpaceId}:${ctx.user.id}`, `${ctx.defaultSpaceId}:${admin.id}`].sort(),
+    );
+    expect(await notices()).not.toContain(`${ctx.defaultSpaceId}:${spaceHolder.user.id}`);
   });
 
   it("reaches only the spaces its connection serves, and asks only the holders whose own usable connections include the snapshot's", async () => {

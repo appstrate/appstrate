@@ -275,10 +275,14 @@ function selectsNoCallableTool(
   // A DECLARED surface that `hidden_tools` empties is the opposite case and must
   // refuse: the integration told us its tools and then hid all of them, so the
   // selection provably registers nothing.
-  if (!surfaceIsKnown) return false;
+  // A withheld tool (approved only at a definition the server moved past) is callable nowhere,
+  // whatever the surface: judged before it, like the validator's `tool_definition_changed`.
   const withheld = new Set(approvals.withheldTools);
+  const selectable = effective.filter((t) => !withheld.has(t));
+  if (selectable.length === 0) return true;
+  if (!surfaceIsKnown) return false;
   const callable = new Set([...catalog.map((e) => e.name), ...approvals.approvedTools]);
-  return !effective.some((t) => callable.has(t) && !withheld.has(t));
+  return !selectable.some((t) => callable.has(t));
 }
 
 /**
@@ -540,11 +544,13 @@ export async function validateAgentIntegrationSelections(
         title:
           issue.code === "unknown_tool"
             ? "Unknown integration tool"
-            : issue.code === "wildcard_not_authorized"
-              ? "Wildcard tools not permitted by integration"
-              : issue.code === "invalid_format"
-                ? "Scope is not one OAuth scope token"
-                : "Scope outside integration catalog",
+            : issue.code === "tool_definition_changed"
+              ? "Tool definition changed since approved"
+              : issue.code === "wildcard_not_authorized"
+                ? "Wildcard tools not permitted by integration"
+                : issue.code === "invalid_format"
+                  ? "Scope is not one OAuth scope token"
+                  : "Scope outside integration catalog",
         message: issue.message,
       });
     }

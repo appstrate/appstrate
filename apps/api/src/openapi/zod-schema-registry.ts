@@ -664,7 +664,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     method: "POST",
     path: "/api/integrations/{packageId}/tool-policy/approvals",
     jsonSchema: toJsonSchema(approveToolsSchema),
-    description: "Approve undeclared tool definitions in the space",
+    description: "Approve (pin) tool definitions in the space",
   },
   {
     method: "POST",
@@ -754,7 +754,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     method: "POST",
     path: "/api/org-integrations/{scope}/{name}/tool-policy/approvals",
     jsonSchema: toJsonSchema(approveToolsSchema),
-    description: "Approve undeclared tool definitions for the whole organization",
+    description: "Approve (pin) tool definitions for the whole organization",
   },
   {
     method: "POST",

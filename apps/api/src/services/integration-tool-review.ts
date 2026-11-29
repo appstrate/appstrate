@@ -10,7 +10,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { db } from "@appstrate/db/client";
 import { spaces, type NotificationPayloads } from "@appstrate/db/schema";
 import { logger } from "../lib/logger.ts";
-import { listSpacePermissionHolders } from "../lib/space-role.ts";
+import { listOrgPermissionHolders, listSpacePermissionHolders } from "../lib/space-role.ts";
 import { usersReachingConnection } from "./integration-connections.ts";
 import { readIntegrationManifestForConnect } from "./integration-service.ts";
 import {
@@ -27,9 +27,11 @@ import { spacesActiveForAll } from "./space-packages.ts";
  *
  * Per space where the integration is active, only when one of `names` is `pending` there: a tool
  * holding an approval listed at no approved definition, or an undeclared tool of a closed catalog
- * not approved at its current one (an open catalog without a pin asks nobody); recipients are the `integrations:configure` holders of
- * that space who reach the snapshot's connection among their usable ones (no connection:
- * every holder). One unread notice per (space, recipient, integration): the partial unique index
+ * not approved at its current one (an open catalog without a pin asks nobody). Recipients of a tool
+ * the organization approved (only its approvals count for it) are the `org-integrations:configure`
+ * holders, whatever their reach; of any other, the `integrations:configure` holders of that space
+ * who reach the snapshot's connection among their usable ones (no connection: every holder).
+ * One unread notice per (space, recipient, integration): the partial unique index
  * absorbs the rest. Never throws: a snapshot caller must not fail on it.
  */
 export async function scheduleToolReviewNotifications(params: {
@@ -62,37 +64,46 @@ export async function scheduleToolReviewNotifications(params: {
       readToolSnapshots({ orgId, packageId, connectionIds: [connectionId] }),
       loadToolSpacePoliciesForSpaces(orgId, [...active], packageId, read.manifest),
     ]);
+    let organizationHolders: Promise<string[]> | undefined;
     for (const spaceId of active) {
-      const catalog = resolveEffectiveToolCatalog({
+      const policy = policyBySpace.get(spaceId)!;
+      const pending = resolveEffectiveToolCatalog({
         integration: read.manifest,
-        policy: policyBySpace.get(spaceId)!,
+        policy,
         snapshots,
-      });
-      if (!catalog.some((entry) => entry.status === "pending" && names.includes(entry.name))) {
-        continue;
+      })
+        .filter((entry) => entry.status === "pending" && names.includes(entry.name))
+        .map((entry) => entry.name);
+      if (pending.length === 0) continue;
+      // Only the organization's approvals count for a tool it approved: only it can act on it.
+      const governed = new Set(policy.organizationApprovals.map((a) => a.tool_name));
+      const recipients = new Set<string>();
+      if (pending.some((name) => governed.has(name))) {
+        organizationHolders ??= listOrgPermissionHolders(orgId, "org-integrations", "configure");
+        for (const id of await organizationHolders) recipients.add(id);
       }
-      const holders = await listSpacePermissionHolders(spaceId, "integrations", "configure");
-      const recipients =
-        connectionId === null
-          ? holders
-          : await usersReachingConnection(spaceId, connectionId, holders);
-      if (recipients.length === 0) {
+      if (pending.some((name) => !governed.has(name))) {
+        const holders = await listSpacePermissionHolders(spaceId, "integrations", "configure");
+        const reaching =
+          connectionId === null
+            ? holders
+            : await usersReachingConnection(spaceId, connectionId, holders);
+        for (const id of reaching) recipients.add(id);
+      }
+      if (recipients.size === 0) {
         logger.info("tool review reaches nobody", {
           orgId,
           spaceId,
           packageId,
           connectionId,
-          pendingTools: catalog
-            .filter((entry) => entry.status === "pending" && names.includes(entry.name))
-            .slice(0, 20)
-            .map((entry) => entry.name),
+          pendingTools: pending.slice(0, 20),
         });
         continue;
       }
       await insertToolReviewNotifications({
         orgId,
         spaceId,
-        recipientUserIds: recipients,
+        recipientUserIds: [...recipients],
         payload,
       });
     }

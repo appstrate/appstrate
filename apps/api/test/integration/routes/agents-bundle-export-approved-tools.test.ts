@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * `Appstrate-Space-Approved-Tools` on `GET /api/agents/:scope/:name/bundle`: the tools the exported
- * agent selects that run in the space only because the space approved their definition.
+ * agent selects that run in the space only because the space approved their definition (not a tool
+ * the organization approved, which stays approved in any of its spaces).
  */
 import { describe, it, expect, beforeEach } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
@@ -9,6 +10,7 @@ import { truncateAll } from "../../helpers/db.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import {
   insertToolApprovals,
+  orgPolicyTarget,
   policyTarget,
   snapshotTools,
   tool,
@@ -106,6 +108,24 @@ describe("bundle export: space-approved tools header", () => {
       [`${INTEG}:write_file`, `${INTEG}:${odd}`].sort(),
     );
     expect(elements).toHaveLength(2);
+  });
+
+  it("does not name a tool the organization approved: it stays approved in any space of the organization", async () => {
+    await snapshotTools({ orgId: ctx.orgId, packageId: INTEG }, [
+      tool("read_file"),
+      tool("write_file"),
+      tool("delete_file"),
+    ]);
+    await insertToolApprovals(orgPolicyTarget(ctx, INTEG), [
+      { toolName: "write_file", fingerprint: toolFingerprint("write_file") },
+    ]);
+    await insertToolApprovals(policyTarget(ctx, INTEG), [
+      { toolName: "write_file", fingerprint: toolFingerprint("write_file") },
+      { toolName: "delete_file", fingerprint: toolFingerprint("delete_file") },
+    ]);
+    const res = await exportBundle(["read_file", "write_file", "delete_file"]);
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(res.headers.get(HEADER)).toBe(encodeURIComponent(`${INTEG}:delete_file`));
   });
 
   it("sets no header when nothing selected depends on an approval", async () => {
