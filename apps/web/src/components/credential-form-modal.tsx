@@ -7,7 +7,6 @@
  */
 
 import { PendingButton } from "@/components/app-ui/pending-button";
-import { useState } from "react";
 import { useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Input } from "@appstrate/ui/components/input";
@@ -19,9 +18,8 @@ import {
   useTestModelProviderCredentialInline,
   useUpdateModelProviderCredential,
   type ModelProviderCredentialInfo,
-  type ProviderRegistryEntry,
 } from "../hooks/use-model-provider-credentials";
-import type { ModelConfigInfo } from "../lib/model-configs";
+import type { ConnectChoice, ModelConfigInfo } from "../lib/model-configs";
 import { connectionBody, connectionTestBody, keyUpdateBody } from "../lib/model-configs";
 import { errorMessage } from "../lib/mutation-error";
 import { FormModal } from "./form-modal";
@@ -30,15 +28,10 @@ import { TestResultSpan } from "./test-result-span";
 
 /** What the form connects: a new connection of a configuration, or an existing one. */
 export type ConnectionFormTarget =
-  | {
-      kind: "create";
-      config: Pick<ModelConfigInfo, "id" | "label">;
-      provider: ProviderRegistryEntry;
-      ownerType: "org" | "user";
-    }
+  | { kind: "create"; config: Pick<ModelConfigInfo, "id" | "label">; choice: ConnectChoice }
   | { kind: "edit"; credential: ModelProviderCredentialInfo };
 
-/** Mounted by the caller while open, one per target (`key`): the typed key starts fresh. */
+/** Mounted by the caller while open: the typed key starts fresh. */
 export function CredentialFormModal({
   target,
   onClose,
@@ -48,16 +41,18 @@ export function CredentialFormModal({
 }) {
   const { t } = useTranslation(["settings", "common"]);
 
-  if (target.kind === "create" && target.provider.authMode === "oauth2") {
+  if (target.kind === "create" && target.choice.provider.authMode === "oauth2") {
     return (
       <PairingModal
         title={t("modelConfigs.connect.title", { label: target.config.label })}
         onClose={onClose}
-        providerId={target.provider.providerId}
-        target={{ ownerType: target.ownerType, configId: target.config.id }}
+        providerId={target.choice.provider.providerId}
+        target={{ ownerType: target.choice.owner, configId: target.config.id }}
         onConnected={() => onClose()}
       >
-        <p className="text-muted-foreground text-sm">{payerSentence(t, target.ownerType, true)}</p>
+        <p className="text-muted-foreground text-sm">
+          {payerSentence(t, target.choice.owner, true)}
+        </p>
       </PairingModal>
     );
   }
@@ -88,10 +83,20 @@ function payerSentence(
 
 function ApiKeyForm({ target, onClose }: { target: ConnectionFormTarget; onClose: () => void }) {
   const { t } = useTranslation(["settings", "common"]);
-  const credential = target.kind === "edit" ? target.credential : null;
-  const providerId =
-    target.kind === "edit" ? (target.credential.providerId ?? "") : target.provider.providerId;
-  const configId = target.kind === "edit" ? target.credential.config_id : target.config.id;
+  const { credential, providerId, configId, title } =
+    target.kind === "edit"
+      ? {
+          credential: target.credential,
+          providerId: target.credential.providerId ?? "",
+          configId: target.credential.config_id,
+          title: t("credentials.form.editTitle", { label: target.credential.label }),
+        }
+      : {
+          credential: null,
+          providerId: target.choice.provider.providerId,
+          configId: target.config.id,
+          title: t("modelConfigs.connect.title", { label: target.config.label }),
+        };
 
   const create = useCreateModelProviderCredential({ errorHandledByCaller: true });
   const update = useUpdateModelProviderCredential({ errorHandledByCaller: true });
@@ -107,60 +112,47 @@ function ApiKeyForm({ target, onClose }: { target: ConnectionFormTarget; onClose
   const apiKey = useWatch({ control, name: "apiKey" });
 
   const testMutation = useTestModelProviderCredentialInline();
-  const [testResult, setTestResult] = useState<TestResult | null>(null);
+  // A new test clears the last result: the mutation drops its data when it starts.
+  const testResult: TestResult | null = testMutation.isError
+    ? {
+        ok: false,
+        latency: 0,
+        error: "INTERNAL_ERROR",
+        message: t("test.failed", { ns: "common" }),
+      }
+    : (testMutation.data ?? null);
   const canTest = !!apiKey.trim() || !!credential;
 
-  const handleTest = () => {
-    setTestResult(null);
-    testMutation.mutate(
-      {
-        body: connectionTestBody({
-          providerId,
-          configId,
-          apiKey,
-          credentialId: credential?.id ?? null,
-        }),
-      },
-      {
-        onSuccess: (result) => setTestResult(result),
-        onError: () =>
-          setTestResult({
-            ok: false,
-            latency: 0,
-            error: "INTERNAL_ERROR",
-            message: t("test.failed", { ns: "common" }),
-          }),
-      },
-    );
-  };
+  const handleTest = () =>
+    testMutation.mutate({
+      body: connectionTestBody({
+        providerId,
+        configId,
+        apiKey,
+        credentialId: credential?.id ?? null,
+      }),
+    });
 
   const onSubmit = handleSubmit((data) => {
-    if (credential) {
+    if (target.kind === "edit") {
       update.mutate(
-        { params: { path: { id: credential.id } }, body: keyUpdateBody(data.apiKey) },
+        { params: { path: { id: target.credential.id } }, body: keyUpdateBody(data.apiKey) },
         { onSuccess: onClose },
       );
-      return;
+    } else {
+      create.mutate(
+        {
+          body: connectionBody({
+            providerId,
+            configId: target.config.id,
+            apiKey: data.apiKey,
+            ownerType: target.choice.owner,
+          }),
+        },
+        { onSuccess: onClose },
+      );
     }
-    if (target.kind !== "create") return;
-    create.mutate(
-      {
-        body: connectionBody({
-          providerId,
-          configId: target.config.id,
-          apiKey: data.apiKey,
-          ownerType: target.ownerType,
-        }),
-      },
-      { onSuccess: onClose },
-    );
   });
-
-  const title = credential
-    ? t("credentials.form.editTitle", { label: credential.label })
-    : t("modelConfigs.connect.title", {
-        label: target.kind === "create" ? target.config.label : "",
-      });
 
   return (
     <FormModal
@@ -184,7 +176,9 @@ function ApiKeyForm({ target, onClose }: { target: ConnectionFormTarget; onClose
       }
     >
       {target.kind === "create" && (
-        <p className="text-muted-foreground text-sm">{payerSentence(t, target.ownerType, false)}</p>
+        <p className="text-muted-foreground text-sm">
+          {payerSentence(t, target.choice.owner, false)}
+        </p>
       )}
       <FormItem
         id="pk-apiKey"

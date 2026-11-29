@@ -21,7 +21,7 @@ import { AddModelConfigDialog } from "./model-config-dialogs";
 
 type Step =
   | { at: "service" }
-  | { at: "models"; config: ModelConfigInfo; tickNew: boolean }
+  | { at: "models"; config: ModelConfigInfo }
   | { at: "connect"; config: ModelConfigInfo; choice: ConnectChoice };
 
 export function AddConfigFlow({
@@ -61,7 +61,7 @@ export function AddConfigFlow({
         onClose={onClose}
         onCreated={(created) => {
           onFocus?.(created.id);
-          setStep({ at: "models", config: created, tickNew: true });
+          setStep({ at: "models", config: created });
         }}
         onOpenExisting={(id) => {
           onFocus?.(id);
@@ -76,7 +76,7 @@ export function AddConfigFlow({
     return (
       <ModelChoiceDialog
         config={config}
-        tickNew={step.tickNew}
+        tickNew
         onClose={onClose}
         onSaved={() => {
           const [choice] = connectChoices(
@@ -101,12 +101,7 @@ export function AddConfigFlow({
 
   return (
     <CredentialFormModal
-      target={{
-        kind: "create",
-        config: step.config,
-        provider: step.choice.provider,
-        ownerType: step.choice.owner,
-      }}
+      target={{ kind: "create", config: step.config, choice: step.choice }}
       onClose={onClose}
     />
   );

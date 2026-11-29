@@ -27,7 +27,7 @@ import { refusalMessage, validationFieldErrors } from "../lib/mutation-error";
 import { getProviderById } from "@/lib/provider-registry-helpers";
 import {
   buildModelFormPayload,
-  modelFormRefusals,
+  modelIdRefusal,
   type ModelFormData,
   type ManualRowFields,
 } from "@/lib/model-form-payload";
@@ -84,13 +84,11 @@ function ModelForm({
     showError,
     formState: { errors, dirtyFields },
   } = form;
-  const refusals = (modelId: string) =>
-    modelFormRefusals({
-      modelId,
+  const modelIdValidate = (v: string) => {
+    const key = modelIdRefusal({
+      modelId: v,
       offeredIds: modelSource(provider) === "catalog" ? provider.models.map((m) => m.id) : null,
     });
-  const modelIdValidate = (v: string) => {
-    const key = refusals(v).modelId;
     return key ? t(key, { provider: provider.displayName }) : undefined;
   };
   // `PATCH` reads an absent name as "keep it", so clearing it is refused.

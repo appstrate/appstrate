@@ -67,15 +67,15 @@ export interface ModelFormPayloadInput {
 }
 
 /** What refuses the model id before anything is sent: a namespaced i18n key, `null` when none. */
-export function modelFormRefusals(input: {
+export function modelIdRefusal(input: {
   modelId: string;
   /** The ids a catalog provider binds (the server refuses any other); `null` = free-form. */
   offeredIds: readonly string[] | null;
-}): { modelId: string | null } {
+}): string | null {
   const id = input.modelId.trim();
-  if (!id) return { modelId: "common:validation.required" };
+  if (!id) return "common:validation.required";
   const outsideOffer = input.offeredIds !== null && !input.offeredIds.includes(id);
-  return { modelId: outsideOffer ? "settings:models.form.modelNotOffered" : null };
+  return outsideOffer ? "settings:models.form.modelNotOffered" : null;
 }
 
 function capabilityOverrides(input: {

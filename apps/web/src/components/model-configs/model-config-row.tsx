@@ -11,10 +11,8 @@ import { useTranslation } from "react-i18next";
 import {
   ArrowLeftRight,
   ChevronDown,
-  KeyRound,
   ListChecks,
   Pencil,
-  RefreshCw,
   Server,
   Trash2,
   Users,
@@ -35,12 +33,6 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@appstrate/ui/components/item";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@appstrate/ui/components/dropdown-menu";
 import { cn } from "@appstrate/ui/cn";
 import { useConnectionTest } from "../../hooks/use-connection-test";
 import {
@@ -62,7 +54,12 @@ import { PROVIDER_ICONS } from "../icons";
 import { InlineEditableLabel } from "../inline-editable-label";
 import { TableRowActions } from "../table-row-actions";
 import { TestResultSpan } from "../test-result-span";
-import { connectionActions } from "./connection-actions";
+import {
+  connectionActions,
+  connectOptions,
+  reconnectOptions,
+  type ConnectionDeeds,
+} from "./connection-actions";
 import { ConnectMenu } from "./connect-menu";
 import { ModelChips } from "./model-chips";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./row-layout";
@@ -75,13 +72,6 @@ export interface ConfigPermissions {
   deleteModels: boolean;
 }
 
-export interface ConnectionDeeds {
-  onRename: (credential: ModelProviderCredentialInfo, label: string) => Promise<void>;
-  /** A new key, or a subscription re-paired. */
-  onReplace: (credential: ModelProviderCredentialInfo) => void;
-  onDelete: (credential: ModelProviderCredentialInfo) => void;
-}
-
 const STATE_BADGE: Record<
   ConfigState,
   { variant: "success" | "pending" | "warning"; key: string }
@@ -91,11 +81,8 @@ const STATE_BADGE: Record<
   reconnect: { variant: "warning", key: "modelConfigs.state.reconnect" },
 };
 
-export function ConfigStateBadge({ state }: { state: ConfigState | "system" }) {
+export function ConfigStateBadge({ state }: { state: ConfigState }) {
   const { t } = useTranslation("settings");
-  if (state === "system") {
-    return <Badge variant="secondary">{t("modelConfigs.state.system")}</Badge>;
-  }
   const { variant, key } = STATE_BADGE[state];
   return <Badge variant={variant}>{t(key)}</Badge>;
 }
@@ -161,21 +148,19 @@ export function ModelConfigRow({
   const repairable = repairableConnections(byMembers ? connections.personal : connections.org);
   const repair =
     state === "active" ? null : state === "reconnect" && repairable.length > 0 ? (
-      <ReconnectButton connections={repairable} onPick={connectionDeeds.onReplace} />
+      <ConnectMenu
+        action="reconnect"
+        variant="default"
+        options={reconnectOptions(repairable, connectionDeeds.onReplace)}
+      />
     ) : (
-      <ConnectMenu choices={choices} variant="default" onPick={onConnect} />
+      <ConnectMenu variant="default" options={connectOptions(t, choices, onConnect)} />
     );
 
   const sideSummary = connectionSummary(config, orgConnectionCount);
   const summary = [
     t("modelConfigs.summary.models", { count: enabled.length }),
-    ...(sideSummary
-      ? [
-          "count" in sideSummary
-            ? t(sideSummary.key, { count: sideSummary.count })
-            : t(sideSummary.key),
-        ]
-      : []),
+    ...(sideSummary ? [t(sideSummary.key, { count: sideSummary.count })] : []),
   ].join(" · ");
 
   return (
@@ -197,7 +182,12 @@ export function ModelConfigRow({
               onEditingChange={setRenaming}
               onSave={onRename}
             />
-            {byMembers && !renaming && <MembersBadge />}
+            {byMembers && !renaming && (
+              <Badge variant="secondary" className="shrink-0 gap-1">
+                <Users className="size-3" aria-hidden />
+                {t("modelConfigs.side.membersBadge")}
+              </Badge>
+            )}
           </ItemTitle>
           <ItemDescription>{summary}</ItemDescription>
         </ItemContent>
@@ -286,51 +276,6 @@ export function ModelConfigRow({
   );
 }
 
-function MembersBadge() {
-  const { t } = useTranslation("settings");
-  return (
-    <Badge variant="secondary" className="shrink-0 gap-1">
-      <Users className="size-3" aria-hidden />
-      {t("modelConfigs.side.membersBadge")}
-    </Badge>
-  );
-}
-
-function ReconnectButton({
-  connections,
-  onPick,
-}: {
-  connections: readonly ModelProviderCredentialInfo[];
-  onPick: (credential: ModelProviderCredentialInfo) => void;
-}) {
-  const { t } = useTranslation("settings");
-  const label = t("modelConfigs.connect.reconnect");
-  const [only] = connections;
-  if (connections.length === 1 && only) {
-    return (
-      <Button type="button" size="sm" onClick={() => onPick(only)}>
-        {label}
-      </Button>
-    );
-  }
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button type="button" size="sm" />}>
-        {label}
-        <ChevronDown />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-56">
-        {connections.map((c) => (
-          <DropdownMenuItem key={c.id} onClick={() => onPick(c)}>
-            {c.authMode === "oauth2" ? <RefreshCw /> : <KeyRound />}
-            {c.label}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 function Section({
   title,
   action,
@@ -375,7 +320,7 @@ function ConnectionsSection({
   return (
     <Section
       title={t("modelConfigs.connections.title")}
-      action={<ConnectMenu choices={choices} onPick={onConnect} />}
+      action={<ConnectMenu options={connectOptions(t, choices, onConnect)} />}
     >
       {byMembers ? (
         <Alert size="sm">
@@ -443,19 +388,17 @@ function ConnectionLine({
   return (
     <li data-row className="flex items-center gap-3 px-3 py-2">
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-2 text-sm">
-          {owner ? (
-            <span className="truncate font-medium">{owner}</span>
-          ) : (
-            <InlineEditableLabel
-              value={credential.label}
-              editable={credential.allowed_actions.includes("edit")}
-              editing={renaming}
-              onEditingChange={setRenaming}
-              onSave={(label) => deeds.onRename(credential, label)}
-            />
-          )}
-        </div>
+        {owner ? (
+          <span className="block truncate text-sm font-medium">{owner}</span>
+        ) : (
+          <InlineEditableLabel
+            value={credential.label}
+            editable={credential.allowed_actions.includes("edit")}
+            editing={renaming}
+            onEditingChange={setRenaming}
+            onSave={(label) => deeds.onRename(credential, label)}
+          />
+        )}
         <div className="text-muted-foreground truncate text-xs">
           {owner ? `${credential.label} · ${detail}` : detail}
         </div>

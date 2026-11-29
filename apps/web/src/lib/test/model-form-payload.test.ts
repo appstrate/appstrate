@@ -11,7 +11,7 @@ import {
   buildModelFormPayload,
   manualRow,
   rowToEntry,
-  modelFormRefusals,
+  modelIdRefusal,
   type ModelFormData,
   type ManualRowFields,
   type ModelFormModelEntry,
@@ -192,25 +192,23 @@ describe("buildModelFormPayload — the model's name", () => {
   });
 });
 
-describe("modelFormRefusals", () => {
+describe("modelIdRefusal", () => {
   const base = { modelId: "m", offeredIds: null };
 
   it("requires an id", () => {
-    expect(modelFormRefusals({ ...base, modelId: "  " }).modelId).toBe(
-      "common:validation.required",
-    );
+    expect(modelIdRefusal({ ...base, modelId: "  " })).toBe("common:validation.required");
   });
 
   it("refuses a typed id a catalog provider does not offer — the server does too", () => {
     const catalog = { ...base, offeredIds: ["deepseek-v4-flash"] };
-    expect(modelFormRefusals({ ...catalog, modelId: "deepseek-chat" }).modelId).toBe(
+    expect(modelIdRefusal({ ...catalog, modelId: "deepseek-chat" })).toBe(
       "settings:models.form.modelNotOffered",
     );
-    expect(modelFormRefusals({ ...catalog, modelId: " deepseek-v4-flash " }).modelId).toBeNull();
+    expect(modelIdRefusal({ ...catalog, modelId: " deepseek-v4-flash " })).toBeNull();
   });
 
   it("leaves a free-form provider's id alone", () => {
-    expect(modelFormRefusals({ ...base, modelId: "anything" }).modelId).toBeNull();
+    expect(modelIdRefusal({ ...base, modelId: "anything" })).toBeNull();
   });
 });
 

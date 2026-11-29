@@ -68,24 +68,28 @@ function ChoiceBody({
       : null;
   const choice = useModelChoice({ provider, existing, discoverWith, tickNew });
   const { apply, isPending } = useApplyModelChoice();
+  // `ids` empty: the choice was refused as a whole.
   const [failed, setFailed] = useState<{ ids: string[]; refusal: string | null } | null>(null);
-  const [refusal, setRefusal] = useState<string | null>(null);
 
   const save = async () => {
     setFailed(null);
-    setRefusal(null);
     try {
       await apply({ plan: choice.plan, configId: config.id });
       (onSaved ?? onClose)();
     } catch (err) {
       // Refused as a whole or entry by entry: either way nothing was written.
       const refused = choiceRefusal(err, choice.plan);
-      if (refused) setFailed({ ids: refused.failedModelIds, refusal: refused.refusal });
-      else setRefusal(errorMessage(err));
+      setFailed(
+        refused
+          ? { ids: refused.failedModelIds, refusal: refused.refusal }
+          : { ids: [], refusal: errorMessage(err) },
+      );
     }
   };
 
-  const savedIds = new Map(existing.map((m) => [m.modelId, m.id]));
+  const savedIds = new Map(
+    existing.flatMap((m) => (m.modelId ? [[m.modelId, m.id] as const] : [])),
+  );
 
   return (
     <>
@@ -111,7 +115,7 @@ function ChoiceBody({
           advanced={
             onAdvanced
               ? {
-                  ids: new Set(existing.flatMap((m) => (m.modelId ? [m.modelId] : []))),
+                  ids: new Set(savedIds.keys()),
                   onOpen: (modelId) => {
                     const id = savedIds.get(modelId);
                     if (id) onAdvanced(id);
@@ -120,13 +124,14 @@ function ChoiceBody({
               : undefined
           }
         />
-        {refusal && <FieldError>{refusal}</FieldError>}
         {failed && (
           <FieldError>
-            <span className="block">
-              {t("models.choice.failed", { ids: failed.ids.join(", ") })}
-            </span>
-            {failed.refusal && <span className="mt-1 block">{failed.refusal}</span>}
+            {failed.ids.length > 0 && (
+              <span className="block">
+                {t("models.choice.failed", { ids: failed.ids.join(", ") })}
+              </span>
+            )}
+            {failed.refusal && <span className="mt-1 block first:mt-0">{failed.refusal}</span>}
           </FieldError>
         )}
       </fieldset>

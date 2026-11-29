@@ -27,13 +27,17 @@ import { InlineEditableLabel } from "../../components/inline-editable-label";
 import { ModelsPageSkeleton } from "../../components/loading-skeletons";
 import { ConnectMenu } from "../../components/model-configs/connect-menu";
 import { ConfigLogo, ConfigStateBadge } from "../../components/model-configs/model-config-row";
-import { connectionActions } from "../../components/model-configs/connection-actions";
+import {
+  connectionActions,
+  connectOptions,
+} from "../../components/model-configs/connection-actions";
 import {
   MODEL_ROW_ACTIONS,
   MODEL_ROW_ITEM,
   MODEL_ROW_MENUS,
 } from "../../components/model-configs/row-layout";
 import { EmptyState, ErrorState } from "../../components/page-states";
+import type { MenuAction } from "../../lib/menu-action";
 import { TableRowActions } from "../../components/table-row-actions";
 import { useModelConfigs } from "../../hooks/use-model-configs";
 import {
@@ -103,14 +107,7 @@ export function PreferencesModelsPage() {
                 { org: false, personal: canConnect },
                 own,
               )}
-              onConnect={(choice) =>
-                setConnecting({
-                  kind: "create",
-                  config,
-                  provider: choice.provider,
-                  ownerType: "user",
-                })
-              }
+              onConnect={(choice) => setConnecting({ kind: "create", config, choice })}
               onRename={renameCredential}
               onReplace={(credential) => setConnecting({ kind: "edit", credential })}
               onDelete={setConfirmDelete}
@@ -120,11 +117,7 @@ export function PreferencesModelsPage() {
       )}
 
       {connecting && (
-        <CredentialFormModal
-          key={connecting.kind === "edit" ? connecting.credential.id : connecting.config.id}
-          target={connecting}
-          onClose={() => setConnecting(null)}
-        />
+        <CredentialFormModal target={connecting} onClose={() => setConnecting(null)} />
       )}
 
       {confirmDelete && (
@@ -161,6 +154,25 @@ function PersonalConfigRow({
   const serving = personalServing(config, own);
   const mine = serving.by === "mine" ? serving.connection : null;
   const unused = serving.by === "org" ? serving.unused : [];
+  const badge: ConfigState | null =
+    serving.by === "org"
+      ? serving.state === "active"
+        ? null
+        : serving.state
+      : serving.by === "mine"
+        ? serving.state
+        : "connect";
+  // `mine` and `unused` never coexist: one menu.
+  const actions: MenuAction[] = mine
+    ? connectionActions(t, mine, { onRename: () => setRenaming(true), onReplace, onDelete })
+    : unused.map((credential) => ({
+        id: `delete-${credential.id}`,
+        icon: Trash2,
+        label: t("modelConfigs.preferences.deleteUnused", { label: credential.label }),
+        onSelect: () => onDelete(credential),
+        destructive: true,
+        hidden: !credential.allowed_actions.includes("delete"),
+      }));
 
   const description =
     serving.by === "mine"
@@ -185,19 +197,18 @@ function PersonalConfigRow({
               {config.label}
             </span>
           </ItemTitle>
-          <ItemDescription>
-            {mine && renaming ? (
-              <InlineEditableLabel
-                value={mine.label}
-                editable={mine.allowed_actions.includes("edit")}
-                editing={renaming}
-                onEditingChange={setRenaming}
-                onSave={(label) => onRename(mine, label)}
-              />
-            ) : (
-              description
-            )}
-          </ItemDescription>
+          {/* The editor is a block: never inside the description's <p>. */}
+          {mine && renaming ? (
+            <InlineEditableLabel
+              value={mine.label}
+              editable={mine.allowed_actions.includes("edit")}
+              editing={renaming}
+              onEditingChange={setRenaming}
+              onSave={(label) => onRename(mine, label)}
+            />
+          ) : (
+            <ItemDescription>{description}</ItemDescription>
+          )}
           {unused.length > 0 && (
             <ItemDescription>
               {t("modelConfigs.preferences.unused", {
@@ -208,44 +219,21 @@ function PersonalConfigRow({
           )}
         </ItemContent>
         <ItemActions className={MODEL_ROW_ACTIONS}>
-          {serving.by === "org" && serving.state !== "active" && (
-            <ConfigStateBadge state={serving.state} />
-          )}
+          {badge && <ConfigStateBadge state={badge} />}
           {unused.length > 0 && (
             <Badge variant="secondary">{t("modelConfigs.connections.unused")}</Badge>
           )}
-          {serving.by === "mine" && <ConfigStateBadge state={serving.state} />}
-          {serving.by === "none" && (
-            <>
-              <ConfigStateBadge state="connect" />
-              <ConnectMenu choices={choices} onPick={onConnect} />
-            </>
-          )}
-          {mine && (
+          {serving.by === "none" && <ConnectMenu options={connectOptions(t, choices, onConnect)} />}
+          {actions.length > 0 && (
             <div className={MODEL_ROW_MENUS}>
               <TableRowActions
-                menuLabel={t("modelConfigs.connections.menu", { label: mine.label })}
+                menuLabel={
+                  mine
+                    ? t("modelConfigs.connections.menu", { label: mine.label })
+                    : t("modelConfigs.menu", { label: config.label })
+                }
                 renaming={renaming}
-                actions={connectionActions(t, mine, {
-                  onRename: () => setRenaming(true),
-                  onReplace,
-                  onDelete,
-                })}
-              />
-            </div>
-          )}
-          {unused.length > 0 && (
-            <div className={MODEL_ROW_MENUS}>
-              <TableRowActions
-                menuLabel={t("modelConfigs.menu", { label: config.label })}
-                actions={unused.map((credential) => ({
-                  id: `delete-${credential.id}`,
-                  icon: Trash2,
-                  label: t("modelConfigs.preferences.deleteUnused", { label: credential.label }),
-                  onSelect: () => onDelete(credential),
-                  destructive: true,
-                  hidden: !credential.allowed_actions.includes("delete"),
-                }))}
+                actions={actions}
               />
             </div>
           )}

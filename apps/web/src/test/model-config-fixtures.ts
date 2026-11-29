@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ModelConfigInfo } from "../hooks/use-model-configs.ts";
+import type { ModelConfigInfo } from "../lib/model-configs.ts";
 import type { ModelProviderCredentialInfo } from "../hooks/use-model-provider-credentials.ts";
 
 const CREATED = "2026-11-01T10:00:00.000Z";

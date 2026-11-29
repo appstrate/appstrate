@@ -12,13 +12,13 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { QueryClient, type QueryCache } from "@tanstack/react-query";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 import settingsFr from "../../locales/fr/settings.json";
-import type { ModelConfigInfo } from "../../hooks/use-model-configs.ts";
+import type { ModelConfigInfo } from "../../lib/model-configs.ts";
 import type {
   ModelProviderCredentialInfo,
   ProviderRegistryEntry,
 } from "../../hooks/use-model-provider-credentials.ts";
 import type { OrgModelInfo } from "../../hooks/use-models.ts";
-import type { ConnectionDeeds } from "../../components/model-configs/model-config-row.tsx";
+import type { ConnectionDeeds } from "../../components/model-configs/connection-actions.ts";
 import { orgModelFixture as model } from "../../test/org-model-fixture.ts";
 import { connectionFixture, modelConfigFixture } from "../../test/model-config-fixtures.ts";
 

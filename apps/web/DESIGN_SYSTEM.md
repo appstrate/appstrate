@@ -529,93 +529,36 @@ surface that picks a model uses this component.
 - **Runs** (`components/run-columns.tsx`): identity and timing columns only; the outcome (error,
   output, files) lives on the run's own page. Déclencheur names who or what launched it, and a
   dash when nothing is recorded: no column is left blank.
-- **Model configurations** (Settings › Models; Preferences › Mes clés de modèles). The rule that reads the
-  whole page: **a configuration is a service the organization set up; its connections serve its
-  models.** A row is a configuration, never a key nor a model. **Vocabulary, everywhere
-  (`apps/web`, `packages/ui`, `packages/module-chat`, fr and en):** a **Configuration** is the
-  service as the organization set it up (its label, a gateway's endpoint, its models, and who
-  provides its connection, the organization or each member: `lib/model-configs.ts`). A **Connexion** is what serves it: an
-  API key or a subscription, owned by the organization (« Connexion de l'organisation ») or by a
-  member (« Ma connexion »). A **Fournisseur** (Provider) stays the company that runs the model.
-  Plus **Système** (the instance's own models). Every connect deed says who pays before the
-  secret is asked (`modelConfigs.payer.*`).
-  - **Settings › Models** (`pages/org-settings/models.tsx`): the organization's default model
-    first (`components/model-configs/default-model-setting.tsx`, a `ModelPicker` with
-    `defaultModelGroups`, read-only text without `models:write`), then « Configurations », one
-    `ModelConfigRow` each (`components/model-configs/model-config-row.tsx`, a `Collapsible` over an
-    `Item`), then the instance's row (Système, its models as read-only chips). Collapsed, a row is
-    its icon, its label (an `InlineEditableLabel`) with the « Chaque membre » badge (users icon)
-    when each member provides the connection (nothing when the organization does), its state
-    badge (`ConfigStateBadge`: Active, À connecter, À reconnecter, Système) and the repair it
-    needs (« Reconnecter » for a dead connection the caller may repair, else `ConnectMenu`,
-    `components/model-configs/connect-menu.tsx`: one button and the other kinds of secret in its
-    dropdown, on the configuration's side only: an organization connection, or the caller's own,
-    `connectChoices`). Its summary counts the organization's connections when the caller reads
-    them (« 2 connexions de l'organisation »), else says their state; for a members'
-    configuration, the members connected, only for a caller who may count them. In a narrow row (a phone, `@container/row` below `@xl`,
-    `components/model-configs/row-layout.ts`, shared with Preferences and the skeleton) the badge,
-    the repair and the menus go under the label and summary. Its « … » menu: Renommer, Modifier
-    l'endpoint (a gateway), « Changer qui fournit la connexion », Supprimer (`ConfirmModal`: its
-    connections and models go with it). Open, it shows **Connexions** (the lines of the side that
-    provides it first, then any left over from the other side, badged « Inutilisée »; a line's
-    own menu is its `allowed_actions`: Renommer, Tester, Changer la clé or Reconnecter, Supprimer)
-    and **Modèles** (« Choisir les modèles »
-    and the chips, `components/model-configs/model-chips.tsx`, the default marked « défaut »; a
-    chip opens the model form). The page's Actions menu: « Ajouter une configuration ».
-  - **« Qui fournit la connexion »** (`components/model-configs/provided-by-options.tsx`): two
-    choice cards, a `RadioGroup` under a `FieldLegend`, each saying what it entails
-    (« L'organisation fournit la connexion »: one connection for all, schedules and the default
-    model included; « Chaque membre fournit la sienne »: a personal key or subscription, no
-    schedule, no default model). The same cards serve the creation and « Changer qui fournit la
-    connexion » (`ModelConfigProvidedByDialog`, its fields in `ModelConfigProvidedByBody`):
-    toward the members, a warning says what schedules, API-key runs and agents running without
-    a member lose; the server's refusal (connections still held, with their count; aliases; the
-    organization default) stays inline under the cards until the person fixes it or leaves.
-  - **« Ajouter une configuration »** (`components/model-configs/add-config-flow.tsx`): the
-    service (`AddModelConfigDialog`: provider, a gateway's API type and base URL, an optional
-    label, who provides the connection; a service already configured offers « Ouvrir », and so
-    does the server's `409 model_config_exists`), then its models with the recommended ones
-    ticked, then a connection on the chosen side (the organization's, or the admin's own). Every step can be left: a configuration
-    with no connection is « À connecter », a valid state.
-  - **Preferences › Mes clés de modèles** (`pages/preferences/models.tsx`): one `Item` per
-    configuration, in one of three states (`personalServing`): « Fourni par l'organisation »
-    (no action; the state badge and « demandez à un administrateur » when its connection is
-    missing or dead), « Ma connexion · <compte> » (the subscription's account or the key's label,
-    its state badge and its menu), « À connecter » with « Connecter » (a members' configuration
-    the caller has not connected; for a caller without `model-provider-credentials:connect`, the
-    sentence asks an administrator for the right instead). A personal connection left on a
-    configuration the organization provides is « Inutilisée »: a sentence names it, and the
-    row's menu deletes each one.
-  - **A connection's form** (`components/credential-form-modal.tsx`): an API key typed here, or
-    a subscription paired through `PairingModal`. It carries only the secret: the endpoint is the
-    configuration's, the label is named by the server and renamed inline.
-  - **Choose the models** (`components/model-choice-dialog.tsx`, state in
-    `hooks/use-model-choice.ts`, the writes in `hooks/use-apply-model-choice.ts`, the plan in
-    `lib/model-choice.ts`): **the list speaks of ACCESS, never of deleting a model.** Ticked is
-    access, unticked is none. « Enregistrer » sends one `POST /api/models/apply` for the
-    configuration: it creates the ticked models that have no row yet, switches back on the ones
-    that were switched off, and switches OFF the unticked ones (never a `DELETE`; the footer says
-    « Accès retiré pour N modèles »). The default model's box is locked: the default is set in
-    « Modèle par défaut », never here. A listing that asks the endpoint (« Détecter les
-    modèles ») goes through the configuration's organization API key, or, with none, a key typed
-    in the dialog for that one request. A refusal the server names is shown under the list, with
-    the models at fault. A saved model's finer settings (name, capabilities, prices) are the
-    « Réglages avancés » link on its line: the model form, which replaces the list. A model's own
-    deeds sit at the start of that form's footer (`components/model-form/saved-model-actions.tsx`):
-    « Supprimer » for a caller with `models:delete`, behind a `ConfirmModal`, and « Tester » for a
-    model someone pays for.
-    **A service that does not publish every id it serves** (an endpoint without `/models`, a live
-    search; never a catalog, which binds only its own ids) ends its list with a line,
-    « Ajouter un identifiant de modèle » (`components/model-form/manual-model-entry.tsx`, the
-    model form's own `ManualModelFields`: id, name, « Définir moi-même les limites et capacités »).
-    The id typed joins the list, ticked, and ships with the rest on the footer's button (the row is
-    `manualRow`, `lib/model-form-payload.ts`): there is no second save. Detection
-    (`useModelDiscovery`, its outcome said by `DiscoveryResult`) and the manual fields are the
-    model form's own, shared with this list. A retry after a partly
-    refused batch asks only for what failed: the dialog keeps the models its own submission created
-    (`knownModels`, `lib/model-choice.ts`).
-  - **Delete a connection** (`components/delete-key-confirm.tsx`): a plain `ConfirmModal`. The
-    configuration and its models stay; a model nobody serves any more reads « À connecter ».
+- **Model configurations** (Settings › Models; Preferences › Mes clés de modèles; code in
+  `components/model-configs/`). The rule that reads the whole page: **a configuration is a service
+  the organization set up; its connections serve its models.** A row is a configuration, never a
+  key nor a model. **Vocabulary, everywhere (`apps/web`, `packages/ui`, `packages/module-chat`, fr
+  and en):** a **Configuration** is the service as the organization set it up (its label, a
+  gateway's endpoint, its models, and who provides its connection, the organization or each
+  member: `lib/model-configs.ts`). A **Connexion** is what serves it: an API key or a
+  subscription, owned by the organization (« Connexion de l'organisation ») or by a member
+  (« Ma connexion »). A **Fournisseur** (Provider) stays the company that runs the model. Plus
+  **Système** (the instance's own models).
+  - **One row per configuration**, collapsed to its state (`ConfigStateBadge`) and the repair it
+    needs, open to its connections and models. The organization's default model sits above the
+    list, not in a row. A narrow row (`row-layout.ts`, shared with Preferences and the skeleton)
+    moves badge, repair and menus under the label.
+  - **Who pays before the secret.** Every connect deed says whose connection it is before asking
+    for the key (`modelConfigs.payer.*`), and offers only the configuration's side. « Qui fournit
+    la connexion » is two choice cards, each saying what it entails; the server's refusal stays
+    inline under them (`provided-by-options.tsx`).
+  - **Preferences** shows each configuration in one of three states (`personalServing`): provided
+    by the organization, the member's own connection, or « À connecter ». A personal connection
+    left on an organization-provided configuration is « Inutilisée », deletable from the row.
+  - **The model list speaks of ACCESS, never of deleting a model** (`model-choice-dialog.tsx`).
+    Ticked is access, unticked is none: « Enregistrer » sends one `POST /api/models/apply`, which
+    switches models on or OFF and never `DELETE`s (the footer says « Accès retiré pour N
+    modèles »). The default model's box is locked; the default is set in « Modèle par défaut ».
+    A service that does not publish every id it serves ends its list with
+    « Ajouter un identifiant de modèle »: the id typed joins the list, ticked, and ships with the
+    rest: there is no second save.
+  - **Deleting a connection** is a plain `ConfirmModal`: the configuration and its models stay,
+    and a model nobody serves any more reads « À connecter ».
 - **Packages** (agents, skills, integrations, the organisation catalogue) are one
   list: `components/package-collection.tsx`, with `PackageCard` and
   `packages-table.tsx`. Do not build another.

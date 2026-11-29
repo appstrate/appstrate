@@ -4,12 +4,9 @@
 
 import type { MutationMeta } from "@tanstack/react-query";
 import { $api } from "../api/client";
-import type { ModelConfigInfo } from "../lib/model-configs";
 import { MODEL_CACHE_PATHS } from "../lib/query-keys";
 import { useInvalidatePaths } from "./use-invalidate-paths";
 import { useOrgOnlyScope } from "./use-org-scope";
-
-export type { ModelConfigInfo };
 
 /** `models:read`, like the models list. */
 export function useModelConfigs() {

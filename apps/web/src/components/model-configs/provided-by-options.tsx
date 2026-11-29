@@ -2,6 +2,7 @@
 
 /** « Qui fournit la connexion »: one card per side, saying what it entails (creation and change). */
 
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Field,
@@ -34,18 +35,16 @@ export function ProvidedByOptions({
   value,
   onValueChange,
   disabled,
-  idPrefix,
   legendHidden = false,
 }: {
   value: ProvidedBy;
   onValueChange: (value: ProvidedBy) => void;
   disabled?: boolean;
-  /** Namespaces the radio ids. */
-  idPrefix: string;
   /** The dialog's title already says it: the legend stays for assistive technology only. */
   legendHidden?: boolean;
 }) {
   const { t } = useTranslation("settings");
+  const idPrefix = useId();
   return (
     <FieldSet className="gap-3" disabled={disabled}>
       <FieldLegend variant="label" className={legendHidden ? "sr-only" : "mb-0"}>

@@ -2,6 +2,7 @@
 
 import type { PickerCredential } from "@appstrate/ui/components/model-picker-groups";
 import type { ModelProviderCredentialInfo } from "../hooks/use-model-provider-credentials";
+import { ownPersonalCredentials } from "./personal-model-credentials";
 
 /**
  * The caller's own connections, which name the picker's personal groups and tell a dead key from
@@ -13,14 +14,12 @@ export function pickerCredentials(
   credentials: readonly ModelProviderCredentialInfo[],
   userId: string | undefined,
 ): PickerCredential[] {
-  return credentials
-    .filter((credential) => credential.owner_type === "user" && credential.owner_id === userId)
-    .map((credential) => ({
-      id: credential.id,
-      label: credential.label,
-      configId: credential.config_id,
-      subscription: credential.authMode === "oauth2",
-      needsReconnection: credential.needs_reconnection === true,
-      modelIds: credential.serves_model_ids,
-    }));
+  return ownPersonalCredentials(credentials, userId).map((credential) => ({
+    id: credential.id,
+    label: credential.label,
+    configId: credential.config_id,
+    subscription: credential.authMode === "oauth2",
+    needsReconnection: credential.needs_reconnection === true,
+    modelIds: credential.serves_model_ids,
+  }));
 }

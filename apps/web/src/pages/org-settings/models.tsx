@@ -6,10 +6,11 @@
  * opened from its chip or from « Choisir les modèles ».
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { useTranslation } from "react-i18next";
 import { Boxes, Plus, Sparkles } from "lucide-react";
+import { Badge } from "@appstrate/ui/components/badge";
 import {
   Item,
   ItemContent,
@@ -40,7 +41,7 @@ import { ModelChoiceDialog } from "../../components/model-choice-dialog";
 import { ModelFormModal } from "../../components/model-form-modal";
 import { EmptyState, EmptyStateAction, ErrorState } from "../../components/page-states";
 import { ModelsPageSkeleton } from "../../components/loading-skeletons";
-import { ConfigStateBadge, ModelConfigRow } from "../../components/model-configs/model-config-row";
+import { ModelConfigRow } from "../../components/model-configs/model-config-row";
 import { DefaultModelSetting } from "../../components/model-configs/default-model-setting";
 import {
   ModelConfigEndpointDialog,
@@ -94,26 +95,27 @@ export function OrgSettingsModelsPage() {
   const [adding, setAdding] = useState(false);
   const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set());
   const [focusedId, setFocusedId] = useState<string | null>(null);
-  const [choosingId, setChoosingId] = useState<string | null>(null);
+  // One configuration dialog at a time, each opened from its row.
+  const [dialog, setDialog] = useState<{
+    kind: "choose" | "endpoint" | "providedBy" | "delete";
+    id: string;
+  } | null>(null);
   const [connecting, setConnecting] = useState<ConnectionFormTarget | null>(null);
-  const [endpointId, setEndpointId] = useState<string | null>(null);
-  const [providedById, setProvidedById] = useState<string | null>(null);
-  const [deletingConfigId, setDeletingConfigId] = useState<string | null>(null);
   const [deletingConnection, setDeletingConnection] = useState<ModelProviderCredentialInfo | null>(
     null,
   );
   const [editModelId, setEditModelId] = useState<string | null>(null);
   const [deletingModel, setDeletingModel] = useState<OrgModelInfo | null>(null);
 
-  const configOf = (id: string | null) => configs?.find((c) => c.id === id);
-  const choosingConfig = configOf(choosingId);
-  const endpointConfig = configOf(endpointId);
-  const providedByConfig = configOf(providedById);
-  const deletingConfig = configOf(deletingConfigId);
-  const editTarget = useMemo(
-    () => models?.find((m) => m.id === editModelId && !isSystemModel(m)),
-    [models, editModelId],
-  );
+  const dialogConfig = configs?.find((c) => c.id === dialog?.id);
+  const dialogFor = (kind: NonNullable<typeof dialog>["kind"]) =>
+    dialog?.kind === kind ? dialogConfig : undefined;
+  const choosingConfig = dialogFor("choose");
+  const endpointConfig = dialogFor("endpoint");
+  const providedByConfig = dialogFor("providedBy");
+  const deletingConfig = dialogFor("delete");
+  const closeDialog = () => setDialog(null);
+  const editTarget = models?.find((m) => m.id === editModelId && !isSystemModel(m));
 
   const addConfig: MenuAction = {
     id: "add-model-config",
@@ -198,15 +200,8 @@ export function OrgSettingsModelsPage() {
                   )}
                   open={openIds.has(config.id)}
                   onOpenChange={(open) => setOpen(config.id, open)}
-                  onConnect={(choice) =>
-                    setConnecting({
-                      kind: "create",
-                      config,
-                      provider: choice.provider,
-                      ownerType: choice.owner,
-                    })
-                  }
-                  onChooseModels={() => setChoosingId(config.id)}
+                  onConnect={(choice) => setConnecting({ kind: "create", config, choice })}
+                  onChooseModels={() => setDialog({ kind: "choose", id: config.id })}
                   onOpenModel={(model) => setEditModelId(model.id)}
                   onRename={async (label) => {
                     await updateConfig.mutateAsync({
@@ -214,9 +209,9 @@ export function OrgSettingsModelsPage() {
                       body: configUpdateBody({ label }),
                     });
                   }}
-                  onEditEndpoint={() => setEndpointId(config.id)}
-                  onDelete={() => setDeletingConfigId(config.id)}
-                  onChangeProvidedBy={() => setProvidedById(config.id)}
+                  onEditEndpoint={() => setDialog({ kind: "endpoint", id: config.id })}
+                  onDelete={() => setDialog({ kind: "delete", id: config.id })}
+                  onChangeProvidedBy={() => setDialog({ kind: "providedBy", id: config.id })}
                   connectionDeeds={{
                     onRename: renameCredential,
                     onReplace: (credential) => setConnecting({ kind: "edit", credential }),
@@ -235,42 +230,34 @@ export function OrgSettingsModelsPage() {
       {choosingConfig && (
         <ModelChoiceDialog
           config={choosingConfig}
-          onClose={() => setChoosingId(null)}
+          onClose={closeDialog}
           // The model form replaces the list: two never stack.
           onAdvanced={(id) => {
-            setChoosingId(null);
+            closeDialog();
             setEditModelId(id);
           }}
         />
       )}
 
       {connecting && (
-        <CredentialFormModal
-          key={connecting.kind === "edit" ? connecting.credential.id : connecting.config.id}
-          target={connecting}
-          onClose={() => setConnecting(null)}
-        />
+        <CredentialFormModal target={connecting} onClose={() => setConnecting(null)} />
       )}
 
       {endpointConfig && registry && (
         <ModelConfigEndpointDialog
           config={endpointConfig}
           registry={registry}
-          onClose={() => setEndpointId(null)}
+          onClose={closeDialog}
         />
       )}
 
       {providedByConfig && (
-        <ModelConfigProvidedByDialog
-          key={providedByConfig.id}
-          config={providedByConfig}
-          onClose={() => setProvidedById(null)}
-        />
+        <ModelConfigProvidedByDialog config={providedByConfig} onClose={closeDialog} />
       )}
 
       <ConfirmModal
         open={!!deletingConfig}
-        onClose={() => setDeletingConfigId(null)}
+        onClose={closeDialog}
         title={t("modelConfigs.delete.title")}
         confirmLabel={t("btn.delete", { ns: "common" })}
         description={
@@ -281,7 +268,7 @@ export function OrgSettingsModelsPage() {
           if (!deletingConfig) return;
           deleteConfig.mutate(
             { params: { path: { id: deletingConfig.id } } },
-            { onSuccess: () => setDeletingConfigId(null) },
+            { onSuccess: closeDialog },
           );
         }}
       />
@@ -339,7 +326,7 @@ function SystemModelsRow({ models }: { models: readonly OrgModelInfo[] }) {
         <ItemDescription>{t("modelConfigs.system.description")}</ItemDescription>
         <ModelChips models={models.filter((m) => m.enabled || m.is_default)} />
       </ItemContent>
-      <ConfigStateBadge state="system" />
+      <Badge variant="secondary">{t("modelConfigs.state.system")}</Badge>
     </Item>
   );
 }

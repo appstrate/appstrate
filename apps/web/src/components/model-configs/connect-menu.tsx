@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Connecter » a configuration (`connectChoices`): one choice is a plain button; several are a
- * button for the first and a menu for all.
+ * « Connecter » a configuration (`connectChoices`) or « Reconnecter » its dead connections: one
+ * option is a plain button; several are a button for the first and a menu for all.
  */
 
 import { useTranslation } from "react-i18next";
-import { ChevronDown, KeyRound, Link2 } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { ButtonGroup } from "@appstrate/ui/components/button-group";
 import {
@@ -15,37 +15,29 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@appstrate/ui/components/dropdown-menu";
-import type { ConnectChoice } from "@/lib/model-configs";
+import type { MenuAction } from "@/lib/menu-action";
 
 export function ConnectMenu({
-  choices,
-  onPick,
+  action = "connect",
+  options,
   variant = "outline",
 }: {
-  choices: readonly ConnectChoice[];
-  onPick: (choice: ConnectChoice) => void;
+  action?: "connect" | "reconnect";
+  options: readonly MenuAction[];
   variant?: "default" | "outline";
 }) {
   const { t } = useTranslation("settings");
-  const [first] = choices;
+  const [first] = options;
   if (!first) return null;
-  const label = t("modelConfigs.connect.action");
-  const kind = (choice: ConnectChoice) =>
-    choice.provider.authMode === "oauth2"
-      ? t("modelConfigs.connect.subscription", { name: choice.provider.displayName })
-      : t("modelConfigs.connect.apiKey");
-  if (choices.length === 1) {
-    return (
-      <Button type="button" size="sm" variant={variant} onClick={() => onPick(first)}>
-        {label}
-      </Button>
-    );
-  }
+  const button = (
+    <Button type="button" size="sm" variant={variant} onClick={first.onSelect}>
+      {t(action === "connect" ? "modelConfigs.connect.action" : "modelConfigs.connect.reconnect")}
+    </Button>
+  );
+  if (options.length === 1) return button;
   return (
     <ButtonGroup>
-      <Button type="button" size="sm" variant={variant} onClick={() => onPick(first)}>
-        {label}
-      </Button>
+      {button}
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
@@ -61,13 +53,10 @@ export function ConnectMenu({
           <ChevronDown />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-64">
-          {choices.map((choice) => (
-            <DropdownMenuItem
-              key={`${choice.owner}:${choice.provider.providerId}`}
-              onClick={() => onPick(choice)}
-            >
-              {choice.provider.authMode === "oauth2" ? <Link2 /> : <KeyRound />}
-              {kind(choice)}
+          {options.map((option) => (
+            <DropdownMenuItem key={option.id} onClick={option.onSelect}>
+              <option.icon />
+              {option.label}
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>

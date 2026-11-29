@@ -75,20 +75,20 @@ export function connectionsOfConfig(
   };
 }
 
+/** An i18n key, with the count its plural forms read (`t(key, { count })`). */
+interface CountedKey {
+  key: string;
+  count?: number;
+}
+
 /**
  * A collapsed row's summary of the providing side's connections. `orgCount` is `null` when the
  * caller cannot read them; a members' count shows only when the server gives it.
  */
-export type ConnectionSummary =
-  | { key: "modelConfigs.summary.noOrgConnection" }
-  | { key: "modelConfigs.summary.orgConnection" }
-  | { key: "modelConfigs.summary.orgConnections"; count: number }
-  | { key: "modelConfigs.summary.membersConnected"; count: number };
-
 export function connectionSummary(
   config: Pick<ModelConfigInfo, "provided_by" | "org_connection" | "personal_connection_count">,
   orgCount: number | null,
-): ConnectionSummary | null {
+): CountedKey | null {
   if (config.provided_by === "members") {
     return config.personal_connection_count === null
       ? null
@@ -292,16 +292,10 @@ export function configUpdateBody(
  * Why « Changer qui fournit la connexion » was refused, with the refusal's count; `null` for any
  * other failure, said by its `apiError.<code>` sentence.
  */
-export type ProvidedByRefusal =
-  | { key: "modelConfigs.side.refused.memberConnections"; count: number }
-  | { key: "modelConfigs.side.refused.orgConnections"; count: number }
-  | { key: "modelConfigs.side.refused.aliases"; count: number }
-  | { key: "modelConfigs.side.refused.defaultModel" };
-
 export function providedByRefusalOf(
   err: unknown,
   target: ModelConfigInfo["provided_by"],
-): ProvidedByRefusal | null {
+): CountedKey | null {
   if (!(err instanceof ApiError)) return null;
   const count = (field: string) => {
     const value = err.details?.[field];
@@ -329,7 +323,7 @@ export function providedByRefusalOf(
  * (its state, and the caller's leftover personal connections there, `unused`), by the caller's
  * own connection (a live one first, a subscription before a key, as the server serves), or none.
  */
-export type PersonalServing =
+type PersonalServing =
   | { by: "org"; state: ConfigState; unused: ModelProviderCredentialInfo[] }
   | { by: "mine"; connection: ModelProviderCredentialInfo; state: "active" | "reconnect" }
   | { by: "none" };

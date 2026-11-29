@@ -18,7 +18,6 @@ export function EndpointFields({
   provider,
   providers,
   onApiTypeChange,
-  providerLocked,
   baseUrlProps,
   baseUrlError,
 }: {
@@ -28,9 +27,8 @@ export function EndpointFields({
   provider: ProviderRegistryEntry | undefined;
   /** The overridable entries — the "API type" question's options. */
   providers: readonly ProviderRegistryEntry[];
-  /** The host re-points its base URL and keeps the typed key. */
-  onApiTypeChange: (entry: ProviderRegistryEntry) => void;
-  providerLocked?: boolean;
+  /** The host re-points its base URL and keeps the typed key; absent, the API type is locked. */
+  onApiTypeChange?: (entry: ProviderRegistryEntry) => void;
   baseUrlProps: UseFormRegisterReturn;
   baseUrlError?: string;
 }) {
@@ -45,9 +43,9 @@ export function EndpointFields({
           value={provider.providerId}
           onValueChange={(id) => {
             const entry = providers.find((p) => p.providerId === id);
-            if (entry) onApiTypeChange(entry);
+            if (entry) onApiTypeChange?.(entry);
           }}
-          disabled={providerLocked}
+          disabled={!onApiTypeChange}
           placeholder={t("models.form.providerPlaceholder")}
           options={providers.map((p) => {
             const Icon = getProviderIcon(p);

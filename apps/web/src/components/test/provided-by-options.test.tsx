@@ -14,12 +14,10 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 
 const radioOf = (html: string, value: string) =>
-  new RegExp(`<button[^>]*id="cfg-provided-by-${value}"[^>]*>`).exec(html)?.[0] ?? "";
+  new RegExp(`<button[^>]*id="[^"]*-provided-by-${value}"[^>]*>`).exec(html)?.[0] ?? "";
 
 describe("ProvidedByOptions", () => {
-  const html = render(
-    <ProvidedByOptions idPrefix="cfg" value="members" onValueChange={() => {}} />,
-  );
+  const html = render(<ProvidedByOptions value="members" onValueChange={() => {}} />);
 
   it("names both sides and what each entails", () => {
     for (const key of [

@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { TFunction } from "i18next";
-import { FlaskConical, KeyRound, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { FlaskConical, KeyRound, Link2, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import type { ModelProviderCredentialInfo } from "../../hooks/use-model-provider-credentials";
 import type { MenuAction } from "../../lib/menu-action";
-import type { ConnectionDeeds } from "./model-config-row";
+import type { ConnectChoice } from "../../lib/model-configs";
+
+export interface ConnectionDeeds {
+  onRename: (credential: ModelProviderCredentialInfo, label: string) => Promise<void>;
+  /** A new key, or a subscription re-paired. */
+  onReplace: (credential: ModelProviderCredentialInfo) => void;
+  onDelete: (credential: ModelProviderCredentialInfo) => void;
+}
 
 /**
  * A connection's menu, each entry where its `allowed_actions` hold it. `onRename` and `onTest`
@@ -53,4 +60,37 @@ export function connectionActions(
       hidden: !allowed.has("delete"),
     },
   ];
+}
+
+/** One option per way to connect, named by its kind of secret. */
+export function connectOptions(
+  t: TFunction,
+  choices: readonly ConnectChoice[],
+  onPick: (choice: ConnectChoice) => void,
+): MenuAction[] {
+  return choices.map((choice) => ({
+    id: `${choice.owner}:${choice.provider.providerId}`,
+    icon: choice.provider.authMode === "oauth2" ? Link2 : KeyRound,
+    label:
+      choice.provider.authMode === "oauth2"
+        ? t("modelConfigs.connect.subscription", {
+            ns: "settings",
+            name: choice.provider.displayName,
+          })
+        : t("modelConfigs.connect.apiKey", { ns: "settings" }),
+    onSelect: () => onPick(choice),
+  }));
+}
+
+/** One option per dead connection, named by its label. */
+export function reconnectOptions(
+  connections: readonly ModelProviderCredentialInfo[],
+  onPick: (credential: ModelProviderCredentialInfo) => void,
+): MenuAction[] {
+  return connections.map((c) => ({
+    id: c.id,
+    icon: c.authMode === "oauth2" ? RefreshCw : KeyRound,
+    label: c.label,
+    onSelect: () => onPick(c),
+  }));
 }

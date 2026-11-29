@@ -6,6 +6,7 @@
  */
 
 import type { OrgModelInfo } from "../hooks/use-models";
+import { isSystemModel } from "./model-configs";
 
 export type ModelPricingFields = Pick<OrgModelInfo, "source" | "aliased" | "cost">;
 
@@ -18,5 +19,5 @@ export type ModelPricingFields = Pick<OrgModelInfo, "source" | "aliased" | "cost
  * `built-in` rows too (system models cannot be edited, so no remedy to offer).
  */
 export function isModelUnpriced(model: ModelPricingFields): boolean {
-  return model.source !== "built-in" && !model.aliased && model.cost == null;
+  return !isSystemModel(model) && model.cost == null;
 }

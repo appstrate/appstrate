@@ -120,7 +120,6 @@ export function AddModelConfigDialog({
           id="cfg-provider"
           registry={registry}
           providerId={providerId}
-          disabled={false}
           onChange={pick}
         />
       </FormItem>
@@ -164,7 +163,7 @@ export function AddModelConfigDialog({
           >
             <Input type="text" {...register("label")} placeholder={provider.displayName} />
           </FormItem>
-          <ProvidedByOptions idPrefix="cfg" value={providedBy} onValueChange={setProvidedBy} />
+          <ProvidedByOptions value={providedBy} onValueChange={setProvidedBy} />
         </>
       )}
     </FormModal>
@@ -211,8 +210,6 @@ export function ModelConfigEndpointDialog({
         idPrefix="cfg-endpoint"
         providers={provider ? [provider] : []}
         provider={provider}
-        onApiTypeChange={() => {}}
-        providerLocked
         baseUrlProps={register("baseUrl", { validate: (v) => validateBaseUrl(t, v) })}
         baseUrlError={showError("baseUrl") ? errors.baseUrl?.message : undefined}
       />
@@ -281,7 +278,6 @@ export function ModelConfigProvidedByBody({
   return (
     <>
       <ProvidedByOptions
-        idPrefix={`cfg-side-${config.id}`}
         value={value}
         onValueChange={onValueChange}
         disabled={disabled}
@@ -293,13 +289,7 @@ export function ModelConfigProvidedByBody({
         </Alert>
       )}
       <FieldError>
-        {refusal
-          ? "count" in refusal
-            ? t(refusal.key, { count: refusal.count })
-            : t(refusal.key)
-          : error
-            ? errorMessage(error)
-            : null}
+        {refusal ? t(refusal.key, { count: refusal.count }) : error ? errorMessage(error) : null}
       </FieldError>
     </>
   );
