@@ -1270,13 +1270,14 @@ export interface ModelConfigInfo {
   own_connection: ModelConfigConnectionState;
   model_count: number;
   /**
-   * Distinct agents a space placement pins on a model of it; `null` unless the caller may read the
-   * organization's credentials.
+   * Distinct agents a switched-on space placement pins on a model of it; `null` unless the caller
+   * may read the organization's credentials.
    */
   pinned_agent_count: number | null;
   /**
-   * Enabled schedules whose effective model (their override, else their placement's pin) is a model
-   * of it; `null` unless the caller may read the organization's credentials.
+   * Enabled schedules of an agent active in their space whose effective model (their override,
+   * else their placement's pin) is a model of it; `null` unless the caller may read the
+   * organization's credentials.
    */
   pinned_schedule_count: number | null;
   createdAt: string;

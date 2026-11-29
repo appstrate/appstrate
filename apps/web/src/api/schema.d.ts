@@ -6870,9 +6870,9 @@ export interface components {
             own_connection: "active" | "needs_reconnection" | "none";
             /** @description The number of distinct members holding at least one personal connection of this configuration, whatever its `provided_by` (on one provided by the organization they serve nothing); `null` unless the caller holds `model-provider-credentials:read`. */
             personal_connection_count: number | null;
-            /** @description The number of distinct agents a space pins on a model of this configuration (the agent's model in that space); `null` unless the caller holds `model-provider-credentials:read`. */
+            /** @description The number of distinct agents a switched-on space placement pins on a model of this configuration (the agent's model in that space; a switched-off placement is excluded); `null` unless the caller holds `model-provider-credentials:read`. */
             pinned_agent_count: number | null;
-            /** @description The number of enabled schedules whose effective model — their own model override, else the agent's model in their space — is a model of this configuration; `null` unless the caller holds `model-provider-credentials:read`. */
+            /** @description The number of enabled schedules of an agent active in their space whose effective model — their own model override, else the agent's model in that space — is a model of this configuration (a schedule of an agent switched off in its space is excluded); `null` unless the caller holds `model-provider-credentials:read`. */
             pinned_schedule_count: number | null;
             model_count: number;
             /** Format: date-time */

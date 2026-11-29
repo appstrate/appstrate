@@ -27,6 +27,7 @@ import {
   modelProviderCredentials,
   organizations,
   orgModels,
+  packages,
   schedules,
   spacePackages,
   spaces,
@@ -46,6 +47,8 @@ import {
 } from "./model-providers/credential-chain.ts";
 import { clearResolvedModelCache } from "./resolved-model-cache.ts";
 import { defaultModel } from "./org-models.ts";
+import { activeHereSql } from "./package-activation.ts";
+import { placementRowJoin } from "./package-placement.ts";
 
 export type ModelConfigRow = typeof modelConfigs.$inferSelect;
 
@@ -567,8 +570,9 @@ type DescribeOptions = Pick<ModelCredentialCaller, "readsOrg" | "userId">;
 
 /**
  * The agents (distinct packages) a switched-on space placement pins on a model of these
- * configurations, and the enabled schedules whose effective model is one: its override, else its
- * placement's pin (the scheduler's rule), a switched-off placement excluded. A pin is the text `org_models.id::text`, as the default model's.
+ * configurations, and the enabled schedules of an agent active in their space whose effective
+ * model is one: its override, else its placement's pin (the scheduler's rule). A pin is the text
+ * `org_models.id::text`, as the default model's.
  */
 function pinnedCounts(orgId: string, ids: string[]) {
   return Promise.all([
@@ -588,13 +592,9 @@ function pinnedCounts(orgId: string, ids: string[]) {
     db
       .select({ configId: orgModels.configId, n: count(schedules.id) })
       .from(schedules)
-      .leftJoin(
-        spacePackages,
-        and(
-          eq(spacePackages.spaceId, schedules.spaceId),
-          eq(spacePackages.packageId, schedules.packageId),
-        ),
-      )
+      .innerJoin(packages, eq(packages.id, schedules.packageId))
+      // Required by `activeHereSql`: without it every package falls back to the default.
+      .leftJoin(spacePackages, placementRowJoin(schedules.packageId, schedules.spaceId))
       .innerJoin(
         orgModels,
         eq(
@@ -606,8 +606,8 @@ function pinnedCounts(orgId: string, ids: string[]) {
         and(
           eq(schedules.orgId, orgId),
           eq(schedules.enabled, true),
-          // A switched-off placement fires nothing already.
-          or(isNull(spacePackages.enabled), eq(spacePackages.enabled, true)),
+          // The scheduler fires nothing for an agent not active in its space.
+          activeHereSql(schedules.spaceId),
           eq(orgModels.orgId, orgId),
           inArray(orgModels.configId, ids),
         ),

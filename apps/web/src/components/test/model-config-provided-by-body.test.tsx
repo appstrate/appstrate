@@ -18,6 +18,12 @@ import { ModelConfigProvidedByBody } from "../model-configs/model-config-dialogs
 await i18nReady;
 await i18n.changeLanguage("fr");
 
+/** The French count sentence `modelConfigs.side.<key>`, as the dialog renders it. */
+function pinned(key: string, count: number): string {
+  const text = settingsFr[`modelConfigs.side.${key}` as keyof typeof settingsFr];
+  return text.replace("{{count}}", String(count));
+}
+
 const BY_MEMBERS = modelConfigFixture({ provided_by: "members" });
 
 function body(
@@ -52,14 +58,14 @@ describe("ModelConfigProvidedByBody", () => {
       modelConfigFixture({ pinned_agent_count: 1, pinned_schedule_count: 3 }),
       "members",
     );
-    expect(html).toContain("1 agent épinglé sur un de ses modèles");
-    expect(html).toContain("3 planifications actives l'utilisent");
+    expect(html).toContain(pinned("pinnedAgents_one", 1));
+    expect(html).toContain(pinned("pinnedSchedules_other", 3));
     const many = body(
       modelConfigFixture({ pinned_agent_count: 4, pinned_schedule_count: 1 }),
       "members",
     );
-    expect(many).toContain("4 agents épinglés sur ses modèles");
-    expect(many).toContain("1 planification active l'utilise");
+    expect(many).toContain(pinned("pinnedAgents_other", 4));
+    expect(many).toContain(pinned("pinnedSchedules_one", 1));
   });
 
   it("says nothing of counts that are zero, unknown, or not at stake", () => {

@@ -2453,13 +2453,13 @@ export const schemas = {
         type: ["integer", "null"],
         minimum: 0,
         description:
-          "The number of distinct agents a space pins on a model of this configuration (the agent's model in that space); `null` unless the caller holds `model-provider-credentials:read`.",
+          "The number of distinct agents a switched-on space placement pins on a model of this configuration (the agent's model in that space; a switched-off placement is excluded); `null` unless the caller holds `model-provider-credentials:read`.",
       },
       pinned_schedule_count: {
         type: ["integer", "null"],
         minimum: 0,
         description:
-          "The number of enabled schedules whose effective model — their own model override, else the agent's model in their space — is a model of this configuration; `null` unless the caller holds `model-provider-credentials:read`.",
+          "The number of enabled schedules of an agent active in their space whose effective model — their own model override, else the agent's model in that space — is a model of this configuration (a schedule of an agent switched off in its space is excluded); `null` unless the caller holds `model-provider-credentials:read`.",
       },
       model_count: { type: "integer", minimum: 0 },
       createdAt: { type: "string", format: "date-time" },
