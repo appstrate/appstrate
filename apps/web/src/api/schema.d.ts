@@ -1957,7 +1957,7 @@ export interface paths {
         put?: never;
         /**
          * Approve (pin) the current definition of tools in the space
-         * @description Approves each `{ name, fingerprint }` as the server last listed it, in this space, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: from then on the tool runs here only at an approved definition, and an undeclared tool of a closed catalog runs at all. Another fingerprint already approved for the same tool stays approved. A tool the organization approved is the organization's to decide: only its approvals count for it, in every space, and approving it here is refused (`409 tool_governed_by_organization`). At most 32 definitions of one tool are approved at one level (`409 tool_approvals_limit`). Requires `integrations:configure` and a dashboard session. Audited as `integration.tool.approved`, one event per tool newly approved. Rate limited to 30 requests per minute.
+         * @description Approves each `{ name, fingerprint }` as the server last listed it, in this space, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: from then on the tool runs here only at an approved definition, and an undeclared tool of a closed catalog runs at all. Another fingerprint already approved for the same tool stays approved. A tool the organization approved is the organization's to decide: only its approvals count for it, in every space, and approving it here is refused (`409 tool_governed_by_organization`). At most 32 definitions of one tool are approved at one level (`409 tool_approvals_limit`). Audited as `integration.tool.approved`, one event per tool newly approved. Requires `integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.
          */
         post: operations["approveIntegrationTools"];
         delete?: never;
@@ -1978,7 +1978,7 @@ export interface paths {
         post?: never;
         /**
          * Withdraw every approval of a tool in the space
-         * @description Removes all approved fingerprints of the tool set for this space; an organization approval of it stays and keeps holding here (a space approval of a tool the organization approved counted for nothing anyway). Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked`, one event per approval removed (tool and fingerprint). Requires `integrations:configure` and a dashboard session. Rate limited to 30 requests per minute.
+         * @description Removes all approved fingerprints of the tool set for this space; an organization approval of it stays and keeps holding here (a space approval of a tool the organization approved counted for nothing anyway). Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked`, one event per approval removed (tool and fingerprint). Requires `integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.
          */
         delete: operations["revokeIntegrationToolApproval"];
         options?: never;
@@ -1997,7 +1997,7 @@ export interface paths {
         put?: never;
         /**
          * Block tools of the integration in the space
-         * @description Blocks the named tools, declared or not: a blocked tool is neither offered nor callable in this space. Already blocked names are ignored. Blocking an `api_call` tool also removes its `api_upload` companion; blocking an `api_upload` tool alone leaves the `api_call` and refuses an upload (a streamed request) through the credential proxy as it does in runs. A space has at most 500 tools per integration blocked, its own and the organization's together (`409 tool_blocks_limit`). Requires `integrations:configure` and a dashboard session. Audited as `integration.tool.blocked`, one event per tool newly blocked. Rate limited to 30 requests per minute.
+         * @description Blocks the named tools, declared or not: a blocked tool is neither offered nor callable in this space. Already blocked names are ignored. Blocking an `api_call` tool also removes its `api_upload` companion; blocking an `api_upload` tool alone leaves the `api_call` and refuses an upload (a streamed request) through the credential proxy as it does in runs. A space has at most 500 tools per integration blocked, its own and the organization's together (`409 tool_blocks_limit`). Audited as `integration.tool.blocked`, one event per tool newly blocked. Requires `integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.
          */
         post: operations["blockIntegrationTools"];
         delete?: never;
@@ -2018,7 +2018,7 @@ export interface paths {
         post?: never;
         /**
          * Lift the block on a tool in the space
-         * @description Lifts this space's own block. Answers 204 when the tool is no longer blocked here, whether or not it was (the audit event `integration.tool.unblocked` is recorded only when a block was lifted). A tool only the organization blocks is refused (`409 tool_governed_by_organization`): no space lifts an organization block. A tool both levels block stays blocked once the space's own block is lifted, its catalog entry `block_level: organization`. Requires `integrations:configure` and a dashboard session. Rate limited to 30 requests per minute.
+         * @description Lifts this space's own block. Answers 204 when the tool is no longer blocked here, whether or not it was (the audit event `integration.tool.unblocked` is recorded only when a block was lifted). A tool only the organization blocks is refused (`409 tool_governed_by_organization`): no space lifts an organization block. A tool both levels block stays blocked once the space's own block is lifted, its catalog entry `block_level: organization`. Requires `integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.
          */
         delete: operations["unblockIntegrationTool"];
         options?: never;
@@ -14988,7 +14988,7 @@ export interface operations {
                             added: number;
                             /** @description Tools the manifest or an approval names that no listing returns. */
                             missing: number;
-                            /** @description Tools whose definition changed since first seen. */
+                            /** @description Entries of `tool_catalog` flagged `modified`: for a tool holding an approval, a listed definition neither the space nor the organization approved; for a declared tool holding none, a listed definition that changed since first seen. */
                             modified: number;
                         } | null;
                         default_tools?: string[] | "*";
@@ -16702,7 +16702,7 @@ export interface operations {
                             added: number;
                             /** @description Tools the manifest or an approval names that no listing returns. */
                             missing: number;
-                            /** @description Tools whose definition changed since first seen. */
+                            /** @description Entries of `tool_catalog` flagged `modified`: for a tool holding an approval, a listed definition neither the space nor the organization approved; for a declared tool holding none, a listed definition that changed since first seen. */
                             modified: number;
                         } | null;
                         default_tools?: string[] | "*";
@@ -16834,17 +16834,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description `validation_failed` — the body is invalid. */
-            400: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
+            400: components["responses"]["ValidationError"];
             /** @description `dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing. */
             403: {
                 headers: {
@@ -17154,6 +17144,17 @@ export interface operations {
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
                     "Proxy-Status"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description `timeout` — the server did not answer the listing in time (no `Proxy-Status`). */
+            504: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
                     [name: string]: unknown;
                 };
                 content: {

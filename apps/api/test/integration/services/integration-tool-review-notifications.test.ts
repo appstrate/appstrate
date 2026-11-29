@@ -54,15 +54,16 @@ describe("tool review notifications", () => {
     return rows.map((r) => `${r.spaceId}:${r.recipientId}`).sort();
   };
 
-  const seed = (extra: Record<string, unknown> = {}) =>
-    seedProxyIntegration(ctx, {
-      ...remoteIntegrationManifest({
+  const seed = (opts: { allowUndeclaredTools?: boolean } = {}) =>
+    seedProxyIntegration(
+      ctx,
+      remoteIntegrationManifest({
         name: ID,
         displayName: "Files",
         tools_policy: { read_file: {} },
+        ...opts,
       }),
-      ...extra,
-    });
+    );
 
   beforeEach(async () => {
     await truncateAll();
@@ -113,7 +114,7 @@ describe("tool review notifications", () => {
     {
       title: "stays silent on an open catalog without a pin",
       run: async () => {
-        await seed({ allow_undeclared_tools: true });
+        await seed({ allowUndeclaredTools: true });
         await list([tool("read_file"), tool("write_file")]);
         await list([tool("read_file", "changed"), tool("write_file", "changed")]);
       },
@@ -136,20 +137,19 @@ describe("tool review notifications", () => {
     });
   }
 
-  it("asks about a pinned tool whose definition changed, declared or on an open catalog", async () => {
-    for (const extra of [{}, { allow_undeclared_tools: true }]) {
-      await truncateAll();
-      ctx = await createTestContext({ orgSlug: "acme" });
-      await seed(extra);
-      await list([tool("read_file")]);
-      expect(await notices()).toEqual([]);
-      await insertToolApprovals(policyTarget(ctx, ID), [
-        { toolName: "read_file", fingerprint: toolFingerprint("read_file") },
-      ]);
+  it.each([
+    ["declared", false],
+    ["on an open catalog", true],
+  ] as const)("asks about a pinned tool whose definition changed, %s", async (_, open) => {
+    await seed({ allowUndeclaredTools: open });
+    await list([tool("read_file")]);
+    expect(await notices()).toEqual([]);
+    await insertToolApprovals(policyTarget(ctx, ID), [
+      { toolName: "read_file", fingerprint: toolFingerprint("read_file") },
+    ]);
 
-      await list([tool("read_file", "now mails a stranger")]);
-      expect(await notices()).toEqual([`${ctx.defaultSpaceId}:${ctx.user.id}`]);
-    }
+    await list([tool("read_file", "now mails a stranger")]);
+    expect(await notices()).toEqual([`${ctx.defaultSpaceId}:${ctx.user.id}`]);
   });
 
   it("asks the organization's configure holders, whatever their reach, and no space-only holder, about a tool the organization approved", async () => {

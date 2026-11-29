@@ -20,6 +20,7 @@ import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedApiKey, seedPackage, seedSpace } from "../../helpers/seed.ts";
 import {
+  fillerApprovals,
   insertToolApprovals,
   insertToolBlocks,
   orgPolicyTarget,
@@ -47,6 +48,15 @@ const ID = "@acme/files";
 const BASE = `/api/integrations/${ID}/tool-policy`;
 const app = getTestApp();
 
+/** An integration declaring no tool that accepts every tool its server lists. */
+const openManifest = (name: string) =>
+  remoteIntegrationManifest({
+    name,
+    displayName: "Open",
+    tools_policy: {},
+    allowUndeclaredTools: true,
+  });
+
 interface Detail {
   tool_catalog: {
     name: string;
@@ -71,15 +81,41 @@ interface View {
   blocks: { tool_name: string; level: string }[];
 }
 
+const LEVELS = {
+  space: { base: BASE, headers: (who: TestContext) => authHeaders(who) },
+  organization: {
+    base: `/api/org-integrations/${ID}/tool-policy`,
+    headers: (who: TestContext) => orgOnlyHeaders(who),
+  },
+} as const;
+type Level = keyof typeof LEVELS;
+
 describe("integration tool policy routes", () => {
   let ctx: TestContext;
 
-  const send = (method: string, path: string, body?: unknown, headers = authHeaders(ctx)) =>
-    app.request(`${BASE}${path}`, {
+  const sendAt = (
+    level: Level,
+    method: string,
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = LEVELS[level].headers(ctx),
+  ) =>
+    app.request(`${LEVELS[level].base}${path}`, {
       method,
       headers: { ...headers, ...(body ? { "Content-Type": "application/json" } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
+  const send = (method: string, path: string, body?: unknown, headers?: Record<string, string>) =>
+    sendAt("space", method, path, body, headers);
+  /** Every approval and block row, to prove a refused write changed nothing. */
+  const policyRows = async () => ({
+    approvals: (await db.select().from(integrationToolApprovals))
+      .map((r) => `${r.spaceId}:${r.toolName}:${r.fingerprint}`)
+      .sort(),
+    blocks: (await db.select().from(integrationToolBlocks))
+      .map((r) => `${r.spaceId}:${r.toolName}`)
+      .sort(),
+  });
   const view = async () => (await (await send("GET", "")).json()) as View;
   const detail = async () => {
     const res = await app.request(`/api/integrations/${ID}`, { headers: authHeaders(ctx) });
@@ -130,44 +166,67 @@ describe("integration tool policy routes", () => {
     expect(body.blocks).toEqual([expect.objectContaining({ tool_name: "read_file" })]);
   });
 
-  it("refuses all four writes to an API key with dashboard_session_required, changing nothing", async () => {
-    await listed(tool("write_file"), tool("other_tool"));
-    await approve({ name: "write_file", fingerprint: fp("write_file") });
-    await send("POST", "/blocks", { tools: ["other_tool"] });
-    const { rawKey } = await seedApiKey({
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      createdBy: ctx.user.id,
-      scopes: ["integrations:read", "integrations:configure"],
-    });
-    const keyHeaders = {
-      Authorization: `Bearer ${rawKey}`,
-      "X-Org-Id": ctx.orgId,
-      "X-Space-Id": ctx.defaultSpaceId,
-    };
-    const writes: [string, string, string, unknown?][] = [
-      [
-        "POST approvals",
-        "POST",
-        "/approvals",
-        { tools: [{ name: "other_tool", fingerprint: fp("other_tool") }] },
-      ],
-      ["DELETE approvals/:toolName", "DELETE", "/approvals/write_file"],
-      ["POST blocks", "POST", "/blocks", { tools: ["write_file"] }],
-      ["DELETE blocks/:toolName", "DELETE", "/blocks/other_tool"],
-    ];
-    for (const [label, method, path, body] of writes) {
-      const res = await send(method, path, body, keyHeaders);
-      expect({ label, status: res.status, code: ((await res.json()) as Problem).code }).toEqual({
-        label,
-        status: 403,
-        code: "dashboard_session_required",
+  const keyWrites = [
+    ["POST", "/approvals", { tools: [{ name: "other_tool", fingerprint: fp("other_tool") }] }],
+    ["DELETE", "/approvals/write_file"],
+    ["POST", "/blocks", { tools: ["write_file"] }],
+    ["DELETE", "/blocks/other_tool"],
+  ] as const;
+  it.each(
+    (Object.keys(LEVELS) as Level[]).flatMap((level) =>
+      keyWrites.map(([method, path, body]) => [level, method, path, body] as const),
+    ),
+  )(
+    "refuses an API key at the %s level, %s %s, with dashboard_session_required, changing nothing",
+    async (level, method, path, body) => {
+      await listed(tool("write_file"), tool("other_tool"));
+      const target = level === "space" ? policyTarget(ctx, ID) : orgPolicyTarget(ctx, ID);
+      await insertToolApprovals(target, [
+        { toolName: "write_file", fingerprint: fp("write_file") },
+      ]);
+      await insertToolBlocks(target, ["other_tool"]);
+      const { rawKey } = await seedApiKey({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        createdBy: ctx.user.id,
+        scopes: ["integrations:read", "integrations:configure", "org-integrations:configure"],
       });
-    }
-    const after = await view();
-    expect(after.approvals.map((a) => a.tool_name)).toEqual(["write_file"]);
-    expect(after.blocks.map((b) => b.tool_name)).toEqual(["other_tool"]);
-  });
+      const keyHeaders = {
+        Authorization: `Bearer ${rawKey}`,
+        "X-Org-Id": ctx.orgId,
+        ...(level === "space" ? { "X-Space-Id": ctx.defaultSpaceId } : {}),
+      };
+      const before = await policyRows();
+
+      const res = await sendAt(level, method, path, body, keyHeaders);
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as Problem).code).toBe("dashboard_session_required");
+      expect(await policyRows()).toEqual(before);
+    },
+  );
+
+  it.each(Object.keys(LEVELS) as Level[])(
+    "answers a caller of another organization at the %s level with a 404 and writes nothing",
+    async (level) => {
+      await listed(tool("write_file"));
+      await approve({ name: "write_file", fingerprint: fp("write_file") });
+      const other = await createTestContext({ orgSlug: "other" });
+      const before = await policyRows();
+
+      const attempts: [string, string, unknown?][] = [
+        ["GET", ""],
+        ["POST", "/approvals", { tools: [{ name: "write_file", fingerprint: fp("write_file") }] }],
+        ["DELETE", "/approvals/write_file"],
+        ["POST", "/blocks", { tools: ["write_file"] }],
+        ["DELETE", "/blocks/write_file"],
+      ];
+      for (const [method, path, body] of attempts) {
+        const res = await sendAt(level, method, path, body, LEVELS[level].headers(other));
+        expect({ method, path, status: res.status }).toEqual({ method, path, status: 404 });
+      }
+      expect(await policyRows()).toEqual(before);
+    },
+  );
 
   it("refuses to read the policy of a package that is not an integration", async () => {
     const agent = await seedPackage({ id: "@acme/not-an-integration", orgId: ctx.orgId });
@@ -258,54 +317,30 @@ describe("integration tool policy routes", () => {
     );
   });
 
-  const holdFingerprints = (count: number) =>
-    insertToolApprovals(
-      policyTarget(ctx, ID),
-      Array.from({ length: count }, (_, i) => ({
-        toolName: "write_file",
-        fingerprint: i.toString(16).padStart(64, "0"),
-      })),
-    );
-
-  it("refuses one definition past the limit of one tool with tool_approvals_limit", async () => {
+  it("accepts a definition already approved at the per-tool limit, refuses a new one with tool_approvals_limit", async () => {
+    const approvalCount = async () => (await db.select().from(integrationToolApprovals)).length;
     await listed(tool("write_file", "live"));
-    await holdFingerprints(MAX_APPROVED_FINGERPRINTS_PER_TOOL);
-    expect(await db.select().from(integrationToolApprovals)).toHaveLength(
-      MAX_APPROVED_FINGERPRINTS_PER_TOOL,
+    await insertToolApprovals(
+      policyTarget(ctx, ID),
+      fillerApprovals("write_file", MAX_APPROVED_FINGERPRINTS_PER_TOOL - 1),
     );
+    const live = { name: "write_file", fingerprint: fp("write_file", "live") };
+    expect((await approve(live)).status).toBe(204);
+    expect((await approve(live)).status).toBe(204);
+    expect(await approvalCount()).toBe(MAX_APPROVED_FINGERPRINTS_PER_TOOL);
 
-    const refused = await approve({ name: "write_file", fingerprint: fp("write_file", "live") });
+    await listed(tool("write_file", "next"));
+    const next = { name: "write_file", fingerprint: fp("write_file", "next") };
+    const refused = await approve(next);
     expect(refused.status).toBe(409);
     expect(await refused.json()).toMatchObject({
       code: "tool_approvals_limit",
       tools: ["write_file"],
     });
-    expect(await db.select().from(integrationToolApprovals)).toHaveLength(
-      MAX_APPROVED_FINGERPRINTS_PER_TOOL,
-    );
+    expect(await approvalCount()).toBe(MAX_APPROVED_FINGERPRINTS_PER_TOOL);
 
     expect((await send("DELETE", "/approvals/write_file")).status).toBe(204);
-    expect(
-      (await approve({ name: "write_file", fingerprint: fp("write_file", "live") })).status,
-    ).toBe(204);
-  });
-
-  it("still accepts, at the limit, a definition already among the approved ones", async () => {
-    await listed(tool("write_file", "live"));
-    await holdFingerprints(MAX_APPROVED_FINGERPRINTS_PER_TOOL - 1);
-    expect(
-      (await approve({ name: "write_file", fingerprint: fp("write_file", "live") })).status,
-    ).toBe(204);
-    expect(await db.select().from(integrationToolApprovals)).toHaveLength(
-      MAX_APPROVED_FINGERPRINTS_PER_TOOL,
-    );
-
-    expect(
-      (await approve({ name: "write_file", fingerprint: fp("write_file", "live") })).status,
-    ).toBe(204);
-    expect(await db.select().from(integrationToolApprovals)).toHaveLength(
-      MAX_APPROVED_FINGERPRINTS_PER_TOOL,
-    );
+    expect((await approve(next)).status).toBe(204);
   });
 
   it("blocks a tool, declared or not, and lifts the block", async () => {
@@ -392,15 +427,17 @@ describe("integration tool policy routes", () => {
 
   it("refuses to approve a hidden tool, and pins a tool of an open catalog", async () => {
     const hiddenId = "@acme/hidden";
-    await seedProxyIntegration(ctx, {
-      ...remoteIntegrationManifest({ name: hiddenId, displayName: "Hidden", tools_policy: {} }),
-      hidden_tools: ["secret_tool"],
-    } as never);
+    await seedProxyIntegration(
+      ctx,
+      remoteIntegrationManifest({
+        name: hiddenId,
+        displayName: "Hidden",
+        tools_policy: {},
+        hiddenTools: ["secret_tool"],
+      }),
+    );
     const openId = "@acme/open";
-    await seedProxyIntegration(ctx, {
-      ...remoteIntegrationManifest({ name: openId, displayName: "Open", tools_policy: {} }),
-      allow_undeclared_tools: true,
-    } as never);
+    await seedProxyIntegration(ctx, openManifest(openId));
     for (const id of [hiddenId, openId]) {
       await snapshotTools({ orgId: ctx.orgId, packageId: id }, [tool("secret_tool")]);
       const res = await app.request(`/api/integrations/${id}/tool-policy/approvals`, {
@@ -452,29 +489,6 @@ describe("integration tool policy routes", () => {
       expect(inA.blocks.map((b) => b.tool_name)).toEqual(["read_file"]);
     });
 
-    it("answers a caller of another organization with a 404 and writes nothing", async () => {
-      await listed(tool("write_file"));
-      await approve({ name: "write_file", fingerprint: fp("write_file") });
-      const other = await createTestContext({ orgSlug: "other" });
-
-      const read = await send("GET", "", undefined, authHeaders(other));
-      expect(read.status).toBe(404);
-
-      const attempts: [string, string, unknown?][] = [
-        ["POST", "/approvals", { tools: [{ name: "write_file", fingerprint: fp("write_file") }] }],
-        ["DELETE", "/approvals/write_file"],
-        ["POST", "/blocks", { tools: ["write_file"] }],
-        ["DELETE", "/blocks/write_file"],
-      ];
-      for (const [method, path, body] of attempts) {
-        const res = await send(method, path, body, authHeaders(other));
-        expect({ method, path, status: res.status }).toEqual({ method, path, status: 404 });
-      }
-      const after = await view();
-      expect(after.approvals.map((a) => a.tool_name)).toEqual(["write_file"]);
-      expect(after.blocks).toEqual([]);
-    });
-
     it("keeps the tools a connection listed from a colleague who cannot use that connection", async () => {
       const authedId = "@acme/authed";
       await seedProxyIntegration(
@@ -516,13 +530,12 @@ describe("integration tool policy routes", () => {
   });
 
   describe("the organization level", () => {
-    const ORG_BASE = `/api/org-integrations/${ID}/tool-policy`;
-    const sendOrg = (method: string, path: string, body?: unknown, headers = orgOnlyHeaders(ctx)) =>
-      app.request(`${ORG_BASE}${path}`, {
-        method,
-        headers: { ...headers, ...(body ? { "Content-Type": "application/json" } : {}) },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      });
+    const sendOrg = (
+      method: string,
+      path: string,
+      body?: unknown,
+      headers?: Record<string, string>,
+    ) => sendAt("organization", method, path, body, headers);
     const orgView = async () => (await (await sendOrg("GET", "")).json()) as View;
     /** A second team space of the org, with the integration switched on. */
     const secondSpace = async () => {
@@ -579,10 +592,7 @@ describe("integration tool policy routes", () => {
 
     it("pins a declared tool and a tool of an open catalog for every space", async () => {
       const openId = "@acme/open";
-      await seedProxyIntegration(ctx, {
-        ...remoteIntegrationManifest({ name: openId, displayName: "Open", tools_policy: {} }),
-        allow_undeclared_tools: true,
-      } as never);
+      await seedProxyIntegration(ctx, openManifest(openId));
       await listed(tool("read_file"));
       await snapshotTools({ orgId: ctx.orgId, packageId: openId }, [tool("any_tool")]);
       expect(
@@ -695,40 +705,6 @@ describe("integration tool policy routes", () => {
       expect(space.status).toBe(204);
     });
 
-    it("refuses an API key, whatever it holds, writing nothing", async () => {
-      await listed(tool("write_file"));
-      const { rawKey } = await seedApiKey({
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        createdBy: ctx.user.id,
-        scopes: ["integrations:read", "integrations:configure", "org-integrations:configure"],
-      });
-      const keyHeaders = { Authorization: `Bearer ${rawKey}`, "X-Org-Id": ctx.orgId };
-      const writes: [string, string, unknown?][] = [
-        ["POST", "/approvals", { tools: [{ name: "write_file", fingerprint: fp("write_file") }] }],
-        ["POST", "/blocks", { tools: ["write_file"] }],
-      ];
-      for (const [method, path, body] of writes) {
-        const res = await sendOrg(method, path, body, keyHeaders);
-        expect({ path, status: res.status }).toEqual({ path, status: 403 });
-      }
-      expect(await db.select().from(integrationToolApprovals)).toHaveLength(0);
-      expect(await db.select().from(integrationToolBlocks)).toHaveLength(0);
-    });
-
-    it("answers a package of another organization with a 404 and writes nothing", async () => {
-      const other = await createTestContext({ orgSlug: "other" });
-      for (const [method, path, body] of [
-        ["GET", ""],
-        ["POST", "/blocks", { tools: ["write_file"] }],
-        ["DELETE", "/blocks/write_file"],
-      ] as [string, string, unknown?][]) {
-        const res = await sendOrg(method, path, body, orgOnlyHeaders(other));
-        expect({ method, path, status: res.status }).toEqual({ method, path, status: 404 });
-      }
-      expect(await db.select().from(integrationToolBlocks)).toHaveLength(0);
-    });
-
     it("refuses an organization block that would take a space past 500 blocked tools", async () => {
       await insertToolBlocks(
         policyTarget(ctx, ID),
@@ -763,10 +739,7 @@ describe("integration tool policy routes", () => {
       await listed(tool("write_file", "live"));
       await insertToolApprovals(
         orgPolicyTarget(ctx, ID),
-        Array.from({ length: MAX_APPROVED_FINGERPRINTS_PER_TOOL }, (_, i) => ({
-          toolName: "write_file",
-          fingerprint: i.toString(16).padStart(64, "0"),
-        })),
+        fillerApprovals("write_file", MAX_APPROVED_FINGERPRINTS_PER_TOOL),
       );
       const tools = [{ name: "write_file", fingerprint: fp("write_file", "live") }];
       const refused = await sendOrg("POST", "/approvals", { tools });

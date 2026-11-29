@@ -55,6 +55,7 @@ import { JsonPathSyntaxError, parseJsonPath } from "@appstrate/afps-shared/jsonp
 import { variableRefs } from "@appstrate/afps-shared/connection-variables";
 import { loginBlockIssues, type LoginBlockView } from "@appstrate/afps-shared/runtime-expression";
 import { z } from "zod";
+import { SCOPE_TOKEN_RE } from "./www-authenticate.ts";
 import { isToolsWildcard, TOOLS_WILDCARD, type ManifestIntegrationEntry } from "./dependencies.ts";
 import {
   getMcpServerWorkspaceMount,
@@ -335,8 +336,8 @@ export interface AuthManifestIssue {
   message: string;
 }
 
-/** One OAuth scope, an RFC 6749 §3.3 `scope-token`: space-joined, one holding a space reads as several. */
-export const SCOPE_TOKEN_RE = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
+export { SCOPE_TOKEN_RE };
+/** One OAuth scope token (RFC 6749 §3.3). */
 export const scopeTokenSchema = z
   .string()
   .regex(SCOPE_TOKEN_RE, "must be one OAuth scope token (RFC 6749 §3.3)");
@@ -1815,7 +1816,7 @@ export interface AgentIntegrationScopeError {
  *     tool-name validation: the server's own listing is the authority. A
  *     closed catalog refuses any name it neither declares nor has approved,
  *     including every name when it declares nothing.
- *   - `options.approvedTools`: names the space approved; they count as known, except a hidden
+ *   - `options.approvedTools`: names the space or the organization approved; they count as known, except a hidden
  *     name ({@link hiddenToolNames}). `options.withheldTools`: names approved only at a definition
  *     the server moved past; refused as `tool_definition_changed` on an open or a closed catalog,
  *     declared or not.

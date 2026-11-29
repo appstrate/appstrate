@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  MAX_APPROVED_FINGERPRINTS_PER_TOOL,
+  OBSERVED_TOOLS_MAX_COUNT,
+} from "@appstrate/core/sidecar-types";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
 import {
   approveTools409,
@@ -16,6 +20,8 @@ import {
   setDefaultClientBodySchema,
   toolNameParam,
   toolPolicyViewSchema,
+  toolPolicyWrite403,
+  toolPolicyWriteNote,
 } from "./integrations.ts";
 
 /**
@@ -33,18 +39,8 @@ const packageParams = [
   { $ref: "#/components/parameters/PackageName" },
 ] as const;
 
-/** What every write of the organization's tool policy requires, and how often it may be made. */
-const TOOL_POLICY_WRITE_NOTE =
-  "Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.";
-
-const toolPolicyWrite403 = {
-  description:
-    "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
-  headers: STD_RESPONSE_HEADERS,
-  content: {
-    "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
-  },
-} as const;
+const TOOL_POLICY_WRITE_NOTE = toolPolicyWriteNote("org-integrations:configure");
+const orgToolPolicyWrite403 = toolPolicyWrite403("org-integrations:configure");
 
 const jsonBody = (schema: object) => ({
   required: true,
@@ -207,14 +203,16 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Approve (pin) the current definition of tools for the whole organization",
       description:
-        "Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at a definition the organization approved: from then on only the organization's approvals count for that tool, a space's approvals of it count for nothing, and no space approves it or withdraws the organization's. Another fingerprint already approved for the same tool stays approved; at most 32 definitions of one tool are approved at this level (`409 tool_approvals_limit`). Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. " +
+        "Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at a definition the organization approved: from then on only the organization's approvals count for that tool, a space's approvals of it count for nothing, and no space approves it or withdraws the organization's. Another fingerprint already approved for the same tool stays approved; at most " +
+        MAX_APPROVED_FINGERPRINTS_PER_TOOL +
+        " definitions of one tool are approved at this level (`409 tool_approvals_limit`). Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. " +
         TOOL_POLICY_WRITE_NOTE,
       parameters: [...packageParams],
       requestBody: approveToolsRequestBody,
       responses: {
         "204": { description: "Approved", headers: STD_RESPONSE_HEADERS },
         "400": { $ref: "#/components/responses/ValidationError" },
-        "403": toolPolicyWrite403,
+        "403": orgToolPolicyWrite403,
         "404": { $ref: "#/components/responses/NotFound" },
         "409": approveTools409,
         "429": { $ref: "#/components/responses/RateLimited" },
@@ -237,7 +235,7 @@ export const orgIntegrationsPaths = {
           headers: STD_RESPONSE_HEADERS,
         },
         "400": { $ref: "#/components/responses/ValidationError" },
-        "403": toolPolicyWrite403,
+        "403": orgToolPolicyWrite403,
         "404": { $ref: "#/components/responses/NotFound" },
         "429": { $ref: "#/components/responses/RateLimited" },
       },
@@ -250,14 +248,16 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Block tools of the integration in every space of the organization",
       description:
-        "Blocks the named tools, declared or not, in every space: no space can lift an organization block. Already blocked names are ignored. Each space has at most 500 tools per integration blocked, its own and the organization's together (`409 tool_blocks_limit`, judged against the space blocking the most). Audited as `integration.tool.blocked` (`level: organization`), one event per tool newly blocked. " +
+        "Blocks the named tools, declared or not, in every space: no space can lift an organization block. Already blocked names are ignored. Each space has at most " +
+        OBSERVED_TOOLS_MAX_COUNT +
+        " tools per integration blocked, its own and the organization's together (`409 tool_blocks_limit`, judged against the space blocking the most). Audited as `integration.tool.blocked` (`level: organization`), one event per tool newly blocked. " +
         TOOL_POLICY_WRITE_NOTE,
       parameters: [...packageParams],
       requestBody: blockToolsRequestBody,
       responses: {
         "204": { description: "Blocked", headers: STD_RESPONSE_HEADERS },
         "400": { $ref: "#/components/responses/ValidationError" },
-        "403": toolPolicyWrite403,
+        "403": orgToolPolicyWrite403,
         "404": { $ref: "#/components/responses/NotFound" },
         "409": blockTools409,
         "429": { $ref: "#/components/responses/RateLimited" },
@@ -280,7 +280,7 @@ export const orgIntegrationsPaths = {
           headers: STD_RESPONSE_HEADERS,
         },
         "400": { $ref: "#/components/responses/ValidationError" },
-        "403": toolPolicyWrite403,
+        "403": orgToolPolicyWrite403,
         "404": { $ref: "#/components/responses/NotFound" },
         "429": { $ref: "#/components/responses/RateLimited" },
       },

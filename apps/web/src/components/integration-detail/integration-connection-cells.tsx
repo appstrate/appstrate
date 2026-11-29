@@ -14,7 +14,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { Bot, Pencil, Plus, RefreshCw, ShieldPlus, Trash2 } from "lucide-react";
+import { Bot, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { DropdownMenuLinkItem, DropdownMenuLabel } from "@appstrate/ui/components/dropdown-menu";
 import { InlineEditableLabel } from "../inline-editable-label";
 import {
@@ -23,6 +23,7 @@ import {
 } from "../integration-connect/connection-status-badge";
 import { ConnectionShareEditor } from "../integration-connect/connection-share-editor";
 import { ConnectionVariablesLine } from "../integration-connect/connection-variables-line";
+import { reconnectWithScopesAction } from "../integration-connect/reconnect-with-scopes";
 import { useHostedConnectPopup } from "../integration-connect/use-hosted-connect-popup";
 import { ConnectionDeleteConfirm } from "../integration-connect/connection-delete-confirm";
 import { connectionLockHintKey } from "../integration-connect/connection-ownership";
@@ -285,21 +286,17 @@ export function ConnectionActionsCell({
             hidden: !canRenew,
             testId: `connection-reconnect-${connection.id}`,
           },
-          {
-            id: "reconnect-scopes",
+          reconnectWithScopesAction({
             label: t("integration.connection.reconnectWithScopes"),
-            icon: ShieldPlus,
-            onSelect: () =>
-              void openPopup({
-                packageId,
-                authKey,
-                connectionId: connection.id,
-                scopes: connection.requested_scopes,
-                space,
-              }),
-            hidden: !canRenew || (connection.requested_scopes ?? []).length === 0,
+            openPopup,
+            enabled: canRenew,
+            packageId,
+            authKey,
+            connectionId: connection.id,
+            scopes: connection.requested_scopes,
+            space,
             testId: `connection-reconnect-scopes-${connection.id}`,
-          },
+          }),
           {
             id: "replacement",
             label: t("integration.connection.replace"),

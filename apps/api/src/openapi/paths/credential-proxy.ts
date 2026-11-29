@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { MAX_REQUIRED_SCOPES } from "@appstrate/core/www-authenticate";
 import { TOOL_DESCRIPTOR_REDUCTIONS } from "@appstrate/mcp-transport";
 import { PROXY_STATUS_HEADER, STD_RESPONSE_HEADERS } from "../headers.ts";
 import { problemContent } from "../responses.ts";
@@ -599,7 +600,7 @@ const upstreamMcpProblemSchema = {
         required_scopes: {
           type: "array",
           items: { type: "string" },
-          maxItems: 20,
+          maxItems: MAX_REQUIRED_SCOPES,
           description:
             "`upstream_credential_rejected`, when the server's `WWW-Authenticate` challenge " +
             "(401, or 403 `insufficient_scope`) names the OAuth scopes it asks for: the scopes " +

@@ -64,6 +64,21 @@ export interface ApprovalRow {
   approvedAt?: Date;
 }
 
+/** `count` approvals of `toolName` for definitions no server lists, dated a second apart from `datedFrom` when given. */
+export const fillerApprovals = (
+  toolName: string,
+  count: number,
+  opts: { datedFrom?: Date } = {},
+): ApprovalRow[] =>
+  Array.from({ length: count }, (_, i) => ({
+    toolName,
+    fingerprint: fillerFingerprint(i),
+    ...(opts.datedFrom ? { approvedAt: new Date(opts.datedFrom.getTime() + i * 1000) } : {}),
+  }));
+
+/** The fingerprint of the `i`-th {@link fillerApprovals} row. */
+export const fillerFingerprint = (i: number): string => i.toString(16).padStart(64, "0");
+
 /** Insert approval rows straight into the table, bypassing the approval route. */
 export const insertToolApprovals = (target: ToolPolicyTarget, rows: readonly ApprovalRow[]) =>
   db.insert(integrationToolApprovals).values(

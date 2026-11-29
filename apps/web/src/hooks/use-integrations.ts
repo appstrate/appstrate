@@ -361,18 +361,11 @@ export function useIntegrationToolPolicyActions(packageId: string, level: ToolPo
     },
     onSuccess,
   });
-  const isPending = (action: ToolPolicyAction, name: string): boolean => {
-    switch (action) {
-      case "approve":
-        return approve.isPending && !!approve.variables?.some((t) => t.name === name);
-      case "block":
-        return block.isPending && block.variables === name;
-      case "revoke":
-        return revoke.isPending && revoke.variables === name;
-      case "unblock":
-        return unblock.isPending && unblock.variables === name;
-    }
-  };
+  const byName = { revoke, block, unblock };
+  const isPending = (action: ToolPolicyAction, name: string): boolean =>
+    action === "approve"
+      ? approve.isPending && !!approve.variables?.some((t) => t.name === name)
+      : byName[action].isPending && byName[action].variables === name;
   return {
     /** `onDone` runs once the write succeeded (a confirmation closes then). */
     approve: (items: ApprovedTools, onDone?: () => void) =>
@@ -385,9 +378,8 @@ export function useIntegrationToolPolicyActions(packageId: string, level: ToolPo
     isPending,
     /** Whether any write is in flight for the tool `name`: its row is locked. */
     isBusy: (name: string): boolean =>
-      (["approve", "revoke", "block", "unblock"] as const).some((action) =>
-        isPending(action, name),
-      ),
+      isPending("approve", name) ||
+      (Object.keys(byName) as (keyof typeof byName)[]).some((action) => isPending(action, name)),
   };
 }
 

@@ -4,6 +4,11 @@ import { packageSourceValues } from "@appstrate/db/schema";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
 import { PROXY_STATUS_HEADER, STD_RESPONSE_HEADERS } from "../headers.ts";
 import { MAX_CONNECTIONS_PER_INTEGRATION, SCOPE_TOKEN_RE } from "@appstrate/core/integration";
+import {
+  MAX_APPROVED_FINGERPRINTS_PER_TOOL,
+  OBSERVED_TOOLS_MAX_COUNT,
+  observedToolNameSchema,
+} from "@appstrate/core/sidecar-types";
 import { INTEGRATION_CALLBACK_TEMPLATES } from "../../lib/integration-callback-url.ts";
 import { CONNECTION_LABEL_MAX } from "../../lib/connection-label.ts";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
@@ -92,13 +97,20 @@ const packageIdParam = {
   schema: { type: "string", pattern: "^@[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$" },
 } as const;
 
+/** A tool name as the code bounds it (`observedToolNameSchema`). */
+export const TOOL_NAME_MAX_LENGTH = observedToolNameSchema.maxLength as number;
+export const toolNameJsonSchema = {
+  type: "string",
+  minLength: 1,
+  maxLength: TOOL_NAME_MAX_LENGTH,
+} as const;
+
 export const toolNameParam = {
   name: "toolName",
   in: "path",
   required: true,
-  description:
-    "The tool's name as the server lists it, 1 to 128 characters (percent-encode a `/`).",
-  schema: { type: "string", minLength: 1, maxLength: 128 },
+  description: `The tool's name as the server lists it, 1 to ${TOOL_NAME_MAX_LENGTH} characters (percent-encode a \`/\`).`,
+  schema: toolNameJsonSchema,
 } as const;
 
 export const authKeyParam = {
@@ -751,7 +763,8 @@ const integrationDetailSchema = {
             },
             modified: {
               type: "integer",
-              description: "Tools whose definition changed since first seen.",
+              description:
+                "Entries of `tool_catalog` flagged `modified`: for a tool holding an approval, a listed definition neither the space nor the organization approved; for a declared tool holding none, a listed definition that changed since first seen.",
             },
           },
         },
@@ -982,7 +995,7 @@ export const approveToolsRequestBody = {
               type: "object",
               required: ["name", "fingerprint"],
               properties: {
-                name: { type: "string", minLength: 1, maxLength: 128 },
+                name: toolNameJsonSchema,
                 fingerprint: {
                   type: "string",
                   pattern: "^[0-9a-f]{64}$",
@@ -1002,8 +1015,7 @@ export const approveToolsRequestBody = {
 
 /** The refusals of a tool-policy approval, at either level. */
 export const approveTools409 = {
-  description:
-    "`tool_snapshot_stale` — the server no longer lists the named tools (`tools`) at that fingerprint: refresh the snapshot and review again; `tool_definition_unavailable` — the listed definition of the named tools (`tools`) was too large to keep, so it cannot be reviewed nor approved; `tool_approvals_limit` — the named tools (`tools`) would exceed 32 approved definitions at this level; `tool_hidden` — the named tools (`tools`) are ones the platform hides (`hidden_tools`, the connect tool), and cannot be approved.",
+  description: `\`tool_snapshot_stale\` — the server no longer lists the named tools (\`tools\`) at that fingerprint: refresh the snapshot and review again; \`tool_definition_unavailable\` — the listed definition of the named tools (\`tools\`) was too large to keep, so it cannot be reviewed nor approved; \`tool_approvals_limit\` — the named tools (\`tools\`) would exceed ${MAX_APPROVED_FINGERPRINTS_PER_TOOL} approved definitions at this level; \`tool_hidden\` — the named tools (\`tools\`) are ones the platform hides (\`hidden_tools\`, the connect tool), and cannot be approved.`,
   headers: STD_RESPONSE_HEADERS,
   content: problemJson,
 } as const;
@@ -1031,7 +1043,7 @@ export const blockToolsRequestBody = {
             type: "array",
             minItems: 1,
             maxItems: 100,
-            items: { type: "string", minLength: 1, maxLength: 128 },
+            items: toolNameJsonSchema,
           },
         },
         additionalProperties: false,
@@ -1042,19 +1054,24 @@ export const blockToolsRequestBody = {
 
 /** The refusal of a tool-policy block, at either level. */
 export const blockTools409 = {
-  description:
-    "`tool_blocks_limit` — a space would have more than 500 tools of this integration blocked, its own and the organization's together (`tools` names the ones the request would add): lift a block first.",
+  description: `\`tool_blocks_limit\` — a space would have more than ${OBSERVED_TOOLS_MAX_COUNT} tools of this integration blocked, its own and the organization's together (\`tools\` names the ones the request would add): lift a block first.`,
   headers: STD_RESPONSE_HEADERS,
   content: problemJson,
 } as const;
 
-/** The refusal of a tool-policy write: a credential that is not the dashboard's session, or a missing permission. */
-const dashboardSessionRequired = {
-  description:
-    "`dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing.",
-  headers: STD_RESPONSE_HEADERS,
-  content: problemJson,
-};
+/** What every tool-policy write requires at a level, `permission` and a dashboard session, and how often it may be made. */
+export const toolPolicyWriteNote = (permission: string) =>
+  `Requires \`${permission}\` and a dashboard session (any other credential: \`403 dashboard_session_required\`). Rate limited to 30 requests per minute.`;
+
+/** The refusal of a tool-policy write: a credential that is not the dashboard's session, or a missing `permission`. */
+export const toolPolicyWrite403 = (permission: string) =>
+  ({
+    description: `\`dashboard_session_required\` — the credential is not a dashboard session; otherwise \`${permission}\` is missing.`,
+    headers: STD_RESPONSE_HEADERS,
+    content: problemJson,
+  }) as const;
+const spaceToolPolicyWrite403 = toolPolicyWrite403("integrations:configure");
+const SPACE_TOOL_POLICY_WRITE_NOTE = toolPolicyWriteNote("integrations:configure");
 const grantMayBeRedeemedProperty = {
   grant_may_be_redeemed: {
     type: "boolean",
@@ -1692,6 +1709,12 @@ export const integrationsPaths = {
           headers: { ...STD_RESPONSE_HEADERS, ...PROXY_STATUS_HEADER },
           content: problemJson,
         },
+        "504": {
+          description:
+            "`timeout` — the server did not answer the listing in time (no `Proxy-Status`).",
+          headers: STD_RESPONSE_HEADERS,
+          content: problemJson,
+        },
       },
     },
   },
@@ -1728,7 +1751,10 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Approve (pin) the current definition of tools in the space",
       description:
-        "Approves each `{ name, fingerprint }` as the server last listed it, in this space, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: from then on the tool runs here only at an approved definition, and an undeclared tool of a closed catalog runs at all. Another fingerprint already approved for the same tool stays approved. A tool the organization approved is the organization's to decide: only its approvals count for it, in every space, and approving it here is refused (`409 tool_governed_by_organization`). At most 32 definitions of one tool are approved at one level (`409 tool_approvals_limit`). Requires `integrations:configure` and a dashboard session. Audited as `integration.tool.approved`, one event per tool newly approved. Rate limited to 30 requests per minute.",
+        "Approves each `{ name, fingerprint }` as the server last listed it, in this space, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: from then on the tool runs here only at an approved definition, and an undeclared tool of a closed catalog runs at all. Another fingerprint already approved for the same tool stays approved. A tool the organization approved is the organization's to decide: only its approvals count for it, in every space, and approving it here is refused (`409 tool_governed_by_organization`). At most " +
+        MAX_APPROVED_FINGERPRINTS_PER_TOOL +
+        " definitions of one tool are approved at one level (`409 tool_approvals_limit`). Audited as `integration.tool.approved`, one event per tool newly approved. " +
+        SPACE_TOOL_POLICY_WRITE_NOTE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1737,12 +1763,8 @@ export const integrationsPaths = {
       requestBody: approveToolsRequestBody,
       responses: {
         "204": { description: "Approved", headers: STD_RESPONSE_HEADERS },
-        "400": {
-          description: "`validation_failed` — the body is invalid.",
-          headers: STD_RESPONSE_HEADERS,
-          content: problemJson,
-        },
-        "403": dashboardSessionRequired,
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": spaceToolPolicyWrite403,
         "429": { $ref: "#/components/responses/RateLimited" },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": approveSpaceTools409,
@@ -1755,7 +1777,8 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Withdraw every approval of a tool in the space",
       description:
-        "Removes all approved fingerprints of the tool set for this space; an organization approval of it stays and keeps holding here (a space approval of a tool the organization approved counted for nothing anyway). Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked`, one event per approval removed (tool and fingerprint). Requires `integrations:configure` and a dashboard session. Rate limited to 30 requests per minute.",
+        "Removes all approved fingerprints of the tool set for this space; an organization approval of it stays and keeps holding here (a space approval of a tool the organization approved counted for nothing anyway). Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked`, one event per approval removed (tool and fingerprint). " +
+        SPACE_TOOL_POLICY_WRITE_NOTE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1765,7 +1788,7 @@ export const integrationsPaths = {
       responses: {
         "204": { description: "No approval of the tool remains", headers: STD_RESPONSE_HEADERS },
         "400": { $ref: "#/components/responses/ValidationError" },
-        "403": dashboardSessionRequired,
+        "403": spaceToolPolicyWrite403,
         "429": { $ref: "#/components/responses/RateLimited" },
         "404": { $ref: "#/components/responses/NotFound" },
       },
@@ -1777,7 +1800,10 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Block tools of the integration in the space",
       description:
-        "Blocks the named tools, declared or not: a blocked tool is neither offered nor callable in this space. Already blocked names are ignored. Blocking an `api_call` tool also removes its `api_upload` companion; blocking an `api_upload` tool alone leaves the `api_call` and refuses an upload (a streamed request) through the credential proxy as it does in runs. A space has at most 500 tools per integration blocked, its own and the organization's together (`409 tool_blocks_limit`). Requires `integrations:configure` and a dashboard session. Audited as `integration.tool.blocked`, one event per tool newly blocked. Rate limited to 30 requests per minute.",
+        "Blocks the named tools, declared or not: a blocked tool is neither offered nor callable in this space. Already blocked names are ignored. Blocking an `api_call` tool also removes its `api_upload` companion; blocking an `api_upload` tool alone leaves the `api_call` and refuses an upload (a streamed request) through the credential proxy as it does in runs. A space has at most " +
+        OBSERVED_TOOLS_MAX_COUNT +
+        " tools per integration blocked, its own and the organization's together (`409 tool_blocks_limit`). Audited as `integration.tool.blocked`, one event per tool newly blocked. " +
+        SPACE_TOOL_POLICY_WRITE_NOTE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1787,7 +1813,7 @@ export const integrationsPaths = {
       responses: {
         "204": { description: "Blocked", headers: STD_RESPONSE_HEADERS },
         "400": { $ref: "#/components/responses/ValidationError" },
-        "403": dashboardSessionRequired,
+        "403": spaceToolPolicyWrite403,
         "429": { $ref: "#/components/responses/RateLimited" },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": blockTools409,
@@ -1800,7 +1826,8 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Lift the block on a tool in the space",
       description:
-        "Lifts this space's own block. Answers 204 when the tool is no longer blocked here, whether or not it was (the audit event `integration.tool.unblocked` is recorded only when a block was lifted). A tool only the organization blocks is refused (`409 tool_governed_by_organization`): no space lifts an organization block. A tool both levels block stays blocked once the space's own block is lifted, its catalog entry `block_level: organization`. Requires `integrations:configure` and a dashboard session. Rate limited to 30 requests per minute.",
+        "Lifts this space's own block. Answers 204 when the tool is no longer blocked here, whether or not it was (the audit event `integration.tool.unblocked` is recorded only when a block was lifted). A tool only the organization blocks is refused (`409 tool_governed_by_organization`): no space lifts an organization block. A tool both levels block stays blocked once the space's own block is lifted, its catalog entry `block_level: organization`. " +
+        SPACE_TOOL_POLICY_WRITE_NOTE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1813,7 +1840,7 @@ export const integrationsPaths = {
           headers: STD_RESPONSE_HEADERS,
         },
         "400": { $ref: "#/components/responses/ValidationError" },
-        "403": dashboardSessionRequired,
+        "403": spaceToolPolicyWrite403,
         "429": { $ref: "#/components/responses/RateLimited" },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {

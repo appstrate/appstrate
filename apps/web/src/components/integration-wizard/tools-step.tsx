@@ -4,8 +4,16 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { ChevronDown } from "lucide-react";
 import type { OrgPackageItemDetail } from "@appstrate/shared-types";
+import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
+import { Button } from "@appstrate/ui/components/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@appstrate/ui/components/collapsible";
 import {
   Field,
   FieldContent,
@@ -15,23 +23,15 @@ import {
   FieldSet,
 } from "@appstrate/ui/components/field";
 import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
-import { PendingButton } from "@/components/app-ui/pending-button";
-import { ChevronDown } from "lucide-react";
-import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
-import { Button } from "@appstrate/ui/components/button";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@appstrate/ui/components/collapsible";
 import { CheckboxField } from "@/components/app-ui/checkbox-field";
+import { PendingButton } from "@/components/app-ui/pending-button";
 import { client } from "../../api/client";
 import { ApiError } from "../../api/errors";
 import { RoleLimitNotice } from "../role-limit-notice";
 import { DiscoveryWarnings } from "../integration-editor/discovery-warnings";
+import { getAllowUndeclaredTools } from "../integration-editor/utils";
 import { useCurrentOrgId } from "../../hooks/use-org";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
-import { getAllowUndeclaredTools } from "../integration-editor/utils";
 import { usePermissions } from "../../hooks/use-permissions";
 import { invalidateIntegrationQueries, useToolSnapshotRefresh } from "../../hooks/use-integrations";
 import { useUpdatePackage } from "../../hooks/use-mutations";

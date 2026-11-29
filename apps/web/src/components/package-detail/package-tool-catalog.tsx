@@ -2,7 +2,6 @@
 
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import { Wrench } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
@@ -14,8 +13,8 @@ import { CellEmpty } from "../table-cells";
 import { rowActionsColumn } from "../row-actions-column";
 import { useLocalListParams } from "../../lib/list-params";
 import { matchesSearch } from "../../lib/strings";
-import { formatDateField } from "../../lib/format-date";
 import { isUsableToolStatus, type ToolCatalogEntry } from "../../lib/integration-tool-policy";
+import { unavailableReason } from "../../lib/tool-unavailable-reason";
 
 /** What the table shows of a tool; a catalog without a space verdict leaves `status`, `origin`, `modified`, `block_level`, `approval_level` out. */
 export type PackageTool = Pick<ToolCatalogEntry, "name" | "description"> &
@@ -26,28 +25,6 @@ export type PackageTool = Pick<ToolCatalogEntry, "name" | "description"> &
     /** Required scopes are unknown on an authenticated integration. */
     scopesUnknown?: boolean;
   };
-
-/** Why a tool is not usable here, as the line under its name; `null` for a usable tool. */
-function unavailableReason(
-  tool: PackageTool,
-  listedAt: string | null | undefined,
-  space: string,
-  t: TFunction<"agents">,
-) {
-  if (tool.status === "missing") {
-    return listedAt
-      ? t("packageTools.reason.missingAt", { date: formatDateField(listedAt) })
-      : t("packageTools.reason.missing");
-  }
-  if (tool.status === "pending") return t("packageTools.reason.pending", { space });
-  if (tool.status === "blocked") {
-    // An organization block holds in every space: naming this one would suggest it can lift it.
-    return tool.block_level === "organization"
-      ? t("packageTools.reason.blockedByOrganization")
-      : t("packageTools.reason.blocked", { space });
-  }
-  return null;
-}
 
 function ToolNameCell({
   tool,

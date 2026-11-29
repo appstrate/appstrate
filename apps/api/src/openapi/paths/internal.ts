@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
-import { CREDENTIAL_FAILURE_CAUSES, UNAVAILABLE_TOOL_REASONS } from "@appstrate/core/sidecar-types";
+import {
+  CREDENTIAL_FAILURE_CAUSES,
+  OBSERVED_TOOLS_MAX_COUNT,
+  UNAVAILABLE_TOOL_REASONS,
+} from "@appstrate/core/sidecar-types";
+import { MAX_REQUIRED_SCOPES } from "@appstrate/core/www-authenticate";
 import { CREDENTIAL_FAILURE_SENTENCES } from "../../lib/credential-failure.ts";
 import { jsonRpcRequestBody } from "../responses.ts";
+import { TOOL_NAME_MAX_LENGTH, toolNameJsonSchema } from "./integrations.ts";
 import {
   RUN_TOOLS_MCP_DESCRIPTION,
   runToolsMcpMethodNotAllowed,
@@ -406,7 +412,7 @@ export const internalPaths = {
                       required_scopes: {
                         type: "array",
                         minItems: 1,
-                        maxItems: 20,
+                        maxItems: MAX_REQUIRED_SCOPES,
                         items: { type: "string" },
                         description:
                           "Set on a `403` answered through a connection whose `WWW-Authenticate` challenge is `insufficient_scope` and names scopes: the valid scope tokens it named. The platform records them as the connection's step-up demand (`requested_scopes`, minus what it holds) when it is an OAuth2 connection the run's actor still reaches, and stamps the run's `metadata.scope_requests[]` with the connection's whole standing demand. Only with a non-null `connection_id` and a `403` `outcome`.",
@@ -468,22 +474,21 @@ export const internalPaths = {
               properties: {
                 tools: {
                   type: "array",
-                  maxItems: 500,
+                  maxItems: OBSERVED_TOOLS_MAX_COUNT,
                   items: {
-                    description:
-                      "An MCP tool descriptor as the server returned it. Entries are judged one by one, not by this schema: a valid one has a non-empty `name` (at most 256 characters) and an object `inputSchema`; any other entry is dropped.",
+                    description: `An MCP tool descriptor as the server returned it. Entries are judged one by one, not by this schema: a valid one has a non-empty \`name\` (at most ${TOOL_NAME_MAX_LENGTH} characters) and an object \`inputSchema\`; any other entry is dropped.`,
                   },
                 },
                 truncated: { type: "boolean" },
                 unavailable: {
                   type: "array",
-                  maxItems: 500,
+                  maxItems: OBSERVED_TOOLS_MAX_COUNT,
                   items: {
                     type: "object",
                     additionalProperties: false,
                     required: ["name", "reason"],
                     properties: {
-                      name: { type: "string", minLength: 1, maxLength: 256 },
+                      name: toolNameJsonSchema,
                       reason: {
                         type: "string",
                         enum: [...UNAVAILABLE_TOOL_REASONS],

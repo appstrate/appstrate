@@ -17,7 +17,7 @@
  *   - `POST   /:packageId/discover`                  — the connected server's identity, as a manifest proposal
  *   - `POST   /:packageId/tool-snapshot/refresh`     — list the server's tools again, now, into the snapshot
  *   - `GET    /:packageId/tool-policy`               — the tools listed, and what the space and the org approved and blocked
- *   - `POST   /:packageId/tool-policy/approvals`     — admin, dashboard session: approve undeclared tool definitions
+ *   - `POST   /:packageId/tool-policy/approvals`     — admin, dashboard session: approve (pin) tool definitions, declared or not
  *   - `DELETE /:packageId/tool-policy/approvals/:toolName` — admin, dashboard session: withdraw a tool's approvals
  *   - `POST   /:packageId/tool-policy/blocks`        — admin, dashboard session: block tools in the space
  *   - `DELETE /:packageId/tool-policy/blocks/:toolName`    — admin, dashboard session: lift a block
@@ -117,6 +117,7 @@ import {
 import { listIntegrations, listIntegrationsAtRemoteUrl } from "../services/integration-service.ts";
 import { discoverRemoteIntegration } from "../services/integration-discovery.ts";
 import { syncIntegrationFromServer } from "../services/integration-server-sync.ts";
+import { levelName } from "../services/integration-tool-catalog.ts";
 import { readToolSnapshots } from "../services/integration-tool-snapshot-reads.ts";
 import {
   approveTools,
@@ -887,7 +888,7 @@ export function toolPolicyHandlers(targetOf: (c: Context<AppEnv>) => Promise<Too
         action,
         resourceType: "integration",
         resourceId: target.packageId,
-        after: { ...entry, level: target.level.spaceId === null ? "organization" : "space" },
+        after: { ...entry, level: levelName(target.level.spaceId) },
       })),
     );
   const toolNameParam = (c: Context<AppEnv>) => {
@@ -1243,9 +1244,12 @@ export function createIntegrationsRouter() {
         fresh: true,
       });
       if (!catalog.listed) {
-        throw badGateway(
-          `The server of integration '${packageId}' could not be listed${catalog.listingFailure ? ` (${catalog.listingFailure})` : ""}.`,
-        );
+        const detail = `The server of integration '${packageId}' could not be listed${catalog.listingFailure ? ` (${catalog.listingFailure})` : ""}.`;
+        // RFC 9110 §15.6.5: the server did not answer in time.
+        if (catalog.listingFailure === "timeout") {
+          throw new ApiError({ status: 504, code: "timeout", title: "Gateway Timeout", detail });
+        }
+        throw badGateway(detail);
       }
       const [snapshot] = await readToolSnapshots({
         orgId: scope.orgId,

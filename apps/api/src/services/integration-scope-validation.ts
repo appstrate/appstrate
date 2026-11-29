@@ -44,7 +44,6 @@ import type { ManifestIntegrationEntry } from "@appstrate/core/dependencies";
 import { planCreateVersionOutcome } from "@appstrate/core/version-policy";
 import {
   getLocalServerTools,
-  hiddenToolNames,
   resolveEffectiveToolSelection,
   resolveIntegrationToolCatalog,
   validateAgentIntegrationScopes,
@@ -56,6 +55,7 @@ import {
   approvedToolStanding,
   isClosedRemoteCatalog,
   loadToolSpacePolicy,
+  undeclaredToolNames,
 } from "./integration-tool-catalog.ts";
 import { packageDistTags, packageVersions, packages } from "@appstrate/db/schema";
 import { and, eq, isNull, or } from "drizzle-orm";
@@ -231,16 +231,13 @@ interface ValidateAgentIntegrationSelectionsInput {
   manifestCache?: IntegrationManifestCache;
 }
 
-/** The names of `tools` a space could approve on `manifest`: undeclared, not hidden, closed remote catalog. */
+/** The names of `tools` a space could approve on `manifest`: undeclared and not hidden, on a closed remote catalog. */
 function approvableSelection(
   tools: ManifestIntegrationEntry["tools"],
   manifest: IntegrationManifest,
-  catalog: ReadonlyArray<{ name: string }>,
 ): string[] {
   if (!Array.isArray(tools) || !isClosedRemoteCatalog(manifest)) return [];
-  const declared = new Set(catalog.map((e) => e.name));
-  const hidden = hiddenToolNames(manifest);
-  return tools.filter((name) => !declared.has(name) && !hidden.has(name));
+  return undeclaredToolNames(manifest, tools);
 }
 
 /**
@@ -484,10 +481,7 @@ export async function validateAgentIntegrationSelections(
     // Approvals still to come may re-approve what moved: nothing is withheld then.
     const approvals = approvalsFollow
       ? {
-          approvedTools: [
-            ...standing,
-            ...approvableSelection(entry.tools, judgedManifest, catalog),
-          ],
+          approvedTools: [...standing, ...approvableSelection(entry.tools, judgedManifest)],
           withheldTools: [],
         }
       : { approvedTools: [...standing], withheldTools: [...moved] };

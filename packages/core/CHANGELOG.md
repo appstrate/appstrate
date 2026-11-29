@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `@appstrate/core/www-authenticate` exports `parseBearerChallenge`, `BearerChallenge`, `requiredScopesFromChallenge` (the scopes a server asks for on a 401 or a 403 `insufficient_scope`), `sanitiseRequiredScopes` and `MAX_REQUIRED_SCOPES` (the most scopes kept from one challenge).
+- `@appstrate/core/www-authenticate` exports `SCOPE_TOKEN_RE` (the scope-token pattern, also re-exported by `@appstrate/core/integration`), `parseBearerChallenge`, `BearerChallenge`, `requiredScopesFromChallenge` (the scopes a server asks for on a 401 or a 403 `insufficient_scope`), `sanitiseRequiredScopes` and `MAX_REQUIRED_SCOPES` (the most scopes kept from one challenge).
 - `@appstrate/core/mcp-endpoint` (new subpath) exports `targetsMcpEndpoint` and `McpEndpoint`: whether a URL falls on an integration's remote MCP endpoint, so the credential proxy can refuse it.
-- `@appstrate/core/sidecar-types` exports the schemas and bounds of the tools-observed report: `OBSERVED_TOOLS_MAX_COUNT`, `OBSERVED_TOOLS_MAX_BYTES`, `observedToolNameSchema`, `observedToolSchema`, and `toolFingerprintSchema` (a SHA-256 tool definition fingerprint, 64 lowercase hex characters).
+- `@appstrate/core/sidecar-types` exports the schemas and bounds of the tools-observed report: `OBSERVED_TOOLS_MAX_COUNT`, `OBSERVED_TOOLS_MAX_BYTES`, `observedToolNameSchema` (a tool name of at most 128 characters, MCP's own bound), `observedToolSchema`, and `toolFingerprintSchema` (a SHA-256 tool definition fingerprint, 64 lowercase hex characters).
 - `IntegrationSpawnSpec` gains `approvedToolFingerprints` (the approved definition fingerprints of the tools the sidecar gates, keyed by tool name: every selected tool that holds an approval, declared or not, on a closed or an open catalog, plus the undeclared tools of a closed catalog; at most `MAX_APPROVED_FINGERPRINTS_PER_TOOL` = 32 per tool, exported from `@appstrate/core/sidecar-types`) and `blockedTools` (the names a space blocks, which the sidecar excludes and reports as `blocked_in_space`). `IntegrationBootReport.spawned[].unavailableTools` (`UnavailableTool`) names the selected tools a connection does not expose, each with an `UnavailableToolReason`, derived from `UNAVAILABLE_TOOL_REASONS`.
 - `@appstrate/core/integration` exports `hiddenToolNames`: the names the platform withholds from every surface. A hidden tool never appears in the catalog.
 - `validateAgentIntegrationScopes` takes `options.approvedTools` and `options.withheldTools`. An approved name counts as a known tool (a hidden name never validates); a withheld name is refused with the new code `tool_definition_changed` (`AgentIntegrationScopeError.code`), on an open or a closed catalog, even when the source declares it, which is how the platform refuses a pinned tool whose current definition is not approved.
@@ -23,7 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `observedToolNameSchema` now allows at most 128 characters (it was 256), MCP's own tool-name bound.
 - `validateAgentIntegrationScopes` on a catalog with `allow_undeclared_tools` accepts an explicit tool name the source does not declare; it used to refuse it as `unknown_tool`.
 - **BREAKING** — `validateAgentIntegrationScopes` treats a `remote` source that declares no tools as a closed catalog: every explicit tool selection is refused unless the tool is approved in the space (`options.approvedTools`); it used to accept any name. Only a `local` or `none` source declaring no tools keeps the no-check rule of AFPS §7.1.
 

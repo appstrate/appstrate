@@ -124,12 +124,13 @@ A run whose selected tools are unavailable does not fail: it continues without t
 | Name already taken by another tool    | `name_collision`: two tools would reach the agent under one name.                     |
 | Blocked in this space                 | `blocked_in_space`: the space or the organization blocks it.                          |
 
-A run that selects no usable tool at all still fails at boot, as described in [How integrations work](/integrations/how-integrations-work#declaring-integrations-in-an-agent).
+An integration fails at boot only when it registers no callable tool and lost none to policy or listing, as described in [How integrations work](/integrations/how-integrations-work#declaring-integrations-in-an-agent). One whose selected tools are all unavailable is started with no tools and the run is degraded.
 
 ## Limits
 
-- The fingerprint covers a tool's `name`, `title`, `description`, `inputSchema`, `outputSchema`, `annotations` and `execution`, and its `_meta` apart from the keys the platform reserves for itself. It does not cover `icons`, and it cannot see the code behind a definition: a server can change what a tool does while its definition stays the same, and an approval stays valid.
+- The fingerprint covers a tool's `name`, `title`, `description`, `inputSchema`, `outputSchema`, `annotations` and `execution`, and its `_meta` apart from the keys the platform reserves for itself. It does not cover `icons` or any member this list does not name, and it cannot see the code behind a definition: a server can change what a tool does while its definition stays the same, and an approval stays valid.
 - A run launched from the CLI on the caller's machine (`runOrigin: "remote"`, for example `appstrate run --local`) does not receive the space's blocks and approvals: the CLI connects itself to the unauthenticated remote MCP integrations and applies only the agent's selection and `hidden_tools`, skips authenticated remote integrations, and the platform records such a run's tool listing as no snapshot. Blocks and approvals are not a security boundary for a run executed on the caller's own machine.
+- A tool's definition is checked once, when the run starts: the listing taken at boot is the definition for the run, and a server that changes it during a run is seen at the next run.
 
 ## Reaching the server directly is refused
 
@@ -140,10 +141,6 @@ A server's `401` or `403 insufficient_scope` challenge is surfaced with the scop
 ## Exporting an agent
 
 `GET /api/agents/{scope}/{name}/bundle` adds an `Appstrate-Space-Approved-Tools` response header when the agent uses tools only because this space approved them; a tool the organization approved is not named, since it stays approved in every space of the organization. Each element is `encodeURIComponent("<integrationId>:<tool>")`, percent-encoded because a tool name may contain a comma, and the elements are joined by commas. The archive does not carry the approvals: the importing space must approve those tools again.
-
-## Before deploying this release
-
-`bun run audit:undeclared-tools` (add `--json` for a machine-readable report) measures, read-only, the agent artifacts that select an undeclared tool of a closed remote catalog: those tools stay unusable until approved after the deploy. Its second half, the undeclared tools servers list, reads the tool snapshots, a table this release creates: on a database not yet migrated it reports "No snapshot table yet" (`snapshotTable: false`) and that half runs after the deploy.
 
 ## Error codes
 

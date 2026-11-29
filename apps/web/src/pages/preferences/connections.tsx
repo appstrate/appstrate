@@ -4,7 +4,7 @@ import { Card } from "@appstrate/ui/components/card";
 import { Fragment, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { Unplug, Pencil, RefreshCw, ShieldPlus, Trash2 } from "lucide-react";
+import { Unplug, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { DropdownMenuLabel } from "@appstrate/ui/components/dropdown-menu";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
@@ -23,6 +23,7 @@ import {
   ConnectionStatusBadge,
 } from "../../components/integration-connect/connection-status-badge";
 import { ConnectionDeleteConfirm } from "../../components/integration-connect/connection-delete-confirm";
+import { reconnectWithScopesAction } from "../../components/integration-connect/reconnect-with-scopes";
 import type { MeConnectionEntry, MeConnectionSourceGroup } from "@appstrate/shared-types";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { connectionLockHintKey } from "../../components/integration-connect/connection-ownership";
@@ -215,22 +216,17 @@ function ConnectionRow({
             hidden: reconnectSpaceId === null,
             testId: `connection-reconnect-${conn.connection_id}`,
           },
-          {
-            id: "reconnect-scopes",
+          reconnectWithScopesAction({
             label: t("integration.connection.reconnectWithScopes"),
-            icon: ShieldPlus,
-            onSelect: () =>
-              reconnectSpaceId &&
-              void openPopup({
-                packageId,
-                authKey: conn.auth_key,
-                connectionId: conn.connection_id,
-                scopes: conn.requested_scopes,
-                space: { orgId: conn.org.id, spaceId: reconnectSpaceId },
-              }),
-            hidden: reconnectSpaceId === null || conn.requested_scopes.length === 0,
+            openPopup,
+            enabled: reconnectSpaceId !== null,
+            packageId,
+            authKey: conn.auth_key,
+            connectionId: conn.connection_id,
+            scopes: conn.requested_scopes,
+            space: reconnectSpaceId ? { orgId: conn.org.id, spaceId: reconnectSpaceId } : undefined,
             testId: `connection-reconnect-scopes-${conn.connection_id}`,
-          },
+          }),
           {
             id: "delete",
             label: t("integration.connection.delete"),

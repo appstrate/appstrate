@@ -160,7 +160,7 @@ export function IntegrationToolsSection({
               />
             }
             rowActions={
-              policies || access?.review || access?.declaration
+              policies || access?.review || access?.organization || access?.declaration
                 ? (tool) => (
                     <TableRowActions
                       menuLabel={t("editor.rowActions", { name: tool.name })}

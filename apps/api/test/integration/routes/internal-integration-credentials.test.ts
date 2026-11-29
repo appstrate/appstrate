@@ -135,6 +135,10 @@ async function bindConnectionsToRun(
   await db.update(runs).set({ resolvedConnections: resolved }).where(eq(runs.id, runIdToBind));
 }
 
+/** The stored metadata of run `runId`. */
+const runMetadata = async (runId: string) =>
+  (await db.select({ metadata: runs.metadata }).from(runs).where(eq(runs.id, runId)))[0]!.metadata;
+
 describe("GET /internal/integration-credentials/:scope/:name", () => {
   let ctx: TestContext;
   let runId: string;
@@ -579,11 +583,6 @@ describe("GET /internal/integration-credentials/:scope/:name", () => {
     unavailable: [{ name: "send", reason: "not_listed" }],
   };
 
-  const runMetadata = async () => {
-    const [run] = await db.select({ metadata: runs.metadata }).from(runs).where(eq(runs.id, runId));
-    return run!.metadata;
-  };
-
   describe("tools-observed on a bound connection", () => {
     let connectionId: string;
 
@@ -609,7 +608,7 @@ describe("GET /internal/integration-credentials/:scope/:name", () => {
       expect((await observed(connectionId, both)).status).toBe(204);
       expect((await observed(connectionId, both)).status).toBe(204);
 
-      expect(await runMetadata()).toEqual({
+      expect(await runMetadata(runId)).toEqual({
         unavailable_tools: [
           { integration_id: INTEGRATION, name: "send", reason: "not_listed" },
           { integration_id: INTEGRATION, name: "write", reason: "blocked_in_space" },
@@ -628,7 +627,7 @@ describe("GET /internal/integration-credentials/:scope/:name", () => {
         (await observed(connectionId, { truncated: true, unavailable: report.unavailable })).status,
       ).toBe(400);
 
-      expect(await runMetadata()).toEqual({
+      expect(await runMetadata(runId)).toEqual({
         unavailable_tools: [{ integration_id: INTEGRATION, name: "send", reason: "not_listed" }],
       });
       expect(await db.select().from(integrationToolSnapshots)).toHaveLength(0);
@@ -668,7 +667,7 @@ describe("GET /internal/integration-credentials/:scope/:name", () => {
           restore();
         }
 
-        expect(await runMetadata()).toHaveProperty("unavailable_tools");
+        expect(await runMetadata(runId)).toHaveProperty("unavailable_tools");
         expect(await db.select().from(integrationToolSnapshots)).toHaveLength(0);
       });
     }
@@ -680,7 +679,7 @@ describe("GET /internal/integration-credentials/:scope/:name", () => {
       });
       expect(res.status).toBe(204);
 
-      expect(await runMetadata()).toHaveProperty("unavailable_tools");
+      expect(await runMetadata(runId)).toHaveProperty("unavailable_tools");
       const [snapshot] = await db.select().from(integrationToolSnapshots);
       expect(snapshot!.tools.map((t) => t.name)).toEqual(["search"]);
       expect(snapshot!.truncated).toBe(true);
@@ -695,7 +694,7 @@ describe("GET /internal/integration-credentials/:scope/:name", () => {
     expect((await observed(connectionId, report)).status).toBe(404);
 
     expect(await db.select().from(integrationToolSnapshots)).toHaveLength(0);
-    expect(await runMetadata()).not.toHaveProperty("unavailable_tools");
+    expect(await runMetadata(runId)).not.toHaveProperty("unavailable_tools");
   });
 
   it("DENY: tools-observed for a connection the run did not bind is a 400", async () => {
@@ -1220,9 +1219,6 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
       );
     afterEach(drainJournal);
     // A step-up demand lands only on an OAuth2 connection: one with a minting client (`clientRef`).
-    const runMetadata = async () =>
-      (await db.select({ metadata: runs.metadata }).from(runs).where(eq(runs.id, runId)))[0]!
-        .metadata;
     it("records the demand on the connection and stamps the run's metadata", async () => {
       await seedIntegration(INTEGRATION, true);
       const connectionId = await seedConnection(INTEGRATION, undefined, "test-client");
@@ -1230,7 +1226,7 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
 
       expect((await report(connectionId, ["mail.send"])).status).toBe(204);
       expect(await requestedScopesOf(connectionId)).toEqual(["mail.send"]);
-      expect(await runMetadata()).toMatchObject({
+      expect(await runMetadata(runId)).toMatchObject({
         scope_requests: [
           { integration_id: INTEGRATION, connection_id: connectionId, scopes: ["mail.send"] },
         ],
@@ -1238,7 +1234,7 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
 
       // A later report replaces the connection's entry: one per connection.
       await report(connectionId, ["mail.read"]);
-      expect(await runMetadata()).toMatchObject({
+      expect(await runMetadata(runId)).toMatchObject({
         scope_requests: [{ connection_id: connectionId, scopes: ["mail.send", "mail.read"] }],
       });
     });
@@ -1258,7 +1254,7 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
 
       expect((await report(connectionId, ["mail.send"])).status).toBe(204);
       expect(await requestedScopesOf(connectionId)).toEqual([]);
-      expect((await runMetadata()) ?? {}).not.toHaveProperty("scope_requests");
+      expect((await runMetadata(runId)) ?? {}).not.toHaveProperty("scope_requests");
     });
 
     it("DENY: a misplaced or malformed required_scopes is a 400, recording nothing", async () => {

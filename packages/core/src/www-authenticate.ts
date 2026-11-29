@@ -5,7 +5,8 @@
  * the platform, the connect package and the run sidecar.
  */
 
-import { scopeTokenSchema } from "./integration.ts";
+/** One OAuth scope, an RFC 6749 §3.3 `scope-token`: space-joined, one holding a space reads as several. */
+export const SCOPE_TOKEN_RE = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
 
 /** Most scopes surfaced from one challenge: the header is server-controlled. */
 export const MAX_REQUIRED_SCOPES = 20;
@@ -71,9 +72,7 @@ export function sanitiseRequiredScopes(list: readonly unknown[] | undefined): st
   return (list ?? [])
     .filter(
       (s): s is string =>
-        typeof s === "string" &&
-        s.length <= MAX_REQUIRED_SCOPE_LENGTH &&
-        scopeTokenSchema.safeParse(s).success,
+        typeof s === "string" && s.length <= MAX_REQUIRED_SCOPE_LENGTH && SCOPE_TOKEN_RE.test(s),
     )
     .slice(0, MAX_REQUIRED_SCOPES);
 }

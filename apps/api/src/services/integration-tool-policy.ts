@@ -40,9 +40,10 @@ import {
   loadToolSpacePolicy,
   namedToolSelection,
   readToolPolicyRows,
+  toolPolicyQueries,
   type ToolPolicyLevel,
 } from "./integration-tool-catalog.ts";
-import { readPackageToolSnapshots, readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
+import { readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
 
 export interface ToolPolicyTarget {
   /** Where the decisions are read and written: one space, or the organization (`spaceId` null). */
@@ -83,7 +84,7 @@ async function loadListedTools(target: ToolPolicyTarget) {
   let snapshots;
   if (spaceId === null) {
     manifest = await loadManifestOrThrow({ orgId }, packageId);
-    snapshots = await readPackageToolSnapshots({ orgId, packageId });
+    snapshots = await readToolSnapshots({ orgId, packageId });
   } else {
     manifest = await loadManifestOrThrow({ orgId, spaceId }, packageId);
     const connections = await listReachableConnections({ spaceId, actor: target.actor }, "usable", [
@@ -321,16 +322,11 @@ export async function blockTools(
   const wanted = [...new Set(names)];
   return db.transaction(async (tx) => {
     await lockToolPolicy(tx, level, packageId);
-    const holding = await tx
-      .select({ toolName: integrationToolBlocks.toolName, spaceId: integrationToolBlocks.spaceId })
-      .from(integrationToolBlocks)
-      .where(
-        and(
-          eq(integrationToolBlocks.orgId, level.orgId),
-          holdingAt(integrationToolBlocks.spaceId, level.spaceId),
-          eq(integrationToolBlocks.packageId, packageId),
-        ),
-      );
+    const holding = await toolPolicyQueries(tx, {
+      orgId: level.orgId,
+      packageId,
+      spaces: (column) => holdingAt(column, level.spaceId),
+    }).blocks({ toolName: integrationToolBlocks.toolName, spaceId: integrationToolBlocks.spaceId });
     const own = new Set(holding.filter((r) => r.spaceId === level.spaceId).map((r) => r.toolName));
     const fresh = wanted.filter((name) => !own.has(name));
     const after = [...new Set([...holding.map((r) => r.toolName), ...fresh])];

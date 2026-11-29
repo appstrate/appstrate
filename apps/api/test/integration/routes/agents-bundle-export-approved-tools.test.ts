@@ -17,7 +17,10 @@ import {
   toolFingerprint,
 } from "../../helpers/tool-policy.ts";
 import { seedPackage, seedPublishedVersion } from "../../helpers/seed.ts";
-import { remoteIntegrationManifest } from "../../helpers/integration-manifests.ts";
+import {
+  agentSelectingTools,
+  remoteIntegrationManifest,
+} from "../../helpers/integration-manifests.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 
 const AGENT = "@acme/exporter" as const;
@@ -40,16 +43,12 @@ describe("bundle export: space-approved tools header", () => {
   let ctx: TestContext;
 
   const exportBundle = async (selected: string[] | "*") => {
-    await publish(AGENT, "agent", ctx, {
-      name: AGENT,
-      version: "1.0.0",
-      type: "agent",
-      schema_version: "0.1",
-      display_name: "Exporter",
-      author: "tester",
-      dependencies: { integrations: { [INTEG]: "^1.0.0" } },
-      integrations_configuration: { [INTEG]: { tools: selected } },
-    });
+    await publish(
+      AGENT,
+      "agent",
+      ctx,
+      agentSelectingTools(INTEG, selected, { name: AGENT, version: "1.0.0" }),
+    );
     return app.request(`/api/agents/${AGENT}/bundle`, { headers: authHeaders(ctx) });
   };
 
@@ -134,7 +133,7 @@ describe("bundle export: space-approved tools header", () => {
     expect(res.headers.has(HEADER)).toBe(false);
   });
 
-  it("imports into an organization that has approved nothing yet: the approvals follow the agent", async () => {
+  it("imports into an organization that has approved nothing yet without judging the selection against its approvals", async () => {
     await insertToolApprovals(policyTarget(ctx, INTEG), [
       { toolName: "write_file", fingerprint: toolFingerprint("write_file") },
     ]);

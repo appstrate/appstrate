@@ -18,7 +18,7 @@ import {
 } from "@appstrate/mcp-transport";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { SsrfBlockedError } from "@appstrate/core/ssrf";
-import { OBSERVED_TOOLS_MAX_COUNT } from "@appstrate/core/sidecar-types";
+import { OBSERVED_TOOLS_MAX_COUNT, observedToolNameSchema } from "@appstrate/core/sidecar-types";
 import { requiredScopesFromChallenge } from "@appstrate/core/www-authenticate";
 import { templateHost } from "@appstrate/afps-runtime/resolvers";
 import type { Actor } from "../../lib/actor.ts";
@@ -93,8 +93,6 @@ class McpCredentialRejectedError extends Error {
 
 /** Bounds a server answering `nextCursor` forever with empty pages. */
 const MAX_LISTED_PAGES = 20;
-/** The longest tool name read (MCP's own bound); a longer one is dropped. */
-const MAX_TOOL_NAME_LENGTH = 128;
 
 /** A server's `tools/list`, page by page, within the bounds above. */
 export async function listToolPages(
@@ -106,9 +104,10 @@ export async function listToolPages(
   for (let page = 0; page < MAX_LISTED_PAGES; page++) {
     const res = await client.listToolsPage({ ...(cursor ? { cursor } : {}), signal });
     for (const tool of res.tools) {
-      if (tool.name.length <= MAX_TOOL_NAME_LENGTH) tools.push(tool);
+      // A name the platform cannot record (`observedToolNameSchema`) is dropped.
+      if (observedToolNameSchema.safeParse(tool.name).success) tools.push(tool);
       else
-        logger.warn("credential-proxy: MCP tool name too long, dropped", {
+        logger.warn("credential-proxy: MCP tool name out of bounds, dropped", {
           length: tool.name.length,
         });
     }

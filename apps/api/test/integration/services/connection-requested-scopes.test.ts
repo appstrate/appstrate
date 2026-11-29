@@ -82,6 +82,22 @@ describe("connection requested scopes", () => {
   let reach: { spaceId: string; actor: Actor };
 
   const requested = (id = connectionId) => requestedScopesOf(id);
+  /** The audit events of the demands on connections, oldest first. */
+  const demands = () =>
+    db
+      .select({
+        orgId: auditEvents.orgId,
+        spaceId: auditEvents.spaceId,
+        actorType: auditEvents.actorType,
+        actorId: auditEvents.actorId,
+        resourceType: auditEvents.resourceType,
+        resourceId: auditEvents.resourceId,
+        before: auditEvents.before,
+        after: auditEvents.after,
+      })
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "integration.connection.scopes_requested"))
+      .orderBy(auditEvents.id);
 
   const save = (scopesGranted: string[], id?: string) =>
     saveIntegrationConnection(scope, {
@@ -139,9 +155,18 @@ describe("connection requested scopes", () => {
       .update(packages)
       .set({ draftManifest: manifestWith(["read", "write"]) })
       .where(eq(packages.id, INTEGRATION));
-    await recordRequestedScopes(connectionId, INTEGRATION, reach, ["write", "admin"]);
-    expect(await requested()).toEqual(["write"]);
+    // Nothing catalogued remains: no demand, no audit event, no notice.
     expect(await recordRequestedScopes(connectionId, INTEGRATION, reach, ["admin"])).toBeNull();
+    expect(await requested()).toEqual([]);
+    await settle();
+    expect(await demands()).toEqual([]);
+    expect(
+      await db
+        .select({ id: notifications.id })
+        .from(notifications)
+        .where(eq(notifications.type, "connection_scopes_requested")),
+    ).toEqual([]);
+    await recordRequestedScopes(connectionId, INTEGRATION, reach, ["write", "admin"]);
     expect(await requested()).toEqual(["write"]);
   });
 
@@ -167,6 +192,8 @@ describe("connection requested scopes", () => {
     });
     expect(await recordRequestedScopes(keyed.id, INTEGRATION, reach, ["write"])).toBeNull();
     expect(await requested(keyed.id)).toEqual([]);
+    await settle();
+    expect(await demands()).toEqual([]);
   });
 
   it("is cleared by the reconnect that grants the scopes, and only by it", async () => {
@@ -231,22 +258,6 @@ describe("connection requested scopes", () => {
   });
 
   describe("the audit trail", () => {
-    const demands = () =>
-      db
-        .select({
-          orgId: auditEvents.orgId,
-          spaceId: auditEvents.spaceId,
-          actorType: auditEvents.actorType,
-          actorId: auditEvents.actorId,
-          resourceType: auditEvents.resourceType,
-          resourceId: auditEvents.resourceId,
-          before: auditEvents.before,
-          after: auditEvents.after,
-        })
-        .from(auditEvents)
-        .where(eq(auditEvents.action, "integration.connection.scopes_requested"))
-        .orderBy(auditEvents.id);
-
     it("records one event per demand that gains a scope, with the standing demand", async () => {
       await recordRequestedScopes(connectionId, INTEGRATION, reach, ["write"], {
         orgId: ctx.orgId,
@@ -280,27 +291,10 @@ describe("connection requested scopes", () => {
         scopesAdded: ["admin"],
         requestedScopes: ["write", "admin"],
       });
-    });
-
-    it("records nothing when the demand gains no scope", async () => {
-      await recordRequestedScopes(connectionId, INTEGRATION, reach, ["write"]);
-      await until(async () => (await demands()).length === 1);
+      // A demand that gains no scope records nothing.
       await recordRequestedScopes(connectionId, INTEGRATION, reach, ["write", "read", "bad scope"]);
       await settle();
-      expect(await demands()).toHaveLength(1);
-    });
-
-    it("records nothing on a connection that takes no demand (no minting client)", async () => {
-      const keyed = await saveIntegrationConnection(scope, {
-        packageId: INTEGRATION,
-        authKey: "key",
-        accountId: "key-account",
-        credentials: { api_key: "k" },
-        actor,
-      });
-      await recordRequestedScopes(keyed.id, INTEGRATION, reach, ["write"]);
-      await settle();
-      expect(await demands()).toEqual([]);
+      expect(await demands()).toHaveLength(2);
     });
   });
 });

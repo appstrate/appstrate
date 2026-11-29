@@ -23,6 +23,7 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
+import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { MAX_REQUIRED_SCOPES, sanitiseRequiredScopes } from "@appstrate/core/www-authenticate";
 import { settleScopeRequestNotices } from "./state/notifications.ts";
@@ -2365,9 +2366,7 @@ export async function persistCredentialBundle(
   }
 
   // UPDATE — shared column set; WHERE differs by target.
-  const set: Partial<Omit<typeof integrationConnections.$inferInsert, "requestedScopes">> & {
-    requestedScopes?: SQL;
-  } = {
+  const set: PgUpdateSetSource<typeof integrationConnections> = {
     credentialsEncrypted: ciphertext,
     expiresAt: input.expiresAt ?? null,
     needsReconnection: false,

@@ -422,7 +422,7 @@ export interface IntegrationSpawnSpec {
    */
   hiddenTools?: readonly string[];
   /**
-   * Names the space blocks. Excluded like {@link hiddenTools}, but reported as `blocked_in_space`
+   * Names the space or the organization blocks. Excluded like {@link hiddenTools}, but reported as `blocked_in_space`
    * so the run says who withheld them. api_call / api_upload blocks never travel here: the
    * platform removes those capabilities from the spec.
    */
@@ -453,7 +453,7 @@ export interface IntegrationSpawnSpec {
    */
   toolAllowlist?: readonly string[];
   /**
-   * Fingerprints the space approved, per gated tool: every selected tool holding an approval
+   * Fingerprints the space or the organization approved, per gated tool: every selected tool holding an approval
    * (declared or not, closed or open catalog), and every selected tool the manifest does not
    * declare on a closed catalog (`allow_undeclared_tools` absent). The sidecar offers such a tool
    * only when its listed definition hashes to one of them; an empty array means none is approved.

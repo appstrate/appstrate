@@ -242,6 +242,8 @@ export function remoteIntegrationManifest(opts: {
   /** Omitted: an unauthenticated integration (AFPS §7.2), with no `auths` at all. */
   auths?: Record<string, AuthSpec>;
   tools_policy?: Record<string, unknown>;
+  allowUndeclaredTools?: boolean;
+  hiddenTools?: string[];
 }): IntegrationManifest {
   const version = opts.version ?? "1.0.0";
   const auths = opts.auths
@@ -267,6 +269,8 @@ export function remoteIntegrationManifest(opts: {
     },
     ...(auths ? { auths } : {}),
     ...(opts.tools_policy ? { tools_policy: opts.tools_policy } : {}),
+    ...(opts.allowUndeclaredTools ? { allow_undeclared_tools: true } : {}),
+    ...(opts.hiddenTools ? { hidden_tools: opts.hiddenTools } : {}),
   } as unknown as IntegrationManifest;
 }
 
@@ -355,4 +359,21 @@ export function connectToolBlock(opts: {
   if (opts.persistLoginSecret !== undefined) meta.persist_login_secret = opts.persistLoginSecret;
   if (opts.reauthOn !== undefined) meta.reauth_on = opts.reauthOn;
   return { tool: {}, _meta: { "dev.appstrate/connect": meta } };
+}
+
+/** An agent manifest selecting `tools` of one integration, depending on it at `range`. */
+export function agentSelectingTools(
+  integrationId: string,
+  tools: string[] | "*",
+  opts: { name?: string; version?: string; range?: string } = {},
+): Record<string, unknown> {
+  return {
+    schema_version: "0.2",
+    type: "agent",
+    name: opts.name ?? "@acme/agent",
+    version: opts.version ?? "0.1.0",
+    display_name: "Agent",
+    dependencies: { integrations: { [integrationId]: opts.range ?? "^1.0.0" } },
+    integrations_configuration: { [integrationId]: { tools } },
+  };
 }

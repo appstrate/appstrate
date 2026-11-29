@@ -10,7 +10,8 @@ import { isToolMarkerMetaKey } from "./sanitize.ts";
 
 /**
  * SHA-256 hex over the parts of a tool definition the model or a caller acts on, `execution` and
- * `_meta` included (minus the first-party markers sanitising strips). Computed
+ * `_meta` included (minus the first-party markers sanitising strips); `icons` and unknown top-level members are
+ * excluded. Computed
  * on the RAW listed tool, before sanitising: sanitising rules may change between releases, the
  * fingerprint must not.
  */

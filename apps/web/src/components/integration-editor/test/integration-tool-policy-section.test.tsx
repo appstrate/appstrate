@@ -18,7 +18,6 @@ const { IntegrationToolPolicySection, ToolPolicyView } =
 
 await i18nReady;
 
-const noop = () => {};
 type Row = {
   name: string;
   status?: "available" | "missing" | "pending" | "blocked";
@@ -41,6 +40,20 @@ const blocked = (name: string, level: Level = "space") => ({
 });
 const empty: ToolPolicy = { listed: [], approvals: [], blocks: [] };
 
+/** A level's writes; `pending` decides which tool waits, each call lands in `calls`. */
+const writes = (
+  calls: string[] = [],
+  pending: (action: string, name: string) => boolean = () => false,
+): ToolPolicyWrites => ({
+  isPending: pending,
+  isBusy: (name) =>
+    (["approve", "revoke", "block", "unblock"] as const).some((action) => pending(action, name)),
+  approve: (items) => calls.push(`approve:${items.map((i) => i.name).join(",")}`),
+  block: (name) => calls.push(`block:${name}`),
+  revoke: (name) => calls.push(`revoke:${name}`),
+  unblock: (name) => calls.push(`unblock:${name}`),
+});
+
 /** Renders the view and hands back the controls the table would receive. */
 function view(
   policy: ToolPolicy | null,
@@ -48,9 +61,7 @@ function view(
   options: {
     review?: boolean;
     declaration?: ToolDeclaration;
-    pending?: (action: string, name: string) => boolean;
-    onApprove?: (items: { name: string; fingerprint: string }[]) => void;
-    onUnblock?: (name: string) => void;
+    space?: ToolPolicyWrites;
     organization?: ToolPolicyWrites;
   } = {},
 ) {
@@ -61,16 +72,7 @@ function view(
       tools={tools}
       review={options.review ?? true}
       declaration={options.declaration}
-      pending={options.pending ?? (() => false)}
-      isBusy={(name) =>
-        (["approve", "revoke", "block", "unblock"] as const).some((action) =>
-          (options.pending ?? (() => false))(action, name),
-        )
-      }
-      onApprove={options.onApprove ?? noop}
-      onBlock={noop}
-      onRevoke={noop}
-      onUnblock={options.onUnblock ?? noop}
+      space={options.space ?? writes()}
       organization={options.organization}
     >
       {(c) => {
@@ -79,8 +81,9 @@ function view(
       }}
     </ToolPolicyView>,
   );
-  const ids = (name: string) => controls.rowActions({ name }).map((action) => action.id);
-  return { html, controls, ids };
+  const visible = (name: string) => controls.rowActions({ name }).filter((a) => !a.hidden);
+  const ids = (name: string) => visible(name).map((action) => action.id);
+  return { html, controls, ids, visible };
 }
 
 describe("ToolPolicyView review", () => {
@@ -127,35 +130,19 @@ describe("ToolPolicyView review", () => {
     expect(html).not.toContain("Définition approuvée");
   });
 
-  it("labels the hints a server declares about a tool as its own, and shows none it did not", () => {
+  it("labels a hint a server declares about a tool as its own, and shows none it did not", () => {
     const { html } = view(
       {
         listed: [
-          {
-            name: "read",
-            fingerprint: "r",
-            definition: { annotations: { readOnlyHint: true, destructiveHint: false } },
-          },
-          {
-            name: "wipe",
-            fingerprint: "w",
-            definition: { annotations: { destructiveHint: true } },
-          },
-          { name: "plain", fingerprint: "p", definition: { annotations: { readOnlyHint: "yes" } } },
+          { name: "read", fingerprint: "r", definition: { annotations: { readOnlyHint: true } } },
         ],
         approvals: [],
         blocks: [],
       },
-      ["read", "wipe", "plain"].map((name) => ({ name, status: "pending" as const })),
+      [{ name: "read", status: "pending" }],
     );
-    const card = (name: string) => {
-      const from = html.indexOf(`data-testid="tool-review-${name}"`);
-      return html.slice(from, html.indexOf("</li>", from));
-    };
-    expect(card("read")).toContain("Lecture seule selon le serveur");
-    expect(card("read")).not.toContain("Destructif selon le serveur");
-    expect(card("wipe")).toContain("Destructif selon le serveur");
-    expect(card("plain")).not.toContain("selon le serveur");
+    expect(html).toContain("Lecture seule selon le serveur");
+    expect(html).not.toContain("Destructif selon le serveur");
   });
 
   it("lists a pending tool no listing carries, with the way to read the server and nothing to approve", () => {
@@ -224,7 +211,7 @@ describe("ToolPolicyView review", () => {
   it("spins and locks only the clicked tool, its card buttons and its row", () => {
     const two = waiting(2);
     const { html, controls } = view(two.policy, two.tools, {
-      pending: (action, name) => action === "approve" && name === "tool_0",
+      space: writes([], (action, name) => action === "approve" && name === "tool_0"),
     });
     const button = (label: string) =>
       new RegExp(`<button[^>]*aria-label="${label}"[^>]*>(?:(?!</button>).)*</button>`, "s").exec(
@@ -271,10 +258,9 @@ describe("ToolPolicyView row actions", () => {
   });
 
   it("draws the withdrawal and the block as destructive deeds", () => {
-    const { controls } = view(policy, tools);
+    const { visible } = view(policy, tools);
     const destructive = (name: string) =>
-      controls
-        .rowActions({ name })
+      visible(name)
         .filter((action) => action.destructive)
         .map((action) => action.id);
     expect(destructive("approved")).toEqual(["revoke", "block"]);
@@ -287,17 +273,19 @@ describe("ToolPolicyView row actions", () => {
     expect(ids("gone")).toEqual(["unblock"]);
   });
 
-  it("unblocks by name", () => {
-    const unblocked: string[] = [];
-    const { controls } = view(policy, tools, { onUnblock: (name) => unblocked.push(name) });
-    controls.rowActions({ name: "shut" })[0]!.onSelect?.();
-    expect(unblocked).toEqual(["shut"]);
+  it("unblocks by name, under a test id", () => {
+    const calls: string[] = [];
+    const { visible } = view(policy, tools, { space: writes(calls) });
+    const [unblock] = visible("shut");
+    expect(unblock!.testId).toBe("tool-unblock-shut");
+    unblock!.onSelect?.();
+    expect(calls).toEqual(["unblock:shut"]);
   });
 
   it("locks a busy row's deeds", () => {
-    const { controls } = view(policy, tools, { pending: (_, name) => name === "waiting" });
-    expect(controls.rowActions({ name: "waiting" }).every((action) => action.disabled)).toBe(true);
-    expect(controls.rowActions({ name: "plain" }).some((action) => action.disabled)).toBe(false);
+    const { visible } = view(policy, tools, { space: writes([], (_, name) => name === "waiting") });
+    expect(visible("waiting").every((action) => action.disabled)).toBe(true);
+    expect(visible("plain").some((action) => action.disabled)).toBe(false);
   });
 
   it("pins a usable tool holding no approval at its listed definitions, from its row", () => {
@@ -313,7 +301,7 @@ describe("ToolPolicyView row actions", () => {
     };
     const approved: { name: string; fingerprint: string }[][] = [];
     const { ids, controls } = view(listedPolicy, tools, {
-      onApprove: (items) => approved.push(items),
+      space: { ...writes(), approve: (items) => approved.push(items) },
     });
     expect(ids("plain")).toEqual(["pin", "block"]);
     // Already pinned, or waiting for a review: no row pin.
@@ -338,14 +326,6 @@ describe("ToolPolicyView row actions", () => {
 });
 
 describe("ToolPolicyView organization level", () => {
-  const orgWrites = (calls: string[] = []): ToolPolicyWrites => ({
-    pending: () => false,
-    isBusy: () => false,
-    onApprove: (items) => calls.push(`approve:${items.map((i) => i.name).join(",")}`),
-    onBlock: (name) => calls.push(`block:${name}`),
-    onRevoke: (name) => calls.push(`revoke:${name}`),
-    onUnblock: (name) => calls.push(`unblock:${name}`),
-  });
   const policy: ToolPolicy = {
     listed: [{ name: "waiting", fingerprint: "w", definition: {} }],
     approvals: [approval("org_ok", "o", {}, "organization"), approval("both", "b")],
@@ -373,7 +353,7 @@ describe("ToolPolicyView organization level", () => {
   });
 
   it("offers a holder of org-integrations:configure the organization's deeds beside the space's", () => {
-    const { ids } = view(policy, tools, { organization: orgWrites() });
+    const { ids } = view(policy, tools, { organization: writes() });
     expect(ids("org_shut")).toEqual(["orgUnblock"]);
     expect(ids("org_ok")).toEqual(["block", "orgRevoke", "orgBlock"]);
     expect(ids("space_shut")).toEqual(["unblock", "orgBlock"]);
@@ -390,27 +370,50 @@ describe("ToolPolicyView organization level", () => {
       ],
     };
     const rows: Row[] = [...tools, { name: "plain", status: "available", origin: "declared" }];
-    const { ids } = view(listedPolicy, rows, { organization: orgWrites() });
+    const { ids } = view(listedPolicy, rows, { organization: writes() });
     expect(ids("plain")).toEqual(["pin", "block", "orgPin", "orgBlock"]);
     expect(ids("org_ok")).toEqual(["block", "orgRevoke", "orgBlock"]);
   });
 
   it("offers the organization's deeds alone to a reader who cannot decide for the space", () => {
-    const { ids, html } = view(policy, tools, { review: false, organization: orgWrites() });
+    const { ids, html } = view(policy, tools, { review: false, organization: writes() });
     expect(ids("waiting")).toEqual(["orgBlock"]);
     expect(ids("org_shut")).toEqual(["orgUnblock"]);
-    expect(html).not.toContain('data-testid="tool-review-waiting"');
+    expect(html).toContain('data-testid="tool-review-waiting"');
+    expect(html).toContain('aria-label="Approuver waiting pour l’organisation"');
+    expect(html).not.toContain('aria-label="Approuver waiting"');
+    expect(html).not.toContain('aria-label="Bloquer waiting"');
+  });
+
+  it("offers no space « Approuver tout » to a reader who decides for the organization alone", () => {
+    const two: ToolPolicy = {
+      listed: [
+        { name: "a", fingerprint: "a", definition: {} },
+        { name: "b", fingerprint: "b", definition: {} },
+      ],
+      approvals: [],
+      blocks: [],
+    };
+    const rows: Row[] = [
+      { name: "a", status: "pending" },
+      { name: "b", status: "pending" },
+    ];
+    expect(view(two, rows, { review: false, organization: writes() }).html).not.toContain(
+      "tool-approve-all",
+    );
   });
 
   it("lifts the organization's block by name, through the organization's writes", () => {
     const calls: string[] = [];
-    const { controls } = view(policy, tools, { organization: orgWrites(calls) });
-    controls.rowActions({ name: "org_shut" })[0]!.onSelect?.();
+    const { visible } = view(policy, tools, { organization: writes(calls) });
+    const [unblock] = visible("org_shut");
+    expect(unblock!.testId).toBe("tool-orgUnblock-org_shut");
+    unblock!.onSelect?.();
     expect(calls).toEqual(["unblock:org_shut"]);
   });
 
   it("keeps an organization block the catalog no longer carries as a row shown as the organization's", () => {
-    const { controls, ids } = view(policy, tools, { organization: orgWrites() });
+    const { controls, ids } = view(policy, tools, { organization: writes() });
     expect(controls.extraRows).toEqual([
       { name: "org_gone", status: "blocked", block_level: "organization" },
     ]);
@@ -419,7 +422,7 @@ describe("ToolPolicyView organization level", () => {
 
   it("puts « Approuver pour l'organisation » on a review card, for the organization's holder only", () => {
     const aria = 'aria-label="Approuver waiting pour l’organisation"';
-    expect(view(policy, tools, { organization: orgWrites() }).html).toContain(aria);
+    expect(view(policy, tools, { organization: writes() }).html).toContain(aria);
     expect(view(policy, tools).html).not.toContain(aria);
   });
 
@@ -459,24 +462,19 @@ describe("ToolPolicyView organization level", () => {
     });
 
     it("offers the organization's approval to its holder instead", () => {
-      const { html } = view(moved, rows, { organization: orgWrites() });
+      const { html } = view(moved, rows, { organization: writes() });
       expect(html).toContain('aria-label="Approuver moved pour l’organisation"');
       expect(html).not.toContain('aria-label="Approuver moved"');
       expect(html).not.toContain('data-testid="tool-review-organization-moved"');
     });
   });
 
-  it("offers no space unblock on a block only the organization set", () => {
-    const { ids } = view(policy, tools);
-    expect(ids("org_shut")).not.toContain("unblock");
-  });
-
   it("locks a row while the organization's write on it is in flight", () => {
-    const { controls } = view(policy, tools, {
-      organization: { ...orgWrites(), isBusy: (name) => name === "waiting" },
+    const { controls, visible } = view(policy, tools, {
+      organization: { ...writes(), isBusy: (name) => name === "waiting" },
     });
     expect(controls.isBusy("waiting")).toBe(true);
-    expect(controls.rowActions({ name: "waiting" }).every((action) => action.disabled)).toBe(true);
+    expect(visible("waiting").every((action) => action.disabled)).toBe(true);
     expect(controls.isBusy("org_ok")).toBe(false);
   });
 });

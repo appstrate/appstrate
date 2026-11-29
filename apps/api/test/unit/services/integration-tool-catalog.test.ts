@@ -10,25 +10,22 @@ import {
   resolveEffectiveToolCatalog,
   unblockedApprovedToolNames,
   type ToolSnapshotView,
-} from "../../src/services/integration-tool-catalog.ts";
+} from "../../../src/services/integration-tool-catalog.ts";
+import { remoteIntegrationManifest } from "../../helpers/integration-manifests.ts";
+import { fillerApprovals } from "../../helpers/tool-policy.ts";
 
 const FP_A = "a".repeat(64);
 const FP_B = "b".repeat(64);
 
-function manifest(opts: { declared?: string[]; open?: boolean }): IntegrationManifest {
-  return {
-    schema_version: "0.1",
-    type: "integration",
+const manifest = (opts: { declared?: string[]; open?: boolean; hidden?: string[] }) =>
+  remoteIntegrationManifest({
     name: "@me/remote",
-    version: "1.0.0",
-    display_name: "Remote",
-    source: { kind: "remote", url: "https://mcp.example.com/mcp" },
     ...(opts.declared
       ? { tools_policy: Object.fromEntries(opts.declared.map((n) => [n, {}])) }
       : {}),
-    ...(opts.open ? { allow_undeclared_tools: true } : {}),
-  } as unknown as IntegrationManifest;
-}
+    allowUndeclaredTools: opts.open,
+    hiddenTools: opts.hidden,
+  });
 
 function snap(
   tools: Record<string, { fp?: string; changed?: boolean }>,
@@ -225,9 +222,9 @@ describe("resolveEffectiveToolCatalog — undeclared tools on a closed catalog",
   it("judges a tool's approvals bounded as the spawn spec and tools/call read them", () => {
     // Newest first, as the policy read gives them: the listed definition is the 33rd.
     const approvals: [string, string][] = [
-      ...Array.from({ length: MAX_APPROVED_FINGERPRINTS_PER_TOOL }, (_, i): [string, string] => [
-        "u",
-        i.toString(16).padStart(64, "0"),
+      ...fillerApprovals("u", MAX_APPROVED_FINGERPRINTS_PER_TOOL).map((row): [string, string] => [
+        row.toolName,
+        row.fingerprint,
       ]),
       ["u", FP_A],
     ];
@@ -240,8 +237,7 @@ describe("resolveEffectiveToolCatalog — undeclared tools on a closed catalog",
 });
 
 describe("resolveEffectiveToolCatalog — hidden tools", () => {
-  const hiddenManifest = (open: boolean) =>
-    ({ ...manifest({ declared: ["d"], open }), hidden_tools: ["h"] }) as IntegrationManifest;
+  const hiddenManifest = (open: boolean) => manifest({ declared: ["d"], open, hidden: ["h"] });
   it("never listed nor approved, closed or open catalog", () => {
     for (const open of [false, true]) {
       const hidden = hiddenManifest(open);

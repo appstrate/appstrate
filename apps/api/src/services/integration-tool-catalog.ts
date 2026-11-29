@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The tool catalog an integration really offers in a space: the manifest's declared tools, the
- * undeclared ones its server listed (the stored snapshots), judged against the approvals and blocks
- * holding there (the space's and the organization's). Every reader of "which tools may be used" goes through here.
+ * The tool catalog an integration really offers in a space, judged against the approvals and
+ * blocks holding there. Every reader of "which tools may be used" goes through here.
  */
 
 import { and, desc, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
-import type { PgColumn } from "drizzle-orm/pg-core";
+import type { PgColumn, SelectedFields } from "drizzle-orm/pg-core";
 import { isToolsWildcard } from "@appstrate/core/dependencies";
 import {
   allowsUndeclaredTools,
@@ -29,11 +28,7 @@ import {
 import { ApiError } from "../lib/errors.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { syntheticToolNames } from "./integration-manifest-helpers.ts";
-import {
-  type ToolSnapshot,
-  readPackageToolSnapshots,
-  readToolSnapshots,
-} from "./integration-tool-snapshot-reads.ts";
+import { type ToolSnapshot, readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
 
 /** Where a policy row applies: one space, or (`spaceId` null) every space of the organization. */
 export interface ToolPolicyLevel {
@@ -41,27 +36,55 @@ export interface ToolPolicyLevel {
   spaceId: string | null;
 }
 
-/** A policy row's level on the wire. */
-export type ToolPolicyLevelName = "space" | "organization";
+type ToolPolicyLevelName = "space" | "organization";
 
-const levelName = (spaceId: string | null): ToolPolicyLevelName =>
+export const levelName = (spaceId: string | null): ToolPolicyLevelName =>
   spaceId === null ? "organization" : "space";
 
 /** The rows set at exactly `spaceId`'s level: that space's, or the organization's (`null`). */
 export const atLevel = (column: PgColumn, spaceId: string | null): SQL =>
   spaceId === null ? isNull(column) : eq(column, spaceId);
 
-/**
- * The rows that hold at a level: a space's own and the organization's, which hold in every space;
- * the organization's alone at the organization level.
- */
+/** The rows that hold at a level: a space's own and the organization's; the organization's alone. */
 export const holdingAt = (column: PgColumn, spaceId: string | null): SQL =>
   spaceId === null ? isNull(column) : or(eq(column, spaceId), isNull(column))!;
 
+/** The approvals (newest first) and blocks of `packageId` whose level `spaces` keeps. */
+export function toolPolicyQueries(
+  executor: Pick<typeof db, "select">,
+  where: { orgId: string; packageId: string; spaces: (column: PgColumn) => SQL },
+) {
+  return {
+    approvals: <T extends SelectedFields>(fields: T) =>
+      executor
+        .select(fields)
+        .from(integrationToolApprovals)
+        .where(
+          and(
+            eq(integrationToolApprovals.orgId, where.orgId),
+            where.spaces(integrationToolApprovals.spaceId),
+            eq(integrationToolApprovals.packageId, where.packageId),
+          ),
+        )
+        .$dynamic()
+        .orderBy(desc(integrationToolApprovals.approvedAt)),
+    blocks: <T extends SelectedFields>(fields: T) =>
+      executor
+        .select(fields)
+        .from(integrationToolBlocks)
+        .where(
+          and(
+            eq(integrationToolBlocks.orgId, where.orgId),
+            where.spaces(integrationToolBlocks.spaceId),
+            eq(integrationToolBlocks.packageId, where.packageId),
+          ),
+        ),
+  };
+}
+
 /**
- * The approvals that count among `rows` (an organization's and its spaces'): when the organization
- * approved a tool, only its approvals count for that tool, in every space; a space's approval of it
- * counts for nothing. The one place that rule lives: every reader of the policy goes through it.
+ * The approvals that count among `rows`: when the organization approved a tool, only its approvals
+ * count for that tool, in every space. The one place that rule lives.
  */
 function countingApprovals<T extends { spaceId: string | null; tool_name: string }>(
   rows: readonly T[],
@@ -70,7 +93,6 @@ function countingApprovals<T extends { spaceId: string | null; tool_name: string
   return rows.filter((r) => r.spaceId === null || !governed.has(r.tool_name));
 }
 
-/** The decisions holding at one level on one integration, as stored: approvals newest first. */
 interface ToolPolicyRows {
   approvals: {
     tool_name: string;
@@ -89,10 +111,8 @@ interface ToolPolicyRows {
 }
 
 /**
- * The names and fingerprints holding in every space of `spaceIds` on `packageId`, unjudged
- * (approvals newest first): each space's own rows plus the organization's, approvals as
- * {@link countingApprovals} keeps them. The lean read of every enforcement path, which never needs
- * a definition.
+ * The names and fingerprints holding in every space of `spaceIds`, unjudged: the lean read of the
+ * enforcement paths, which never need a definition.
  */
 async function readRawToolPolicyForSpaces(
   orgId: string,
@@ -111,38 +131,22 @@ async function readRawToolPolicyForSpaces(
       },
     ]),
   );
-  const inSpaces = (column: PgColumn) => or(inArray(column, [...spaceIds]), isNull(column));
+  const query = toolPolicyQueries(db, {
+    orgId,
+    packageId,
+    spaces: (column) => or(inArray(column, [...spaceIds]), isNull(column))!,
+  });
   const [approvals, blocks] = await Promise.all([
-    db
-      .select({
-        spaceId: integrationToolApprovals.spaceId,
-        tool_name: integrationToolApprovals.toolName,
-        fingerprint: integrationToolApprovals.fingerprint,
-      })
-      .from(integrationToolApprovals)
-      .where(
-        and(
-          eq(integrationToolApprovals.orgId, orgId),
-          inSpaces(integrationToolApprovals.spaceId),
-          eq(integrationToolApprovals.packageId, packageId),
-        ),
-      )
-      .orderBy(desc(integrationToolApprovals.approvedAt)),
-    db
-      .select({
-        spaceId: integrationToolBlocks.spaceId,
-        tool_name: integrationToolBlocks.toolName,
-      })
-      .from(integrationToolBlocks)
-      .where(
-        and(
-          eq(integrationToolBlocks.orgId, orgId),
-          inSpaces(integrationToolBlocks.spaceId),
-          eq(integrationToolBlocks.packageId, packageId),
-        ),
-      ),
+    query.approvals({
+      spaceId: integrationToolApprovals.spaceId,
+      tool_name: integrationToolApprovals.toolName,
+      fingerprint: integrationToolApprovals.fingerprint,
+    }),
+    query.blocks({
+      spaceId: integrationToolBlocks.spaceId,
+      tool_name: integrationToolBlocks.toolName,
+    }),
   ]);
-  // An organization row holds in every space.
   const holders = (spaceId: string | null) =>
     spaceId === null
       ? [...bySpace.values()]
@@ -172,49 +176,31 @@ async function readRawToolPolicyForSpaces(
   );
 }
 
-/**
- * The rows holding at a level, definitions, authors and levels included: what the review surface
- * shows. A space reads its own and the organization's (less its approvals of a tool the
- * organization approved, which count for nothing); the organization reads its own.
- */
+/** The rows holding at a level, definitions and authors included: what the review surface shows. */
 export async function readToolPolicyRows(
   level: ToolPolicyLevel,
   packageId: string,
 ): Promise<ToolPolicyRows> {
+  const query = toolPolicyQueries(db, {
+    orgId: level.orgId,
+    packageId,
+    spaces: (column) => holdingAt(column, level.spaceId),
+  });
   const [approvals, blocks] = await Promise.all([
-    db
-      .select({
-        tool_name: integrationToolApprovals.toolName,
-        fingerprint: integrationToolApprovals.fingerprint,
-        approved_at: integrationToolApprovals.approvedAt,
-        definition: integrationToolApprovals.definition,
-        approved_by: integrationToolApprovals.approvedBy,
-        spaceId: integrationToolApprovals.spaceId,
-      })
-      .from(integrationToolApprovals)
-      .where(
-        and(
-          eq(integrationToolApprovals.orgId, level.orgId),
-          holdingAt(integrationToolApprovals.spaceId, level.spaceId),
-          eq(integrationToolApprovals.packageId, packageId),
-        ),
-      )
-      .orderBy(desc(integrationToolApprovals.approvedAt)),
-    db
-      .select({
-        tool_name: integrationToolBlocks.toolName,
-        blocked_by: integrationToolBlocks.blockedBy,
-        blocked_at: integrationToolBlocks.blockedAt,
-        spaceId: integrationToolBlocks.spaceId,
-      })
-      .from(integrationToolBlocks)
-      .where(
-        and(
-          eq(integrationToolBlocks.orgId, level.orgId),
-          holdingAt(integrationToolBlocks.spaceId, level.spaceId),
-          eq(integrationToolBlocks.packageId, packageId),
-        ),
-      ),
+    query.approvals({
+      tool_name: integrationToolApprovals.toolName,
+      fingerprint: integrationToolApprovals.fingerprint,
+      approved_at: integrationToolApprovals.approvedAt,
+      definition: integrationToolApprovals.definition,
+      approved_by: integrationToolApprovals.approvedBy,
+      spaceId: integrationToolApprovals.spaceId,
+    }),
+    query.blocks({
+      tool_name: integrationToolBlocks.toolName,
+      blocked_by: integrationToolBlocks.blockedBy,
+      blocked_at: integrationToolBlocks.blockedAt,
+      spaceId: integrationToolBlocks.spaceId,
+    }),
   ]);
   return {
     approvals: countingApprovals(approvals).map(({ spaceId, ...row }) => ({
@@ -225,10 +211,7 @@ export async function readToolPolicyRows(
   };
 }
 
-/**
- * Judges a stored policy for every reader: an approval of a tool the manifest hides stands for
- * nothing (the manifest wins, even over an approval recorded before it changed).
- */
+/** An approval of a tool the manifest hides stands for nothing, even one recorded before it changed. */
 export function judgeToolSpacePolicy(
   raw: ToolSpacePolicy,
   manifest: IntegrationManifest,
@@ -237,10 +220,7 @@ export function judgeToolSpacePolicy(
   return { ...raw, approvals: raw.approvals.filter((a) => !hidden.has(a.tool_name)) };
 }
 
-/**
- * The judged policy of every space in `spaceIds` on `packageId`, the organization's decisions
- * included: one query for approvals, one for blocks.
- */
+/** The judged policy of every space in `spaceIds`, the organization's decisions included. */
 export async function loadToolSpacePoliciesForSpaces(
   orgId: string,
   spaceIds: readonly string[],
@@ -251,10 +231,7 @@ export async function loadToolSpacePoliciesForSpaces(
   return new Map([...raw].map(([id, policy]) => [id, judgeToolSpacePolicy(policy, manifest)]));
 }
 
-/**
- * What holds in the space among `packageId`'s tools, judged against the manifest: its own
- * approvals and blocks and the organization's.
- */
+/** The judged policy of one space. */
 export async function loadToolSpacePolicy(
   scope: SpaceScope,
   packageId: string,
@@ -280,9 +257,8 @@ export function toolBlockedInSpace(integrationId: string, toolName: string): Api
 }
 
 /**
- * What the space's blocks take away from one `api_call` config, whichever door the call comes
- * through: blocking the call removes its upload too (an upload dispatches through its call);
- * blocking the upload alone leaves the call. The one rule the spawn spec and the credential proxy share.
+ * What the blocks take away from one `api_call` config: blocking the call removes its upload too (an
+ * upload dispatches through its call); blocking the upload alone leaves the call.
  */
 export function apiCallBlocks(
   cfg: { toolName: string; uploadToolName?: string; uploadProtocols: readonly string[] },
@@ -308,9 +284,8 @@ export function remoteMcpEndpointNotProxied(integrationId: string): ApiError {
 }
 
 /**
- * Tool name → the fingerprints approved for it, most recently approved first, at most
- * `MAX_APPROVED_FINGERPRINTS_PER_TOOL` of them: what a spawn spec carries, so a concurrent
- * approval past the limit can never produce a spec the sidecar refuses.
+ * Tool name → its approved fingerprints, newest first, capped as a spawn spec carries them so a
+ * concurrent approval past the limit never produces a spec the sidecar refuses.
  */
 export function approvedFingerprintsByTool(policy: ToolSpacePolicy): Map<string, string[]> {
   const byTool = new Map<string, string[]>();
@@ -333,19 +308,26 @@ export function unblockedApprovedToolNames(policy: ToolSpacePolicy): Set<string>
   return new Set([...allApprovedToolNames(policy)].filter((name) => !blocked.has(name)));
 }
 
-/** The tool names the manifest declares. */
 export const declaredToolNames = (manifest: IntegrationManifest): string[] =>
   resolveIntegrationToolCatalog({ integration: manifest }).map((e) => e.name);
+
+/** The names among `names` that `manifest` neither declares nor hides: the ones a space may approve. */
+export function undeclaredToolNames(
+  manifest: IntegrationManifest,
+  names: Iterable<string>,
+): string[] {
+  const declared = new Set(declaredToolNames(manifest));
+  const hidden = hiddenToolNames(manifest);
+  return [...names].filter((name) => !declared.has(name) && !hidden.has(name));
+}
 
 /** A remote server whose undeclared tools need an approval to run at all. */
 export const isClosedRemoteCatalog = (manifest: IntegrationManifest): boolean =>
   manifest.source?.kind === "remote" && !allowsUndeclaredTools(manifest);
 
 /**
- * The tool names an agent's selection names on `manifest`. A wildcard on a closed remote catalog
- * is not "every tool the server lists": it is what the manifest declares plus what the space
- * approved (bounded like the fingerprints map the sidecar validates), less the platform's own
- * tools. A wildcard elsewhere names none (the surface is not enumerated), else the explicit list.
+ * The tool names an agent's selection names. A wildcard on a closed remote catalog names what the
+ * manifest declares plus what the space approved, less the platform's own tools; elsewhere none.
  */
 export function namedToolSelection(
   manifest: IntegrationManifest,
@@ -366,14 +348,10 @@ type EffectiveToolStatus = "available" | "missing" | "pending" | "blocked";
 /** `declared`: in the manifest's catalog; `approved`: undeclared, approved in the space; `listed`: only the server lists it. */
 type EffectiveToolOrigin = "declared" | "approved" | "listed";
 
-/** A catalog entry with what the space policy and the live server listings say about it. */
 export interface EffectiveToolEntry extends IntegrationToolCatalogEntry {
   status: EffectiveToolStatus;
   origin: EffectiveToolOrigin;
-  /**
-   * A tool holding an approval: a listed fingerprint is not approved. A declared tool holding none:
-   * a listing carries a definition that changed since first seen (a signal only).
-   */
+  /** Holding an approval: a listed fingerprint is not approved. Declared, holding none: a listed definition changed. */
   modified: boolean;
   /** A `blocked` tool: who blocked it (the organization when both levels did). */
   block_level?: ToolPolicyLevelName;
@@ -385,15 +363,12 @@ export interface EffectiveToolEntry extends IntegrationToolCatalogEntry {
 export interface ToolSpacePolicy {
   /** The approvals that count: for a tool the organization approved, only the organization's. */
   approvals: readonly { tool_name: string; fingerprint: string }[];
-  /** The subset of `approvals` the organization set. */
   organizationApprovals: readonly { tool_name: string; fingerprint: string }[];
-  /** Every tool blocked in the space, whichever level blocked it. */
   blocks: readonly string[];
   /** The subset of `blocks` the organization set: a space cannot lift them. */
   organizationBlocks: readonly string[];
 }
 
-/** One stored listing of the server (one per connection). */
 export interface ToolSnapshotView {
   tools: readonly {
     name: string;
@@ -413,20 +388,14 @@ interface ResolveEffectiveToolCatalogInput {
 }
 
 /**
- * The catalog an agent can actually use in a space: the manifest's declared tools, plus the
- * undeclared ones the server lists, judged against the space's approvals and blocks. One rule: a
- * listed tool holding an approval is available only at an approved definition; one holding none is
- * available when declared or on an open catalog, pending otherwise.
- * Declared tools first in catalog order, the rest by name.
+ * A listed tool holding an approval is available only at an approved definition; one holding none
+ * is available when declared or on an open catalog, pending otherwise. Declared tools first.
  */
 export function resolveEffectiveToolCatalog(
   input: ResolveEffectiveToolCatalogInput,
 ): EffectiveToolEntry[] {
   const { integration, policy, snapshots } = input;
   const declared = resolveIntegrationToolCatalog({ integration });
-  const declaredNames = new Set(declared.map((e) => e.name));
-  // Hidden tools are neither declared nor approvable: the server may list them, the space never sees them.
-  const hidden = hiddenToolNames(integration);
   const open = allowsUndeclaredTools(integration);
   const blocked = new Set(policy?.blocks ?? []);
   const blockedByOrganization = new Set(policy?.organizationBlocks ?? []);
@@ -484,9 +453,11 @@ export function resolveEffectiveToolCatalog(
     return { ...entry, status: "blocked", origin, modified, ...level, block_level };
   };
 
-  const undeclared = [...new Set([...listings.keys(), ...approvals.keys()])]
-    .filter((name) => !declaredNames.has(name) && !hidden.has(name))
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  // Hidden tools are not approvable: the server may list them, the space never sees them.
+  const undeclared = undeclaredToolNames(
+    integration,
+    new Set([...listings.keys(), ...approvals.keys()]),
+  ).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
   return [
     ...declared.map((entry) => judge(entry, "declared")),
@@ -510,7 +481,6 @@ function listedDescription(listed: readonly ToolSnapshotView["tools"][number][] 
   return {};
 }
 
-/** The effective catalog, with the snapshots it was judged against. */
 export async function loadEffectiveToolCatalog(input: {
   orgId: string;
   /** `null`: no space context, nothing approved or blocked. */
@@ -534,11 +504,8 @@ export async function loadEffectiveToolCatalog(input: {
 }
 
 /**
- * The approved tools split by whether their approval still stands: `moved` are those the stored
- * listings show only at definitions the space did not approve (the catalog's `pending`), `standing`
- * the rest. What an agent may name and an export reports, so neither counts an approval the server
- * moved past. A tool no listing shows keeps its approval: absence of evidence is not a changed
- * definition.
+ * The approved tools split by whether their approval still stands: `moved` are listed only at
+ * definitions nobody approved; a tool no listing shows keeps its approval.
  */
 export async function approvedToolStanding(input: {
   orgId: string;
@@ -548,7 +515,10 @@ export async function approvedToolStanding(input: {
 }): Promise<{ standing: Set<string>; moved: Set<string> }> {
   const approved = allApprovedToolNames(input.policy);
   if (approved.size === 0) return { standing: approved, moved: new Set() };
-  const snapshots = await readPackageToolSnapshots(input);
+  const snapshots = await readToolSnapshots({
+    orgId: input.orgId,
+    packageId: input.packageId,
+  });
   const catalog = resolveEffectiveToolCatalog({
     integration: input.manifest,
     policy: input.policy,

@@ -15,6 +15,8 @@ import {
 import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
+  fillerApprovals,
+  fillerFingerprint,
   insertToolApprovals,
   insertToolBlocks,
   orgPolicyTarget,
@@ -24,6 +26,7 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedSpacePackage } from "../../helpers/seed.ts";
 import { seedProxyConnection } from "../../helpers/credential-proxy-fixtures.ts";
 import {
+  agentSelectingTools,
   apiIntegrationManifest,
   remoteIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
@@ -32,28 +35,18 @@ import { bindAllConnections } from "../../helpers/bound-connections.ts";
 const INTEG = "@orga/remote-mcp";
 const FINGERPRINT = "a".repeat(64);
 
-const manifest = (open: boolean) => ({
-  ...remoteIntegrationManifest({
+const manifest = (open: boolean) =>
+  remoteIntegrationManifest({
     name: INTEG,
     version: "0.1.0",
     displayName: "Remote",
     url: "https://mcp.example.com/mcp",
     tools_policy: { search: {} },
-  }),
-  ...(open ? { allow_undeclared_tools: true } : {}),
-});
+    allowUndeclaredTools: open,
+  });
 
-/** An agent selecting `tools` of one integration, at `range`. */
 const agentSelecting = (id: string, range: string, tools: string[] | "*") =>
-  ({
-    schema_version: "0.2",
-    type: "agent",
-    name: "@orga/agent",
-    version: "0.1.0",
-    display_name: "Agent",
-    dependencies: { integrations: { [id]: range } },
-    integrations_configuration: { [id]: { tools } },
-  }) as never;
+  agentSelectingTools(id, tools, { name: "@orga/agent", range }) as never;
 
 describe("resolveIntegrationSpawns — space tool policy", () => {
   let ctx: TestContext;
@@ -179,15 +172,11 @@ describe("resolveIntegrationSpawns — space tool policy", () => {
     const total = MAX_APPROVED_FINGERPRINTS_PER_TOOL + 3;
     await insertToolApprovals(
       policyTarget(ctx, INTEG),
-      Array.from({ length: total }, (_, i) => ({
-        toolName: "write",
-        fingerprint: i.toString(16).padStart(64, "0"),
-        approvedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)),
-      })),
+      fillerApprovals("write", total, { datedFrom: new Date(Date.UTC(2026, 0, 1)) }),
     );
     const sent = (await spawn(["write"])).approvedToolFingerprints!.write!;
     expect(sent).toHaveLength(MAX_APPROVED_FINGERPRINTS_PER_TOOL);
-    expect(sent[0]).toBe((total - 1).toString(16).padStart(64, "0"));
+    expect(sent[0]).toBe(fillerFingerprint(total - 1));
   });
 
   it("carries only the organization's fingerprints of a tool the organization approved", async () => {

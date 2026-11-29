@@ -41,6 +41,7 @@ import {
 } from "@appstrate/ui/components/collapsible";
 import { Button } from "@appstrate/ui/components/button";
 import { PackageToolCatalog } from "../package-detail/package-tool-catalog";
+import { unavailableReason } from "../../lib/tool-unavailable-reason";
 import { useIntegrationDetail } from "../../hooks/use-integrations";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
@@ -378,9 +379,12 @@ function IntegrationToolPanel({ packageId, spaceId, entry, onChange }: Integrati
                     className="text-muted-foreground text-[11px]"
                     data-testid={`tool-reason-${tool.name}`}
                   >
-                    {t("agents:packageTools.reason.blocked", {
-                      space: spaceName ?? t("agents:packageTools.thisSpace"),
-                    })}
+                    {unavailableReason(
+                      tool,
+                      undefined,
+                      spaceName ?? t("agents:packageTools.thisSpace"),
+                      t,
+                    )}
                   </span>
                 )}
               </span>

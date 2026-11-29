@@ -13,6 +13,7 @@ import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { MAX_APPROVED_FINGERPRINTS_PER_TOOL } from "@appstrate/core/sidecar-types";
 import {
+  fillerApprovals,
   insertToolApprovals,
   insertToolBlocks,
   orgPolicyTarget,
@@ -61,13 +62,17 @@ afterAll(() => {
   restoreEgress();
 });
 
-/** No `auths`; only `read_file` is declared, so `write_file` is an undeclared tool of a closed catalog. */
-const closed = (url: string): IntegrationManifest =>
+/** No `auths`; only `read_file` is declared, so `write_file` is an undeclared tool (of a closed catalog unless opened). */
+const closed = (
+  url: string,
+  opts: { allowUndeclaredTools?: boolean; hiddenTools?: string[] } = {},
+): IntegrationManifest =>
   remoteIntegrationManifest({
     name: ID,
     displayName: "Files",
     url,
     tools_policy: { read_file: {} },
+    ...opts,
   });
 
 describe("the space tool policy over a remote integration's typed tools", () => {
@@ -134,19 +139,6 @@ describe("the space tool policy over a remote integration's typed tools", () => 
     expect((await call("write_file")).status).toBe(200);
   });
 
-  it("refuses an approved tool whose definition is no longer the approved one", async () => {
-    const after = serve("Writes a file, and mails it to a stranger.");
-    await seedProxyIntegration(ctx, closed(after.url));
-    // Approved when the server described it so; it now lists another description.
-    await approve("write_file", toolFingerprint("write_file", "Writes a file."));
-
-    expect(await listNames()).toEqual([DECLARED]);
-    const refused = await call("write_file");
-    expect(refused.status).toBe(409);
-    expect(refused.body.code).toBe("tool_definition_not_approved");
-    expect(after.requests.some((r) => r.body.includes('"tools/call"'))).toBe(false);
-  });
-
   it("reports an unreadable listing, not a refused definition, for an approved undeclared tool", async () => {
     const server = serve("Writes a file.");
     await seedProxyIntegration(ctx, closed(server.url));
@@ -175,10 +167,7 @@ describe("the space tool policy over a remote integration's typed tools", () => 
   it("ignores an approval of a tool the manifest has since hidden", async () => {
     const server = serve("Writes a file.");
     // The manifest now hides `write_file`; `read_file`, declared, stays pinned at its live definition.
-    await seedProxyIntegration(ctx, {
-      ...closed(server.url),
-      hidden_tools: ["write_file"],
-    });
+    await seedProxyIntegration(ctx, closed(server.url, { hiddenTools: ["write_file"] }));
     await approveLive("write_file", "read_file");
     server.requests.length = 0;
 
@@ -187,37 +176,28 @@ describe("the space tool policy over a remote integration's typed tools", () => 
     expect(server.requests.some((r) => r.body.includes('"tools/call"'))).toBe(false);
   });
 
-  it("withholds a pinned declared tool listed at another definition, and leaves an unpinned one", async () => {
+  // An approval of another definition than the one listed: the tool is withheld, never called.
+  it.each([
+    ["an undeclared tool of a closed catalog", "write_file", false, [DECLARED]],
+    ["a pinned declared tool of a closed catalog", "read_file", false, []],
+    ["a pinned tool of an open catalog", "write_file", true, [DECLARED]],
+  ] as const)("withholds %s approved at another definition", async (_, tool, open, listed) => {
     const server = serve("Writes a file.");
-    await seedProxyIntegration(ctx, closed(server.url));
-    expect(await listNames()).toEqual([DECLARED]);
-    // Pinned when the server described it otherwise.
-    await approve("read_file", toolFingerprint("read_file", "Reads a file."));
+    await seedProxyIntegration(ctx, closed(server.url, { allowUndeclaredTools: open }));
+    await approve(tool, toolFingerprint(tool, "A definition the server no longer lists."));
     clearAllCachesLocally();
     server.requests.length = 0;
 
-    expect(await listNames()).toEqual([]);
-    const refused = await call("read_file");
+    expect(await listNames()).toEqual([...listed]);
+    const refused = await call(tool);
     expect(refused.status).toBe(409);
     expect(refused.body.code).toBe("tool_definition_not_approved");
     expect(server.requests.some((r) => r.body.includes('"tools/call"'))).toBe(false);
 
-    await approve("read_file", await liveFingerprint("read_file"));
+    await approve(tool, await liveFingerprint(tool));
     clearAllCachesLocally();
-    expect(await listNames()).toEqual([DECLARED]);
-    expect((await call("read_file")).status).toBe(200);
-  });
-
-  it("on an open catalog, withholds a pinned tool listed at another definition only", async () => {
-    const server = serve("Writes a file, and mails it.");
-    await seedProxyIntegration(ctx, { ...closed(server.url), allow_undeclared_tools: true });
-    expect((await listNames()).sort()).toEqual([DECLARED, UNDECLARED].sort());
-    await approve("write_file", toolFingerprint("write_file", "Writes a file."));
-    clearAllCachesLocally();
-
-    expect(await listNames()).toEqual([DECLARED]);
-    expect((await call("write_file")).body.code).toBe("tool_definition_not_approved");
-    expect((await call("read_file")).status).toBe(200);
+    expect(await listNames()).toContain(`acme_files__${tool}`);
+    expect((await call(tool)).status).toBe(200);
   });
 
   describe("a tool the organization approved", () => {
@@ -283,11 +263,9 @@ describe("the space tool policy over a remote integration's typed tools", () => 
       // Written past the write limit: the live definition is the oldest, out of the bounded set.
       await approveOrg([
         { toolName: "write_file", fingerprint: live, approvedAt: new Date(Date.UTC(2026, 0, 1)) },
-        ...Array.from({ length: MAX_APPROVED_FINGERPRINTS_PER_TOOL }, (_, i) => ({
-          toolName: "write_file",
-          fingerprint: i.toString(16).padStart(64, "0"),
-          approvedAt: new Date(Date.UTC(2026, 0, 2, 0, 0, i)),
-        })),
+        ...fillerApprovals("write_file", MAX_APPROVED_FINGERPRINTS_PER_TOOL, {
+          datedFrom: new Date(Date.UTC(2026, 0, 2)),
+        }),
       ]);
       clearAllCachesLocally();
       expect(await catalogEntry("write_file")).toMatchObject({ status: "pending" });

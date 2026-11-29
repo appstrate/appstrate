@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * Asking the people who govern an integration to review the tools its server offered: who is asked
- * and whether, judged from the snapshots, the space policies and the reach of each holder.
- */
-
 import { eq } from "drizzle-orm";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { db } from "@appstrate/db/client";
@@ -59,7 +54,6 @@ export async function scheduleToolReviewNotifications(params: {
       packageId,
       display_name: read.manifest.display_name ?? packageId,
     };
-    // Read once for every space: the snapshot, then the approvals and blocks of all of them.
     const [snapshots, policyBySpace] = await Promise.all([
       readToolSnapshots({ orgId, packageId, connectionIds: [connectionId] }),
       loadToolSpacePoliciesForSpaces(orgId, [...active], packageId, read.manifest),

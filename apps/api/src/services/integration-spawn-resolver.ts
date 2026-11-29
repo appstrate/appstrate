@@ -173,11 +173,15 @@ type IntegrationDrop = Omit<DroppedIntegration, "integrationId">;
 interface ResolveOneResult {
   readonly specs: readonly IntegrationSpawnSpec[];
   readonly drops: readonly IntegrationDrop[];
-  readonly unavailable?: readonly { name: string; reason: UnavailableToolReason }[];
+  readonly unavailable: readonly { name: string; reason: UnavailableToolReason }[];
 }
 
 function drop(reason: IntegrationDropReason, detail?: string): ResolveOneResult {
-  return { specs: [], drops: [{ reason, ...(detail !== undefined ? { detail } : {}) }] };
+  return {
+    specs: [],
+    drops: [{ reason, ...(detail !== undefined ? { detail } : {}) }],
+    unavailable: [],
+  };
 }
 
 /**
@@ -304,7 +308,7 @@ export async function resolveIntegrationSpawns(
     const integrationId = entries[i]!.id;
     specs.push(...outcome.specs);
     for (const entry of outcome.drops) dropped.push({ integrationId, ...entry });
-    for (const tool of outcome.unavailable ?? []) unavailable.push({ integrationId, ...tool });
+    for (const tool of outcome.unavailable) unavailable.push({ integrationId, ...tool });
   });
   return { specs, dropped, unavailable };
 }
@@ -368,7 +372,7 @@ async function resolveOne(
   // (b) Active in the space
   if (!(await isIntegrationActive(integrationId, spaceId))) {
     // Inert (no verdict, no tool): nothing would start, switched on or off.
-    if (!boundConnections && !exposesTools) return { specs: [], drops: [] };
+    if (!boundConnections && !exposesTools) return { specs: [], drops: [], unavailable: [] };
     logger.info("integration not active in space; skipping", {
       integrationId,
       spaceId,
@@ -422,8 +426,9 @@ async function resolveOne(
       } satisfies ApiCallSpec;
     });
   const apiCallAuthKeys = new Set(selectedApiCalls.map((cfg) => cfg.authKey));
-  // A selection the space's blocks empty entirely: nothing to start, and the run goes without it
-  // (degraded, `blocked_in_space`) instead of booting an integration that exposes nothing.
+  // A selection made only of blocked `api_call`/`api_upload` tools starts nothing, `required` or
+  // not: no spec and no drop; the run reports the tools in `metadata.unavailable_tools`
+  // (`blocked_in_space`), which marks it degraded.
   const blockedNames = new Set(unavailableTools.map((t) => t.name));
   if (
     Array.isArray(effectiveSelection) &&
@@ -608,7 +613,7 @@ async function resolveOne(
 
   // AFPS §7.2 — an unauthenticated integration binds no connection: one spec, nothing injected.
   if (isUnauthenticatedIntegration(manifest)) {
-    if (!exposesTools) return { specs: [], drops: [] };
+    if (!exposesTools) return { specs: [], drops: [], unavailable: [] };
     return {
       specs: [
         {
@@ -624,7 +629,7 @@ async function resolveOne(
 
   if (!boundConnections) {
     // No verdict ⇔ the cascade judged it inert: no tool to expose, nothing to spawn.
-    if (!exposesTools) return { specs: [], drops: [] };
+    if (!exposesTools) return { specs: [], drops: [], unavailable: [] };
     throw new Error(
       `integration '${integrationId}' exposes tools but the run's connection snapshot binds no connection to it`,
     );
@@ -691,7 +696,7 @@ async function resolveOne(
       });
     }
   }
-  return { specs, drops, ...(specs.length > 0 ? { unavailable: unavailableTools } : {}) };
+  return { specs, drops, unavailable: specs.length > 0 ? unavailableTools : [] };
 }
 
 /** The spec's `manifest.server`: the fields the sidecar reads, those unset left out. */

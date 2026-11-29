@@ -125,8 +125,8 @@ const remote = (
     auths: {
       api_key: bearerApiKeyAuth(opts.authorizedUris ?? [`${server.origin}/**`]),
     },
+    hiddenTools: ["delete"],
   }),
-  hidden_tools: ["delete"],
   ...(opts.variables ? { variables: opts.variables } : {}),
 });
 
@@ -2225,6 +2225,28 @@ describe("the typed tools of a remote MCP integration", () => {
       expect(res.status).toBe(502);
       expect(((await res.json()) as { code: string }).code).toBe("bad_gateway");
       expect(await snapshots()).toEqual([]);
+    });
+
+    it("refresh answers 504 when the server does not answer the listing in time", async () => {
+      _setRemoteToolTimeoutsForTesting({ listMs: 50 });
+      try {
+        await withServer(
+          { tools: ["search"], delayMs: 250, delayedMethod: "tools/list" },
+          async (other) => {
+            await seedProxyIntegration(ctx, on(other));
+            await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+
+            const res = await refresh();
+            expect(res.status).toBe(504);
+            expect(res.headers.get("content-type")).toContain("application/problem+json");
+            expect(((await res.json()) as { code: string }).code).toBe("timeout");
+            expect(await snapshots()).toEqual([]);
+            await Bun.sleep(250);
+          },
+        );
+      } finally {
+        _setRemoteToolTimeoutsForTesting();
+      }
     });
 
     it("refresh refuses a connection of a colleague that is not shared with the caller", async () => {
