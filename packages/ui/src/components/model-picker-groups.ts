@@ -45,6 +45,8 @@ export interface PickerCredential {
   subscription: boolean;
   /** Dead: its owner must reconnect it. */
   needsReconnection: boolean;
+  /** Set aside by its owner: it serves nothing until resumed. */
+  suspended: boolean;
   /** The models (`GET /api/models` ids) it serves: its `serves_model_ids`. */
   modelIds: readonly string[];
 }
@@ -54,15 +56,17 @@ export interface PickerConfig {
   id: string;
   label: string;
   provided_by: "organization" | "members";
-  org_connection: "active" | "needs_reconnection" | "none";
+  org_connection: "active" | "needs_reconnection" | "suspended" | "none";
 }
 
 export type PickerReasonKind =
   | "disabled"
   | "orgUnavailable"
   | "orgConnectionMissing"
+  | "orgSuspended"
   | "personalRequired"
   | "personalReconnect"
+  | "personalSuspended"
   | "membersProvide";
 
 export interface PickerEntry {
@@ -151,8 +155,9 @@ function orgPlacement(
   };
 }
 
-/** Why no organization connection serves a model: a dead one to reconnect, or none. */
+/** Why no organization connection serves a model: all suspended, a dead one to reconnect, or none. */
 function unservedByOrg(model: PickerModel, config: PickerConfig | undefined): PickerReasonKind {
+  if (config?.org_connection === "suspended") return "orgSuspended";
   const dead = config
     ? config.org_connection === "needs_reconnection"
     : model.needs_reconnection === true;
@@ -210,11 +215,21 @@ function place(model: PickerModel, context: PickerContext): Placement {
   // reason is definitive.
   if (!context.configs) return orgPlacement(model, undefined, null);
   if (config?.provided_by === "members") {
-    // The caller's own dead connection is theirs to reconnect.
-    const dead = own.some(
-      (credential) => credential.configId === config.id && credential.needsReconnection,
-    );
+    const mine = own.filter((credential) => credential.configId === config.id);
     const service = config.label;
+    // The caller set every connection of theirs aside: resuming one serves, adding none is needed.
+    if (mine.length > 0 && mine.every((credential) => credential.suspended)) {
+      return {
+        key: `personal-needs:${config.id}`,
+        kind: "personal",
+        name: service,
+        subscription: false,
+        needs: { service, fix: null },
+        blocked: "personalSuspended",
+      };
+    }
+    // The caller's own dead connection is theirs to reconnect.
+    const dead = mine.some((credential) => credential.needsReconnection && !credential.suspended);
     return {
       key: `personal-needs:${config.id}`,
       kind: "personal",

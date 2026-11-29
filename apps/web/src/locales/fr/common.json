@@ -327,7 +327,7 @@
   "apiError.model_already_added": "Ce modèle est déjà ajouté à cette configuration.",
   "apiError.model_not_in_choice": "Ce modèle appartient à une autre configuration que celle choisie.",
   "apiError.model_not_offered": "Ce modèle n'est pas proposé par ce fournisseur : {{message}}",
-  "apiError.model_credential_required": "Aucune connexion ne sert ce modèle ici : l'organisation doit connecter sa configuration dans Paramètres › Modèles ou, si chaque membre la fournit, ajoutez la vôtre dans Préférences › Mes clés de modèles.",
+  "apiError.model_credential_required": "Aucune connexion ne sert ce modèle ici : l'organisation doit connecter sa configuration dans Paramètres › Modèles ou, si chaque membre la fournit, ajoutez la vôtre dans Préférences › Mes clés de modèles. Une connexion suspendue se réactive depuis son menu.",
   "apiError.pairing_expired_or_consumed": "Ce code d'appairage a expiré ou a déjà été utilisé. Générez-en un nouveau.",
   "apiError.org_run_rate_limited": "L'organisation lance trop de runs à la fois. Patientez un instant avant de réessayer.",
   "apiError.org_run_concurrency_exceeded": "Limite de runs simultanés de l'organisation atteinte : {{message}}",

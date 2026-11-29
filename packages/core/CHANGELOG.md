@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `IntegrationSpawnSpec` gains `approvedToolFingerprints` (the approved definition fingerprints of the tools the sidecar gates, keyed by tool name: every selected tool that holds an approval, declared or not, on a closed or an open catalog, plus the undeclared tools of a closed catalog; at most `MAX_APPROVED_FINGERPRINTS_PER_TOOL` = 32 per tool, exported from `@appstrate/core/sidecar-types`) and `blockedTools` (the names a space blocks, which the sidecar excludes and reports as `blocked_in_space`). `IntegrationBootReport.spawned[].unavailableTools` (`UnavailableTool`) names the selected tools a connection does not expose, each with an `UnavailableToolReason`, derived from `UNAVAILABLE_TOOL_REASONS`.
 - `@appstrate/core/integration` exports `hiddenToolNames`: the names the platform withholds from every surface. A hidden tool never appears in the catalog.
 - `validateAgentIntegrationScopes` takes `options.approvedTools` and `options.withheldTools`. An approved name counts as a known tool (a hidden name never validates); a withheld name is refused with the new code `tool_definition_changed` (`AgentIntegrationScopeError.code`), on an open or a closed catalog, even when the source declares it, which is how the platform refuses a pinned tool whose current definition is not approved.
+- **`connectionLabel`** on the served variants of `ChatModelResolution`
+  (`@appstrate/core/chat-contract`) and on `AppstrateTurnMetadata`
+  (`@appstrate/core/chat-turn-metadata`): the name of the model connection that served a chat
+  turn, frozen at write time. Optional: absent when none served and for a built-in or aliased
+  model.
 
 ### Changed
 

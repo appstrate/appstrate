@@ -93,7 +93,17 @@ Each configuration is provided by exactly one side: `provided_by` on `POST` and 
 - **`organization`**: the organization's connections serve every caller. A personal connection serves nothing there: adding, testing or reconnecting one is refused with `409 model_config_provided_by_organization`.
 - **`members`**: each member's own connection serves that member's calls. An organization connection serves nothing there, and adding, testing or reconnecting one is refused with `409 model_config_provided_by_members`.
 
-Within the serving side, one connection of the model's configuration serves the call; the choice among several is ranked as described in [`MODEL_ALIASES.md`](https://github.com/appstrate/appstrate/blob/main/docs/architecture/MODEL_ALIASES.md).
+Within the serving side, one connection of the model's configuration serves the call. Several are tried in a fixed order: a subscription before an API key, then the oldest first. `GET /api/model-provider-credentials` lists them in that order, and **Settings › Models** numbers them. The rule is detailed in [`MODEL_ALIASES.md`](https://github.com/appstrate/appstrate/blob/main/docs/architecture/MODEL_ALIASES.md).
+
+### Suspending a connection
+
+Whoever may edit a connection can set it aside: `PATCH /api/model-provider-credentials/{id}` with `{"suspended": true}`, or « Suspendre » in its menu. A suspended connection serves no call and the next one of its configuration does; `{"suspended": false}` (« Réactiver ») puts it back in its place. Its secret stays stored, a subscription keeps being refreshed, and it can still be tested. Use it when a connection has reached its quota or must be kept out of service for a while: nothing is detected or switched automatically.
+
+When every connection of the serving side is suspended, the configuration reads `suspended` (`org_connection` / `own_connection`) and its models are refused like those of a configuration with no connection.
+
+### Which connection served
+
+A run carries the name of the connection it was launched on (`model_connection_label`), and a chat reply shows it beside the model. Both are `null` or absent for a built-in or aliased model, whose backing is not shown.
 
 Aliased models live only in `organization` configurations (`409 model_config_provided_by_members` otherwise). A model whose configuration holds no connection that can serve the caller is refused. The public LLM proxy never uses a subscription.
 

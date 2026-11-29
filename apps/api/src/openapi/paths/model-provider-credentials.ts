@@ -202,6 +202,7 @@ export const modelProviderCredentialsPaths = {
                     owner_name: null,
                     allowed_actions: ["edit", "delete", "test"],
                     config_id: "0f1e2d3c-4b5a-4968-8776-655443322110",
+                    suspended: false,
                     serves_model_ids: [],
                     created_by: "usr_cm3abc123",
                     createdAt: "2026-01-10T08:00:00Z",
@@ -585,6 +586,11 @@ export const modelProviderCredentialsPaths = {
               properties: {
                 label: { type: "string", minLength: 1 },
                 api_key: { type: "string", minLength: 1 },
+                suspended: {
+                  type: "boolean",
+                  description:
+                    "`true` sets the connection aside: it serves no call and the next connection of its configuration does. `false` resumes it.",
+                },
               },
               additionalProperties: false,
             },

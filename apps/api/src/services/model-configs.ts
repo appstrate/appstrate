@@ -623,6 +623,7 @@ async function describeConfigs(
         configId: modelProviderCredentials.configId,
         ownerUserId: modelProviderCredentials.ownerUserId,
         needsReconnection: modelProviderCredentials.needsReconnection,
+        suspended: modelProviderCredentials.suspended,
       })
       .from(modelProviderCredentials)
       .where(
@@ -660,8 +661,10 @@ async function describeConfigs(
   ]);
   const stateOf = (configId: string, ownerUserId: string | null): ModelConfigConnectionState => {
     const mine = stateRows.filter((c) => c.configId === configId && c.ownerUserId === ownerUserId);
-    if (mine.some((c) => !c.needsReconnection)) return "active";
-    return mine.length > 0 ? "needs_reconnection" : "none";
+    const inService = mine.filter((c) => !c.suspended);
+    if (inService.some((c) => !c.needsReconnection)) return "active";
+    if (inService.length > 0) return "needs_reconnection";
+    return mine.length > 0 ? "suspended" : "none";
   };
   const personalOf = new Map(personalCounts.map((r) => [r.configId, r.members]));
   const modelsOf = new Map(modelCounts.map((r) => [r.configId, r.models]));

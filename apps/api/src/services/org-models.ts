@@ -255,18 +255,19 @@ type InferenceCredentials = NonNullable<Awaited<ReturnType<typeof loadInferenceC
 
 /**
  * What a connection can do for inference now: serve (`creds`), nothing because it is dead
- * but still listed (`dead`: revoked grant, blob that no longer decrypts), or nothing for a
- * reason a reconnect does not fix (`unavailable`: its row or provider is gone, or a key
- * this process lacks). `strict` turns a missing key on an ORGANIZATION connection into the
+ * but still listed (`dead`: revoked grant, blob that no longer decrypts), nothing until it is
+ * resumed (`suspended`), or nothing for a reason a reconnect does not fix (`unavailable`: its
+ * row or provider is gone, or a key this process lacks). `strict` turns a missing key on an ORGANIZATION connection into the
  * 503 it is; on a personal one it is skipped and logged, the payer's next one serving.
  */
-type ConnectionState = { creds: InferenceCredentials } | "dead" | "unavailable";
+type ConnectionState = { creds: InferenceCredentials } | "dead" | "suspended" | "unavailable";
 
 async function connectionState(
   orgId: string,
-  connection: Pick<ConnectionCandidate, "id" | "ownerUserId">,
+  connection: Pick<ConnectionCandidate, "id" | "ownerUserId" | "suspended">,
   strict: boolean,
 ): Promise<ConnectionState> {
+  if (connection.suspended) return "suspended";
   try {
     const creds = await loadInferenceCredentials(orgId, connection.id);
     if (creds) return { creds };
@@ -289,6 +290,8 @@ interface ServingOutcome<T extends ConnectionCandidate> {
   deadOrg: boolean;
   /** Some SUBSCRIPTION candidate is dead but listed: a reconnect of it would serve. */
   deadSubscription: boolean;
+  /** Some candidate is suspended: resuming it would serve. */
+  suspended: boolean;
 }
 
 /** The first ranked candidate that serves, and what the others say when none does. */
@@ -299,18 +302,26 @@ async function pickServing<T extends ConnectionCandidate>(
   let dead = false;
   let deadOrg = false;
   let deadSubscription = false;
+  let suspended = false;
   for (const connection of ranked) {
     const s = await state(connection);
     if (typeof s === "object") {
-      return { served: { connection, creds: s.creds }, dead, deadOrg, deadSubscription };
+      return {
+        served: { connection, creds: s.creds },
+        dead,
+        deadOrg,
+        deadSubscription,
+        suspended,
+      };
     }
+    if (s === "suspended") suspended = true;
     if (s === "dead") {
       dead = true;
       if (connection.ownerUserId === null) deadOrg = true;
       if (isOAuthModelProvider(connection.providerId)) deadSubscription = true;
     }
   }
-  return { served: null, dead, deadOrg, deadSubscription };
+  return { served: null, dead, deadOrg, deadSubscription, suspended };
 }
 
 /** The connections of these configurations of the org. */
@@ -326,6 +337,7 @@ async function listConfigConnections(
       providerId: modelProviderCredentials.providerId,
       ownerUserId: modelProviderCredentials.ownerUserId,
       createdAt: modelProviderCredentials.createdAt,
+      suspended: modelProviderCredentials.suspended,
       configId: modelConfigs.id,
     })
     .from(modelProviderCredentials)
@@ -1065,6 +1077,8 @@ export interface ResolvedModel extends Pick<
   payerUserId?: string;
   /** Set on an unserved model: one of the caller's subscription connections is dead, a reconnect would serve. */
   deadSubscription?: true;
+  /** Set on an unserved model: a connection that would serve the caller is suspended. */
+  suspendedConnection?: true;
   /** Set on an unserved model of a configuration: which side's connections would serve it. */
   providedBy?: ModelConfigProvidedBy;
   /**
@@ -1362,16 +1376,22 @@ export async function resolveModel(
 /**
  * Refuse a model no connection serves for this call. Its configuration's side and the payer
  * word the fix: a member adds their own connection to a `members` configuration, which serves
- * no call without a payer; an `organization` one needs an organization connection.
+ * no call without a payer; an `organization` one needs an organization connection. A suspended
+ * connection is resumed, not replaced.
  */
 export function requireBoundModel(model: ResolvedModel, payerUserId: string | null): BoundModel {
   if (model.credentialSource === null) {
+    const resume = model.suspendedConnection === true;
     throw conflict(
       "model_credential_required",
       model.providedBy !== "members"
-        ? `No organization connection serves model '${model.label}': ask an administrator to connect the organization to this model's configuration.`
+        ? resume
+          ? `The organization connection that serves model '${model.label}' is suspended: ask an administrator to resume it under Settings → Models.`
+          : `No organization connection serves model '${model.label}': ask an administrator to connect the organization to this model's configuration.`
         : payerUserId
-          ? `Model '${model.label}' is provided by each member's own connection, and you have none: add yours under Preferences → Models.`
+          ? resume
+            ? `Your connection that serves model '${model.label}' is suspended: resume it under Preferences → Models.`
+            : `Model '${model.label}' is provided by each member's own connection, and you have none: add yours under Preferences → Models.`
           : `Model '${model.label}' is provided by each member's own connection, and this call has no member to pay for it (a schedule, an API key, an end user or a delegated token): pick a model the organization provides.`,
     );
   }
@@ -1434,7 +1454,7 @@ export async function loadRunModel(
     }
     const state = await connectionState(
       orgId,
-      { id: credentialId, ownerUserId: binding.ownerUserId },
+      { id: credentialId, ownerUserId: binding.ownerUserId, suspended: binding.suspended },
       false,
     );
     return typeof state === "object"
@@ -1499,7 +1519,7 @@ async function resolveDbModel(
         `operator remove the configuration.`,
     );
   }
-  const { served, deadOrg, deadSubscription } = await serving(
+  const { served, deadOrg, deadSubscription, suspended } = await serving(
     orgId,
     row,
     payerUserId,
@@ -1526,6 +1546,7 @@ async function resolveDbModel(
     ...unserved,
     providedBy: row.providedBy,
     ...(deadSubscription ? { deadSubscription: true as const } : {}),
+    ...(suspended ? { suspendedConnection: true as const } : {}),
   };
 }
 

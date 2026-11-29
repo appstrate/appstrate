@@ -2447,6 +2447,7 @@
                   "end_user_name": null,
                   "api_key_name": null,
                   "schedule_name": null,
+                  "model_connection_label": null,
                   "connections_used": null,
                   "integrations_unbound": null,
                   "package_ephemeral": false,
@@ -2947,6 +2948,7 @@
                   "end_user_name": null,
                   "api_key_name": null,
                   "schedule_name": null,
+                  "model_connection_label": null,
                   "connections_used": null,
                   "integrations_unbound": null,
                   "package_ephemeral": true,
@@ -3852,6 +3854,7 @@
                   "end_user_name": null,
                   "api_key_name": null,
                   "schedule_name": "Weekday morning sort",
+                  "model_connection_label": null,
                   "connections_used": null,
                   "integrations_unbound": null,
                   "package_ephemeral": false,
@@ -4016,6 +4019,7 @@
                   "end_user_name": null,
                   "api_key_name": null,
                   "schedule_name": "Weekday morning sort",
+                  "model_connection_label": null,
                   "connections_used": null,
                   "integrations_unbound": null,
                   "package_ephemeral": false,
@@ -4262,6 +4266,7 @@
                   "end_user_name": null,
                   "api_key_name": null,
                   "schedule_name": null,
+                  "model_connection_label": null,
                   "connections_used": null,
                   "integrations_unbound": null,
                   "package_ephemeral": false,
@@ -15701,6 +15706,7 @@
                       "owner_name": null,
                       "allowed_actions": ["edit", "delete", "test"],
                       "config_id": "0f1e2d3c-4b5a-4968-8776-655443322110",
+                      "suspended": false,
                       "serves_model_ids": [],
                       "created_by": "usr_cm3abc123",
                       "createdAt": "2026-01-10T08:00:00Z",
@@ -16187,6 +16193,10 @@
                   "api_key": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "suspended": {
+                    "type": "boolean",
+                    "description": "`true` sets the connection aside: it serves no call and the next connection of its configuration does. `false` resumes it."
                   }
                 },
                 "additionalProperties": false
@@ -40909,6 +40919,7 @@
           "end_user_name",
           "api_key_name",
           "schedule_name",
+          "model_connection_label",
           "connections_used",
           "integrations_unbound",
           "package_ephemeral",
@@ -41141,6 +41152,10 @@
           "schedule_name": {
             "type": ["string", "null"],
             "description": "Name of the schedule that triggered the run"
+          },
+          "model_connection_label": {
+            "type": ["string", "null"],
+            "description": "Name of the model connection the run was launched on (`modelCredentialId`). `null` for a built-in or aliased model, and once that connection is deleted. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended."
           },
           "runner_name": {
             "type": ["string", "null"],
@@ -41964,6 +41979,7 @@
           "owner_name",
           "allowed_actions",
           "config_id",
+          "suspended",
           "serves_model_ids",
           "created_by",
           "createdAt",
@@ -42045,12 +42061,16 @@
             "format": "uuid",
             "description": "The model configuration this connection serves (`GET /api/model-configs`); `null` for a built-in credential."
           },
+          "suspended": {
+            "type": "boolean",
+            "description": "Set aside by whoever may `edit` it (`PATCH` with `suspended`): it serves no call and the next connection of its configuration does, until it is resumed. Its secret stays stored and refreshed, and `test` still reaches it. Always `false` on a built-in credential."
+          },
           "serves_model_ids": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "The ids of its configuration's models this connection can serve (its offer: a gateway serves any id, a subscription its catalog's). `[]` on a built-in credential."
+            "description": "The ids of its configuration's models this connection can serve (its offer: a gateway serves any id, a subscription its catalog's). `[]` on a built-in credential and on a suspended one."
           },
           "created_by": {
             "type": ["string", "null"]
@@ -42130,12 +42150,12 @@
           },
           "org_connection": {
             "type": "string",
-            "enum": ["active", "needs_reconnection", "none"],
-            "description": "`active` — a live organization connection; `needs_reconnection` — only dead ones; `none` — no organization connection."
+            "enum": ["active", "needs_reconnection", "suspended", "none"],
+            "description": "`active` — a live organization connection in service; `needs_reconnection` — the ones in service are all dead; `suspended` — every one is suspended; `none` — no organization connection."
           },
           "own_connection": {
             "type": "string",
-            "enum": ["active", "needs_reconnection", "none"],
+            "enum": ["active", "needs_reconnection", "suspended", "none"],
             "description": "The caller's own personal connections, read as `org_connection` reads the organization's, on a configuration provided by members only: `none` on one provided by the organization (a personal connection serves nothing there), and for a caller who pays with no personal connection (an API key, an end user)."
           },
           "personal_connection_count": {

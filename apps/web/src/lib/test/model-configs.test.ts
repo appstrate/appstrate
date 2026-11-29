@@ -16,6 +16,7 @@ import {
   connectChoices,
   connectionBody,
   connectionLabelBody,
+  connectionSuspendBody,
   connectionTestBody,
   connectionsOfConfig,
   createConfigBody,
@@ -29,6 +30,7 @@ import {
   providedByRefusalOf,
   repairableConnections,
   seedModelsBody,
+  servingPlaces,
   systemModels,
 } from "../model-configs.ts";
 
@@ -78,6 +80,10 @@ describe("configState", () => {
     expect(configState(modelConfigFixture({ org_connection: "needs_reconnection" }), [])).toBe(
       "reconnect",
     );
+  });
+
+  it("is suspended when every organization connection is set aside", () => {
+    expect(configState(modelConfigFixture({ org_connection: "suspended" }), [])).toBe("suspended");
   });
 
   it("is to connect without an organization connection, whatever members hold", () => {
@@ -261,6 +267,11 @@ describe("the request bodies", () => {
     });
   });
 
+  it("suspends or resumes a connection alone", () => {
+    expect(connectionSuspendBody(true)).toEqual({ suspended: true });
+    expect(connectionSuspendBody(false)).toEqual({ suspended: false });
+  });
+
   it("changes a key alone", () => {
     expect(keyUpdateBody(" sk-new ")).toEqual({ api_key: "sk-new" });
   });
@@ -399,6 +410,20 @@ describe("personalServing", () => {
     expect(personalServing(members, [])).toEqual({ by: "none" });
   });
 
+  it("skips the caller's suspended connection for their next one, as the server does", () => {
+    const suspended = { ...mine, suspended: true };
+    const next = { ...mine, id: "c_next" };
+    expect(personalServing(members, [suspended, next])).toMatchObject({
+      connection: next,
+      state: "active",
+    });
+    expect(personalServing(members, [suspended])).toEqual({
+      by: "mine",
+      connection: suspended,
+      state: "suspended",
+    });
+  });
+
   it("prefers a live subscription over a key, as the server does", () => {
     const key = { ...mine, id: "c_key" };
     const subscription = { ...mine, id: "c_sub", authMode: "oauth2" as const };
@@ -495,5 +520,44 @@ describe("connectionTestBody", () => {
         credentialId: "cred_1",
       }),
     ).toEqual({ providerId: "anthropic", config_id: "cfg_1", credentialId: "cred_1" });
+  });
+});
+
+describe("servingPlaces", () => {
+  const key = (id: string, over: Partial<Parameters<typeof connectionFixture>[0]> = {}) =>
+    connectionFixture({ id, ...over });
+
+  it("numbers the connections in service in the server's order", () => {
+    expect([...servingPlaces([key("a"), key("b"), key("c")])]).toEqual([
+      ["a", 1],
+      ["b", 2],
+      ["c", 3],
+    ]);
+  });
+
+  it("gives no place to a suspended or dead connection, and closes the gap", () => {
+    const places = servingPlaces([
+      key("a", { suspended: true }),
+      key("b"),
+      key("c", { needs_reconnection: true }),
+      key("d"),
+    ]);
+    expect([...places]).toEqual([
+      ["b", 1],
+      ["d", 2],
+    ]);
+  });
+
+  it("numbers nothing where a single connection is in service", () => {
+    expect(servingPlaces([key("a"), key("b", { suspended: true })]).size).toBe(0);
+  });
+
+  it("orders each member's own connections apart", () => {
+    const of = (id: string, owner: string) => key(id, { owner_type: "user", owner_id: owner });
+    const places = servingPlaces([of("a1", "u1"), of("b1", "u2"), of("a2", "u1")]);
+    expect([...places]).toEqual([
+      ["a1", 1],
+      ["a2", 2],
+    ]);
   });
 });

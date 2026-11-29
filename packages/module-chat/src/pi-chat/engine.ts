@@ -88,6 +88,8 @@ export interface PiChatInput {
    * names the model after the org row is gone; never resolved back to a model.
    */
   modelLabel: string;
+  /** Name of the model connection that serves the turn, frozen the same way; absent when unnamed. */
+  connectionLabel?: string;
   orgId: string;
   userId: string;
   /** Chat session the turn belongs to (null for an ephemeral, unpersisted turn). */
@@ -753,6 +755,7 @@ export function runPiChat(input: PiChatInput): Response {
           ...(mapper.lastToolName() ? { lastToolName: mapper.lastToolName() } : {}),
           modelId: input.presetId,
           modelLabel: input.modelLabel,
+          ...(input.connectionLabel ? { connectionLabel: input.connectionLabel } : {}),
           ...(input.requestId ? { requestId: input.requestId } : {}),
           ...turnContextOf(meta, contextMeasure, anchors),
         });
@@ -797,6 +800,7 @@ export function runPiChat(input: PiChatInput): Response {
             ...(mapper.lastToolName() ? { lastToolName: mapper.lastToolName() } : {}),
             modelId: input.presetId,
             modelLabel: input.modelLabel,
+            ...(input.connectionLabel ? { connectionLabel: input.connectionLabel } : {}),
             ...(input.requestId ? { requestId: input.requestId } : {}),
             ...turnContextOf(mapper.result(), contextMeasure, anchors),
           });

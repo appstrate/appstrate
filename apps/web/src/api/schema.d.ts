@@ -7099,15 +7099,15 @@ export interface components {
                 auth_mode: "api_key" | "oauth2";
             }[];
             /**
-             * @description `active` — a live organization connection; `needs_reconnection` — only dead ones; `none` — no organization connection.
+             * @description `active` — a live organization connection in service; `needs_reconnection` — the ones in service are all dead; `suspended` — every one is suspended; `none` — no organization connection.
              * @enum {string}
              */
-            org_connection: "active" | "needs_reconnection" | "none";
+            org_connection: "active" | "needs_reconnection" | "suspended" | "none";
             /**
              * @description The caller's own personal connections, read as `org_connection` reads the organization's, on a configuration provided by members only: `none` on one provided by the organization (a personal connection serves nothing there), and for a caller who pays with no personal connection (an API key, an end user).
              * @enum {string}
              */
-            own_connection: "active" | "needs_reconnection" | "none";
+            own_connection: "active" | "needs_reconnection" | "suspended" | "none";
             /** @description The number of distinct members holding at least one personal connection of this configuration, whatever its `provided_by` (on one provided by the organization they serve nothing); `null` unless the caller holds `model-provider-credentials:read`. */
             personal_connection_count: number | null;
             /** @description The number of distinct agents a switched-on space placement pins on a model of this configuration (the agent's model in that space; a switched-off placement is excluded); `null` unless the caller holds `model-provider-credentials:read`. */
@@ -7202,7 +7202,9 @@ export interface components {
              * @description The model configuration this connection serves (`GET /api/model-configs`); `null` for a built-in credential.
              */
             config_id: string | null;
-            /** @description The ids of its configuration's models this connection can serve (its offer: a gateway serves any id, a subscription its catalog's). `[]` on a built-in credential. */
+            /** @description Set aside by whoever may `edit` it (`PATCH` with `suspended`): it serves no call and the next connection of its configuration does, until it is resumed. Its secret stays stored and refreshed, and `test` still reaches it. Always `false` on a built-in credential. */
+            suspended: boolean;
+            /** @description The ids of its configuration's models this connection can serve (its offer: a gateway serves any id, a subscription its catalog's). `[]` on a built-in credential and on a suspended one. */
             serves_model_ids: string[];
             created_by: string | null;
             /** Format: date-time */
@@ -7998,6 +8000,8 @@ export interface components {
             api_key_name: string | null;
             /** @description Name of the schedule that triggered the run */
             schedule_name: string | null;
+            /** @description Name of the model connection the run was launched on (`modelCredentialId`). `null` for a built-in or aliased model, and once that connection is deleted. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended. */
+            model_connection_label: string | null;
             /** @description Human-friendly label for the runner that triggered the run — CLI host (`os.hostname()`), GitHub Action workflow, or whatever the caller passes via `X-Appstrate-Runner-Name`. Stamped at INSERT and never updated. */
             runner_name: string | null;
             /** @description Free-form classifier driving the dashboard icon (`cli`, `github-action`, …). Sourced from `X-Appstrate-Runner-Kind` or inferred from the auth context. */
@@ -10006,6 +10010,7 @@ export interface operations {
                      *       "end_user_name": null,
                      *       "api_key_name": null,
                      *       "schedule_name": null,
+                     *       "model_connection_label": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -19493,6 +19498,7 @@ export interface operations {
                      *             "test"
                      *           ],
                      *           "config_id": "0f1e2d3c-4b5a-4968-8776-655443322110",
+                     *           "suspended": false,
                      *           "serves_model_ids": [],
                      *           "created_by": "usr_cm3abc123",
                      *           "createdAt": "2026-01-10T08:00:00Z",
@@ -19892,6 +19898,8 @@ export interface operations {
                 "application/json": {
                     label?: string;
                     api_key?: string;
+                    /** @description `true` sets the connection aside: it serves no call and the next connection of its configuration does. `false` resumes it. */
+                    suspended?: boolean;
                 };
             };
         };
@@ -24630,6 +24638,7 @@ export interface operations {
                      *       "end_user_name": null,
                      *       "api_key_name": null,
                      *       "schedule_name": "Weekday morning sort",
+                     *       "model_connection_label": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -28267,6 +28276,7 @@ export interface operations {
                      *       "end_user_name": null,
                      *       "api_key_name": null,
                      *       "schedule_name": null,
+                     *       "model_connection_label": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": true,
@@ -28737,6 +28747,7 @@ export interface operations {
                      *       "end_user_name": null,
                      *       "api_key_name": null,
                      *       "schedule_name": "Weekday morning sort",
+                     *       "model_connection_label": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -28846,6 +28857,7 @@ export interface operations {
                      *       "end_user_name": null,
                      *       "api_key_name": null,
                      *       "schedule_name": null,
+                     *       "model_connection_label": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,

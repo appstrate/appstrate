@@ -80,9 +80,16 @@ export async function resolveChatModel(
     return { subscription: true, needsReconnection: true };
   }
 
+  // The connection that serves the turn, named for the transcript; an alias hides its backing.
+  const connectionLabel =
+    resolved.credentialId && !resolved.aliased
+      ? (await loadCredentialBinding(orgId, resolved.credentialId))?.label
+      : undefined;
+  const named = connectionLabel ? { connectionLabel } : {};
+
   const provider = getModelProvider(resolved.providerId);
   if (!provider || provider.authMode !== "oauth2") {
-    return { subscription: false };
+    return { subscription: false, ...named };
   }
 
   // Fail-closed on an aliased oauth-subscription row. Such a row
@@ -131,6 +138,7 @@ export async function resolveChatModel(
       credentialId,
       accessToken: token.accessToken,
     },
+    ...named,
   };
 }
 

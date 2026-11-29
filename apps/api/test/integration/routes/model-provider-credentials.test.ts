@@ -12,6 +12,8 @@ import {
 import {
   corruptCredentialBlob,
   seedModelConfigFor,
+  seedOrgModel,
+  seedOrgModelProviderKey,
   seedOrgModelProviderOAuth,
 } from "../../helpers/seed.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
@@ -209,6 +211,40 @@ describe("Model Provider Keys API", () => {
       const body = (await res.json()) as any;
       expect(body.data).toBeArray();
       // May include system model provider keys loaded at boot — just verify shape
+    });
+
+    it("lists a configuration's connections in the order they are tried", async () => {
+      const configId = await seedModelConfigFor(ctx.orgId, "openai", null, "organization");
+      const at = (day: number) => new Date(`2026-01-0${day}`);
+      const seedKey = async (label: string, day: number) => {
+        const row = await seedOrgModelProviderKey({
+          orgId: ctx.orgId,
+          providerId: "openai",
+          label,
+          configId,
+        });
+        await db
+          .update(modelProviderCredentials)
+          .set({ createdAt: at(day) })
+          .where(eq(modelProviderCredentials.id, row.id));
+      };
+      // Inserted newest first, the subscription last: the order cannot come from insertion.
+      await seedKey("Newer key", 3);
+      await seedKey("Older key", 1);
+      await seedOrgModelProviderOAuth({
+        orgId: ctx.orgId,
+        providerId: "test-oauth",
+        label: "Subscription",
+        configId,
+      });
+
+      const res = await app.request("/api/model-provider-credentials", {
+        headers: authHeaders(ctx),
+      });
+      const body = (await res.json()) as any;
+      expect(
+        body.data.filter((c: any) => c.config_id === configId).map((c: any) => c.label),
+      ).toEqual(["Subscription", "Older key", "Newer key"]);
     });
 
     it("returns 401 without authentication", async () => {
@@ -512,6 +548,79 @@ describe("Model Provider Keys API", () => {
           ),
         );
       expect(audit?.after).toEqual({ label: "Updated Label", rotated: true });
+    });
+
+    it("suspends and resumes a connection, audited, without touching its secret", async () => {
+      const key = await seedOrgModelProviderKey({
+        orgId: ctx.orgId,
+        providerId: "openai",
+        label: "Key",
+        apiKey: "sk-org",
+      });
+      const model = await seedOrgModel({
+        orgId: ctx.orgId,
+        configId: key.configId!,
+        label: "GPT",
+        modelId: "gpt-5.5",
+        enabled: true,
+      });
+      const patch = (suspended: boolean) =>
+        app.request(`/api/model-provider-credentials/${key.id}`, {
+          method: "PATCH",
+          headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+          body: JSON.stringify({ suspended }),
+        });
+
+      const suspended = await patch(true);
+      expect(suspended.status).toBe(200);
+      expect(await suspended.json()).toMatchObject({
+        id: key.id,
+        suspended: true,
+        serves_model_ids: [],
+        needs_reconnection: false,
+      });
+      const configs = await app.request("/api/model-configs", { headers: authHeaders(ctx) });
+      expect(((await configs.json()) as any).data[0]).toMatchObject({
+        id: key.configId,
+        org_connection: "suspended",
+      });
+      const [audit] = await db
+        .select({ after: auditEvents.after })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.action, "model_provider_credential.updated"),
+            eq(auditEvents.resourceId, key.id),
+          ),
+        );
+      expect(audit?.after).toEqual({ suspended: true });
+
+      const resumed = await patch(false);
+      expect(await resumed.json()).toMatchObject({
+        suspended: false,
+        serves_model_ids: [model.id],
+      });
+      const [stored] = await db
+        .select({ blob: modelProviderCredentials.credentialsEncrypted })
+        .from(modelProviderCredentials)
+        .where(eq(modelProviderCredentials.id, key.id));
+      expect(stored?.blob).toBe(key.credentialsEncrypted);
+    });
+
+    it("hides an organization connection from a member who tries to suspend it", async () => {
+      const key = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
+      const member = await memberContext(ctx, "member");
+      const res = await app.request(`/api/model-provider-credentials/${key.id}`, {
+        method: "PATCH",
+        headers: authHeaders(member, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ suspended: true }),
+      });
+      expect(res.status).toBe(404);
+      const [stored] = await db
+        .select({ suspended: modelProviderCredentials.suspended })
+        .from(modelProviderCredentials)
+        .where(eq(modelProviderCredentials.id, key.id));
+      expect(stored?.suspended).toBe(false);
     });
   });
 

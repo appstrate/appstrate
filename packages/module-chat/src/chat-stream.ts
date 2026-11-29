@@ -943,6 +943,9 @@ export async function handleChatStream(
         // `label ?? modelId`), so the transcript and the composer never
         // disagree about what the model is called.
         modelLabel: chosen.label ?? chosen.modelId,
+        ...("connectionLabel" in subscription && subscription.connectionLabel
+          ? { connectionLabel: subscription.connectionLabel }
+          : {}),
         orgId,
         userId: user.id,
         chatSessionId,

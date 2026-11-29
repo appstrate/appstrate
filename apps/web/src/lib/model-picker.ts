@@ -20,6 +20,7 @@ export function pickerCredentials(
     configId: credential.config_id,
     subscription: credential.authMode === "oauth2",
     needsReconnection: credential.needs_reconnection === true,
+    suspended: credential.suspended,
     modelIds: credential.serves_model_ids,
   }));
 }

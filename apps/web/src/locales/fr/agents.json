@@ -430,6 +430,7 @@
   "run.infoCompletedAt": "Terminé",
   "run.infoUsage": "Utilisation",
   "run.usageModel": "Modèle",
+  "run.usageConnection": "Connexion du modèle",
   "run.usageLive": "En direct",
   "run.usageContext": "Contexte",
   "run.contextGaugeAria": "Contexte utilisé sur la fenêtre du modèle",
