@@ -34,6 +34,7 @@ import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
 import { usePageBreadcrumb } from "../hooks/use-overlay-breadcrumb";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
+import { SETTINGS_INDEX } from "../lib/route-access";
 import { useCurrentOrgId } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
@@ -923,6 +924,28 @@ export function PanelTitleBlock() {
  * since the shell preloads the overlays on intent.
  */
 export function OverlayPanelSkeleton({ list }: { list?: boolean }) {
+  const { pathname } = useLocation();
+  // A settings scope's index is, on a phone, the list of sections; from `md` up it lands on a page.
+  const sectionList = !list && Object.values(SETTINGS_INDEX).some((index) => index === pathname);
+  const page = list ? (
+    <>
+      {/* The catalogue's kinds as chips, which stand in for its rail on a phone. */}
+      <div className="-mx-6 mb-6 flex gap-2 overflow-hidden px-6 md:hidden" aria-hidden>
+        {Array.from({ length: 3 }, (_, i) => (
+          <Skeleton key={i} className="h-11 w-28 shrink-0 rounded-full" />
+        ))}
+      </div>
+      <PanelTitleBlock />
+      <Waiting>
+        <CollectionBlocks frameless columns />
+      </Waiting>
+    </>
+  ) : (
+    <>
+      <PanelTitleBlock />
+      <SettingsSkeleton />
+    </>
+  );
   return (
     <>
       <aside className="bg-sidebar border-sidebar-border flex w-56 shrink-0 flex-col gap-2 border-r p-3 max-md:hidden">
@@ -933,13 +956,27 @@ export function OverlayPanelSkeleton({ list }: { list?: boolean }) {
       {/* `PanelLayout`'s pane: its band (`py-3` around a `min-h-8` line) leaves 57px above the
           page, whose title row is `mb-6 min-h-9`. */}
       <div className="min-w-0 flex-1 p-6 pt-[57px]">
-        <PanelTitleBlock />
-        {list ? (
-          <Waiting>
-            <CollectionBlocks frameless columns />
-          </Waiting>
+        {sectionList ? (
+          <>
+            {/* The settings layout's list of sections: its title, then each group's rows. */}
+            <div className="md:hidden" aria-hidden>
+              <PanelTitleBlock />
+              {Array.from({ length: 2 }, (_, group) => (
+                <div key={group} className="py-3">
+                  <Skeleton className="mb-2 h-3 w-24" />
+                  {Array.from({ length: 5 }, (_, i) => (
+                    <div key={i} className="flex h-11 items-center gap-3 px-2">
+                      <Skeleton className="size-4 shrink-0 rounded-sm" />
+                      <Skeleton className="h-3.5 w-3/5" />
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <div className="max-md:hidden">{page}</div>
+          </>
         ) : (
-          <SettingsSkeleton />
+          page
         )}
       </div>
     </>
