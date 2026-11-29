@@ -22,10 +22,10 @@ import {
   anthropicRow,
   deleteCredential,
   helperRedeem,
-  provideModelByMembers,
   openPairingModal,
   readStore,
 } from "../../helpers/pairing.ts";
+import { provideModelByMembers } from "../../helpers/models.ts";
 
 test.describe("OAuth Model Providers — pairing survives modal close @smoke", () => {
   test("closing the modal mid-flow does not drop the connection", async ({

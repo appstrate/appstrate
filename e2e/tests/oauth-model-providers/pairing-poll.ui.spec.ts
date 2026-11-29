@@ -30,10 +30,10 @@ import {
   deleteCredential,
   helperRedeem,
   helperRedeemRefused,
-  provideModelByMembers,
   openPairingModal,
   readStore,
 } from "../../helpers/pairing.ts";
+import { provideModelByMembers } from "../../helpers/models.ts";
 
 const MINT_PATH = "/api/model-providers-oauth/pairing";
 /** The status poll alone: neither the mint (`/pairing`) nor `/pair/redeem` match. */

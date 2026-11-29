@@ -15,7 +15,8 @@
 import type { Page, Request } from "@playwright/test";
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { activatePackageInSpace, createAgent, createSpace } from "../../helpers/seed.ts";
-import { createOverviewContext, seedModel } from "../../helpers/overview.ts";
+import { createOverviewContext } from "../../helpers/overview.ts";
+import { seedModel } from "../../helpers/models.ts";
 
 const spaceOf = (request: Request) => request.headers()["x-space-id"];
 const pathOf = (request: Request) => decodeURIComponent(new URL(request.url()).pathname);

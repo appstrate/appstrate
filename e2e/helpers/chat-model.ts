@@ -8,6 +8,7 @@
 import { createServer } from "node:http";
 import { expect, type Page } from "@playwright/test";
 import type { ApiClient } from "./api-client.ts";
+import { seedGateway } from "./models.ts";
 
 interface ChatCompletionBody {
   model: string;
@@ -78,20 +79,13 @@ export async function withLocalChatModel<T>(
     const address = provider.address();
     if (!address || typeof address === "string") throw new Error("Expected local provider port");
     // A gateway's endpoint belongs to its configuration; the key joins it.
-    const config = await apiClient.post("/model-configs", {
-      provider_id: "openai-compatible",
-      base_url: `http://127.0.0.1:${address.port}/v1`,
+    const { configId } = await seedGateway(apiClient, {
+      baseUrl: `http://127.0.0.1:${address.port}/v1`,
+      apiKey: key,
     });
-    expect(config.status()).toBe(201);
-    const credential = await apiClient.post("/model-provider-credentials", {
-      providerId: "openai-compatible",
-      api_key: key,
-      config_id: (await config.json()).id,
-    });
-    expect(credential.status()).toBe(201);
     const model = await apiClient.post("/models", {
       modelId,
-      config_id: (await credential.json()).config_id,
+      config_id: configId,
       input,
       cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
     });

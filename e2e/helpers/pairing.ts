@@ -10,8 +10,8 @@ import { expect, type APIResponse, type Locator, type Page } from "@playwright/t
 import type { ApiClient } from "./api-client.ts";
 
 /**
- * A personal subscription is added from Preferences › Models, on the row of the configuration it
- * joins (« Connecter », then the subscription in its menu).
+ * A personal subscription is added from Preferences › « Mes clés de modèles », on the row of the
+ * configuration it joins (« Connecter », then the subscription in its menu).
  */
 export const SETTINGS_PATH = "/preferences/models";
 export const STORAGE_KEY = "appstrate:web:pendingPairings";
@@ -44,23 +44,6 @@ export function anthropicRow(page: Page): Locator {
 
 export function credentialDialog(page: Page): Locator {
   return page.getByRole("dialog", { name: CREDENTIAL_DIALOG });
-}
-
-/**
- * A personal subscription joins only a configuration each member provides: make sure the family
- * of the pairing's provider has one (a `409 model_config_exists` means it already exists).
- */
-export async function provideModelByMembers(apiClient: ApiClient): Promise<void> {
-  const created = await apiClient.post("/model-configs", {
-    provider_id: PROVIDER_ID,
-    provided_by: "members",
-  });
-  expect([201, 409]).toContain(created.status());
-  if (created.status() === 409) {
-    const id = (await created.json()).existing_config_id as string;
-    const changed = await apiClient.patch(`/model-configs/${id}`, { provided_by: "members" });
-    expect(changed.status(), await changed.text()).toBe(200);
-  }
 }
 
 /**

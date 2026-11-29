@@ -10,40 +10,19 @@
  */
 
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
-import { MODELS_SETTINGS_PATH, SAVE, configRow, listModels } from "../../helpers/models.ts";
+import {
+  MODELS_SETTINGS_PATH,
+  SAVE,
+  configRow,
+  listModels,
+  provideModelByMembers,
+  seedModel,
+} from "../../helpers/models.ts";
 import { createOrgOnlyClient, type ApiClient } from "../../helpers/api-client.ts";
 import { registerUser } from "../../helpers/seed.ts";
 
-/** Two ids the catalog carries for Anthropic (neither is described by the spec). */
-const FIRST_MODEL = "claude-sonnet-4-5-20250929";
+/** An id the catalog carries for Anthropic, beside the one `seedModel` adds. */
 const SECOND_MODEL = "claude-opus-4-7";
-
-/** Anthropic's configuration, an organization key under it, and two of its models. */
-async function seedAnthropic(
-  apiClient: Pick<ApiClient, "post" | "get">,
-): Promise<{ configId: string }> {
-  const key = await apiClient.post("/model-provider-credentials", {
-    providerId: "anthropic",
-    api_key: "sk-ant-e2e",
-  });
-  expect(key.status(), await key.text()).toBe(201);
-  const configId = (await key.json()).config_id as string;
-  for (const modelId of [FIRST_MODEL, SECOND_MODEL]) {
-    const model = await apiClient.post("/models", { modelId, config_id: configId });
-    expect(model.status(), await model.text()).toBe(201);
-  }
-  return { configId };
-}
-
-/** Anthropic's configuration, each member providing the connection, with no connection yet. */
-async function seedAnthropicByMembers(apiClient: Pick<ApiClient, "post">): Promise<string> {
-  const created = await apiClient.post("/model-configs", {
-    provider_id: "anthropic",
-    provided_by: "members",
-  });
-  expect(created.status(), await created.text()).toBe(201);
-  return (await created.json()).id as string;
-}
 
 async function configuration(
   apiClient: Pick<ApiClient, "get">,
@@ -65,7 +44,9 @@ test.describe("Model settings — UI", () => {
     authedPage: page,
     apiClient,
   }) => {
-    await seedAnthropic(apiClient);
+    const { configId } = await seedModel(apiClient);
+    const second = await apiClient.post("/models", { modelId: SECOND_MODEL, config_id: configId });
+    expect(second.status(), await second.text()).toBe(201);
     const before = (await listModels(apiClient)).filter((m) => m.source !== "built-in");
     const current = before.find((m) => m.is_default === true);
     const target = before.find((m) => m.is_default !== true);
@@ -92,7 +73,7 @@ test.describe("Model settings — UI", () => {
     authedPage: page,
     apiClient,
   }) => {
-    const configId = await seedAnthropicByMembers(apiClient);
+    const configId = await provideModelByMembers(apiClient);
     const own = await apiClient.post("/model-provider-credentials", {
       providerId: "anthropic",
       api_key: "sk-ant-own-e2e",
@@ -139,7 +120,7 @@ test.describe("Model settings — UI", () => {
     orgOnlyClient,
   }) => {
     const orgId = browserCtx.org.orgId;
-    const configId = await seedAnthropicByMembers(apiClient);
+    const configId = await provideModelByMembers(apiClient);
 
     const member = await registerUser(request);
     const invited = await orgOnlyClient.post(`/orgs/${orgId}/members`, {

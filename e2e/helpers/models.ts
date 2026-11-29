@@ -95,3 +95,86 @@ export async function listModels(
   expect(res.status()).toBe(200);
   return (await res.json()).data as Array<Record<string, unknown>>;
 }
+
+/** The model `seedModel` adds unless told otherwise (a catalog id of Anthropic). */
+const DEFAULT_SEED_MODEL = "claude-sonnet-4-5-20250929";
+
+/**
+ * Anthropic's configuration, an organization key under it and one of its models, so « Lancer »
+ * is not held back for want of one. Nothing reaches the provider: the key is a row, never used.
+ * `id` is the model's preset id (`PATCH /api/models/{id}`), `credentialId` the key's.
+ */
+export async function seedModel(
+  apiClient: Pick<ApiClient, "post">,
+  modelId: string = DEFAULT_SEED_MODEL,
+): Promise<{ credentialId: string; configId: string; id: string; modelId: string }> {
+  const credential = await apiClient.post("/model-provider-credentials", {
+    providerId: "anthropic",
+    api_key: "sk-ant-e2e",
+  });
+  expect(credential.status(), await credential.text()).toBe(201);
+  const { id: credentialId, config_id: configId } = (await credential.json()) as {
+    id: string;
+    config_id: string;
+  };
+  const model = await apiClient.post("/models", { modelId, config_id: configId });
+  expect(model.status(), await model.text()).toBe(201);
+  return { credentialId, configId, id: (await model.json()).id as string, modelId };
+}
+
+/**
+ * A gateway configuration (OpenAI-compatible) with its organization key. Without a `baseUrl` it
+ * sits on a host no registry entry knows, one per label (a configuration is one per endpoint).
+ */
+export async function seedGateway(
+  apiClient: Pick<ApiClient, "post">,
+  options: { baseUrl?: string; apiKey?: string; label?: string } = {},
+): Promise<{ configId: string; keyId: string; keyLabel: string; label: string }> {
+  const { apiKey = "e2e-key", label = `Gateway ${Date.now()}` } = options;
+  const baseUrl =
+    options.baseUrl ?? `https://${label.toLowerCase().replace(/\W+/g, "-")}.internal.test/v1`;
+  const config = await apiClient.post("/model-configs", {
+    provider_id: "openai-compatible",
+    base_url: baseUrl,
+    label,
+  });
+  expect(config.status(), await config.text()).toBe(201);
+  const configId = (await config.json()).id as string;
+  const key = await apiClient.post("/model-provider-credentials", {
+    providerId: "openai-compatible",
+    api_key: apiKey,
+    config_id: configId,
+  });
+  expect(key.status(), await key.text()).toBe(201);
+  const { id: keyId, label: keyLabel } = (await key.json()) as { id: string; label: string };
+  return { configId, keyId, keyLabel, label };
+}
+
+/** Settings › Models with the row of the configuration `label` open; resolves to the row. */
+export async function openConfigRow(page: Page, label: string): Promise<Locator> {
+  await page.goto(MODELS_SETTINGS_PATH);
+  const row = configRow(page, label);
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: `Ouvrir « ${label} »` }).click();
+  return row;
+}
+
+/**
+ * Anthropic's configuration with each member providing the connection (`provided_by: "members"`)
+ * and no connection yet; returns its id. An Anthropic configuration the org already has is
+ * switched to it (`409 model_config_exists` names it).
+ */
+export async function provideModelByMembers(
+  apiClient: Pick<ApiClient, "post" | "patch">,
+): Promise<string> {
+  const created = await apiClient.post("/model-configs", {
+    provider_id: "anthropic",
+    provided_by: "members",
+  });
+  expect([201, 409]).toContain(created.status());
+  if (created.status() === 201) return (await created.json()).id as string;
+  const id = (await created.json()).existing_config_id as string;
+  const changed = await apiClient.patch(`/model-configs/${id}`, { provided_by: "members" });
+  expect(changed.status(), await changed.text()).toBe(200);
+  return id;
+}

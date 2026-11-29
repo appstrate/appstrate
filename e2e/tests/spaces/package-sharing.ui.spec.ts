@@ -25,6 +25,7 @@ import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { createAgent, createSpace, registerUser, type AuthResult } from "../../helpers/seed.ts";
 import { createApiClient } from "../../helpers/api-client.ts";
+import { seedModel } from "../../helpers/models.ts";
 import { selectOption } from "../../helpers/select.ts";
 import { E2E_BASE_URL } from "../../helpers/base-url.ts";
 
@@ -79,16 +80,7 @@ test("an admin offers an agent to the organization, a guest adds it to their spa
   // `model_not_configured` otherwise), and this test reads `version_ref` off
   // that row. Nothing here reaches the provider: the run is accepted and then
   // fails in the background, which is all the version assertions need.
-  const credential = await apiClient.post("/model-provider-credentials", {
-    providerId: "anthropic",
-    api_key: "sk-ant-e2e",
-  });
-  expect(credential.status(), await credential.text()).toBe(201);
-  const model = await apiClient.post("/models", {
-    modelId: "claude-sonnet-4-5-20250929",
-    config_id: (await credential.json()).config_id,
-  });
-  expect(model.status(), await model.text()).toBe(201);
+  await seedModel(apiClient);
 
   // A GUEST: invited for exactly one thing, with no space assignment.
   const guest: AuthResult = await registerUser(request, {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
-import { seedModel } from "../../helpers/overview.ts";
+import { seedModel } from "../../helpers/models.ts";
 
 test("a refused launch picks up an external activation when its tab regains visibility", async ({
   authedPage: page,

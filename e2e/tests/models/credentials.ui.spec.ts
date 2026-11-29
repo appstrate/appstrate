@@ -9,54 +9,24 @@
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
-import { MODELS_SETTINGS_PATH, configRow } from "../../helpers/models.ts";
-import type { ApiClient } from "../../helpers/api-client.ts";
-import type { Locator, Page } from "@playwright/test";
+import {
+  MODELS_SETTINGS_PATH,
+  configRow,
+  openConfigRow,
+  seedGateway,
+  seedModel,
+} from "../../helpers/models.ts";
 
 const DELETE = "Supprimer";
-const MODEL_ID = "claude-sonnet-4-5-20250929";
-
-type Client = Pick<ApiClient, "post" | "get">;
-
-/** A gateway configuration on a host no registry entry knows, with its organization key. */
-async function seedGateway(
-  apiClient: Client,
-  label: string,
-): Promise<{ configId: string; keyId: string; keyLabel: string }> {
-  const config = await apiClient.post("/model-configs", {
-    provider_id: "openai-compatible",
-    base_url: `https://${label.toLowerCase().replace(/\W+/g, "-")}.internal.test/v1`,
-    label,
-  });
-  expect(config.status(), await config.text()).toBe(201);
-  const configId = (await config.json()).id as string;
-  const key = await apiClient.post("/model-provider-credentials", {
-    providerId: "openai-compatible",
-    api_key: "e2e-key",
-    config_id: configId,
-  });
-  expect(key.status(), await key.text()).toBe(201);
-  const { id, label: keyLabel } = (await key.json()) as { id: string; label: string };
-  return { configId, keyId: id, keyLabel };
-}
-
-async function openConfig(page: Page, label: string): Promise<Locator> {
-  await page.goto(MODELS_SETTINGS_PATH);
-  const row = configRow(page, label);
-  await expect(row).toBeVisible();
-  await row.getByRole("button", { name: `Ouvrir « ${label} »` }).click();
-  return row;
-}
 
 test.describe("Model configurations — UI", () => {
   test("shows a gateway's row, and its organization connection once open", async ({
     authedPage: page,
     apiClient,
   }) => {
-    const label = `Gateway ${Date.now()}`;
-    const { keyLabel } = await seedGateway(apiClient, label);
+    const { keyLabel, label } = await seedGateway(apiClient);
 
-    const row = await openConfig(page, label);
+    const row = await openConfigRow(page, label);
     await expect(row.getByText("Active", { exact: true }).first()).toBeVisible();
     await expect(row.getByTitle(keyLabel, { exact: true })).toBeVisible();
   });
@@ -65,21 +35,10 @@ test.describe("Model configurations — UI", () => {
     authedPage: page,
     apiClient,
   }) => {
-    const label = `Gateway ${Date.now()}`;
-    const { keyLabel } = await seedGateway(apiClient, label);
-    const anthropic = await apiClient.post("/model-provider-credentials", {
-      providerId: "anthropic",
-      api_key: "sk-ant-e2e",
-    });
-    expect(anthropic.status()).toBe(201);
-    const other = (await anthropic.json()) as { id: string; config_id: string };
-    const model = await apiClient.post("/models", {
-      modelId: MODEL_ID,
-      config_id: other.config_id,
-    });
-    expect(model.status()).toBe(201);
+    const { keyLabel, label } = await seedGateway(apiClient);
+    const other = await seedModel(apiClient);
 
-    const row = await openConfig(page, label);
+    const row = await openConfigRow(page, label);
     await row.getByRole("button", { name: `Actions de la connexion « ${keyLabel} »` }).click();
     await page.getByRole("menuitem", { name: DELETE }).click();
     const dialog = page.getByRole("alertdialog", { name: "Supprimer la connexion ?" });
@@ -92,12 +51,11 @@ test.describe("Model configurations — UI", () => {
     const keys = (await (await apiClient.get("/model-provider-credentials")).json()).data as Array<{
       id: string;
     }>;
-    expect(keys.find((k) => k.id === other.id)).toBeDefined();
+    expect(keys.find((k) => k.id === other.credentialId)).toBeDefined();
   });
 
   test("deletes a configuration with its connections", async ({ authedPage: page, apiClient }) => {
-    const label = `Gateway ${Date.now()}`;
-    const { configId, keyId } = await seedGateway(apiClient, label);
+    const { configId, keyId, label } = await seedGateway(apiClient);
 
     await page.goto(MODELS_SETTINGS_PATH);
     const row = configRow(page, label);

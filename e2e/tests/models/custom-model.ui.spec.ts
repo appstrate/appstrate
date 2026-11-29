@@ -1,28 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Adding a gateway configuration and its models from org settings → Modèles,
- * against a mock endpoint this spec serves itself.
- *
- * The service picker offers one "Endpoint personnalisé" row for every base-URL-
- * overridable registry entry; which of them it is becomes the "Type d'API"
- * question of the configuration form. Both shapes it can speak are exercised here —
- * OpenAI (`GET <baseUrl>/models`, `Authorization: Bearer`) and Anthropic
- * (`GET <baseUrl>/v1/models`, `x-api-key`), which is why the two tests type a
- * different base URL against the same mock.
- *
- * A new configuration has no key yet, so its model list detects with a key typed
- * for that one request; the organization's key is the flow's last step. One
- * detection describes every model the endpoint serves, so the list adds them as
- * a batch, every detected model ticked. That makes three things worth asserting
- * beyond "a model was saved" — adding several at once, a batch the server only
- * partly accepts, and a detection run through the configuration's saved key.
- *
- * The mock is a `node:http` server on 127.0.0.1 — Playwright runs under
- * Node, and a loopback endpoint is the only way to exercise discovery
- * without a real provider key. The platform's SSRF guard refuses loopback
- * unless the operator trusts it, so `playwright.config.ts` pins
- * `EGRESS_ALLOW_INTERNAL_HOSTS` for the API it launches.
+ * Adding a gateway configuration and its models from org settings → Modèles, against a mock
+ * endpoint this spec serves itself: an OpenAI-shaped listing (`GET <baseUrl>/models`, Bearer) and
+ * an Anthropic-shaped one (`GET <baseUrl>/v1/models`, `x-api-key`). A new configuration detects
+ * with a key typed for that one request; a saved one with its own. The mock is a loopback
+ * `node:http` server, which `playwright.config.ts` allows via `EGRESS_ALLOW_INTERNAL_HOSTS`.
  *
  * @tags @smoke
  */
@@ -32,13 +15,13 @@ import { test, expect } from "../../fixtures/browser.fixture.ts";
 import {
   SAVE,
   addConfiguration,
-  configRow,
   connectDialog,
   listModels,
   modelChoiceDialog,
   modelRow,
+  openConfigRow,
+  seedGateway,
 } from "../../helpers/models.ts";
-import type { ApiClient } from "../../helpers/api-client.ts";
 import type { Locator, Page } from "@playwright/test";
 
 const GOOD_KEY = "e2e-good-key";
@@ -47,8 +30,6 @@ const CUSTOM_ENDPOINT = "Endpoint personnalisé";
 /** Registry display names of the two custom-endpoint entries, the "Type d'API" options. */
 const OPENAI_TYPE = "OpenAI-compatible (custom)";
 const ANTHROPIC_TYPE = "Anthropic-compatible (custom)";
-/** The provider id behind {@link OPENAI_TYPE}, for a configuration seeded over the API. */
-const OPENAI_PROVIDER_ID = "openai-compatible";
 
 /**
  * What the default path serves. `gpt-4o` is described by Pi's model registry
@@ -61,14 +42,8 @@ const SERVED_CONTEXT = 32768;
 const ANTHROPIC_MODEL = "claude-x";
 
 /**
- * A second OpenAI-shaped path, serving one model the platform accepts and one
- * it must refuse: `POST /api/models/apply` rejects `maxTokens >= contextWindow`
- * (createModelSchema's canonical budget invariant), and both numbers come
- * straight from what the endpoint published. Nothing else about a discovered
- * model is refusable here — a model the configuration already has is refused
- * too (`model_already_added`, backed by `uq_org_models_config_model` on
- * `(config_id, model_id)`), but a listing never offers one, so the budget
- * invariant is what stands in for a partial failure.
+ * A second OpenAI-shaped path serving one model the platform accepts and one it refuses
+ * (`POST /api/models/apply` rejects `maxTokens >= contextWindow`).
  */
 const SPLIT_PATH = "/split/v1";
 const ADDABLE_MODEL = "local-small";
@@ -118,47 +93,27 @@ test.afterAll(async () => {
 });
 
 /**
- * Open « Ajouter une configuration » on the custom-endpoint path: which API shape and where it
- * lives; lands on the model list with `apiKey` typed in its one-request key field. The shape is
- * always picked explicitly: the pre-selected entry is whichever the registry lists first, which
- * is not something a test should depend on.
+ * Open « Ajouter une configuration » on the custom-endpoint path and land on the model list with
+ * `apiKey` typed in its one-request key field. Defaults: the OpenAI-shaped mock with its good key.
+ * The API shape is always picked explicitly (the pre-selected entry is whichever the registry
+ * lists first).
  */
 async function openCustomEndpointList(
   page: Page,
-  { baseUrl, apiKey, apiType }: { baseUrl: string; apiKey: string; apiType: string },
+  {
+    baseUrl = `${mockOrigin}/v1`,
+    apiKey = GOOD_KEY,
+    apiType = OPENAI_TYPE,
+  }: { baseUrl?: string; apiKey?: string; apiType?: string } = {},
 ): Promise<Locator> {
   const dialog = await addConfiguration(page, CUSTOM_ENDPOINT, { apiType, baseUrl });
   await dialog.locator("#model-choice-key").fill(apiKey);
   return dialog;
 }
 
-/** A gateway configuration seeded over the API, with its organization key. */
-async function seedGateway(
-  apiClient: Pick<ApiClient, "post">,
-  baseUrl: string,
-): Promise<{ configId: string; label: string }> {
-  const label = `Gateway ${Date.now()}`;
-  const config = await apiClient.post("/model-configs", {
-    provider_id: OPENAI_PROVIDER_ID,
-    base_url: baseUrl,
-    label,
-  });
-  expect(config.status(), await config.text()).toBe(201);
-  const configId = (await config.json()).id as string;
-  const key = await apiClient.post("/model-provider-credentials", {
-    providerId: OPENAI_PROVIDER_ID,
-    api_key: GOOD_KEY,
-    config_id: configId,
-  });
-  expect(key.status(), await key.text()).toBe(201);
-  return { configId, label };
-}
-
 /** Open a seeded configuration's row, then its model list. */
 async function openSavedList(page: Page, label: string): Promise<Locator> {
-  await page.goto("/org-settings/models");
-  const row = configRow(page, label);
-  await row.getByRole("button", { name: `Ouvrir « ${label} »` }).click();
+  const row = await openConfigRow(page, label);
   await row.getByRole("button", { name: "Choisir les modèles" }).click();
   const dialog = modelChoiceDialog(page);
   await expect(dialog).toBeVisible();
@@ -205,59 +160,18 @@ async function saveNewList(page: Page, dialog: Locator): Promise<void> {
   await expect(connectDialog(page)).toBeVisible();
 }
 
-/**
- * Detect on the split endpoint and submit both models: the first is accepted,
- * the second refused by the server. Resolves to the dialog once the refusal is
- * on screen, after checking that the list is frozen while the batch is in flight.
- */
-async function submitPartlyRefusedBatch(page: Page): Promise<Locator> {
-  const dialog = await openCustomEndpointList(page, {
-    baseUrl: `${mockOrigin}${SPLIT_PATH}`,
-    apiKey: GOOD_KEY,
-    apiType: OPENAI_TYPE,
-  });
-
-  await detect(dialog, 2);
-  const pendingRequest = Promise.withResolvers<void>();
-  const releaseRequest = Promise.withResolvers<void>();
-  await page.route("**/api/models/apply", async (route) => {
-    if (route.request().method() === "POST") {
-      pendingRequest.resolve();
-      await releaseRequest.promise;
-    }
-    await route.continue();
-  });
-  await dialog.getByRole("button", { name: SAVE, exact: true }).click();
-  await pendingRequest.promise;
-  try {
-    // While the batch is in flight the list cannot move under it.
-    await expect(modelRow(dialog, REFUSED_MODEL)).toBeDisabled();
-  } finally {
-    releaseRequest.resolve();
-  }
-  await expect(dialog.getByText(`Impossible de terminer pour : ${REFUSED_MODEL}`)).toBeVisible();
-  await page.unroute("**/api/models/apply");
-  return dialog;
-}
-
 test.describe("Custom endpoint model — UI", () => {
-  test("discovers an OpenAI-shaped endpoint's models, saves the checked one, then the key", async ({
+  test("discovers an OpenAI-shaped endpoint's models, saves them all in one batch, then the key", async ({
     authedPage: page,
     apiClient,
   }) => {
-    const baseUrl = `${mockOrigin}/v1`;
-    const dialog = await openCustomEndpointList(page, {
-      baseUrl,
-      apiKey: GOOD_KEY,
-      apiType: OPENAI_TYPE,
-    });
+    const dialog = await openCustomEndpointList(page);
 
     await detect(dialog, 2);
-    // Everything detected starts ticked: leave only the one the endpoint described itself.
+    // Everything detected starts ticked.
+    await expect(dialog.getByRole("checkbox", { name: "Tout sélectionner" })).toBeChecked();
     await expect(modelRow(dialog, CATALOG_MODEL)).toBeChecked();
     await expect(modelRow(dialog, SERVED_MODEL)).toBeChecked();
-    await modelRow(dialog, CATALOG_MODEL).click();
-    await expect(modelRow(dialog, CATALOG_MODEL)).not.toBeChecked();
     await saveNewList(page, dialog);
 
     const connect = connectDialog(page);
@@ -266,7 +180,7 @@ test.describe("Custom endpoint model — UI", () => {
     await expect(connect).toBeHidden();
 
     const models = await listModels(apiClient);
-    expect(models.find((m) => m.modelId === CATALOG_MODEL)).toBeUndefined();
+    expect(models.find((m) => m.modelId === CATALOG_MODEL)).toBeDefined();
     const created = models.find((m) => m.modelId === SERVED_MODEL);
     // Every capability is written from the listing itself — the catalog does
     // not know this id, so the context window can only be the published hint.
@@ -275,54 +189,50 @@ test.describe("Custom endpoint model — UI", () => {
       modelId: SERVED_MODEL,
       contextWindow: SERVED_CONTEXT,
       apiShape: "openai-completions",
-      base_url: baseUrl,
+      base_url: `${mockOrigin}/v1`,
     });
     // The key joined the configuration the models belong to.
     const keys = (await (await apiClient.get("/model-provider-credentials")).json()).data as Array<{
       config_id: string;
-      owner_type: string;
     }>;
     expect(keys.filter((k) => k.config_id === created!.config_id)).toHaveLength(1);
   });
 
-  test("adds every detected model in one batch", async ({ authedPage: page, apiClient }) => {
-    const dialog = await openCustomEndpointList(page, {
-      baseUrl: `${mockOrigin}/v1`,
-      apiKey: GOOD_KEY,
-      apiType: OPENAI_TYPE,
-    });
-
-    await detect(dialog, 2);
-    await expect(dialog.getByRole("checkbox", { name: "Tout sélectionner" })).toBeChecked();
-    await saveNewList(page, dialog);
-
-    const ids = (await listModels(apiClient)).map((m) => m.modelId);
-    expect(ids).toEqual(expect.arrayContaining([CATALOG_MODEL, SERVED_MODEL]));
-  });
-
-  test("keeps the dialog open on a refused batch, names the refused model and writes nothing", async ({
+  test("keeps the dialog open on a refused batch, then saves the rest once the refused model is unchecked", async ({
     authedPage: page,
     apiClient,
   }) => {
-    const dialog = await submitPartlyRefusedBatch(page);
+    const dialog = await openCustomEndpointList(page, { baseUrl: `${mockOrigin}${SPLIT_PATH}` });
+    await detect(dialog, 2);
 
-    // The batch is one `POST /api/models/apply`, atomic: the refusal names the
-    // model at fault, and since nothing was written every row stays checked.
+    // Phase 1: the batch is one `POST /api/models/apply`, atomic. While it is in flight the list
+    // cannot move; the refusal names the model at fault, and since nothing was written every row
+    // stays checked.
+    const pendingRequest = Promise.withResolvers<void>();
+    const releaseRequest = Promise.withResolvers<void>();
+    await page.route("**/api/models/apply", async (route) => {
+      if (route.request().method() === "POST") {
+        pendingRequest.resolve();
+        await releaseRequest.promise;
+      }
+      await route.continue();
+    });
+    await dialog.getByRole("button", { name: SAVE, exact: true }).click();
+    await pendingRequest.promise;
+    try {
+      await expect(modelRow(dialog, REFUSED_MODEL)).toBeDisabled();
+    } finally {
+      releaseRequest.resolve();
+    }
+    await expect(dialog.getByText(`Impossible de terminer pour : ${REFUSED_MODEL}`)).toBeVisible();
+    await page.unroute("**/api/models/apply");
     await expect(modelRow(dialog, REFUSED_MODEL)).toBeChecked();
     await expect(modelRow(dialog, ADDABLE_MODEL)).toBeChecked();
+    const afterRefusal = await listModels(apiClient);
+    expect(afterRefusal.find((m) => m.modelId === ADDABLE_MODEL)).toBeUndefined();
+    expect(afterRefusal.find((m) => m.modelId === REFUSED_MODEL)).toBeUndefined();
 
-    const models = await listModels(apiClient);
-    expect(models.find((m) => m.modelId === ADDABLE_MODEL)).toBeUndefined();
-    expect(models.find((m) => m.modelId === REFUSED_MODEL)).toBeUndefined();
-  });
-
-  // Unchecking the refused model and submitting again saves the rest.
-  test("saves the rest of a refused batch once the refused model is unchecked", async ({
-    authedPage: page,
-    apiClient,
-  }) => {
-    const dialog = await submitPartlyRefusedBatch(page);
-
+    // Phase 2: unchecking the refused model and submitting again saves the rest.
     const applied: Array<{ add: Array<{ modelId: string }> }> = [];
     page.on("request", (request) => {
       if (request.url().endsWith("/api/models/apply") && request.method() === "POST") {
@@ -343,7 +253,10 @@ test.describe("Custom endpoint model — UI", () => {
   test("detects through the configuration's saved key", async ({ authedPage: page, apiClient }) => {
     // Seeded over the API rather than by running the flow: what this test
     // covers is the configuration's own model list, not its creation.
-    const { configId, label } = await seedGateway(apiClient, `${mockOrigin}/v1`);
+    const { configId, label } = await seedGateway(apiClient, {
+      baseUrl: `${mockOrigin}/v1`,
+      apiKey: GOOD_KEY,
+    });
 
     const dialog = await openSavedList(page, label);
     await detect(dialog, 2);
@@ -358,11 +271,7 @@ test.describe("Custom endpoint model — UI", () => {
   });
 
   test("reports a key the endpoint rejects", async ({ authedPage: page }) => {
-    const dialog = await openCustomEndpointList(page, {
-      baseUrl: `${mockOrigin}/v1`,
-      apiKey: "e2e-wrong-key",
-      apiType: OPENAI_TYPE,
-    });
+    const dialog = await openCustomEndpointList(page, { apiKey: "e2e-wrong-key" });
 
     await dialog.getByRole("button", { name: "Détecter les modèles" }).click();
     await expect(dialog.getByText("Clé refusée par le endpoint.")).toBeVisible();
@@ -375,11 +284,7 @@ test.describe("Custom endpoint model — UI", () => {
     authedPage: page,
     apiClient,
   }) => {
-    const dialog = await openCustomEndpointList(page, {
-      baseUrl: `${mockOrigin}/v1`,
-      apiKey: GOOD_KEY,
-      apiType: OPENAI_TYPE,
-    });
+    const dialog = await openCustomEndpointList(page);
 
     await addTypedModel(dialog, "llama3", { contextWindow: "32768", image: true });
     await expect(modelRow(dialog, "llama3")).toBeChecked();
@@ -399,7 +304,10 @@ test.describe("Custom endpoint model — UI", () => {
     authedPage: page,
     apiClient,
   }) => {
-    const { configId, label } = await seedGateway(apiClient, `${mockOrigin}/v1`);
+    const { configId, label } = await seedGateway(apiClient, {
+      baseUrl: `${mockOrigin}/v1`,
+      apiKey: GOOD_KEY,
+    });
 
     const dialog = await openSavedList(page, label);
     await addTypedModel(dialog, "mistral-local");
