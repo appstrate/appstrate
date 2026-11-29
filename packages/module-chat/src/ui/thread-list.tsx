@@ -225,7 +225,11 @@ export function ChatConversationList({
                 <SidebarMenuButton
                   onClick={() => select?.(null)}
                   tooltip={t("threads.new")}
-                  className={NEW_CONVERSATION_CLASS}
+                  // The room kept for the magnifier gives way, animated, while the field is open.
+                  className={cn(
+                    NEW_CONVERSATION_CLASS,
+                    !showSearchToggle && "desktop-pointer:pr-2 pr-2",
+                  )}
                 >
                   {/* A phone's row has its icon in a round tile, as the rows below it have theirs. */}
                   <span className={NEW_CONVERSATION_ICON_CLASS}>
