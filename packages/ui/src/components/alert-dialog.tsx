@@ -21,6 +21,7 @@ function AlertDialogOverlay({
   return (
     <AlertDialogPrimitive.Backdrop
       data-slot="dialog-overlay"
+      forceRender
       className={cn(DIALOG_OVERLAY_CLASS, className)}
       {...props}
     />
