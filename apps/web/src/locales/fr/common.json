@@ -575,7 +575,6 @@
   "apiError.model_org_connection_required": "Ce modèle n'a aucune connexion de l'organisation active : ajoutez-en une à sa configuration.",
   "apiError.connection_provider_mismatch": "Ce fournisseur ne correspond pas à la configuration choisie.",
   "apiError.model_config_provided_by_organization": "Cette configuration est fournie par l'organisation : une connexion personnelle n'y sert à rien.",
-  "apiError.model_config_provided_by_members": "Cette configuration est fournie par ses membres : chacun connecte la sienne, et elle n'accepte ni connexion de l'organisation, ni alias, ni modèle par défaut.",
-  "apiError.model_config_holds_aliases": "Des alias pointent vers les modèles de cette configuration : supprimez-les avant de la confier à ses membres.",
-  "apiError.model_config_holds_default_model": "Un modèle de cette configuration est le modèle par défaut de l'organisation : choisissez-en un autre avant de la confier à ses membres."
+  "apiError.model_config_provided_by_members": "Cette configuration est fournie par ses membres : chacun connecte la sienne, et elle n'accepte ni connexion de l'organisation, ni alias.",
+  "apiError.model_config_holds_aliases": "Des alias pointent vers les modèles de cette configuration : supprimez-les avant de la confier à ses membres."
 }

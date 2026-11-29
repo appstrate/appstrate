@@ -888,12 +888,11 @@ export async function seedOrgModelsForConfig(
  * {@link updateOrgModel} takes to refuse disabling the default.
  */
 export async function setDefaultModel(orgId: string, modelDbId: string | null): Promise<void> {
-  // The pointer feeds every run, chat and schedule, including the calls no member
-  // pays for: an enabled custom model must be served by a live ORGANIZATION
-  // connection. The check lives in this service — NOT in `createDefaultPointer`,
-  // which is shared byte-for-byte with `org-proxies` and must stay generic. System
-  // ids, unknown rows and non-UUIDs carry no configuration, so the pointer helper
-  // below still owns the 404.
+  // The pointer feeds every run, chat and schedule: an enabled custom model of an
+  // `organization` configuration must be served by a live organization connection. The check
+  // lives in this service — NOT in `createDefaultPointer`, which is shared byte-for-byte with
+  // `org-proxies` and must stay generic. System ids, unknown rows and non-UUIDs carry no
+  // configuration, so the pointer helper below still owns the 404.
   const row =
     modelDbId === null || isSystemModel(modelDbId)
       ? null
@@ -903,13 +902,16 @@ export async function setDefaultModel(orgId: string, modelDbId: string | null): 
 }
 
 /**
- * Refuse a model as the default unless a live ORGANIZATION connection of its
- * configuration serves it (409 `model_needs_reconnection` when one would after a
+ * Refuse a model of an `organization` configuration as the default unless a live connection of
+ * the organization serves it (409 `model_needs_reconnection` when one would after a
  * reconnect, else 409 `model_org_connection_required`). Decrypts: call it before
  * any transaction. Shared by {@link setDefaultModel} and `POST /api/models/apply`,
  * which may name a model it creates in the same write.
  */
 export async function assertOrgServesDefault(orgId: string, model: ConfiguredModel): Promise<void> {
+  // Each member serves a `members` default with their own connection; a call with no member to
+  // pay for it is refused where it is made (`requireBoundModel`).
+  if (model.providedBy === "members") return;
   const outcome = await serving(orgId, model, null, true);
   if (!outcome.served && outcome.deadOrg) {
     throw conflict(
@@ -918,17 +920,11 @@ export async function assertOrgServesDefault(orgId: string, model: ConfiguredMod
     );
   }
   if (!outcome.served) {
-    throw defaultNeedsOrgConnection(model.providedBy);
+    throw conflict(
+      "model_org_connection_required",
+      "The default model serves schedules, API keys and end users, which only an organization connection can pay for. Connect the organization to this model's configuration, or pick another model.",
+    );
   }
-}
-
-function defaultNeedsOrgConnection(providedBy: ModelConfigProvidedBy) {
-  return conflict(
-    "model_org_connection_required",
-    providedBy === "members"
-      ? "This model's configuration is provided by each member: pick a model the organization provides."
-      : "The default model serves schedules, API keys and end users, which only an organization connection can pay for. Connect the organization to this model's configuration, or pick another model.",
-  );
 }
 
 /** The candidate connections of `model`'s configuration for `payerUserId`, and what each says. */
@@ -984,8 +980,7 @@ async function assertAliasServable(
 
 /**
  * The write half of {@link setDefaultModel}, inside the caller's transaction: refuses a disabled
- * row (read under its lock) or one of a `members` configuration (read `FOR SHARE`),
- * then stores the pointer. `custom` says the id is one of the org's
+ * row (read under its lock), then stores the pointer. `custom` says the id is one of the org's
  * rows (a system id is trusted via the registry). The dead-credential check is the caller's,
  * made before the transaction — it decrypts, which no transaction should wait on.
  */
@@ -1000,7 +995,7 @@ export async function writeDefaultModel(
   // disable is either seen here or sees this pointer.
   if (custom && modelDbId !== null) {
     const [locked] = await tx
-      .select({ enabled: orgModels.enabled, configId: orgModels.configId })
+      .select({ enabled: orgModels.enabled })
       .from(orgModels)
       .where(scopedWhere(orgModels, { orgId, extra: [eq(orgModels.id, modelDbId)] }))
       .for("update");
@@ -1009,12 +1004,6 @@ export async function writeDefaultModel(
         "model_disabled",
         "A disabled model cannot be the default model. Enable it, or pick another model.",
       );
-    }
-    if (
-      locked?.configId &&
-      (await requireModelConfig(orgId, locked.configId, tx, "share")).providedBy === "members"
-    ) {
-      throw defaultNeedsOrgConnection("members");
     }
   }
   // Validate the target before storing it (mirrors the integration set-default

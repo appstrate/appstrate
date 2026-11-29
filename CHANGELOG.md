@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Upgrade and client changes
+
+- A model of a `members` configuration may now be the organization default (#2464). `PUT /api/models/default` accepts it (`model_org_connection_required` is answered for an `organization` configuration only), and `PATCH /api/model-configs/{id}` no longer refuses `provided_by: members` on the configuration holding the default: `model_config_holds_default_model` is retired. Each member is served the default by their own connection; schedules, API keys and end users relying on it are refused with `409 model_credential_required`. `pinned_schedule_count` now also counts the enabled schedules whose effective model falls back to the organization default.
+
 ## [1.0.0-beta.72] - 2026-11-29
 
 ### Operators

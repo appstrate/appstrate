@@ -338,7 +338,7 @@ describe("defaultModelGroups", () => {
     expect(group!.entries[0]!.blocked).not.toBeNull();
   });
 
-  it("greys a model of a configuration its members provide", () => {
+  it("offers a model of a configuration its members provide, whatever the caller holds", () => {
     const members = modelConfigFixture({
       id: "cfg_m",
       label: "OpenAI",
@@ -347,8 +347,13 @@ describe("defaultModelGroups", () => {
     });
     const gpt = model({ id: "m6", config_id: "cfg_m", billed_to: null });
     const [group] = defaultModelGroups([gpt], [members]);
-    expect(group).toMatchObject({ kind: "personal", name: "OpenAI", needs: null });
-    expect(group!.entries[0]!.blocked).toBe("membersProvide");
+    expect(group).toMatchObject({
+      key: "members:cfg_m",
+      kind: "personal",
+      name: "OpenAI",
+      needs: null,
+    });
+    expect(group!.entries[0]!.blocked).toBeNull();
   });
 });
 
@@ -422,13 +427,10 @@ describe("providedByRefusalOf", () => {
     });
   });
 
-  it("counts the aliases, and names the organization default", () => {
+  it("counts the aliases", () => {
     expect(
       providedByRefusalOf(refusal("model_config_holds_aliases", { alias_count: 2 }), "members"),
     ).toEqual({ key: "modelConfigs.side.refused.aliases", count: 2 });
-    expect(providedByRefusalOf(refusal("model_config_holds_default_model"), "members")).toEqual({
-      key: "modelConfigs.side.refused.defaultModel",
-    });
   });
 
   it("is null for any other failure, or a refusal without its count", () => {

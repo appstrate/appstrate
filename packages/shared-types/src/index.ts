@@ -1276,7 +1276,7 @@ export interface ModelConfigInfo {
   pinned_agent_count: number | null;
   /**
    * Enabled schedules of an agent active in their space whose effective model (their override,
-   * else their placement's pin) is a model of it; `null` unless the caller may read the
+   * else their placement's pin, else the organization default) is a model of it; `null` unless the caller may read the
    * organization's credentials.
    */
   pinned_schedule_count: number | null;

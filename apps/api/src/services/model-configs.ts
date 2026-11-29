@@ -394,15 +394,6 @@ function configAliasesWhere(orgId: string, id: string) {
   return and(eq(orgModels.orgId, orgId), eq(orgModels.configId, id), eq(orgModels.aliased, true));
 }
 
-/** The organization's default model pointer naming a model of configuration `id`. */
-function configHoldsDefault(executor: DbOrTx, orgId: string, id: string) {
-  return executor
-    .select({ one: sql`1` })
-    .from(organizations)
-    .innerJoin(orgModels, eq(sql`${orgModels.id}::text`, organizations.defaultModelId))
-    .where(and(eq(organizations.id, orgId), eq(orgModels.configId, id)));
-}
-
 export async function updateModelConfig(
   orgId: string,
   id: string,
@@ -422,7 +413,7 @@ export async function updateModelConfig(
     }
     // A stored key is sent to its configuration's endpoint: moving the endpoint would re-aim
     // every key. A side change would leave the abandoned side's connections serving nothing,
-    // and a `members` configuration serves no alias and no default model.
+    // and a `members` configuration serves no alias.
     const movesEndpoint = baseUrl !== undefined && baseUrl !== config.baseUrl;
     const switchesSide = patch.providedBy !== undefined && patch.providedBy !== config.providedBy;
     const toMembers = switchesSide && patch.providedBy === "members";
@@ -446,7 +437,6 @@ export async function updateModelConfig(
                 .from(orgModels)
                 .where(configAliasesWhere(orgId, id)),
             ),
-            notExists(configHoldsDefault(tx, orgId, id)),
           ]
         : []),
     ];
@@ -463,8 +453,7 @@ export async function updateModelConfig(
 
 /**
  * Why {@link updateModelConfig}'s guarded UPDATE matched no row: connections in the way (all of
- * them for an endpoint move, the abandoned side's for a side change), else an alias, else the
- * default model.
+ * them for an endpoint move, the abandoned side's for a side change), else an alias.
  */
 async function updateRefusal(
   executor: DbOrTx,
@@ -489,16 +478,10 @@ async function updateRefusal(
     .select({ n: count() })
     .from(orgModels)
     .where(configAliasesWhere(orgId, id));
-  if (aliases!.n > 0) {
-    return conflict(
-      "model_config_holds_aliases",
-      "This configuration holds aliased models, which only an organization connection serves: remove them before letting each member provide it.",
-      { alias_count: aliases!.n },
-    );
-  }
   return conflict(
-    "model_config_holds_default_model",
-    "This configuration holds the organization's default model, which only an organization connection serves: pick another default model before letting each member provide it.",
+    "model_config_holds_aliases",
+    "This configuration holds aliased models, which only an organization connection serves: remove them before letting each member provide it.",
+    { alias_count: aliases!.n },
   );
 }
 
@@ -571,7 +554,8 @@ type DescribeOptions = Pick<ModelCredentialCaller, "readsOrg" | "userId">;
 /**
  * The agents (distinct packages) a switched-on space placement pins on a model of these
  * configurations, and the enabled schedules of an agent active in their space whose effective
- * model is one: its override, else its placement's pin (the scheduler's rule). A pin is the text
+ * model is one: its override, else its placement's pin, else the organization default (the
+ * scheduler's rule). A pin is the text
  * `org_models.id::text`, as the default model's.
  */
 function pinnedCounts(orgId: string, ids: string[]) {
@@ -595,11 +579,14 @@ function pinnedCounts(orgId: string, ids: string[]) {
       .innerJoin(packages, eq(packages.id, schedules.packageId))
       // Required by `activeHereSql`: without it every package falls back to the default.
       .leftJoin(spacePackages, placementRowJoin(schedules.packageId, schedules.spaceId))
+      .innerJoin(organizations, eq(organizations.id, schedules.orgId))
+      // The effective model, as the scheduler resolves it: the schedule's own, else the agent's
+      // in its space, else the organization default.
       .innerJoin(
         orgModels,
         eq(
           sql`${orgModels.id}::text`,
-          sql`COALESCE(${schedules.modelIdOverride}, ${spacePackages.modelId})`,
+          sql`COALESCE(${schedules.modelIdOverride}, ${spacePackages.modelId}, ${organizations.defaultModelId})`,
         ),
       )
       .where(

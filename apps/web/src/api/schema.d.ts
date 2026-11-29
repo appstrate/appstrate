@@ -2363,7 +2363,7 @@ export interface paths {
         head?: never;
         /**
          * Update a model configuration
-         * @description Merge semantics: an absent field is left unchanged, and a body that sets none is a `400`. A gateway's `base_url` cannot change while the configuration has any connection, and `provided_by` cannot change while connections of the side it leaves exist, nor become `members` while one of its models backs an alias or is the organization default (`409`, see the codes below). Becoming `members` is not refused for agents or schedules pinned on its models (`pinned_agent_count`, `pinned_schedule_count`): from then on their schedules, API-key and end-user runs are no longer served, since no member pays for them. **Permission:** `models:write`.
+         * @description Merge semantics: an absent field is left unchanged, and a body that sets none is a `400`. A gateway's `base_url` cannot change while the configuration has any connection, and `provided_by` cannot change while connections of the side it leaves exist, nor become `members` while one of its models backs an alias (`409`, see the codes below). Becoming `members` is not refused for the organization default or for the agents and schedules its models serve (`pinned_agent_count`, `pinned_schedule_count`): from then on their schedules, API-key and end-user runs are no longer served, since no member pays for them. **Permission:** `models:write`.
          */
         patch: operations["updateModelConfig"];
         trace?: never;
@@ -6847,7 +6847,7 @@ export interface components {
             /** @description The endpoint of a gateway configuration; `null` for a catalog provider. */
             base_url: string | null;
             /**
-             * @description Whose connections serve its models. `organization` — the organization's connections, for every caller; `members` — each member's own connection, for that member only: schedules, API keys and end users cannot use its models, which never back an alias or the organization default. A connection of the other side serves nothing (`serves_model_ids: []`).
+             * @description Whose connections serve its models. `organization` — the organization's connections, for every caller; `members` — each member's own connection, for that member only: schedules, API keys and end users cannot use its models, which never back an alias (one may be the organization default, refused to those callers). A connection of the other side serves nothing (`serves_model_ids: []`).
              * @enum {string}
              */
             provided_by: "organization" | "members";
@@ -6872,7 +6872,7 @@ export interface components {
             personal_connection_count: number | null;
             /** @description The number of distinct agents a switched-on space placement pins on a model of this configuration (the agent's model in that space; a switched-off placement is excluded); `null` unless the caller holds `model-provider-credentials:read`. */
             pinned_agent_count: number | null;
-            /** @description The number of enabled schedules of an agent active in their space whose effective model — their own model override, else the agent's model in that space — is a model of this configuration (a schedule of an agent switched off in its space is excluded); `null` unless the caller holds `model-provider-credentials:read`. */
+            /** @description The number of enabled schedules of an agent active in their space whose effective model — their own model override, else the agent's model in that space, else the organization default — is a model of this configuration (a schedule of an agent switched off in its space is excluded); `null` unless the caller holds `model-provider-credentials:read`. */
             pinned_schedule_count: number | null;
             model_count: number;
             /** Format: date-time */
@@ -18677,7 +18677,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `model_config_has_connections` — `base_url` cannot move while the configuration has connections, or `provided_by` cannot change while the side it leaves has connections; the problem body carries `connection_count`. `model_config_holds_aliases` — `provided_by` cannot become `members` while aliases point at its models; the problem body carries `alias_count`. `model_config_holds_default_model` — `provided_by` cannot become `members` while one of its models is the organization default. */
+            /** @description `model_config_has_connections` — `base_url` cannot move while the configuration has connections, or `provided_by` cannot change while the side it leaves has connections; the problem body carries `connection_count`. `model_config_holds_aliases` — `provided_by` cannot become `members` while aliases point at its models; the problem body carries `alias_count`. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19672,7 +19672,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The model cannot become the organization default. `model_disabled` — the row is switched off (`enabled: false`), so model resolution skips it. `model_needs_reconnection` — the organization connection that would serve it can no longer be used for inference: reconnect it first. `model_org_connection_required` — no organization connection of its configuration serves it: the default also serves schedules, API keys and end users, which only an organization connection can pay for. */
+            /** @description The model cannot become the organization default. `model_disabled` — the row is switched off (`enabled: false`), so model resolution skips it. `model_needs_reconnection` — the organization connection that would serve it can no longer be used for inference: reconnect it first. `model_org_connection_required` — the model belongs to an `organization` configuration and no organization connection of it serves it. A model of a `members` configuration is accepted: each member serves it with their own connection, and the schedules, API keys and end users relying on the default are refused (`model_credential_required`). */
             409: {
                 headers: {
                     [name: string]: unknown;
