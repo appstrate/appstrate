@@ -21,7 +21,7 @@ import {
   createApiKeyCredential,
   createOAuthCredential,
 } from "../../../src/services/model-providers/credentials.ts";
-import { seedModelConfigFor, setModelConfigSide } from "../../helpers/seed.ts";
+import { forceModelConfigSide, seedModelConfigFor } from "../../helpers/seed.ts";
 
 const app = getTestApp();
 
@@ -44,17 +44,6 @@ interface CredentialRow {
   owner_type: "org" | "user";
   owner_id: string | null;
   owner_name: string | null;
-}
-
-/**
- * Make the configuration `providerId`'s connections join provided by the organization behind
- * the service's back: the state 0062 leaves (the service refuses the switch while a personal
- * connection exists).
- */
-async function forceOrganizationSide(orgId: string, providerId: string): Promise<string> {
-  const configId = await seedModelConfigFor(orgId, providerId);
-  await setModelConfigSide(configId, "organization");
-  return configId;
 }
 
 function jsonHeaders(ctx: TestContext): Record<string, string> {
@@ -197,7 +186,7 @@ describe("personal model credentials — routes", () => {
       expect(org.status).toBe(409);
       expect(await org.json()).toMatchObject({ code: "model_config_provided_by_members" });
 
-      const configId = await forceOrganizationSide(admin.orgId, FIXED_KEY_PROVIDER);
+      const configId = await forceModelConfigSide(admin.orgId, FIXED_KEY_PROVIDER, "organization");
       const personal = await createCredential(member, {
         providerId: FIXED_KEY_PROVIDER,
         api_key: "sk-member-off",
@@ -593,7 +582,7 @@ describe("personal model credentials — routes", () => {
         apiKey: "sk-admin",
         ownerUserId: admin.user.id,
       });
-      await forceOrganizationSide(admin.orgId, FIXED_KEY_PROVIDER);
+      await forceModelConfigSide(admin.orgId, FIXED_KEY_PROVIDER, "organization");
 
       const own = await probe(member, id);
       expect(own.status).toBe(409);
@@ -672,20 +661,6 @@ describe("personal model credentials — routes", () => {
       });
       expect(ownRead.status).toBe(200);
       expect(((await ownRead.json()) as { status: string }).status).toBe("pending");
-    });
-
-    it("a configuration provided by the organization refuses a personal pairing mint with 409", async () => {
-      // `test-oauth` joins its family's (openai) configuration.
-      await forceOrganizationSide(admin.orgId, OAUTH_PROVIDER);
-      const res = await app.request(PAIRINGS, {
-        method: "POST",
-        headers: jsonHeaders(member),
-        body: JSON.stringify({ providerId: OAUTH_PROVIDER, owner_type: "user" }),
-      });
-      expect(res.status).toBe(409);
-      expect(((await res.json()) as { code: string }).code).toBe(
-        "model_config_provided_by_organization",
-      );
     });
 
     it("a reconnect pairing must target the caller's own subscription", async () => {

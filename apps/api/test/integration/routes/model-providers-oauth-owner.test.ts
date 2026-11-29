@@ -19,7 +19,6 @@ import {
   modelProviderCredentials,
   modelProviderPairings,
   organizationMembers,
-  type ModelConfigProvidedBy,
 } from "@appstrate/db/schema";
 import type { OrgRole } from "@appstrate/core/permissions";
 import { getTestApp } from "../../helpers/app.ts";
@@ -31,9 +30,10 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import {
+  configIdOf,
+  forceModelConfigSide,
   seedModelConfigFor,
   seedOrgModelProviderOAuth,
-  setModelConfigSide,
 } from "../../helpers/seed.ts";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
@@ -169,19 +169,14 @@ async function credentialCount(orgId: string): Promise<number> {
   return rows.length;
 }
 
-async function configOf(credentialId: string): Promise<string> {
-  const [row] = await db
-    .select({ configId: modelProviderCredentials.configId })
-    .from(modelProviderCredentials)
-    .where(eq(modelProviderCredentials.id, credentialId));
-  return row!.configId!;
-}
-
 async function createModel(ctx: TestContext, credentialId: string) {
   return app.request("/api/models", {
     method: "POST",
     headers: jsonHeaders(ctx),
-    body: JSON.stringify({ modelId: TEST_OAUTH_MODEL_ID, config_id: await configOf(credentialId) }),
+    body: JSON.stringify({
+      modelId: TEST_OAUTH_MODEL_ID,
+      config_id: await configIdOf(credentialId),
+    }),
   });
 }
 
@@ -190,18 +185,10 @@ async function seedModels(ctx: TestContext, credentialId: string) {
     method: "POST",
     headers: jsonHeaders(ctx),
     body: JSON.stringify({
-      config_id: await configOf(credentialId),
+      config_id: await configIdOf(credentialId),
       model_ids: [TEST_OAUTH_MODEL_ID],
     }),
   });
-}
-
-/**
- * Set the side the configuration test-oauth is filed under is provided by, behind the service's
- * back (it refuses the switch while connections of the side it leaves exist).
- */
-async function forceSide(orgId: string, providedBy: ModelConfigProvidedBy): Promise<void> {
-  await setModelConfigSide(await seedModelConfigFor(orgId, TEST_OAUTH_PROVIDER_ID), providedBy);
 }
 
 describe("subscription pairings — owner_type", () => {
@@ -263,7 +250,7 @@ describe("subscription pairings — owner_type", () => {
     });
 
     it("is refused with 409 while the configuration is provided by members", async () => {
-      await forceSide(admin.orgId, "members");
+      await forceModelConfigSide(admin.orgId, TEST_OAUTH_PROVIDER_ID, "members");
       const res = await mint(admin, { owner_type: "org" });
       expect(res.status).toBe(409);
       expect(await res.json()).toMatchObject({ code: "model_config_provided_by_members" });
@@ -296,7 +283,7 @@ describe("subscription pairings — owner_type", () => {
     });
 
     it("is refused with 409 while the configuration is provided by the organization, an admin included", async () => {
-      await forceSide(admin.orgId, "organization");
+      await forceModelConfigSide(admin.orgId, TEST_OAUTH_PROVIDER_ID, "organization");
       for (const ctx of [admin, member]) {
         const res = await mint(ctx, { owner_type: "user" });
         expect(res.status).toBe(409);
@@ -350,7 +337,7 @@ describe("subscription pairings — owner_type", () => {
     for (const role of roles) {
       it(`${role}: the mint accepts a reconnect exactly when the list offers it`, async () => {
         const caller = role === "owner" ? admin : await memberContext(admin, role);
-        await forceSide(admin.orgId, "organization");
+        await forceModelConfigSide(admin.orgId, TEST_OAUTH_PROVIDER_ID, "organization");
         const seed = (ownerUserId: string | null) =>
           seedOrgModelProviderOAuth({
             orgId: admin.orgId,
@@ -368,7 +355,7 @@ describe("subscription pairings — owner_type", () => {
         ];
 
         for (const side of ["organization", "members"] as const) {
-          await forceSide(admin.orgId, side);
+          await forceModelConfigSide(admin.orgId, TEST_OAUTH_PROVIDER_ID, side);
           for (const c of cases) {
             const offered =
               (await listedCredential(caller, c.id))?.allowed_actions.includes("reconnect") ??
@@ -562,7 +549,7 @@ describe("subscription pairings — owner_type", () => {
       expect((await redeem(first, "guest-access")).status).toBe(200);
       expect((await storedCredential(own.id)).accessToken).toBe("guest-access");
 
-      await forceSide(admin.orgId, "organization");
+      await forceModelConfigSide(admin.orgId, TEST_OAUTH_PROVIDER_ID, "organization");
       const refused = await redeem(second, "after-switch");
       expect(refused.status).toBe(409);
       expect(((await refused.json()) as { code: string }).code).toBe(

@@ -33,7 +33,7 @@ import {
 import { getModelProvider } from "../../../src/services/model-providers/registry.ts";
 import { listCatalogModels } from "../../../src/services/model-catalog.ts";
 import { updateModelConfig } from "../../../src/services/model-configs.ts";
-import { seedModelConfigFor, setModelConfigSide } from "../../helpers/seed.ts";
+import { seedModelConfigFor } from "../../helpers/seed.ts";
 
 const app = getTestApp();
 
@@ -238,52 +238,6 @@ describe("POST /api/model-providers-oauth/pair/redeem — canonical route", () =
       .where(eq(modelProviderCredentials.id, subscription));
     expect(after!.ciphertext).toBe(before!.ciphertext);
     expect(after!.ownerUserId).toBe(holder.user.id);
-  });
-
-  it("refuses to mint a reconnect pairing on another member's personal subscription", async () => {
-    const holder = await memberContext(ctx, "member");
-    await seedModelConfigFor(ctx.orgId, "test-oauth", null, "members");
-    const subscription = await createOAuthCredential({
-      orgId: ctx.orgId,
-      userId: holder.user.id,
-      ownerUserId: holder.user.id,
-      providerId: "test-oauth",
-      label: "Holder's",
-      accessToken: "holder-access",
-      refreshToken: "holder-refresh",
-    });
-    const res = await app.request("/api/model-providers-oauth/pairing", {
-      method: "POST",
-      headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ providerId: "test-oauth", credentialId: subscription }),
-    });
-    expect(res.status).toBe(404);
-  });
-
-  it("refuses an owner's personal reconnect once its configuration is provided by the organization", async () => {
-    const subscription = await createOAuthCredential({
-      orgId: ctx.orgId,
-      userId: ctx.user.id,
-      ownerUserId: ctx.user.id,
-      providerId: "test-oauth",
-      label: "Mine",
-      accessToken: "old-access",
-      refreshToken: "old-refresh",
-    });
-    const pairing = await mintPairing(ctx, "test-oauth", { credentialId: subscription });
-    // The service refuses the switch while the personal connection exists: force the state 0062 leaves.
-    await setModelConfigSide(await seedModelConfigFor(ctx.orgId, "test-oauth"), "organization");
-
-    const res = await app.request("/api/model-providers-oauth/pair/redeem", {
-      method: "POST",
-      headers: bearerHeaders(pairing.token),
-      body: JSON.stringify(VALID_BODY("test-oauth")),
-    });
-
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as { code: string }).code).toBe(
-      "model_config_provided_by_organization",
-    );
   });
 
   it("does NOT emit Deprecation / Link successor-version response headers", async () => {

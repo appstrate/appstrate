@@ -15,7 +15,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
-import { chatSessions, llmUsage, modelProviderCredentials, orgModels } from "@appstrate/db/schema";
+import { chatSessions, llmUsage, modelProviderCredentials } from "@appstrate/db/schema";
 import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
 import { encryptCredentials } from "@appstrate/connect";
 import { truncateAll, db } from "../../helpers/db.ts";
@@ -28,6 +28,7 @@ import {
 import {
   corruptCredentialBlob,
   seedModelConfigFor,
+  seedOrgModel,
   seedOrgModelProviderKey,
   seedOrgModelProviderOAuth,
 } from "../../helpers/seed.ts";
@@ -104,19 +105,16 @@ describe("resolveChatModel", () => {
       createdBy: ctx.user.id,
     });
     // An alias of a subscription configuration, written directly.
-    const [row] = await db
-      .insert(orgModels)
-      .values({
-        orgId: ctx.orgId,
-        configId: orgSubscription.configId!,
-        label: "Masked Subscription",
-        modelId: TEST_OAUTH_MODEL_ID,
-        aliased: true,
-        enabled: true,
-      })
-      .returning();
+    const row = await seedOrgModel({
+      orgId: ctx.orgId,
+      configId: orgSubscription.configId!,
+      label: "Masked Subscription",
+      modelId: TEST_OAUTH_MODEL_ID,
+      aliased: true,
+      enabled: true,
+    });
 
-    const resolution = await resolveChatModel(ctx.orgId, row!.id, ctx.user.id);
+    const resolution = await resolveChatModel(ctx.orgId, row.id, ctx.user.id);
     expect(resolution).toEqual({ subscription: false });
   });
 
@@ -246,25 +244,22 @@ describe("resolveChatModel", () => {
       createdBy: other.id,
     });
     // Provided by members: each member brings their own subscription.
-    const [model] = await db
-      .insert(orgModels)
-      .values({
-        orgId: ctx.orgId,
-        configId,
-        label: "Member subscription",
-        // A model the subscription's catalog serves: a personal credential only
-        // serves a model of its own provider family.
-        modelId: TEST_OAUTH_MODEL_ID,
-        enabled: true,
-      })
-      .returning();
+    const model = await seedOrgModel({
+      orgId: ctx.orgId,
+      configId,
+      label: "Member subscription",
+      // A model the subscription's catalog serves: a personal credential only
+      // serves a model of its own provider family.
+      modelId: TEST_OAUTH_MODEL_ID,
+      enabled: true,
+    });
 
     // Nothing serves the caller: the turn falls to the API-key branch, which
     // refuses it; the other member's token is never handed out.
-    expect(await resolveChatModel(ctx.orgId, model!.id, ctx.user.id)).toEqual({
+    expect(await resolveChatModel(ctx.orgId, model.id, ctx.user.id)).toEqual({
       subscription: false,
     });
-    expect(await resolveChatModel(ctx.orgId, model!.id, other.id)).toMatchObject({
+    expect(await resolveChatModel(ctx.orgId, model.id, other.id)).toMatchObject({
       subscription: true,
       model: { accessToken: "other-token" },
     });

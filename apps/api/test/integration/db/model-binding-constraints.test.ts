@@ -2,9 +2,8 @@
 
 /**
  * Invariants the model writers hold, stated by the database:
- *   - `model_configs`: one configuration per (org, provider) without an endpoint
- *     (`uq_model_configs_family`), one per (org, provider, endpoint) for a gateway
- *     (`uq_model_configs_endpoint`);
+ *   - `model_configs`: one configuration per (org, provider, endpoint), a missing
+ *     endpoint counting as one (`uq_model_configs_endpoint`, NULLS NOT DISTINCT);
  *   - `org_models`: one non-aliased model per (configuration, model id)
  *     (`uq_org_models_config_model`), deleted with its configuration, never with
  *     a connection;
@@ -70,7 +69,7 @@ describe("model_configs — one per family, one per gateway endpoint", () => {
 
   it("refuses a second family configuration of a provider", async () => {
     await config("anthropic");
-    expect(await refusal(config("anthropic"))).toContain("uq_model_configs_family");
+    expect(await refusal(config("anthropic"))).toContain("uq_model_configs_endpoint");
   });
 
   it("refuses a second gateway configuration on the same endpoint", async () => {

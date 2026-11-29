@@ -42,7 +42,7 @@ import {
 import type { ModelProviderCredentialAction } from "@appstrate/shared-types";
 import { ApiError } from "../../../src/lib/errors.ts";
 import { configProviderOf } from "../../../src/services/model-providers/credential-chain.ts";
-import { seedModelConfigFor, setModelConfigSide } from "../../helpers/seed.ts";
+import { forceModelConfigSide, seedModelConfigFor } from "../../helpers/seed.ts";
 import {
   assertCredentialEditable,
   credentialActions,
@@ -96,19 +96,6 @@ const adminCaller = (orgId: string): ModelCredentialCaller => ({
   connects: true,
   createsConfigs: true,
 });
-
-/**
- * Make the configuration `providerId` is filed under provided by `side` behind the service's
- * back: the state 0062 leaves (the service refuses the switch while the abandoned side holds
- * connections).
- */
-async function forceSide(
-  orgId: string,
-  providerId: string,
-  side: ModelConfigProvidedBy,
-): Promise<void> {
-  await setModelConfigSide(await seedModelConfigFor(orgId, providerId, null, side), side);
-}
 
 describe("model-provider-credentials service — api_key path", () => {
   beforeEach(async () => {
@@ -1074,7 +1061,7 @@ describe("model-provider-credentials service — visibility and the personal-cre
       connects: true,
       createsConfigs: true,
     };
-    await forceSide(ctx.orgId, "test-oauth", "organization");
+    await forceModelConfigSide(ctx.orgId, "test-oauth", "organization");
 
     const error = await mayProbeCredential(caller, personalId).catch((err: unknown) => err);
     expect(error).toBeInstanceOf(ApiError);
@@ -1141,7 +1128,7 @@ describe("model-provider-credentials service — visibility and the personal-cre
       (await db.select().from(modelConfigs).where(eq(modelConfigs.id, configId)))[0]!.providedBy;
     for (let round = 0; round < 3; round++) {
       await db.delete(modelProviderCredentials);
-      await forceSide(ctx.orgId, "test-apikey", "organization");
+      await forceModelConfigSide(ctx.orgId, "test-apikey", "organization");
       const [created, switched] = await Promise.allSettled([
         createApiKeyCredential({
           mayCreateConfig: false,
@@ -1196,7 +1183,7 @@ describe("model-provider-credentials service — visibility and the personal-cre
     // An organization subscription is of the configuration's side.
     const orgSubscriptionId = await create(null);
     await db.delete(modelProviderCredentials);
-    await forceSide(ctx.orgId, "test-oauth", "members");
+    await forceModelConfigSide(ctx.orgId, "test-oauth", "members");
     expect(((await create(null).catch((err: unknown) => err)) as ApiError).code).toBe(
       "model_config_provided_by_members",
     );

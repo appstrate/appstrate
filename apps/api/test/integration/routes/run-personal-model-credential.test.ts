@@ -34,6 +34,7 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import {
+  forceModelConfigSide,
   seedAgent,
   seedApiKey,
   seedEndUser,
@@ -73,6 +74,17 @@ const postInline = (headers: Record<string, string>, modelId?: string) =>
     }),
   });
 
+/** A `gpt-5.5` model of a configuration provided by members: each payer brings their own. */
+async function seedPersonalOnlyModel(ctx: TestContext): Promise<string> {
+  return createOrgModel(
+    ctx.orgId,
+    "Shared GPT",
+    "gpt-5.5",
+    ctx.user.id,
+    await seedModelConfigFor(ctx.orgId, "openai", null, "members"),
+  );
+}
+
 describe("run payer — personal model credentials", () => {
   let ctx: TestContext;
 
@@ -111,17 +123,6 @@ describe("run payer — personal model credentials", () => {
     const modelDbId = await createOrgModel(ctx.orgId, "Team GPT", "gpt-5.5", ctx.user.id, configId);
     await setDefaultModel(ctx.orgId, modelDbId);
     return credentialId;
-  }
-
-  /** A `gpt-5.5` model of a configuration provided by members: each payer brings their own. */
-  async function seedPersonalOnlyModel(): Promise<string> {
-    return createOrgModel(
-      ctx.orgId,
-      "Shared GPT",
-      "gpt-5.5",
-      ctx.user.id,
-      await openaiConfig("members"),
-    );
   }
 
   /** A personal openai API-key connection held by `ownerId`. */
@@ -197,7 +198,7 @@ describe("run payer — personal model credentials", () => {
   });
 
   it("refuses a run on a model without org connection when the payer has no personal key", async () => {
-    const modelDbId = await seedPersonalOnlyModel();
+    const modelDbId = await seedPersonalOnlyModel(ctx);
     const member = await memberContext(ctx, "member", "builder");
 
     const res = await postInline(authHeaders(member), modelDbId);
@@ -206,7 +207,7 @@ describe("run payer — personal model credentials", () => {
   });
 
   it("serves a model without org connection through the payer's personal key", async () => {
-    const modelDbId = await seedPersonalOnlyModel();
+    const modelDbId = await seedPersonalOnlyModel(ctx);
     const member = await memberContext(ctx, "member", "builder");
     const personalId = await seedPersonalKey(member.user.id, "member-key");
 
@@ -217,7 +218,7 @@ describe("run payer — personal model credentials", () => {
   });
 
   it("keeps the payer of a run whose personal credential is deleted afterwards", async () => {
-    const modelDbId = await seedPersonalOnlyModel();
+    const modelDbId = await seedPersonalOnlyModel(ctx);
     const member = await memberContext(ctx, "member", "builder");
     const personalId = await seedPersonalKey(member.user.id, "member-key");
     const launched = await launchedRun(authHeaders(member), modelDbId);
@@ -519,17 +520,6 @@ describe("run admission — the credential a run spends is the one admitted", ()
     });
   }
 
-  /** A model of the configuration provided by members (`beforeEach` created it): the member's personal key serves it. */
-  async function seedPersonalOnlyModel(): Promise<string> {
-    return createOrgModel(
-      ctx.orgId,
-      "Shared GPT",
-      "gpt-5.5",
-      ctx.user.id,
-      await seedModelConfigFor(ctx.orgId, "openai"),
-    );
-  }
-
   const stampedCredentials = () =>
     db
       .select({ modelCredentialId: runs.modelCredentialId })
@@ -577,14 +567,14 @@ describe("run admission — the credential a run spends is the one admitted", ()
 
   it("spends the credential resolved once and admitted, even when the gate changes what a second resolution would pick", async () => {
     // The model is served by the member's personal key.
-    const orgModelId = await seedPersonalOnlyModel();
+    const orgModelId = await seedPersonalOnlyModel(ctx);
     const calls: BeforeUsageParams[] = [];
     await loadModulesFromInstances(
       [
         gateModule(async () => {
           // The configuration turns to the organization's side while the gate runs.
           // A second resolution after this point would find nothing.
-          await setModelConfigSide(await seedModelConfigFor(ctx.orgId, "openai"), "organization");
+          await forceModelConfigSide(ctx.orgId, "openai", "organization");
         }, calls),
       ],
       fakeInitCtx(),
@@ -604,7 +594,7 @@ describe("run admission — the credential a run spends is the one admitted", ()
   });
 
   it("admits the run on the member's personal key when the gate removes nothing (control)", async () => {
-    const orgModelId = await seedPersonalOnlyModel();
+    const orgModelId = await seedPersonalOnlyModel(ctx);
     const calls: BeforeUsageParams[] = [];
     await loadModulesFromInstances([gateModule(async () => {}, calls)], fakeInitCtx());
 
@@ -617,9 +607,8 @@ describe("run admission — the credential a run spends is the one admitted", ()
   });
 
   it("admits a model of a configuration provided by the organization on the org credential and a built-in one on the platform key, though the member holds a personal key", async () => {
-    const configId = await seedModelConfigFor(ctx.orgId, "openai");
     // The member's key stays behind as a leftover of the organization's side.
-    await setModelConfigSide(configId, "organization");
+    const configId = await forceModelConfigSide(ctx.orgId, "openai", "organization");
     const { id: orgCredentialId } = await createApiKeyCredential({
       mayCreateConfig: true,
       orgId: ctx.orgId,

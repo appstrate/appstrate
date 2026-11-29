@@ -578,6 +578,17 @@ export async function setModelConfigSide(
   clearResolvedModelCache();
 }
 
+/** Seed (or find) the provider's configuration and force its side, bypassing the service's connection check. */
+export async function forceModelConfigSide(
+  orgId: string,
+  providerId: string,
+  providedBy: ModelConfigProvidedBy,
+): Promise<string> {
+  const configId = await seedModelConfigFor(orgId, providerId);
+  await setModelConfigSide(configId, providedBy);
+  return configId;
+}
+
 interface ModelProviderCredentialSeed {
   orgId: string;
   /** Configuration joined; omitted = the provider's (gateway: endpoint's) configuration. */
