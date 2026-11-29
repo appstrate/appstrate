@@ -20,6 +20,7 @@ import {
   packageVersions,
   spaces,
 } from "@appstrate/db/schema";
+import type { OrgOfferMode } from "@appstrate/db/schema";
 import {
   conflict,
   forbidden,
@@ -37,7 +38,12 @@ import type { PackageType } from "@appstrate/core/validation";
 import type { ResolvedRunConfig } from "@appstrate/shared-types";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { assertSpaceInScope, spaceListingOrder } from "./spaces.ts";
-import { listOrgOffers, placementReadFilter, placementRowJoin } from "./package-placement.ts";
+import {
+  isPersonalSpace,
+  listOrgOffers,
+  placementReadFilter,
+  placementRowJoin,
+} from "./package-placement.ts";
 import { getLatestVersionId } from "./package-versions.ts";
 import {
   governingIntegrationManifest,
@@ -59,6 +65,7 @@ import {
 } from "./agent-version-resolver.ts";
 import {
   activeHereSql,
+  isActiveByDefault,
   isActiveHere,
   isActiveWithoutRow,
   type ActivatablePackage,
@@ -107,16 +114,37 @@ export async function loadPlaceablePackage(
     .limit(1)
     .for(lock);
   if (!pkg) throw notFound(`Package '${packageId}' not found in this organization`);
-  const offeredToOrg = (await listOrgOffers(scope.orgId, [packageId], tx)).has(packageId);
-  return { ...pkg, offeredToOrg };
+  const orgOffer = (await listOrgOffers(scope.orgId, [packageId], tx)).get(packageId) ?? null;
+  return { ...pkg, orgOffer };
 }
 
 /** Placed here without a row — shipped with the deployment, homed here, or offered to the organization. */
 function placedWithoutRow(
-  pkg: { source: string | null; homeSpaceId: string | null; offeredToOrg: boolean },
+  pkg: { source: string | null; homeSpaceId: string | null; orgOffer: OrgOfferMode | null },
   spaceId: string,
 ): boolean {
-  return pkg.source === "system" || pkg.homeSpaceId === spaceId || pkg.offeredToOrg;
+  return pkg.source === "system" || pkg.homeSpaceId === spaceId || pkg.orgOffer !== null;
+}
+
+/**
+ * What a personal space may have switched on: what it creates (the home), what
+ * the organization offers (either mode) and what the deployment runs by
+ * default. Nothing is placed there by a share. Switching off is always allowed,
+ * so this guards only the writes that turn a package on.
+ */
+export function mayLandInPersonalSpace(
+  pkg: ActivatablePackage & { homeSpaceId: string | null },
+  spaceId: string,
+): boolean {
+  return pkg.homeSpaceId === spaceId || pkg.orgOffer !== null || isActiveByDefault(pkg);
+}
+
+/** 409 `personal_space_takes_offers_only`: the package is not offered to the organization. */
+function personalSpaceTakesOffersOnly(packageId: string) {
+  return conflict(
+    "personal_space_takes_offers_only",
+    `'${packageId}' is not offered to the organization: a personal space only runs what it creates, what the organization offers, and the deployment's defaults. An organization owner or admin can offer it (PUT /api/packages/{scope}/{name}/org-offer).`,
+  );
 }
 
 /** The agent and its local decision stay locked until the schedule insert or re-arm commits. */
@@ -150,7 +178,8 @@ export interface PlacementAuthority {
  * The one door that creates a row outside the home (RBAC spec §6.10). Refuses
  * 403 without `<type>:share` in the locked home (checked first, so a caller who
  * no longer governs the package learns nothing), 409 `share_target_is_home`,
- * 409 `package_has_no_version`. `pkg` comes from `loadPlaceablePackage` in this
+ * 409 `personal_space_takes_offers_only` for any personal target, 409
+ * `package_has_no_version`. `pkg` comes from `loadPlaceablePackage` in this
  * transaction. Returns `null` when a row already existed (left untouched).
  */
 export async function placePackage(
@@ -170,6 +199,8 @@ export async function placePackage(
       "This package already lives in that space — sharing it there would place it in itself.",
     );
   }
+  // A share never lands in a personal space: only the offer reaches it.
+  if (await isPersonalSpace(tx, spaceId)) throw personalSpaceTakesOffersOnly(pkg.id);
   await assertHasPublishedVersion(pkg.id, tx);
   const [row] = await tx
     .insert(spacePackages)
@@ -264,6 +295,11 @@ export async function activatePackageWithin(
   const existing = await currentPlacement(tx, packageId, scope.spaceId);
   // The activation rule, read before the write.
   const wasActive = isActiveHere(pkg, existing);
+  // Switching on in a personal space is asked before any placement: a sharer
+  // gets the refusal, not a row.
+  if (!mayLandInPersonalSpace(pkg, scope.spaceId) && (await isPersonalSpace(tx, scope.spaceId))) {
+    throw personalSpaceTakesOffersOnly(packageId);
+  }
   const switchOn = async (created: boolean, shared: boolean) => {
     const [row] = await tx
       .update(spacePackages)
@@ -693,7 +729,7 @@ export function isPublished(row: { source: string | null; latestVersionId: numbe
   return row.source === "system" || row.latestVersionId != null;
 }
 
-const DEFAULT_PACKAGE_HINT_LIMIT = 15;
+export const DEFAULT_PACKAGE_HINT_LIMIT = 15;
 
 /**
  * Options every hint listing takes. `homeWritable` is a callback rather than a
@@ -795,8 +831,8 @@ interface ActiveAgentHint extends PackageHint {
 }
 
 interface ActiveAgentHintsResult {
-  agents: ActiveAgentHint[];
-  /** True when the catalog exceeded `limit`, `agents` then empty (reach it via search). */
+  data: ActiveAgentHint[];
+  /** True when the catalog exceeded `limit`, `data` then empty (reach it via search). */
   truncated: boolean;
   /** Total active agents. */
   total: number;
@@ -826,11 +862,11 @@ export async function listActiveAgentHints(
     await selectorlessLaunchManifests(rows),
     scope,
   );
-  const agents = items.map((item, i) => ({
+  const data = items.map((item, i) => ({
     ...item,
     inactive_required_integrations: inactive[i]!,
   }));
-  return { agents, truncated, total };
+  return { data, truncated, total };
 }
 
 /** One entry in the active-skill hint exposed via get_me. */
@@ -841,8 +877,8 @@ interface ActiveSkill extends PackageHint {
 }
 
 interface ActiveSkillsResult {
-  skills: ActiveSkill[];
-  /** True when the catalog exceeded `limit`, `skills` then empty (reach it via search). */
+  data: ActiveSkill[];
+  /** True when the catalog exceeded `limit`, `data` then empty (reach it via search). */
   truncated: boolean;
   /** Total active skills. */
   total: number;
@@ -867,7 +903,7 @@ export async function listActiveSkills(
     }),
     opts,
   );
-  return { skills: items, truncated, total };
+  return { data: items, truncated, total };
 }
 
 /** The run gate: is this package active in this space (RBAC spec §6.10)? The row wins, system packages included; with no row the deployment default decides. Carries the org boundary itself. */
@@ -1071,7 +1107,7 @@ export async function updateSpacePackage(
       return;
     }
     // The public settings door accepts a local row or a current organization offer.
-    if (opts?.requirePlacement ? !pkg.offeredToOrg : !placedWithoutRow(pkg, scope.spaceId)) {
+    if (opts?.requirePlacement ? pkg.orgOffer === null : !placedWithoutRow(pkg, scope.spaceId)) {
       throw notFound(`Package '${packageId}' is not placed in this space`);
     }
     await tx
@@ -1107,7 +1143,7 @@ export async function listConnectableIntegrations(
   scope: SpaceScope,
   connected: ReadonlySet<string>,
   opts: { canConfigure: boolean },
-): Promise<{ integrations: string[]; truncated: boolean; total: number }> {
+): Promise<{ data: string[]; truncated: boolean; total: number }> {
   const active = await listActivePackages(scope.orgId, [scope.spaceId], "integration");
   const open = active.filter(
     (row) => !connected.has(row.id) && !isRuntimeBoundIntegration(row.draftManifest),
@@ -1137,6 +1173,6 @@ export async function listConnectableIntegrations(
     .map((row) => row.id)
     .sort();
   return ids.length > DEFAULT_PACKAGE_HINT_LIMIT
-    ? { integrations: [], truncated: true, total: ids.length }
-    : { integrations: ids, truncated: false, total: ids.length };
+    ? { data: [], truncated: true, total: ids.length }
+    : { data: ids, truncated: false, total: ids.length };
 }

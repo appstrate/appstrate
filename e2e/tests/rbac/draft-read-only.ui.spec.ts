@@ -23,6 +23,7 @@
 
 import { test, expect, seedRolePreview } from "../../fixtures/browser.fixture.ts";
 import { createAgent } from "../../helpers/seed.ts";
+import { seedModel } from "../../helpers/models.ts";
 
 test("a never-published agent opens read-only for an operator, and becomes launchable once published", async ({
   authedPage: page,
@@ -43,16 +44,7 @@ test("a never-published agent opens read-only for an operator, and becomes launc
   // The org needs a model, or "Lancer" is disabled for a reason that has
   // nothing to do with versions and both halves of this test read the same.
   // Nothing here reaches the provider — no run is started.
-  const credential = await apiClient.post("/model-provider-credentials", {
-    providerId: "anthropic",
-    api_key: "sk-ant-e2e",
-  });
-  expect(credential.status(), await credential.text()).toBe(201);
-  const model = await apiClient.post("/models", {
-    modelId: "claude-sonnet-4-5-20250929",
-    credentialId: (await credential.json()).id,
-  });
-  expect(model.status(), await model.text()).toBe(201);
+  await seedModel(apiClient);
 
   await seedRolePreview(page, {
     orgId: browserCtx.org.orgId,

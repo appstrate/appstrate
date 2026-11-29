@@ -2,7 +2,7 @@
 
 /** The credential refresh sweep: which rows a scan claims, and what refreshing a claimed row does. */
 
-import { describe, it, expect, beforeEach, afterEach, afterAll } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach, afterAll, spyOn } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
 import { decryptCredentialsToStringMap, encryptCredentials } from "@appstrate/connect";
 import {
@@ -12,7 +12,11 @@ import {
 } from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedOrgModelProviderOAuth, seedPublishedVersion } from "../../helpers/seed.ts";
+import {
+  seedModelConfigFor,
+  seedOrgModelProviderOAuth,
+  seedPublishedVersion,
+} from "../../helpers/seed.ts";
 import {
   GMAIL_PACKAGE_ID,
   seedPinnedClient,
@@ -22,6 +26,7 @@ import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
 import { announced, installDeathSpy, settle, until } from "../../helpers/credential-death-spy.ts";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { createMockOAuthServer } from "../../helpers/oauth-server.ts";
+import { logger } from "../../../src/lib/logger.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
 import {
   scanCredentialRefreshes,
@@ -194,6 +199,41 @@ describe("credential refresh sweep — integration connections", () => {
       expect(await claimedIntegrations()).toBe(0);
     });
 
+    it.each([
+      ["invalid_scope", 400],
+      ["unsupported_grant_type", 400],
+      ["invalid_client", 401],
+    ])("does not count a %s refusal toward the streak nor flag the row", async (error, status) => {
+      await publish();
+      const id = await seedConnection({ expiresInMs: -HOUR });
+      mockServer.setTokenStatus(status);
+      mockServer.setTokenResponse({ error });
+
+      expect(await claimedIntegrations()).toBe(1);
+
+      const row = await readRow(id);
+      expect(row.refreshFailureCount).toBe(0);
+      expect(row.needsReconnection).toBe(false);
+    });
+
+    it("names a refused OAuth client once per pass, whatever the number of its connections", async () => {
+      await publish();
+      await seedConnection({ expiresInMs: -HOUR });
+      await seedConnection({ expiresInMs: -HOUR, spaceId: null });
+      mockServer.setTokenStatus(401);
+      mockServer.setTokenResponse({ error: "invalid_client" });
+      const warn = spyOn(logger, "warn").mockImplementation(() => {});
+      try {
+        expect(await claimedIntegrations()).toBe(2);
+        const refused = warn.mock.calls.filter(
+          ([message]) => message === "credential_refresh_oauth_client_refused",
+        );
+        expect(refused).toHaveLength(1);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
     it("flags the row on invalid_grant and takes it out of the due set", async () => {
       await publish();
       const id = await seedConnection({ expiresInMs: -HOUR });
@@ -328,12 +368,14 @@ describe("credential refresh sweep — model provider credentials", () => {
 
   it("skips an API-key credential", async () => {
     await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
       ownerUserId: null,
       label: "api key",
       providerId: "test-apikey",
       apiKey: "sk-test",
+      configId: await seedModelConfigFor(ctx.orgId, "test-apikey"),
     });
     await db
       .update(modelProviderCredentials)

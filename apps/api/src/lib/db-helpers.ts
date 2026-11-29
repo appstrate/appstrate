@@ -343,12 +343,17 @@ interface DefaultPointer {
    */
   setDefaultIfUnset(tx: Tx, orgId: string, id: string): Promise<boolean>;
   /**
-   * After a row is deleted, clear the two pointers that still name the deleted
+   * After rows are deleted, clear the two pointers that still name a deleted
    * id: the org default and each agent's per-space setting
    * (`space_packages`). A schedule's or a run's own override is NOT cleared —
    * that is governed state, and resolution falls through a missing id.
+   * `executor` lets a deletion clear them in its own transaction.
    */
-  clearDanglingPointer(orgId: string, deletedId: string): Promise<void>;
+  clearDanglingPointers(
+    orgId: string,
+    deletedIds: readonly string[],
+    executor?: DbOrTx,
+  ): Promise<void>;
 }
 
 /** Org `organizations` columns usable as a default pointer (nullable `text`). */
@@ -436,27 +441,33 @@ export function createDefaultPointer(opts: CreateDefaultPointerOptions): Default
     return true;
   }
 
-  async function clearDanglingPointer(orgId: string, deletedId: string): Promise<void> {
+  async function clearDanglingPointers(
+    orgId: string,
+    deletedIds: readonly string[],
+    executor: DbOrTx = db,
+  ): Promise<void> {
+    if (deletedIds.length === 0) return;
+    const ids = [...deletedIds];
     const set: Record<string, unknown> = { [pointerField]: null, updatedAt: new Date() };
-    await db
+    await executor
       .update(organizations)
       .set(set)
-      .where(and(eq(organizations.id, orgId), eq(pointerColumn, deletedId)));
+      .where(and(eq(organizations.id, orgId), inArray(pointerColumn, ids)));
     // Free text (system ids, `none`): no FK clears the agent setting.
     const placementField = PLACEMENT_FIELD[pointerField];
-    await db
+    await executor
       .update(spacePackages)
       .set({ [placementField]: null, updatedAt: new Date() })
       .where(
         and(
-          eq(spacePackages[placementField], deletedId),
+          inArray(spacePackages[placementField], ids),
           inArray(
             spacePackages.spaceId,
-            db.select({ id: spaces.id }).from(spaces).where(eq(spaces.orgId, orgId)),
+            executor.select({ id: spaces.id }).from(spaces).where(eq(spaces.orgId, orgId)),
           ),
         ),
       );
   }
 
-  return { getDefaultId, promoteIfFirst, setDefault, setDefaultIfUnset, clearDanglingPointer };
+  return { getDefaultId, promoteIfFirst, setDefault, setDefaultIfUnset, clearDanglingPointers };
 }

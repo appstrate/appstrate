@@ -15,6 +15,11 @@
     "./conversation-stats": "./src/ui/conversation-stats.ts",
     "./conversation-tools": "./src/ui/conversation-tools.ts",
     "./live-conversation": "./src/ui/live-conversation.ts",
+    "./activity-line": "./src/ui/activity-line.tsx",
+    "./call-step": "./src/ui/call-step.tsx",
+    "./run-line": "./src/ui/run-line.tsx",
+    "./run-events": "./src/ui/run-events.ts",
+    "./run-log-stream": "./src/ui/use-run-log-stream.ts",
     "./tool-call-detail": "./src/ui/tool-call-detail.tsx",
     "./tool-presentation": "./src/ui/tool-presentation.ts",
     "./reveal-tool-call": "./src/ui/reveal-tool-call.ts",
@@ -61,9 +66,9 @@
   },
   "devDependencies": {
     "@appstrate/env": "workspace:*",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.2",
     "@types/react-dom": "^19.3.0",
-    "lucide-react": "^1.78.0",
+    "lucide-react": "^1.80.0",
     "react-dom": "^19.3.1"
   }
 }

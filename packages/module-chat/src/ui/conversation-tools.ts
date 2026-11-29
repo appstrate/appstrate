@@ -3,16 +3,19 @@
 /**
  * A conversation's tool calls, for the context panel, in order: pure, like `conversationStats`. It
  * reads the messages the open chat holds (`live-conversation.ts`), the turn in flight included.
- * What counts as a lookup lives here too, for the panel and the thread's activity group.
+ * Two notions of lookup live here, on purpose: the thread folds the calls the engine stamped before
+ * they ran ({@link activityGroupOf}), so its lines never move when a result arrives; the panel's
+ * count ({@link isPanelLookup}) also takes the reads presented once their result landed.
  */
 
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
-import { unwrapMcpResult } from "@appstrate/core/mcp-result";
+import { readAppstrateToolPartMetadata } from "@appstrate/core/chat-turn-metadata";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
-import { deriveToolPhase, extractErrorMessage } from "./tool-result.ts";
-import { callOutcome, callPresentation } from "./tool-presentation.ts";
+import { deriveToolPhase, extractErrorMessage, unwrapToolResult } from "./tool-result.ts";
+import { callOutcome, callPresentation, presentationMethod } from "./tool-presentation.ts";
 import { callSpaceOf } from "./conversation-scope.ts";
 import { extractRunId } from "./run-events.ts";
+import type { ChatTranslate } from "./runtime-context.ts";
 
 /** `running` only while the call's turn runs: a call left without an outcome after it failed. */
 export type ConversationToolStatus = "running" | "success" | "error" | "denied";
@@ -34,7 +37,7 @@ export interface ConversationToolCall {
   error?: string;
   /** How long the tool ran, as the engine measured it. Absent while it runs. */
   durationMs?: number;
-  /** A lookup ({@link isLookupCall}): counted, kept apart from the actions. False once it failed. */
+  /** A lookup by the panel's count ({@link isPanelLookup}), kept apart from the actions. False once it failed. */
   lookup: boolean;
   /** The space the call acted in, stamped on it by the chat. */
   spaceId?: string;
@@ -51,13 +54,12 @@ type ToolPart = Extract<UIMessage["parts"][number], { toolCallId: string }>;
 
 /** The engine stamped the call a lookup before it ran (`appstrate.lookup`, `ui-stream-mapper.ts`). */
 function stampedLookup(callMetadata: unknown): boolean {
-  return (
-    (callMetadata as { appstrate?: { lookup?: unknown } } | undefined)?.appstrate?.lookup === true
-  );
+  return readAppstrateToolPartMetadata(callMetadata)?.lookup === true;
 }
 
 export interface GroupablePart {
   readonly type: string;
+  readonly toolName?: string;
   readonly toolCallId?: string;
   readonly providerMetadata?: unknown;
   readonly status?: { readonly type: string } | undefined;
@@ -65,20 +67,29 @@ export interface GroupablePart {
   readonly isError?: boolean | undefined;
 }
 
-/** The thread's group path of an assistant part (`groupBy`, drawn by `activity-group.tsx`). */
+/**
+ * Tools whose call is a line of its own in the thread, never a step of an activity group: the
+ * line is the call's whole display (a run's progress).
+ */
+const STANDALONE_TOOLS: ReadonlySet<string> = new Set(["run_and_wait"]);
+
+/**
+ * The thread's group path of an assistant part (`groupBy`, drawn by `activity-group.tsx`):
+ * reasoning and tool calls that follow one another are one activity, which a text part ends. A
+ * call joins on its tool's name, known from its first chunk, so no step moves once drawn.
+ */
 export function activityGroupOf(
   part: GroupablePart,
 ): readonly ("group-activity" | "group-reasoning")[] | null {
   if (part.type === "reasoning") return ["group-activity", "group-reasoning"];
-  if (part.type === "tool-call" && stampedLookup(part.providerMetadata)) return ["group-activity"];
+  if (part.type === "tool-call" && !STANDALONE_TOOLS.has(part.toolName ?? "")) {
+    return ["group-activity"];
+  }
   return null;
 }
 
-/** A group holding this many lookups folds into one line (`activity-group.tsx`). */
-export const FOLD_AT = 2;
-
-/** The lookups among `parts` at `indices`: the tool calls an activity group counts. */
-export function lookupsAt<P extends GroupablePart>(
+/** The tool calls among `parts` at `indices`: the steps an activity group counts. */
+export function callsAt<P extends GroupablePart>(
   parts: readonly P[],
   indices: readonly number[],
 ): P[] {
@@ -89,39 +100,52 @@ export function lookupsAt<P extends GroupablePart>(
 }
 
 /**
- * The message ends in a folded activity group: the trailing parts {@link activityGroupOf} groups
- * hold {@link FOLD_AT} lookups or more. That group's header then carries the turn's status region.
+ * Tool calls counted as the thread's group header and the context panel's turn heading say them:
+ * « 3 consultations · 1 action », a zero part left out.
  */
-export function endsFolded(parts: readonly GroupablePart[]): boolean {
-  let lookups = 0;
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const part = parts[i];
-    if (!part || activityGroupOf(part) === null) break;
-    if (part.type === "tool-call" && part.toolCallId) lookups += 1;
-  }
-  return lookups >= FOLD_AT;
+export function activityCounts(
+  t: ChatTranslate,
+  { lookups, actions }: { lookups: number; actions: number },
+): string {
+  return [
+    lookups > 0 ? t("tool.reads.done", { count: lookups }) : null,
+    actions > 0 ? t("tool.actions.done", { count: actions }) : null,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(" · ");
 }
 
-/** A lookup, unless it failed: a stamped one, or presented as a read once its result landed. */
-export function isLookupCall(
+/** The engine stamped the part's call a lookup: counted as a consultation, the others as actions. */
+export function isStampedLookup(part: GroupablePart): boolean {
+  return stampedLookup(part.providerMetadata);
+}
+
+/** The message ends in an activity group, whose header then carries the turn's status region. */
+export function endsInActivity(parts: readonly GroupablePart[]): boolean {
+  const last = parts[parts.length - 1];
+  return last !== undefined && activityGroupOf(last) !== null;
+}
+
+/** The panel's lookup, unless it failed: a stamped call, or one presented as a read once its result landed. */
+export function isPanelLookup(
   callMetadata: unknown,
   presentation: ToolPresentation | undefined,
   status: ConversationToolStatus,
 ): boolean {
   if (status === "error" || status === "denied") return false;
   if (stampedLookup(callMetadata)) return true;
-  const method = presentation?.method?.toUpperCase();
+  const method = presentationMethod(presentation);
   return method === "GET" || method === "HEAD";
 }
 
-function statusOf(part: ToolPart, output: unknown, turnRuns: boolean): ConversationToolStatus {
+function statusOf(part: ToolPart, turnRuns: boolean): ConversationToolStatus {
   switch (part.state) {
     case "output-denied":
       return "denied";
     case "output-available":
       // A preliminary result (a run's progress) is not the call's outcome yet.
       if (part.preliminary === true) return turnRuns ? "running" : "error";
-      return deriveToolPhase({ status: { type: "complete" }, result: output }) === "error"
+      return deriveToolPhase({ status: { type: "complete" }, result: part.output }) === "error"
         ? "error"
         : "success";
     case "output-error":
@@ -150,8 +174,8 @@ function messageCalls(message: UIMessage, turn: number, turnRuns: boolean): Conv
   for (const part of message.parts) {
     if (!isToolUIPart(part)) continue;
     const toolName = getToolName(part);
-    const output = "output" in part ? unwrapMcpResult(part.output) : undefined;
-    const status = statusOf(part, output, turnRuns);
+    const output = "output" in part ? unwrapToolResult(part.output) : undefined;
+    const status = statusOf(part, turnRuns);
     const error =
       status !== "error"
         ? undefined
@@ -161,7 +185,6 @@ function messageCalls(message: UIMessage, turn: number, turnRuns: boolean): Conv
     const runId = "output" in part ? extractRunId(part.output) : undefined;
     const spaceId = callSpaceOf({
       providerMetadata: part.callProviderMetadata,
-      result: "output" in part ? part.output : undefined,
       resultProviderMetadata:
         "resultProviderMetadata" in part ? part.resultProviderMetadata : undefined,
     });
@@ -176,7 +199,7 @@ function messageCalls(message: UIMessage, turn: number, turnRuns: boolean): Conv
       status,
       ...(error ? { error } : {}),
       ...(typeof durationMs === "number" ? { durationMs } : {}),
-      lookup: isLookupCall(part.callProviderMetadata, presentation, status),
+      lookup: isPanelLookup(part.callProviderMetadata, presentation, status),
       ...(spaceId ? { spaceId } : {}),
       ...(runId ? { runId } : {}),
     });

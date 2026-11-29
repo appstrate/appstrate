@@ -104,6 +104,11 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
     description: "OrgModel ↔ OrgModelInfo",
   },
   {
+    specSchemaName: "ModelConfig",
+    sharedTypeName: "ModelConfigInfo",
+    description: "ModelConfig ↔ ModelConfigInfo",
+  },
+  {
     specSchemaName: "ModelProviderCredential",
     sharedTypeName: "ModelProviderCredentialInfo",
     description: "ModelProviderCredential ↔ ModelProviderCredentialInfo",
@@ -270,8 +275,6 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
     "ResolutionFieldError narrowed to the 409 resolution codes; canonical type in @appstrate/core/api-errors, no shared-type",
   ConnectionResolutionWarning:
     "ResolutionFieldError narrowed to the warning codes; canonical type in @appstrate/core/api-errors, no shared-type",
-  ScheduleIdsProblem:
-    "ProblemDetail with the `model_scheduled` extension; RFC 9457 envelope, never read through a shared-type",
   MissingIntegrationConnectionProblem:
     "ProblemDetail narrowed to `missing_integration_connection`; RFC 9457 envelope, never read through a shared-type",
   AgentNotActiveInSpaceProblem:
@@ -283,9 +286,9 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   LaunchWarnings:
     "`warnings` envelope merged by allOf into the launch success bodies; its items are ConnectionResolutionWarning, no shared-type",
   ActivationWarnings:
-    "`warnings` envelope merged by allOf into the activation and share success bodies; its items are ActivationWarning, no shared-type",
+    "`warnings` envelope merged by allOf into the activation, share and org-offer success bodies; its items are ActivationWarning, no shared-type",
   ActivationWarning:
-    "ResolutionFieldError narrowed to `integration_not_active` plus the agent's `required` flag; built by activationWarnings in services/space-packages.ts, no shared-type",
+    "ResolutionFieldError narrowed to `integration_not_active` | `integration_not_offered` plus the agent's `required` flag; built by activationWarnings in services/space-packages.ts and offerClosureWarnings in services/package-org-offers.ts, no shared-type",
   RunAndWaitResult:
     "MCP `run_and_wait` structuredContent and outputSchema; projected by @appstrate/core/run-and-wait-client, no shared-type",
   RunAndWaitPending: "RunAndWaitResult branch for `done: false`; no shared-type",
@@ -320,13 +323,9 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   PackageAvailability:
     "package detail sub-object (integration, agent, skill); mirrored by the optional `availability` of the AgentDetail / OrgPackageItemDetail shared-types",
   PackageShare:
-    "share-audience wire projected by `listPackageShares` (a space rendered as its owner when personal); no persisted row shape and no shared-type — the SPA consumes the generated spec type",
+    "share-audience wire projected by `listPackageShares` (team spaces only); no persisted row shape and no shared-type — the SPA consumes the generated spec type",
   PackageOrgOffer:
     "offer acknowledgement of `PUT …/org-offer`; no persisted row shape and no shared-type — the SPA consumes the generated spec type",
-  ShareTarget:
-    "request-body value object of POST /packages/{scope}/{name}/shares; never a response",
-  ShareTargetView:
-    "PackageShare.target sub-object; read through PackageShare's generated spec type",
   OrgDetail: "composite org-detail response (members+invitations+settings); no single shared-type",
   // Drizzle-derived types whose shared-type shape intentionally diverges from
   // the wire (Date vs ISO string / joined-resource shape) — the SPA consumes

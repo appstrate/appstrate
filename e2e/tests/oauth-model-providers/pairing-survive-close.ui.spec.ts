@@ -16,16 +16,16 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import {
-  CREDENTIAL_LABEL,
   SETTINGS_PATH,
   SUCCESS_TOAST,
   closePairingModal,
+  anthropicRow,
   deleteCredential,
   helperRedeem,
-  openModelToPersonalKeys,
   openPairingModal,
   readStore,
 } from "../../helpers/pairing.ts";
+import { provideModelByMembers } from "../../helpers/models.ts";
 
 test.describe("OAuth Model Providers — pairing survives modal close @smoke", () => {
   test("closing the modal mid-flow does not drop the connection", async ({
@@ -39,7 +39,7 @@ test.describe("OAuth Model Providers — pairing survives modal close @smoke", (
       }
     });
 
-    await openModelToPersonalKeys(apiClient);
+    await provideModelByMembers(apiClient);
     await page.goto(SETTINGS_PATH);
     const { token } = await openPairingModal(page);
 
@@ -59,13 +59,14 @@ test.describe("OAuth Model Providers — pairing survives modal close @smoke", (
 
     await closePairingModal(page);
 
-    const { credentialId } = await helperRedeem(page, token);
+    const { credentialId, email } = await helperRedeem(page, token);
 
     try {
       await expect(page.getByText(SUCCESS_TOAST)).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByRole("row").filter({ hasText: CREDENTIAL_LABEL })).toBeVisible({
-        timeout: 15_000,
-      });
+      // The configuration's row now names the caller's own connection: the paired account.
+      await expect(
+        anthropicRow(page).getByText(`Ma connexion · ${email}`, { exact: true }),
+      ).toBeVisible({ timeout: 15_000 });
 
       await expect.poll(() => readStore(page), { timeout: 15_000 }).toBeNull();
       expect(pairingDeletes).toEqual([]);
@@ -75,7 +76,7 @@ test.describe("OAuth Model Providers — pairing survives modal close @smoke", (
   });
 
   test("pairing survives a full page reload", async ({ authedPage: page, apiClient }) => {
-    await openModelToPersonalKeys(apiClient);
+    await provideModelByMembers(apiClient);
     await page.goto(SETTINGS_PATH);
     const { token } = await openPairingModal(page);
     expect(await readStore(page)).not.toBeNull();

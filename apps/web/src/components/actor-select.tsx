@@ -22,7 +22,7 @@ import { useEndUsers } from "../hooks/use-end-users";
 import { useScheduleCaller } from "../hooks/use-can-write-schedule";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { usePermissions } from "../hooks/use-permissions";
-import { useRoles } from "../hooks/use-roles";
+import { catalogRoleValue, spaceRoleValue, useRoles } from "../hooks/use-roles";
 import { useSpaceMembers } from "../hooks/use-space-members";
 import { endUserLabel, memberLabel } from "../lib/members";
 import { matchesSearch } from "../lib/strings";
@@ -88,11 +88,11 @@ export function ActorSelect({
   const mayRunIds = useMemo(() => {
     if (!spaceMembers || !roles) return null;
     const runRoles = new Set(
-      roles.filter((r) => r.permissions.includes("agents:run")).map((r) => `${r.kind}:${r.key}`),
+      roles.filter((r) => r.permissions.includes("agents:run")).map(catalogRoleValue),
     );
     return new Set(
       spaceMembers
-        .filter((m) => m.role && runRoles.has(`${m.role.kind}:${m.role.key}`))
+        .filter((m) => m.role && runRoles.has(spaceRoleValue(m.role)))
         .map((m) => m.userId),
     );
   }, [spaceMembers, roles]);
@@ -158,23 +158,25 @@ export function ActorSelect({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          disabled={disabled}
-          className="w-full justify-between font-normal"
-        >
-          {labelResolving ? (
-            <Skeleton className="h-4 w-32" />
-          ) : (
-            <span className="truncate">
-              {selectedLabel ?? placeholder ?? t("actorSelect.placeholder")}
-            </span>
-          )}
-          <ChevronsUpDown className="ml-2 shrink-0 opacity-50" />
-        </Button>
+      <PopoverTrigger
+        render={
+          <Button
+            variant="outline"
+            disabled={disabled}
+            className="w-full justify-between font-normal"
+          />
+        }
+      >
+        {labelResolving ? (
+          <Skeleton className="h-4 w-32" />
+        ) : (
+          <span className="truncate">
+            {selectedLabel ?? placeholder ?? t("actorSelect.placeholder")}
+          </span>
+        )}
+        <ChevronsUpDown className="ml-2 shrink-0 opacity-50" />
       </PopoverTrigger>
-      <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
+      <PopoverContent className="w-(--anchor-width) p-0" align="start">
         {/* shouldFilter disabled — members are filtered in-memory and end-users
             server-side, so cmdk must not re-filter the rendered items. */}
         <Command shouldFilter={false}>

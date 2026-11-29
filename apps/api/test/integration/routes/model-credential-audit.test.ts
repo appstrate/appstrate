@@ -17,6 +17,7 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
+import { seedModelConfigFor } from "../../helpers/seed.ts";
 import { auditEvents } from "@appstrate/db/schema";
 import {
   createApiKeyCredential,
@@ -48,6 +49,9 @@ describe("model credential audit", () => {
     admin = await createTestContext();
     member = await memberContext(admin, "member");
     otherMember = await memberContext(admin, "member");
+    // A subscription pairing joins the family configuration; it never creates one. Its
+    // connections here are personal: the configuration is provided by members.
+    await seedModelConfigFor(admin.orgId, OAUTH_PROVIDER, null, "members");
   });
 
   it("records the owner of a deleted personal credential, and breakGlass only when an admin removes it", async () => {
@@ -102,14 +106,30 @@ describe("model credential audit", () => {
     expect(event!.before).not.toHaveProperty("breakGlass");
   });
 
+  it("records the family configuration a creation without config_id joined", async () => {
+    // The family configuration `beforeEach` seeded (openai's, provided by members).
+    const configId = await seedModelConfigFor(admin.orgId, "openai");
+    const res = await app.request(CREDENTIALS, {
+      method: "POST",
+      headers: authHeaders(member, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ providerId: "openai", api_key: "sk-mine", owner_type: "user" }),
+    });
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const event = await auditFor("model_provider_credential.created", id);
+    expect(event!.after).toMatchObject({ configId });
+  });
+
   it("records a rotation as rotated, and never the key itself", async () => {
-    const id = await createApiKeyCredential({
+    const { id } = await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: admin.orgId,
       userId: admin.user.id,
       ownerUserId: null,
       label: "Org key",
       providerId: ORG_KEY_PROVIDER,
       apiKey: "sk-before",
+      configId: await seedModelConfigFor(admin.orgId, ORG_KEY_PROVIDER),
     });
     const secret = "sk-rotated-secret-do-not-audit";
 

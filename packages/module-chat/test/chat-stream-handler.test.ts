@@ -22,6 +22,7 @@
  * connection from `platformMcp.url`; the handler only mints the bearer.
  */
 
+import { fullAgent, meBody } from "./me-context-body.ts";
 import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { Hono } from "hono";
 import { and, asc, eq } from "drizzle-orm";
@@ -78,6 +79,7 @@ import { reachableSpace } from "./reachable-space.ts";
 import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "../src/skills.ts";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
 import { PiChatUiStreamMapper } from "../src/pi-chat/ui-stream-mapper.ts";
+import type { FirstTurnTitleInput } from "../src/session-title.ts";
 import { spaceIdRefusal } from "@appstrate/core/mcp-spaces";
 import { fakePlatformMcp, fakeSkillUri, type FakeSkill } from "./fake-platform-mcp.ts";
 
@@ -255,10 +257,13 @@ describe("handleChatStream", () => {
   let ctx: TestContext;
   /** What `app.onError` saw, so a thrown invariant can be asserted on its message. */
   let handlerError: Error | null = null;
+  /** What the handler asked the title generator; no turn here reaches a model for a title. */
+  let titleCalls: FirstTurnTitleInput[] = [];
 
   beforeEach(async () => {
     await truncateAll();
     handlerError = null;
+    titleCalls = [];
     ctx = await createTestContext({ orgSlug: "chat-handler-org" });
   });
 
@@ -300,7 +305,10 @@ describe("handleChatStream", () => {
       c.set("orgRole", "owner");
       c.set("orgName", CONTEXT_ORG_MARKER);
       c.set("orgSlug", ctx.org.slug);
-      return handleChatStream(c, deps, engine);
+      return handleChatStream(c, deps, engine, async (input) => {
+        titleCalls.push(input);
+        return "skipped";
+      });
     });
     return app;
   }
@@ -1814,6 +1822,38 @@ describe("handleChatStream", () => {
     expect(session?.activeStreamId).toBeNull();
   }, 20_000);
 
+  it("names the conversation after its first turn only, from that exchange and the turn's binding", async () => {
+    const sessionId = mintSessionId();
+    const first = scriptedEngine();
+    await collectUiChunks(await postChat(sessionId, undefined, first.engine));
+    await waitForAssistantPersist(sessionId);
+
+    expect(titleCalls).toHaveLength(1);
+    const call = titleCalls[0]!;
+    expect(call.sessionId).toBe(sessionId);
+    expect(call.derived).toBe("Dis bonjour");
+    expect(call.userText).toBe("dis bonjour");
+    expect(call.assistant.role).toBe("assistant");
+    expect(call.binding).toBe(first.calls[0]!.modelBinding);
+    expect(call.presetId).toBe(MODEL_PRESET_ID);
+
+    // The second turn carries the first exchange in its branch: no title call.
+    const second = scriptedEngine("Encore");
+    await collectUiChunks(
+      await postChat(sessionId, undefined, second.engine, {
+        messageId: "u2",
+        history: [
+          { id: "u1", role: "user", parts: [{ type: "text", text: "dis bonjour" }] },
+          { id: "a1", role: "assistant", parts: [{ type: "text", text: "Bonjour le monde" }] },
+        ],
+      }),
+    );
+    // The turn ran and settled; the title decision is taken before it starts.
+    expect(second.calls).toHaveLength(1);
+    await waitForAssistantPersist(sessionId);
+    expect(titleCalls).toHaveLength(1);
+  }, 20_000);
+
   describe("the usage the engine reports", () => {
     /** One turn whose engine reports usage once; what the platform's usage writer received. */
     async function reportedUsage(overrides: {
@@ -2217,13 +2257,14 @@ describe("handleChatStream", () => {
             getMe: (spaceId) => {
               asked.push(spaceId);
               const agent = agentIn[spaceId];
-              return {
+              return meBody({
                 space: { id: spaceId },
-                connections: [],
-                connectable_integrations: [],
-                agents: agent ? [{ packageId: agent, display_name: agent, published: true }] : [],
-                agents_total: agent ? 1 : 0,
-              };
+                agents: {
+                  data: agent ? [fullAgent(agent, agent)] : [],
+                  truncated: false,
+                  total: agent ? 1 : 0,
+                },
+              });
             },
           },
           scriptedDispatch(),

@@ -23,7 +23,7 @@
     "@earendil-works/pi-ai": "1.6.0",
     "@eslint/js": "^10.0.1",
     "@readme/openapi-parser": "^11.0.0",
-    "@redocly/openapi-core": "^2.82.0",
+    "@redocly/openapi-core": "^2.83.0",
     "@types/bun": "latest",
     "drizzle-orm": "^0.45.4",
     "eslint": "^10.15.0",
@@ -41,7 +41,7 @@
     "turbo": "^2.11.13",
     "type-coverage": "^2.31.2",
     "typescript": "6.0.3",
-    "typescript-eslint": "^8.72.0"
+    "typescript-eslint": "8.72.0"
   },
   "engines": {
     "bun": ">=1.4.2"

@@ -6,6 +6,7 @@ import { test, expect, createAuthedContext } from "../../fixtures/browser.fixtur
 import { createAgent, registerUser, type AuthResult } from "../../helpers/seed.ts";
 import { createApiClient, createOrgOnlyClient } from "../../helpers/api-client.ts";
 import { openRowMenuItem } from "../../helpers/table.ts";
+import { seedModel } from "../../helpers/models.ts";
 
 /**
  * Workspace settings › Members: « Ajouter un membre » is a deed of the page's
@@ -115,7 +116,7 @@ test("resetting an explicit viewer explains and confirms the default operator ac
     (await before.json()).data.find(
       (member: { userId: string }) => member.userId === target.userId,
     ),
-  ).toMatchObject({ source: "explicit", role: { key: "viewer" } });
+  ).toMatchObject({ source: "explicit", role: { preset_role: "viewer" } });
   await dialog
     .getByRole("button", { name: /Rétablir le rôle par défaut|Restore default role/i })
     .click();
@@ -124,7 +125,7 @@ test("resetting an explicit viewer explains and confirms the default operator ac
   const after = await orgOnlyClient.get(`/spaces/${spaceId}/members`);
   expect(
     (await after.json()).data.find((member: { userId: string }) => member.userId === target.userId),
-  ).toMatchObject({ source: "open_space", role: { key: "operator" } });
+  ).toMatchObject({ source: "open_space", role: { preset_role: "operator" } });
 });
 
 test("space settings retain edits and expose a forbidden save response", async ({
@@ -385,16 +386,7 @@ test("an operator's runs page and run detail hold only its own runs", async ({
   // A launch resolves a model before it creates the run row, so the org needs
   // one. Nothing here reaches the provider: the run fails in the background,
   // and a failed run is still a run these two must not read across.
-  const credential = await apiClient.post("/model-provider-credentials", {
-    providerId: "anthropic",
-    api_key: "sk-ant-e2e",
-  });
-  expect(credential.status()).toBe(201);
-  const model = await apiClient.post("/models", {
-    modelId: "claude-sonnet-4-5-20250929",
-    credentialId: (await credential.json()).id,
-  });
-  expect(model.status()).toBe(201);
+  await seedModel(apiClient);
 
   // No `?version=` selector: an operator holds `agents:run` and no
   // `agents:write`, so the draft is not theirs to launch (`403

@@ -8,7 +8,8 @@ import type { AppEnv } from "../types/index.ts";
 import { requireAnyPermission } from "../middleware/require-permission.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { importOAuthModelProviderConnection } from "../services/model-providers/oauth-flow.ts";
-import { getModelProvider, isOAuthModelProvider } from "../services/model-providers/registry.ts";
+import { isOAuthModelProvider } from "../services/model-providers/registry.ts";
+import { assertConnectionConfigAdmits, assertConnectionSide } from "../services/model-configs.ts";
 import {
   cancelPairing,
   consumePairing,
@@ -25,11 +26,9 @@ import { recordAuditAs, recordAuditFromContext } from "../services/audit.ts";
 import { connectHelperCommand } from "../lib/connect-helper.ts";
 import {
   credentialOwnerTypeSchema,
-  getOrgModelProviderCredential,
+  customCredentialFacts,
+  loadCredentialBinding,
   MANAGE_CREDENTIALS,
-  assertPersonalCredentialCreatable,
-  personalModelCredentialsAllowed,
-  personalModelCredentialsDisabled,
   reconnectVerdict,
   requestModelCredentialCaller,
   resolveCredentialOwner,
@@ -38,14 +37,8 @@ import {
 /**
  * Body shape posted by `npx @appstrate/connect-helper <token>` after it
  * completes the loopback OAuth dance against the provider's authorization
- * server. The helper funnels the `OAuthCredentials` returned by `pi-ai`
- * into this contract; everything except `access_token`/`refresh_token`/`label`
+ * server. Everything except `access_token`/`refresh_token`/`label`
  * is advisory and re-derived server-side when possible.
- *
- * The browser-OAuth `/initiate` + `/callback` pair this route replaces was
- * fundamentally incompatible with the public CLI client_ids — the providers'
- * authorization servers only allowlist `http://localhost:PORT/...`
- * redirect_uris, so any platform-hosted callback URL is rejected.
  */
 export const importBody = z
   .object({
@@ -107,12 +100,19 @@ export const createPairingBody = z
     credentialId: z.uuid().optional(),
     /** Owner of a new connection (default `org`). */
     owner_type: credentialOwnerTypeSchema.unwrap().optional(),
+    /** Configuration a new connection joins (default: its provider's family configuration). */
+    config_id: z.uuid().optional(),
   })
   .strict()
   // A reconnect takes its owner from the credential: a restated one is never silently dropped.
   .refine((body) => body.credentialId === undefined || body.owner_type === undefined, {
     path: ["owner_type"],
     message: "owner_type applies to a new connection only; omit it with credentialId",
+  })
+  // A reconnect keeps its credential's configuration.
+  .refine((body) => body.credentialId === undefined || body.config_id === undefined, {
+    path: ["config_id"],
+    message: "config_id applies to a new connection only; omit it with credentialId",
   });
 
 /**
@@ -172,6 +172,7 @@ async function handlePairRedeem(c: Context<AppEnv>) {
       orgId: consumed.orgId,
       userId: consumed.userId,
       ownerUserId: consumed.ownerUserId,
+      configId: consumed.configId,
       ...(consumed.reconnectCredentialId ? { credentialId: consumed.reconnectCredentialId } : {}),
     });
   } catch (err) {
@@ -265,33 +266,31 @@ export function createModelProvidersOAuthRouter() {
     let ownerUserId: string | null;
     let reconnectCredentialId: string | null = null;
     if (input.credentialId !== undefined) {
-      const credential = await getOrgModelProviderCredential(caller, input.credentialId);
-      const verdict = credential
-        ? reconnectVerdict(
-            caller,
-            {
-              source: credential.source,
-              ownerUserId: credential.owner_id,
-              authMode: credential.authMode,
-              providerId: credential.providerId,
-            },
-            input.providerId,
-            await personalModelCredentialsAllowed(orgId),
-          )
-        : "absent";
-      if (verdict === "policy_off") throw personalModelCredentialsDisabled();
-      if (!credential || verdict === "absent") {
+      const binding = await loadCredentialBinding(orgId, input.credentialId);
+      if (
+        !binding ||
+        !reconnectVerdict(
+          caller,
+          customCredentialFacts(binding.ownerUserId, binding.providerId),
+          input.providerId,
+        )
+      ) {
         throw notFound("Model provider credential not found");
       }
-      ownerUserId = credential.owner_id;
-      reconnectCredentialId = credential.id;
+      assertConnectionSide(binding.providedBy, binding.ownerUserId);
+      ownerUserId = binding.ownerUserId;
+      reconnectCredentialId = input.credentialId;
     } else {
       ownerUserId = resolveCredentialOwner(c, credentialOwnerTypeSchema.parse(input.owner_type));
-      // The redeem's own guard: a pairing it would refuse is never minted.
-      const provider = getModelProvider(input.providerId);
-      if (ownerUserId !== null && provider) {
-        await assertPersonalCredentialCreatable(orgId, provider, null);
-      }
+      // The redeem's own guards: a pairing it would refuse is never minted. The family
+      // configuration is created at redeem, not here, so an abandoned pairing leaves none.
+      await assertConnectionConfigAdmits(
+        orgId,
+        input.providerId,
+        input.config_id,
+        { userId: user.id, ownerUserId },
+        caller.createsConfigs,
+      );
     }
 
     const platformUrl = getEnv().APP_URL;
@@ -300,7 +299,9 @@ export function createModelProvidersOAuthRouter() {
       orgId,
       providerId: input.providerId,
       ownerUserId,
-      ...(reconnectCredentialId ? { reconnectCredentialId } : {}),
+      ...(reconnectCredentialId
+        ? { reconnectCredentialId }
+        : { configId: input.config_id ?? null }),
       platformUrl,
       ttlSeconds: PAIRING_TTL_SECONDS,
     });

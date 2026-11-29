@@ -32,7 +32,9 @@ import {
 } from "../../../src/services/model-providers/credentials.ts";
 import { getModelProvider } from "../../../src/services/model-providers/registry.ts";
 import { listCatalogModels } from "../../../src/services/model-catalog.ts";
-import { updateOrgSettings } from "../../../src/services/organizations.ts";
+import { updateModelConfig } from "../../../src/services/model-configs.ts";
+import { seedModelConfigFor } from "../../helpers/seed.ts";
+import { configProviderOf } from "../../../src/services/model-providers/credential-chain.ts";
 
 const app = getTestApp();
 
@@ -159,19 +161,32 @@ describe("POST /api/model-providers-oauth/pair/redeem — canonical route", () =
     );
   });
 
-  it("refuses a personal redeem with 403 when the org turned personal credentials off after the mint", async () => {
-    const pairing = await mintPairing(ctx, "test-oauth", { ownerType: "user" });
-    await updateOrgSettings(ctx.orgId, { personal_model_credentials: false });
+  it("refuses a redeem with 409 when its configuration changed side after the mint", async () => {
+    const configId = await seedModelConfigFor(ctx.orgId, "test-oauth", null, "members");
+    const cases = [
+      {
+        ownerType: "user",
+        switchTo: "organization",
+        code: "model_config_provided_by_organization",
+      },
+      { ownerType: "org", switchTo: "members", code: "model_config_provided_by_members" },
+    ] as const;
+    for (const { ownerType, switchTo, code } of cases) {
+      const pairing = await mintPairing(ctx, "test-oauth", { ownerType });
+      // No connection yet: the service accepts the switch.
+      await updateModelConfig(ctx.orgId, configId, { providedBy: switchTo });
 
-    const res = await app.request("/api/model-providers-oauth/pair/redeem", {
-      method: "POST",
-      headers: bearerHeaders(pairing.token),
-      body: JSON.stringify(VALID_BODY("test-oauth")),
-    });
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { code: string }).code).toBe(
-      "personal_model_credentials_disabled",
-    );
+      const res = await app.request("/api/model-providers-oauth/pair/redeem", {
+        method: "POST",
+        headers: bearerHeaders(pairing.token),
+        body: JSON.stringify(VALID_BODY("test-oauth")),
+      });
+      expect(res.status).toBe(409);
+      // The redeem body names no configuration (the pairing does): no field to point at.
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body).toMatchObject({ code });
+      expect(body).not.toHaveProperty("param");
+    }
     const rows = await db
       .select({ id: modelProviderCredentials.id })
       .from(modelProviderCredentials)
@@ -181,6 +196,7 @@ describe("POST /api/model-providers-oauth/pair/redeem — canonical route", () =
 
   it("a reconnect pairing never updates a credential its minter may not reconnect", async () => {
     const holder = await memberContext(ctx, "member");
+    await seedModelConfigFor(ctx.orgId, "test-oauth", null, "members");
     const subscription = await createOAuthCredential({
       orgId: ctx.orgId,
       userId: holder.user.id,
@@ -223,50 +239,6 @@ describe("POST /api/model-providers-oauth/pair/redeem — canonical route", () =
       .where(eq(modelProviderCredentials.id, subscription));
     expect(after!.ciphertext).toBe(before!.ciphertext);
     expect(after!.ownerUserId).toBe(holder.user.id);
-  });
-
-  it("refuses to mint a reconnect pairing on another member's personal subscription", async () => {
-    const holder = await memberContext(ctx, "member");
-    const subscription = await createOAuthCredential({
-      orgId: ctx.orgId,
-      userId: holder.user.id,
-      ownerUserId: holder.user.id,
-      providerId: "test-oauth",
-      label: "Holder's",
-      accessToken: "holder-access",
-      refreshToken: "holder-refresh",
-    });
-    const res = await app.request("/api/model-providers-oauth/pairing", {
-      method: "POST",
-      headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ providerId: "test-oauth", credentialId: subscription }),
-    });
-    expect(res.status).toBe(404);
-  });
-
-  it("refuses an owner's personal reconnect once the organization turned personal credentials off", async () => {
-    const subscription = await createOAuthCredential({
-      orgId: ctx.orgId,
-      userId: ctx.user.id,
-      ownerUserId: ctx.user.id,
-      providerId: "test-oauth",
-      label: "Mine",
-      accessToken: "old-access",
-      refreshToken: "old-refresh",
-    });
-    const pairing = await mintPairing(ctx, "test-oauth", { credentialId: subscription });
-    await updateOrgSettings(ctx.orgId, { personal_model_credentials: false });
-
-    const res = await app.request("/api/model-providers-oauth/pair/redeem", {
-      method: "POST",
-      headers: bearerHeaders(pairing.token),
-      body: JSON.stringify(VALID_BODY("test-oauth")),
-    });
-
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { code: string }).code).toBe(
-      "personal_model_credentials_disabled",
-    );
   });
 
   it("does NOT emit Deprecation / Link successor-version response headers", async () => {
@@ -378,5 +350,101 @@ describe("POST /api/model-providers-oauth/pair/redeem — reported model list", 
     expect(redeem.status).toBe(200);
     const { available_model_ids } = (await redeem.json()) as { available_model_ids: string[] };
     expect(available_model_ids).toContain("claude-opus-5");
+  });
+});
+
+/**
+ * A subscription pairing that names no configuration, while the organization holds several of
+ * the provider's family: the mint and the redeem pick the one of the connection's side, and
+ * refuse when that leaves more than one.
+ */
+describe("POST /api/model-providers-oauth/pair/redeem — several configurations of the family", () => {
+  let ctx: TestContext;
+
+  beforeAll(() => seedTestModelProviders());
+  afterAll(() => seedTestModelProviders());
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext();
+  });
+
+  const SUBSCRIPTION = {
+    providerId: "claude-code",
+    access_token: "sk-ant-oat-fake",
+    refresh_token: "sk-ant-ort-fake",
+    expiresAt: Date.now() + 3600_000,
+  };
+
+  async function addConfig(providedBy: "organization" | "members"): Promise<string> {
+    const res = await app.request("/api/model-configs", {
+      method: "POST",
+      headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        provider_id: configProviderOf("claude-code"),
+        provided_by: providedBy,
+      }),
+    });
+    expect(res.status, await res.clone().text()).toBe(201);
+    return ((await res.json()) as { id: string }).id;
+  }
+
+  async function redeem(token: string): Promise<Response> {
+    return app.request("/api/model-providers-oauth/pair/redeem", {
+      method: "POST",
+      headers: bearerHeaders(token),
+      body: JSON.stringify(SUBSCRIPTION),
+    });
+  }
+
+  async function configOf(credentialId: string): Promise<string | null> {
+    const [row] = await db
+      .select({ configId: modelProviderCredentials.configId })
+      .from(modelProviderCredentials)
+      .where(eq(modelProviderCredentials.id, credentialId));
+    return row!.configId;
+  }
+
+  it("lands each side's subscription in that side's configuration", async () => {
+    const org = await addConfig("organization");
+    const members = await addConfig("members");
+
+    for (const [ownerType, expected] of [
+      ["org", org],
+      ["user", members],
+    ] as const) {
+      const pairing = await mintPairing(ctx, "claude-code", { ownerType });
+      const res = await redeem(pairing.token);
+      expect(res.status, await res.clone().text()).toBe(200);
+      const { credentialId } = (await res.json()) as { credentialId: string };
+      expect(await configOf(credentialId)).toBe(expected);
+    }
+  });
+
+  it("refuses the mint with 409 model_config_ambiguous when the side holds several", async () => {
+    await addConfig("organization");
+    await addConfig("organization");
+    const res = await app.request("/api/model-providers-oauth/pairing", {
+      method: "POST",
+      headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ providerId: "claude-code", owner_type: "org" }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "model_config_ambiguous", config_count: 2 });
+  });
+
+  it("refuses the redeem when a second configuration of the side appeared after the mint", async () => {
+    await addConfig("organization");
+    const pairing = await mintPairing(ctx, "claude-code", { ownerType: "org" });
+    await addConfig("organization");
+
+    const res = await redeem(pairing.token);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "model_config_ambiguous", config_count: 2 });
+    const stored = await db
+      .select({ id: modelProviderCredentials.id })
+      .from(modelProviderCredentials)
+      .where(eq(modelProviderCredentials.orgId, ctx.orgId));
+    expect(stored).toHaveLength(0);
   });
 });

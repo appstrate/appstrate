@@ -88,8 +88,9 @@ function page(
           personal: false,
           access: "member",
           role: null,
+          permissions,
           // Every preset opens the Studio, where this page and the library are.
-          permissions: ["studio:read", ...permissions],
+          shows_studio: true,
           created_by: null,
           createdAt: "2026-09-05T10:00:00Z",
           updatedAt: "2026-09-05T10:00:00Z",
@@ -136,8 +137,7 @@ describe("the integration index", () => {
     expect(html).not.toContain("Distantes");
     expect(html).not.toContain("Locales");
     expect(html).not.toContain('role="tablist"');
-    expect(html).toContain('role="radiogroup"');
-    expect(html).toContain('aria-label="Affichage de la liste"');
+    expect(html).toMatch(/role="group"[^>]*aria-label="Affichage de la liste"/);
   });
 
   it("filters on the source param", () => {

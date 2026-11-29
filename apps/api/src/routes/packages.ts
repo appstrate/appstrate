@@ -14,7 +14,7 @@ import type { AppEnv } from "../types/index.ts";
 import { parsePackageZip, PackageZipError, zipArtifact } from "@appstrate/core/zip";
 import { buildDownloadHeaders } from "@appstrate/core/integrity";
 import { eq, and } from "drizzle-orm";
-import { packages } from "@appstrate/db/schema";
+import { packages, orgOfferModeValues } from "@appstrate/db/schema";
 import { db } from "@appstrate/db/client";
 import { parseStrictQuery } from "../lib/list-query.ts";
 import { listResponse } from "@appstrate/core/list-query";
@@ -28,12 +28,13 @@ import {
   assertHasPublishedVersion,
 } from "../services/space-packages.ts";
 import { listPackageShares, revokePackageShare, sharePackage } from "../services/package-shares.ts";
-import { offerPackageToOrg, withdrawOrgOffer } from "../services/package-org-offers.ts";
+import {
+  offerClosureWarnings,
+  offerPackageToOrg,
+  withdrawOrgOffer,
+} from "../services/package-org-offers.ts";
 import { reconcilePlacementsAfterRehome } from "../services/package-placement.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
-import { ensurePersonalSpaceFor, findPersonalSpace } from "../services/spaces.ts";
-import { createPackageShareNotification } from "../services/state/notifications.ts";
-import { getOrgMember } from "../services/organizations.ts";
 import { getAllPackageIds } from "../services/package-catalog.ts";
 import { isSystemPackage } from "../services/system-packages.ts";
 import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
@@ -112,7 +113,6 @@ import {
   resolvePackageHome,
 } from "../lib/package-access.ts";
 import { requirePackageInOrg } from "../middleware/guards.ts";
-import { callerPersonalOwnerId, credentialConfinedToSpaces } from "../lib/view-as.ts";
 import { requireAnyPermission, requirePermission } from "../middleware/require-permission.ts";
 import { logger } from "../lib/logger.ts";
 import { asRecord } from "@appstrate/core/safe-json";
@@ -319,6 +319,8 @@ export const githubImportSchema = z
   })
   .strict();
 
+export const packageOrgOfferSchema = z.object({ org_offer: z.enum(orgOfferModeValues) }).strict();
+
 export const forkSchema = z
   .object({
     name: z.string().regex(SLUG_REGEX, "Name must match slug format").optional(),
@@ -442,23 +444,15 @@ export const packageHomeSpaceSchema = z
   .strict();
 
 /**
- * Body of `POST /api/packages/{scope}/{name}/shares` (RBAC spec §6.10). A `user`
- * target is resolved server-side to that member's personal space, whose id the
- * sharer never learns (§3.6); a `space` target must be one the sharer reaches.
+ * Body of `POST /api/packages/{scope}/{name}/shares` (RBAC spec §6.10): a
+ * team space the sharer reaches. A personal space takes no share
+ * (`personal_space_takes_offers_only`).
  */
-export const shareTargetSchema = z
+export const sharePackageSchema = z
   .object({
-    target: z.discriminatedUnion("kind", [
-      z.object({ kind: z.literal("user"), userId: z.string().min(1) }).strict(),
-      z
-        .object({
-          kind: z.literal("space"),
-          spaceId: z.string().refine(isSpaceId, {
-            message: "Malformed space id. Expected `spc_` followed by a canonical UUID.",
-          }),
-        })
-        .strict(),
-    ]),
+    spaceId: z.string().refine(isSpaceId, {
+      message: "Malformed space id. Expected `spc_` followed by a canonical UUID.",
+    }),
   })
   .strict();
 
@@ -1922,18 +1916,18 @@ export function createPackagesRouter() {
           .set({ homeSpaceId: target })
           .where(and(eq(packages.id, packageId), eq(packages.orgId, orgId)));
         // `locked`, not `pkg`: the space left is the one this transaction holds.
-        const disabledScheduleIds = locked.homeSpaceId
+        const rehome = locked.homeSpaceId
           ? await reconcilePlacementsAfterRehome(tx, {
               packageId,
               newHomeSpaceId: target,
               previousHome: { spaceId: locked.homeSpaceId, keep: body.keep_in_previous_home },
             })
-          : [];
+          : { kept: false, disabledScheduleIds: [] };
         // The new home activates it, keeping a deliberate "off" (the move transfers authority, not what a space runs).
         const activation = await activatePackageWithin(tx, { orgId, spaceId: target }, packageId, {
           keepExistingDecision: true,
         });
-        return { ...activation, disabledScheduleIds };
+        return { ...activation, ...rehome };
       });
       await removeScheduleJobs(activation.disabledScheduleIds);
       // A personal old home is audited as its owner, never by space id (§3.6).
@@ -1951,7 +1945,7 @@ export function createPackagesRouter() {
         // `keptInPreviousHome: false` is a withdrawal of access; it rides on this event (one act, one entry).
         after: {
           homeSpaceId: target,
-          keptInPreviousHome: body.keep_in_previous_home,
+          keptInPreviousHome: activation.kept,
           ...(activation.disabledScheduleIds.length > 0
             ? { disabledScheduleIds: activation.disabledScheduleIds }
             : {}),
@@ -2093,45 +2087,18 @@ export function createPackagesRouter() {
     const accessible = await placementAccessSpaces(c);
     // Authority before the body is read.
     const pkg = await assertPackageShareAccessForPlacement(c, packageId);
-    const { target } = await readJsonBody(c, shareTargetSchema);
+    const { spaceId } = await readJsonBody(c, sharePackageSchema);
 
-    let spaceId: string;
-    let recipientUserId: string | null = null;
-    if (target.kind === "user") {
-      // A confined credential (a pin, an allowlist) reaches the spaces it names, never a person's
-      // personal space: refused before any lookup, so the answer is the same whether the person
-      // is a member of the organization or not.
-      if (credentialConfinedToSpaces(c)) {
-        throw forbidden("A credential confined to spaces cannot share with a person");
-      }
-      // Naming a person reads the org directory (a `guest` lacks this).
-      await makePermissionGuard("members:read")(c, async () => {});
-      const membership = await getOrgMember(orgId, target.userId);
-      if (!membership) throw notFound(`User '${target.userId}' not found in this organization`);
-      // A refused share provisions nothing: `package_has_no_version` is asked before the
-      // personal space is created.
-      let space = await findPersonalSpace(orgId, target.userId);
-      if (!space) {
-        await assertHasPublishedVersion(packageId);
-        space = await ensurePersonalSpaceFor(orgId, target.userId);
-      }
-      spaceId = space.id;
-      recipientUserId = target.userId;
-    } else {
-      // An unreachable space (someone else's personal space included) is a 404.
-      const destination = accessible.find((space) => space.id === target.spaceId);
-      if (!destination) throw notFound(`Space '${target.spaceId}' not found`);
-      spaceId = destination.id;
-    }
-
-    // `sharePackage` re-decides authority under the locked home. The row lands
-    // ON when the caller may activate in the target, OFF otherwise.
-    const ownerId = callerPersonalOwnerId(c, orgId);
+    // An unreachable space (someone else's personal space included) is a 404.
     const destination = accessible.find((space) => space.id === spaceId);
-    const enabled = recipientUserId
-      ? recipientUserId === ownerId
-      : (ownerId !== null && destination?.ownerUserId === ownerId) ||
-        (destination?.permissions.has(spacePackagePermission(pkg.type, "activate")) ?? false);
+    if (!destination) throw notFound(`Space '${spaceId}' not found`);
+
+    // `sharePackage` re-decides authority under the locked home and refuses a personal
+    // target before anything lands. The row lands ON when the caller holds the activation
+    // grant in the target, OFF otherwise.
+    const enabled =
+      destination.ownerUserId === null &&
+      destination.permissions.has(spacePackagePermission(pkg.type, "activate"));
     // Landing ON is an activation: the version refusal the dialog knows how
     // to answer comes first.
     if (enabled) await assertHasPublishedVersion(packageId);
@@ -2139,9 +2106,7 @@ export function createPackagesRouter() {
       packageId,
       spaceId,
       orgId,
-      placeAs: await callerPlacementAuthority(c, pkg, {
-        visibleSpaceId: target.kind === "space" ? spaceId : null,
-      }),
+      placeAs: await callerPlacementAuthority(c, pkg, { visibleSpaceId: spaceId }),
       enabled,
     });
     if (created) {
@@ -2149,10 +2114,7 @@ export function createPackagesRouter() {
         action: "package.shared",
         resourceType: "package",
         resourceId: packageId,
-        // A `user` target is audited as the person, never the personal space id (§3.6).
-        after: recipientUserId
-          ? { recipientUserId, targetKind: "user" }
-          : { spaceId, targetKind: "space" },
+        after: { spaceId },
       });
       if (enabled) {
         await recordAuditFromContext(c, {
@@ -2161,25 +2123,6 @@ export function createPackagesRouter() {
           resourceId: packageId,
           after: { spaceId },
         });
-      }
-      if (recipientUserId) {
-        // Best-effort: the share is already committed.
-        try {
-          await createPackageShareNotification({
-            orgId,
-            spaceId,
-            recipientUserId,
-            packageId,
-            packageType: pkg.type,
-            sharedByName: c.get("user").name,
-          });
-        } catch (err) {
-          logger.warn("package share notification failed", {
-            packageId,
-            spaceId,
-            err: String(err),
-          });
-        }
       }
     }
 
@@ -2190,7 +2133,7 @@ export function createPackagesRouter() {
       throw internalError();
     }
     // `warnings` only where this caller may activate AND the row is ON: a stored ON state
-    // set by the recipient must not leak their personal space's integration state (§3.6).
+    // set by the recipient must not leak the target's integration state.
     const warnings =
       enabled && view.enabled
         ? await activationWarnings({ orgId, spaceId }, packageId, pkg.type)
@@ -2206,52 +2149,18 @@ export function createPackagesRouter() {
     return c.json(listResponse(shares.map((share) => ({ object: "package_share", ...share }))));
   });
 
-  // The target is as the listing published it: a space id, or a user id for a
-  // person. Somebody else's personal space id is no handle here (404, §3.6).
-  router.delete(`/${SCOPED_PACKAGE_ROUTE}/shares/:target`, async (c) => {
+  // Somebody else's personal space id is no handle here (404, §3.6).
+  router.delete(`/${SCOPED_PACKAGE_ROUTE}/shares/:spaceId`, async (c) => {
     const packageId = getItemId(c);
-    const target = c.req.param("target")!;
+    const spaceId = c.req.param("spaceId")!;
     const orgId = c.get("orgId");
-    const ownerId = callerPersonalOwnerId(c, orgId);
+    assertSpaceId(spaceId, "spaceId");
 
-    let spaceId: string;
-    let recipientUserId: string | null = null;
-    // The `spc_` prefix discriminates (user ids are unprefixed); the full shape is then asserted, so a malformed space id is a 400.
-    if (target.startsWith("spc_")) {
-      assertSpaceId(target, "target");
-      spaceId = target;
-      // The caller's own personal space is audited as its owner, like a `user` target.
-      const own = (await placementAccessSpaces(c)).find(
-        (space) => space.id === target && space.ownerUserId !== null,
-      );
-      if (own) recipientUserId = own.ownerUserId;
-    } else {
-      // Refused before any lookup, as on the POST: the answer must not depend on the person.
-      if (credentialConfinedToSpaces(c)) {
-        throw forbidden("A credential confined to spaces cannot address a person");
-      }
-      // Home authority is asked before the directory read: no membership leak.
-      if (target !== ownerId) await assertPackageShareAccessForPlacement(c, packageId);
-      const membership = await getOrgMember(orgId, target);
-      if (!membership) throw notFound(`User '${target}' not found in this organization`);
-      // Read-only: a revoke must not create the personal space.
-      const space = await findPersonalSpace(orgId, target);
-      if (!space) throw notFound(`Package '${packageId}' is not shared with '${target}'`);
-      spaceId = space.id;
-      recipientUserId = target;
-    }
-
-    const { authorityFor } = await assertPlacementRemovalAccess(
-      c,
-      packageId,
-      spaceId,
-      target.startsWith("spc_") ? "space" : "user",
-    );
+    const { authorityFor } = await assertPlacementRemovalAccess(c, packageId, spaceId);
     const { authority, disabledScheduleIds } = await revokePackageShare({
       packageId,
       spaceId,
       orgId,
-      personalOwnerId: recipientUserId ?? ownerId,
       authorityFor,
     });
     await removeScheduleJobs(disabledScheduleIds);
@@ -2261,9 +2170,7 @@ export function createPackagesRouter() {
       resourceId: packageId,
       // Subject as `package.shared` records it; `authority` says which side withdrew.
       after: {
-        ...(recipientUserId
-          ? { recipientUserId, targetKind: "user" }
-          : { spaceId, targetKind: "space" }),
+        spaceId,
         authority,
         ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
       },
@@ -2279,11 +2186,13 @@ export function createPackagesRouter() {
   router.put(`/${SCOPED_PACKAGE_ROUTE}/org-offer`, async (c) => {
     const packageId = getItemId(c);
     const orgId = c.get("orgId");
-    const { authorizeHome } = await assertPackageOfferAccess(c, packageId);
-    const { created } = await offerPackageToOrg({
+    const { pkg, authorizeHome } = await assertPackageOfferAccess(c, packageId);
+    const { org_offer: mode } = await readJsonBody(c, packageOrgOfferSchema);
+    const { created, previousMode } = await offerPackageToOrg({
       orgId,
       packageId,
       offeredBy: c.get("user").id,
+      mode,
       authorizeHome,
     });
     if (created) {
@@ -2291,10 +2200,26 @@ export function createPackagesRouter() {
         action: "package.offered_to_org",
         resourceType: "package",
         resourceId: packageId,
-        after: { orgId },
+        after: { orgId, mode },
+      });
+    } else if (previousMode !== null && previousMode !== mode) {
+      await recordAuditFromContext(c, {
+        action: "package.offer_mode_changed",
+        resourceType: "package",
+        resourceId: packageId,
+        before: { mode: previousMode },
+        after: { orgId, mode },
       });
     }
-    return c.json({ object: "package_org_offer", packageId, offered_to_org: true });
+    return c.json(
+      {
+        object: "package_org_offer",
+        packageId,
+        org_offer: mode,
+        warnings: await offerClosureWarnings(orgId, packageId, pkg.type),
+      },
+      created ? 201 : 200,
+    );
   });
 
   router.delete(`/${SCOPED_PACKAGE_ROUTE}/org-offer`, async (c) => {

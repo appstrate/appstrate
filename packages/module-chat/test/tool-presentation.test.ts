@@ -2,15 +2,15 @@
 
 /**
  * `src/ui/tool-presentation.ts` (how a call is named, in the thread and the context panel),
- * and what counts as a lookup (`conversation-tools.ts`): `isLookupCall`, `activityGroupOf`,
- * `endsFolded`.
+ * and what counts as a lookup (`conversation-tools.ts`): `isPanelLookup`, `activityGroupOf`,
+ * `endsInActivity`.
  */
 
 import { describe, it, expect } from "bun:test";
-import { EyeIcon, FileTextIcon, PlugIcon, Trash2Icon, ZapIcon } from "lucide-react";
+import { BookOpenIcon, EyeIcon, FileTextIcon, PlugIcon, Trash2Icon, ZapIcon } from "lucide-react";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { callPresentation, showCall } from "../src/ui/tool-presentation.ts";
-import { activityGroupOf, endsFolded, isLookupCall } from "../src/ui/conversation-tools.ts";
+import { activityGroupOf, endsInActivity, isPanelLookup } from "../src/ui/conversation-tools.ts";
 
 /** The FR bundle's verbs and tags; a key it lacks shows its default value, else the key. */
 const FR: Record<string, string> = {
@@ -35,13 +35,14 @@ const GMAIL = {
   kind: "integration",
   id: "@appstrate/gmail",
   display_name: "Gmail",
-  icon: "https://example.test/gmail.svg",
+  icons: [{ src: "https://example.test/gmail.svg" }],
 } as const;
 
 /** A proxied request's presentation, as the platform stamps it (`integration-tools.ts`). */
-const apiCall = (method?: string): ToolPresentation => ({
-  title: "API call",
+const apiCall = (method?: string, requests?: number): ToolPresentation => ({
+  call: "proxied_request",
   ...(method ? { method } : {}),
+  ...(requests ? { requests } : {}),
   subject: GMAIL,
 });
 
@@ -57,7 +58,7 @@ const integrationCall = (args: Record<string, unknown>, presentation: ToolPresen
 
 describe("callPresentation", () => {
   it("reads the presentation off the result's provider metadata", () => {
-    const presentation = { title: "List agents" };
+    const presentation = { call: "caller", subject: { kind: "user", id: "u1" } };
     expect(callPresentation({ resultProviderMetadata: { appstrate: { presentation } } })).toEqual(
       presentation,
     );
@@ -66,7 +67,9 @@ describe("callPresentation", () => {
   it("is undefined for a part without one, or a malformed one", () => {
     expect(callPresentation({ state: "input-available" })).toBeUndefined();
     expect(
-      callPresentation({ resultProviderMetadata: { appstrate: { presentation: { title: "" } } } }),
+      callPresentation({
+        resultProviderMetadata: { appstrate: { presentation: { title: "List agents" } } },
+      }),
     ).toBeUndefined();
     expect(callPresentation(undefined)).toBeUndefined();
   });
@@ -78,7 +81,7 @@ describe("showCall — an operation", () => {
       {
         toolName: "invoke_operation",
         args: { operation_id: "deleteAgent" },
-        presentation: { title: "Delete agent", method: "DELETE", tag: "Agents" },
+        presentation: { call: "operation", method: "DELETE", tag: "Agents" },
       },
       t,
     );
@@ -92,7 +95,7 @@ describe("showCall — an operation", () => {
         {
           toolName: "invoke_operation",
           args: { operation_id },
-          presentation: { title: "Anything", method: "POST", tag: "Agents" },
+          presentation: { call: "operation", method: "POST", tag: "Agents" },
         },
         t,
       );
@@ -107,7 +110,7 @@ describe("showCall — an operation", () => {
         {
           toolName: "invoke_operation",
           args: {},
-          presentation: { title: "x", method, tag: "Agents" },
+          presentation: { call: "operation", method, tag: "Agents" },
         },
         t,
       ).label;
@@ -121,7 +124,7 @@ describe("showCall — an operation", () => {
         toolName: "invoke_operation",
         args: { operation_id: "getIntegration" },
         presentation: {
-          title: "Get integration",
+          call: "operation",
           method: "GET",
           tag: "Integrations",
           subject: { kind: "integration", id: "@acme/crm" },
@@ -138,7 +141,7 @@ describe("showCall — an operation", () => {
       {
         toolName: "invoke_operation",
         args: {},
-        presentation: { title: "x", method: "GET", tag: "Brand New" },
+        presentation: { call: "operation", method: "GET", tag: "Brand New" },
       },
       t,
     );
@@ -160,16 +163,16 @@ describe("showCall — a call that reached an integration", () => {
 
   it("is identified by the path of the one request it sends, without origin or query", () => {
     const one = (target: string) =>
-      integrationCall({ requests: [{ method: "GET", target }] }, apiCall("GET")).idText;
+      integrationCall({ requests: [{ method: "GET", target }] }, apiCall("GET", 1)).idText;
     expect(one("https://gmail.googleapis.com/gmail/v1/users/me/messages?q=is:unread")).toBe(
       "/gmail/v1/users/me/messages",
     );
     expect(one("/users/me/labels?maxResults=5#top")).toBe("/users/me/labels");
-    expect(integrationCall({ requests: [{}] }, apiCall("GET")).idText).toBeUndefined();
+    expect(integrationCall({ requests: [{}] }, apiCall("GET", 1)).idText).toBeUndefined();
   });
 
-  it("names a batch by the number of requests its arguments send", () => {
-    const shown = integrationCall({ requests: [{}, {}, {}] }, apiCall());
+  it("names a batch by the number of requests the server counted", () => {
+    const shown = integrationCall({ requests: [{}, {}, {}] }, apiCall(undefined, 3));
     expect(shown.label).toBe("Gmail · 3 requêtes");
     expect(shown.idText).toBeUndefined();
   });
@@ -177,7 +180,7 @@ describe("showCall — a call that reached an integration", () => {
   it("never shows the server's English text for a proxied request", () => {
     for (const shown of [
       integrationCall({ method: "GET" }, apiCall("GET")),
-      integrationCall({ requests: [{}] }, apiCall()),
+      integrationCall({ requests: [{}] }, apiCall(undefined, 1)),
       // Neither a method nor readable requests: the tool's own label, never the server's text.
       integrationCall({}, apiCall()),
       integrationCall({ requests: "garbled" }, apiCall()),
@@ -195,6 +198,7 @@ describe("showCall — a call that reached an integration", () => {
         // A remote tool's own `requests` argument is not a batch.
         args: { tool: "acme_github__search_issues", arguments: { requests: [1, 2] } },
         presentation: {
+          call: "remote_tool",
           title: "Search issues",
           subject: { kind: "integration", id: "@acme/github", display_name: "GitHub" },
         },
@@ -203,6 +207,22 @@ describe("showCall — a call that reached an integration", () => {
     );
     expect(shown.label).toBe("GitHub · Search issues");
     expect(shown.idText).toBeUndefined();
+  });
+
+  it("keeps a remote tool's title whatever its name starts with", () => {
+    const shown = showCall(
+      {
+        toolName: "call_integration_tool",
+        args: { tool: "acme_github__api_search", arguments: {} },
+        presentation: {
+          call: "remote_tool",
+          title: "Search code",
+          subject: { kind: "integration", id: "@acme/github", display_name: "GitHub" },
+        },
+      },
+      t,
+    );
+    expect(shown.label).toBe("GitHub · Search code");
   });
 });
 
@@ -221,6 +241,13 @@ describe("showCall — any other tool", () => {
         t,
       ),
     ).toMatchObject({ label: "Outil d’intégration", idText: "find__by_email", Icon: PlugIcon });
+    // A describe of several items names each of them.
+    expect(
+      showCall(
+        { toolName: "describe", args: { kind: "operation", ids: ["listRuns", "getRun"] } },
+        t,
+      ),
+    ).toMatchObject({ idText: "listRuns, getRun", Icon: BookOpenIcon });
   });
 
   it("names a resource read by its own tool, identified by its uri", () => {
@@ -240,7 +267,7 @@ describe("showCall — any other tool", () => {
           toolName: "get_me",
           args: {},
           presentation: {
-            title: "Who am I",
+            call: "caller",
             subject: { kind: "user", id: "u1", display_name: "Ada" },
           },
         },
@@ -249,87 +276,93 @@ describe("showCall — any other tool", () => {
     ).toMatchObject({ label: "Identité", idText: "Ada" });
   });
 
-  it("falls back to the presented title, then the tool's name, for a tool with no label", () => {
-    expect(
-      showCall({ toolName: "brand_new", args: {}, presentation: { title: "New" } }, t).label,
-    ).toBe("New");
+  it("falls back to the tool's name for a tool with no label", () => {
     expect(showCall({ toolName: "brand_new", args: {} }, t).label).toBe("brand_new");
+  });
+
+  it("names a search by its own tool", () => {
+    expect(
+      showCall(
+        {
+          toolName: "search",
+          args: { query: "crm" },
+          presentation: { call: "search", count: 2, items: [] },
+        },
+        t,
+      ),
+    ).toMatchObject({ idText: "crm" });
   });
 });
 
-describe("isLookupCall", () => {
+describe("isPanelLookup", () => {
   const stamped = { appstrate: { lookup: true } };
-  const presented = (method: string): ToolPresentation => ({ title: "x", method });
+  const presented = (method: string): ToolPresentation => ({ call: "operation", method });
 
   it("is a call stamped a lookup that has not failed", () => {
     for (const standing of ["running", "success"] as const) {
-      expect(isLookupCall(stamped, undefined, standing)).toBe(true);
+      expect(isPanelLookup(stamped, undefined, standing)).toBe(true);
     }
-    expect(isLookupCall(stamped, undefined, "error")).toBe(false);
-    expect(isLookupCall(stamped, undefined, "denied")).toBe(false);
+    expect(isPanelLookup(stamped, undefined, "error")).toBe(false);
+    expect(isPanelLookup(stamped, undefined, "denied")).toBe(false);
   });
 
   it("is a call presented as a read (GET, HEAD), unless it failed or was denied", () => {
-    expect(isLookupCall(undefined, presented("GET"), "success")).toBe(true);
-    expect(isLookupCall(undefined, presented("head"), "success")).toBe(true);
-    expect(isLookupCall(undefined, presented("GET"), "error")).toBe(false);
-    expect(isLookupCall(undefined, presented("GET"), "denied")).toBe(false);
+    expect(isPanelLookup(undefined, presented("GET"), "success")).toBe(true);
+    expect(isPanelLookup(undefined, presented("head"), "success")).toBe(true);
+    expect(isPanelLookup(undefined, presented("GET"), "error")).toBe(false);
+    expect(isPanelLookup(undefined, presented("GET"), "denied")).toBe(false);
     for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
-      expect(isLookupCall(undefined, presented(method), "success")).toBe(false);
+      expect(isPanelLookup(undefined, presented(method), "success")).toBe(false);
     }
   });
 
   it("is never an unstamped call presented without a read", () => {
-    expect(isLookupCall(undefined, undefined, "success")).toBe(false);
-    expect(isLookupCall({ appstrate: { lookup: false } }, { title: "x" }, "success")).toBe(false);
-    expect(isLookupCall({ appstrate: { spaceId: "spc_a" } }, undefined, "success")).toBe(false);
+    expect(isPanelLookup(undefined, undefined, "success")).toBe(false);
+    expect(isPanelLookup({ appstrate: { lookup: false } }, presented("POST"), "success")).toBe(
+      false,
+    );
+    expect(isPanelLookup({ appstrate: { spaceId: "spc_a" } }, undefined, "success")).toBe(false);
   });
 });
 
 describe("activityGroupOf", () => {
-  const read = { type: "tool-call", providerMetadata: { appstrate: { lookup: true } } };
+  const read = {
+    type: "tool-call",
+    toolName: "search",
+    providerMetadata: { appstrate: { lookup: true } },
+  };
 
-  it("folds reasoning and stamped lookups into the activity group", () => {
+  it("makes reasoning and every tool call one activity group, a lookup or not", () => {
     expect(activityGroupOf({ type: "reasoning" })).toEqual(["group-activity", "group-reasoning"]);
     expect(activityGroupOf(read)).toEqual(["group-activity"]);
-  });
-
-  it("never folds an unstamped call, a read whose method lands with its result included", () => {
-    expect(activityGroupOf({ type: "tool-call" })).toBeNull();
-    expect(
-      activityGroupOf({ type: "tool-call", status: { type: "complete" }, result: { content: [] } }),
-    ).toBeNull();
+    expect(activityGroupOf({ type: "tool-call", toolName: "invoke_operation" })).toEqual([
+      "group-activity",
+    ]);
     expect(activityGroupOf({ type: "text" })).toBeNull();
   });
 
-  it("keeps a failed lookup in its group: membership is the pre-call stamp alone", () => {
+  it("leaves a call whose card is its whole display out of any group", () => {
+    expect(activityGroupOf({ type: "tool-call", toolName: "run_and_wait" })).toBeNull();
+  });
+
+  it("decides on the tool's name alone: a result or a failure moves nothing", () => {
     expect(activityGroupOf({ ...read, status: { type: "complete" }, isError: true })).toEqual([
       "group-activity",
     ]);
   });
 });
 
-describe("endsFolded", () => {
-  const read = (toolCallId: string) => ({
-    type: "tool-call",
-    toolCallId,
-    providerMetadata: { appstrate: { lookup: true } },
-  });
-  const reasoning = { type: "reasoning" };
+describe("endsInActivity", () => {
+  const read = { type: "tool-call", toolName: "search", toolCallId: "a" };
 
-  it("is true when the trailing activity parts hold two lookups, reasoning between them or not", () => {
-    expect(endsFolded([read("a"), read("b")])).toBe(true);
-    expect(endsFolded([read("a"), reasoning, read("b"), reasoning])).toBe(true);
+  it("is true when the last part belongs to an activity group", () => {
+    expect(endsInActivity([read])).toBe(true);
+    expect(endsInActivity([{ type: "text" }, { type: "reasoning" }])).toBe(true);
   });
 
-  it("is false for one lookup, an empty message, or a tail outside the group", () => {
-    expect(endsFolded([])).toBe(false);
-    expect(endsFolded([reasoning, read("a"), reasoning])).toBe(false);
-    expect(endsFolded([read("a"), read("b"), { type: "tool-call", toolCallId: "w" }])).toBe(false);
-    expect(endsFolded([read("a"), read("b"), { type: "text" }])).toBe(false);
-  });
-
-  it("counts only the group that ends the message", () => {
-    expect(endsFolded([read("a"), { type: "text" }, read("b")])).toBe(false);
+  it("is false for an empty message, a text tail, or a card of its own", () => {
+    expect(endsInActivity([])).toBe(false);
+    expect(endsInActivity([read, { type: "text" }])).toBe(false);
+    expect(endsInActivity([read, { type: "tool-call", toolName: "run_and_wait" }])).toBe(false);
   });
 });

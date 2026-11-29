@@ -34,6 +34,7 @@ import {
   setDefaultSchema as modelsSetDefaultSchema,
   testInlineSchema as modelsTestInlineSchema,
 } from "../routes/models.ts";
+import { createModelConfigSchema, updateModelConfigSchema } from "../routes/model-configs.ts";
 
 // --- API Key schemas (routes/api-keys.ts) ---
 import { createApiKeySchema } from "../routes/api-keys.ts";
@@ -47,7 +48,6 @@ import {
   addMemberSchema,
   updateInvitationSchema,
   updateRoleSchema,
-  personalSpaceRoleOverrideSchema,
 } from "../routes/organizations.ts";
 
 // --- Org settings schema (services/organizations.ts) ---
@@ -85,7 +85,8 @@ import {
   packageJsonCreateWithContentSchema,
   packageJsonUpdateSchema,
   packageHomeSpaceSchema,
-  shareTargetSchema,
+  packageOrgOfferSchema,
+  sharePackageSchema,
   createVersionBodySchema,
 } from "../routes/packages.ts";
 
@@ -94,13 +95,13 @@ import {
   createSpaceSchema,
   updateSpaceSchema,
   addSpaceMemberSchema,
-  updateSpaceMemberSchema,
   activatePackageSchema,
   updatePackageSchema,
 } from "../routes/spaces.ts";
 
 // --- Role schemas (routes/roles.ts) ---
 import { createSpaceRoleSchema, updateSpaceRoleSchema } from "../routes/roles.ts";
+import { spaceRoleReferenceSchema } from "@appstrate/core/permissions";
 
 // --- Run launch schemas (routes/runs.ts) ---
 import { runAgentBodySchema } from "../routes/runs.ts";
@@ -182,6 +183,18 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   // ─── Models ─────────────────────────────────────────────────────────────
   {
     method: "POST",
+    path: "/api/model-configs",
+    jsonSchema: toJsonSchema(createModelConfigSchema),
+    description: "Create model configuration",
+  },
+  {
+    method: "PATCH",
+    path: "/api/model-configs/{id}",
+    jsonSchema: toJsonSchema(updateModelConfigSchema),
+    description: "Update model configuration",
+  },
+  {
+    method: "POST",
     path: "/api/models",
     jsonSchema: toJsonSchema(createModelSchema),
     description: "Create model",
@@ -196,7 +209,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     method: "POST",
     path: "/api/models/apply",
     jsonSchema: toJsonSchema(applyModelChoiceSchema),
-    description: "Apply a model-provider choice",
+    description: "Apply a configuration's model choice",
   },
   {
     method: "PUT",
@@ -311,7 +324,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "PUT",
     path: "/api/orgs/{orgId}/members/{userId}/personal-space-role",
-    jsonSchema: toJsonSchema(personalSpaceRoleOverrideSchema),
+    jsonSchema: toJsonSchema(spaceRoleReferenceSchema),
     description: "Set a member's role in their personal space",
   },
   {
@@ -444,7 +457,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "PATCH",
     path: "/api/spaces/{id}/members/{userId}",
-    jsonSchema: toJsonSchema(updateSpaceMemberSchema),
+    jsonSchema: toJsonSchema(spaceRoleReferenceSchema),
     description: "Change a space member's role",
   },
 
@@ -532,10 +545,17 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   },
 
   {
+    method: "PUT",
+    path: "/api/packages/{scope}/{name}/org-offer",
+    jsonSchema: toJsonSchema(packageOrgOfferSchema),
+    description: "Offer a package to the organization",
+  },
+
+  {
     method: "POST",
     path: "/api/packages/{scope}/{name}/shares",
-    jsonSchema: toJsonSchema(shareTargetSchema),
-    description: "Share a package with a person or a space",
+    jsonSchema: toJsonSchema(sharePackageSchema),
+    description: "Share a package with a team space",
   },
 
   {

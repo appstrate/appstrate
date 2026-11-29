@@ -13,6 +13,7 @@ import * as React from "react";
 import { ChevronLeftIcon } from "lucide-react";
 
 import { cn } from "../cn.ts";
+import { InfoTip } from "./info-tip.tsx";
 import { SheetContent, SheetTitle } from "./sheet.tsx";
 import { Switch } from "./switch.tsx";
 
@@ -67,7 +68,7 @@ export function MenuHeading({ back, children }: { back?: MenuBack; children: Rea
 export const MENU_TITLE_CLASS = "truncate text-base font-semibold desktop-pointer:text-sm";
 
 interface SheetMenuContentProps extends Omit<
-  React.ComponentPropsWithoutRef<typeof SheetContent>,
+  React.ComponentProps<typeof SheetContent>,
   "side" | "showCloseButton" | "title"
 > {
   /** The panel's name: its accessible name, drawn as its heading with `showTitle`. */
@@ -79,14 +80,17 @@ interface SheetMenuContentProps extends Omit<
  * A sheet menu's panel, inside a `Sheet` root: from the bottom, at most 85 % of the screen, its
  * rows scrolling. A width or a height the call site set for a popover yields to the screen's.
  */
-export const SheetMenuContent = React.forwardRef<HTMLDivElement, SheetMenuContentProps>(
-  ({ title, showTitle = false, className, children, ...props }, ref) => (
+export function SheetMenuContent({
+  title,
+  showTitle = false,
+  className,
+  children,
+  ...props
+}: SheetMenuContentProps) {
+  return (
     <SheetContent
-      ref={ref}
       side="bottom"
       showCloseButton={false}
-      // The title names the panel; there is no description to read after it.
-      aria-describedby={undefined}
       data-testid="sheet-menu"
       {...props}
       // No drag to dismiss, so no grabber; the bottom inset is the home indicator's, or a margin.
@@ -105,9 +109,8 @@ export const SheetMenuContent = React.forwardRef<HTMLDivElement, SheetMenuConten
       )}
       {children}
     </SheetContent>
-  ),
-);
-SheetMenuContent.displayName = "SheetMenuContent";
+  );
+}
 
 export const SheetMenuRow = React.forwardRef<HTMLButtonElement, React.ComponentProps<"button">>(
   ({ className, type = "button", ...props }, ref) => (
@@ -116,7 +119,11 @@ export const SheetMenuRow = React.forwardRef<HTMLButtonElement, React.ComponentP
 );
 SheetMenuRow.displayName = "SheetMenuRow";
 
-/** A setting that is on or off: the label, then the switch, the whole row toggles. */
+/**
+ * A setting that is on or off: the label, then the switch, the whole row toggles. Its hint sits
+ * behind an ⓘ beside the label, so a row stays one line in a menu; the switch is described by a
+ * hidden copy of it, which a screen reader reads with the setting.
+ */
 export function SheetMenuSwitchRow({
   id,
   checked,
@@ -136,23 +143,33 @@ export function SheetMenuSwitchRow({
   hint?: React.ReactNode;
   testId?: string;
 }) {
+  const labelId = `${id}-label`;
+  const hintId = `${id}-hint`;
   return (
     <div className={ROW_BOX_CLASS}>
       {icon}
       <label
         htmlFor={id}
-        className="text-foreground desktop-pointer:text-sm flex min-w-0 flex-1 flex-col text-base"
+        className="text-foreground desktop-pointer:text-sm flex min-w-0 flex-1 items-center gap-1 text-base"
       >
-        {label}
-        {hint && (
-          <span className="text-muted-foreground desktop-pointer:text-xs text-sm">{hint}</span>
-        )}
+        {/* The switch's name: the label's own text, without the ⓘ button's. */}
+        <span id={labelId} className="min-w-0">
+          {label}
+        </span>
+        {hint && <InfoTip testId={testId && `${testId}-info`}>{hint}</InfoTip>}
       </label>
+      {hint && (
+        <span id={hintId} hidden>
+          {hint}
+        </span>
+      )}
       <Switch
         id={id}
         checked={checked}
         onCheckedChange={onCheckedChange}
         disabled={disabled}
+        aria-labelledby={labelId}
+        aria-describedby={hint ? hintId : undefined}
         data-testid={testId}
       />
     </div>

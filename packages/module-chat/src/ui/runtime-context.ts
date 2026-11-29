@@ -30,7 +30,7 @@
  */
 
 import { createContext, useContext, type ReactNode } from "react";
-import type { PickerCredential } from "@appstrate/ui/components/model-picker-groups";
+import type { PickerConfig, PickerCredential } from "@appstrate/ui/components/model-picker-groups";
 import type { ModelSizing } from "./model-fit.ts";
 
 export type GetHeaders = () => Record<string, string>;
@@ -126,6 +126,23 @@ export type OpenFile = (file: OpenFileTarget) => void;
 export type OpenFileTarget = { id: string; name: string; spaceId?: string } | { local: File };
 
 /**
+ * What the thread names and the host's context panel details: a tool call, by its call id, or a
+ * run a conversation launched, by its run id. The panel locates it back in the thread by the same
+ * shape (`reveal-tool-call.ts`).
+ */
+export interface ThreadItem {
+  kind: "call" | "run";
+  id: string;
+}
+
+/**
+ * Shows a thread item in the host's context panel, open on its line: a call's input and output, a
+ * run's result, files and log, followed live. The thread's call lines and run lines open theirs on
+ * a click: the module owns no detail of its own, as it owns no file viewer.
+ */
+export type OpenThreadItem = (item: ThreadItem) => void;
+
+/**
  * The host's authenticated image-preview hook: a stored file id → an object
  * URL for an `<img src>`, `undefined` while loading, `null` when there is none (callers fall
  * back to the file type's icon). A HOOK is injected — not a fetcher — so the shell keeps
@@ -166,6 +183,7 @@ export type ChatTranslate = (key: string, params?: Record<string, string | numbe
  */
 export interface ChatHost {
   openFile: OpenFile;
+  openThreadItem: OpenThreadItem;
   useFileImageSrc: UseFileImageSrc;
   t: ChatTranslate;
   can: ChatCan;
@@ -187,16 +205,17 @@ export interface ChatHost {
    */
   attachTarget: AttachTarget;
   /**
-   * Whether the organization lets members bring personal model credentials. The
-   * shell reads it from the org settings; when off, a refusal that a personal
-   * credential would fix names no link to add one. `undefined` until the
-   * settings load: such a refusal then names neither the link nor the policy.
+   * The organization's model configurations (`GET /api/model-configs`), `undefined` until they
+   * load. They name the model picker's groups and say whether members may bring their own
+   * connection: when none allows it, a refusal that a personal connection would fix names no
+   * link to add one; until they load, such a refusal names neither the link nor the policy.
    */
-  personalModelCredentials: boolean | undefined;
+  modelConfigs: readonly PickerConfig[] | undefined;
   /**
-   * The credentials that name the model picker's groups: the organization's (when the caller
-   * may read them) and the caller's own, with the upstream models each serves. The shell
-   * builds them from its provider registry; empty until they load.
+   * The caller's own connections, which name the personal groups of the model picker and tell
+   * a dead key from none. Each carries the models it serves: the server's `serves_model_ids`
+   * (organization models, by id). Never the organization's, never another member's; empty until
+   * they load.
    */
   modelCredentials: readonly PickerCredential[];
   /** A byte count in the language the host renders (`2,0 Ko` in French). */

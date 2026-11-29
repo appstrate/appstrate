@@ -121,12 +121,6 @@ export async function touchSessionSpaces(
   if (inserted.length > 0) notifySessionUpdate(session.id, session.orgId, session.userId);
 }
 
-/** {@link touchSessionSpaces} for one space. */
-export const touchSessionSpace = (
-  session: Parameters<typeof touchSessionSpaces>[0],
-  spaceId: string,
-): Promise<void> => touchSessionSpaces(session, [spaceId]);
-
 /**
  * Runs a write that sets a conversation's origin space, checked in the acting set before it:
  * the space deleted in between refuses the write on its foreign key, answered as the same 400
@@ -683,6 +677,39 @@ async function touchSession(
   return { orgId: session.orgId, userId: session.userId };
 }
 
+/** The session's current title; `undefined` when the row is gone. */
+export async function readSessionTitle(sessionId: string): Promise<string | null | undefined> {
+  const [row] = await db
+    .select({ title: chatSessions.title })
+    .from(chatSessions)
+    .where(eq(chatSessions.id, sessionId));
+  return row ? row.title : undefined;
+}
+
+/**
+ * Replace the title a session took from its first message with a generated one, only while it
+ * still reads `expected`: a rename made meanwhile, by the user or anyone, stays. `updatedAt` is
+ * left alone, so the conversation keeps its place in the list. Returns the owner to signal, or
+ * null when nothing was written.
+ */
+export async function applyGeneratedTitle(
+  sessionId: string,
+  expected: string | null,
+  title: string,
+): Promise<SessionOwner | null> {
+  const [row] = await db
+    .update(chatSessions)
+    .set({ title })
+    .where(
+      and(
+        eq(chatSessions.id, sessionId),
+        expected === null ? isNull(chatSessions.title) : eq(chatSessions.title, expected),
+      ),
+    )
+    .returning({ orgId: chatSessions.orgId, userId: chatSessions.userId });
+  return row ?? null;
+}
+
 /**
  * The title a message being persisted proposes for its session: a user turn's
  * text, or nothing — an assistant turn never titles a conversation. Computed
@@ -690,7 +717,7 @@ async function touchSession(
  * no scan of `chat_messages`. Same rule as `deriveTitle`, which reads the
  * stored form of the same messages.
  */
-function titleCandidate(message: UIMessage): string | null {
+export function titleCandidate(message: UIMessage): string | null {
   if (message.role !== "user") return null;
   return titleFromText(uiMessageTitleText(message.parts));
 }
@@ -698,12 +725,17 @@ function titleCandidate(message: UIMessage): string | null {
 const TITLE_HEAD = 57;
 
 /**
- * A message's text as a title; null when empty. Past 60 chars it is cut to its
- * head plus an ellipsis — on the last word boundary, unless that sits before
- * char 30 (a short word, then a long unbroken token), where the word is cut.
+ * A message's text as a title; null when empty. It opens on a capital when its first word is plain
+ * lowercase letters (an apostrophe included: "c'est"), optionally followed by one of
+ * `, ; ! ? . …` ("quel temps" → "Quel temps"); any other first word stays as typed ("iPhone",
+ * "macOS", "https://…", "node_modules", "v2"). Past 60 chars it is cut to its head plus an
+ * ellipsis — on the last word boundary, unless that sits before char 30 (a short word, then a long
+ * unbroken token), where the word is cut. `toUpperCase`, not the locale's: the server's locale
+ * must not decide a title.
  */
-export function titleFromText(text: string): string | null {
-  if (!text) return null;
+export function titleFromText(raw: string): string | null {
+  if (!raw) return null;
+  const text = raw.replace(/^\p{Ll}(?=[\p{Ll}\p{M}'’]*[,;!?.…]?(?!\S))/u, (c) => c.toUpperCase());
   if (text.length <= 60) return toPgSafe(text);
   const head = text.slice(0, TITLE_HEAD);
   const midWord = /\S/.test(text.charAt(TITLE_HEAD)) && /\S$/.test(head);

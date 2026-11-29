@@ -3,7 +3,7 @@
 /**
  * Access verdicts the SPA used to recompute, served by the server (#1990):
  *   - `GET /api/org-roles` — each org role's grants, module contributions included;
- *   - `serves_model_ids` on a personal model credential — `servesModel`'s answer;
+ *   - `serves_model_ids` on a model credential — the serving order's own rule (`candidateServes`);
  *   - `activation` on a library row — what the activation routes would answer.
  * Each verdict is checked against the rule that decides it on the server, with a control that
  * differs by exactly the fact under test.
@@ -21,15 +21,20 @@ import {
 } from "../../helpers/auth.ts";
 import {
   seedAgent,
+  seedModelConfigFor,
   seedOrgModel,
+  seedOrgModelProviderKey,
+  seedOrgModelProviderOAuth,
   seedPackageShare,
   seedSpace,
   seedSpacePackage,
+  setModelConfigSide,
 } from "../../helpers/seed.ts";
 import { orgPermissions } from "../../../src/lib/permissions.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
 import { servesModel } from "../../../src/services/model-providers/credential-chain.ts";
 import { registerModelProvider } from "../../../src/services/model-providers/registry.ts";
+import { TEST_OAUTH_MODEL_ID } from "../../helpers/test-oauth-provider.ts";
 
 /** A fixed-endpoint key of Anthropic's family: a personal credential may be made on it. */
 const FIXED_ANTHROPIC = "test-fixed-anthropic";
@@ -64,7 +69,7 @@ describe("GET /api/org-roles", () => {
 });
 
 describe("serves_model_ids", () => {
-  it("lists the unbound models a personal credential pays for, and nothing on an org one", async () => {
+  it("lists the models of its configuration a connection serves, and none for a connection of the other side", async () => {
     registerModelProvider({
       providerId: FIXED_ANTHROPIC,
       catalogProviderId: "anthropic",
@@ -77,54 +82,105 @@ describe("serves_model_ids", () => {
       featuredModels: [],
     });
     const member = await memberContext(owner, "member");
-    const personal = await createApiKeyCredential({
+    const configId = await seedModelConfigFor(owner.orgId, FIXED_ANTHROPIC, null, "members");
+    const { id: personal } = await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: owner.orgId,
       userId: member.user.id,
       ownerUserId: member.user.id,
       label: "Ma clé",
       providerId: FIXED_ANTHROPIC,
+      configId,
       apiKey: "sk-ant-personal",
     });
-    const orgKey = await createApiKeyCredential({
+    // The member's key stays behind when the configuration turns to the organization (forced:
+    // the service refuses the switch while it exists).
+    await setModelConfigSide(configId, "organization");
+    const { id: orgKey } = await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: owner.orgId,
       userId: owner.user.id,
       ownerUserId: null,
       label: "Clé équipe",
       providerId: FIXED_ANTHROPIC,
+      configId,
       apiKey: "sk-ant-org",
     });
-    const unbound = await seedOrgModel({
+    const inCatalog = await seedOrgModel({
       orgId: owner.orgId,
-      providerId: FIXED_ANTHROPIC,
+      configId,
       modelId: "claude-sonnet-4-5",
-      credentialId: null,
     });
-    const otherService = await seedOrgModel({
+    const offCatalog = await seedOrgModel({
+      orgId: owner.orgId,
+      configId,
+      modelId: "gpt-4o-mini",
+    });
+    // A model of another configuration is never one of its.
+    await seedOrgModel({
+      orgId: owner.orgId,
+      configId: await seedModelConfigFor(owner.orgId, "openai"),
+      modelId: "gpt-4o-mini",
+    });
+
+    const listRows = async () => {
+      const res = await app.request("/api/model-provider-credentials", {
+        headers: authHeaders(owner),
+      });
+      expect(res.status).toBe(200);
+      return (
+        (await res.json()) as {
+          data: { id: string; config_id: string | null; serves_model_ids: string[] }[];
+        }
+      ).data;
+    };
+    let rows = await listRows();
+    const row = (id: string) => rows.find((r) => r.id === id);
+    // The server's own rule decides, model by model.
+    expect(servesModel(FIXED_ANTHROPIC, FIXED_ANTHROPIC, inCatalog.modelId)).toBe(true);
+    expect(servesModel(FIXED_ANTHROPIC, FIXED_ANTHROPIC, offCatalog.modelId)).toBe(false);
+    expect(row(personal)?.config_id).toBe(configId);
+    expect(row(orgKey)?.serves_model_ids).toEqual([inCatalog.id]);
+    expect(row(personal)?.serves_model_ids).toEqual([]);
+
+    // CONTROL: the configuration provided by members, the same two connections.
+    await setModelConfigSide(configId, "members");
+    rows = await listRows();
+    expect(row(personal)?.serves_model_ids).toEqual([inCatalog.id]);
+    expect(row(orgKey)?.serves_model_ids).toEqual([]);
+  });
+
+  it("never lists an alias for an organization subscription", async () => {
+    const configId = await seedModelConfigFor(owner.orgId, "openai");
+    const subscription = await seedOrgModelProviderOAuth({ orgId: owner.orgId, configId });
+    const apiKey = await seedOrgModelProviderKey({
       orgId: owner.orgId,
       providerId: "openai",
-      modelId: "gpt-4o-mini",
-      credentialId: null,
+      configId,
     });
-    await seedOrgModel({ orgId: owner.orgId, modelId: "claude-sonnet-4-5", credentialId: orgKey });
+    const plain = await seedOrgModel({
+      orgId: owner.orgId,
+      configId,
+      modelId: TEST_OAUTH_MODEL_ID,
+    });
+    const alias = await seedOrgModel({
+      orgId: owner.orgId,
+      configId,
+      modelId: TEST_OAUTH_MODEL_ID,
+      label: "Appstrate Medium",
+      aliased: true,
+    });
 
     const res = await app.request("/api/model-provider-credentials", {
       headers: authHeaders(owner),
     });
     expect(res.status).toBe(200);
-    const rows = (
-      (await res.json()) as {
-        data: { id: string; serves_model_ids: string[]; referencing_model_count: number }[];
-      }
-    ).data;
-    expect(rows.find((row) => row.id === personal)?.referencing_model_count).toBe(0);
-    expect(rows.find((row) => row.id === orgKey)?.referencing_model_count).toBe(1);
-    const served = (id: string) => rows.find((row) => row.id === id)?.serves_model_ids;
-    // The server's own rule decides, model by model.
-    expect(servesModel(FIXED_ANTHROPIC, unbound)).toBe(true);
-    expect(servesModel(FIXED_ANTHROPIC, otherService)).toBe(false);
-    expect(served(personal)).toEqual([unbound.id]);
-    // An organization key's models name it as their credential instead.
-    expect(served(orgKey)).toEqual([]);
+    const rows = ((await res.json()) as { data: { id: string; serves_model_ids: string[] }[] })
+      .data;
+    const servedBy = (id: string) => rows.find((r) => r.id === id)?.serves_model_ids.toSorted();
+    expect(servedBy(subscription.id)).toEqual([plain.id]);
+    // CONTROL: the organization's API key of the same configuration serves the alias too.
+    expect(servedBy(apiKey.id)).toEqual([plain.id, alias.id].toSorted());
   });
 });
 

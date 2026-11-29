@@ -15,7 +15,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Bot, Pencil, Plus, RefreshCw, ShieldPlus, Trash2 } from "lucide-react";
-import { DropdownMenuItem, DropdownMenuLabel } from "@appstrate/ui/components/dropdown-menu";
+import { DropdownMenuLinkItem, DropdownMenuLabel } from "@appstrate/ui/components/dropdown-menu";
 import { InlineEditableLabel } from "../inline-editable-label";
 import {
   ConnectionRequestedScopesBadge,
@@ -302,7 +302,7 @@ export function ConnectionActionsCell({
           },
           {
             id: "replacement",
-            label: t("detail.integrationMemberPicker.addConnection", { ns: "agents" }),
+            label: t("integration.connection.replace"),
             icon: Plus,
             onSelect: () => void openPopup({ packageId, authKey, forceAccountSelect: true, space }),
             hidden: !(needsRepair && canCreate && !canRenew),
@@ -341,12 +341,13 @@ export function ConnectionActionsCell({
         {(isOwn ? pinningAgents : [])
           .filter((agent) => canReach(packageDetailPath("agent", agent.id)))
           .map((agent) => (
-            <DropdownMenuItem key={agent.id} asChild>
-              <Link to={packageDetailPath("agent", agent.id)}>
-                <Bot />
-                {agent.name}
-              </Link>
-            </DropdownMenuItem>
+            <DropdownMenuLinkItem
+              key={agent.id}
+              render={<Link to={packageDetailPath("agent", agent.id)} />}
+            >
+              <Bot />
+              {agent.name}
+            </DropdownMenuLinkItem>
           ))}
       </TableRowActions>
       <ConnectionDeleteConfirm

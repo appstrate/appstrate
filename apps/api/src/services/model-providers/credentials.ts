@@ -20,14 +20,25 @@
 
 import type { Context } from "hono";
 import { z } from "zod";
-import { and, count, eq, gt, isNull, sql } from "drizzle-orm";
+import { eq, gt, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { modelProviderCredentials, orgModels, user } from "@appstrate/db/schema";
+import {
+  modelConfigs,
+  modelProviderCredentials,
+  orgModels,
+  user,
+  type ModelConfigProvidedBy,
+} from "@appstrate/db/schema";
 import { encryptCredentials, decryptCredentials } from "@appstrate/connect";
 import { MODEL_CREDENTIAL_OWNERS } from "@appstrate/core/model-payer";
-import { inTransaction, mergeSystemAndDb, scopedWhere } from "../../lib/db-helpers.ts";
+import { inTransaction, isUuid, mergeSystemAndDb, scopedWhere } from "../../lib/db-helpers.ts";
 import { toISORequired } from "../../lib/date-helpers.ts";
-import { ApiError, forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
+import { forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
+import {
+  assertConnectionSide,
+  loadModelConfig,
+  resolveConnectionConfig,
+} from "../model-configs.ts";
 import { getModelProvider } from "./registry.ts";
 import type {
   CredentialDeathCause,
@@ -35,6 +46,7 @@ import type {
   OAuthTokenResponse,
 } from "@appstrate/core/sidecar-types";
 import { announceCredentialNeedsReconnection } from "../credential-reconnection.ts";
+import { recordAudit, trackAudit } from "../audit.ts";
 import type { ModelProviderDefinition, ModelProviderIdentity } from "@appstrate/core/module";
 import { dedupeLabel } from "@appstrate/core/dedupe-label";
 import { getEnv } from "@appstrate/env";
@@ -50,18 +62,12 @@ import type {
   ModelProviderCredentialInfo,
 } from "@appstrate/shared-types";
 import { clearResolvedModelCache } from "../resolved-model-cache.ts";
-import { getOrgSettings } from "../organizations.ts";
 import { lockOrgMember } from "../space-members.ts";
 import { orgPermissions } from "../../lib/permissions.ts";
 import type { DbOrTx } from "../../lib/db-helpers.ts";
 import type { AppEnv } from "../../types/index.ts";
 import { permissionDenied } from "../../middleware/require-permission.ts";
-import {
-  isBindableCredential,
-  providerAllowsPersonalCredentials,
-  requestPayerUserId,
-  servesModel,
-} from "./credential-chain.ts";
+import { candidateServes, connectionFitsSide, requestPayerUserId } from "./credential-chain.ts";
 
 /**
  * Who is asking about model provider credentials, and what the org grants them.
@@ -81,6 +87,8 @@ export interface ModelCredentialCaller {
   deletesOrg: boolean;
   /** Holds `model-provider-credentials:connect` (own personal credentials). */
   connects: boolean;
+  /** Holds `models:write`: the only grant that creates a model configuration, explicitly or implicitly. */
+  createsConfigs: boolean;
 }
 
 function modelCredentialCaller(
@@ -95,6 +103,7 @@ function modelCredentialCaller(
     writesOrg: permissions.has("model-provider-credentials:write"),
     deletesOrg: permissions.has("model-provider-credentials:delete"),
     connects: permissions.has("model-provider-credentials:connect"),
+    createsConfigs: permissions.has("models:write"),
   };
 }
 
@@ -160,8 +169,6 @@ export function resolveCredentialOwner(
 interface ApiKeyBlob {
   kind: "api_key";
   apiKey: string;
-  /** Rejected upstream too often — {@link recordModelCredentialRejection}. */
-  needsReconnection?: boolean;
 }
 
 /** Resolved OAuth access token; {@link serializeOAuthTokenResponse} maps it to the wire. */
@@ -175,14 +182,13 @@ export interface OAuthToken {
 /**
  * OAuth credential as stored at rest. Structurally a superset of
  * {@link OAuthToken} plus the fields the platform keeps private: the rotating
- * `refreshToken`, the `needsReconnection` death flag, and the surface-only
+ * `refreshToken` and the surface-only
  * `email`. Keeping the relationship explicit (intersection, not parallel
  * declaration) means a field added to the token is automatically required here.
  */
 export type OAuthBlob = OAuthToken & {
   kind: "oauth";
   refreshToken: string;
-  needsReconnection: boolean;
   /** Account email — surfaced in the UI; never used in the inference path. */
   email?: string;
 };
@@ -213,8 +219,6 @@ interface DecryptedModelProviderCredentials {
    * binary — not an HTTP header set by the platform.)
    */
   accountId?: string;
-  /** OAuth only — if true, the connection is dead and apiKey may be stale. */
-  needsReconnection?: boolean;
   /** OAuth only — epoch ms. The refresh sweep filters on its denormalized column. */
   expiresAt?: number | null;
 }
@@ -255,22 +259,15 @@ export function findMissingIdentityClaims(
 }
 
 /**
- * Sole owner of the base-URL-override predicate. It decides which endpoint a
- * stored API key is sent to, so it is declared once and called everywhere
- * rather than re-inlined per site. `null` = the stored override does not apply
- * (unset, or the provider forbids overriding) — the caller falls back to the
- * registry default or persists `null`.
+ * The endpoint a connection talks to: its configuration's `base_url` for a provider that
+ * takes one (a gateway), else the provider's default. Declared once: it decides where a
+ * stored key is sent.
  */
-function resolveBaseUrlOverride(
+export function effectiveBaseUrl(
   cfg: ModelProviderDefinition,
-  override: string | null | undefined,
-): string | null {
-  return override && cfg.baseUrlOverridable ? override : null;
-}
-
-/** The endpoint a credential actually talks to: honoured override, else default. */
-function effectiveBaseUrl(cfg: ModelProviderDefinition, override: string | null): string {
-  return resolveBaseUrlOverride(cfg, override) ?? cfg.defaultBaseUrl;
+  configBaseUrl: string | null,
+): string {
+  return configBaseUrl && cfg.baseUrlOverridable ? configBaseUrl : cfg.defaultBaseUrl;
 }
 
 /** `null` for an unreadable blob; a 503 when its key is missing from the keyring. */
@@ -285,12 +282,13 @@ interface CredentialMetadata {
   id: string;
   orgId: string;
   providerId: string;
-  baseUrlOverride: string | null;
   config: ModelProviderDefinition;
   /** Registry-derived — see {@link DecryptedModelProviderCredentials}. */
   apiShape: ModelApiShape;
-  /** Registry default, or the row's override when the provider allows one. */
+  /** Registry default, or the configuration's endpoint when the provider takes one. */
   baseUrl: string;
+  /** The row's `needs_reconnection` column: the one authority on whether the credential is dead. */
+  needsReconnection: boolean;
 }
 
 async function selectCredential(
@@ -302,10 +300,12 @@ async function selectCredential(
       id: modelProviderCredentials.id,
       orgId: modelProviderCredentials.orgId,
       providerId: modelProviderCredentials.providerId,
-      baseUrlOverride: modelProviderCredentials.baseUrlOverride,
+      configBaseUrl: modelConfigs.baseUrl,
       credentialsEncrypted: modelProviderCredentials.credentialsEncrypted,
+      needsReconnection: modelProviderCredentials.needsReconnection,
     })
     .from(modelProviderCredentials)
+    .innerJoin(modelConfigs, eq(modelConfigs.id, modelProviderCredentials.configId))
     .where(eq(modelProviderCredentials.id, id))
     .limit(1);
   if (!row) return null;
@@ -323,10 +323,10 @@ async function selectCredential(
       id: row.id,
       orgId: row.orgId,
       providerId: row.providerId,
-      baseUrlOverride: row.baseUrlOverride,
       config,
       apiShape: config.apiShape,
-      baseUrl: effectiveBaseUrl(config, row.baseUrlOverride),
+      baseUrl: effectiveBaseUrl(config, row.configBaseUrl),
+      needsReconnection: row.needsReconnection,
     },
     credentialsEncrypted: row.credentialsEncrypted,
   };
@@ -352,74 +352,25 @@ export async function loadCredentialRow(
 
 // ─── Create ────────────────────────────────────────────────────────────────
 
-/**
- * Whether the org lets its members hold personal model credentials. Absent
- * means allowed; `false` turns every personal creation (API key or pairing) off.
- */
-export async function personalModelCredentialsAllowed(orgId: string): Promise<boolean> {
-  return (await getOrgSettings(orgId)).personal_model_credentials;
-}
-
-export function personalModelCredentialsDisabled(): ApiError {
-  return new ApiError({
-    status: 403,
-    code: "personal_model_credentials_disabled",
-    title: "Forbidden",
-    detail: "Personal model credentials are disabled for this organization",
-  });
-}
-
-/** `param` names the field the custom endpoint came through. */
-export function personalCredentialCustomEndpoint(
-  providerId: string,
-  param = "base_url_override",
-): ApiError {
-  return new ApiError({
-    status: 400,
-    code: "personal_credential_custom_endpoint",
-    title: "Invalid Request",
-    detail: `Provider ${providerId} with a custom endpoint is an organization credential only`,
-    param,
-  });
-}
-
-/** {@link personalModelCredentialsAllowed} as a refusal. */
-async function assertPersonalModelCredentialsAllowed(orgId: string): Promise<void> {
-  if (await personalModelCredentialsAllowed(orgId)) return;
-  throw personalModelCredentialsDisabled();
-}
-
-/**
- * The guard of a personal credential's creation, API key or subscription: the
- * organization allows them, and the credential picks no endpoint (its traffic
- * would leave the org's own host list, which the org cannot audit).
- */
-export async function assertPersonalCredentialCreatable(
-  orgId: string,
-  cfg: ModelProviderDefinition,
-  baseUrlOverride: string | null | undefined,
-): Promise<void> {
-  await assertPersonalModelCredentialsAllowed(orgId);
-  if (!providerAllowsPersonalCredentials(cfg) || baseUrlOverride) {
-    throw personalCredentialCustomEndpoint(cfg.providerId);
-  }
-}
-
 interface CreateApiKeyCredentialInput {
   orgId: string;
   userId: string;
   label: string;
   providerId: string;
   apiKey: string;
-  baseUrlOverride?: string | null;
+  /** The configuration it serves, named by the request's `config_id`; absent or `null` = its provider's family configuration. */
+  configId?: string | null;
+  /** The caller holds `models:write`: a missing family configuration is created for it. */
+  mayCreateConfig: boolean;
   /** The member who owns a personal credential; `null` = organization credential. */
   ownerUserId: string | null;
 }
 
+/** The new credential's id, and the configuration it joined (named or its family's). */
 export async function createApiKeyCredential(
   input: CreateApiKeyCredentialInput,
   executor: DbOrTx = db,
-): Promise<string> {
+): Promise<{ id: string; configId: string }> {
   const cfg = getModelProvider(input.providerId);
   if (!cfg) {
     throw new Error(`Unknown providerId: ${input.providerId}`);
@@ -430,10 +381,6 @@ export async function createApiKeyCredential(
     );
   }
   const { ownerUserId } = input;
-  if (ownerUserId !== null) {
-    await assertPersonalCredentialCreatable(input.orgId, cfg, input.baseUrlOverride);
-  }
-  const baseUrlOverride = resolveBaseUrlOverride(cfg, input.baseUrlOverride);
   const blob: ApiKeyBlob = { kind: "api_key", apiKey: input.apiKey };
   return insertCredential(
     {
@@ -441,38 +388,50 @@ export async function createApiKeyCredential(
       label: input.label,
       providerId: input.providerId,
       credentialsEncrypted: encryptCredentials(blob as unknown as Record<string, unknown>),
-      baseUrlOverride,
       createdBy: input.userId,
       ownerUserId,
     },
     // A personal key is written under its owner's membership lock, the one the
     // organization exit holds while it deletes their credentials, so a credential
-    // created during the exit cannot outlive it.
+    // created during the exit cannot outlive it. Member first, then configuration:
+    // the order of {@link createOAuthCredential}.
     async (tx) => {
       if (ownerUserId && !(await lockOrgMember(tx, input.orgId, ownerUserId))) {
         throw forbidden("Not a member of this organization");
       }
+      const { id: configId } = await resolveConnectionConfig(
+        tx,
+        input.orgId,
+        input.providerId,
+        input.configId,
+        input,
+        input.mayCreateConfig,
+      );
+      return configId;
     },
     executor,
   );
 }
 
-/** Insert a credential row once `admit` let it through, in the same transaction. */
+/**
+ * Insert a credential row once `admit` let it through, in the same transaction, under the
+ * configuration `admit` settled.
+ */
 async function insertCredential(
-  values: typeof modelProviderCredentials.$inferInsert,
-  admit: (tx: DbOrTx) => Promise<void>,
+  values: Omit<typeof modelProviderCredentials.$inferInsert, "configId">,
+  admit: (tx: DbOrTx) => Promise<string>,
   executor: DbOrTx = db,
-): Promise<string> {
-  const id = await inTransaction(executor, async (tx) => {
-    await admit(tx);
+): Promise<{ id: string; configId: string }> {
+  const created = await inTransaction(executor, async (tx) => {
+    const configId = await admit(tx);
     const [row] = await tx
       .insert(modelProviderCredentials)
-      .values(values)
+      .values({ ...values, configId })
       .returning({ id: modelProviderCredentials.id });
-    return row!.id;
+    return { id: row!.id, configId };
   });
   clearResolvedModelCache();
-  return id;
+  return created;
 }
 
 export interface CreateOAuthCredentialInput {
@@ -483,6 +442,8 @@ export interface CreateOAuthCredentialInput {
   ownerUserId: string | null;
   label: string;
   providerId: string;
+  /** The configuration it serves; absent or `null` = its provider's family configuration. */
+  configId?: string | null;
   accessToken: string;
   refreshToken: string;
   /** Epoch ms. `null` / unset = unknown expiry (sidecar treats as "always refresh"). */
@@ -507,20 +468,16 @@ export async function createOAuthCredential(input: CreateOAuthCredentialInput): 
     );
   }
   const { ownerUserId } = input;
-  if (ownerUserId !== null) {
-    await assertPersonalCredentialCreatable(input.orgId, cfg, null);
-  }
   const expiresAt = input.expiresAt ?? null;
   const blob: OAuthBlob = {
     kind: "oauth",
     accessToken: input.accessToken,
     refreshToken: input.refreshToken,
     expiresAt,
-    needsReconnection: false,
     ...(input.accountId ? { accountId: input.accountId } : {}),
     ...(input.email ? { email: input.email } : {}),
   };
-  return insertCredential(
+  const { id } = await insertCredential(
     {
       orgId: input.orgId,
       label: input.label,
@@ -539,8 +496,18 @@ export async function createOAuthCredential(input: CreateOAuthCredentialInput): 
       if (!mayCreateCredential(minter, ownerUserId)) {
         throw forbidden("The member who minted this pairing may not create this credential");
       }
+      const config = await resolveConnectionConfig(
+        tx,
+        input.orgId,
+        input.providerId,
+        input.configId,
+        input,
+        minter.createsConfigs,
+      );
+      return config.id;
     },
   );
+  return id;
 }
 
 interface ReconnectOAuthCredentialInput {
@@ -557,9 +524,8 @@ interface ReconnectOAuthCredentialInput {
 }
 
 /**
- * Replace an existing OAuth credential's token bundle in place. The row id,
- * label, discovered models, and every `org_models.credential_id` reference
- * stay stable. Fresh identity wins; omitted identity slots are preserved when
+ * Replace an existing OAuth credential's token bundle in place. The row id and
+ * label stay stable. Fresh identity wins; omitted identity slots are preserved when
  * the old blob is still decryptable. A corrupt OAuth blob is recoverable by
  * design — reconnect is the user-facing repair path for that state too.
  *
@@ -577,8 +543,6 @@ export async function reconnectOAuthCredential(
       eq(modelProviderCredentials.providerId, input.providerId),
     ],
   });
-  // Read before the transaction: the settings read is not on `tx` (one connection on PGlite).
-  const personalAllowed = await personalModelCredentialsAllowed(input.orgId);
   const updated = await db.transaction(async (tx) => {
     const minter = await lockMinter(tx, input.orgId, input.userId);
     if (!minter) return false;
@@ -586,20 +550,29 @@ export async function reconnectOAuthCredential(
       .select({
         credentialsEncrypted: modelProviderCredentials.credentialsEncrypted,
         ownerUserId: modelProviderCredentials.ownerUserId,
+        configId: modelProviderCredentials.configId,
       })
       .from(modelProviderCredentials)
       .where(where)
       .for("update");
     if (!row) return false;
-    const facts: CredentialFacts = {
-      source: "custom",
-      ownerUserId: row.ownerUserId,
-      authMode: getModelProvider(input.providerId)?.authMode ?? "api_key",
-      providerId: input.providerId,
-    };
-    const verdict = reconnectVerdict(minter, facts, input.providerId, personalAllowed);
-    if (verdict === "policy_off") throw personalModelCredentialsDisabled();
-    if (verdict === "absent") return false;
+    // Held FOR SHARE until commit, as a new connection's admission holds it: a side change
+    // waits for this reconnect, or this reconnect reads the side it committed.
+    const config = row.configId
+      ? await loadModelConfig(input.orgId, row.configId, tx, "share")
+      : null;
+    if (!config) return false;
+    if (
+      !reconnectVerdict(
+        minter,
+        customCredentialFacts(row.ownerUserId, input.providerId),
+        input.providerId,
+      )
+    ) {
+      return false;
+    }
+    // A pairing minted before its configuration changed sides is judged again here.
+    assertConnectionSide(config.providedBy, row.ownerUserId);
 
     // Only the old identity is read: an unreadable blob, or one under a missing key, is absent.
     const existing = decryptForDisplay(
@@ -616,7 +589,6 @@ export async function reconnectOAuthCredential(
       accessToken: input.accessToken,
       refreshToken: input.refreshToken,
       expiresAt,
-      needsReconnection: false,
       ...(accountId ? { accountId } : {}),
       ...(email ? { email } : {}),
     };
@@ -626,6 +598,8 @@ export async function reconnectOAuthCredential(
         credentialsEncrypted: encryptCredentials(blob as unknown as Record<string, unknown>),
         expiresAt: expiresAt !== null ? new Date(expiresAt) : null,
         needsReconnection: false,
+        needsReconnectionCause: null,
+        needsReconnectionAt: null,
         refreshFailureCount: 0,
         refreshCheckedAt: new Date(),
         updatedAt: new Date(),
@@ -641,7 +615,6 @@ export async function reconnectOAuthCredential(
 
 interface UpdateModelProviderCredentialPatch {
   label?: string;
-  baseUrlOverride?: string | null;
   /** Rotate an api_key credential. Rejected on OAuth rows — refresh path uses {@link updateOAuthCredentialTokens}. */
   apiKey?: string;
 }
@@ -655,7 +628,6 @@ export async function updateModelProviderCredential(
   const orgId = caller.orgId;
   const updates: Record<string, unknown> = {};
   if (patch.label !== undefined) updates.label = patch.label;
-  if (patch.baseUrlOverride !== undefined) updates.baseUrlOverride = patch.baseUrlOverride;
 
   if (patch.apiKey !== undefined) {
     // Rotate the api key — load the row to verify it's an api_key credential, then re-encrypt.
@@ -682,6 +654,8 @@ export async function updateModelProviderCredential(
     updates.credentialsEncrypted = encryptCredentials(next as unknown as Record<string, unknown>);
     updates.refreshFailureCount = 0;
     updates.needsReconnection = false;
+    updates.needsReconnectionCause = null;
+    updates.needsReconnectionAt = null;
   }
 
   if (Object.keys(updates).length === 0) return;
@@ -701,22 +675,33 @@ export async function updateModelProviderCredential(
   clearResolvedModelCache();
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A connection of the org as the access rules read it: its type, owner and configuration. */
+interface CredentialBinding {
+  providerId: string;
+  /** `null` for an organization connection. */
+  ownerUserId: string | null;
+  configId: string;
+  /** Which side's connections serve its configuration. */
+  providedBy: ModelConfigProvidedBy;
+}
 
-/** A credential of the org: the provider it serves and its owner (`null` for an org credential). */
+/** A connection of the org, or `null` (another org's, unknown, or a built-in key's id). */
 export async function loadCredentialBinding(
   orgId: string,
   credentialId: string,
   executor: DbOrTx = db,
-): Promise<{ providerId: string; ownerUserId: string | null } | null> {
+): Promise<CredentialBinding | null> {
   // A built-in key's id (`anthropic`, …) is not a uuid: no row, never a 22P02.
-  if (!UUID_RE.test(credentialId)) return null;
+  if (!isUuid(credentialId)) return null;
   const [row] = await executor
     .select({
       providerId: modelProviderCredentials.providerId,
       ownerUserId: modelProviderCredentials.ownerUserId,
+      configId: modelConfigs.id,
+      providedBy: modelConfigs.providedBy,
     })
     .from(modelProviderCredentials)
+    .innerJoin(modelConfigs, eq(modelConfigs.id, modelProviderCredentials.configId))
     .where(
       scopedWhere(modelProviderCredentials, {
         orgId,
@@ -731,8 +716,8 @@ export async function loadCredentialBinding(
  * The probe rule, shared by every door that spends a stored credential's key to
  * test it and by the `test` action the list serializes. An organization
  * credential is probed by `readsOrg`; a personal one by its owner alone, holding
- * `readsOrg` or `connects`, and only while the organization allows personal
- * credentials: {@link mayProbeCredential} refuses (403), the list omits `test`.
+ * `readsOrg` or `connects`. Only while it is of its configuration's side:
+ * {@link mayProbeCredential} refuses (409), the list omits `test`.
  */
 function mayProbe(caller: ModelCredentialCaller, ownerUserId: string | null): boolean {
   if (ownerUserId === null) return caller.readsOrg;
@@ -749,7 +734,7 @@ export async function mayProbeCredential(
 ): Promise<boolean> {
   const row = await loadCredentialBinding(caller.orgId, id);
   if (!row || !mayProbe(caller, row.ownerUserId)) return false;
-  if (row.ownerUserId !== null) await assertPersonalModelCredentialsAllowed(caller.orgId);
+  assertConnectionSide(row.providedBy, row.ownerUserId);
   return true;
 }
 
@@ -788,47 +773,59 @@ interface CredentialFacts {
   providerId?: string | null;
 }
 
+/** A stored (custom) credential of `providerId` as the action rules read it. */
+export function customCredentialFacts(
+  ownerUserId: string | null,
+  providerId: string,
+): CredentialFacts {
+  return {
+    source: "custom",
+    ownerUserId,
+    authMode: getModelProvider(providerId)?.authMode ?? "api_key",
+    providerId,
+  };
+}
+
 /**
  * The reconnect rule, shared by the list's `reconnect` action, the pairing mint
- * and its redeem. `ok`: an OAuth credential of `providerId` the caller may edit.
- * `policy_off`: such a personal one while the organization has personal
- * credentials off (`personalAllowed` false). `absent`: anything else.
+ * and its redeem: an OAuth credential of `providerId` the caller may edit. Anything
+ * else reads as absent. Whether it is of its configuration's side is the caller's
+ * second question ({@link assertConnectionSide}).
  */
 export function reconnectVerdict(
   caller: ModelCredentialCaller,
   credential: CredentialFacts,
   providerId: string,
-  personalAllowed: boolean,
-): "ok" | "absent" | "policy_off" {
-  const reconnectable =
+): boolean {
+  return (
     credential.source === "custom" &&
     credential.authMode === "oauth2" &&
     credential.providerId === providerId &&
-    mayManageCredential(caller, credential.ownerUserId, "edit");
-  if (!reconnectable) return "absent";
-  return credential.ownerUserId === null || personalAllowed ? "ok" : "policy_off";
+    mayManageCredential(caller, credential.ownerUserId, "edit")
+  );
 }
 
 /**
  * The actions the caller may take on one credential, as the list serializes them.
- * `personalAllowed` is the organization's `personal_model_credentials` policy.
+ * `providedBy` is its configuration's side: one of the other side serves nothing, so it
+ * can be edited or deleted, never tested or reconnected.
  */
 export function credentialActions(
   caller: ModelCredentialCaller,
   credential: CredentialFacts,
-  personalAllowed: boolean,
+  providedBy: ModelConfigProvidedBy,
 ): ModelProviderCredentialAction[] {
   if (credential.source === "built-in") return caller.readsOrg ? ["test"] : [];
   const { ownerUserId } = credential;
+  const serving = connectionFitsSide(providedBy, ownerUserId);
   const actions: ModelProviderCredentialAction[] = [];
   if (mayManageCredential(caller, ownerUserId, "edit")) actions.push("edit");
   if (mayManageCredential(caller, ownerUserId, "delete")) actions.push("delete");
-  if (mayProbe(caller, ownerUserId) && (ownerUserId === null || personalAllowed)) {
-    actions.push("test");
-  }
+  if (serving && mayProbe(caller, ownerUserId)) actions.push("test");
   if (
+    serving &&
     credential.providerId &&
-    reconnectVerdict(caller, credential, credential.providerId, personalAllowed) === "ok"
+    reconnectVerdict(caller, credential, credential.providerId)
   ) {
     actions.push("reconnect");
   }
@@ -886,19 +883,6 @@ export async function dedupeCredentialLabel(
 }
 
 /**
- * Default label: `<host> · <displayName>` for a credential on its own endpoint,
- * the display name otherwise. A base label — run it through {@link dedupeCredentialLabel}.
- */
-export function deriveCredentialLabel(
-  cfg: Pick<ModelProviderDefinition, "displayName" | "baseUrlOverridable">,
-  baseUrlOverride: string | null | undefined,
-): string {
-  if (!cfg.baseUrlOverridable || !baseUrlOverride) return cfg.displayName;
-  const host = URL.parse(baseUrlOverride)?.host;
-  return host ? `${host} · ${cfg.displayName}` : cfg.displayName;
-}
-
-/**
  * Persist refreshed OAuth tokens. Called by the refresh sweep / on-demand
  * resolver after a successful upstream refresh. Preserves blob fields the
  * upstream didn't return (e.g. `email`, `accountId` when not rotated).
@@ -911,27 +895,14 @@ interface UpdateOAuthCredentialTokensInput {
   accountId?: string;
 }
 
-/**
- * Shared blob read-modify-write: select → decrypt → apply `mutate` → re-encrypt → update
- * (org-scoped). `mutate` returns the next blob, or `null` to leave it alone (wrong kind, or
- * already in the wanted state); a missing or unreadable row is a no-op. Resolves the row's
- * `providerId` when it wrote, `null` otherwise: the `needsReconnection` flip points announce on a
- * write only. The denormalized `expiresAt` and `needsReconnection` columns are mirrored only when
- * the next blob's value differs, so callers that don't touch expiry leave that column alone.
- * `extraColumns` piggybacks plain column writes (e.g. the refresh-failure streak reset) onto the
- * same UPDATE.
- */
-async function updateBlob(
+export async function updateOAuthCredentialTokens(
   orgId: string,
   id: string,
-  mutate: (existing: CredentialsBlob) => CredentialsBlob | null,
-  extraColumns?: Partial<typeof modelProviderCredentials.$inferInsert>,
-): Promise<{ providerId: string } | null> {
+  fresh: UpdateOAuthCredentialTokensInput,
+): Promise<void> {
   // Optimistic concurrency (compare-and-swap). The read-modify-write below is
-  // NOT atomic on its own: a refresh (rotating tokens) and a dead-marking
-  // (`markCredentialNeedsReconnection`) can interleave so the last writer
-  // clobbers the other's change — e.g. a refresh re-encrypts the stale blob it
-  // read and silently un-marks a concurrently-set `needsReconnection`. We guard
+  // NOT atomic on its own: two refreshes (rotating tokens) can interleave so the
+  // last writer clobbers the other's rotation. We guard
   // the UPDATE on the exact ciphertext we based the mutation on: because the
   // envelope uses a random GCM IV, every write produces a DISTINCT ciphertext,
   // so a racing writer's value makes our WHERE match zero rows. On a 0-row
@@ -939,10 +910,7 @@ async function updateBlob(
   const MAX_CAS_ATTEMPTS = 5;
   for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
     const [row] = await db
-      .select({
-        credentialsEncrypted: modelProviderCredentials.credentialsEncrypted,
-        providerId: modelProviderCredentials.providerId,
-      })
+      .select({ credentialsEncrypted: modelProviderCredentials.credentialsEncrypted })
       .from(modelProviderCredentials)
       .where(
         scopedWhere(modelProviderCredentials, {
@@ -951,30 +919,37 @@ async function updateBlob(
         }),
       )
       .limit(1);
-    if (!row) return null;
+    if (!row) return;
     const existing = decryptBlob(row.credentialsEncrypted, id);
-    const next = existing && mutate(existing);
-    if (!existing || !next) return null;
+    if (existing?.kind !== "oauth") return;
+    const accountId = fresh.accountId ?? existing.accountId;
+    const next: OAuthBlob = {
+      kind: "oauth",
+      accessToken: fresh.accessToken,
+      refreshToken: fresh.refreshToken,
+      expiresAt: fresh.expiresAt,
+      ...(accountId ? { accountId } : {}),
+      ...(existing.email ? { email: existing.email } : {}),
+    };
     const set: Record<string, unknown> = {
-      ...extraColumns,
       credentialsEncrypted: encryptCredentials(next as unknown as Record<string, unknown>),
       updatedAt: new Date(),
+      // Any successful token write clears the transient-refresh streak — a
+      // working refresh proves the credential is healthy again, so the
+      // escalation counter must not carry over. See
+      // `recordModelCredentialRefreshFailure`.
+      refreshFailureCount: 0,
+      refreshCheckedAt: new Date(),
     };
     // Keep the denormalized cache in lockstep with the blob — the refresh sweep
     // filters on this column to skip the per-row decrypt. Only write it when
-    // the mutation actually changed the expiry.
-    if (
-      next.kind === "oauth" &&
-      existing.kind === "oauth" &&
-      next.expiresAt !== existing.expiresAt
-    ) {
+    // the refresh actually changed the expiry.
+    if (next.expiresAt !== existing.expiresAt) {
       set.expiresAt = next.expiresAt !== null ? new Date(next.expiresAt) : null;
     }
-    // Same for the death flag: the sweep skips a flagged row from this column alone.
-    if (!!next.needsReconnection !== !!existing.needsReconnection) {
-      set.needsReconnection = !!next.needsReconnection;
-    }
 
+    // Unlike the integration twin, this write never clears `needs_reconnection`, so it needs no
+    // gate on that column: a concurrent death mark survives it.
     const updated = await db
       .update(modelProviderCredentials)
       .set(set)
@@ -991,59 +966,49 @@ async function updateBlob(
       .returning({ id: modelProviderCredentials.id });
 
     if (updated.length > 0) {
-      // Chokepoint for every blob write (token refresh + needsReconnection):
-      // bust the resolved-model cache so a rotated token or a freshly-dead credential
-      // stops being served immediately, not after the TTL.
+      // Bust the resolved-model cache so a rotated token stops being served
+      // immediately, not after the TTL.
       clearResolvedModelCache();
-      return { providerId: row.providerId };
+      return;
     }
     // Lost the CAS race (a concurrent writer rotated the ciphertext) — re-read
     // and re-apply against the fresh blob.
   }
-  logger.warn("updateBlob: exhausted CAS retries under contention", { id });
-  return null;
-}
-
-export async function updateOAuthCredentialTokens(
-  orgId: string,
-  id: string,
-  fresh: UpdateOAuthCredentialTokensInput,
-): Promise<void> {
-  await updateBlob(
-    orgId,
-    id,
-    (existing) =>
-      existing.kind !== "oauth"
-        ? null
-        : {
-            ...existing,
-            accessToken: fresh.accessToken,
-            refreshToken: fresh.refreshToken,
-            expiresAt: fresh.expiresAt,
-            needsReconnection: false,
-            ...(fresh.accountId ? { accountId: fresh.accountId } : {}),
-          },
-    // Any successful token write clears the transient-refresh streak — a
-    // working refresh proves the credential is healthy again, so the
-    // escalation counter must not carry over. See
-    // `recordModelCredentialRefreshFailure`.
-    { refreshFailureCount: 0, refreshCheckedAt: new Date() },
-  );
+  logger.warn("updateOAuthCredentialTokens: exhausted CAS retries under contention", { id });
 }
 
 /**
- * Flip point of `needsReconnection` for a dead credential: writes only a blob not yet flagged, and
- * announces only the call whose CAS write did the flip.
+ * Flip point of `needsReconnection` for a dead credential: one UPDATE writes the flag, its cause
+ * and its date on a row not yet flagged; only the call that did the flip audits and announces.
  */
 export async function markCredentialNeedsReconnection(
   orgId: string,
   id: string,
   cause: CredentialDeathCause,
+  extraWhere?: SQL,
 ): Promise<void> {
-  const wrote = await updateBlob(orgId, id, (existing) =>
-    existing.needsReconnection ? null : { ...existing, needsReconnection: true },
-  );
-  if (wrote) announceModelCredentialDeath(orgId, id, wrote.providerId, cause);
+  const [flipped] = await db
+    .update(modelProviderCredentials)
+    .set({
+      needsReconnection: true,
+      needsReconnectionCause: cause,
+      needsReconnectionAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(
+      scopedWhere(modelProviderCredentials, {
+        orgId,
+        extra: [
+          eq(modelProviderCredentials.id, id),
+          eq(modelProviderCredentials.needsReconnection, false),
+          ...(extraWhere ? [extraWhere] : []),
+        ],
+      }),
+    )
+    .returning({ providerId: modelProviderCredentials.providerId });
+  if (!flipped) return;
+  clearResolvedModelCache();
+  announceModelCredentialDeath(orgId, id, flipped.providerId, cause);
 }
 
 function announceModelCredentialDeath(
@@ -1052,6 +1017,16 @@ function announceModelCredentialDeath(
   providerId: string,
   cause: CredentialDeathCause,
 ): void {
+  void trackAudit(
+    recordAudit({
+      orgId,
+      actorType: "system",
+      action: "model_provider_credential.needs_reconnection",
+      resourceType: "model_provider_credential",
+      resourceId: credentialId,
+      after: { cause },
+    }),
+  );
   announceCredentialNeedsReconnection({
     kind: "model_provider_credential",
     orgId,
@@ -1063,18 +1038,16 @@ function announceModelCredentialDeath(
 
 /**
  * Record a *transient* token-refresh failure (network / 5xx / parse — NOT
- * `invalid_grant`, which flips `blob.needsReconnection` immediately via
+ * `invalid_grant`, which flips `needs_reconnection` immediately via
  * {@link markCredentialNeedsReconnection}). Mirrors
  * `recordIntegrationRefreshFailure` for `integration_connections`.
  *
  * The counter increment is atomic (single SQL statement), so concurrent
- * refreshes on the same row cannot lose a count. Unlike the integrations
- * variant, the death flag lives inside the *encrypted blob* — it cannot be
- * OR-flipped in the same statement. The escalation decision is therefore made
- * on the RETURNING values and applied via {@link markCredentialNeedsReconnection},
- * which is monotonic (only ever sets `true`), so the two-step write is
- * race-safe: a concurrent flip is never cleared, and a duplicate flip is a
- * no-op.
+ * refreshes on the same row cannot lose a count. The escalation
+ * decision is made on the RETURNING values and applied via
+ * {@link markCredentialNeedsReconnection}, which is monotonic (only ever sets `true`, on a row
+ * not yet flagged), so the two-step write is race-safe: a concurrent flip is never cleared, and a
+ * duplicate flip is a no-op.
  *
  * Escalation gate — `needsReconnection` is set to `true` only when BOTH:
  *   1. this failure brings the streak to `>= maxFailures`, AND
@@ -1155,12 +1128,26 @@ export async function recordModelCredentialRejection(
   });
   // An api key nothing can refresh, rejected upstream: the same cause as an integration's
   // unrefreshable credential.
-  const wrote = await updateBlob(orgId, id, (b) =>
-    b.kind === "api_key" && b.apiKey === rejectedApiKey && !b.needsReconnection
-      ? { ...b, needsReconnection: true }
-      : null,
+  const [current] = await db
+    .select({ credentialsEncrypted: modelProviderCredentials.credentialsEncrypted })
+    .from(modelProviderCredentials)
+    .where(
+      scopedWhere(modelProviderCredentials, {
+        orgId,
+        extra: [eq(modelProviderCredentials.id, id)],
+      }),
+    )
+    .limit(1);
+  if (!current) return;
+  const blob = decryptBlob(current.credentialsEncrypted, id);
+  if (blob?.kind !== "api_key" || blob.apiKey !== rejectedApiKey) return;
+  // Still the key that was rejected: a rotation since ends the streak.
+  await markCredentialNeedsReconnection(
+    orgId,
+    id,
+    "unrefreshable",
+    eq(modelProviderCredentials.credentialsEncrypted, current.credentialsEncrypted),
   );
-  if (wrote) announceModelCredentialDeath(orgId, id, wrote.providerId, "unrefreshable");
 }
 
 /** A successful upstream call ends the credential's rejection streak. */
@@ -1206,6 +1193,37 @@ export async function deleteModelProviderCredential(
   return deleted;
 }
 
+/**
+ * The audit event of a removed connection: `breakGlass` when it was a member's personal one
+ * and `payerUserId` (`requestPayerUserId`, `null` for a delegate) is not that member.
+ */
+export function credentialDeletedAudit(
+  connection: {
+    id: string;
+    ownerUserId: string | null;
+    providerId: string;
+    label: string;
+    configId?: string;
+  },
+  payerUserId: string | null,
+) {
+  return {
+    action: "model_provider_credential.deleted",
+    resourceType: "model_provider_credential",
+    resourceId: connection.id,
+    before: {
+      ownerType: connection.ownerUserId === null ? "org" : "user",
+      ownerId: connection.ownerUserId,
+      providerId: connection.providerId,
+      label: connection.label,
+      ...(connection.configId !== undefined ? { configId: connection.configId } : {}),
+      ...(connection.ownerUserId !== null && connection.ownerUserId !== payerUserId
+        ? { breakGlass: true }
+        : {}),
+    },
+  };
+}
+
 // ─── Aggregated UI surface (system env-driven + DB) ────────────────────────
 
 /**
@@ -1226,37 +1244,29 @@ export async function listOrgModelProviderCredentials(
   caller: ModelCredentialCaller,
 ): Promise<ModelProviderCredentialInfo[]> {
   const system = caller.readsOrg ? getSystemModelProviderCredentials() : new Map<string, never>();
-  const personalAllowed = await personalModelCredentialsAllowed(caller.orgId);
   const now = toISORequired(new Date());
-  // The models the organization leaves to each member's own credential (no binding, no alias):
-  // what a personal credential may pay for, judged per row by `servesModel` below.
-  const memberModels = await db
-    .select({ id: orgModels.id, providerId: orgModels.providerId, modelId: orgModels.modelId })
+  // The models of each configuration, for what each connection of it can serve.
+  const models = await db
+    .select({
+      id: orgModels.id,
+      configId: orgModels.configId,
+      modelId: orgModels.modelId,
+      aliased: orgModels.aliased,
+    })
     .from(orgModels)
-    .where(
-      and(
-        eq(orgModels.orgId, caller.orgId),
-        isNull(orgModels.credentialId),
-        eq(orgModels.aliased, false),
-      ),
-    );
-  const servedBy = (providerId: string) =>
-    memberModels.filter((m) => servesModel(providerId, m)).map((m) => m.id);
+    .where(eq(orgModels.orgId, caller.orgId));
   const rows = await db
     .select({
       credential: modelProviderCredentials,
       ownerName: user.name,
-      referencingModelCount: count(orgModels.id),
+      configId: modelConfigs.id,
+      configProviderId: modelConfigs.providerId,
+      configBaseUrl: modelConfigs.baseUrl,
+      providedBy: modelConfigs.providedBy,
     })
     .from(modelProviderCredentials)
     .leftJoin(user, eq(user.id, modelProviderCredentials.ownerUserId))
-    .leftJoin(
-      orgModels,
-      and(
-        eq(orgModels.orgId, caller.orgId),
-        eq(orgModels.credentialId, modelProviderCredentials.id),
-      ),
-    )
+    .innerJoin(modelConfigs, eq(modelConfigs.id, modelProviderCredentials.configId))
     .where(
       scopedWhere(modelProviderCredentials, {
         orgId: caller.orgId,
@@ -1266,8 +1276,23 @@ export async function listOrgModelProviderCredentials(
             : eq(modelProviderCredentials.ownerUserId, caller.userId ?? sql`NULL`),
         ],
       }),
-    )
-    .groupBy(modelProviderCredentials.id, user.name);
+    );
+  const connections = rows.map(({ credential, ...rest }) => ({ ...credential, ...rest }));
+  // The serving order's own rule, a personal connection paying for its owner.
+  const servedBy = (r: (typeof connections)[number]) =>
+    models
+      .filter(
+        (m) =>
+          m.configId === r.configId &&
+          candidateServes(r, {
+            configProviderId: r.configProviderId,
+            providedBy: r.providedBy,
+            modelId: m.modelId,
+            aliased: m.aliased,
+            payerUserId: r.ownerUserId,
+          }),
+      )
+      .map((m) => m.id);
 
   // Built-in credentials whose EVERY backing model is an alias:
   // hide the binding (apiShape + baseUrl) so the endpoint host doesn't reveal
@@ -1292,11 +1317,7 @@ export async function listOrgModelProviderCredentials(
 
   return mergeSystemAndDb({
     system,
-    rows: rows.map(({ credential, ownerName, referencingModelCount }) => ({
-      ...credential,
-      ownerName,
-      referencingModelCount,
-    })),
+    rows: connections,
     mapSystem: (id, def): ModelProviderCredentialInfo => {
       const provider = getModelProvider(def.providerId);
       const aliasOnly = aliasOnlySystemCredentials.has(id);
@@ -1318,10 +1339,9 @@ export async function listOrgModelProviderCredentials(
         allowed_actions: credentialActions(
           caller,
           { source: "built-in", ownerUserId: null, authMode: "api_key" },
-          personalAllowed,
+          "organization",
         ),
-        bindable: false,
-        referencing_model_count: 0,
+        config_id: null,
         serves_model_ids: [],
         created_by: null,
         createdAt: now,
@@ -1338,15 +1358,16 @@ export async function listOrgModelProviderCredentials(
       const blob = stored === KEY_UNAVAILABLE ? undefined : stored;
       const isOauth = blob?.kind === "oauth";
       // Flagged or undecryptable: the model list badges the same cases and points here.
-      const needsReconnection = blob === null || !!blob?.needsReconnection;
-      const authMode = cfg?.authMode ?? "api_key";
+      const undecryptable = blob === null && !r.needsReconnection;
+      const needsReconnection = r.needsReconnection || blob === null;
+      const facts = customCredentialFacts(r.ownerUserId, r.providerId);
       return {
         id: r.id,
         label: r.label,
         apiShape: cfg?.apiShape ?? "openai-completions",
-        base_url: cfg ? effectiveBaseUrl(cfg, r.baseUrlOverride) : "",
+        base_url: cfg ? effectiveBaseUrl(cfg, r.configBaseUrl) : "",
         source: "custom",
-        authMode,
+        authMode: facts.authMode,
         providerId: r.providerId,
         // A member's personal account email is shown to its owner alone.
         oauth_email:
@@ -1354,22 +1375,17 @@ export async function listOrgModelProviderCredentials(
             ? (blob.email ?? null)
             : null,
         needs_reconnection: needsReconnection,
+        // An undecryptable blob is dead without a recorded cause: derived, not stored.
+        needs_reconnection_cause: undecryptable
+          ? "credentials_undecryptable"
+          : r.needsReconnectionCause,
+        needs_reconnection_at: r.needsReconnectionAt?.toISOString() ?? null,
         owner_type: r.ownerUserId === null ? "org" : "user",
         owner_id: r.ownerUserId,
         owner_name: r.ownerName ?? null,
-        allowed_actions: credentialActions(
-          caller,
-          {
-            source: "custom",
-            ownerUserId: r.ownerUserId,
-            authMode,
-            providerId: r.providerId,
-          },
-          personalAllowed,
-        ),
-        bindable: isBindableCredential(r),
-        referencing_model_count: r.referencingModelCount,
-        serves_model_ids: r.ownerUserId === null ? [] : servedBy(r.providerId),
+        allowed_actions: credentialActions(caller, facts, r.providedBy),
+        config_id: r.configId,
+        serves_model_ids: servedBy(r),
         created_by: r.createdBy,
         createdAt: toISORequired(r.createdAt),
         updatedAt: toISORequired(r.updatedAt),
@@ -1429,15 +1445,13 @@ export async function loadInferenceCredentials(
     };
   }
 
-  // 2) Unified credentials table (api-key + OAuth). Inlined — the previous
-  // `loadDbCredential` helper had only this one caller and added no
-  // value beyond the registry-overlay projection.
+  // 2) Unified credentials table (api-key + OAuth).
   const loaded = await loadCredentialRow(id, orgId);
   // A blob that will not decrypt is as dead as a missing row for inference —
   // the raw load keeps such a credential alive for the metadata callers, this
   // path does not (a key missing from the keyring has already thrown the 503).
   if (!loaded || !loaded.blob) return null;
-  if (loaded.blob.needsReconnection) return null;
+  if (loaded.needsReconnection) return null;
 
   const common = {
     providerId: loaded.providerId,
@@ -1451,7 +1465,6 @@ export async function loadInferenceCredentials(
     ...common,
     apiKey: loaded.blob.accessToken,
     accountId: loaded.blob.accountId,
-    needsReconnection: loaded.blob.needsReconnection,
     expiresAt: loaded.blob.expiresAt,
   };
 }

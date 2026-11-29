@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What the thread's cards read off a call's stored part, where the context panel reads it:
+ * What the thread's lines read off a call's stored part, where the context panel reads it:
  * assistant-ui's `tool-call` part drops `resultProviderMetadata` (`@assistant-ui/ai-sdk`), so it
  * is read off the AI SDK message behind it (`getExternalStoreMessages`).
  */
@@ -9,24 +9,23 @@
 import * as React from "react";
 import { getExternalStoreMessages, useAuiState, type ThreadMessage } from "@assistant-ui/react";
 import { isToolUIPart, type UIMessage } from "ai";
-import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
-import { callPresentation } from "./tool-presentation.ts";
-import { callSpaceOf } from "./conversation-scope.ts";
+import {
+  readAppstrateToolPartMetadata,
+  type AppstrateToolPartMetadata,
+} from "@appstrate/core/chat-turn-metadata";
+import { outcomeSpaceOf } from "./conversation-scope.ts";
 
-export interface StoredResult {
-  readonly resultProviderMetadata: unknown;
-  readonly presentation: ToolPresentation | undefined;
-}
+/** A call's outcome stamp, parsed once when its result lands. */
+export type StoredResult = AppstrateToolPartMetadata;
 
 export type StoredResults = ReadonlyMap<string, StoredResult>;
 
-/** A failure keeps no result: its resolved space rides on the stored part. */
-export function cardSpaceOf(card: {
+/** The resolved space rides on the stored part's outcome stamp, success or failure. */
+export function callPartSpaceOf(part: {
   providerMetadata?: unknown;
-  result?: unknown;
   stored?: StoredResult | undefined;
 }): string | undefined {
-  return callSpaceOf({ ...card, ...card.stored });
+  return outcomeSpaceOf(part.stored, part.providerMetadata);
 }
 
 /** The stored parts' `resultProviderMetadata` of the tool calls behind `message`, by call id. */
@@ -68,10 +67,8 @@ export function useStoredResults(): StoredResults {
   return React.useMemo(() => {
     const results = new Map<string, StoredResult>();
     for (const [id, resultProviderMetadata] of metadata) {
-      results.set(id, {
-        resultProviderMetadata,
-        presentation: callPresentation({ resultProviderMetadata }),
-      });
+      const outcome = readAppstrateToolPartMetadata(resultProviderMetadata);
+      if (outcome) results.set(id, outcome);
     }
     return results;
   }, [metadata]);

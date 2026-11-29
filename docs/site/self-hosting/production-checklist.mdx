@@ -74,7 +74,7 @@ Tags have no `v` prefix. `APPSTRATE_VERSION` is a Compose variable that moves th
 
 ## Configure model providers
 
-Appstrate needs at least one LLM provider. Either set `SYSTEM_PROVIDER_KEYS` (a JSON array of providers with their models, injected by the sidecar and never exposed to agents) or let organizations add their own. A model on a private endpoint needs its host in `EGRESS_ALLOW_INTERNAL_HOSTS`. Members can also bring a personal model key for the models an organization leaves to them. An administrator turns this off with the organization setting **Members can use their personal key or personal subscription**.
+Appstrate needs at least one LLM provider. Either set `SYSTEM_PROVIDER_KEYS` (a JSON array of providers with their models, injected by the sidecar and never exposed to agents) or let organizations add their own. A model on a private endpoint needs its host in `EGRESS_ALLOW_INTERNAL_HOSTS`. An administrator can instead set a configuration to be provided by each member: the organization then connects nothing for it, and every member brings their own key or subscription (see [LLM Models](/integrations/llm-models#organization-connections-and-personal-connections)).
 
 ## Review egress
 

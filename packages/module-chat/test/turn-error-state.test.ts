@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 
-import { turnErrorState } from "../src/ui/turn-error-state.ts";
+import { providedByMembers, turnErrorState } from "../src/ui/turn-error-state.ts";
 import {
   classifyClientTurnError,
   clientTurnErrorForCategory,
@@ -226,11 +226,11 @@ describe("turnErrorState", () => {
       refused("turn.error.modelCredentialRequired", PERSONAL_MODELS),
     );
     expect(turnErrorState(refusal, t, manager, false)).toEqual(
-      refused("turn.error.modelCredentialRequiredPolicy"),
+      refused("turn.error.modelCredentialRequiredOrg"),
     );
   });
 
-  it("claims neither the link nor the policy until the organization settings load", () => {
+  it("claims neither the link nor the refusal until the configuration's side is known", () => {
     const refusal = failed(problem({ status: 409, code: "model_credential_required" }));
     expect(turnErrorState(refusal, t, manager, undefined)).toEqual(
       refused("turn.error.modelCredentialRequired"),
@@ -332,7 +332,7 @@ describe("turnErrorState", () => {
       expect(turnErrorState(reconnect, t, modelAdmin, true)).toEqual(
         refused("turn.error.needsReconnection", MODELS),
       );
-      // The policy gates personal credentials only: it does not withdraw this link.
+      // The configuration's side gates personal connections only: it does not withdraw this link.
       expect(turnErrorState(reconnect, t, modelAdmin, false)).toEqual(
         refused("turn.error.needsReconnection", MODELS),
       );
@@ -362,7 +362,7 @@ describe("turnErrorState", () => {
       );
     });
 
-    it("claims no link while the policy is unknown", () => {
+    it("claims no link while the configuration's side is unknown", () => {
       expect(turnErrorState(reconnect, t, connectOnly, undefined)).toEqual(
         refused("turn.error.needsReconnectionOwn"),
       );
@@ -413,5 +413,27 @@ describe("turnErrorState", () => {
       retryable: true,
       requestId: undefined,
     });
+  });
+});
+
+describe("providedByMembers", () => {
+  const configs = [
+    { id: "cfg_open", provided_by: "members" as const },
+    { id: "cfg_closed", provided_by: "organization" as const },
+  ];
+
+  it("reads the side of the failed model's own configuration, not of any configuration", () => {
+    expect(providedByMembers(configs, { config_id: "cfg_open" })).toBe(true);
+    expect(providedByMembers(configs, { config_id: "cfg_closed" })).toBe(false);
+  });
+
+  it("refuses a model outside every configuration (a built-in, an alias)", () => {
+    expect(providedByMembers(configs, { config_id: null })).toBe(false);
+    expect(providedByMembers(configs, {})).toBe(false);
+  });
+
+  it("claims nothing until the configurations and the model are known", () => {
+    expect(providedByMembers(undefined, { config_id: "cfg_open" })).toBeUndefined();
+    expect(providedByMembers(configs, undefined)).toBeUndefined();
   });
 });

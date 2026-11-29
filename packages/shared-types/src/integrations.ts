@@ -14,6 +14,7 @@ import type {
   IntegrationManifest,
 } from "@appstrate/core/integration";
 import type { ResolutionFieldError } from "@appstrate/core/api-errors";
+import type { CredentialDeathCause } from "@appstrate/core/sidecar-types";
 
 export type IntegrationManifestView = IntegrationManifest;
 export type IntegrationManifestAuth = NonNullable<IntegrationManifest["auths"]>[string];
@@ -81,6 +82,10 @@ export interface IntegrationConnection extends ConnectionReach {
   /** The owner's only: scopes a server asked for that this connection does not hold. */
   requested_scopes?: string[];
   needs_reconnection: boolean;
+  /** Why the credential died; null while healthy, or when the cause is not recorded. */
+  needs_reconnection_cause: CredentialDeathCause | null;
+  /** When it died (RFC 3339); null under the same conditions as the cause. */
+  needs_reconnection_at: string | null;
   expiresAt: string | null;
   owner_type: "user" | "end_user";
   owner_id: string;

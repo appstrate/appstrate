@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ViewAsOrgRole } from "@appstrate/core/permissions";
-import { memberRoleValue, type RoleObject } from "../hooks/use-roles";
+import { catalogRoleValue, type RoleObject } from "../hooks/use-roles";
 
 /** What a role's row asks the preview dialog to start from. */
 export type ViewAsPreset = { kind: "org"; role: ViewAsOrgRole } | { kind: "space"; key: string };
 
-/** The dialog's "no space" value: not the empty string, which Radix refuses as an item value. */
+/** The dialog's "no space" value: not the empty string, which a `Select` reads as no choice. */
 export const VIEW_AS_NO_SPACE = "none";
 
 interface ViewAsSpace {
@@ -59,5 +59,5 @@ export function viewAsRoleValue(
 ): string {
   if (pickedRole !== null) return pickedRole;
   const presetRole = presetRoleKey ? roles?.find((r) => r.key === presetRoleKey) : undefined;
-  return memberRoleValue(presetRole ?? null, roles) ?? "";
+  return presetRole ? catalogRoleValue(presetRole) : "";
 }

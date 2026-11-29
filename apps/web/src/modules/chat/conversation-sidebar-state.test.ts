@@ -5,9 +5,12 @@ import {
   INITIAL_CONVERSATION_SIDEBAR_STATE,
   conversationSidebarReducer,
   heldLocalUrl,
+  openRunId,
+  openRunToRefetch,
+  openRunUnlisted,
+  openToolCallId,
   revealMissed,
   shownFile,
-  shownToolCallId,
   type ConversationSidebarState,
 } from "./conversation-sidebar-state";
 
@@ -72,6 +75,16 @@ describe("conversation sidebar state", () => {
     ).toMatchObject({ expanded: true, activeTab: "files", selectedFile: null });
   });
 
+  it("opens the Info tab, dropping a file or call shown over another tab", () => {
+    const shown = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
+      type: "show-item",
+      item: { kind: "call", id: "call_a" },
+    });
+    const info = conversationSidebarReducer(shown, { type: "select-tab", tab: "info" });
+    expect(info).toMatchObject({ expanded: true, activeTab: "info", selectedFile: null });
+    expect(openToolCallId(info)).toBeNull();
+  });
+
   it("clears the shown file on navigation but keeps the user's panel layout", () => {
     const state: ConversationSidebarState = {
       ...INITIAL_CONVERSATION_SIDEBAR_STATE,
@@ -122,6 +135,22 @@ describe("conversation sidebar state", () => {
     });
   });
 
+  it("closes a file opened from an open run back to the Runs tab, the run still open", () => {
+    const run = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
+      type: "show-item",
+      item: { kind: "run", id: "run_1" },
+    });
+    const fromRun = conversationSidebarReducer(run, {
+      type: "show-file",
+      file: file("file_a"),
+      from: "runs",
+    });
+    expect(shownFile(fromRun)).toEqual(file("file_a"));
+    const back = conversationSidebarReducer(fromRun, { type: "close-file" });
+    expect(back).toMatchObject({ expanded: true, activeTab: "runs", selectedFile: null });
+    expect(openRunId(back)).toBe("run_1");
+  });
+
   it("holds a picked file's object URL while it shows, collapsed included, and lets go after", () => {
     const picked = {
       local: new File(["# hi"], "notes.md", { type: "text/markdown" }),
@@ -156,63 +185,63 @@ describe("conversation sidebar state", () => {
 });
 
 describe("conversation sidebar tool calls", () => {
-  it("shows a tool call over the Tools tab and goes back to its list", () => {
-    const shown = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-tool-call",
-      toolCallId: "call_1",
+  it("opens a call on its line of the Tools tab and folds it back, the list staying", () => {
+    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
+      type: "show-item",
+      item: { kind: "call", id: "call_1" },
     });
-    expect(shown).toMatchObject({ expanded: true, activeTab: "tools" });
-    expect(shownToolCallId(shown)).toBe("call_1");
+    expect(open).toMatchObject({ expanded: true, activeTab: "tools" });
+    expect(openToolCallId(open)).toBe("call_1");
 
-    const back = conversationSidebarReducer(shown, { type: "close-tool-call" });
-    expect(back).toMatchObject({ expanded: true, activeTab: "tools" });
-    expect(shownToolCallId(back)).toBeNull();
+    const folded = conversationSidebarReducer(open, { type: "close-item" });
+    expect(folded).toMatchObject({ expanded: true, activeTab: "tools" });
+    expect(openToolCallId(folded)).toBeNull();
   });
 
-  it("goes back to the summary from a call opened there, and to the list from one opened there", () => {
-    const fromSummary = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-tool-call",
-      toolCallId: "call_1",
-      from: "summary",
+  it("opens a call from the summary expanded in the Tools list, one call at a time", () => {
+    const onSummary = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
+      type: "select-tab",
+      tab: "summary",
     });
-    expect(shownToolCallId(fromSummary)).toBe("call_1");
-    const back = conversationSidebarReducer(fromSummary, { type: "close-tool-call" });
-    expect(back).toMatchObject({ expanded: true, activeTab: "summary" });
-    expect(shownToolCallId(back)).toBeNull();
+    const fromSummary = conversationSidebarReducer(onSummary, {
+      type: "show-item",
+      item: { kind: "call", id: "call_1" },
+    });
+    expect(fromSummary).toMatchObject({ expanded: true, activeTab: "tools" });
+    expect(openToolCallId(fromSummary)).toBe("call_1");
 
-    // A miss reopens on the call: its way back still leads to the summary.
-    const missed = conversationSidebarReducer(fromSummary, {
-      type: "revealed",
-      toolCallId: "call_1",
-      found: false,
-    });
-    expect(conversationSidebarReducer(missed, { type: "close-tool-call" }).activeTab).toBe(
-      "summary",
-    );
+    // Folding it stays on the list it opened on.
+    expect(conversationSidebarReducer(fromSummary, { type: "close-item" }).activeTab).toBe("tools");
 
-    const fromList = conversationSidebarReducer(back, {
-      type: "show-tool-call",
-      toolCallId: "call_2",
-      from: "list",
+    // Opening another folds the first.
+    const other = conversationSidebarReducer(fromSummary, {
+      type: "show-item",
+      item: { kind: "call", id: "call_2" },
     });
-    expect(conversationSidebarReducer(fromList, { type: "close-tool-call" }).activeTab).toBe(
-      "tools",
-    );
+    expect(openToolCallId(other)).toBe("call_2");
   });
 
-  it("keeps the lookups' switch through a call's detail, a tab choice and a reopening", () => {
+  it("holds the open call only while the Tools tab shows", () => {
+    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
+      type: "show-item",
+      item: { kind: "call", id: "call_1" },
+    });
+    expect(openToolCallId({ ...open, activeTab: "summary" })).toBeNull();
+  });
+
+  it("keeps the lookups' switch through an open call, a tab choice and a reopening", () => {
     const shown = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
       type: "show-lookups",
       show: true,
     });
     expect(shown.showLookups).toBe(true);
-    const detail = conversationSidebarReducer(shown, {
-      type: "show-tool-call",
-      toolCallId: "call_1",
+    const open = conversationSidebarReducer(shown, {
+      type: "show-item",
+      item: { kind: "call", id: "call_1" },
     });
-    const back = conversationSidebarReducer(detail, { type: "close-tool-call" });
-    expect(back.showLookups).toBe(true);
-    const elsewhere = conversationSidebarReducer(back, { type: "select-tab", tab: "summary" });
+    const folded = conversationSidebarReducer(open, { type: "close-item" });
+    expect(folded.showLookups).toBe(true);
+    const elsewhere = conversationSidebarReducer(folded, { type: "select-tab", tab: "summary" });
     const reopened = conversationSidebarReducer(
       conversationSidebarReducer(elsewhere, { type: "toggle" }),
       { type: "toggle" },
@@ -223,61 +252,184 @@ describe("conversation sidebar tool calls", () => {
     ).toBe(false);
   });
 
-  it("drops the shown call on a tab choice, a reopening and a conversation change", () => {
-    const shown = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-tool-call",
-      toolCallId: "call_1",
+  it("folds the open call on a tab choice, a reopening and a conversation change", () => {
+    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
+      type: "show-item",
+      item: { kind: "call", id: "call_1" },
     });
-    const tab = conversationSidebarReducer(shown, { type: "select-tab", tab: "tools" });
-    expect(shownToolCallId(tab)).toBeNull();
+    const tab = conversationSidebarReducer(open, { type: "select-tab", tab: "tools" });
+    expect(openToolCallId(tab)).toBeNull();
 
-    const closed = conversationSidebarReducer(shown, { type: "toggle" });
-    expect(shownToolCallId(closed)).toBe("call_1");
-    expect(shownToolCallId(conversationSidebarReducer(closed, { type: "toggle" }))).toBeNull();
+    const closed = conversationSidebarReducer(open, { type: "toggle" });
+    expect(openToolCallId(closed)).toBe("call_1");
+    expect(openToolCallId(conversationSidebarReducer(closed, { type: "toggle" }))).toBeNull();
 
-    const changed = conversationSidebarReducer(shown, { type: "conversation-change" });
-    expect(shownToolCallId(changed)).toBeNull();
+    const changed = conversationSidebarReducer(open, { type: "conversation-change" });
+    expect(openToolCallId(changed)).toBeNull();
   });
 
-  it("leaves the panel as it is when the thread holds the call's card", () => {
-    const shown = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-tool-call",
-      toolCallId: "call_1",
+  it("leaves the panel as it is when the thread holds the call's line", () => {
+    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
+      type: "show-item",
+      item: { kind: "call", id: "call_1" },
     });
-    // The phone's sheet closed to show the card, and the card was there.
-    const closed = conversationSidebarReducer(shown, { type: "toggle" });
+    // The phone's sheet closed to show the line, and the line was there.
+    const closed = conversationSidebarReducer(open, { type: "toggle" });
     const found = conversationSidebarReducer(closed, {
       type: "revealed",
-      toolCallId: "call_1",
+      item: { kind: "call", id: "call_1" },
       found: true,
     });
     expect(found.expanded).toBe(false);
     expect(revealMissed(found)).toBe(false);
   });
 
-  it("opens again on the call, saying so, when the thread does not hold its card", () => {
-    const shown = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-tool-call",
-      toolCallId: "call_1",
+  it("opens again on the Tools list, the call open and saying so, when the thread does not hold its line", () => {
+    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
+      type: "show-item",
+      item: { kind: "call", id: "call_1" },
     });
-    const closed = conversationSidebarReducer(shown, { type: "toggle" });
+    const closed = conversationSidebarReducer(open, { type: "toggle" });
     const missed = conversationSidebarReducer(closed, {
       type: "revealed",
-      toolCallId: "call_1",
+      item: { kind: "call", id: "call_1" },
       found: false,
     });
     expect(missed).toMatchObject({ expanded: true, activeTab: "tools" });
-    expect(shownToolCallId(missed)).toBe("call_1");
+    expect(openToolCallId(missed)).toBe("call_1");
     expect(revealMissed(missed)).toBe(true);
 
-    // Another call or the list no longer carry the miss.
+    // Another call, or the call folded, no longer carry the miss.
     const other = conversationSidebarReducer(missed, {
-      type: "show-tool-call",
-      toolCallId: "call_2",
+      type: "show-item",
+      item: { kind: "call", id: "call_2" },
     });
     expect(revealMissed(other)).toBe(false);
-    expect(revealMissed(conversationSidebarReducer(missed, { type: "close-tool-call" }))).toBe(
-      false,
+    expect(revealMissed(conversationSidebarReducer(missed, { type: "close-item" }))).toBe(false);
+  });
+});
+
+describe("conversation sidebar runs", () => {
+  it("opens a run on its line of the Runs tab, from the thread's line too, and folds it back", () => {
+    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
+      type: "show-item",
+      item: { kind: "run", id: "run_1" },
+    });
+    expect(open).toMatchObject({ expanded: true, activeTab: "runs" });
+    expect(openRunId(open)).toBe("run_1");
+
+    // Opening another folds the first.
+    const other = conversationSidebarReducer(open, {
+      type: "show-item",
+      item: { kind: "run", id: "run_2" },
+    });
+    expect(openRunId(other)).toBe("run_2");
+
+    const folded = conversationSidebarReducer(other, { type: "close-item" });
+    expect(folded).toMatchObject({ expanded: true, activeTab: "runs" });
+    expect(openRunId(folded)).toBeNull();
+  });
+
+  it("holds the open run only while the Runs tab shows, apart from the open call", () => {
+    const run = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
+      type: "show-item",
+      item: { kind: "run", id: "run_1" },
+    });
+    expect(openRunId({ ...run, activeTab: "tools" })).toBeNull();
+    const call = conversationSidebarReducer(run, {
+      type: "show-item",
+      item: { kind: "call", id: "call_1" },
+    });
+    expect(openToolCallId(call)).toBe("call_1");
+    expect(openRunId(call)).toBeNull();
+  });
+
+  it("folds the open run on a tab choice, a reopening and a conversation change", () => {
+    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
+      type: "show-item",
+      item: { kind: "run", id: "run_1" },
+    });
+    expect(openRunId(conversationSidebarReducer(open, { type: "select-tab", tab: "runs" }))).toBe(
+      null,
     );
+    const closed = conversationSidebarReducer(open, { type: "toggle" });
+    expect(openRunId(closed)).toBe("run_1");
+    expect(openRunId(conversationSidebarReducer(closed, { type: "toggle" }))).toBeNull();
+    expect(openRunId(conversationSidebarReducer(open, { type: "conversation-change" }))).toBeNull();
+  });
+
+  it("opens again on the Runs list, the run open and saying so, when the thread does not hold its line", () => {
+    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
+      type: "show-item",
+      item: { kind: "run", id: "run_1" },
+    });
+    const closed = conversationSidebarReducer(open, { type: "toggle" });
+    const found = conversationSidebarReducer(closed, {
+      type: "revealed",
+      item: { kind: "run", id: "run_1" },
+      found: true,
+    });
+    expect(found.expanded).toBe(false);
+
+    const missed = conversationSidebarReducer(closed, {
+      type: "revealed",
+      item: { kind: "run", id: "run_1" },
+      found: false,
+    });
+    expect(missed).toMatchObject({ expanded: true, activeTab: "runs" });
+    expect(openRunId(missed)).toBe("run_1");
+    expect(revealMissed(missed)).toBe(true);
+    expect(revealMissed(conversationSidebarReducer(missed, { type: "close-item" }))).toBe(false);
+  });
+});
+
+describe("conversation sidebar items", () => {
+  it("holds one item open at a time, a call or a run, each on its own tab", () => {
+    const call = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
+      type: "show-item",
+      item: { kind: "call", id: "call_1" },
+    });
+    const run = conversationSidebarReducer(call, {
+      type: "show-item",
+      item: { kind: "run", id: "run_1" },
+    });
+    expect(run).toMatchObject({ expanded: true, activeTab: "runs" });
+    expect(openRunId(run)).toBe("run_1");
+    // The run took the call's place: back on the Tools tab, no call is open.
+    expect(openToolCallId({ ...run, activeTab: "tools" })).toBeNull();
+    expect(revealMissed({ ...run, activeTab: "tools", revealMissed: true })).toBe(false);
+  });
+});
+
+describe("openRunToRefetch", () => {
+  const runs = [{ id: "run_a" }, { id: "run_b" }];
+
+  it("reads the list again for an open run it does not hold", () => {
+    expect(openRunToRefetch("run_new", runs, null)).toBe("run_new");
+    expect(openRunToRefetch("run_new", [], "run_old")).toBe("run_new");
+  });
+
+  it("does not read it again for a run it holds, or with nothing open", () => {
+    expect(openRunToRefetch("run_a", runs, null)).toBeNull();
+    expect(openRunToRefetch(null, runs, null)).toBeNull();
+  });
+
+  it("reads it again once per run: one still absent afterwards is not read for again", () => {
+    expect(openRunToRefetch("run_new", runs, "run_new")).toBeNull();
+  });
+});
+
+describe("openRunUnlisted", () => {
+  const runs = [{ id: "run_a" }];
+
+  it("says the open run is absent once the list was read again for it", () => {
+    expect(openRunUnlisted("run_new", runs, "run_new")).toBe(true);
+  });
+
+  it("says nothing before that read, for a listed run, or with nothing open", () => {
+    expect(openRunUnlisted("run_new", runs, null)).toBe(false);
+    expect(openRunUnlisted("run_new", undefined, "run_new")).toBe(false);
+    expect(openRunUnlisted("run_a", runs, "run_a")).toBe(false);
+    expect(openRunUnlisted(null, runs, null)).toBe(false);
   });
 });

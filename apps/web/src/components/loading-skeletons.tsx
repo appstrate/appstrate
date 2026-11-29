@@ -24,17 +24,20 @@ import { IntegrationOverviewSkeleton } from "./package-detail/integration-overvi
 import { ScheduleOverviewSkeleton } from "./schedule-overview-skeleton";
 import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
 import { SkeletonBadge, SkeletonLine } from "./skeleton-line";
+import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
-import { canReadRuns } from "@appstrate/core/permissions";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
+import { PANEL_BAR_HEIGHT } from "./settings/rail-shell";
+import { CATALOGUE_KINDS } from "../lib/catalogue-link";
 import { usePageBreadcrumb } from "../hooks/use-overlay-breadcrumb";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
+import { isSettingsIndex } from "../lib/route-access";
 import { useCurrentOrgId } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
@@ -716,6 +719,53 @@ export function ToolPolicySkeleton() {
 }
 
 /**
+ * Settings › Models (the default model, the heading, collapsed rows with their badges, menu and
+ * chevron) and Preferences › Models (`withDefault={false}`: intro, then label over description,
+ * the state most rows are in). Rows share `row-layout.ts` with the pages.
+ */
+export function ModelsPageSkeleton({ withDefault = true }: { withDefault?: boolean }) {
+  return (
+    <Waiting>
+      {withDefault ? (
+        <>
+          <SettingsSkeleton rows={1} className="mb-8" />
+          <div className="mb-4 flex h-6 items-center">
+            <Skeleton className="h-4 w-32" />
+          </div>
+        </>
+      ) : (
+        <SkeletonLine className="mb-4 w-3/4 max-w-full text-sm leading-normal" />
+      )}
+      <div className="flex flex-col gap-2">
+        {Array.from({ length: 3 }, (_, i) => (
+          <div key={i} className="@container/row rounded-md border">
+            <div className={cn("flex items-center gap-2.5 px-4 py-3", MODEL_ROW_ITEM)}>
+              <Skeleton className="size-8 shrink-0 rounded-sm" />
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <div className="flex min-w-0 items-center gap-2">
+                  <SkeletonLine className="w-40 max-w-full text-sm leading-snug" />
+                  {withDefault && <SkeletonBadge className="shrink-0" />}
+                </div>
+                <SkeletonLine className="w-64 max-w-full text-sm leading-normal" />
+              </div>
+              {withDefault && (
+                <div className={cn("flex items-center gap-2", MODEL_ROW_ACTIONS)}>
+                  <SkeletonBadge />
+                  <div className={MODEL_ROW_MENUS}>
+                    <Skeleton className="size-7" />
+                    <Skeleton className="size-7" />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </Waiting>
+  );
+}
+
+/**
  * A package's definition editor while its code loads: `PackageEditorFrame`'s padded column, its
  * section heading, then the section's rows.
  */
@@ -937,9 +987,26 @@ export function PanelTitleBlock() {
  * yet: `PanelLayout`'s rail and page as blocks. Content only — the dialog around
  * it is `OverlayFrame`'s and is already open, so the page replaces this inside
  * the same box instead of opening a second one. Reached only on a cold address,
- * since the shell preloads the overlays on intent.
+ * since the shell preloads the overlays on intent. `children` is the page's own skeleton when
+ * the address names it (a settings page), so its first paint already has the page's shape.
  */
-export function OverlayPanelSkeleton({ list }: { list?: boolean }) {
+export function OverlayPanelSkeleton({ list, children }: { list?: boolean; children?: ReactNode }) {
+  const { pathname } = useLocation();
+  // A settings scope's index is, on a phone, the list of sections; from `md` up it lands on a page.
+  const sectionList = !list && isSettingsIndex(pathname);
+  const page = (
+    <>
+      <PanelTitleBlock />
+      {children ??
+        (list ? (
+          <Waiting>
+            <CollectionBlocks frameless columns />
+          </Waiting>
+        ) : (
+          <SettingsSkeleton />
+        ))}
+    </>
+  );
   return (
     <>
       <aside className="bg-sidebar border-sidebar-border flex w-56 shrink-0 flex-col gap-2 border-r p-3 max-md:hidden">
@@ -947,16 +1014,45 @@ export function OverlayPanelSkeleton({ list }: { list?: boolean }) {
           <Skeleton key={i} className="h-7 w-full" />
         ))}
       </aside>
-      {/* `PanelLayout`'s pane: its band (`py-3` around a `min-h-8` line) leaves 57px above the
-          page, whose title row is `mb-6 min-h-9`. */}
-      <div className="min-w-0 flex-1 p-6 pt-[57px]">
-        <PanelTitleBlock />
-        {list ? (
-          <Waiting>
-            <CollectionBlocks frameless columns />
-          </Waiting>
+      <div className="min-w-0 flex-1 px-6 pb-6">
+        {/* `PanelLayout`'s band, clear of the close control's corner. On a phone it carries the
+            catalogue's kinds as chips, or the settings surface's name (the list's title, a page's
+            way back to it). */}
+        <div
+          className={cn(
+            "-mx-6 flex items-center gap-1.5 overflow-hidden px-6 pr-14",
+            PANEL_BAR_HEIGHT,
+          )}
+          aria-hidden
+        >
+          {list ? (
+            CATALOGUE_KINDS.map((kind) => (
+              <Skeleton key={kind} className="h-8 w-24 shrink-0 rounded-full md:hidden" />
+            ))
+          ) : (
+            <Skeleton className="h-5 w-28 md:hidden" />
+          )}
+        </div>
+        {sectionList ? (
+          <>
+            {/* The settings layout's list of sections: each group's rows. */}
+            <div className="-mt-3 md:hidden" aria-hidden>
+              {Array.from({ length: 2 }, (_, group) => (
+                <div key={group} className="py-3">
+                  <Skeleton className="mb-2 h-3 w-24" />
+                  {Array.from({ length: 5 }, (_, i) => (
+                    <div key={i} className="flex h-11 items-center gap-3 px-2">
+                      <Skeleton className="size-4 shrink-0 rounded-sm" />
+                      <Skeleton className="h-3.5 w-3/5" />
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <div className="max-md:hidden">{page}</div>
+          </>
         ) : (
-          <SettingsSkeleton />
+          page
         )}
       </div>
     </>
@@ -964,16 +1060,14 @@ export function OverlayPanelSkeleton({ list }: { list?: boolean }) {
 }
 
 /**
- * The chat's header actions (`ChatModulePage`): the context tabs (one `size-7` tab per readable
- * pane in a `p-1` list), and for a stored conversation the writer's settings button.
+ * The chat's header actions (`ChatModulePage`), icon buttons 44 px on touch and 32 px under a
+ * mouse: for a stored conversation its « … » (a reader's too), then the context toggle.
  */
 function ChatHeaderActionsBlocks({ conversation }: { conversation: boolean }) {
-  const { can } = usePermissions();
-  const tabs = 1 + Number(canReadRuns(can)) + Number(can("files:read"));
   return (
     <ShellHeaderActions>
-      {conversation && can("chat:write") && <Skeleton className="size-8 rounded-md" />}
-      <Skeleton className="h-8 rounded-md" style={{ width: tabs * 28 + 8 }} />
+      {conversation && <Skeleton className="desktop-pointer:size-8 size-11 rounded-md" />}
+      <Skeleton className="desktop-pointer:size-8 size-11 rounded-md" />
     </ShellHeaderActions>
   );
 }

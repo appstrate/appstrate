@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useRef, useState, type Dispatch, type ReactNode } from "react";
-import { ActivityIcon, FilesIcon, PanelRightCloseIcon, PanelRightIcon, XIcon } from "lucide-react";
+import { useEffect, useRef, type Dispatch, type ReactNode } from "react";
+import { FilesIcon, PanelRightCloseIcon, PanelRightIcon, XIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { ConversationToolCall } from "@appstrate/module-chat/conversation-tools";
-import { revealToolCall } from "@appstrate/module-chat/reveal-tool-call";
+import { revealThreadItem } from "@appstrate/module-chat/reveal-tool-call";
+import type { ThreadItem } from "@appstrate/module-chat/ui";
 import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { Sheet, SheetContent, SheetTitle } from "@appstrate/ui/components/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@appstrate/ui/components/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
-import { MimeIcon } from "@appstrate/ui/components/mime-icon";
 import { AgentDetailPaneHeader } from "../../components/agent-detail/agent-detail-split";
 import { EmptyState, ErrorState } from "../../components/page-states";
 import { FileArtifact } from "../../components/file-artifact";
-import { RowSpaceName, RunRow } from "../../components/run-row";
 import { TextSkeleton } from "../../components/loading-skeletons";
 import { useFile } from "../../hooks/use-files";
 import { useCurrentOrgId } from "../../hooks/use-org";
@@ -22,15 +20,18 @@ import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useConversationTabs } from "./use-conversation-tabs";
 import { otherSpaceFileContext } from "../../lib/file-link";
 import { localViewableFile } from "../../lib/files";
-import { formatBytes } from "../../lib/format-bytes";
-import { formatDateField } from "../../lib/format-date";
-import { readShown, useConversationFiles, useConversationRuns } from "./use-conversation-lists";
+import { readShown, useConversationFiles } from "./use-conversation-lists";
+import { ConversationInfo } from "./conversation-info";
 import { ConversationSummary } from "./conversation-summary";
-import { ConversationToolsList, ShownToolCall } from "./conversation-tools-tab";
+import { ConversationToolsList } from "./conversation-tools-tab";
+import { ConversationRuns } from "./conversation-runs-tab";
+import { ConversationFileRow } from "./conversation-file-row";
+import { openItemTrigger } from "./use-open-item";
 import {
+  openRunId,
+  openToolCallId,
   revealMissed,
   shownFile,
-  shownToolCallId,
   type ConversationSidebarAction,
   type ConversationSidebarState,
   type ConversationSidebarTab,
@@ -39,8 +40,8 @@ import {
   type SidebarOrigin,
   type StoredSidebarFile,
 } from "./conversation-sidebar-state";
-import { PanelResizeHandle } from "./panel-resize";
-import { usePanelWidth, type PanelView } from "./use-panel-width";
+import { PanelResizeHandle } from "@/components/panel-resize";
+import { useContextPanelWidth } from "./use-context-panel-width";
 import { LG_AND_UP, useMediaQuery } from "../../hooks/use-media-query";
 
 const CONVERSATION_CONTEXT_PANEL_ID = "conversation-context-panel";
@@ -68,18 +69,20 @@ export function ConversationContextToggle({
   const Icon = expanded ? PanelRightCloseIcon : PanelRightIcon;
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={label}
-          aria-expanded={expanded}
-          aria-controls={CONVERSATION_CONTEXT_PANEL_ID}
-          onClick={() => dispatch({ type: "toggle" })}
-        >
-          <Icon />
-        </Button>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={label}
+            aria-expanded={expanded}
+            aria-controls={CONVERSATION_CONTEXT_PANEL_ID}
+            onClick={() => dispatch({ type: "toggle" })}
+          />
+        }
+      >
+        <Icon />
       </TooltipTrigger>
       <TooltipContent side="bottom">{label}</TooltipContent>
     </Tooltip>
@@ -91,11 +94,12 @@ const FILE_CLOSE_LABEL: Record<SidebarOrigin, string> = {
   thread: "context.collapse",
   list: "context.backToFiles",
   summary: "context.backToSummary",
+  runs: "context.backToRuns",
 };
 
 /**
- * The file's frame IS the panel: its header replaces the panel's. Its X closes
- * the panel, or goes back to the file list or the summary the file was opened from.
+ * The file's frame IS the panel: its header replaces the panel's. Its X closes the panel, or goes
+ * back to the file list, the summary or the run the file was opened from.
  */
 export function ShownFile({
   file,
@@ -164,47 +168,6 @@ function ShownLocalFile({
   );
 }
 
-export function ConversationRuns({
-  conversationId,
-  active,
-}: {
-  conversationId: string | null;
-  active: boolean;
-}) {
-  const { t } = useTranslation("chat");
-  const { query, runs, agentName, agentById, spanning } = useConversationRuns(
-    conversationId,
-    active,
-  );
-
-  if (!conversationId) {
-    return <EmptyState message={t("context.unsaved")} icon={ActivityIcon} compact />;
-  }
-  const read = readShown(query);
-  if (read === "error") return <ErrorState error={query.error} compact />;
-  // Pending covers a read not yet answered and one held while the panel is closed.
-  if (read === "pending") return <TextSkeleton className="p-4" />;
-  if (runs.length === 0) {
-    return <EmptyState message={t("context.runs.empty")} icon={ActivityIcon} compact />;
-  }
-
-  return (
-    <div className="divide-y">
-      {runs.map((run) => (
-        <RunRow
-          key={run.id}
-          run={run}
-          agentName={agentName(run)}
-          agent={run.packageId ? agentById.get(run.packageId) : undefined}
-          dense
-          spanning={spanning}
-          className="px-3"
-        />
-      ))}
-    </div>
-  );
-}
-
 export function ConversationFiles({
   conversationId,
   active,
@@ -231,29 +194,7 @@ export function ConversationFiles({
   return (
     <div className="divide-y">
       {files.map((file) => (
-        <button
-          key={file.id}
-          type="button"
-          className="hover:bg-muted/50 flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left transition-colors"
-          onClick={() => onSelect({ id: file.id, name: file.name, spaceId: file.spaceId })}
-        >
-          <span className="bg-muted flex size-8 shrink-0 items-center justify-center rounded-lg">
-            <MimeIcon mime={file.mime} name={file.name} className="text-muted-foreground size-4" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium">{file.name}</span>
-            <span className="text-muted-foreground block truncate text-xs">
-              {[
-                file.purpose === "user_upload"
-                  ? t("context.files.attachment")
-                  : t("context.files.output"),
-                formatBytes(file.size),
-                formatDateField(file.createdAt, "date"),
-              ].join(" · ")}
-            </span>
-          </span>
-          {named && <RowSpaceName spaceId={file.spaceId} />}
-        </button>
+        <ConversationFileRow key={file.id} file={file} named={named} onSelect={onSelect} />
       ))}
     </div>
   );
@@ -261,7 +202,7 @@ export function ConversationFiles({
 
 /**
  * The panel's content, in the desktop column or in the phone's sheet: one block, the tabs in its
- * header band (Radix wires the tab/tabpanel ARIA) over the selected tab's content. The block is as
+ * header band (Base UI wires the tab/tabpanel ARIA) over the selected tab's content. The block is as
  * tall as that content, up to the room it has; past it, the content scrolls inside. A shown file
  * replaces the block with the file's own, in the same frame, the whole height.
  */
@@ -277,8 +218,8 @@ function ConversationContext({
   dispatch: Dispatch<ConversationSidebarAction>;
   /** The phone's sheet has no header toggle beside it: it carries its own close. */
   closable: boolean;
-  /** "See in the thread": bring the call's card into view, where the panel leaves room for it. */
-  onShowInThread: (call: ConversationToolCall) => void;
+  /** "See in the thread": bring a call's or a run's line into view, where the panel leaves room for it. */
+  onShowInThread: (item: ThreadItem) => void;
 }) {
   // The desktop column stays mounted while closed (for its transition): its
   // reads wait until it is open. The phone's sheet unmounts its content when closed.
@@ -288,7 +229,6 @@ function ConversationContext({
   // Read from the state, not the readable tabs: a file the thread opens shows
   // even for a caller whose Files tab is not drawn.
   const previewedFile = shownFile(state);
-  const shownCall = shownToolCallId(state);
 
   if (previewedFile) {
     return (
@@ -314,24 +254,27 @@ function ConversationContext({
           FLOATING_FRAME,
         )}
       >
-        {/* Every tab keeps its name in words: a narrow panel drops the icons and tightens the
-            tabs (as a detail page's do below `sm`), and scrolls them sideways if they still do
-            not fit. 40 px tabs on touch, denser under a mouse. */}
-        <AgentDetailPaneHeader className="@container justify-end gap-2">
-          <div className="no-scrollbar scroll-fade-x min-w-0 overflow-x-auto">
-            <TabsList className="h-auto w-max p-1" aria-label={t("context.label")}>
-              {tabs.map(({ id, Icon, label }) => (
-                <TabsTrigger
-                  key={id}
-                  value={id}
-                  className="desktop-pointer:h-7 h-10 gap-1.5 px-2 @sm:px-3"
+        {/* One icon per tab, its name as the accessible name and in a tooltip: the tabs fit
+            any panel width. 40 px targets on touch, denser under a mouse. */}
+        <AgentDetailPaneHeader className="justify-between gap-2">
+          <TabsList className="h-auto p-1" aria-label={t("context.label")}>
+            {tabs.map(({ id, Icon, label }) => (
+              <Tooltip key={id}>
+                <TooltipTrigger
+                  render={
+                    <TabsTrigger
+                      value={id}
+                      aria-label={label}
+                      className="desktop-pointer:size-7 size-10 px-0"
+                    />
+                  }
                 >
-                  <Icon aria-hidden="true" className="hidden size-4 shrink-0 @sm:block" />
-                  {label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </div>
+                  <Icon aria-hidden="true" className="size-4" />
+                </TooltipTrigger>
+                <TooltipContent side="bottom">{label}</TooltipContent>
+              </Tooltip>
+            ))}
+          </TabsList>
           {closable ? (
             <Button
               variant="ghost"
@@ -347,7 +290,21 @@ function ConversationContext({
         {tabs.map(({ id }) => (
           <TabsContent key={id} value={id} className="mt-0 min-h-0 overflow-auto">
             {id === "runs" ? (
-              <ConversationRuns conversationId={conversationId} active={active} />
+              <ConversationRuns
+                conversationId={conversationId}
+                active={active}
+                openRunId={openRunId(state)}
+                missing={revealMissed(state)}
+                onOpenChange={(run, open) =>
+                  dispatch(
+                    open
+                      ? { type: "show-item", item: { kind: "run", id: run.id } }
+                      : { type: "close-item" },
+                  )
+                }
+                onShowInThread={(run) => onShowInThread({ kind: "run", id: run.id })}
+                onSelectFile={(file) => dispatch({ type: "show-file", file, from: "runs" })}
+              />
             ) : null}
             {id === "files" ? (
               <ConversationFiles
@@ -357,28 +314,22 @@ function ConversationContext({
               />
             ) : null}
             {id === "tools" ? (
-              shownCall ? (
-                <ShownToolCall
-                  key={shownCall}
-                  conversationId={conversationId}
-                  toolCallId={shownCall}
-                  active={active}
-                  missing={revealMissed(state)}
-                  from={state.toolCallFrom}
-                  onBack={() => dispatch({ type: "close-tool-call" })}
-                  onShowInThread={onShowInThread}
-                />
-              ) : (
-                <ConversationToolsList
-                  conversationId={conversationId}
-                  active={active}
-                  showLookups={state.showLookups}
-                  onShowLookupsChange={(show) => dispatch({ type: "show-lookups", show })}
-                  onSelect={(call) =>
-                    dispatch({ type: "show-tool-call", toolCallId: call.toolCallId, from: "list" })
-                  }
-                />
-              )
+              <ConversationToolsList
+                conversationId={conversationId}
+                active={active}
+                showLookups={state.showLookups}
+                onShowLookupsChange={(show) => dispatch({ type: "show-lookups", show })}
+                openToolCallId={openToolCallId(state)}
+                missing={revealMissed(state)}
+                onOpenChange={(call, open) =>
+                  dispatch(
+                    open
+                      ? { type: "show-item", item: { kind: "call", id: call.toolCallId } }
+                      : { type: "close-item" },
+                  )
+                }
+                onShowInThread={(call) => onShowInThread({ kind: "call", id: call.toolCallId })}
+              />
             ) : null}
             {id === "summary" ? (
               <ConversationSummary
@@ -386,6 +337,9 @@ function ConversationContext({
                 active={active}
                 dispatch={dispatch}
               />
+            ) : null}
+            {id === "info" ? (
+              <ConversationInfo conversationId={conversationId} active={active} />
             ) : null}
           </TabsContent>
         ))}
@@ -409,39 +363,30 @@ export function ConversationSidebar({
   const { t } = useTranslation("chat");
   const desktop = useMediaQuery(LG_AND_UP);
   const panelRef = useRef<HTMLElement>(null);
-  const [dragging, setDragging] = useState(false);
-  // The call "See in the thread" waits to reveal until the phone's sheet has closed.
-  const pendingReveal = useRef<ConversationToolCall | null>(null);
-  const { activeTab } = useConversationTabs(state.activeTab);
-  const reveal = (call: ConversationToolCall) =>
-    // Missed, the panel opens again on the call to say so.
-    dispatch({ type: "revealed", toolCallId: call.toolCallId, found: revealToolCall(call) });
-  const showInThread = (call: ConversationToolCall) => {
+  // The line "See in the thread" asked for, while the phone's sheet closes over the thread.
+  const pendingReveal = useRef<ThreadItem | null>(null);
+  const reveal = (item: ThreadItem) => {
+    // Missed, the panel opens again on the call or the run to say so.
+    dispatch({ type: "revealed", item, found: revealThreadItem(item) });
+  };
+  const showInThread = (item: ThreadItem) => {
     if (desktop) {
-      // The panel floats beside the thread: the card is revealed in place.
-      reveal(call);
+      reveal(item);
       return;
     }
-    // The phone's sheet covers the thread: it closes first, and the card is revealed once it has,
-    // in place of the focus the sheet would give back to its trigger (`onCloseAutoFocus`).
-    pendingReveal.current = call;
+    // Revealed once the sheet has closed and the thread is interactive again.
+    pendingReveal.current = item;
     dispatch({ type: "toggle" });
   };
-  // The summary and a tool call's detail take a little more than a list.
-  const view: PanelView = shownFile(state)
-    ? "file"
-    : activeTab.id === "summary" || shownToolCallId(state)
-      ? "detail"
-      : "list";
-  const size = usePanelWidth(panelRef, view);
+  // The sheet unmounts when the viewport crosses to desktop, so its close never consumes the reveal.
+  useEffect(() => {
+    if (desktop) pendingReveal.current = null;
+  }, [desktop]);
+  const size = useContextPanelWidth(panelRef);
 
-  // Desktop: the panel floats over the thread's right side, inside the conversation. The thread
-  // keeps the whole width, so its scrollbar stays at the right edge, outside the panel (`right-4`,
-  // the scrollbar's gutter), and reserves the room the panel and that gutter take
-  // (`--chat-context-inset`, read by the module's side padding): nothing reads under it and the
-  // column stays centered in what is left. Closed, the panel is `inert` (out of the tab order and
-  // the accessibility tree) and lets the pointer through; its content keeps the full width so
-  // nothing reflows mid-transition. Below `lg` it opens in a sheet.
+  // Desktop: the panel floats over the thread, which keeps the whole width so its scrollbar stays
+  // outside the panel, and reserves the panel's room (`--chat-context-inset`, read by the module's
+  // side padding). Closed, the panel keeps its width so nothing reflows mid-transition.
   const inset =
     desktop && state.expanded ? `calc(${size.width}px + ${SCROLLBAR_GUTTER})` : undefined;
   return (
@@ -450,8 +395,8 @@ export function ConversationSidebar({
       style={{ ["--chat-context-inset" as string]: inset }}
     >
       {/* While the panel is resized, the thread's padding follows the pointer, not its transition.
-          `isolate` keeps the thread's raised layers (a card's space name is `z-10`) under the panel. */}
-      <div className={cn("isolate min-w-0 flex-1", dragging && "[&_*]:transition-none")}>
+          `isolate` keeps the thread's raised layers (a line's space name is `z-10`) under the panel. */}
+      <div className={cn("isolate min-w-0 flex-1", size.dragging && "[&_*]:transition-none")}>
         {children}
       </div>
       {desktop ? (
@@ -463,7 +408,7 @@ export function ConversationSidebar({
           className={cn(
             "ease-surface absolute top-0 right-4 flex max-h-full flex-col transition-[opacity,translate]",
             // A file takes the whole height; the tabs' block is as tall as its content.
-            view === "file" && "bottom-0",
+            shownFile(state) && "bottom-0",
             state.expanded
               ? "duration-base translate-x-0 opacity-100"
               : "duration-fast pointer-events-none translate-x-6 opacity-0",
@@ -479,7 +424,7 @@ export function ConversationSidebar({
             clamp={size.clamp}
             onLive={size.setLive}
             onCommit={size.commit}
-            onDraggingChange={setDragging}
+            onDraggingChange={size.setDragging}
           />
           <ConversationContext
             conversationId={conversationId}
@@ -493,22 +438,25 @@ export function ConversationSidebar({
         <Sheet
           open={state.expanded}
           onOpenChange={(open) => open !== state.expanded && dispatch({ type: "toggle" })}
+          onOpenChangeComplete={(open) => {
+            const item = pendingReveal.current;
+            if (open || !item) return;
+            pendingReveal.current = null;
+            reveal(item);
+          }}
         >
           <SheetContent
             id={CONVERSATION_CONTEXT_PANEL_ID}
             side="right"
-            aria-describedby={undefined}
             // The panel's header carries the one close control.
             showCloseButton={false}
             className="bg-canvas flex w-[min(92vw,36rem)] flex-col gap-0 p-0 sm:max-w-none"
-            onCloseAutoFocus={(event) => {
-              const call = pendingReveal.current;
-              if (!call) return;
-              pendingReveal.current = null;
-              // The revealed card takes the focus, not the toggle that opened the sheet.
-              event.preventDefault();
-              reveal(call);
-            }}
+            // An item opened from the thread takes the focus; the default otherwise.
+            initialFocus={() =>
+              openItemTrigger(document.getElementById(CONVERSATION_CONTEXT_PANEL_ID)) ?? true
+            }
+            // The revealed line takes the focus, not the toggle that opened the sheet.
+            finalFocus={() => pendingReveal.current === null}
           >
             <SheetTitle className="sr-only">{t("context.label")}</SheetTitle>
             <ConversationContext

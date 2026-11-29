@@ -222,7 +222,16 @@ export const chatComponentSchemas = {
           "The agents the caller can launch, as launch prompts. Empty when the caller cannot run agents.",
         items: {
           type: "object",
-          required: ["name", "title", "description", "packageId", "icon", "color"],
+          required: [
+            "name",
+            "title",
+            "description",
+            "packageId",
+            "spaceId",
+            "icon",
+            "color",
+            "integrations",
+          ],
           properties: {
             name: {
               type: "string",
@@ -235,6 +244,11 @@ export const chatComponentSchemas = {
               type: "string",
               description: "`@scope/name`: the seed of the agent's derived colour.",
             },
+            spaceId: {
+              type: "string",
+              description:
+                "The space the agent is installed in, where its prompt launches it. An agent installed in several spaces is listed once per space.",
+            },
             icon: {
               type: ["string", "null"],
               description:
@@ -243,6 +257,27 @@ export const chatComponentSchemas = {
             color: {
               type: ["string", "null"],
               description: "The agent's chosen colour (a palette key); null when none.",
+            },
+            integrations: {
+              type: "array",
+              description:
+                "The integrations a launch of the agent uses, as the agents index (`GET /api/agents`) lists them in `spaceId`; `[]` when none.",
+              items: {
+                type: "object",
+                required: ["id", "name", "icon"],
+                properties: {
+                  id: { type: "string", description: "`@scope/name` integration package id." },
+                  name: {
+                    type: "string",
+                    description: "The manifest's `display_name`; the id when it declares none.",
+                  },
+                  icon: {
+                    type: ["string", "null"],
+                    description:
+                      "The manifest's `icon` (an Iconify id or an image URL); null when it declares none.",
+                  },
+                },
+              },
             },
           },
         },
@@ -513,7 +548,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "List the integrations a chat session reached",
       description:
-        "Each integration the conversation reached, once, in order of its first call, read from the integration call journal: its own calls (through the credential proxy) and those of the runs it launched (reported by each run's sidecar). A call reached an integration when it was sent to it, whatever its outcome, a catalog listing included. Calls made before the journal recorded their conversation are not counted. Empty when it reached none. The conversation's author only (404 otherwise, as `GET …/sessions/{id}`).",
+        "Each integration the conversation reached, once, in order of its first call, read from the integration call journal: its own calls (through the credential proxy) and those of the runs it launched (reported by each run's sidecar). A call reached an integration when it was sent to it, whatever its outcome, a catalog listing included. Only calls the journal recorded with their conversation count. Empty when it reached none. The conversation's author only (404 otherwise, as `GET …/sessions/{id}`).",
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },

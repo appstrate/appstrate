@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Whose credential a run spends (#1875).
+ * Whose connection a run spends (#1875, #2451).
  *
- * The payer is the run's user when the run was not triggered by an API key:
- * their personal credential serves an UNBOUND org model of the same provider
- * family. A model bound to an organization credential is served by it whoever
- * launches, and a built-in model by the platform key. An API-key run has no
- * payer and never spends a personal credential. A model with no usable
- * credential for its payer is refused at kickoff (`model_credential_required`).
+ * The payer is the run's user when the run was not triggered by an API key.
+ * A model belongs to a configuration, provided by the organization or by its
+ * members: the organization's connections serve it for everyone, or each payer's
+ * own personal connection serves it for that payer alone. A built-in model is served by the platform key. An API-key
+ * run has no payer and spends only organization connections. A model with no
+ * usable connection for its payer is refused at kickoff
+ * (`model_credential_required`).
  *
  * The sidecar OAuth door serves an organization credential to every run pinned
  * to it, and a personal one only to runs its owner pays: the same pin that gates
@@ -18,7 +19,12 @@
 import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { modelProviderCredentials, orgModels, runs } from "@appstrate/db/schema";
+import {
+  modelProviderCredentials,
+  orgModels,
+  runs,
+  type ModelConfigProvidedBy,
+} from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
@@ -28,12 +34,15 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import {
+  forceModelConfigSide,
   seedAgent,
   seedApiKey,
   seedEndUser,
+  seedModelConfigFor,
   seedOrgModelProviderKey,
   seedOrgModelProviderOAuth,
   seedRun,
+  setModelConfigSide,
 } from "../../helpers/seed.ts";
 import {
   createFakeOrchestrator,
@@ -43,7 +52,6 @@ import {
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { createOrgModel, loadModel, setDefaultModel } from "../../../src/services/org-models.ts";
-import { updateOrgSettings } from "../../../src/services/organizations.ts";
 import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
 import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
@@ -55,12 +63,27 @@ import { TEST_OAUTH_MODEL_ID } from "../../helpers/test-oauth-provider.ts";
 
 const app = getTestApp();
 
-const postInline = (headers: Record<string, string>) =>
+const postInline = (headers: Record<string, string>, modelId?: string) =>
   app.request("/api/runs/inline", {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json" },
-    body: JSON.stringify({ manifest: inlineAgentManifest(), prompt: "do the thing" }),
+    body: JSON.stringify({
+      manifest: inlineAgentManifest(),
+      prompt: "do the thing",
+      ...(modelId ? { modelId } : {}),
+    }),
   });
+
+/** A `gpt-5.5` model of a configuration provided by members: each payer brings their own. */
+async function seedPersonalOnlyModel(ctx: TestContext): Promise<string> {
+  return createOrgModel(
+    ctx.orgId,
+    "Shared GPT",
+    "gpt-5.5",
+    ctx.user.id,
+    await seedModelConfigFor(ctx.orgId, "openai", null, "members"),
+  );
+}
 
 describe("run payer — personal model credentials", () => {
   let ctx: TestContext;
@@ -80,46 +103,29 @@ describe("run payer — personal model credentials", () => {
 
   afterEach(waitForRunPipelineSettled);
 
-  /** Org API-key credential bound to an org-default `gpt-5.5`. Returns the credential id. */
-  async function seedBoundDefault(): Promise<string> {
-    const credentialId = await createApiKeyCredential({
+  /** The openai configuration every model of this suite belongs to, `providedBy` when created. */
+  const openaiConfig = (providedBy: ModelConfigProvidedBy = "organization") =>
+    seedModelConfigFor(ctx.orgId, "openai", null, providedBy);
+
+  /** An org-default `gpt-5.5` served by an organization key. Returns the connection id. */
+  async function seedOrgDefault(): Promise<string> {
+    const configId = await openaiConfig();
+    const { id: credentialId } = await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
       ownerUserId: null,
       label: "Org key",
       providerId: "openai",
       apiKey: "sk-org-test-key",
+      configId,
     });
-    const modelDbId = await createOrgModel(ctx.orgId, "Team GPT", "gpt-5.5", ctx.user.id, {
-      credentialId,
-    });
+    const modelDbId = await createOrgModel(ctx.orgId, "Team GPT", "gpt-5.5", ctx.user.id, configId);
     await setDefaultModel(ctx.orgId, modelDbId);
     return credentialId;
   }
 
-  /** Org-default `gpt-5.5` with no credential: each payer must bring their own. */
-  async function seedUnboundDefault(): Promise<void> {
-    const [row] = await db
-      .insert(orgModels)
-      .values({
-        orgId: ctx.orgId,
-        label: "Shared GPT",
-        modelId: "gpt-5.5",
-        providerId: "openai",
-        credentialId: null,
-        aliased: false,
-        source: "custom",
-        createdBy: ctx.user.id,
-      })
-      .returning({ id: orgModels.id });
-    await setDefaultModel(ctx.orgId, row!.id);
-  }
-
-  /**
-   * A personal openai API-key credential held by `ownerId`. Seeded directly: the
-   * harness makes every provider `baseUrlOverridable`, which the service refuses
-   * for a personal credential (`personal_credential_custom_endpoint`).
-   */
+  /** A personal openai API-key connection held by `ownerId`. */
   async function seedPersonalKey(ownerId: string, label: string): Promise<string> {
     const row = await seedOrgModelProviderKey({
       orgId: ctx.orgId,
@@ -149,17 +155,18 @@ describe("run payer — personal model credentials", () => {
   }
 
   /** Launch an inline run and read its row: the payer and source are stored, not on the wire. */
-  async function launchedRun(launchHeaders: Record<string, string>) {
-    const res = await postInline(launchHeaders);
+  async function launchedRun(launchHeaders: Record<string, string>, modelId?: string) {
+    const res = await postInline(launchHeaders, modelId);
     expect(res.status).toBe(201);
     const { id } = (await res.json()) as { id: string };
     const [row] = await db.select().from(runs).where(eq(runs.id, id));
     return row!;
   }
 
-  it("a member's manual run on a bound org model spends the org credential, even with a personal key", async () => {
-    const orgCredentialId = await seedBoundDefault();
+  it("a member's run on a configuration provided by the organization spends the organization key, never their leftover personal one", async () => {
+    const orgCredentialId = await seedOrgDefault();
     const member = await memberContext(ctx, "member", "builder");
+    // Joins the organization's configuration directly: the leftover 0062 reports.
     await seedPersonalKey(member.user.id, "member-key");
 
     const run = await launchedRun(authHeaders(member));
@@ -169,13 +176,13 @@ describe("run payer — personal model credentials", () => {
   });
 
   it("the org owner without a personal key still runs on the org credential", async () => {
-    const orgCredentialId = await seedBoundDefault();
+    const orgCredentialId = await seedOrgDefault();
 
     expect(await launchedCredentialId(authHeaders(ctx))).toBe(orgCredentialId);
   });
 
   it("an API-key run spends the org credential, never a personal one", async () => {
-    const orgCredentialId = await seedBoundDefault();
+    const orgCredentialId = await seedOrgDefault();
     const member = await memberContext(ctx, "member", "builder");
     await seedPersonalKey(member.user.id, "member-key");
     const key = await seedApiKey({
@@ -190,31 +197,31 @@ describe("run payer — personal model credentials", () => {
     ).toBe(orgCredentialId);
   });
 
-  it("refuses a run on an unbound model when the payer has no personal key", async () => {
-    await seedUnboundDefault();
+  it("refuses a run on a model without org connection when the payer has no personal key", async () => {
+    const modelDbId = await seedPersonalOnlyModel(ctx);
     const member = await memberContext(ctx, "member", "builder");
 
-    const res = await postInline(authHeaders(member));
+    const res = await postInline(authHeaders(member), modelDbId);
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe("model_credential_required");
   });
 
-  it("serves an unbound model through the payer's personal key", async () => {
-    await seedUnboundDefault();
+  it("serves a model without org connection through the payer's personal key", async () => {
+    const modelDbId = await seedPersonalOnlyModel(ctx);
     const member = await memberContext(ctx, "member", "builder");
     const personalId = await seedPersonalKey(member.user.id, "member-key");
 
-    const run = await launchedRun(authHeaders(member));
+    const run = await launchedRun(authHeaders(member), modelDbId);
     expect(run.modelCredentialId).toBe(personalId);
     expect(run.modelSource).toBe("user");
     expect(run.payerUserId).toBe(member.user.id);
   });
 
   it("keeps the payer of a run whose personal credential is deleted afterwards", async () => {
-    await seedUnboundDefault();
+    const modelDbId = await seedPersonalOnlyModel(ctx);
     const member = await memberContext(ctx, "member", "builder");
     const personalId = await seedPersonalKey(member.user.id, "member-key");
-    const launched = await launchedRun(authHeaders(member));
+    const launched = await launchedRun(authHeaders(member), modelDbId);
     expect(launched.modelCredentialId).toBe(personalId);
 
     const deleted = await app.request(`/api/model-provider-credentials/${personalId}`, {
@@ -237,6 +244,7 @@ describe("run payer — personal model credentials", () => {
       .update(modelProviderCredentials)
       .set({ ownerUserId: ctx.user.id })
       .where(eq(modelProviderCredentials.id, oauth.id));
+    await setModelConfigSide(oauth.configId!, "members");
 
     const pinnedRun = (userId: string) =>
       seedRun({
@@ -273,6 +281,7 @@ describe("run payer — personal model credentials", () => {
       .update(modelProviderCredentials)
       .set({ ownerUserId: ctx.user.id })
       .where(eq(modelProviderCredentials.id, oauth.id));
+    await setModelConfigSide(oauth.configId!, "members");
     const run = await seedRun({
       packageId: agentId,
       orgId: ctx.orgId,
@@ -294,7 +303,7 @@ describe("run payer — personal model credentials", () => {
     }
   });
 
-  it("serves an organization subscription to every run pinned to it, with no payer, whatever the personal policy", async () => {
+  it("serves an organization subscription to every run pinned to it, with no payer", async () => {
     const member = await memberContext(ctx, "member", "builder");
     const agentId = `@${ctx.org.slug}/org-subscription-agent`;
     await seedAgent({ id: agentId, orgId: ctx.orgId, createdBy: ctx.user.id });
@@ -325,9 +334,6 @@ describe("run payer — personal model credentials", () => {
       const unattended = await tokenOf(null);
       expect((await read(unattended)).status).toBe(200);
       expect((await read(await tokenOf(member.user.id))).status).toBe(200);
-
-      await updateOrgSettings(ctx.orgId, { personal_model_credentials: false });
-      expect((await read(unattended)).status).toBe(200);
     } finally {
       await db.update(runs).set({ status: "success" }).where(eq(runs.modelCredentialId, oauth.id));
     }
@@ -345,14 +351,19 @@ describe("run payer — personal model credentials", () => {
     });
     await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, agentId);
     const oauth = await seedOrgModelProviderOAuth({ orgId: ctx.orgId, createdBy: ctx.user.id });
+    // The key's creator holds a personal subscription that would rank first for them:
+    // a call no member pays never spends it.
+    await seedOrgModelProviderOAuth({
+      orgId: ctx.orgId,
+      createdBy: ctx.user.id,
+      ownerUserId: ctx.user.id,
+    });
     const modelDbId = await createOrgModel(
       ctx.orgId,
       "Team plan",
       TEST_OAUTH_MODEL_ID,
       ctx.user.id,
-      {
-        credentialId: oauth.id,
-      },
+      oauth.configId!,
     );
     await setDefaultModel(ctx.orgId, modelDbId);
     const key = await seedApiKey({
@@ -396,72 +407,55 @@ describe("run payer — personal model credentials", () => {
     }
   });
 
-  it("stops the sidecar's door on a personal subscription for its owner's pinned run once personal credentials are switched off", async () => {
-    const agentId = `@${ctx.org.slug}/door-agent`;
-    await seedAgent({ id: agentId, orgId: ctx.orgId, createdBy: ctx.user.id });
-    const oauth = await seedOrgModelProviderOAuth({ orgId: ctx.orgId });
-    await db
-      .update(modelProviderCredentials)
-      .set({ ownerUserId: ctx.user.id })
-      .where(eq(modelProviderCredentials.id, oauth.id));
-    const run = await seedRun({
-      packageId: agentId,
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      userId: ctx.user.id,
-      modelSource: "user",
-      payerUserId: ctx.user.id,
-      status: "running",
-      modelCredentialId: oauth.id,
-    });
-    const token = await signRunToken(run.id);
-    const read = () =>
-      app.request(`/internal/oauth-token/${oauth.id}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-    try {
-      expect((await read()).status).toBe(200);
-      await updateOrgSettings(ctx.orgId, { personal_model_credentials: false });
-      expect((await read()).status).toBe(403);
-    } finally {
-      await db.update(runs).set({ status: "success" }).where(eq(runs.modelCredentialId, oauth.id));
-    }
-  });
-
   // ── the other doors ───────────────────────────────────────
 
-  it("lists an unbound model as billed to the caller's own key and to nobody for an API key, a bound one to the org", async () => {
-    const orgCredentialId = await seedBoundDefault();
-    await seedUnboundDefault();
+  it("lists billed_to per caller: the organization on its configuration, the member's own key on a members one, nobody else there", async () => {
+    await seedOrgDefault();
+    const [withOrg] = await db
+      .select({ id: orgModels.id })
+      .from(orgModels)
+      .where(eq(orgModels.orgId, ctx.orgId));
+    const withOrgId = withOrg!.id;
+    // A second configuration, provided by members.
+    const anthropicConfig = await seedModelConfigFor(ctx.orgId, "anthropic", null, "members");
+    const personalOnlyId = await createOrgModel(
+      ctx.orgId,
+      "Claude",
+      "claude-sonnet-4-5",
+      ctx.user.id,
+      anthropicConfig,
+    );
     const member = await memberContext(ctx, "member", "builder");
     await seedPersonalKey(member.user.id, "member-key");
+    await seedOrgModelProviderKey({
+      orgId: ctx.orgId,
+      createdBy: member.user.id,
+      ownerUserId: member.user.id,
+      label: "member-claude",
+      providerId: "anthropic",
+      apiKey: "sk-ant-personal",
+      configId: anthropicConfig,
+    });
     const key = await seedApiKey({
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
       createdBy: member.user.id,
       scopes: ["models:read"],
     });
-    const rows = await db
-      .select({ id: orgModels.id, credentialId: orgModels.credentialId })
-      .from(orgModels)
-      .where(eq(orgModels.orgId, ctx.orgId));
-    const boundId = rows.find((r) => r.credentialId === orgCredentialId)!.id;
-    const unboundId = rows.find((r) => r.credentialId === null)!.id;
 
     const billedTo = async (headers: Record<string, string>) => {
       const res = await app.request("/api/models", { headers });
       expect(res.status).toBe(200);
       const { data } = (await res.json()) as { data: { id: string; billed_to: string | null }[] };
       const of = (id: string) => data.find((m) => m.id === id)?.billed_to;
-      return { bound: of(boundId), unbound: of(unboundId) };
+      return { withOrg: of(withOrgId), personalOnly: of(personalOnlyId) };
     };
 
-    expect(await billedTo(authHeaders(member))).toEqual({ bound: "org", unbound: "user" });
-    expect(await billedTo(authHeaders(ctx))).toEqual({ bound: "org", unbound: null });
+    expect(await billedTo(authHeaders(member))).toEqual({ withOrg: "org", personalOnly: "user" });
+    expect(await billedTo(authHeaders(ctx))).toEqual({ withOrg: "org", personalOnly: null });
     expect(await billedTo({ Authorization: `Bearer ${key.rawKey}` })).toEqual({
-      bound: "org",
-      unbound: null,
+      withOrg: "org",
+      personalOnly: null,
     });
   });
 
@@ -526,24 +520,6 @@ describe("run admission — the credential a run spends is the one admitted", ()
     });
   }
 
-  /** An unbound org model: the member's personal key of the same family serves it (source "org"). */
-  async function seedUnboundModel(): Promise<string> {
-    const [row] = await db
-      .insert(orgModels)
-      .values({
-        orgId: ctx.orgId,
-        label: "Shared GPT",
-        modelId: "gpt-5.5",
-        providerId: "openai",
-        credentialId: null,
-        aliased: false,
-        source: "custom",
-        createdBy: ctx.user.id,
-      })
-      .returning({ id: orgModels.id });
-    return row!.id;
-  }
-
   const stampedCredentials = () =>
     db
       .select({ modelCredentialId: runs.modelCredentialId })
@@ -590,15 +566,15 @@ describe("run admission — the credential a run spends is the one admitted", ()
   });
 
   it("spends the credential resolved once and admitted, even when the gate changes what a second resolution would pick", async () => {
-    // The unbound org model is served by the member's personal key.
-    const orgModelId = await seedUnboundModel();
+    // The model is served by the member's personal key.
+    const orgModelId = await seedPersonalOnlyModel(ctx);
     const calls: BeforeUsageParams[] = [];
     await loadModulesFromInstances(
       [
         gateModule(async () => {
-          // Personal credentials are switched off org-wide while the gate runs. A
-          // second resolution after this point would find no credential to spend.
-          await updateOrgSettings(ctx.orgId, { personal_model_credentials: false });
+          // The configuration turns to the organization's side while the gate runs.
+          // A second resolution after this point would find nothing.
+          await forceModelConfigSide(ctx.orgId, "openai", "organization");
         }, calls),
       ],
       fakeInitCtx(),
@@ -617,8 +593,8 @@ describe("run admission — the credential a run spends is the one admitted", ()
     expect(resolvedAfterGate?.credentialSource).toBeNull();
   });
 
-  it("admits the unbound-model run on the member's personal key when the gate removes nothing (control)", async () => {
-    const orgModelId = await seedUnboundModel();
+  it("admits the run on the member's personal key when the gate removes nothing (control)", async () => {
+    const orgModelId = await seedPersonalOnlyModel(ctx);
     const calls: BeforeUsageParams[] = [];
     await loadModulesFromInstances([gateModule(async () => {}, calls)], fakeInitCtx());
 
@@ -630,18 +606,26 @@ describe("run admission — the credential a run spends is the one admitted", ()
     expect(await stampedCredentials()).toEqual([{ modelCredentialId: personalId }]);
   });
 
-  it("admits a bound model on the org credential and a built-in one on the platform key, though the member holds a personal key", async () => {
-    const orgCredentialId = await createApiKeyCredential({
+  it("admits a model of a configuration provided by the organization on the org credential and a built-in one on the platform key, though the member holds a personal key", async () => {
+    // The member's key stays behind as a leftover of the organization's side.
+    const configId = await forceModelConfigSide(ctx.orgId, "openai", "organization");
+    const { id: orgCredentialId } = await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
       ownerUserId: null,
       label: "Org key",
       providerId: "openai",
       apiKey: "sk-org-admission",
+      configId,
     });
-    const boundModelId = await createOrgModel(ctx.orgId, "Team GPT", "gpt-5.5", ctx.user.id, {
-      credentialId: orgCredentialId,
-    });
+    const boundModelId = await createOrgModel(
+      ctx.orgId,
+      "Team GPT",
+      "gpt-5.5",
+      ctx.user.id,
+      configId,
+    );
     const calls: BeforeUsageParams[] = [];
     await loadModulesFromInstances([gateModule(async () => {}, calls)], fakeInitCtx());
 

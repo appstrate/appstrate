@@ -22,10 +22,12 @@ Onboarding for a new organization has three steps: create the organization (a de
 
 ## Navigation
 
+The app opens on the chat when your role can write in it, and on the Studio's dashboard otherwise. A role without the Studio opens on the chat whenever it can open it. Signing in, finishing onboarding or accepting an invitation lands on the same page. Switching organization keeps you in the product you were using.
+
 The sidebar has four parts, top to bottom:
 
 - **The organization switcher** at its head. It lists your organizations and, for the one you open, its spaces (the switcher calls them workspaces). Picking one applies the organization and the space together. Each organization and space shows its own icon and color (Preview).
-- **Studio and Chat tabs.** **Studio** is the management console below. **Chat** swaps the sidebar for your conversations and the [assistant](/using-appstrate/chat), with a badge for unread ones. The Chat tab only appears when the chat module is on and your role can write in the chat, or already has conversations to reread.
+- **Chat and Studio tabs.** **Chat** comes first: it swaps the sidebar for your conversations and the [assistant](/using-appstrate/chat), with a badge for unread ones. **Studio** is the management console below; its dashboard is at `/dashboard`. The Chat tab only appears when the chat module is on and your role can write in the chat, or already has conversations to reread.
 - **The Studio navigation.** Two groups, each shown only for the pages your role can reach:
 
 | Group    | Page             | What you do here                                                                                                                                                                                                                                                            |
@@ -42,7 +44,7 @@ The sidebar has four parts, top to bottom:
 
 On a computer, getting-started cards sit above **Catalog**: connect a service, create with the chat, invite colleagues, schedule your agents, explore the catalog. They take turns every few seconds and hold still while the pointer is on them; the edge of the card behind shows the next one, and clicking it stops the turns. A card goes away once its step is done or when you close it with its **×**. Closed cards stay closed in that browser. The cards are hidden on a phone and on a short screen.
 
-The user menu opens **Preferences**, the theme, the documentation, a help link and the **API Documentation** (Swagger UI of your instance), and lets you sign out. The bell at the top right of the page shows notifications about your runs, and each page shows a breadcrumb and an **Actions** menu in its header. On a phone the navigation is a sheet opened from the menu button.
+The user menu opens **Preferences**, the theme, the documentation, a help link and the **API Documentation** (Swagger UI of your instance), and lets you sign out. The bell at the top right of the page shows notifications about your runs, and each page shows a breadcrumb and an **Actions** menu in its header. On a phone the navigation is a sheet opened from the menu button, and the bell sits in that sheet's first row, next to its close button; a dot on the menu button says there is something unread.
 
 Webhooks and End-Users are not in the sidebar: they are in **Settings → Workspace**. In a personal space, End-Users is hidden, and so are the space's Members, API Keys and end-user SSO settings.
 
@@ -60,30 +62,30 @@ Agents that use integrations need a **connection** for each. Connect your accoun
 
 A **space** scopes everything under Activity and Build. Switch space from the organization switcher at the head of the sidebar. Every member has a **personal space** that nobody else, not even an owner, can open, and teams create shared **team spaces** with their own members, roles and visibility. See [Concepts](/get-started/concepts#organizations-spaces-and-roles).
 
-The **Catalog** (footer of the sidebar) lists what the organization and Appstrate offer, one page per kind: agents, skills and integrations. **Discover** shows everything on offer and lets you add items to a space. **By space** shows what each of your spaces holds, with a switch to turn each package on or off there and the action to remove it from a space.
+The **Catalog** (footer of the sidebar) lists what the organization and Appstrate offer, one page per kind: agents, skills and integrations. On a phone the kinds are a row of chips at the top, beside the close button, and stay there while the list scrolls. **Discover** shows everything on offer and lets you add items to a space. **By space** shows what each of your spaces holds, with a switch to turn each package on or off there and the action to remove it from a space.
 
 ## Settings
 
-**Settings** (footer of the sidebar) opens over the page you were on, in two sections, and ends on a link to **Preferences**, your own account's settings, which the user menu also opens. Pages that edit text or values that only make sense together show a save bar with **Save** and **Cancel**, and ask before you leave with unsaved edits (Preview). A single choice, such as a switch, a menu or an icon, applies at once.
+**Settings** (footer of the sidebar) opens over the page you were on, in two sections, and ends on a link to **Preferences**, your own account's settings, which the user menu also opens. On a phone, Settings and Preferences open on the list of their pages; each page has a back button to that list next to the close button. Pages that edit text or values that only make sense together show a save bar with **Save** and **Cancel**, and ask before you leave with unsaved edits (Preview). A single choice, such as a switch, a menu or an icon, applies at once.
 
-| Section      | Page             | Purpose                                                                                                                                              |
-| ------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Organization | General          | Name, icon and color, storage, package copy policy, leaving or deleting the organization                                                             |
-|              | Users            | Members, their organization role and invitations                                                                                                     |
-|              | Roles            | Custom space roles, and a preview of what a role can see                                                                                             |
-|              | Workspaces       | Create and manage spaces, their visibility and default role                                                                                          |
-|              | Models           | The LLM models agents and chat use and the provider keys behind them, in two tabs: **Org keys** and **Personal keys**. Test a model, set the default |
-|              | Proxies          | Outbound HTTP proxies, assignable per agent                                                                                                          |
-|              | Team SSO         | Single sign-on for the dashboard, when enabled                                                                                                       |
-|              | Devices and apps | Members' MCP clients and CLI sessions, which an admin can revoke                                                                                     |
-|              | Billing          | Plans and credits, when the billing module is enabled                                                                                                |
-| Workspace    | General          | The current space's name, icon and color, redirect domains, visibility and default role                                                              |
-|              | Members          | Who is in the space and with which role                                                                                                              |
-|              | Authentication   | Google and GitHub sign-in and the SMTP server used for your end-users' sign-in, when enabled                                                         |
-|              | API Keys         | Keys bound to this space                                                                                                                             |
-|              | End-user SSO     | OAuth clients for sign-in of your product's end-users, when enabled                                                                                  |
-|              | End-Users        | The customers of your own product, on whose behalf agents run                                                                                        |
-|              | Webhooks         | Signed callbacks for run events                                                                                                                      |
+| Section      | Page           | Purpose                                                                                                                                              |
+| ------------ | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Organization | General        | Name, icon and color, storage, package copy policy, leaving or deleting the organization                                                             |
+|              | Users          | Members, their organization role and invitations                                                                                                     |
+|              | Roles          | Custom space roles, and a preview of what a role can see                                                                                             |
+|              | Workspaces     | Create and manage spaces, their visibility and default role                                                                                          |
+|              | Models         | The LLM models agents and chat use and the provider keys behind them, in two tabs: **Org keys** and **Personal keys**. Test a model, set the default |
+|              | Proxies        | Outbound HTTP proxies, assignable per agent                                                                                                          |
+|              | Team SSO       | Single sign-on for the dashboard, when enabled                                                                                                       |
+|              | Apps           | Members' MCP clients and CLI sessions, which an admin can revoke                                                                                     |
+|              | Billing        | Plans and credits, when the billing module is enabled                                                                                                |
+| Workspace    | General        | The current space's name, icon and color, redirect domains, visibility and default role                                                              |
+|              | Members        | Who is in the space and with which role                                                                                                              |
+|              | Authentication | Google and GitHub sign-in and the SMTP server used for your end-users' sign-in, when enabled                                                         |
+|              | API Keys       | Keys bound to this space                                                                                                                             |
+|              | End-user SSO   | OAuth clients for sign-in of your product's end-users, when enabled                                                                                  |
+|              | End-Users      | The customers of your own product, on whose behalf agents run                                                                                        |
+|              | Webhooks       | Signed callbacks for run events                                                                                                                      |
 
 A tab appears only when the instance has the feature and your role can open it. API keys are bound to one space.
 
@@ -91,15 +93,15 @@ A tab appears only when the instance has the feature and your role can open it. 
 
 **Preferences** holds your own account. It opens from the user menu and from the foot of **Settings**, with the same save rules, and shows a page only when the instance has the feature and your role can open it.
 
-| Page             | Purpose                                                                                   |
-| ---------------- | ----------------------------------------------------------------------------------------- |
-| General          | Your email and display name                                                               |
-| Appearance       | Theme and language                                                                        |
-| Security         | Password and linked Google or GitHub accounts                                             |
-| Devices and apps | The MCP clients you authorized and your CLI sessions, which you can revoke                |
-| My connections   | Your connected accounts                                                                   |
-| MCP access       | The URL and snippets to connect an [MCP client](/using-appstrate/mcp-clients)             |
-| My model keys    | Your own API keys and subscriptions for the models the organization leaves to each member |
+| Page           | Purpose                                                                                   |
+| -------------- | ----------------------------------------------------------------------------------------- |
+| General        | Your email and display name                                                               |
+| Appearance     | Theme and language                                                                        |
+| Security       | Password and linked Google or GitHub accounts                                             |
+| Apps           | The MCP clients you authorized and your CLI sessions, which you can revoke                |
+| My connections | Your connected accounts                                                                   |
+| MCP access     | The URL and snippets to connect an [MCP client](/using-appstrate/mcp-clients)             |
+| My model keys  | Your own API keys and subscriptions for the models the organization leaves to each member |
 
 Infrastructure configuration (database and Redis URLs, rate limits, enabled modules) is set through [environment variables](/self-hosting/environment-variables) and is not exposed in the webapp.
 

@@ -52,6 +52,7 @@ import type {
   ChatTranslate,
   ChatTransport,
   OpenFile,
+  OpenThreadItem,
   SelectConversation,
   UploadFile,
   UseFileImageSrc,
@@ -65,10 +66,12 @@ export type {
   GetHeaders,
   OpenFile,
   OpenFileTarget,
+  OpenThreadItem,
   RenderSpaces,
   SelectConversation,
+  ThreadItem,
 } from "./runtime-context.ts";
-export { ChatConversationList, ChatConversationRenameButton } from "./thread-list.tsx";
+export { ChatConversationList, ChatConversationMenu } from "./thread-list.tsx";
 export { ChatTransportProvider, SelectConversationProvider } from "./runtime-context.ts";
 import { ModelPickerProvider, type ModelPickerProps } from "./model-picker.ts";
 import { modelSizing } from "./model-fit.ts";
@@ -190,6 +193,8 @@ export interface ChatPageProps {
    * to deep tool UIs via context, not props.
    */
   onOpenFile: OpenFile;
+  /** Shows a call or a run in the host's panel (see `OpenThreadItem`). Pass a stable function. */
+  onOpenThreadItem: OpenThreadItem;
   /**
    * REQUIRED host services — the chat implements none of them itself (see
    * `runtime-context.ts`): the authenticated image
@@ -206,8 +211,8 @@ export interface ChatPageProps {
   actingSpaceIds: ChatHost["actingSpaceIds"];
   /** Where an attached file goes, or why it cannot (see `ChatHost`). Pass a stable value. */
   attachTarget: ChatHost["attachTarget"];
-  /** Whether the organization allows personal model credentials, `undefined` until known (see `ChatHost`). */
-  personalModelCredentials: boolean | undefined;
+  /** The organization's model configurations, `undefined` until known (see `ChatHost`). Pass a stable array. */
+  modelConfigs: ChatHost["modelConfigs"];
   /** The credentials naming the model picker's groups (see `ChatHost`). Pass a stable array. */
   modelCredentials: ChatHost["modelCredentials"];
   /** Renders a byte count in the host's language. Pass a stable function. */
@@ -233,6 +238,7 @@ export function ChatPage({
   initialComposerDraft,
   onConversationChange,
   onOpenFile,
+  onOpenThreadItem,
   useFileImageSrc,
   uploadFile,
   t,
@@ -240,7 +246,7 @@ export function ChatPage({
   canIn,
   actingSpaceIds,
   attachTarget,
-  personalModelCredentials,
+  modelConfigs,
   modelCredentials,
   formatBytes,
   lang,
@@ -348,13 +354,14 @@ export function ChatPage({
   const host = useMemo<ChatHost>(
     () => ({
       openFile: onOpenFile,
+      openThreadItem: onOpenThreadItem,
       useFileImageSrc,
       t,
       can,
       canIn,
       actingSpaceIds,
       attachTarget,
-      personalModelCredentials,
+      modelConfigs,
       modelCredentials,
       formatBytes,
       lang,
@@ -369,13 +376,14 @@ export function ChatPage({
     }),
     [
       onOpenFile,
+      onOpenThreadItem,
       useFileImageSrc,
       t,
       can,
       canIn,
       actingSpaceIds,
       attachTarget,
-      personalModelCredentials,
+      modelConfigs,
       modelCredentials,
       formatBytes,
       lang,
@@ -423,10 +431,10 @@ export function ChatPage({
       <SelectConversationProvider value={onConversationChange ?? null}>
         <ChatHostProvider value={host}>
           <ModelPickerProvider value={modelPicker}>
-            {/* The conversation list and the conversation settings are NOT here:
+            {/* The conversation list and the conversation's « … » are NOT here:
               they are the shell's navigation and header actions, mounted by
-              the host from `ChatConversationList` /
-              `ChatConversationRenameButton`. What is left is the thread itself. */}
+              the host from `ChatConversationList` / `ChatConversationMenu`.
+              What is left is the thread itself. */}
             {/* A plain div, not a `main`: the host shell's inset already IS the
               page's `main` landmark, and two nested ones name two pages. */}
             <div className="bg-canvas flex size-full min-h-0 min-w-0 flex-col overflow-hidden">

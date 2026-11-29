@@ -336,7 +336,7 @@ export function OAuthConnectCard({
   return (
     <div
       {...anchor}
-      className={`bg-card text-card-foreground my-3 flex w-full flex-col gap-2 rounded-lg border px-3 py-3 text-sm ${REVEAL_RING_CLASS}`}
+      className={`bg-card text-card-foreground my-2 flex w-full flex-col gap-2 rounded-lg border px-3 py-3 text-sm ${REVEAL_RING_CLASS}`}
     >
       <div className="flex h-5 items-center gap-2">
         <IntegrationIcon src={meta?.icon} className="size-4 shrink-0" />
@@ -366,10 +366,11 @@ export function OAuthConnectCard({
         ) : (
           <>
             {popupBlocked ? (
-              <Button asChild className="shrink-0">
-                <a href={authUrl} target="_blank" rel="noopener noreferrer">
-                  {t("connect.openInTab")}
-                </a>
+              <Button
+                className="shrink-0"
+                render={<a href={authUrl} target="_blank" rel="noopener noreferrer" />}
+              >
+                {t("connect.openInTab")}
               </Button>
             ) : (
               <Button

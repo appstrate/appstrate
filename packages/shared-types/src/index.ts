@@ -9,7 +9,11 @@ import {
 import type { z } from "zod";
 import type { ModelCost, ModelInputModality } from "@appstrate/core/module";
 import type { TokenUsage } from "@appstrate/core/token-usage";
-import type { ModelApiShape, PiModelDialect } from "@appstrate/core/sidecar-types";
+import type {
+  CredentialDeathCause,
+  ModelApiShape,
+  PiModelDialect,
+} from "@appstrate/core/sidecar-types";
 import type { ModelGenerationCapabilities } from "@appstrate/core/model-generation";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type {
@@ -52,8 +56,12 @@ import type { PackageType } from "@appstrate/core/validation";
 export type { PackageType };
 
 export type { RunArtifactsSummary } from "@appstrate/db/schema";
-import type { RunArtifactsSummary, ScheduleDisabledReason } from "@appstrate/db/schema";
-import type { ModelBinding, ModelCredentialOwner, ModelPayer } from "@appstrate/core/model-payer";
+import type {
+  ModelConfigProvidedBy,
+  RunArtifactsSummary,
+  ScheduleDisabledReason,
+} from "@appstrate/db/schema";
+import type { ModelCredentialOwner, ModelPayer } from "@appstrate/core/model-payer";
 
 /**
  * Stripe-canonical list envelope for HTTP list responses.
@@ -427,7 +435,11 @@ export type EnrichedSchedule = ScheduleWireDto & {
 // `Record<OrgRole, ReadonlySet<Permission>>` role-grant matrix in
 // `apps/api/src/lib/permissions.ts` (an exhaustive Record fails when a
 // role is added to one side and not the other).
-import type { OrgRole, SpaceAssignment, SpaceRolePreset } from "@appstrate/core/permissions";
+import type {
+  OrgRole,
+  SpaceAssignment,
+  spaceRoleReferenceSchema,
+} from "@appstrate/core/permissions";
 export type { OrgRole };
 
 /** Re-exported from core so the OpenAPI `SpaceAssignment` component can be
@@ -463,14 +475,17 @@ export interface OrganizationMember {
   email?: string;
   /** The spaces this member reaches, among those whose member list the caller may read. */
   spaces: OrganizationMemberSpace[];
-  /** Their own role in their personal space, overriding the org default; `null` = follows it. */
-  personal_space_role: SpaceRoleAssignment | null;
-  /** Their role there by the org default alone; both `null` without `members:change-role`. */
-  personal_space_default_role: SpaceMember["role"];
+  /** Their own override of the org default in their personal space; `null` = no override. Omitted without `members:change-role`. */
+  personal_space_role?: SpaceRoleAssignment | null;
+  /** Their role there by the org default alone. Omitted without `members:change-role`. */
+  personal_space_default_role?: SpaceRoleNamedReference;
 }
 
 /** A role given to someone: one preset, or one custom role. */
-export type SpaceRoleAssignment = { preset_role: SpaceRolePreset } | { custom_role_id: string };
+export type SpaceRoleAssignment = z.infer<typeof spaceRoleReferenceSchema>;
+
+/** A role as responses serve it: the reference plus its display `name`. */
+export type SpaceRoleNamedReference = SpaceRoleAssignment & { name: string };
 
 /** One space an org member reaches — the per-member projection of `GET /api/spaces/:id/members`. */
 export interface OrganizationMemberSpace {
@@ -536,6 +551,10 @@ export interface MeConnectionEntry {
   requested_scopes: string[];
   connected_at: string;
   needs_reconnection: boolean;
+  /** Why the credential died; null while healthy, or when the cause is not recorded. */
+  needs_reconnection_cause: CredentialDeathCause | null;
+  /** When it died (RFC 3339); null under the same conditions as the cause. */
+  needs_reconnection_at: string | null;
   expiresAt: string | null;
   /** Human-friendly identity (`account_email`, sub claim). */
   identity: string;
@@ -645,7 +664,7 @@ export interface PackageAvailability {
   via: "home" | "shared" | "system" | "organization";
   state: "active" | "inactive" | "none";
   shared_by: { user_id: string; name: string } | null;
-  offered_to_org: boolean;
+  org_offer: "available" | "on_by_default" | null;
   org_offerable: boolean;
   /** A system package the deployment activates in every space: it takes no offer. */
   active_by_default: boolean;
@@ -1121,7 +1140,7 @@ export interface OrgModelInfo extends ModelMetadata {
   /**
    * Model-alias flag (LLM-gateway alias pattern). When true, the `id` is a
    * public alias; user-facing surfaces strip the real binding (`modelId`,
-   * `apiShape`, `base_url`, `credentialId`, capabilities/cost). Clients render
+   * `apiShape`, `base_url`, `config_id`, capabilities/cost). Clients render
    * an alias badge and never learn the backing model.
    */
   aliased: boolean;
@@ -1136,24 +1155,16 @@ export interface OrgModelInfo extends ModelMetadata {
   iconUrl: string | null;
   source: "built-in" | "custom";
   /**
-   * The credential serving the model: the organization credential when
-   * {@link binding} is `org`, the platform's key when it is `system`; `null`
-   * when it is `user` or `managed`.
+   * The model configuration offering this model (`model_configs.id`); `null` for a
+   * built-in model and for a model alias (it would name the backing provider).
    */
-  credentialId: string | null;
-  /**
-   * Whose credential serves the model: `system` — a built-in model, served by
-   * the platform's key; `org` — bound to an organization credential; `user` —
-   * unbound, each member serves it with their own credential for
-   * {@link providerId}; `managed` — an alias, whose binding is not exposed.
-   */
-  binding: ModelBinding;
+  config_id: string | null;
   /**
    * Who pays for a call to this model, as seen by the caller: `system` for a
-   * built-in model, `org` when an organization credential serves it, `user` when
-   * the caller's own personal credential serves it, `null` when they have neither
-   * (the spend is refused with `model_credential_required`). Never `user` for a
-   * model alias.
+   * built-in model, `org` when an organization connection of its configuration
+   * serves it, `user` when the caller's own connection serves it, `null` when
+   * none does (the spend is refused with `model_credential_required`). Never
+   * `user` for a model alias.
    */
   billed_to: ModelPayer | null;
   created_by: string | null;
@@ -1190,6 +1201,8 @@ export interface ModelProviderCredentialInfo {
   oauth_email?: string | null;
   /** True when the credential is dead (an OAuth `invalid_grant`, or undecryptable). */
   needs_reconnection?: boolean;
+  needs_reconnection_cause?: CredentialDeathCause | null;
+  needs_reconnection_at?: string | null;
   /** `user` for a personal credential (usable and editable by {@link owner_id} only); `org` for an organization or built-in one. */
   owner_type: ModelCredentialOwner;
   /** The owning member's user id for a personal credential; `null` for `org`. */
@@ -1200,22 +1213,74 @@ export interface ModelProviderCredentialInfo {
    * The actions the caller may take on this credential. Built-in: `test` to an org-credentials reader.
    * Organization: `edit` / `delete` / `test` to holders of the org write / delete / read permission.
    * Personal: `edit` to its owner (connect or org write), `delete` to its owner (connect) or an org
-   * delete holder; while the org allows personal model credentials, `test` to its owner (connect or
-   * org read). OAuth: `reconnect` to whoever may `edit` it, a personal one only while the org allows
-   * personal model credentials.
+   * delete holder. `test` and, for OAuth, `reconnect` (to whoever may `edit` it) only while the
+   * connection is of the side its configuration's `provided_by` names.
    */
   allowed_actions: ModelProviderCredentialAction[];
-  /** Whether an organization model may be bound to this credential: `true` for an organization one (API key or subscription), `false` for a personal or a built-in one. */
-  bindable: boolean;
-  /** Organization model rows referencing this credential, including disabled models. A positive count prevents deletion. */
-  referencing_model_count: number;
+  /** The model configuration this connection serves; `null` for a built-in credential. */
+  config_id: string | null;
   /**
-   * On a personal credential, the organization models left to members' own credentials that it
-   * pays for (`servesModel`: the same service, or a subscription offering the model on its
-   * API); `[]` on an organization or built-in one, whose models name it as their credential.
+   * The models of its configuration this connection can serve (`servesModel`: a
+   * subscription serves only its catalog's ids); `[]` for a built-in credential and for a
+   * connection of the side its configuration's `provided_by` does not name (it serves nothing).
    */
   serves_model_ids: string[];
   created_by: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The state of one side's connections of a model configuration (`ModelConfigInfo`). */
+export type ModelConfigConnectionState = "active" | "needs_reconnection" | "none";
+
+/** Which side's connections serve a configuration's models. */
+export type { ModelConfigProvidedBy };
+
+/**
+ * A model configuration (`model_configs`): one catalog family of the organization, or one
+ * endpoint of a gateway provider, with its connections and models.
+ */
+export interface ModelConfigInfo {
+  id: string;
+  /** The family's representative provider (`anthropic` serves Anthropic keys and Claude Code subscriptions). */
+  provider_id: string;
+  provider_name: string | null;
+  label: string;
+  /** The endpoint of a gateway configuration; `null` for a catalog provider (its default endpoint). */
+  base_url: string | null;
+  /**
+   * `organization`: its organization connections serve every caller, schedules and the default
+   * model included. `members`: each member's own connection serves that member only, and nothing
+   * serves a call no member pays for.
+   */
+  provided_by: ModelConfigProvidedBy;
+  /** The providers whose connections fit this configuration, API keys first. */
+  accepts: { provider_id: string; display_name: string; auth_mode: "api_key" | "oauth2" }[];
+  /** `active`: a live organization connection; `needs_reconnection`: only dead ones; `none`. */
+  org_connection: ModelConfigConnectionState;
+  /**
+   * Distinct members holding at least one personal connection of it, whatever `provided_by` (on an
+   * `organization` configuration they serve nothing); `null` unless the caller may read the
+   * organization's credentials.
+   */
+  personal_connection_count: number | null;
+  /**
+   * The caller's own personal connections, as {@link org_connection} reads the organization's;
+   * always `none` on an `organization` configuration, where a personal connection serves nothing.
+   */
+  own_connection: ModelConfigConnectionState;
+  model_count: number;
+  /**
+   * Distinct agents a switched-on space placement pins on a model of it; `null` unless the caller
+   * may read the organization's credentials.
+   */
+  pinned_agent_count: number | null;
+  /**
+   * Enabled schedules of an agent active in their space whose effective model (their override,
+   * else their placement's pin, else the organization default) is a model of it; `null` unless the caller may read the
+   * organization's credentials.
+   */
+  pinned_schedule_count: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1240,8 +1305,6 @@ export interface ProviderRegistryEntry {
   defaultBaseUrl: string;
   baseUrlOverridable: boolean;
   authMode: "api_key" | "oauth2";
-  /** Whether members may bring their own credential for this provider (`false` when the endpoint is the organization's to choose). */
-  personal_allowed: boolean;
   /** Surface in the picker's "Featured" group. Module-supplied metadata. */
   featured: boolean;
   /** Models are searched live on the provider and any id is accepted, not only `models`. */
@@ -1344,6 +1407,8 @@ export interface SpaceInfo {
    * door for every role; runs keep their connections. Always `true` on a personal space.
    */
   credential_proxy_open: boolean;
+  /** Whether the caller's role in this space shows the Studio surface. */
+  shows_studio: boolean;
   /**
    * Whether this is one member's personal space (RBAC spec §3.6). Reached by
    * its owner alone — organization owners and admins included — takes no other
@@ -1360,7 +1425,7 @@ export interface SpaceInfo {
   /** Whether the caller may enter — a `closed` space is listed as `"none"`. */
   access: "member" | "none";
   /** The caller's role here, or `null` when they have none. */
-  role: { kind: "preset" | "custom"; key: string; name: string } | null;
+  role: SpaceRoleNamedReference | null;
   /** The caller's effective permission set in this space, ceiling applied. */
   permissions: string[];
   created_by: string | null;
@@ -1387,7 +1452,7 @@ export interface SpaceMember {
   org_role: OrgRole;
   /** Explicit row, org role (owner/admin), or the open space's default. */
   source: "explicit" | "org_role" | "open_space";
-  role: { kind: "preset" | "custom"; key: string; name: string } | null;
+  role: SpaceRoleNamedReference | null;
   /** When the explicit row was written; null for an implicit member. */
   createdAt: string | null;
 }
