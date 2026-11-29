@@ -72,6 +72,43 @@ describe("completeText", () => {
     expect(request!.body.tools).toBeUndefined();
   });
 
+  it("returns only the answer of a model that reasons first, and forwards the cap", async () => {
+    captured = [];
+    respond = () =>
+      new Response(
+        chunk({
+          choices: [
+            {
+              index: 0,
+              delta: { role: "assistant", reasoning_content: "The user greets; name it." },
+              finish_reason: null,
+            },
+          ],
+        }) +
+          chunk({
+            choices: [{ index: 0, delta: { content: "Salutation" }, finish_reason: null }],
+          }) +
+          chunk({
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+            usage: { prompt_tokens: 90, completion_tokens: 40, total_tokens: 130 },
+          }) +
+          "data: [DONE]\n\n",
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
+    const result = await completeText({
+      model: model(),
+      systemPrompt: "Name it.",
+      prompt: "Salut",
+      apiKey: "proxy",
+      maxTokens: 1_000,
+    });
+
+    expect(result.text).toBe("Salutation");
+    expect(result.usage).toMatchObject({ input: 90, output: 40 });
+    const sent = captured[0]!.body;
+    expect(sent.max_tokens ?? sent.max_completion_tokens).toBe(1_000);
+  });
+
   it("throws on a provider error rather than answering empty", async () => {
     respond = () => new Response(JSON.stringify({ error: { message: "quota" } }), { status: 429 });
     await expect(

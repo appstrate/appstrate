@@ -4,8 +4,11 @@
  * One model request outside any agent session: a system prompt, one user message, the text back.
  *
  * For a side call that rides a model the caller already resolved (the chat titles a conversation
- * on the model of its turn). No tools, and reasoning off: Pi turns an absent level into the
- * provider's explicit disable, so a short answer pays for no thinking.
+ * on the model of its turn). No tools, and no reasoning level requested. Whether that switches
+ * reasoning off depends on the API: Anthropic Messages sends an explicit disable, Mistral
+ * Conversations only when the model maps an `off` level, so a model that reasons by default may
+ * still think. Its thinking is spent against `maxTokens` and never returned as text: size the cap
+ * for it.
  */
 
 import { prepareRequestedThinkingLevel } from "./pi-runner.ts";
