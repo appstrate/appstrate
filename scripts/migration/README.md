@@ -2,7 +2,10 @@
 
 Operational scripts that rewrite row **contents** once, against the deployments
 that need it, and are then finished. They are **not** replayed, **not** part of
-boot, and **never** live in `packages/db/drizzle/`.
+boot, and **never** live in `packages/db/drizzle/`. An operator runs them, with one
+exception: a deployment whose data is disposable (staging) has the compose
+`appstrate-data-scripts` service apply the pending ones before the platform starts
+(`MIGRATIONS_DATA_SCRIPTS=apply-disposable-data`, `docs/NO_TRANSITIONAL_CODE.md` §2).
 
 See [the migration policy](../../docs/NO_TRANSITIONAL_CODE.md) for the boundary between schema changes and operator-run data changes.
 
@@ -117,6 +120,10 @@ authority; `bun run verify:no-migration-dml` enforces it.
    the counts UNMEASURED, so a reader never mistakes a required value for an
    observed one.
 5. **Verifiable** — ship the "before" and "after" queries alongside it.
+6. **Unattended, when the boot guard waits on it** — a script with an entry in
+   `PENDING_DATA_SCRIPTS` is a `.ts` script that, given `--apply`, finishes or exits
+   non-zero without input: staging applies it with nobody watching
+   (`docs/NO_TRANSITIONAL_CODE.md` §2). A `.sql` entry is never applied there.
 
 ## Running one
 

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { resolve } from "node:path";
 import { sql, type SQL } from "drizzle-orm";
-import { db, toRows } from "@appstrate/db/client";
+import { db, reservePgConnection, toRows } from "@appstrate/db/client";
+import { withSessionAdvisoryLock } from "@appstrate/db/advisory-lock";
 import { decryptCredentials } from "@appstrate/connect";
+import { logger } from "../logger.ts";
 
 /** `database` is injected for tests that probe a second embedded database. */
 export type PendingDatabase = { execute(query: SQL): PromiseLike<unknown> };
@@ -200,6 +203,81 @@ function commandFor(script: string, embeddedDataDir: string | null): string {
     : `run \`PGLITE_DATA_DIR=${embeddedDataDir} ${run}\` (dry run), then the same with ` +
         "`--apply`, from the platform's directory while it is stopped (an embedded database " +
         "opens in one process at a time)";
+}
+
+/** Runs one data script with `--apply` and resolves its exit code. Injected for tests. */
+export type DataScriptRunner = (script: string) => Promise<number>;
+
+/** Runs `work` while holding the data-script lock. Injected for tests. */
+export type DataScriptLock = (work: () => Promise<void>) => Promise<void>;
+
+/** `scripts/` sits at the repository root, five levels above this file (also `/app` in the image). */
+const REPO_ROOT = resolve(import.meta.dir, "../../../../..");
+
+/** The script runs in a process of its own, with this process's environment, from the repo root. */
+const runDataScript: DataScriptRunner = (script) =>
+  Bun.spawn([process.execPath, script, "--apply"], {
+    cwd: REPO_ROOT,
+    env: process.env,
+    stdout: "inherit",
+    stderr: "inherit",
+  }).exited;
+
+/** Session-level advisory lock serializing two releases that start together. Arbitrary, unique. */
+const DATA_SCRIPTS_LOCK_KEY = 7246811234567891n;
+
+/** Held on one reserved connection: lock and unlock must hit the same session. */
+const withDataScriptLock: DataScriptLock = async (work) => {
+  const reserved = await reservePgConnection();
+  if (!reserved) throw new Error("applying data scripts requires DATABASE_URL (PostgreSQL)");
+  try {
+    await withSessionAdvisoryLock(reserved.sql, DATA_SCRIPTS_LOCK_KEY, work);
+  } finally {
+    reserved.release();
+  }
+};
+
+/**
+ * The release step under `MIGRATIONS_DATA_SCRIPTS=apply-disposable-data` (a deployment whose data is disposable,
+ * never production; the compose `appstrate-data-scripts` service, `apps/api/src/apply-data-scripts.ts`): run every pending TypeScript entry of
+ * {@link PENDING_DATA_SCRIPTS} with `--apply`, in list order, each re-checked just before it runs,
+ * under an advisory lock. A `.sql` entry is left pending for {@link assertNoPendingDataScripts},
+ * which the caller runs next. A script that exits non-zero throws. `scripts`, `database`, `run`
+ * and `lock` are injected for tests.
+ */
+export async function applyPendingDataScripts(
+  scripts: readonly PendingDataScript[] = PENDING_DATA_SCRIPTS,
+  database: PendingDatabase = db,
+  run: DataScriptRunner = runDataScript,
+  lock: DataScriptLock = withDataScriptLock,
+): Promise<void> {
+  await lock(async () => {
+    for (const entry of scripts) {
+      const pending = await entry.pending(database);
+      if (pending === 0) continue;
+      if (entry.script.endsWith(".sql")) {
+        logger.warn("Data script not applied: only TypeScript scripts are applied automatically", {
+          script: entry.script,
+          pending,
+        });
+        continue;
+      }
+      logger.warn(
+        "Applying a pending data script (MIGRATIONS_DATA_SCRIPTS=apply-disposable-data)",
+        {
+          script: entry.script,
+          pending,
+        },
+      );
+      const code = await run(entry.script);
+      if (code !== 0) {
+        throw new Error(
+          `${entry.script} --apply exited ${code} (MIGRATIONS_DATA_SCRIPTS=apply-disposable-data): its output is above. ` +
+            "Fix the data or the script, or reset this deployment's database, then redeploy.",
+        );
+      }
+    }
+  });
 }
 
 /**

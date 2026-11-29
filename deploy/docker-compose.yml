@@ -138,6 +138,21 @@ services:
       appstrate-postgres:
         condition: service_healthy
 
+  # One-off data scripts (`scripts/migration/`): exits at once unless
+  # MIGRATIONS_DATA_SCRIPTS=apply-disposable-data, which only a deployment with disposable data
+  # sets (staging, docs/deployment/STAGING.md). Production runs them deliberately.
+  appstrate-data-scripts:
+    image: ghcr.io/appstrate/appstrate:${APPSTRATE_VERSION:-1.0.0-beta.72}
+    restart: "no"
+    command: ["bun", "apps/api/src/apply-data-scripts.ts"]
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-appstrate}:${POSTGRES_PASSWORD}@appstrate-postgres:5432/appstrate
+    depends_on:
+      appstrate-migrate:
+        condition: service_completed_successfully
+
   # ── Runtime image pull (ensure images are cached before app starts) ──
 
   appstrate-pi:
@@ -208,7 +223,7 @@ services:
       # ── Coupled to the YAML above ──
       - PORT=3000
       - DOCKER_SOCKET=/var/run/docker.sock
-      # The appstrate-migrate service this one waits on owns the migrations; boot only checks them.
+      # appstrate-migrate (waited on through appstrate-data-scripts) owns the migrations; boot only checks them.
       - MIGRATIONS_ON_BOOT=verify
       # ── Infra plumbing (refers to compose service hostnames) ──
       - DATABASE_URL=postgresql://${POSTGRES_USER:-appstrate}:${POSTGRES_PASSWORD}@appstrate-postgres:5432/appstrate
@@ -241,7 +256,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
-      appstrate-migrate:
+      appstrate-data-scripts:
         condition: service_completed_successfully
       appstrate-redis:
         condition: service_healthy

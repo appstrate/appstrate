@@ -426,6 +426,8 @@ const config: KnipConfig = {
         // Built-in modules are loaded by name out of the `MODULES` env var,
         // never statically imported.
         "src/modules/*/index.ts",
+        // One-shot compose service `appstrate-data-scripts` (deploy/docker-compose.yml).
+        "src/apply-data-scripts.ts",
         // Per-module truncate lists, auto-discovered by the root test preload.
         "src/modules/*/test/tables.ts",
         // The workspace `test` script names only `test/unit/` and
