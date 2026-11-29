@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What a remote integration's tool catalog looked like when last listed, and what a space decided
- * about it: the snapshot (one per integration target), the per-space approvals of a tool's
- * definition, and the per-space blocks.
+ * What a remote integration's tool catalog looked like when last listed, and what was decided about
+ * it: the snapshot (one per integration target), the approvals of a tool's definition and the
+ * blocks, each set for one space or for the whole organization.
  */
 
 import {
@@ -14,7 +14,6 @@ import {
   timestamp,
   jsonb,
   index,
-  uniqueIndex,
   unique,
   foreignKey,
 } from "drizzle-orm/pg-core";
@@ -78,15 +77,18 @@ export const integrationToolSnapshots = pgTable(
 );
 
 /**
- * A space's approval of one tool definition. Several fingerprints per tool coexist (two instances
- * behind a templated URL each have their own definition approved).
+ * An approval of one tool definition, for one space or (`space_id` NULL) every space of the
+ * organization. Several fingerprints per tool coexist (two instances behind a templated URL each
+ * have their own definition approved).
  */
-export const spaceIntegrationToolApprovals = pgTable(
-  "space_integration_tool_approvals",
+export const integrationToolApprovals = pgTable(
+  "integration_tool_approvals",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    spaceId: text("space_id").notNull(),
-    orgId: uuid("org_id").notNull(),
+    spaceId: text("space_id"),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
     packageId: text("package_id")
       .notNull()
       .references(() => packages.id, { onDelete: "cascade" }),
@@ -97,33 +99,33 @@ export const spaceIntegrationToolApprovals = pgTable(
     approvedAt: timestamp("approved_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    // MATCH SIMPLE: an organization row (NULL space) is held by the org FK alone.
     foreignKey({
-      name: "space_integration_tool_approvals_space_org_fk",
+      name: "integration_tool_approvals_space_org_fk",
       columns: [table.spaceId, table.orgId],
       foreignColumns: [spaces.id, spaces.orgId],
     }).onDelete("cascade"),
-    uniqueIndex("uq_space_integration_tool_approvals").on(
-      table.spaceId,
-      table.packageId,
-      table.toolName,
-      table.fingerprint,
-    ),
-    // FK cascade on package delete (the unique index above leads with space_id).
-    index("idx_space_integration_tool_approvals_package").on(table.packageId),
+    unique("uq_integration_tool_approvals")
+      .on(table.orgId, table.spaceId, table.packageId, table.toolName, table.fingerprint)
+      .nullsNotDistinct(),
+    // FK cascade on package delete (the unique constraint above leads with org_id).
+    index("idx_integration_tool_approvals_package").on(table.packageId),
     // FK SET NULL on user delete.
-    index("idx_space_integration_tool_approvals_approved_by")
+    index("idx_integration_tool_approvals_approved_by")
       .on(table.approvedBy)
       .where(sql`${table.approvedBy} IS NOT NULL`),
   ],
 );
 
-/** A tool a space refuses to expose, whatever its definition. */
-export const spaceIntegrationToolBlocks = pgTable(
-  "space_integration_tool_blocks",
+/** A tool refused whatever its definition, in one space or (`space_id` NULL) in every space of the organization. */
+export const integrationToolBlocks = pgTable(
+  "integration_tool_blocks",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    spaceId: text("space_id").notNull(),
-    orgId: uuid("org_id").notNull(),
+    spaceId: text("space_id"),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
     packageId: text("package_id")
       .notNull()
       .references(() => packages.id, { onDelete: "cascade" }),
@@ -132,20 +134,19 @@ export const spaceIntegrationToolBlocks = pgTable(
     blockedAt: timestamp("blocked_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    // MATCH SIMPLE: an organization row (NULL space) is held by the org FK alone.
     foreignKey({
-      name: "space_integration_tool_blocks_space_org_fk",
+      name: "integration_tool_blocks_space_org_fk",
       columns: [table.spaceId, table.orgId],
       foreignColumns: [spaces.id, spaces.orgId],
     }).onDelete("cascade"),
-    uniqueIndex("uq_space_integration_tool_blocks").on(
-      table.spaceId,
-      table.packageId,
-      table.toolName,
-    ),
-    // FK cascade on package delete (the unique index above leads with space_id).
-    index("idx_space_integration_tool_blocks_package").on(table.packageId),
+    unique("uq_integration_tool_blocks")
+      .on(table.orgId, table.spaceId, table.packageId, table.toolName)
+      .nullsNotDistinct(),
+    // FK cascade on package delete (the unique constraint above leads with org_id).
+    index("idx_integration_tool_blocks_package").on(table.packageId),
     // FK SET NULL on user delete.
-    index("idx_space_integration_tool_blocks_blocked_by")
+    index("idx_integration_tool_blocks_blocked_by")
       .on(table.blockedBy)
       .where(sql`${table.blockedBy} IS NOT NULL`),
   ],

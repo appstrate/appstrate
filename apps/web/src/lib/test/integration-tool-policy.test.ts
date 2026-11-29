@@ -27,9 +27,17 @@ const policy: Pick<ToolPolicy, "listed" | "approvals" | "blocks"> = {
       definition: { description: "Search" },
       approved_by: null,
       approved_at: "2026-11-01T00:00:00.000Z",
+      level: "space",
     },
   ],
-  blocks: [{ tool_name: "export", blocked_by: null, blocked_at: "2026-11-02T00:00:00.000Z" }],
+  blocks: [
+    {
+      tool_name: "export",
+      blocked_by: null,
+      blocked_at: "2026-11-02T00:00:00.000Z",
+      level: "space",
+    },
+  ],
 };
 const catalog = [
   { name: "declared", status: "available" as const },
@@ -91,6 +99,7 @@ describe("latestApprovals / newest approval", () => {
     definition: { description },
     approved_by: null,
     approved_at,
+    level: "space" as const,
   });
 
   it("keeps the newest approval of a tool, whatever the order", () => {

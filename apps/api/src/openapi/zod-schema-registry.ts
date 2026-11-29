@@ -750,6 +750,18 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     jsonSchema: toJsonSchema(setDefaultClientSchema),
     description: "Select the org-level default OAuth client for an integration auth",
   },
+  {
+    method: "POST",
+    path: "/api/org-integrations/{scope}/{name}/tool-policy/approvals",
+    jsonSchema: toJsonSchema(approveToolsSchema),
+    description: "Approve undeclared tool definitions for the whole organization",
+  },
+  {
+    method: "POST",
+    path: "/api/org-integrations/{scope}/{name}/tool-policy/blocks",
+    jsonSchema: toJsonSchema(blockToolsSchema),
+    description: "Block tools of the integration in every space of the organization",
+  },
 
   // ─── Member integration pins (routes/me.ts) ─────────────────────────────
   {

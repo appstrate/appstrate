@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Fixtures shared by the tests of the space tool policy: a tool descriptor and approval rows. */
+/** Fixtures shared by the tests of the tool policy: a tool descriptor and approval and block rows. */
 
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { toolDefinitionFingerprint } from "@appstrate/mcp-transport";
-import { spaceIntegrationToolApprovals, spaceIntegrationToolBlocks } from "@appstrate/db/schema";
+import { integrationToolApprovals, integrationToolBlocks } from "@appstrate/db/schema";
 import { recordToolSnapshot } from "../../src/services/integration-tool-snapshots.ts";
 import { db } from "./db.ts";
 
@@ -19,10 +19,10 @@ export const tool = (name: string, description = `Tool ${name}`): Tool => ({
 export const toolFingerprint = (name: string, description?: string): string =>
   toolDefinitionFingerprint(tool(name, description));
 
-/** Where an approval lives: the space of an organization, on one integration. */
+/** Where an approval lives: a space of an organization, or (`spaceId` null) the organization, on one integration. */
 export interface ToolPolicyTarget {
   orgId: string;
-  spaceId: string;
+  spaceId: string | null;
   packageId: string;
 }
 
@@ -32,6 +32,13 @@ export const policyTarget = (
   packageId: string,
   spaceId: string = ctx.defaultSpaceId,
 ): ToolPolicyTarget => ({ orgId: ctx.orgId, spaceId, packageId });
+
+/** The organization-level policy target of `packageId` in the test organization. */
+export const orgPolicyTarget = (ctx: { orgId: string }, packageId: string): ToolPolicyTarget => ({
+  orgId: ctx.orgId,
+  spaceId: null,
+  packageId,
+});
 
 /** Record what a server listed for an integration: org-wide unless a connection is named, complete unless `truncated`. */
 export const snapshotTools = (
@@ -59,7 +66,7 @@ export interface ApprovalRow {
 
 /** Insert approval rows straight into the table, bypassing the approval route. */
 export const insertToolApprovals = (target: ToolPolicyTarget, rows: readonly ApprovalRow[]) =>
-  db.insert(spaceIntegrationToolApprovals).values(
+  db.insert(integrationToolApprovals).values(
     rows.map((row) => ({
       spaceId: target.spaceId,
       orgId: target.orgId,
@@ -73,7 +80,7 @@ export const insertToolApprovals = (target: ToolPolicyTarget, rows: readonly App
 
 /** Insert block rows straight into the table, bypassing the policy route. */
 export const insertToolBlocks = (target: ToolPolicyTarget, toolNames: readonly string[]) =>
-  db.insert(spaceIntegrationToolBlocks).values(
+  db.insert(integrationToolBlocks).values(
     toolNames.map((toolName) => ({
       spaceId: target.spaceId,
       orgId: target.orgId,

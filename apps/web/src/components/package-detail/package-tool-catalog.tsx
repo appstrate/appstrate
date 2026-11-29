@@ -17,9 +17,9 @@ import { matchesSearch } from "../../lib/strings";
 import { formatDateField } from "../../lib/format-date";
 import { isUsableToolStatus, type ToolCatalogEntry } from "../../lib/integration-tool-policy";
 
-/** What the table shows of a tool; a catalog without a space verdict leaves `status`, `origin`, `modified` out. */
+/** What the table shows of a tool; a catalog without a space verdict leaves `status`, `origin`, `modified`, `blocked_at` out. */
 export type PackageTool = Pick<ToolCatalogEntry, "name" | "description"> &
-  Partial<Pick<ToolCatalogEntry, "status" | "origin" | "modified">> & {
+  Partial<Pick<ToolCatalogEntry, "status" | "origin" | "modified" | "blocked_at">> & {
     permissions?: Readonly<Record<string, readonly string[]>>;
     /** Required scopes are unknown on an authenticated integration. */
     scopesUnknown?: boolean;
@@ -38,7 +38,12 @@ function unavailableReason(
       : t("packageTools.reason.missing");
   }
   if (tool.status === "pending") return t("packageTools.reason.pending", { space });
-  if (tool.status === "blocked") return t("packageTools.reason.blocked", { space });
+  if (tool.status === "blocked") {
+    // An organization block holds in every space: naming this one would suggest it can lift it.
+    return tool.blocked_at === "organization"
+      ? t("packageTools.reason.blockedByOrganization")
+      : t("packageTools.reason.blocked", { space });
+  }
   return null;
 }
 

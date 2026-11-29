@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A space's decisions on the tools of a remote integration: which definitions it approved for
- * undeclared tools, and which tools it blocks. Reads judge against the stored snapshots of the
- * connections the detail view uses; every write is one the dashboard makes for a person.
+ * The decisions on the tools of a remote integration, for one space or for the whole organization:
+ * which definitions are approved for undeclared tools, and which tools are blocked. One
+ * implementation for both levels; reads judge against the stored snapshots (a space's: those of
+ * the connections the detail view uses; the organization's: all of them); every write is one the
+ * dashboard makes for a person.
  */
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import {
   allowsUndeclaredTools,
@@ -19,8 +21,8 @@ import {
 } from "@appstrate/core/sidecar-types";
 import { db } from "@appstrate/db/client";
 import {
-  spaceIntegrationToolApprovals,
-  spaceIntegrationToolBlocks,
+  integrationToolApprovals,
+  integrationToolBlocks,
   type ToolDefinition,
 } from "@appstrate/db/schema";
 import type { Tx } from "../lib/db-helpers.ts";
@@ -34,18 +36,22 @@ import {
 } from "./integration-connections.ts";
 import { readIntegrationManifestForConnect } from "./integration-service.ts";
 import {
+  atLevel,
   currentlyApprovedToolNames,
   declaredToolNames,
+  holdingAt,
   loadToolSpacePolicy,
   namedToolSelection,
-  readToolSpaceRows,
+  readToolPolicyRows,
+  type ToolPolicyLevel,
 } from "./integration-tool-catalog.ts";
-import { readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
+import { readPackageToolSnapshots, readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
 
 export interface ToolPolicyTarget {
-  scope: SpaceScope;
+  /** Where the decisions are read and written: one space, or the organization (`spaceId` null). */
+  level: ToolPolicyLevel;
   packageId: string;
-  /** Whose usable connections the listing is read through. */
+  /** Whose usable connections a space's listing is read through. */
   actor: Actor;
 }
 
@@ -55,34 +61,43 @@ export interface ListedTool {
   definition: ToolDefinition | null;
 }
 
-/** The rows of a space's approvals / blocks for one integration. */
-const approvalsOf = (scope: SpaceScope, packageId: string) =>
+/** The rows set at the target's own level on its integration. */
+const approvalsAt = ({ level, packageId }: Pick<ToolPolicyTarget, "level" | "packageId">) =>
   and(
-    eq(spaceIntegrationToolApprovals.orgId, scope.orgId),
-    eq(spaceIntegrationToolApprovals.spaceId, scope.spaceId),
-    eq(spaceIntegrationToolApprovals.packageId, packageId),
+    eq(integrationToolApprovals.orgId, level.orgId),
+    atLevel(integrationToolApprovals.spaceId, level.spaceId),
+    eq(integrationToolApprovals.packageId, packageId),
   );
-const blocksOf = (scope: SpaceScope, packageId: string) =>
+const blocksAt = ({ level, packageId }: Pick<ToolPolicyTarget, "level" | "packageId">) =>
   and(
-    eq(spaceIntegrationToolBlocks.orgId, scope.orgId),
-    eq(spaceIntegrationToolBlocks.spaceId, scope.spaceId),
-    eq(spaceIntegrationToolBlocks.packageId, packageId),
+    eq(integrationToolBlocks.orgId, level.orgId),
+    atLevel(integrationToolBlocks.spaceId, level.spaceId),
+    eq(integrationToolBlocks.packageId, packageId),
   );
 
-/** Every distinct (name, fingerprint) the caller's usable connections last listed. */
+/**
+ * Every distinct (name, fingerprint) the level can judge against: in a space, what the caller's
+ * usable connections last listed; for the organization, every snapshot it recorded.
+ */
 async function loadListedTools(target: ToolPolicyTarget) {
-  const { scope, packageId } = target;
-  const manifest = await loadManifestOrThrow(scope, packageId);
-  const connections = await listReachableConnections(
-    { spaceId: scope.spaceId, actor: target.actor },
-    "usable",
-    [packageId],
-  );
-  const snapshots = await readToolSnapshots({
-    orgId: scope.orgId,
-    packageId,
-    connectionIds: toolSnapshotConnectionIds(manifest, connections),
-  });
+  const { level, packageId } = target;
+  const { orgId, spaceId } = level;
+  let manifest;
+  let snapshots;
+  if (spaceId === null) {
+    manifest = await loadManifestOrThrow({ orgId }, packageId);
+    snapshots = await readPackageToolSnapshots({ orgId, packageId });
+  } else {
+    manifest = await loadManifestOrThrow({ orgId, spaceId }, packageId);
+    const connections = await listReachableConnections({ spaceId, actor: target.actor }, "usable", [
+      packageId,
+    ]);
+    snapshots = await readToolSnapshots({
+      orgId,
+      packageId,
+      connectionIds: toolSnapshotConnectionIds(manifest, connections),
+    });
+  }
   const listed = new Map<string, ListedTool>();
   for (const snapshot of snapshots) {
     for (const { name, fingerprint, definition } of snapshot.tools) {
@@ -101,11 +116,11 @@ async function loadListedTools(target: ToolPolicyTarget) {
   };
 }
 
-/** What the space can review: the tools listed, its approvals and its blocks. */
+/** What the level can review: the tools listed, and the approvals and blocks holding there. */
 export async function getToolPolicy(target: ToolPolicyTarget) {
   const [{ listed }, { approvals, blocks }] = await Promise.all([
     loadListedTools(target),
-    readToolSpaceRows(target.scope, target.packageId),
+    readToolPolicyRows(target.level, target.packageId),
   ]);
   return {
     listed: [...listed.values()],
@@ -121,19 +136,29 @@ const toolKey = ({ name, fingerprint }: { name: string; fingerprint: string }) =
   `${name}\u0000${fingerprint}`;
 
 /**
- * Serialises the writers of a space's tool approvals and blocks of one integration for the rest of
- * the transaction. The limits are counted over rows that may not exist yet, which no row lock
+ * Serialises the writers of one level's tool approvals and blocks of one integration for the rest
+ * of the transaction. The limits are counted over rows that may not exist yet, which no row lock
  * covers: without it two concurrent writers both count under the limit and both insert past it.
+ * A space's limit counts the organization's blocks too, and the organization's counts every
+ * space's: a space writer holds the organization's lock shared, the organization's writer holds
+ * it exclusive, so writers of two spaces never wait on each other.
  */
-async function lockToolPolicy(tx: Tx, scope: SpaceScope, packageId: string): Promise<void> {
+async function lockToolPolicy(tx: Tx, level: ToolPolicyLevel, packageId: string): Promise<void> {
+  const orgKey = `tool-policy:org:${level.orgId}:${packageId}`;
+  if (level.spaceId === null) {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${orgKey})::bigint)`);
+    return;
+  }
+  await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${orgKey})::bigint)`);
   await tx.execute(
-    sql`SELECT pg_advisory_xact_lock(hashtext(${`tool-policy:${scope.spaceId}:${packageId}`})::bigint)`,
+    sql`SELECT pg_advisory_xact_lock(hashtext(${`tool-policy:${level.spaceId}:${packageId}`})::bigint)`,
   );
 }
 
 /**
- * Approves the current definition of undeclared tools. Another fingerprint of the same tool stays
- * approved: two instances behind a templated URL each have theirs. Answers the rows it added.
+ * Approves the current definition of undeclared tools at the target's level. Another fingerprint
+ * of the same tool stays approved: two instances behind a templated URL each have theirs. Answers
+ * the rows it added.
  */
 export async function approveTools(
   target: ToolPolicyTarget,
@@ -185,18 +210,18 @@ export async function approveTools(
   // Counted and inserted under {@link lockToolPolicy}, so the limit is exact. What a run's spec
   // carries per tool: past it an approval would be silently left out.
   return db.transaction(async (tx) => {
-    await lockToolPolicy(tx, target.scope, target.packageId);
+    await lockToolPolicy(tx, target.level, target.packageId);
     const held = await tx
       .select({
-        tool_name: spaceIntegrationToolApprovals.toolName,
-        fingerprint: spaceIntegrationToolApprovals.fingerprint,
+        tool_name: integrationToolApprovals.toolName,
+        fingerprint: integrationToolApprovals.fingerprint,
       })
-      .from(spaceIntegrationToolApprovals)
+      .from(integrationToolApprovals)
       .where(
         and(
-          approvalsOf(target.scope, target.packageId),
+          approvalsAt(target),
           inArray(
-            spaceIntegrationToolApprovals.toolName,
+            integrationToolApprovals.toolName,
             distinct.map((t) => t.name),
           ),
         ),
@@ -219,11 +244,11 @@ export async function approveTools(
       );
     }
     return tx
-      .insert(spaceIntegrationToolApprovals)
+      .insert(integrationToolApprovals)
       .values(
         distinct.map(({ name, fingerprint }, i) => ({
-          spaceId: target.scope.spaceId,
-          orgId: target.scope.orgId,
+          spaceId: target.level.spaceId,
+          orgId: target.level.orgId,
           packageId: target.packageId,
           toolName: name,
           fingerprint,
@@ -233,82 +258,118 @@ export async function approveTools(
       )
       .onConflictDoNothing()
       .returning({
-        toolName: spaceIntegrationToolApprovals.toolName,
-        fingerprint: spaceIntegrationToolApprovals.fingerprint,
+        toolName: integrationToolApprovals.toolName,
+        fingerprint: integrationToolApprovals.fingerprint,
       });
   });
 }
 
-/** Withdraws every approval of the tool in the space; answers the rows withdrawn. */
+/** Withdraws every approval of the tool set at the target's level; answers the rows withdrawn. */
 export async function revokeToolApproval(
-  scope: SpaceScope,
-  packageId: string,
+  target: Pick<ToolPolicyTarget, "level" | "packageId">,
   toolName: string,
 ): Promise<{ toolName: string; fingerprint: string }[]> {
   return db
-    .delete(spaceIntegrationToolApprovals)
-    .where(and(approvalsOf(scope, packageId), eq(spaceIntegrationToolApprovals.toolName, toolName)))
+    .delete(integrationToolApprovals)
+    .where(and(approvalsAt(target), eq(integrationToolApprovals.toolName, toolName)))
     .returning({
-      toolName: spaceIntegrationToolApprovals.toolName,
-      fingerprint: spaceIntegrationToolApprovals.fingerprint,
+      toolName: integrationToolApprovals.toolName,
+      fingerprint: integrationToolApprovals.fingerprint,
     });
 }
 
 /**
- * Blocks tools in the space, declared or not; answers the names newly blocked. A space holds at
- * most `OBSERVED_TOOLS_MAX_COUNT` blocks per integration (the bound a spawn spec carries): past it,
- * `409 tool_blocks_limit`.
+ * The most tools blocked in one space of the organization if the organization blocked
+ * `organizationNames`: those plus the most a space blocks outside them.
+ */
+async function largestSpaceBlockCount(
+  tx: Tx,
+  target: Pick<ToolPolicyTarget, "level" | "packageId">,
+  organizationNames: readonly string[],
+): Promise<number> {
+  const [largest] = await tx
+    .select({ n: count() })
+    .from(integrationToolBlocks)
+    .where(
+      and(
+        eq(integrationToolBlocks.orgId, target.level.orgId),
+        eq(integrationToolBlocks.packageId, target.packageId),
+        isNotNull(integrationToolBlocks.spaceId),
+        notInArray(integrationToolBlocks.toolName, [...organizationNames]),
+      ),
+    )
+    .groupBy(integrationToolBlocks.spaceId)
+    .orderBy(desc(count()))
+    .limit(1);
+  return organizationNames.length + (largest?.n ?? 0);
+}
+
+/**
+ * Blocks tools at the target's level, declared or not; answers the names newly blocked there. A
+ * space has at most `OBSERVED_TOOLS_MAX_COUNT` tools of one integration blocked, its own and the
+ * organization's together (the bound a spawn spec carries): past it, `409 tool_blocks_limit`.
  */
 export async function blockTools(
-  scope: SpaceScope,
-  packageId: string,
+  target: Pick<ToolPolicyTarget, "level" | "packageId">,
   names: readonly string[],
   blockedBy: string,
 ): Promise<string[]> {
+  const { level, packageId } = target;
   const wanted = [...new Set(names)];
   return db.transaction(async (tx) => {
-    await lockToolPolicy(tx, scope, packageId);
-    const held = await tx
-      .select({ toolName: spaceIntegrationToolBlocks.toolName })
-      .from(spaceIntegrationToolBlocks)
-      .where(blocksOf(scope, packageId));
-    const heldNames = new Set(held.map((r) => r.toolName));
-    const fresh = wanted.filter((name) => !heldNames.has(name));
-    if (heldNames.size + fresh.length > OBSERVED_TOOLS_MAX_COUNT) {
+    await lockToolPolicy(tx, level, packageId);
+    const holding = await tx
+      .select({ toolName: integrationToolBlocks.toolName, spaceId: integrationToolBlocks.spaceId })
+      .from(integrationToolBlocks)
+      .where(
+        and(
+          eq(integrationToolBlocks.orgId, level.orgId),
+          holdingAt(integrationToolBlocks.spaceId, level.spaceId),
+          eq(integrationToolBlocks.packageId, packageId),
+        ),
+      );
+    const own = new Set(holding.filter((r) => r.spaceId === level.spaceId).map((r) => r.toolName));
+    const fresh = wanted.filter((name) => !own.has(name));
+    const after = [...new Set([...holding.map((r) => r.toolName), ...fresh])];
+    const largest =
+      level.spaceId === null ? await largestSpaceBlockCount(tx, target, after) : after.length;
+    if (largest > OBSERVED_TOOLS_MAX_COUNT) {
       throw conflict(
         "tool_blocks_limit",
-        `A space blocks at most ${OBSERVED_TOOLS_MAX_COUNT} tools of one integration: lift a block before adding another.`,
+        `A space has at most ${OBSERVED_TOOLS_MAX_COUNT} tools of one integration blocked, its own and the organization's together: lift a block before adding another.`,
         { tools: fresh },
       );
     }
     if (fresh.length === 0) return [];
     const inserted = await tx
-      .insert(spaceIntegrationToolBlocks)
+      .insert(integrationToolBlocks)
       .values(
         fresh.map((toolName) => ({
-          spaceId: scope.spaceId,
-          orgId: scope.orgId,
+          spaceId: level.spaceId,
+          orgId: level.orgId,
           packageId,
           toolName,
           blockedBy,
         })),
       )
       .onConflictDoNothing()
-      .returning({ toolName: spaceIntegrationToolBlocks.toolName });
+      .returning({ toolName: integrationToolBlocks.toolName });
     return inserted.map((r) => r.toolName);
   });
 }
 
-/** Lifts the block on a tool; answers whether there was one. */
+/**
+ * Lifts the block on a tool set at the target's level; answers whether there was one. A space
+ * never lifts the organization's.
+ */
 export async function unblockTool(
-  scope: SpaceScope,
-  packageId: string,
+  target: Pick<ToolPolicyTarget, "level" | "packageId">,
   toolName: string,
 ): Promise<boolean> {
   const deleted = await db
-    .delete(spaceIntegrationToolBlocks)
-    .where(and(blocksOf(scope, packageId), eq(spaceIntegrationToolBlocks.toolName, toolName)))
-    .returning({ id: spaceIntegrationToolBlocks.id });
+    .delete(integrationToolBlocks)
+    .where(and(blocksAt(target), eq(integrationToolBlocks.toolName, toolName)))
+    .returning({ id: integrationToolBlocks.id });
   return deleted.length > 0;
 }
 

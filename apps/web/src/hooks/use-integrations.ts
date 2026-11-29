@@ -281,51 +281,106 @@ export function useIntegrationToolPolicy(packageId: string | undefined, enabled:
 
 export type ToolPolicyAction = "approve" | "revoke" | "block" | "unblock";
 
+/** Where a tool-policy write lands: the working space, or every space of the organization. */
+export type ToolPolicyLevel = "space" | "organization";
+
+type ApprovedTools =
+  paths["/api/integrations/{packageId}/tool-policy/approvals"]["post"]["requestBody"]["content"]["application/json"]["tools"];
+
 /**
- * The tool policy's four writes. Each refreshes every integrations read: the detail's
- * `tool_catalog` statuses move with the policy. A refusal is toasted by the mutation cache.
+ * The tool policy's four writes at one level (the organization's need `org-integrations:configure`).
+ * Each refreshes every integrations read: the detail's `tool_catalog` statuses move with the
+ * policy. A refusal is toasted by the mutation cache.
  */
-export function useIntegrationToolPolicyActions(packageId: string) {
+export function useIntegrationToolPolicyActions(packageId: string, level: ToolPolicyLevel) {
   const qc = useQueryClient();
   const onSuccess = () => invalidateIntegrationQueries(qc);
-  const path = { packageId };
-  const approve = $api.useMutation("post", "/api/integrations/{packageId}/tool-policy/approvals", {
+  const org = level === "organization";
+  const space = { packageId };
+  const tool = (toolName: string) => ({ ...splitPackageRef(packageId), toolName });
+  const approve = useMutation({
+    mutationFn: async (tools: ApprovedTools) => {
+      const body = { tools };
+      if (org) {
+        await client.POST("/api/org-integrations/{scope}/{name}/tool-policy/approvals", {
+          params: { path: splitPackageRef(packageId) },
+          body,
+        });
+      } else {
+        await client.POST("/api/integrations/{packageId}/tool-policy/approvals", {
+          params: { path: space },
+          body,
+        });
+      }
+    },
     onSuccess,
   });
-  const revoke = $api.useMutation(
-    "delete",
-    "/api/integrations/{packageId}/tool-policy/approvals/{toolName}",
-    { onSuccess },
-  );
-  const block = $api.useMutation("post", "/api/integrations/{packageId}/tool-policy/blocks", {
+  const revoke = useMutation({
+    mutationFn: async (toolName: string) => {
+      if (org) {
+        await client.DELETE(
+          "/api/org-integrations/{scope}/{name}/tool-policy/approvals/{toolName}",
+          { params: { path: tool(toolName) } },
+        );
+      } else {
+        await client.DELETE("/api/integrations/{packageId}/tool-policy/approvals/{toolName}", {
+          params: { path: { ...space, toolName } },
+        });
+      }
+    },
     onSuccess,
   });
-  const unblock = $api.useMutation(
-    "delete",
-    "/api/integrations/{packageId}/tool-policy/blocks/{toolName}",
-    { onSuccess },
-  );
+  const block = useMutation({
+    mutationFn: async (name: string) => {
+      const body = { tools: [name] };
+      if (org) {
+        await client.POST("/api/org-integrations/{scope}/{name}/tool-policy/blocks", {
+          params: { path: splitPackageRef(packageId) },
+          body,
+        });
+      } else {
+        await client.POST("/api/integrations/{packageId}/tool-policy/blocks", {
+          params: { path: space },
+          body,
+        });
+      }
+    },
+    onSuccess,
+  });
+  const unblock = useMutation({
+    mutationFn: async (toolName: string) => {
+      if (org) {
+        await client.DELETE("/api/org-integrations/{scope}/{name}/tool-policy/blocks/{toolName}", {
+          params: { path: tool(toolName) },
+        });
+      } else {
+        await client.DELETE("/api/integrations/{packageId}/tool-policy/blocks/{toolName}", {
+          params: { path: { ...space, toolName } },
+        });
+      }
+    },
+    onSuccess,
+  });
   const isPending = (action: ToolPolicyAction, name: string): boolean => {
     switch (action) {
       case "approve":
-        return approve.isPending && !!approve.variables?.body.tools.some((t) => t.name === name);
+        return approve.isPending && !!approve.variables?.some((t) => t.name === name);
       case "block":
-        return block.isPending && !!block.variables?.body.tools.includes(name);
+        return block.isPending && block.variables === name;
       case "revoke":
-        return revoke.isPending && revoke.variables?.params.path.toolName === name;
+        return revoke.isPending && revoke.variables === name;
       case "unblock":
-        return unblock.isPending && unblock.variables?.params.path.toolName === name;
+        return unblock.isPending && unblock.variables === name;
     }
   };
   return {
     /** `onDone` runs once the write succeeded (a confirmation closes then). */
-    approve: (items: Parameters<typeof approve.mutate>[0]["body"]["tools"], onDone?: () => void) =>
-      approve.mutate({ params: { path }, body: { tools: items } }, { onSuccess: onDone }),
+    approve: (items: ApprovedTools, onDone?: () => void) =>
+      approve.mutate(items, { onSuccess: onDone }),
     revoke: (toolName: string, onDone?: () => void) =>
-      revoke.mutate({ params: { path: { ...path, toolName } } }, { onSuccess: onDone }),
-    block: (name: string, onDone?: () => void) =>
-      block.mutate({ params: { path }, body: { tools: [name] } }, { onSuccess: onDone }),
-    unblock: (toolName: string) => unblock.mutate({ params: { path: { ...path, toolName } } }),
+      revoke.mutate(toolName, { onSuccess: onDone }),
+    block: (name: string, onDone?: () => void) => block.mutate(name, { onSuccess: onDone }),
+    unblock: (toolName: string) => unblock.mutate(toolName),
     /** Whether `action` is in flight for the tool `name`: a row waits on its own write only. */
     isPending,
     /** Whether any write is in flight for the tool `name`: its row is locked. */

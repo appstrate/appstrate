@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A space's tool policy is a person's decision on the dashboard: the chat's loopback bearer and
- * the MCP endpoint's own session dispatch (`invoke_operation` re-enters the platform in-process
- * with the caller's cookie) are refused, and the four writes are not in the MCP catalog.
+ * A tool policy, a space's or the organization's, is a person's decision on the dashboard: the
+ * chat's loopback bearer and the MCP endpoint's own session dispatch (`invoke_operation` re-enters
+ * the platform in-process with the caller's cookie) are refused, and the writes of both levels are
+ * not in the MCP catalog.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { db } from "@appstrate/db/client";
-import { spaceIntegrationToolApprovals, spaceIntegrationToolBlocks } from "@appstrate/db/schema";
+import { integrationToolApprovals, integrationToolBlocks } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../test/helpers/app.ts";
 import { truncateAll } from "../../../../../test/helpers/db.ts";
 import { flushRedis } from "../../../../../test/helpers/redis.ts";
@@ -31,6 +32,10 @@ const WRITES = [
   "revokeIntegrationToolApproval",
   "blockIntegrationTools",
   "unblockIntegrationTool",
+  "approveOrgIntegrationTools",
+  "revokeOrgIntegrationToolApproval",
+  "blockOrgIntegrationTools",
+  "unblockOrgIntegrationTool",
 ];
 
 describe("the tool policy writes, through every door", () => {
@@ -45,9 +50,16 @@ describe("the tool policy writes, through every door", () => {
       }),
     });
 
+  const blockForOrg = (headers: Record<string, string>) =>
+    app.request(`/api/org-integrations/${ID}/tool-policy/blocks`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ tools: ["write_file"] }),
+    });
+
   const nothingWritten = async () => {
-    expect(await db.select().from(spaceIntegrationToolApprovals)).toHaveLength(0);
-    expect(await db.select().from(spaceIntegrationToolBlocks)).toHaveLength(0);
+    expect(await db.select().from(integrationToolApprovals)).toHaveLength(0);
+    expect(await db.select().from(integrationToolBlocks)).toHaveLength(0);
   };
 
   beforeEach(async () => {
@@ -79,6 +91,27 @@ describe("the tool policy writes, through every door", () => {
     await nothingWritten();
   });
 
+  it("refuses the chat's loopback bearer on an organization write, whatever it holds", async () => {
+    const res = await blockForOrg(
+      loopbackHeaders(ctx, ctx.orgId, {
+        orgRole: "owner",
+        permissions: ["org-integrations:configure"],
+        spaceIds: [ctx.defaultSpaceId],
+      }),
+    );
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { code: string }).code).toBe("dashboard_session_required");
+    await nothingWritten();
+  });
+
+  it("refuses the session re-entering on an organization write through the in-process dispatch", async () => {
+    const [name, value] = internalDispatchHeader();
+    const res = await blockForOrg({ Cookie: ctx.cookie, "X-Org-Id": ctx.orgId, [name]: value });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { code: string }).code).toBe("dashboard_session_required");
+    await nothingWritten();
+  });
+
   it("refuses the session re-entering through the MCP endpoint's in-process dispatch", async () => {
     const [name, value] = internalDispatchHeader();
     const res = await approve({ Cookie: ctx.cookie, "X-Org-Id": ctx.orgId, [name]: value });
@@ -87,9 +120,11 @@ describe("the tool policy writes, through every door", () => {
     await nothingWritten();
   });
 
-  it("keeps the four writes out of the MCP catalog", () => {
+  it("keeps the writes of both levels out of the MCP catalog, not their reads", () => {
     const operations = getCatalog().operations;
-    for (const id of WRITES) expect(operations.has(id)).toBe(false);
+    for (const id of WRITES)
+      expect({ id, listed: operations.has(id) }).toEqual({ id, listed: false });
     expect(operations.has("getIntegrationToolPolicy")).toBe(true);
+    expect(operations.has("getOrgIntegrationToolPolicy")).toBe(true);
   });
 });

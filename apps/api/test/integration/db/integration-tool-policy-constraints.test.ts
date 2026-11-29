@@ -2,8 +2,8 @@
 
 /**
  * Constraints of the tool policy tables: the snapshot's one-row-per-target index (NULL connection
- * included), the approvals' per-fingerprint uniqueness, the blocks' per-tool uniqueness, the
- * composite space/org FK, and the `integration_tools_review` notification kind with its
+ * included), the approvals' per-fingerprint uniqueness, the blocks' per-tool uniqueness (an
+ * organization row, NULL space, counting as one level of its own), the composite space/org FK, and the `integration_tools_review` notification kind with its
  * one-unread-per-(space, recipient, package) index.
  */
 
@@ -12,8 +12,8 @@ import { findCause } from "@appstrate/core/error-cause";
 import {
   integrationToolSnapshots,
   notifications,
-  spaceIntegrationToolApprovals,
-  spaceIntegrationToolBlocks,
+  integrationToolApprovals,
+  integrationToolBlocks,
 } from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -63,36 +63,63 @@ describe("integration tool policy constraints", () => {
       toolName: "send",
       definition: { name: "send" },
     };
-    await db.insert(spaceIntegrationToolApprovals).values({ ...base, fingerprint: "a" });
-    await db.insert(spaceIntegrationToolApprovals).values({ ...base, fingerprint: "b" });
+    await db.insert(integrationToolApprovals).values({ ...base, fingerprint: "a" });
+    await db.insert(integrationToolApprovals).values({ ...base, fingerprint: "b" });
     expect(
-      await violation(
-        db.insert(spaceIntegrationToolApprovals).values({ ...base, fingerprint: "a" }),
-      ),
-    ).toEqual({ code: "23505", name: "uq_space_integration_tool_approvals" });
+      await violation(db.insert(integrationToolApprovals).values({ ...base, fingerprint: "a" })),
+    ).toEqual({ code: "23505", name: "uq_integration_tool_approvals" });
   });
 
   it("blocks a tool once per space and package", async () => {
     const row = { spaceId: ctx.defaultSpaceId, orgId: ctx.orgId, packageId, toolName: "send" };
-    await db.insert(spaceIntegrationToolBlocks).values(row);
-    expect(await violation(db.insert(spaceIntegrationToolBlocks).values(row))).toEqual({
+    await db.insert(integrationToolBlocks).values(row);
+    expect(await violation(db.insert(integrationToolBlocks).values(row))).toEqual({
       code: "23505",
-      name: "uq_space_integration_tool_blocks",
+      name: "uq_integration_tool_blocks",
     });
+  });
+
+  it("keeps one organization row per tool, beside the same tool's space row", async () => {
+    const block = { orgId: ctx.orgId, packageId, toolName: "send" };
+    await db.insert(integrationToolBlocks).values({ ...block, spaceId: ctx.defaultSpaceId });
+    await db.insert(integrationToolBlocks).values({ ...block, spaceId: null });
+    expect(
+      await violation(db.insert(integrationToolBlocks).values({ ...block, spaceId: null })),
+    ).toEqual({ code: "23505", name: "uq_integration_tool_blocks" });
+
+    const approval = { ...block, fingerprint: "a", definition: { name: "send" } };
+    await db.insert(integrationToolApprovals).values({ ...approval, spaceId: ctx.defaultSpaceId });
+    await db.insert(integrationToolApprovals).values({ ...approval, spaceId: null });
+    expect(
+      await violation(db.insert(integrationToolApprovals).values({ ...approval, spaceId: null })),
+    ).toEqual({ code: "23505", name: "uq_integration_tool_approvals" });
+  });
+
+  it("refuses an organization row of an organization that does not exist", async () => {
+    expect(
+      await violation(
+        db.insert(integrationToolBlocks).values({
+          spaceId: null,
+          orgId: crypto.randomUUID(),
+          packageId,
+          toolName: "send",
+        }),
+      ),
+    ).toEqual({ code: "23503", name: "integration_tool_blocks_org_id_organizations_id_fk" });
   });
 
   it("refuses a policy row whose space belongs to another organization", async () => {
     const other = await createTestContext({ email: "other@example.com", orgSlug: "other-org" });
     expect(
       await violation(
-        db.insert(spaceIntegrationToolBlocks).values({
+        db.insert(integrationToolBlocks).values({
           spaceId: other.defaultSpaceId,
           orgId: ctx.orgId,
           packageId,
           toolName: "send",
         }),
       ),
-    ).toEqual({ code: "23503", name: "space_integration_tool_blocks_space_org_fk" });
+    ).toEqual({ code: "23503", name: "integration_tool_blocks_space_org_fk" });
   });
 
   describe("integration_tools_review notifications", () => {

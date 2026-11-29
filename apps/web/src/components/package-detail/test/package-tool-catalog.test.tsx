@@ -34,3 +34,17 @@ describe("PackageToolCatalog, approved tools", () => {
     expect(renderTool({ status: "blocked" })).not.toContain(APPROVED);
   });
 });
+
+describe("PackageToolCatalog, blocked tools", () => {
+  it("says the organization blocked it, naming no space that could lift it", () => {
+    const html = renderTool({ status: "blocked", blocked_at: "organization" });
+    expect(html).toContain("Bloqué par l’organisation");
+    expect(html).not.toContain("Bloqué dans");
+  });
+
+  it("names the space for the space's own block", () => {
+    const html = renderTool({ status: "blocked", blocked_at: "space" });
+    expect(html).toContain("Bloqué dans cet espace");
+    expect(html).not.toContain("Bloqué par l’organisation");
+  });
+});

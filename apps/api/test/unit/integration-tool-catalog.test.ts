@@ -43,9 +43,15 @@ function snap(
   };
 }
 
-const policy = (approvals: [string, string][] = [], blocks: string[] = []) => ({
+/** `organizationBlocks` are blocked too: they hold in every space, as the policy read gives them. */
+const policy = (
+  approvals: [string, string][] = [],
+  blocks: string[] = [],
+  organizationBlocks: string[] = [],
+) => ({
   approvals: approvals.map(([tool_name, fingerprint]) => ({ tool_name, fingerprint })),
-  blocks,
+  blocks: [...new Set([...blocks, ...organizationBlocks])],
+  organizationBlocks,
 });
 
 function one(
@@ -96,6 +102,19 @@ describe("resolveEffectiveToolCatalog — declared tools", () => {
   it("blocked wins", () => {
     expect(one(m, "t", policy([], ["t"]), [snap({ t: {} })]).status).toBe("blocked");
     expect(one(m, "t", policy([], ["t"]), [snap({})]).status).toBe("blocked");
+  });
+  it("says who blocked it: the space, the organization, the organization when both did", () => {
+    const listed = [snap({ t: {} })];
+    expect(one(m, "t", policy([], ["t"]), listed)).toMatchObject({
+      status: "blocked",
+      blocked_at: "space",
+    });
+    expect(one(m, "t", policy([], [], ["t"]), listed)).toMatchObject({
+      status: "blocked",
+      blocked_at: "organization",
+    });
+    expect(one(m, "t", policy([], ["t"], ["t"]), listed).blocked_at).toBe("organization");
+    expect(one(m, "t", policy(), listed).blocked_at).toBeUndefined();
   });
   it("an approval of a declared tool is ignored", () => {
     const entries = resolveEffectiveToolCatalog({

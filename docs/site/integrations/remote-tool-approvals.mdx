@@ -30,13 +30,13 @@ In a space, every tool has a status and an origin.
 | `available` | The agent can select and call it.                                                                                                                                |
 | `missing`   | Declared or approved, but the server no longer lists it ("Not on the server at the last read"). Only judged from a complete listing.                             |
 | `pending`   | Waiting for an approval in this space ("Awaiting approval in this space"): an undeclared tool on a closed catalog, or an approved tool whose definition changed. |
-| `blocked`   | A person blocked it in this space ("Blocked in this space").                                                                                                     |
+| `blocked`   | A person blocked it in this space ("Blocked in this space") or for the whole organization ("Blocked by the organization"); `blocked_at` says which.              |
 
-| Origin     | Meaning                                                           |
-| ---------- | ----------------------------------------------------------------- |
-| `declared` | Named in the integration's `tools_policy`.                        |
-| `approved` | Not declared, but a person approved its definition in this space. |
-| `listed`   | Not declared and not approved: the server lists it, nothing more. |
+| Origin     | Meaning                                                                                   |
+| ---------- | ----------------------------------------------------------------------------------------- |
+| `declared` | Named in the integration's `tools_policy`.                                                |
+| `approved` | Not declared, but a person approved its definition in this space or for the organization. |
+| `listed`   | Not declared and not approved: the server lists it, nothing more.                         |
 
 A **declared** tool whose definition changes is only flagged "definition changed". It is never held back: the integration's author vouched for its name.
 
@@ -64,7 +64,7 @@ Open the integration, then its **Tools** tab. Under **Tools to review** are the 
 
 A **Tools to review** notification goes to the holders of `integrations:configure` when a snapshot brings a new or changed undeclared tool that is still awaiting approval. It is sent only for a closed catalog and only in the spaces where the integration is active and the tool is pending (not declared, blocked, or already approved at its current definition). For a snapshot of a connection, only the holders who can use that connection are notified. Each person has at most one unread notice per space and integration: a new listing does not stack another.
 
-Approvals are per space. Approving a tool in one space does not make it usable in another.
+Approvals made in a space hold in that space only. To approve a tool in every space at once, approve it for the organization (see [Organization level](#organization-level)).
 
 ## Declare a tool in the integration
 
@@ -81,11 +81,21 @@ An integration created [from an MCP URL](/integrations/custom-integrations#pack-
 
 ## Block a tool
 
-**Block** (or **Block a tool…** to name one) makes a tool neither offered nor callable in the space, declared or not, on an open or a closed catalog. It applies to the tools of every integration source (remote, local or none) and to `api_call` and `api_upload`; blocking `api_upload` alone applies to runs only. A policy route accepts any name the server listed (1 to 128 characters). A space holds at most 500 blocks per integration; past that, blocking is refused with `409 tool_blocks_limit` until one is lifted. **Unblock** reverses it.
+**Block** (or **Block a tool…** to name one) makes a tool neither offered nor callable in the space, declared or not, on an open or a closed catalog. It applies to the tools of every integration source (remote, local or none) and to `api_call` and `api_upload`; blocking `api_upload` alone applies to runs only. A policy route accepts any name the server listed (1 to 128 characters). A space holds at most 500 blocks per integration, its own and the organization's together; past that, blocking is refused with `409 tool_blocks_limit` until one is lifted. **Unblock** reverses it.
+
+## Organization level
+
+A policy has two levels: the space and the organization. A decision taken for the organization holds in every space of it.
+
+- **Who**: a space decision needs `integrations:configure` in that space; an organization decision needs `org-integrations:configure`. On the **Tools** tab, holders of the organization right see **Approve for the organization**, **Block for the organization**, **Withdraw the organization’s approval** and **Unblock for the organization** next to the space actions.
+- **A block for the organization wins**: a space cannot lift it. The space's **Unblock** acts on the space's own blocks only; the tool is shown **Blocked by the organization** until someone lifts the organization block.
+- **Approvals add up**: a tool is approved in a space when the space or the organization approved its definition. Withdrawing at one level leaves the other level's approvals in place.
+- **Limits**: at most 32 approved definitions per tool at each level. The 500-block limit counts the organization's blocks plus each space's own, so an organization block is refused when it would take any space past 500.
+- **Routes**: `GET /api/org-integrations/{scope}/{name}/tool-policy` reads the organization's rows and the tools every snapshot of the organization lists; `POST`/`DELETE` on `…/tool-policy/approvals` and `…/tool-policy/blocks` write them. The space read (`GET /api/integrations/{packageId}/tool-policy`) returns both levels' rows, each with its `level`.
 
 ## Who can change a policy
 
-Approving, withdrawing, blocking and unblocking are decisions about what agents may do. They are accepted only from a person signed in to the dashboard. API keys, tokens issued to the CLI, MCP or OIDC clients, the chat and the MCP `invoke_operation` tool are refused with `403 dashboard_session_required`. These routes are not in the MCP catalog. Reading the server again is not a policy decision: anyone who may call the integration with the connection can do it.
+Approving, withdrawing, blocking and unblocking are decisions about what agents may do, at either level. They are accepted only from a person signed in to the dashboard. API keys, tokens issued to the CLI, MCP or OIDC clients, the chat and the MCP `invoke_operation` tool are refused with `403 dashboard_session_required`. These routes are not in the MCP catalog. Reading the server again is not a policy decision: anyone who may call the integration with the connection can do it.
 
 ## In the agent editor
 
@@ -101,7 +111,7 @@ A run whose selected tools are unavailable does not fail: it continues without t
 | Hidden by the integration             | `hidden_tools`: the integration withholds it.                                         |
 | Definition not approved in this space | `definition_not_approved`: undeclared on a closed catalog, or changed since approval. |
 | Name already taken by another tool    | `name_collision`: two tools would reach the agent under one name.                     |
-| Blocked in this space                 | `blocked_in_space`: the space blocks it.                                              |
+| Blocked in this space                 | `blocked_in_space`: the space or the organization blocks it.                          |
 
 A run that selects no usable tool at all still fails at boot, as described in [How integrations work](/integrations/how-integrations-work#declaring-integrations-in-an-agent).
 

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The working space's verdict on a remote integration's tools, set where the tools are listed:
- * each row of the tools table carries its own approve / withdraw / block / unblock deeds (and the
- * author's « declare in the integration »), and the undeclared tools that wait for a review get a
- * card with the definition to read before approving. What the agents may call follows from it
- * (`tool_catalog` statuses). The space's decisions are for a reader who may configure the
- * integration in the space; an author editing the draft also declares the listed tools, which
- * needs no space policy.
+ * The verdict on a remote integration's tools, set where the tools are listed: each row of the
+ * tools table carries its own approve / withdraw / block / unblock deeds (and the author's
+ * « declare in the integration »), and the undeclared tools that wait for a review get a card with
+ * the definition to read before approving. What the agents may call follows from it
+ * (`tool_catalog` statuses). The working space's decisions are for a reader who may configure the
+ * integration in the space; the organization's, which hold in every space and which no space
+ * lifts, for a holder of `org-integrations:configure`. An author editing the draft also declares
+ * the listed tools, which needs no policy.
  */
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -53,6 +54,8 @@ export interface ToolPolicyAccess {
   packageId: string;
   /** The working space's decisions (approve, block) are offered: the caller's verdict. */
   review: boolean;
+  /** The organization's decisions are offered beside them: the caller holds `org-integrations:configure`. */
+  organization?: boolean;
   /** Present when the reader edits the draft: tools can be declared in the integration. */
   declaration?: ToolDeclaration;
   /** Drawn above the table: the space the decisions are for, and why they may be out of reach. */
@@ -80,7 +83,22 @@ const NO_CONTROLS: ToolPolicyControls = {
 
 type Approval = { name: string; fingerprint: string };
 type Confirm =
-  { kind: "block" | "revoke"; name: string } | { kind: "approveAll"; items: Approval[] };
+  | { kind: "block" | "revoke" | "orgBlock" | "orgRevoke"; name: string }
+  | { kind: "orgApprove"; item: Approval }
+  | { kind: "approveAll"; items: Approval[] };
+
+/** One level's writes: what each tool's deeds call, and which wait. */
+export interface ToolPolicyWrites {
+  /** Whether a write of that kind is in flight for that tool: only its own row waits on it. */
+  pending: (action: ToolPolicyAction, name: string) => boolean;
+  /** Whether any write is in flight for that tool: its row is locked, the others stay usable. */
+  isBusy: (name: string) => boolean;
+  /** `onDone` runs on success: a confirmation closes then, not on the click. */
+  onApprove: (items: Approval[], onDone?: () => void) => void;
+  onBlock: (name: string, onDone: () => void) => void;
+  onRevoke: (name: string, onDone: () => void) => void;
+  onUnblock: (name: string) => void;
+}
 
 /** The confirmation's locale keys, per kind. */
 const CONFIRM_KEYS = {
@@ -99,7 +117,30 @@ const CONFIRM_KEYS = {
     description: "integrationTools.policy.confirm.block.description",
     label: "integrationTools.policy.block",
   },
+  orgApprove: {
+    title: "integrationTools.policy.confirm.orgApprove.title",
+    description: "integrationTools.policy.confirm.orgApprove.description",
+    label: "integrationTools.policy.organization.approve",
+  },
+  orgRevoke: {
+    title: "integrationTools.policy.confirm.orgRevoke.title",
+    description: "integrationTools.policy.confirm.orgRevoke.description",
+    label: "integrationTools.policy.organization.revoke",
+  },
+  orgBlock: {
+    title: "integrationTools.policy.confirm.orgBlock.title",
+    description: "integrationTools.policy.confirm.orgBlock.description",
+    label: "integrationTools.policy.organization.block",
+  },
 } as const satisfies Record<Confirm["kind"], { title: string; description: string; label: string }>;
+
+/** The tool a confirmation names, for its title (none for « approve all »). */
+const confirmedName = (confirm: Confirm): string =>
+  confirm.kind === "approveAll"
+    ? ""
+    : confirm.kind === "orgApprove"
+      ? confirm.item.name
+      : confirm.name;
 
 /**
  * Wraps the tools table: `children` draws it with the controls, the review follows. Without
@@ -115,9 +156,12 @@ export function IntegrationToolPolicySection({
   tools: readonly CatalogRow[];
   children: (controls: ToolPolicyControls) => ReactNode;
 }) {
-  // Only the space's decisions read the policy: declaring works from the catalog alone.
-  const query = useIntegrationToolPolicy(access?.packageId, access?.review ?? false);
-  const actions = useIntegrationToolPolicyActions(access?.packageId ?? "");
+  // Only the decisions read the policy (the space's read carries the organization's rows too):
+  // declaring works from the catalog alone.
+  const decides = !!access && (access.review || !!access.organization);
+  const query = useIntegrationToolPolicy(access?.packageId, decides);
+  const actions = useIntegrationToolPolicyActions(access?.packageId ?? "", "space");
+  const orgActions = useIntegrationToolPolicyActions(access?.packageId ?? "", "organization");
   if (!access) return children(NO_CONTROLS);
   return (
     <ToolPolicyView
@@ -133,6 +177,18 @@ export function IntegrationToolPolicySection({
       onBlock={actions.block}
       onRevoke={actions.revoke}
       onUnblock={actions.unblock}
+      organization={
+        access.organization
+          ? {
+              pending: orgActions.isPending,
+              isBusy: orgActions.isBusy,
+              onApprove: orgActions.approve,
+              onBlock: orgActions.block,
+              onRevoke: orgActions.revoke,
+              onUnblock: orgActions.unblock,
+            }
+          : undefined
+      }
     >
       {children}
     </ToolPolicyView>
@@ -153,6 +209,7 @@ export function ToolPolicyView({
   onBlock,
   onRevoke,
   onUnblock,
+  organization,
   children,
 }: {
   /** `null`: not read yet. */
@@ -172,12 +229,15 @@ export function ToolPolicyView({
   onBlock: (name: string, onDone: () => void) => void;
   onRevoke: (name: string, onDone: () => void) => void;
   onUnblock: (name: string) => void;
+  /** The organization's writes, offered to a holder of `org-integrations:configure`. */
+  organization?: ToolPolicyWrites;
   children: (controls: ToolPolicyControls) => ReactNode;
 }) {
   const { t } = useTranslation("agents");
   // Blocking, withdrawing an approval and approving many at once change what every agent of the
-  // space may call, like deactivating a package there (which asks): they ask too. Approving one
-  // tool from its review card, whose definition sits beside the button, and unblocking do not.
+  // space may call, like deactivating a package there (which asks): they ask too, and so does any
+  // decision for the whole organization but unblocking. Approving one tool for the space from its
+  // review card, whose definition sits beside the button, and unblocking do not.
   // The target outlives the dialog's close, so its title keeps the name while it fades out.
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -185,20 +245,43 @@ export function ToolPolicyView({
     setConfirm(next);
     setConfirmOpen(true);
   };
-  const decided = review ? policy : null;
-  const items = decided ? reviewItems(tools, decided) : [];
+  const decided = review || organization ? policy : null;
+  const items = review && decided ? reviewItems(tools, decided) : [];
   const approvable = items.flatMap((item) =>
     item.fingerprint === null ? [] : [{ name: item.name, fingerprint: item.fingerprint }],
   );
-  const approved = new Set(decided?.approvals.map((approval) => approval.tool_name));
-  const blocked = new Set(decided?.blocks.map((block) => block.tool_name));
+  // Each level withdraws and lifts its own rows only: a space never lifts the organization's.
+  const namesAt = (rows: readonly { tool_name: string; level: string }[], level: string) =>
+    new Set(rows.filter((row) => row.level === level).map((row) => row.tool_name));
+  const approved = namesAt(decided?.approvals ?? [], "space");
+  const orgApproved = namesAt(decided?.approvals ?? [], "organization");
+  const spaceBlocked = namesAt(decided?.blocks ?? [], "space");
+  const orgBlocked = namesAt(decided?.blocks ?? [], "organization");
+  const blocked = new Set([...spaceBlocked, ...orgBlocked]);
+  const busy = (name: string) => isBusy(name) || (organization?.isBusy(name) ?? false);
   const inCatalog = new Set(tools.map((tool) => tool.name));
   const declarable = new Set(declaration ? declarableTools(tools) : []);
   const toDeclare = [...declarable].filter((name) => !declaration?.declared.has(name));
 
+  const confirmPending = (target: Confirm): boolean => {
+    switch (target.kind) {
+      case "approveAll":
+        return target.items.some((item) => pending("approve", item.name));
+      case "block":
+      case "revoke":
+        return pending(target.kind, target.name);
+      case "orgApprove":
+        return organization?.pending("approve", target.item.name) ?? false;
+      case "orgBlock":
+        return organization?.pending("block", target.name) ?? false;
+      case "orgRevoke":
+        return organization?.pending("revoke", target.name) ?? false;
+    }
+  };
+
   const rowActions = (tool: { name: string }): MenuAction[] => {
     const { name } = tool;
-    const disabled = isBusy(name);
+    const disabled = busy(name);
     const out: MenuAction[] = [];
     if (declaration && declarable.has(name) && !declaration.declared.has(name)) {
       out.push({
@@ -211,40 +294,73 @@ export function ToolPolicyView({
     }
     // Approving lives on the review card only, beside the definition it makes callable.
     if (!decided) return out;
-    if (blocked.has(name)) {
-      out.push({
-        id: "unblock",
-        label: t("integrationTools.policy.unblock"),
-        icon: Unlock,
-        disabled,
-        onSelect: () => onUnblock(name),
-      });
+    if (review) {
+      if (spaceBlocked.has(name)) {
+        out.push({
+          id: "unblock",
+          label: t("integrationTools.policy.unblock"),
+          icon: Unlock,
+          disabled,
+          onSelect: () => onUnblock(name),
+        });
+      }
+      if (approved.has(name)) {
+        out.push({
+          id: "revoke",
+          label: t("integrationTools.policy.revoke"),
+          icon: Undo2,
+          destructive: true,
+          disabled,
+          onSelect: () => ask({ kind: "revoke", name }),
+        });
+      }
+      if (inCatalog.has(name) && !blocked.has(name)) {
+        out.push({
+          id: "block",
+          label: t("integrationTools.policy.block"),
+          icon: Ban,
+          destructive: true,
+          disabled,
+          onSelect: () => ask({ kind: "block", name }),
+        });
+      }
     }
-    if (approved.has(name)) {
-      out.push({
-        id: "revoke",
-        label: t("integrationTools.policy.revoke"),
-        icon: Undo2,
-        destructive: true,
-        disabled,
-        onSelect: () => ask({ kind: "revoke", name }),
-      });
-    }
-    if (inCatalog.has(name) && !blocked.has(name)) {
-      out.push({
-        id: "block",
-        label: t("integrationTools.policy.block"),
-        icon: Ban,
-        destructive: true,
-        disabled,
-        onSelect: () => ask({ kind: "block", name }),
-      });
+    if (organization) {
+      if (orgBlocked.has(name)) {
+        out.push({
+          id: "orgUnblock",
+          label: t("integrationTools.policy.organization.unblock"),
+          icon: Unlock,
+          disabled,
+          onSelect: () => organization.onUnblock(name),
+        });
+      }
+      if (orgApproved.has(name)) {
+        out.push({
+          id: "orgRevoke",
+          label: t("integrationTools.policy.organization.revoke"),
+          icon: Undo2,
+          destructive: true,
+          disabled,
+          onSelect: () => ask({ kind: "orgRevoke", name }),
+        });
+      }
+      if (inCatalog.has(name) && !orgBlocked.has(name)) {
+        out.push({
+          id: "orgBlock",
+          label: t("integrationTools.policy.organization.block"),
+          icon: Ban,
+          destructive: true,
+          disabled,
+          onSelect: () => ask({ kind: "orgBlock", name }),
+        });
+      }
     }
     return out;
   };
   const controls: ToolPolicyControls = {
     rowActions,
-    isBusy,
+    isBusy: busy,
     listActions:
       declaration && toDeclare.length > 0
         ? [
@@ -259,7 +375,11 @@ export function ToolPolicyView({
         : [],
     extraRows: [...blocked]
       .filter((name) => !inCatalog.has(name))
-      .map((name) => ({ name, status: "blocked" as const })),
+      .map((name) => ({
+        name,
+        status: "blocked" as const,
+        blocked_at: orgBlocked.has(name) ? ("organization" as const) : ("space" as const),
+      })),
   };
 
   return (
@@ -280,7 +400,7 @@ export function ToolPolicyView({
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={approvable.some((item) => isBusy(item.name))}
+                disabled={approvable.some((item) => busy(item.name))}
                 onClick={() => ask({ kind: "approveAll", items: approvable })}
                 data-testid="tool-approve-all"
               >
@@ -336,12 +456,12 @@ export function ToolPolicyView({
                           )}
                         </div>
                       </div>
-                      <div className="flex shrink-0 gap-2">
+                      <div className="flex shrink-0 flex-wrap gap-2">
                         {fingerprint !== null && (
                           <Button
                             type="button"
                             size="sm"
-                            disabled={isBusy(item.name)}
+                            disabled={busy(item.name)}
                             aria-label={t("integrationTools.policy.aria.approve", {
                               name: item.name,
                             })}
@@ -351,11 +471,28 @@ export function ToolPolicyView({
                             {t("integrationTools.policy.approve")}
                           </Button>
                         )}
+                        {organization && fingerprint !== null && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={busy(item.name)}
+                            aria-label={t("integrationTools.policy.aria.orgApprove", {
+                              name: item.name,
+                            })}
+                            onClick={() =>
+                              ask({ kind: "orgApprove", item: { name: item.name, fingerprint } })
+                            }
+                          >
+                            {organization.pending("approve", item.name) && <Spinner />}
+                            {t("integrationTools.policy.organization.approve")}
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           size="sm"
                           variant="outline"
-                          disabled={isBusy(item.name)}
+                          disabled={busy(item.name)}
                           aria-label={t("integrationTools.policy.aria.block", { name: item.name })}
                           onClick={() => ask({ kind: "block", name: item.name })}
                         >
@@ -382,23 +519,28 @@ export function ToolPolicyView({
         onClose={() => setConfirmOpen(false)}
         title={t(CONFIRM_KEYS[confirm?.kind ?? "block"].title, {
           count: confirm?.kind === "approveAll" ? confirm.items.length : undefined,
-          name: confirm && confirm.kind !== "approveAll" ? confirm.name : "",
+          name: confirm ? confirmedName(confirm) : "",
         })}
         description={t(CONFIRM_KEYS[confirm?.kind ?? "block"].description)}
         confirmLabel={t(CONFIRM_KEYS[confirm?.kind ?? "block"].label)}
-        isPending={
-          confirm?.kind === "approveAll"
-            ? confirm.items.some((item) => pending("approve", item.name))
-            : confirm
-              ? pending(confirm.kind, confirm.name)
-              : false
-        }
+        isPending={confirm ? confirmPending(confirm) : false}
         onConfirm={() => {
           if (!confirm) return;
           const close = () => setConfirmOpen(false);
-          if (confirm.kind === "approveAll") onApprove(confirm.items, close);
-          else if (confirm.kind === "block") onBlock(confirm.name, close);
-          else onRevoke(confirm.name, close);
+          switch (confirm.kind) {
+            case "approveAll":
+              return onApprove(confirm.items, close);
+            case "block":
+              return onBlock(confirm.name, close);
+            case "revoke":
+              return onRevoke(confirm.name, close);
+            case "orgApprove":
+              return organization?.onApprove([confirm.item], close);
+            case "orgBlock":
+              return organization?.onBlock(confirm.name, close);
+            case "orgRevoke":
+              return organization?.onRevoke(confirm.name, close);
+          }
         }}
       />
     </div>

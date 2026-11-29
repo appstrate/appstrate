@@ -3,7 +3,11 @@
 import { describe, expect, it } from "bun:test";
 import { installThemeEnv } from "../../../test/theme-env.ts";
 import type { ToolPolicy } from "../../../lib/integration-tool-policy.ts";
-import type { ToolDeclaration, ToolPolicyControls } from "../integration-tool-policy-section.tsx";
+import type {
+  ToolDeclaration,
+  ToolPolicyControls,
+  ToolPolicyWrites,
+} from "../integration-tool-policy-section.tsx";
 
 installThemeEnv();
 
@@ -20,17 +24,20 @@ type Row = {
   status?: "available" | "missing" | "pending" | "blocked";
   origin?: "declared" | "approved" | "listed";
 };
-const approval = (name: string, fingerprint: string, definition = {}) => ({
+type Level = "space" | "organization";
+const approval = (name: string, fingerprint: string, definition = {}, level: Level = "space") => ({
   tool_name: name,
   fingerprint,
   definition,
   approved_by: null,
   approved_at: "2026-11-01T00:00:00.000Z",
+  level,
 });
-const blocked = (name: string) => ({
+const blocked = (name: string, level: Level = "space") => ({
   tool_name: name,
   blocked_by: null,
   blocked_at: "2026-11-02T00:00:00.000Z",
+  level,
 });
 const empty: ToolPolicy = { listed: [], approvals: [], blocks: [] };
 
@@ -44,6 +51,7 @@ function view(
     pending?: (action: string, name: string) => boolean;
     onApprove?: (items: { name: string; fingerprint: string }[]) => void;
     onUnblock?: (name: string) => void;
+    organization?: ToolPolicyWrites;
   } = {},
 ) {
   let controls!: ToolPolicyControls;
@@ -63,6 +71,7 @@ function view(
       onBlock={noop}
       onRevoke={noop}
       onUnblock={options.onUnblock ?? noop}
+      organization={options.organization}
     >
       {(c) => {
         controls = c;
@@ -265,7 +274,7 @@ describe("ToolPolicyView row actions", () => {
 
   it("keeps a block the catalog no longer carries as a row to unblock", () => {
     const { controls, ids } = view(policy, tools);
-    expect(controls.extraRows).toEqual([{ name: "gone", status: "blocked" }]);
+    expect(controls.extraRows).toEqual([{ name: "gone", status: "blocked", blocked_at: "space" }]);
     expect(ids("gone")).toEqual(["unblock"]);
   });
 
@@ -285,6 +294,87 @@ describe("ToolPolicyView row actions", () => {
   it("offers no decision to a reader who cannot configure, nor before the policy is read", () => {
     expect(view(policy, tools, { review: false }).ids("waiting")).toEqual([]);
     expect(view(null, tools).ids("waiting")).toEqual([]);
+  });
+});
+
+describe("ToolPolicyView organization level", () => {
+  const orgWrites = (calls: string[] = []): ToolPolicyWrites => ({
+    pending: () => false,
+    isBusy: () => false,
+    onApprove: (items) => calls.push(`approve:${items.map((i) => i.name).join(",")}`),
+    onBlock: (name) => calls.push(`block:${name}`),
+    onRevoke: (name) => calls.push(`revoke:${name}`),
+    onUnblock: (name) => calls.push(`unblock:${name}`),
+  });
+  const policy: ToolPolicy = {
+    listed: [{ name: "waiting", fingerprint: "w", definition: {} }],
+    approvals: [approval("org_ok", "o", {}, "organization"), approval("both", "b")],
+    blocks: [
+      blocked("org_shut", "organization"),
+      blocked("space_shut"),
+      blocked("org_gone", "organization"),
+    ],
+  };
+  const tools: Row[] = [
+    { name: "waiting", status: "pending", origin: "listed" },
+    { name: "org_ok", status: "available", origin: "approved" },
+    { name: "both", status: "available", origin: "approved" },
+    { name: "org_shut", status: "blocked", origin: "listed" },
+    { name: "space_shut", status: "blocked", origin: "listed" },
+  ];
+
+  it("offers a space reader no deed on the organization's rows", () => {
+    const { ids } = view(policy, tools);
+    // The organization's block and approval are not the space's to lift or withdraw.
+    expect(ids("org_shut")).toEqual([]);
+    expect(ids("org_ok")).toEqual(["block"]);
+    expect(ids("space_shut")).toEqual(["unblock"]);
+    expect(ids("both")).toEqual(["revoke", "block"]);
+  });
+
+  it("offers a holder of org-integrations:configure the organization's deeds beside the space's", () => {
+    const { ids } = view(policy, tools, { organization: orgWrites() });
+    expect(ids("org_shut")).toEqual(["orgUnblock"]);
+    expect(ids("org_ok")).toEqual(["block", "orgRevoke", "orgBlock"]);
+    expect(ids("space_shut")).toEqual(["unblock", "orgBlock"]);
+    expect(ids("waiting")).toEqual(["block", "orgBlock"]);
+  });
+
+  it("offers the organization's deeds alone to a reader who cannot decide for the space", () => {
+    const { ids, html } = view(policy, tools, { review: false, organization: orgWrites() });
+    expect(ids("waiting")).toEqual(["orgBlock"]);
+    expect(ids("org_shut")).toEqual(["orgUnblock"]);
+    expect(html).not.toContain('data-testid="tool-review-waiting"');
+  });
+
+  it("lifts the organization's block by name, through the organization's writes", () => {
+    const calls: string[] = [];
+    const { controls } = view(policy, tools, { organization: orgWrites(calls) });
+    controls.rowActions({ name: "org_shut" })[0]!.onSelect?.();
+    expect(calls).toEqual(["unblock:org_shut"]);
+  });
+
+  it("keeps an organization block the catalog no longer carries as a row shown as the organization's", () => {
+    const { controls, ids } = view(policy, tools, { organization: orgWrites() });
+    expect(controls.extraRows).toEqual([
+      { name: "org_gone", status: "blocked", blocked_at: "organization" },
+    ]);
+    expect(ids("org_gone")).toEqual(["orgUnblock"]);
+  });
+
+  it("puts « Approuver pour l'organisation » on a review card, for the organization's holder only", () => {
+    const aria = 'aria-label="Approuver waiting pour l’organisation"';
+    expect(view(policy, tools, { organization: orgWrites() }).html).toContain(aria);
+    expect(view(policy, tools).html).not.toContain(aria);
+  });
+
+  it("locks a row while the organization's write on it is in flight", () => {
+    const { controls } = view(policy, tools, {
+      organization: { ...orgWrites(), isBusy: (name) => name === "waiting" },
+    });
+    expect(controls.isBusy("waiting")).toBe(true);
+    expect(controls.rowActions({ name: "waiting" }).every((action) => action.disabled)).toBe(true);
+    expect(controls.isBusy("org_ok")).toBe(false);
   });
 });
 

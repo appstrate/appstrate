@@ -217,6 +217,8 @@ export function IntegrationSettings({
       ? {
           packageId,
           review: spaceLine && detail.active && can("integrations:configure"),
+          // The organization's decisions hold in every space, whichever one the page is read in.
+          organization: spaceLine && can("org-integrations:configure"),
           banner: spaceBanner(canConfigure && overview, spaceLine),
         }
       : undefined;

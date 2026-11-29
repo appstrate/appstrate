@@ -92,6 +92,7 @@ export function IntegrationToolsSection({
       status: tool.status,
       origin: tool.origin,
       modified: tool.modified,
+      blocked_at: tool.blocked_at,
     })),
     ...(policies ?? [])
       .filter((policy) => !tools.some((tool) => tool.name === policy.name))
