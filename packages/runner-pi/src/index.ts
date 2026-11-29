@@ -63,6 +63,8 @@ export {
 export type { Api, Model, Message, ExtensionAPI, ExtensionFactory } from "./pi-sdk.ts";
 export type { PiSdkAgentSessionEvent, PiSdkAssistantMessageEvent, PiSdkUsage } from "./pi-sdk.ts";
 
+export { completeText, type CompleteTextInput } from "./one-shot.ts";
+
 export { bundleMemberDir, prepareBundleForPi } from "./bundle-extensions.ts";
 
 export { INLINE_IMAGE_BUDGET_BYTES } from "./inline-image-budget.ts";
