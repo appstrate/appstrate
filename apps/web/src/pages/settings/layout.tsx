@@ -6,10 +6,11 @@ import { requestScopeChange } from "../../hooks/use-unsaved-changes";
  * One shell for two dialogs: Settings (organization and workspace scopes) and
  * Preferences (the caller's own account, `/preferences`).
  *
- * Each scope is its own menu section in its dialog's rail; organization and
- * workspace carry their context selector. Settings' rail ends on a link to
- * Preferences. The keyed content outlet prevents data from the previous scope
- * flashing after a context switch.
+ * Each scope is its own menu section in its dialog's rail; only the workspace
+ * scope carries a context selector, the organization scope being the current
+ * organization. Settings' rail ends on a link to Preferences. The keyed
+ * content outlet prevents data from the previous scope flashing after a
+ * context switch.
  *
  * On a phone the two panes do not fit, and the rail is a page instead: a
  * scope's index lists the sections (the list-detail pattern iOS and Material
@@ -21,7 +22,7 @@ import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
 import { ChevronLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { spaceLabel } from "../../lib/space-label";
-import { orgTile, spaceTile } from "../../lib/identity-tile-props";
+import { spaceTile } from "../../lib/identity-tile-props";
 import { AppVersion } from "../../components/app-version";
 import { SettingsHeading } from "../../components/settings/settings-heading";
 import { SettingsPageActionTargetProvider } from "../../components/settings/settings-page-actions";
@@ -39,7 +40,6 @@ import { useSpaceSwitcher, useCurrentSpaceId } from "../../hooks/use-current-spa
 import { isSpaceEnterable } from "../../lib/space-lists";
 import { useOrg } from "../../hooks/use-org";
 import { useViewer } from "../../hooks/use-viewer";
-import { useLandAfterOrgSwitch } from "../../lib/modal-route";
 import { overlayIntent } from "../../lib/overlay-chunks";
 import {
   isSettingsIndex,
@@ -69,7 +69,6 @@ const RAIL_PLACEHOLDER: { scope: SettingsScope; labelKey: string; rows: number }
 
 interface ScopeNavigationProps {
   section: UnifiedSettingsSection;
-  separated: boolean;
   activeItem?: UnifiedSettingsNavItem;
   contextSelector?: ReactNode;
   label: (key: string) => string;
@@ -79,14 +78,13 @@ interface ScopeNavigationProps {
 
 function ScopeNavigation({
   section,
-  separated,
   activeItem,
   contextSelector,
   label,
   asList,
 }: ScopeNavigationProps) {
   return (
-    <RailGroup title={label(section.labelKey)} separated={separated}>
+    <RailGroup title={label(section.labelKey)}>
       {contextSelector}
       <nav className="mt-1.5 flex flex-col gap-0.5" aria-label={label(section.labelKey)}>
         {section.items.map((item) => (
@@ -114,8 +112,7 @@ function useSectionListIsPage(): boolean {
 export function UnifiedSettingsLayout() {
   const { t } = useTranslation(["settings", "common"]);
   const location = useLocation();
-  const landAfterOrgSwitch = useLandAfterOrgSwitch();
-  const { currentOrg, orgs, switchOrg } = useOrg();
+  const { currentOrg } = useOrg();
   const { data: spaces = [] } = useSpaces();
   const viewer = useViewer();
   const spaceId = useCurrentSpaceId();
@@ -157,25 +154,6 @@ export function UnifiedSettingsLayout() {
       : [],
   );
 
-  // The space of the next organization is `useSpaceResolver`'s pick: its
-  // remembered one for this account, else its default.
-  const organizationSelector = (
-    <ContextSelector
-      value={currentOrg?.id ?? ""}
-      label={label("unifiedSettings.organizationSelector")}
-      options={orgs.map((org) => ({
-        id: org.id,
-        name: org.name,
-        tile: orgTile(org),
-      }))}
-      onValueChange={(id) => {
-        requestScopeChange(() => {
-          switchOrg(id);
-          landAfterOrgSwitch();
-        });
-      }}
-    />
-  );
   const workspaceSelector = (
     <ContextSelector
       value={spaceId ?? ""}
@@ -192,19 +170,18 @@ export function UnifiedSettingsLayout() {
     />
   );
   const selectors: Partial<Record<SettingsScope, ReactNode>> = {
-    organization: organizationSelector,
     workspace: workspaceSelector,
   };
   // The groups and the rail's foot: beside the page from `md` up, the page itself on a phone.
   const sectionList = (asList: boolean) => (
     <>
-      <div className="flex-1">
+      {/* One run of groups, no rule between them: a group's title marks its scope. */}
+      <div className="flex-1 [&>section+section]:pt-0">
         {ready
-          ? sections.map((section, index) => (
+          ? sections.map((section) => (
               <ScopeNavigation
                 key={section.scope}
                 section={section}
-                separated={index > 0}
                 activeItem={activeItem}
                 contextSelector={selectors[section.scope]}
                 label={label}
@@ -213,8 +190,8 @@ export function UnifiedSettingsLayout() {
             ))
           : // Entries are gated per space, so none exists until the permissions
             // land: hold each group's place rather than insert rows later.
-            inSurface(RAIL_PLACEHOLDER, surface).map((group, index) => (
-              <RailGroup key={group.scope} title={label(group.labelKey)} separated={index > 0}>
+            inSurface(RAIL_PLACEHOLDER, surface).map((group) => (
+              <RailGroup key={group.scope} title={label(group.labelKey)}>
                 {selectors[group.scope]}
                 <div className="mt-1.5 flex flex-col gap-0.5" aria-hidden>
                   {Array.from({ length: group.rows }, (_, i) => (

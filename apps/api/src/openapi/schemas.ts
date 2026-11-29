@@ -2416,7 +2416,7 @@ export const schemas = {
         type: "string",
         enum: [...MODEL_CONFIG_PROVIDED_BY],
         description:
-          "Whose connections serve its models. `organization` — the organization's connections, for every caller; `members` — each member's own connection, for that member only: schedules, API keys and end users cannot use its models, which never back an alias or the organization default. A connection of the other side serves nothing (`serves_model_ids: []`).",
+          "Whose connections serve its models. `organization` — the organization's connections, for every caller; `members` — each member's own connection, for that member only: schedules, API keys and end users cannot use its models, which never back an alias (one may be the organization default, refused to those callers). A connection of the other side serves nothing (`serves_model_ids: []`).",
       },
       accepts: {
         type: "array",
@@ -2459,7 +2459,7 @@ export const schemas = {
         type: ["integer", "null"],
         minimum: 0,
         description:
-          "The number of enabled schedules of an agent active in their space whose effective model — their own model override, else the agent's model in that space — is a model of this configuration (a schedule of an agent switched off in its space is excluded); `null` unless the caller holds `model-provider-credentials:read`.",
+          "The number of enabled schedules of an agent active in their space whose effective model — their own model override, else the agent's model in that space, else the organization default — is a model of this configuration (a schedule of an agent switched off in its space is excluded); `null` unless the caller holds `model-provider-credentials:read`.",
       },
       model_count: { type: "integer", minimum: 0 },
       createdAt: { type: "string", format: "date-time" },

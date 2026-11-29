@@ -8,7 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Operators
 
-- `deploy/docker-compose.yml` gains a one-shot service, `appstrate-data-scripts`, between `appstrate-migrate` and the platform (#2461). With `MIGRATIONS_DATA_SCRIPTS` unset — production — it exits at once and nothing changes: a pending one-off data script still makes boot refuse until an operator runs it. A deployment whose data is disposable (staging) sets `MIGRATIONS_DATA_SCRIPTS=apply` to have each pending script applied before the platform starts (`docs/deployment/STAGING.md`). A compose file copied from an older release keeps working without it.
+- `deploy/docker-compose.yml` gains a one-shot service, `appstrate-data-scripts`, between `appstrate-migrate` and the platform (#2461). With `MIGRATIONS_DATA_SCRIPTS` unset — production — it exits at once and nothing changes: a pending one-off data script still makes boot refuse until an operator runs it. A deployment whose data is disposable (staging) sets `MIGRATIONS_DATA_SCRIPTS=apply-disposable-data` to have each pending script applied before the platform starts (`docs/deployment/STAGING.md`). A compose file copied from an older release keeps working without it.
+
+### Upgrade and client changes
+
+- A model of a `members` configuration may now be the organization default (#2464). `PUT /api/models/default` accepts it (`model_org_connection_required` is answered for an `organization` configuration only), and `PATCH /api/model-configs/{id}` no longer refuses `provided_by: members` on the configuration holding the default: `model_config_holds_default_model` is retired. Each member is served the default by their own connection; schedules, API keys and end users relying on it are refused with `409 model_credential_required`. `pinned_schedule_count` now also counts the enabled schedules whose effective model falls back to the organization default.
 
 ## [1.0.0-beta.72] - 2026-11-29
 

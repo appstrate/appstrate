@@ -172,6 +172,23 @@ describe("schedule payer — organization credentials only", () => {
     expect(((await res.json()) as { code: string }).code).toBe("model_credential_required");
   });
 
+  it("refuses a schedule falling back to an organization default each member provides, and fails its fire", async () => {
+    // The personal key files the openai configuration as `members`: the default is accepted there.
+    await seedPersonalKey(ctx.user.id);
+    await setDefaultModel(ctx.orgId, await seedGptModel("Each member's default"));
+
+    const res = await postSchedule({});
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { code: string }).code).toBe("model_credential_required");
+
+    // A schedule armed before the default moved there fails at its fire, never served by the
+    // owner's own key.
+    const run = await fireAs(ctx.user.id);
+    expect(run.status).toBe("failed");
+    expect(run.modelCredentialId).toBeNull();
+    await waitForRunPipelineSettled();
+  });
+
   it("accepts a schedule on a model an organization subscription serves, not on one only the caller's own serves", async () => {
     const orgSubscription = await seedOrgModelProviderOAuth({
       orgId: ctx.orgId,

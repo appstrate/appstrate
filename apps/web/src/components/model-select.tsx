@@ -54,7 +54,7 @@ export function ModelSelect({
         credentials: pickerCredentials(credentials ?? [], userId),
         configs,
         canConnect: can("model-provider-credentials:connect"),
-        scheduled,
+        audience: scheduled ? "schedule" : undefined,
       }),
     [models, credentials, userId, configs, can, scheduled],
   );

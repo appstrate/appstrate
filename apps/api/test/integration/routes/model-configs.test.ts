@@ -303,6 +303,39 @@ describe("GET /api/model-configs", () => {
     });
   });
 
+  it("counts the schedules falling back to the organization default on its configuration", async () => {
+    const [a, b] = [
+      await create({ provider_id: "openai" }),
+      await create({ provider_id: "anthropic" }),
+    ];
+    const modelA = await seedOrgModel({ orgId: owner.orgId, configId: a.id, modelId: "gpt-5.5" });
+    const modelB = await seedOrgModel({ orgId: owner.orgId, configId: b.id });
+    await db
+      .update(organizations)
+      .set({ defaultModelId: modelA.id })
+      .where(eq(organizations.id, owner.orgId));
+    const unpinned = await seedPackage({ orgId: owner.orgId, id: "@configs/unpinned" });
+    const pinnedB = await seedPackage({ orgId: owner.orgId, id: "@configs/pinned-b" });
+    await seedSpacePackage(owner.defaultSpaceId, unpinned.id);
+    await seedSpacePackage(owner.defaultSpaceId, pinnedB.id, { modelId: modelB.id });
+    const schedule = (packageId: string, extra: Record<string, unknown> = {}) =>
+      seedSchedule({
+        orgId: owner.orgId,
+        spaceId: owner.defaultSpaceId,
+        packageId,
+        userId: owner.user.id,
+        ...extra,
+      });
+    await schedule(unpinned.id); // falls back to the default: A's
+    await schedule(unpinned.id, { modelIdOverride: modelB.id }); // its own: B's
+    await schedule(pinnedB.id); // the agent's pin: B's
+
+    const byId = new Map((await list()).map((c) => [c.id, c]));
+    // An agent left on the default is not pinned: only its schedule counts.
+    expect(byId.get(a.id)).toMatchObject({ pinned_agent_count: 0, pinned_schedule_count: 1 });
+    expect(byId.get(b.id)).toMatchObject({ pinned_agent_count: 1, pinned_schedule_count: 2 });
+  });
+
   it("lists only the caller's organization", async () => {
     await create({ provider_id: "openai" });
     const other = await createTestContext({ orgSlug: "configs-other" });
@@ -695,7 +728,7 @@ describe("PATCH /api/model-configs/:id — the side", () => {
     });
   }
 
-  it("refuses turning to the members a configuration whose models back an alias, then the default", async () => {
+  it("refuses turning to the members a configuration whose models back an alias, not one holding the default", async () => {
     const config = await create({ provider_id: "openai" });
     const alias = await seedOrgModel({
       orgId: owner.orgId,
@@ -711,22 +744,15 @@ describe("PATCH /api/model-configs/:id — the side", () => {
       code: "model_config_holds_aliases",
       alias_count: 1,
     });
+    expect(await side(config.id)).toBe("organization");
 
     await db.update(orgModels).set({ aliased: false }).where(eq(orgModels.id, alias.id));
     await db
       .update(organizations)
       .set({ defaultModelId: alias.id })
       .where(eq(organizations.id, owner.orgId));
-    const isDefault = await send("PATCH", `${CONFIGS}/${config.id}`, { provided_by: "members" });
-    expect(isDefault.status).toBe(409);
-    expect(await isDefault.json()).toMatchObject({ code: "model_config_holds_default_model" });
-    expect(await side(config.id)).toBe("organization");
-
-    await db
-      .update(organizations)
-      .set({ defaultModelId: null })
-      .where(eq(organizations.id, owner.orgId));
     const accepted = await send("PATCH", `${CONFIGS}/${config.id}`, { provided_by: "members" });
     expect(accepted.status, await accepted.clone().text()).toBe(200);
+    expect(await side(config.id)).toBe("members");
   });
 });

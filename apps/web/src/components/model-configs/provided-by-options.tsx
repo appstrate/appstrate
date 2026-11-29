@@ -28,7 +28,7 @@ const OPTIONS = [
     description: "modelConfigs.side.organization.description",
     consequences: [
       "modelConfigs.side.organization.unattended",
-      "modelConfigs.side.organization.defaultModel",
+      "modelConfigs.side.organization.aliases",
     ],
   },
   {
@@ -37,10 +37,7 @@ const OPTIONS = [
     serves: false,
     label: "modelConfigs.side.members.label",
     description: "modelConfigs.side.members.description",
-    consequences: [
-      "modelConfigs.side.members.unattended",
-      "modelConfigs.side.members.defaultModel",
-    ],
+    consequences: ["modelConfigs.side.members.unattended", "modelConfigs.side.members.aliases"],
   },
 ] as const satisfies readonly {
   value: ProvidedBy;

@@ -575,7 +575,6 @@
   "apiError.model_org_connection_required": "This model has no live organization connection: add one to its configuration.",
   "apiError.connection_provider_mismatch": "This provider does not fit the chosen configuration.",
   "apiError.model_config_provided_by_organization": "This configuration is provided by the organization: a personal connection serves nothing there.",
-  "apiError.model_config_provided_by_members": "This configuration is provided by its members: each connects their own; it takes no organization connection, alias or default.",
-  "apiError.model_config_holds_aliases": "Aliases point at this configuration's models: remove them before letting its members provide it.",
-  "apiError.model_config_holds_default_model": "One of this configuration's models is the organization default: pick another default before letting its members provide it."
+  "apiError.model_config_provided_by_members": "This configuration is provided by its members: each connects their own; it takes no organization connection or alias.",
+  "apiError.model_config_holds_aliases": "Aliases point at this configuration's models: remove them before letting its members provide it."
 }
