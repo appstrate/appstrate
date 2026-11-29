@@ -978,8 +978,12 @@ export function OverlayPanelSkeleton({ list, children }: { list?: boolean; child
   const sectionList = !list && Object.values(SETTINGS_INDEX).some((index) => index === pathname);
   const page = list ? (
     <>
-      {/* The catalogue's kinds as chips, which stand in for its rail on a phone. */}
-      <div className="-mx-6 mb-4 flex gap-1.5 overflow-hidden px-6 md:hidden" aria-hidden>
+      {/* The catalogue's kinds as chips, which stand in for its rail on a phone: in the band,
+          clear of the close control's corner (`pr-14`). */}
+      <div
+        className="absolute inset-x-0 top-0 flex h-[57px] items-center gap-1.5 overflow-hidden px-6 pr-14 md:hidden"
+        aria-hidden
+      >
         {Array.from({ length: 3 }, (_, i) => (
           <Skeleton key={i} className="h-8 w-24 shrink-0 rounded-full" />
         ))}
@@ -1006,7 +1010,7 @@ export function OverlayPanelSkeleton({ list, children }: { list?: boolean; child
       </aside>
       {/* `PanelLayout`'s pane: its band (`py-3` around a `min-h-8` line) leaves 57px above the
           page, whose title row is `mb-6 min-h-9`. */}
-      <div className="min-w-0 flex-1 p-6 pt-[57px]">
+      <div className="relative min-w-0 flex-1 p-6 pt-[57px]">
         {sectionList ? (
           <>
             {/* The settings layout's list of sections (its title is in the band): each group's rows. */}

@@ -527,12 +527,23 @@ export function OrgCatalogueModal({
       active={type === active}
     />
   ));
-  // The kinds on a phone, where the rail is not drawn: a row of chips, each one tap away. A
-  // package opened from the list has its own way back, so the row steps aside there.
+  // The current kind's chip in view: again once the counts land (they widen the chips before
+  // it) and when the row comes back from a package preview.
+  const kindChipsRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    kindChipsRef.current
+      ?.querySelector('[aria-current="page"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active, library, previewed]);
+  // The kinds on a phone, where the rail is not drawn: a row of chips in the band, beside the
+  // close control, so they stay one tap away while the list scrolls. `-ml-6 pl-6` lets them
+  // scroll out under the band's left padding, faded. A package opened from the list has its own
+  // way back, so the row steps aside there.
   const kindChips = (
     <nav
+      ref={kindChipsRef}
       aria-label={t("catalogue.kinds")}
-      className="no-scrollbar scroll-fade-x -mx-6 mb-4 flex gap-1.5 overflow-x-auto px-6"
+      className="no-scrollbar scroll-fade-x -ml-6 flex min-w-0 flex-1 scroll-px-6 gap-1.5 overflow-x-auto pl-6 md:hidden"
     >
       {CATALOGUE_KINDS.map((type) => (
         <KindChip
@@ -563,7 +574,6 @@ export function OrgCatalogueModal({
   return (
     <PanelLayout
       rail={rail}
-      phoneNavigation={previewed ? null : kindChips}
       // Where the reader is, kept in place while the pane scrolls: the kind
       // they are browsing, or the package they opened, with the way back.
       contentHeader={(stuck) =>
@@ -590,14 +600,17 @@ export function OrgCatalogueModal({
             </span>
           </div>
         ) : (
-          <span
-            className={cn(
-              "duration-fast text-sm font-semibold transition-opacity",
-              stuck ? "opacity-100" : "opacity-0",
-            )}
-          >
-            {t(titleKey)}
-          </span>
+          <>
+            {kindChips}
+            <span
+              className={cn(
+                "duration-fast text-sm font-semibold transition-opacity max-md:hidden",
+                stuck ? "opacity-100" : "opacity-0",
+              )}
+            >
+              {t(titleKey)}
+            </span>
+          </>
         )
       }
     >
@@ -774,13 +787,8 @@ function KindChip({
   count?: number;
   children: ReactNode;
 }) {
-  const ref = useRef<HTMLAnchorElement>(null);
-  useEffect(() => {
-    if (current) ref.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [current]);
   return (
     <Link
-      ref={ref}
       to={to}
       aria-current={current ? "page" : undefined}
       className={cn(

@@ -969,7 +969,8 @@ wraps under the title as a whole), the sidebar becomes a sheet, a panel overlay
 covers the page (`OverlayFrame` goes full screen below `sm`), and below `md` its
 rail is not drawn: settings shows the list of sections as a scope's index, each
 page leading back to it from the band (« ‹ Paramètres »), and the catalogue puts
-its kinds in a row of chips above the list (`PanelLayout`'s `phoneNavigation`).
+its kinds in a row of chips in the band, beside the close control (`PanelLayout`'s
+`contentHeader`), so they stay in reach while the list scrolls.
 A rail split inside a page (`AgentDetailSplit`) folds its rail into a menu sheet
 (`PhoneNavigation`). Tabs tighten to `px-2`
 below `sm` (`UnderlineTabList`) so four of them fit 390 px.
