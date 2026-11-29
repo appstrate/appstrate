@@ -86,6 +86,7 @@
     "docker:check": "bash scripts/docker-check.sh",
     "audit:deps": "bun scripts/audit-dependencies.ts",
     "audit:empty-integrations": "bun scripts/audit-empty-integration-selections.ts",
+    "audit:undeclared-tools": "bun scripts/audit-undeclared-tool-selections.ts",
     "audit:storage-orphans": "bun scripts/storage-orphans.ts",
     "bench:chat": "bun scripts/bench/chat/run.ts",
     "bench:chat:compare": "bun scripts/bench/chat/compare.ts",
