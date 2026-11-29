@@ -349,7 +349,7 @@ export const modelsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "The model cannot become the organization default. `model_disabled` — the row is switched off (`enabled: false`), so model resolution skips it. `model_needs_reconnection` — the organization connection that would serve it can no longer be used for inference: reconnect it first. `model_org_connection_required` — no organization connection of its configuration serves it: the default also serves schedules, API keys and end users, which only an organization connection can pay for.",
+            "The model cannot become the organization default. `model_disabled` — the row is switched off (`enabled: false`), so model resolution skips it. `model_needs_reconnection` — the organization connection that would serve it can no longer be used for inference: reconnect it first. `model_org_connection_required` — the model belongs to an `organization` configuration and no organization connection of it serves it. A model of a `members` configuration is accepted: each member serves it with their own connection, and the schedules, API keys and end users relying on the default are refused (`model_credential_required`).",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

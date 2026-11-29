@@ -1530,7 +1530,7 @@ describe("Models API", () => {
       expect(org!.defaultModelId).toBeNull();
     });
 
-    it("refuses as the default a model of a configuration provided by members — 409 model_org_connection_required — though members' keys serve it", async () => {
+    it("accepts as the default a model of a configuration provided by members, served to each member by their own key", async () => {
       const member = await memberContext(ctx, "member");
       const personal = await seedOrgModelProviderKey({
         orgId: ctx.orgId,
@@ -1539,34 +1539,29 @@ describe("Models API", () => {
         ownerUserId: member.user.id,
         createdBy: member.user.id,
       });
-      // The owner holds a personal key too: the default is judged for no payer.
-      await seedOrgModelProviderKey({
-        orgId: ctx.orgId,
-        providerId: "openai",
-        apiKey: "sk-owner",
-        ownerUserId: ctx.user.id,
-        createdBy: ctx.user.id,
-      });
       const model = await seedOrgModel({
         orgId: ctx.orgId,
         configId: personal.configId!,
         modelId: "gpt-5.5",
       });
-      const setDefault = () =>
-        app.request("/api/models/default", {
-          method: "PUT",
-          headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-          body: JSON.stringify({ modelId: model.id }),
-        });
 
-      const refused = await setDefault();
-      expect(refused.status).toBe(409);
-      const body = (await refused.json()) as { code: string; detail: string };
-      expect(body.code).toBe("model_org_connection_required");
-      // Connecting the organization would not help: the configuration is the members'.
-      expect(body.detail).toBe(
-        "This model's configuration is provided by each member: pick a model the organization provides.",
-      );
+      // The owner holds no key of it: nothing is asked of the organization for this side.
+      const res = await app.request("/api/models/default", {
+        method: "PUT",
+        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ modelId: model.id }),
+      });
+      expect(res.status, await res.clone().text()).toBe(200);
+
+      const listed = async (caller: TestContext) => {
+        const list = await app.request("/api/models", { headers: authHeaders(caller) });
+        const { data } = (await list.json()) as {
+          data: { id: string; is_default: boolean; billed_to: string | null }[];
+        };
+        return data.find((m) => m.id === model.id);
+      };
+      expect(await listed(member)).toMatchObject({ is_default: true, billed_to: "user" });
+      expect(await listed(ctx)).toMatchObject({ is_default: true, billed_to: null });
     });
 
     it("answers the Test action with a failed result, not a 404, on a dead model", async () => {
