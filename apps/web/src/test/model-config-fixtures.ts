@@ -20,6 +20,8 @@ export function modelConfigFixture(overrides: Partial<ModelConfigInfo> = {}): Mo
     ],
     org_connection: "active",
     personal_connection_count: 0,
+    pinned_agent_count: 0,
+    pinned_schedule_count: 0,
     own_connection: "none",
     model_count: 1,
     createdAt: CREATED,

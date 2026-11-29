@@ -2393,6 +2393,8 @@ export const schemas = {
       "org_connection",
       "own_connection",
       "personal_connection_count",
+      "pinned_agent_count",
+      "pinned_schedule_count",
       "model_count",
       "createdAt",
       "updatedAt",
@@ -2446,6 +2448,18 @@ export const schemas = {
         minimum: 0,
         description:
           "The number of distinct members holding at least one personal connection of this configuration, whatever its `provided_by` (on one provided by the organization they serve nothing); `null` unless the caller holds `model-provider-credentials:read`.",
+      },
+      pinned_agent_count: {
+        type: ["integer", "null"],
+        minimum: 0,
+        description:
+          "The number of distinct agents a space pins on a model of this configuration (the agent's model in that space); `null` unless the caller holds `model-provider-credentials:read`.",
+      },
+      pinned_schedule_count: {
+        type: ["integer", "null"],
+        minimum: 0,
+        description:
+          "The number of enabled schedules whose effective model — their own model override, else the agent's model in their space — is a model of this configuration; `null` unless the caller holds `model-provider-credentials:read`.",
       },
       model_count: { type: "integer", minimum: 0 },
       createdAt: { type: "string", format: "date-time" },

@@ -33,6 +33,10 @@ import {
   seedOrgModel,
   seedOrgModelProviderKey,
   seedOrgModelProviderOAuth,
+  seedPackage,
+  seedSchedule,
+  seedSpace,
+  seedSpacePackage,
 } from "../../helpers/seed.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { registerModelProvider } from "../../../src/services/model-providers/registry.ts";
@@ -53,6 +57,8 @@ interface ConfigInfo {
   org_connection: "active" | "needs_reconnection" | "none";
   own_connection: "active" | "needs_reconnection" | "none";
   personal_connection_count: number | null;
+  pinned_agent_count: number | null;
+  pinned_schedule_count: number | null;
   model_count: number;
 }
 
@@ -218,6 +224,50 @@ describe("GET /api/model-configs", () => {
     expect((await list(admin))[0]!.personal_connection_count).toBe(1);
     const [forMember] = await list(member);
     expect(forMember).toMatchObject({ id: config.id, personal_connection_count: null });
+  });
+
+  it("counts the agents pinned on its models and the enabled schedules they serve", async () => {
+    const [a, b] = [
+      await create({ provider_id: "openai" }),
+      await create({ provider_id: "anthropic" }),
+    ];
+    const modelA = await seedOrgModel({ orgId: owner.orgId, configId: a.id, modelId: "gpt-5.5" });
+    const modelB = await seedOrgModel({ orgId: owner.orgId, configId: b.id });
+    const team = await seedSpace({ orgId: owner.orgId, name: "Team" });
+    const pinned = await seedPackage({ orgId: owner.orgId, id: "@configs/pinned" });
+    const elsewhere = await seedPackage({ orgId: owner.orgId, id: "@configs/elsewhere" });
+    const unpinned = await seedPackage({ orgId: owner.orgId, id: "@configs/unpinned" });
+    const off = await seedPackage({ orgId: owner.orgId, id: "@configs/off" });
+    // One agent pinned on A in two spaces counts once; one pinned on B is not A's.
+    await seedSpacePackage(owner.defaultSpaceId, pinned.id, { modelId: modelA.id });
+    await seedSpacePackage(team.id, pinned.id, { modelId: modelA.id });
+    await seedSpacePackage(owner.defaultSpaceId, elsewhere.id, { modelId: modelB.id });
+    await seedSpacePackage(owner.defaultSpaceId, unpinned.id);
+    // A switched-off placement serves nothing already: neither it nor its schedules count.
+    await seedSpacePackage(owner.defaultSpaceId, off.id, { modelId: modelA.id, enabled: false });
+    const schedule = (packageId: string, extra: Record<string, unknown> = {}) =>
+      seedSchedule({
+        orgId: owner.orgId,
+        spaceId: owner.defaultSpaceId,
+        packageId,
+        userId: owner.user.id,
+        ...extra,
+      });
+    await schedule(pinned.id); // inherits A: counted
+    await schedule(pinned.id, { modelIdOverride: modelB.id }); // overridden to B
+    await schedule(pinned.id, { enabled: false }); // disabled
+    await schedule(unpinned.id, { modelIdOverride: modelA.id }); // overridden onto A: counted
+    await schedule(off.id); // placement switched off
+
+    const byId = new Map((await list()).map((c) => [c.id, c]));
+    expect(byId.get(a.id)).toMatchObject({ pinned_agent_count: 1, pinned_schedule_count: 2 });
+    expect(byId.get(b.id)).toMatchObject({ pinned_agent_count: 1, pinned_schedule_count: 1 });
+
+    const member = await memberContext(owner, "member");
+    expect((await list(member)).find((c) => c.id === a.id)).toMatchObject({
+      pinned_agent_count: null,
+      pinned_schedule_count: null,
+    });
   });
 
   it("lists only the caller's organization", async () => {

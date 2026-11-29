@@ -27,6 +27,9 @@ import {
   modelProviderCredentials,
   organizations,
   orgModels,
+  schedules,
+  spacePackages,
+  spaces,
   type ModelConfigProvidedBy,
 } from "@appstrate/db/schema";
 import type { ModelConfigConnectionState, ModelConfigInfo } from "@appstrate/shared-types";
@@ -563,10 +566,61 @@ function acceptedProviders(configProviderId: string): ModelConfigInfo["accepts"]
 type DescribeOptions = Pick<ModelCredentialCaller, "readsOrg" | "userId">;
 
 /**
- * The wire shape of these configurations, from three grouped reads. `needs_reconnection` is the
+ * The agents (distinct packages) a switched-on space placement pins on a model of these
+ * configurations, and the enabled schedules whose effective model is one: its override, else its
+ * placement's pin (the scheduler's rule), a switched-off placement excluded. A pin is the text `org_models.id::text`, as the default model's.
+ */
+function pinnedCounts(orgId: string, ids: string[]) {
+  return Promise.all([
+    db
+      .select({ configId: orgModels.configId, n: countDistinct(spacePackages.packageId) })
+      .from(spacePackages)
+      .innerJoin(spaces, and(eq(spaces.id, spacePackages.spaceId), eq(spaces.orgId, orgId)))
+      .innerJoin(orgModels, eq(sql`${orgModels.id}::text`, spacePackages.modelId))
+      .where(
+        and(
+          eq(spacePackages.enabled, true),
+          eq(orgModels.orgId, orgId),
+          inArray(orgModels.configId, ids),
+        ),
+      )
+      .groupBy(orgModels.configId),
+    db
+      .select({ configId: orgModels.configId, n: count(schedules.id) })
+      .from(schedules)
+      .leftJoin(
+        spacePackages,
+        and(
+          eq(spacePackages.spaceId, schedules.spaceId),
+          eq(spacePackages.packageId, schedules.packageId),
+        ),
+      )
+      .innerJoin(
+        orgModels,
+        eq(
+          sql`${orgModels.id}::text`,
+          sql`COALESCE(${schedules.modelIdOverride}, ${spacePackages.modelId})`,
+        ),
+      )
+      .where(
+        and(
+          eq(schedules.orgId, orgId),
+          eq(schedules.enabled, true),
+          // A switched-off placement fires nothing already.
+          or(isNull(spacePackages.enabled), eq(spacePackages.enabled, true)),
+          eq(orgModels.orgId, orgId),
+          inArray(orgModels.configId, ids),
+        ),
+      )
+      .groupBy(orgModels.configId),
+  ]);
+}
+
+/**
+ * The wire shape of these configurations, from grouped reads. `needs_reconnection` is the
  * authority on whether a connection is dead. `personal_connection_count` (the distinct members
- * holding a personal connection of it, whatever its side) is given only to a caller who may read
- * the organization's credentials (`readsOrg`).
+ * holding a personal connection of it, whatever its side) and the pinned agent and schedule
+ * counts are given only to a caller who may read the organization's credentials (`readsOrg`).
  */
 async function describeConfigs(
   orgId: string,
@@ -575,7 +629,7 @@ async function describeConfigs(
 ): Promise<ModelConfigInfo[]> {
   if (configs.length === 0) return [];
   const ids = configs.map((c) => c.id);
-  const [stateRows, personalCounts, modelCounts] = await Promise.all([
+  const [stateRows, personalCounts, modelCounts, [agentPins, schedulePins]] = await Promise.all([
     // The organization's connections and the caller's own: the two states the row reads.
     db
       .select({
@@ -615,6 +669,7 @@ async function describeConfigs(
       .from(orgModels)
       .where(and(eq(orgModels.orgId, orgId), inArray(orgModels.configId, ids)))
       .groupBy(orgModels.configId),
+    options.readsOrg ? pinnedCounts(orgId, ids) : [[], []],
   ]);
   const stateOf = (configId: string, ownerUserId: string | null): ModelConfigConnectionState => {
     const mine = stateRows.filter((c) => c.configId === configId && c.ownerUserId === ownerUserId);
@@ -623,6 +678,8 @@ async function describeConfigs(
   };
   const personalOf = new Map(personalCounts.map((r) => [r.configId, r.members]));
   const modelsOf = new Map(modelCounts.map((r) => [r.configId, r.models]));
+  const agentPinsOf = new Map(agentPins.map((r) => [r.configId, r.n]));
+  const schedulePinsOf = new Map(schedulePins.map((r) => [r.configId, r.n]));
   return configs
     .map((config): ModelConfigInfo => ({
       id: config.id,
@@ -640,6 +697,8 @@ async function describeConfigs(
           ? "none"
           : stateOf(config.id, options.userId),
       model_count: modelsOf.get(config.id) ?? 0,
+      pinned_agent_count: options.readsOrg ? (agentPinsOf.get(config.id) ?? 0) : null,
+      pinned_schedule_count: options.readsOrg ? (schedulePinsOf.get(config.id) ?? 0) : null,
       createdAt: toISORequired(config.createdAt),
       updatedAt: toISORequired(config.updatedAt),
     }))
