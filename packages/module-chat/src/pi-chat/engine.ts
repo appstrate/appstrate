@@ -38,8 +38,6 @@ import {
   type PiCodingAgentSdk,
 } from "@appstrate/runner-pi";
 import { CHAT_TOOL_STEP_BUDGET, CHAT_TURN_DEADLINE_MS } from "@appstrate/core/chat-turn-metadata";
-import type { TokenUsage } from "@appstrate/core/token-usage";
-import { addRequestUsage, piTokenCounts } from "@appstrate/runner-pi/pi-model";
 import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
 import type { InlineRunModel } from "@appstrate/core/run-and-wait-client";
 import { applyOperationIndexPolicy } from "../operation-index.ts";
@@ -60,7 +58,11 @@ import {
   turnContextOf,
   type TurnAnchors,
 } from "./pi-turn-closure.ts";
-import { piChatModelRuntimeOptions, type ResolvedPiChatModelBinding } from "./model-binding.ts";
+import {
+  inlineUsageRecord,
+  piChatModelRuntimeOptions,
+  type ResolvedPiChatModelBinding,
+} from "./model-binding.ts";
 import { loadAttachmentImages, readPromptPdfs, type ReadAttachment } from "./attachment-inputs.ts";
 import { createFileRefusal } from "./file-refusal.ts";
 import { fileDelivery } from "../file-input.ts";
@@ -342,36 +344,23 @@ export function runPiChat(input: PiChatInput): Response {
       // nothing writes nothing.
       const providerCalls: Promise<PiUsage>[] = [];
       const meterTurn = async (): Promise<void> => {
-        const { metering } = modelBinding;
-        if (metering.kind !== "inline" || !providerCalls.length) return;
+        if (modelBinding.metering.kind !== "inline" || !providerCalls.length) return;
         // A stopped turn can close before its last provider stream settles. Only the ledger waits.
-        let usage: TokenUsage = {};
-        for (const call of await Promise.allSettled(providerCalls)) {
-          if (call.status === "fulfilled")
-            usage = addRequestUsage(usage, call.value, metering.cost);
-        }
-        const {
-          input: inputTokens,
-          output: outputTokens,
-          cacheRead,
-          cacheWrite,
-        } = piTokenCounts(usage);
-        if (inputTokens + outputTokens + cacheRead + cacheWrite === 0) return;
-        input.recordUsage({
-          orgId: input.orgId,
-          userId: input.userId,
-          chatSessionId: input.chatSessionId,
-          presetId: input.presetId,
-          modelId: model.id,
-          apiShape: model.api as ChatUsageRecord["apiShape"],
-          inputTokens,
-          outputTokens,
-          cacheReadTokens: cacheRead,
-          cacheWriteTokens: cacheWrite,
-          ...(usage.tiers ? { tiers: usage.tiers } : {}),
-          cost: metering.cost,
-          durationMs: Date.now() - startedAt,
-        });
+        const settled = (await Promise.allSettled(providerCalls)).flatMap((call) =>
+          call.status === "fulfilled" ? [call.value] : [],
+        );
+        const record = inlineUsageRecord(
+          modelBinding,
+          {
+            orgId: input.orgId,
+            userId: input.userId,
+            chatSessionId: input.chatSessionId,
+            presetId: input.presetId,
+          },
+          settled,
+          Date.now() - startedAt,
+        );
+        if (record) input.recordUsage(record);
       };
       try {
         // Show the answering state before the MCP handshake, SDK import and session construction.

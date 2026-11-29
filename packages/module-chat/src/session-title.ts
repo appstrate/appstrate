@@ -21,7 +21,7 @@ import { logger } from "./logger.ts";
 import { uiMessageText } from "./message-text.ts";
 import { applyGeneratedTitle, readSessionTitle, titleFromText } from "./persistence.ts";
 import { notifySessionUpdate } from "./realtime.ts";
-import type { ResolvedPiChatModelBinding } from "./pi-chat/model-binding.ts";
+import { inlineUsageRecord, type ResolvedPiChatModelBinding } from "./pi-chat/model-binding.ts";
 
 export const TITLE_SYSTEM_PROMPT =
   "You write the title of a conversation between a user and an assistant. Reply with the title " +
@@ -129,23 +129,18 @@ export async function titleFirstTurn(
       maxTokens: TITLE_MAX_TOKENS,
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (binding.metering.kind === "inline") {
-      const { input: inputTokens, output, cacheRead, cacheWrite } = result.usage;
-      input.recordUsage({
+    const usage = inlineUsageRecord(
+      binding,
+      {
         orgId: input.orgId,
         userId: input.userId,
         chatSessionId: input.sessionId,
         presetId: input.presetId,
-        modelId: binding.model.id,
-        apiShape: binding.model.api as ChatUsageRecord["apiShape"],
-        inputTokens,
-        outputTokens: output,
-        cacheReadTokens: cacheRead,
-        cacheWriteTokens: cacheWrite,
-        cost: binding.metering.cost,
-        durationMs: Date.now() - startedAt,
-      });
-    }
+      },
+      [result.usage],
+      Date.now() - startedAt,
+    );
+    if (usage) input.recordUsage(usage);
 
     const title = cleanGeneratedTitle(result.text);
     if (title === null) {

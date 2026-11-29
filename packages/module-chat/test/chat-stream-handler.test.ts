@@ -1848,16 +1848,8 @@ describe("handleChatStream", () => {
         ],
       }),
     );
-    const deadline = Date.now() + 8_000;
-    for (;;) {
-      const rows = await db
-        .select({ content: chatMessages.content })
-        .from(chatMessages)
-        .where(eq(chatMessages.sessionId, sessionId));
-      const replies = rows.filter((r) => (r.content as { role?: string }).role === "assistant");
-      if (replies.length >= 2 || Date.now() >= deadline) break;
-      await Bun.sleep(15);
-    }
+    // The turn ran and settled; the title decision is taken before it starts.
+    expect(second.calls).toHaveLength(1);
     await waitForAssistantPersist(sessionId);
     expect(titleCalls).toHaveLength(1);
   }, 20_000);

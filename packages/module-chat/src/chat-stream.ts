@@ -699,9 +699,12 @@ export async function handleChatStream(
   const slot = acquirePiChatSlot();
   if (!slot) throw chatCapacityError();
   const modelBinding = resolution.binding;
-  // Only a subscription turn meters inline, on the subscription its engine spends.
+  // Fire-and-forget metering of what the turn spends inline — only a subscription turn does, on
+  // the subscription its engine spends. Never blocks or fails the turn.
   const subscriptionCredentialId =
     subscription.subscription && "model" in subscription ? subscription.model.credentialId : null;
+  const recordUsage = (record: Omit<ChatUsageRecord, "credentialId">) =>
+    recordTurnUsage({ ...record, credentialId: subscriptionCredentialId }, deps.recordChatUsage);
 
   // Per-turn resumable stream id. It is the key for both the resumable producer
   // (live reconnect) and the stop registry, and is stored on the session as
@@ -837,10 +840,10 @@ export async function handleChatStream(
   // generator skips once the title is no longer the one the message gave.
   const firstMessage = lastMessage;
   const titleTurn =
-    firstMessage && messages.filter((m) => m.role === "user").length === 1
-      ? (titledSessionId: string, assistant: UIMessage) =>
+    sessionId && firstMessage && messages.filter((m) => m.role === "user").length === 1
+      ? (assistant: UIMessage) =>
           generateTitle({
-            sessionId: titledSessionId,
+            sessionId,
             orgId,
             userId: user.id,
             derived: titleCandidate(firstMessage),
@@ -849,11 +852,7 @@ export async function handleChatStream(
             binding: modelBinding,
             presetId: chosen.id,
             mintBearer: mintInferenceAuth,
-            recordUsage: (record) =>
-              recordTurnUsage(
-                { ...record, credentialId: subscriptionCredentialId },
-                deps.recordChatUsage,
-              ),
+            recordUsage,
           })
       : null;
 
@@ -872,7 +871,7 @@ export async function handleChatStream(
               await persistAssistantMessage(sessionId, assistant, preceding);
               // After the reply is stored, off the turn's path: the client's stream does not
               // wait for a title, a graceful shutdown does.
-              if (titleTurn) trackTurn(titleTurn(sessionId, assistant));
+              if (titleTurn) trackTurn(titleTurn(assistant));
             }
           : undefined,
       onSettled: async () => {
@@ -987,13 +986,7 @@ export async function handleChatStream(
         // Decoupled from the request connection (see `generation` above).
         abortSignal: generation.signal,
         onError: (error) => logAndMarkStreamError(error, requestId),
-        // Fire-and-forget metering — never blocks or fails the turn.
-        recordUsage: (record) => {
-          recordTurnUsage(
-            { ...record, credentialId: subscriptionCredentialId },
-            deps.recordChatUsage,
-          );
-        },
+        recordUsage,
       }),
     );
     // Time to the Response object: from the parsed request to the resumable
