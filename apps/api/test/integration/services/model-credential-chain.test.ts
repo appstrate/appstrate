@@ -601,10 +601,10 @@ describe("model resolution — a suspended connection", () => {
     await setSuspended(subscription.id, true);
     await setSuspended(key.id, true);
 
-    expect(await loadModel(ctx.orgId, model, null)).toMatchObject({
-      credentialSource: null,
-      apiKey: "",
-    });
+    const unserved = await loadModel(ctx.orgId, model, null);
+    expect(unserved).toMatchObject({ credentialSource: null, apiKey: "" });
+    // The refusal says to resume, not to connect.
+    expect(() => requireBoundModel(unserved!, null)).toThrow(/is suspended.*resume it/);
     const listed = (await listOrgModels(ctx.orgId, null)).find((m) => m.id === model);
     expect(listed).toMatchObject({ billed_to: null, needs_reconnection: false });
   });
