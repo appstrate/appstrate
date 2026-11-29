@@ -2,6 +2,9 @@
 
 import { useSyncExternalStore } from "react";
 
+/** Tailwind's `md` breakpoint and wider: where a panel overlay draws its rail beside the page. */
+export const MD_AND_UP = "(min-width: 768px)";
+
 /** Tailwind's `lg` breakpoint and wider. */
 export const LG_AND_UP = "(min-width: 1024px)";
 

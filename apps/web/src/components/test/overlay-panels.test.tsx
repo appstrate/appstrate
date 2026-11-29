@@ -24,7 +24,7 @@ describe("panel overlay panes", () => {
 
   it("lay the rail and the page out as the skeleton does", () => {
     const html = render(
-      <PanelLayout title="Réglages" rail={<nav>la-rail</nav>} contentHeader={() => null}>
+      <PanelLayout rail={<nav>la-rail</nav>} contentHeader={() => null}>
         <p>la-page</p>
       </PanelLayout>,
     );

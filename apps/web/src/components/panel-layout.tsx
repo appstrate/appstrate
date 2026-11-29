@@ -20,17 +20,22 @@ import { useLocation } from "react-router-dom";
 import { cn } from "@appstrate/ui/cn";
 import { ScrollArea } from "@appstrate/ui/components/scroll-area";
 import { ErrorBoundary } from "./error-boundary";
-import { PhoneNavigation } from "./phone-navigation";
 import { ViewAsBanner } from "./view-as-banner";
 
 interface PanelLayoutProps {
-  /** Announced to screen readers as the phone menu's title; the visible heading lives in `rail`. */
-  title: string;
   /**
-   * The sections. Below `md` two panes do not fit: the rail moves into a sheet
-   * opened from a Menu button at the top of the content.
+   * The sections, beside the page from `md` up. Below `md` two panes do not
+   * fit and the rail is not drawn: each panel moves between its sections the
+   * way its size calls for, through `phoneNavigation` or its own pages.
    */
   rail: ReactNode;
+  /**
+   * Below `md` only, above the page: the way between sections that stands in
+   * for the rail on a phone (the catalogue's kinds). Settings draws none — its
+   * list of sections is a page of its own, and each page leads back to it from
+   * the band.
+   */
+  phoneNavigation?: ReactNode;
   /**
    * A band at the top of the content pane that STAYS while the pane scrolls.
    *
@@ -45,7 +50,7 @@ interface PanelLayoutProps {
   children: ReactNode;
 }
 
-export function PanelLayout({ title, rail, contentHeader, children }: PanelLayoutProps) {
+export function PanelLayout({ rail, phoneNavigation, contentHeader, children }: PanelLayoutProps) {
   const { pathname } = useLocation();
   const [stuck, setStuck] = useState(false);
   const attach = useCallback((viewport: HTMLDivElement | null) => {
@@ -70,7 +75,7 @@ export function PanelLayout({ title, rail, contentHeader, children }: PanelLayou
       </div>
       {/* Preserve the pane spacing independently of its scroll viewport. */}
       <div aria-hidden className="-mt-12 h-px" />
-      <PhoneNavigation title={title} rail={rail} className="md:hidden" />
+      {phoneNavigation && <div className="md:hidden">{phoneNavigation}</div>}
       {/* A page that crashes takes only the pane down: the rail stays, and
           picking another entry clears the error. */}
       <ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary>
@@ -86,7 +91,7 @@ export function PanelLayout({ title, rail, contentHeader, children }: PanelLayou
           full screen and the rail is gone. A settings table was therefore at
           its most cramped on a tablet rather than on a phone, and clipped 72
           pixels there — the widest overflow measured anywhere in the app.
-          Below `md` the rail moves into the phone's sheet. */}
+          Below `md` the rail is not drawn (`phoneNavigation`). */}
       <aside className="bg-sidebar border-sidebar-border w-56 shrink-0 overflow-y-auto border-r max-md:hidden">
         {rail}
       </aside>

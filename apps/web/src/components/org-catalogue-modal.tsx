@@ -541,7 +541,6 @@ export function OrgCatalogueModal({
 
   return (
     <PanelLayout
-      title={t("common:nav.catalogue")}
       rail={rail}
       // Where the reader is, kept in place while the pane scrolls: the kind
       // they are browsing, or the package they opened, with the way back.
