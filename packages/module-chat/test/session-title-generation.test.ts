@@ -16,6 +16,7 @@ import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
 import { applyGeneratedTitle } from "../src/persistence.ts";
 import {
+  TITLE_MAX_TOKENS,
   TITLE_SYSTEM_PROMPT,
   cleanGeneratedTitle,
   titleFirstTurn,
@@ -147,6 +148,9 @@ describe("titleFirstTurn", () => {
     expect(calls[0]!.systemPrompt).toBe(TITLE_SYSTEM_PROMPT);
     expect(calls[0]!.apiKey).toBe("proxy");
     expect(calls[0]!.headers).toEqual({ authorization: "Bearer minted" });
+    // Room for a model that reasons before it answers (its thinking counts against the cap).
+    expect(calls[0]!.maxTokens).toBe(TITLE_MAX_TOKENS);
+    expect(TITLE_MAX_TOKENS).toBeGreaterThanOrEqual(1_000);
     // Tool parts never reach the prompt.
     expect(calls[0]!.prompt).not.toContain("huge");
     expect(applied).toEqual([["chs_1", "Salut tu peux m'aider", "Planification de la semaine"]]);

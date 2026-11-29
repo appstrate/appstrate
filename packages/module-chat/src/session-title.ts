@@ -30,8 +30,13 @@ export const TITLE_SYSTEM_PROMPT =
 
 /** How much of each side of the exchange the prompt carries. */
 const EXCERPT_CHARS = 1_000;
-/** A cap, not a spend: the answer is a handful of tokens. */
-const TITLE_MAX_TOKENS = 100;
+/**
+ * A cap, not a spend: the title is a handful of tokens. It still leaves room for reasoning: a model
+ * that cannot switch it off (its catalog maps `off` to null, e.g. GLM-5.3-Flash) reasons here too,
+ * and the thinking counts against this cap. At 100, GLM-5.3-Flash stopped on `length` after some
+ * 430 characters of thinking and no text; at 1,000 it answered in about 125 tokens.
+ */
+export const TITLE_MAX_TOKENS = 1_000;
 /** Past this the call is abandoned and the cut title stays. */
 const TITLE_TIMEOUT_MS = 20_000;
 
