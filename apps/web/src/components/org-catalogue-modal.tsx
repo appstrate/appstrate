@@ -17,7 +17,8 @@
  * nothing is « here » (`useHereSpaceId`) and every deed names its space.
  */
 import { PendingButton } from "@/components/app-ui/pending-button";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { LucideIcon } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -531,39 +532,19 @@ export function OrgCatalogueModal({
   const kindChips = (
     <nav
       aria-label={t("catalogue.kinds")}
-      className="no-scrollbar scroll-fade-x -mx-6 mb-6 flex gap-2 overflow-x-auto px-6"
+      className="no-scrollbar scroll-fade-x -mx-6 mb-4 flex gap-1.5 overflow-x-auto px-6"
     >
-      {CATALOGUE_KINDS.map((type) => {
-        const Icon = PACKAGE_TYPE_ICON[type];
-        const current = type === active;
-        const count = library?.packages[type]?.length;
-        return (
-          <Link
-            key={type}
-            to={catalogueListAddress(type, view, location.search)}
-            aria-current={current ? "page" : undefined}
-            className={cn(
-              "inline-flex h-11 shrink-0 items-center gap-2 rounded-full border px-4 text-sm transition-colors",
-              current
-                ? "bg-primary text-primary-foreground border-primary font-medium"
-                : "text-muted-foreground hover:bg-accent hover:text-foreground",
-            )}
-          >
-            <Icon className="size-4 shrink-0" aria-hidden />
-            {t(TITLE_KEY[type])}
-            {count !== undefined && (
-              <span
-                className={cn(
-                  "inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-medium tabular-nums",
-                  current ? "bg-primary-foreground/20" : "bg-muted",
-                )}
-              >
-                {count}
-              </span>
-            )}
-          </Link>
-        );
-      })}
+      {CATALOGUE_KINDS.map((type) => (
+        <KindChip
+          key={type}
+          to={catalogueListAddress(type, view, location.search)}
+          icon={PACKAGE_TYPE_ICON[type]}
+          current={type === active}
+          count={library?.packages[type]?.length}
+        >
+          {t(TITLE_KEY[type])}
+        </KindChip>
+      ))}
     </nav>
   );
   const rail = (
@@ -773,5 +754,55 @@ export function OrgCatalogueModal({
         />
       )}
     </PanelLayout>
+  );
+}
+
+/**
+ * One of the catalogue's kinds on a phone. The current one scrolls into view: a kind reached by
+ * an address or a tap at the row's edge would otherwise stay half hidden behind its fade.
+ */
+function KindChip({
+  to,
+  icon: Icon,
+  current,
+  count,
+  children,
+}: {
+  to: string;
+  icon: LucideIcon;
+  current: boolean;
+  count?: number;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (current) ref.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [current]);
+  return (
+    <Link
+      ref={ref}
+      to={to}
+      aria-current={current ? "page" : undefined}
+      className={cn(
+        // The height of the view switcher below (`CollectionTabs`): a filter row, not a toolbar.
+        "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors",
+        current
+          ? "bg-primary text-primary-foreground border-primary font-medium"
+          : "text-muted-foreground hover:bg-accent hover:text-foreground",
+      )}
+    >
+      <Icon className="size-3.5 shrink-0" aria-hidden />
+      {children}
+      {count !== undefined && (
+        <span
+          className={cn(
+            "inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full px-1 text-[11px] font-medium tabular-nums",
+            current ? "bg-primary-foreground/20" : "bg-muted",
+          )}
+        >
+          {count}
+        </span>
+      )}
+    </Link>
   );
 }

@@ -104,7 +104,7 @@ describe("loading skeletons", () => {
     expect(count(catalogue, "rounded-full")).toBe(3);
     // A settings scope's index: the list of sections on a phone, the page from `md` up.
     const index = render(<OverlayPanelSkeleton />, { initialEntries: ["/org-settings"] });
-    expect(index).toContain('class="md:hidden"');
+    expect(index).toContain('class="-mt-3 md:hidden"');
     expect(index).toContain("h-11");
     expect(index).toContain('<div class="max-md:hidden">');
     // A settings page draws its page alone.

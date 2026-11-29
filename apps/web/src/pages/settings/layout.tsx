@@ -232,7 +232,11 @@ export function UnifiedSettingsLayout() {
           <Link
             to={SETTINGS_INDEX.account}
             {...overlayIntent(SETTINGS_INDEX.account)}
-            className="text-muted-foreground hover:text-foreground text-sm underline-offset-4 hover:underline"
+            className={cn(
+              "text-muted-foreground hover:text-foreground text-sm underline-offset-4 hover:underline",
+              // A touch target in the phone's list, whose rows are 44 px too.
+              asList && "flex min-h-11 items-center",
+            )}
           >
             {label("unifiedSettings.openPreferences")}
           </Link>
@@ -255,7 +259,7 @@ export function UnifiedSettingsLayout() {
       // once the page has scrolled past its own heading — and an opaque surface
       // under the close control, so the page does not scroll beneath it.
       contentHeader={(stuck) => {
-        const name = showsList ? title : activeItem && label(activeItem.labelKey);
+        const name = activeItem && label(activeItem.labelKey);
         return (
           <div className="flex min-w-0 items-center gap-1">
             {/* A page's way back to the list of sections, which the rail is on a phone. */}
@@ -263,35 +267,39 @@ export function UnifiedSettingsLayout() {
               <Button
                 variant="ghost"
                 size="sm"
-                className="-ml-2 shrink-0 gap-0.5 pl-1.5 md:hidden"
+                // A 44 px touch target that leaves the band its height (`min-h-8`), like the close control.
+                className="-my-1.5 -ml-2 h-11 shrink-0 gap-0.5 pl-1.5 md:hidden"
                 render={<Link to={listHref} />}
               >
                 <ChevronLeft />
                 {title}
               </Button>
             )}
-            {name && (
-              <span
-                className={cn(
-                  "duration-fast truncate text-sm font-semibold transition-opacity",
-                  stuck ? "opacity-100" : "opacity-0",
-                  // Beside the way back the name would repeat the page's own title, and the band is narrow.
-                  !showsList && "max-md:hidden",
-                )}
-              >
-                {name}
-              </span>
+            {/* The list of sections is titled in the band itself, beside the close control, the
+                way a phone's navigation bar is: no heading row of its own above the groups. */}
+            {showsList ? (
+              <h2 className="truncate text-base font-semibold">{title}</h2>
+            ) : (
+              name && (
+                <span
+                  className={cn(
+                    "duration-fast truncate text-sm font-semibold transition-opacity",
+                    stuck ? "opacity-100" : "opacity-0",
+                    // Beside the way back the name would repeat the page's own title, and the band is narrow.
+                    "max-md:hidden",
+                  )}
+                >
+                  {name}
+                </span>
+              )
             )}
           </div>
         );
       }}
     >
       {showsList ? (
-        <>
-          <SettingsHeading title={title} />
-          {/* The rail's groups, inset the way the page's content is. */}
-          <div className="-mx-3 flex flex-col">{sectionList(true)}</div>
-        </>
+        // The rail's groups, inset the way the page's content is.
+        <div className="-mx-3 -mt-3 flex flex-col">{sectionList(true)}</div>
       ) : (
         // Until the permissions land no entry is reachable, so none is active yet: hold the
         // title row's place rather than push the page down when it appears.

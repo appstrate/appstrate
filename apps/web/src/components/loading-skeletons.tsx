@@ -930,9 +930,9 @@ export function OverlayPanelSkeleton({ list }: { list?: boolean }) {
   const page = list ? (
     <>
       {/* The catalogue's kinds as chips, which stand in for its rail on a phone. */}
-      <div className="-mx-6 mb-6 flex gap-2 overflow-hidden px-6 md:hidden" aria-hidden>
+      <div className="-mx-6 mb-4 flex gap-1.5 overflow-hidden px-6 md:hidden" aria-hidden>
         {Array.from({ length: 3 }, (_, i) => (
-          <Skeleton key={i} className="h-11 w-28 shrink-0 rounded-full" />
+          <Skeleton key={i} className="h-8 w-24 shrink-0 rounded-full" />
         ))}
       </div>
       <PanelTitleBlock />
@@ -958,9 +958,8 @@ export function OverlayPanelSkeleton({ list }: { list?: boolean }) {
       <div className="min-w-0 flex-1 p-6 pt-[57px]">
         {sectionList ? (
           <>
-            {/* The settings layout's list of sections: its title, then each group's rows. */}
-            <div className="md:hidden" aria-hidden>
-              <PanelTitleBlock />
+            {/* The settings layout's list of sections (its title is in the band): each group's rows. */}
+            <div className="-mt-3 md:hidden" aria-hidden>
               {Array.from({ length: 2 }, (_, group) => (
                 <div key={group} className="py-3">
                   <Skeleton className="mb-2 h-3 w-24" />
