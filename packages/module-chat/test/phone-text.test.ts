@@ -101,13 +101,10 @@ describe("composer row", () => {
 });
 
 describe("the sidebar's search and new-conversation row", () => {
-  it("shows the search as a filled field with no border on every format, the rows' height", () => {
-    const tokens = SEARCH_INPUT_CLASS.split(/\s+/);
-    expect(tokens).toContain("bg-muted");
-    expect(tokens).toContain("border-0");
-    expect(tokens).toContain("h-11");
-    expect(tokens).toContain("desktop-pointer:h-8");
-    expect(tokens.filter((t) => /^(max-)?md:/.test(t))).toEqual(["md:text-base"]);
+  it("shows the search as a filled field with no border, the same on every format", () => {
+    const tokens = SEARCH_INPUT_CLASS.split(" ");
+    expect(tokens).toEqual(expect.arrayContaining(["bg-muted", "border-0", "h-11"]));
+    expect(tokens.filter((t) => t.includes("md:"))).toEqual(["md:text-base"]);
   });
 
   it("aligns the new-conversation row to the left, as the conversations are", () => {

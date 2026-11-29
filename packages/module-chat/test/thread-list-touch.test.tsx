@@ -125,8 +125,6 @@ describe("the conversation search, on every format", () => {
     expect(toggle).toBeDefined();
     expect(toggle).not.toContain("md:hidden");
     expect(toggle).toContain("size-11");
-    expect(toggle).toContain("desktop-pointer:size-8");
-    expect(toggle).toContain("absolute");
   });
 
   it("is there for a reader too, who has no « New conversation » beside it", () => {

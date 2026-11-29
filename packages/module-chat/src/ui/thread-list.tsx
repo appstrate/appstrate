@@ -97,7 +97,6 @@ import { readCollapsedGroups, setGroupFolded } from "./collapsed-groups.ts";
 import { ConversationGroupSkeleton } from "./conversation-skeleton.tsx";
 import { groupSessionsByDate, type SessionGroupKey } from "./session-groups.ts";
 import {
-  NEW_CONVERSATION_BESIDE_SEARCH_CLASS,
   NEW_CONVERSATION_CLASS,
   NEW_CONVERSATION_ICON_CLASS,
   SEARCH_TOGGLE_CLASS,
@@ -201,7 +200,7 @@ export function ChatConversationList({
   const hasAny = (base.data?.length ?? 0) > 0;
   // Shown while the list loads too, as most lists have rows: the rows must not move down on load.
   const showSearch = base.isLoading || hasAny || input !== "";
-  // Gone once the field shows: it carries its own magnifier. A typed term keeps the field open.
+  // Gone once the field shows: it carries its own magnifier.
   const showSearchToggle = showSearch && !searchOpen;
 
   const row = (s: SessionSummary) => (
@@ -217,8 +216,7 @@ export function ChatConversationList({
   );
   return (
     <>
-      {/* Starting a conversation is a write: a reader only rereads its own, and still gets the
-          magnifier that unfolds the search. */}
+      {/* Starting a conversation is a write: a reader gets the magnifier alone. */}
       {(canWrite || showSearchToggle) && (
         <SidebarGroup className="pb-0">
           <SidebarMenu>
@@ -227,10 +225,7 @@ export function ChatConversationList({
                 <SidebarMenuButton
                   onClick={() => select?.(null)}
                   tooltip={t("threads.new")}
-                  className={cn(
-                    NEW_CONVERSATION_CLASS,
-                    showSearchToggle && NEW_CONVERSATION_BESIDE_SEARCH_CLASS,
-                  )}
+                  className={NEW_CONVERSATION_CLASS}
                 >
                   {/* A phone's row has its icon in a round tile, as the rows below it have theirs. */}
                   <span className={NEW_CONVERSATION_ICON_CLASS}>
@@ -263,43 +258,39 @@ export function ChatConversationList({
         </SidebarGroup>
       )}
       {showSearch && searchOpen && (
-        <div className="px-2 pt-2 pb-1 group-data-[collapsible=icon]:hidden">
-          {/* The icons are centred on the field, not on the padded box around it. */}
-          <div className="relative">
-            <SearchIcon className="text-sidebar-foreground/50 desktop-pointer:left-2 desktop-pointer:size-3.5 pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2" />
-            <SidebarInput
-              ref={searchField}
-              type="search"
-              value={input}
-              maxLength={SEARCH_MAX_LENGTH}
-              placeholder={t("threads.search.placeholder")}
-              aria-label={t("threads.search.placeholder")}
-              onChange={(event) => setInput(event.target.value)}
-              // An empty field folds back into its magnifier.
-              onBlur={() => input === "" && setSearchOpen(false)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && input !== "") {
-                  event.preventDefault();
-                  setInput("");
-                }
-              }}
-              className={SEARCH_INPUT_CLASS}
-            />
-            {/* Clears the field and folds it back into its magnifier. */}
-            <button
-              type="button"
-              aria-label={t(input !== "" ? "threads.search.clear" : "threads.search.close")}
-              title={t(input !== "" ? "threads.search.clear" : "threads.search.close")}
-              data-testid="chat-search-clear"
-              onClick={() => {
+        <div className="relative mx-2 mt-2 mb-1 group-data-[collapsible=icon]:hidden">
+          <SearchIcon className="text-sidebar-foreground/50 desktop-pointer:left-2 desktop-pointer:size-3.5 pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2" />
+          <SidebarInput
+            ref={searchField}
+            type="search"
+            value={input}
+            maxLength={SEARCH_MAX_LENGTH}
+            placeholder={t("threads.search.placeholder")}
+            aria-label={t("threads.search.placeholder")}
+            onChange={(event) => setInput(event.target.value)}
+            // An empty field folds back into its magnifier.
+            onBlur={() => input === "" && setSearchOpen(false)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && input !== "") {
+                event.preventDefault();
                 setInput("");
-                setSearchOpen(false);
-              }}
-              className="text-sidebar-foreground/70 hover:text-sidebar-foreground desktop-pointer:right-1.5 desktop-pointer:p-0.5 absolute top-1/2 right-0.5 -translate-y-1/2 rounded-md p-3.5"
-            >
-              <XIcon className="desktop-pointer:size-3.5 size-4" />
-            </button>
-          </div>
+              }
+            }}
+            className={SEARCH_INPUT_CLASS}
+          />
+          <button
+            type="button"
+            aria-label={t(input !== "" ? "threads.search.clear" : "threads.search.close")}
+            title={t(input !== "" ? "threads.search.clear" : "threads.search.close")}
+            data-testid="chat-search-clear"
+            onClick={() => {
+              setInput("");
+              setSearchOpen(false);
+            }}
+            className="text-sidebar-foreground/70 hover:text-sidebar-foreground desktop-pointer:right-1.5 desktop-pointer:p-0.5 absolute top-1/2 right-0.5 -translate-y-1/2 rounded-md p-3.5"
+          >
+            <XIcon className="desktop-pointer:size-3.5 size-4" />
+          </button>
         </div>
       )}
       <SidebarGroup

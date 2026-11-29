@@ -18,7 +18,6 @@ import {
   COMPOSER_SEND_CLASS,
   COMPOSER_TOOLS_CLASS,
   DISCLAIMER_CLASS,
-  NEW_CONVERSATION_BESIDE_SEARCH_CLASS,
   NEW_CONVERSATION_CLASS,
   NEW_CONVERSATION_ICON_CLASS,
   SEARCH_TOGGLE_CLASS,
@@ -175,8 +174,7 @@ export function ConversationGroupSkeleton({ dated }: { dated: boolean }) {
 /**
  * `ChatConversationList` while the host has not mounted it yet (its permissions and chunk load):
  * a writer's list as it loads, the one that has « Nouvelle conversation » — that row real (the
- * surface's primary action), disabled, with the search's magnifier beside it; then the rows under a
- * date group's label.
+ * surface's primary action), disabled, with its magnifier; then the rows under a date group's label.
  */
 export function ConversationListSkeleton({ newConversation }: { newConversation: string }) {
   return (
@@ -187,7 +185,7 @@ export function ConversationListSkeleton({ newConversation }: { newConversation:
             <SidebarMenuButton
               disabled
               tooltip={newConversation}
-              className={cn(NEW_CONVERSATION_CLASS, NEW_CONVERSATION_BESIDE_SEARCH_CLASS)}
+              className={NEW_CONVERSATION_CLASS}
             >
               <span className={NEW_CONVERSATION_ICON_CLASS}>
                 <PlusIcon />
