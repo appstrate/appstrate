@@ -2,7 +2,7 @@
 
 import { resolve } from "node:path";
 import { sql, type SQL } from "drizzle-orm";
-import { db, toRows } from "@appstrate/db/client";
+import { db, reservePgConnection, toRows } from "@appstrate/db/client";
 import { decryptCredentials } from "@appstrate/connect";
 import { logger } from "../logger.ts";
 
@@ -207,6 +207,9 @@ function commandFor(script: string, embeddedDataDir: string | null): string {
 /** Runs one data script with `--apply` and resolves its exit code. Injected for tests. */
 export type DataScriptRunner = (script: string) => Promise<number>;
 
+/** Runs `work` while holding the data-script lock. Injected for tests. */
+export type DataScriptLock = (work: () => Promise<void>) => Promise<void>;
+
 /** `scripts/` sits at the repository root, five levels above this file (also `/app` in the image). */
 const REPO_ROOT = resolve(import.meta.dir, "../../../../..");
 
@@ -219,43 +222,65 @@ const runDataScript: DataScriptRunner = (script) =>
     stderr: "inherit",
   }).exited;
 
+/** Session-level advisory lock serializing two releases that start together. Arbitrary, unique. */
+const DATA_SCRIPTS_LOCK_KEY = 7246811234567891n;
+
+/** Held on one reserved connection: lock and unlock must hit the same session. */
+const withDataScriptLock: DataScriptLock = async (work) => {
+  const reserved = await reservePgConnection();
+  if (!reserved) throw new Error("applying data scripts requires DATABASE_URL (PostgreSQL)");
+  try {
+    await reserved.sql`SELECT pg_advisory_lock(${String(DATA_SCRIPTS_LOCK_KEY)}::bigint)`;
+    try {
+      await work();
+    } finally {
+      await reserved.sql`SELECT pg_advisory_unlock(${String(DATA_SCRIPTS_LOCK_KEY)}::bigint)`.catch(
+        () => {},
+      );
+    }
+  } finally {
+    reserved.release();
+  }
+};
+
 /**
- * `DATA_SCRIPTS_ON_BOOT=apply` (a deployment whose data is disposable, never production): run
- * every pending TypeScript entry of {@link PENDING_DATA_SCRIPTS} with `--apply`, in list order,
- * each re-checked just before it runs. A `.sql` entry is left pending, so
- * {@link assertNoPendingDataScripts}, which always follows, refuses on it. A script that exits
- * non-zero stops the boot. `scripts`, `database` and `run` are injected for tests.
+ * The release step under `MIGRATIONS_DATA_SCRIPTS=apply` (a deployment whose data is disposable,
+ * never production; `apps/api/src/migrate.ts`): run every pending TypeScript entry of
+ * {@link PENDING_DATA_SCRIPTS} with `--apply`, in list order, each re-checked just before it runs,
+ * under an advisory lock. A `.sql` entry is left pending for {@link assertNoPendingDataScripts},
+ * which the caller runs next. A script that exits non-zero throws. `scripts`, `database`, `run`
+ * and `lock` are injected for tests.
  */
 export async function applyPendingDataScripts(
   scripts: readonly PendingDataScript[] = PENDING_DATA_SCRIPTS,
   database: PendingDatabase = db,
   run: DataScriptRunner = runDataScript,
+  lock: DataScriptLock = withDataScriptLock,
 ): Promise<void> {
-  for (const entry of scripts) {
-    const pending = await entry.pending(database);
-    if (pending === 0) continue;
-    if (entry.script.endsWith(".sql")) {
-      logger.warn(
-        "Data script not applied: DATA_SCRIPTS_ON_BOOT=apply runs TypeScript scripts only",
-        {
+  await lock(async () => {
+    for (const entry of scripts) {
+      const pending = await entry.pending(database);
+      if (pending === 0) continue;
+      if (entry.script.endsWith(".sql")) {
+        logger.warn("Data script not applied: only TypeScript scripts are applied automatically", {
           script: entry.script,
           pending,
-        },
-      );
-      continue;
+        });
+        continue;
+      }
+      logger.warn("Applying a pending data script (MIGRATIONS_DATA_SCRIPTS=apply)", {
+        script: entry.script,
+        pending,
+      });
+      const code = await run(entry.script);
+      if (code !== 0) {
+        throw new Error(
+          `${entry.script} --apply exited ${code} (MIGRATIONS_DATA_SCRIPTS=apply): its output is above. ` +
+            "Fix the data or the script, or reset this deployment's database, then redeploy.",
+        );
+      }
     }
-    logger.warn("Applying a pending data script (DATA_SCRIPTS_ON_BOOT=apply)", {
-      script: entry.script,
-      pending,
-    });
-    const code = await run(entry.script);
-    if (code !== 0) {
-      throw new Error(
-        `${entry.script} --apply exited ${code} (DATA_SCRIPTS_ON_BOOT=apply): its output is above. ` +
-          "Fix the data or the script, or reset this deployment's database, then restart.",
-      );
-    }
-  }
+  });
 }
 
 /**

@@ -141,10 +141,6 @@ export const envSchema = z
     // What boot does with the core migrations: `apply` runs them, `verify` refuses to start
     // while any is pending (a separate migrate step owns them). `verify` needs DATABASE_URL.
     MIGRATIONS_ON_BOOT: z.enum(["apply", "verify"]).default("apply"),
-    // What boot does with a pending one-off data script (`PENDING_DATA_SCRIPTS`): `refuse` names
-    // it and stops, `apply` runs it with `--apply` first. `apply` is for a deployment whose data
-    // is disposable (staging), never production. Needs DATABASE_URL.
-    DATA_SCRIPTS_ON_BOOT: z.enum(["refuse", "apply"]).default("refuse"),
     // PGlite data directory (used when DATABASE_URL is absent)
     PGLITE_DATA_DIR: z.string().default("./data/pglite"),
     BETTER_AUTH_SECRET: z.string().min(1, "BETTER_AUTH_SECRET is required"),
@@ -971,11 +967,6 @@ export const envSchema = z
     message:
       "MIGRATIONS_ON_BOOT=verify requires DATABASE_URL: an embedded PGlite database opens in one process, so nothing else can have migrated it. Use MIGRATIONS_ON_BOOT=apply (the default) without DATABASE_URL.",
     path: ["MIGRATIONS_ON_BOOT"],
-  })
-  .refine((env) => env.DATA_SCRIPTS_ON_BOOT !== "apply" || !!env.DATABASE_URL, {
-    message:
-      "DATA_SCRIPTS_ON_BOOT=apply requires DATABASE_URL: a data script runs in a process of its own, and an embedded PGlite database opens in one process at a time. Run the script by hand with the platform stopped instead.",
-    path: ["DATA_SCRIPTS_ON_BOOT"],
   })
   // The platform, `PI_IMAGE` and `SIDECAR_IMAGE` are a version contract, not
   // three independent knobs: the agent runtime and the sidecar speak a wire

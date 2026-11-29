@@ -103,6 +103,7 @@ describe("assertNoPendingDataScripts", () => {
 
 describe("applyPendingDataScripts", () => {
   const database = { execute: () => Promise.resolve([]) };
+  const noLock = (work: () => Promise<void>) => work();
 
   it("runs only the pending TypeScript entries, in list order", async () => {
     const ran: string[] = [];
@@ -118,6 +119,7 @@ describe("applyPendingDataScripts", () => {
         ran.push(script);
         return 0;
       },
+      noLock,
     );
     expect(ran).toEqual(["scripts/migration/a.ts", "scripts/migration/c.ts"]);
   });
@@ -137,6 +139,7 @@ describe("applyPendingDataScripts", () => {
         cleared = true;
         return 0;
       },
+      noLock,
     );
     expect(ran).toEqual(["scripts/migration/a.ts"]);
   });
@@ -150,6 +153,7 @@ describe("applyPendingDataScripts", () => {
         ran.push(script);
         return 1;
       },
+      noLock,
     ).catch((e: Error) => e);
     expect(ran).toEqual(["scripts/migration/a.ts"]);
     expect((err as Error).message).toContain("scripts/migration/a.ts --apply exited 1");
@@ -157,10 +161,33 @@ describe("applyPendingDataScripts", () => {
 
   it("leaves a .sql entry pending for the assertion to refuse", async () => {
     const scripts = [entry("scripts/migration/b.sql", "0001", 2)];
-    await applyPendingDataScripts(scripts, database, async () => {
-      throw new Error("must not run");
-    });
+    await applyPendingDataScripts(
+      scripts,
+      database,
+      async () => {
+        throw new Error("must not run");
+      },
+      noLock,
+    );
     const err = await assertNoPendingDataScripts(null, scripts).catch((e: Error) => e.message);
     expect(err).toContain("scripts/migration/b.sql (after drizzle 0001): 2 pending");
+  });
+
+  it("runs every script inside the lock", async () => {
+    const events: string[] = [];
+    await applyPendingDataScripts(
+      [entry("scripts/migration/a.ts", "0001", 1)],
+      database,
+      async (script) => {
+        events.push(`run ${script}`);
+        return 0;
+      },
+      async (work) => {
+        events.push("lock");
+        await work();
+        events.push("unlock");
+      },
+    );
+    expect(events).toEqual(["lock", "run scripts/migration/a.ts", "unlock"]);
   });
 });

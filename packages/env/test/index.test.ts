@@ -34,7 +34,6 @@ const TRACKED = [
   "MODEL_CATALOG_URL",
   "TRUSTED_ORIGINS",
   "MIGRATIONS_ON_BOOT",
-  "DATA_SCRIPTS_ON_BOOT",
   "DATABASE_URL",
 ] as const;
 
@@ -767,47 +766,5 @@ describe("MIGRATIONS_ON_BOOT", () => {
   it("refuses an unknown value", () => {
     process.env.MIGRATIONS_ON_BOOT = "skip";
     expect(() => getEnv()).toThrow(/MIGRATIONS_ON_BOOT/);
-  });
-});
-
-describe("DATA_SCRIPTS_ON_BOOT", () => {
-  let s: Snap;
-
-  beforeEach(() => {
-    s = snap();
-    setBaseEnv();
-    delete process.env.DATA_SCRIPTS_ON_BOOT;
-    delete process.env.DATABASE_URL;
-    _resetCacheForTesting();
-  });
-
-  afterEach(() => {
-    restore(s);
-    _resetCacheForTesting();
-  });
-
-  it("defaults to refuse", () => {
-    expect(getEnv().DATA_SCRIPTS_ON_BOOT).toBe("refuse");
-  });
-
-  it("accepts apply with a DATABASE_URL", () => {
-    process.env.DATA_SCRIPTS_ON_BOOT = "apply";
-    process.env.DATABASE_URL = "postgresql://u:p@localhost:5432/db";
-    expect(getEnv().DATA_SCRIPTS_ON_BOOT).toBe("apply");
-  });
-
-  it("refuses apply without a DATABASE_URL (embedded PGlite)", () => {
-    process.env.DATA_SCRIPTS_ON_BOOT = "apply";
-    expect(() => getEnv()).toThrow(/DATA_SCRIPTS_ON_BOOT=apply requires DATABASE_URL/);
-  });
-
-  it("reads an empty value as unset: refuse, never apply", () => {
-    process.env.DATA_SCRIPTS_ON_BOOT = "";
-    expect(getEnv().DATA_SCRIPTS_ON_BOOT).toBe("refuse");
-  });
-
-  it("refuses an unknown value", () => {
-    process.env.DATA_SCRIPTS_ON_BOOT = "yes";
-    expect(() => getEnv()).toThrow(/DATA_SCRIPTS_ON_BOOT/);
   });
 });

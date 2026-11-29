@@ -52,17 +52,18 @@ environment, its volumes) and the tag.
 application starts; the application only verifies (`MIGRATIONS_ON_BOOT=verify`) and refuses to boot
 while any is pending.
 
-The one-off data scripts of `scripts/migration/` are applied by the platform itself, at boot:
-staging sets `DATA_SCRIPTS_ON_BOOT=apply` (`docs/ENV.md`). A merge that adds an entry to
-`PENDING_DATA_SCRIPTS` would otherwise stop staging on the next deploy, every time; with it, boot
-runs each pending TypeScript script with `--apply`, in list order, then refuses only if something
-is still pending. Production keeps the default, `refuse`: there, a script is rehearsed on a
-production dump and run deliberately by an operator (`scripts/migration/README.md`,
-`docs/NO_TRANSITIONAL_CODE.md`).
+The one-off data scripts of `scripts/migration/` are applied by the next one-shot service,
+`appstrate-data-scripts`, because staging sets `MIGRATIONS_DATA_SCRIPTS=apply` (`docs/ENV.md`). A
+merge that adds an entry to `PENDING_DATA_SCRIPTS` would otherwise stop staging on the next deploy,
+every time; with it, the service runs each pending TypeScript script with `--apply`, in list
+order, under an advisory lock, before the platform starts. Production leaves the variable unset —
+the service then exits at once — and an operator rehearses each script on a production dump and
+runs it deliberately (`scripts/migration/README.md`, `docs/NO_TRANSITIONAL_CODE.md`).
 
-When boot cannot settle it — a script exits non-zero, a `.sql` entry (never run automatically) —
-the platform does not start, the job fails naming the script, and its output is in the boot log.
-Fix the script on `main`, or reset staging: **its data is still disposable**.
+When the service cannot settle it — a script exits non-zero, a `.sql` entry (never run
+automatically) — it fails, the platform does not start, the job fails naming the script, and the
+script's output is in the `appstrate-data-scripts` log. Fix the script on `main`, or reset staging:
+**its data is still disposable**.
 
 What this does not prove: staging's rows are not production's. The evidence that a script passes
 on real data is the rehearsal on a production dump before each release, and staging does not
@@ -91,7 +92,7 @@ Whatever hosts it, staging is `deploy/docker-compose.yml` run with:
 | ------------------- | ------------------------------------------------------------------- |
 | `APPSTRATE_VERSION` | `main`                                                              |
 | environment         | `deploy/.env.example`, with secrets and third-party keys of its own |
-| data scripts        | `DATA_SCRIPTS_ON_BOOT=apply` ("Schema and data")                    |
+| data scripts        | `MIGRATIONS_DATA_SCRIPTS=apply` ("Schema and data")                 |
 | deployment trigger  | the deploy hook, and nothing else                                   |
 
 A deployment started by the push itself (a git webhook, a branch watcher) would run before the
