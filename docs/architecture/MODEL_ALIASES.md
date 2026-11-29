@@ -230,10 +230,11 @@ When no candidate is live: a dead organization candidate makes the model unavail
 `requireBoundModel` refuses the call (`409 model_credential_required`, its message
 worded after the configuration's side and whether the call has a payer). An alias and
 the LLM proxy (`viaProxy`) never take a subscription: an alias's body rewrite and the
-proxy cannot run on a bearer swap. Making a custom model the organization default
-requires a live organization connection in its configuration
+proxy cannot run on a bearer swap. Making a custom model of an `organization` configuration the organization
+default requires a live organization connection in it
 (`409 model_org_connection_required`, or `409 model_needs_reconnection` when the
-only one is dead).
+only one is dead); a model of a `members` configuration may be the default, served
+to each member by their own connection and refused to calls without a payer.
 
 The payer is the user whose own connections serve a `members` configuration, or nobody. Only a user
 principal pays: `requestPayerUserId(c)` returns the caller's user id when
