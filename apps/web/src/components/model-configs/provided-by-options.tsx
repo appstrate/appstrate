@@ -1,35 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** « Qui fournit la connexion »: one card per side, saying what it entails (creation and change). */
+/**
+ * « Qui fournit la connexion »: one tile per side, side by side when the dialog is wide enough,
+ * each listing what it serves and what it does not (creation and change).
+ */
 
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
+import { Building2, Check, Users, X, type LucideIcon } from "lucide-react";
 import {
-  Field,
-  FieldContent,
   FieldDescription,
   FieldLabel,
   FieldLegend,
   FieldSet,
-  FieldTitle,
 } from "@appstrate/ui/components/field";
 import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
 import type { ModelConfigInfo } from "../../lib/model-configs";
 
 type ProvidedBy = ModelConfigInfo["provided_by"];
 
-const OPTIONS: readonly { value: ProvidedBy; label: string; description: string }[] = [
-  {
-    value: "organization",
-    label: "modelConfigs.side.organization.label",
-    description: "modelConfigs.side.organization.description",
-  },
-  {
-    value: "members",
-    label: "modelConfigs.side.members.label",
-    description: "modelConfigs.side.members.description",
-  },
+const OPTIONS: readonly {
+  value: ProvidedBy;
+  icon: LucideIcon;
+  /** Whether this side serves what the consequence lines name. */
+  serves: boolean;
+}[] = [
+  { value: "organization", icon: Building2, serves: true },
+  { value: "members", icon: Users, serves: false },
 ];
+
+const CONSEQUENCES = ["unattended", "defaultModel"] as const;
 
 export function ProvidedByOptions({
   value,
@@ -46,7 +46,7 @@ export function ProvidedByOptions({
   const { t } = useTranslation("settings");
   const idPrefix = useId();
   return (
-    <FieldSet className="gap-3" disabled={disabled}>
+    <FieldSet className="@container gap-3" disabled={disabled}>
       <FieldLegend variant="label" className={legendHidden ? "sr-only" : "mb-0"}>
         {t("modelConfigs.side.legend")}
       </FieldLegend>
@@ -54,22 +54,53 @@ export function ProvidedByOptions({
         value={value}
         disabled={disabled}
         onValueChange={(next) => onValueChange(next as ProvidedBy)}
+        className="grid-cols-1 gap-3 @md:grid-cols-2"
       >
-        {OPTIONS.map((option) => (
-          <FieldLabel key={option.value} htmlFor={`${idPrefix}-provided-by-${option.value}`}>
-            <Field orientation="horizontal">
-              <FieldContent>
-                <FieldTitle className="text-foreground">{t(option.label)}</FieldTitle>
-                <FieldDescription>{t(option.description)}</FieldDescription>
-              </FieldContent>
-              <RadioGroupItem
-                value={option.value}
-                id={`${idPrefix}-provided-by-${option.value}`}
-                className="mt-0.5 shrink-0"
-              />
-            </Field>
-          </FieldLabel>
-        ))}
+        {OPTIONS.map(({ value: side, icon: Icon, serves }) => {
+          const id = `${idPrefix}-provided-by-${side}`;
+          const Mark = serves ? Check : X;
+          return (
+            <FieldLabel
+              key={side}
+              htmlFor={id}
+              className="group/tile hover:bg-muted/40 relative w-full flex-col items-start gap-3 rounded-lg border p-4 transition-colors"
+            >
+              <RadioGroupItem value={side} id={id} className="absolute top-4 right-4" />
+              <span
+                aria-hidden="true"
+                className="bg-muted text-muted-foreground group-has-data-checked/tile:bg-primary/10 group-has-data-checked/tile:text-primary flex size-9 items-center justify-center rounded-md transition-colors"
+              >
+                <Icon className="size-5" />
+              </span>
+              <span className="flex flex-col gap-1 pr-6">
+                <span className="text-foreground text-sm leading-snug font-medium">
+                  {t(`modelConfigs.side.${side}.label`)}
+                </span>
+                <FieldDescription className="text-xs">
+                  {t(`modelConfigs.side.${side}.description`)}
+                </FieldDescription>
+              </span>
+              <ul className="flex flex-col gap-1">
+                {CONSEQUENCES.map((line) => (
+                  <li
+                    key={line}
+                    className="text-muted-foreground flex items-start gap-1.5 text-xs font-normal"
+                  >
+                    <Mark
+                      aria-hidden="true"
+                      className={
+                        serves
+                          ? "text-success mt-px size-3.5 shrink-0"
+                          : "text-muted-foreground/70 mt-px size-3.5 shrink-0"
+                      }
+                    />
+                    {t(`modelConfigs.side.${side}.${line}`)}
+                  </li>
+                ))}
+              </ul>
+            </FieldLabel>
+          );
+        })}
       </RadioGroup>
     </FieldSet>
   );

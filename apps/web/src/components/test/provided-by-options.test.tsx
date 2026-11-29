@@ -26,6 +26,10 @@ describe("ProvidedByOptions", () => {
       "modelConfigs.side.organization.description",
       "modelConfigs.side.members.label",
       "modelConfigs.side.members.description",
+      "modelConfigs.side.organization.unattended",
+      "modelConfigs.side.organization.defaultModel",
+      "modelConfigs.side.members.unattended",
+      "modelConfigs.side.members.defaultModel",
     ] as const) {
       expect(html).toContain(settingsFr[key]);
     }
