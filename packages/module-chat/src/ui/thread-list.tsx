@@ -263,40 +263,43 @@ export function ChatConversationList({
         </SidebarGroup>
       )}
       {showSearch && searchOpen && (
-        <div className="relative px-2 pt-2 pb-1 group-data-[collapsible=icon]:hidden">
-          <SearchIcon className="text-sidebar-foreground/50 desktop-pointer:left-4 desktop-pointer:size-3.5 pointer-events-none absolute top-1/2 left-6 size-4 -translate-y-1/2" />
-          <SidebarInput
-            ref={searchField}
-            type="search"
-            value={input}
-            maxLength={SEARCH_MAX_LENGTH}
-            placeholder={t("threads.search.placeholder")}
-            aria-label={t("threads.search.placeholder")}
-            onChange={(event) => setInput(event.target.value)}
-            // An empty field folds back into its magnifier.
-            onBlur={() => input === "" && setSearchOpen(false)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && input !== "") {
-                event.preventDefault();
+        <div className="px-2 pt-2 pb-1 group-data-[collapsible=icon]:hidden">
+          {/* The icons are centred on the field, not on the padded box around it. */}
+          <div className="relative">
+            <SearchIcon className="text-sidebar-foreground/50 desktop-pointer:left-2 desktop-pointer:size-3.5 pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2" />
+            <SidebarInput
+              ref={searchField}
+              type="search"
+              value={input}
+              maxLength={SEARCH_MAX_LENGTH}
+              placeholder={t("threads.search.placeholder")}
+              aria-label={t("threads.search.placeholder")}
+              onChange={(event) => setInput(event.target.value)}
+              // An empty field folds back into its magnifier.
+              onBlur={() => input === "" && setSearchOpen(false)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && input !== "") {
+                  event.preventDefault();
+                  setInput("");
+                }
+              }}
+              className={SEARCH_INPUT_CLASS}
+            />
+            {/* Clears the field and folds it back into its magnifier. */}
+            <button
+              type="button"
+              aria-label={t(input !== "" ? "threads.search.clear" : "threads.search.close")}
+              title={t(input !== "" ? "threads.search.clear" : "threads.search.close")}
+              data-testid="chat-search-clear"
+              onClick={() => {
                 setInput("");
-              }
-            }}
-            className={SEARCH_INPUT_CLASS}
-          />
-          {/* Clears the field and folds it back into its magnifier. */}
-          <button
-            type="button"
-            aria-label={t(input !== "" ? "threads.search.clear" : "threads.search.close")}
-            title={t(input !== "" ? "threads.search.clear" : "threads.search.close")}
-            data-testid="chat-search-clear"
-            onClick={() => {
-              setInput("");
-              setSearchOpen(false);
-            }}
-            className="text-sidebar-foreground/70 hover:text-sidebar-foreground desktop-pointer:right-3.5 desktop-pointer:p-0.5 absolute top-1/2 right-1 -translate-y-1/2 rounded-md p-3.5"
-          >
-            <XIcon className="desktop-pointer:size-3.5 size-4" />
-          </button>
+                setSearchOpen(false);
+              }}
+              className="text-sidebar-foreground/70 hover:text-sidebar-foreground desktop-pointer:right-1.5 desktop-pointer:p-0.5 absolute top-1/2 right-0.5 -translate-y-1/2 rounded-md p-3.5"
+            >
+              <XIcon className="desktop-pointer:size-3.5 size-4" />
+            </button>
+          </div>
         </div>
       )}
       <SidebarGroup

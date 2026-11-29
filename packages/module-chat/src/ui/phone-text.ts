@@ -64,7 +64,7 @@ export const NEW_CONVERSATION_BESIDE_SEARCH_CLASS = "desktop-pointer:pr-9 pr-12"
  * rows' height (44 px on touch, 32 px under a mouse). The shared Input defaults to `md:text-sm`.
  */
 export const SEARCH_INPUT_CLASS =
-  "bg-muted desktop-pointer:h-8 desktop-pointer:pl-7 desktop-pointer:pr-7 h-11 rounded-xl border-0 pr-11 pl-10 text-base shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 md:text-base [&::-webkit-search-cancel-button]:hidden";
+  "bg-muted desktop-pointer:h-8 desktop-pointer:pl-7 desktop-pointer:pr-7 h-11 rounded-xl border-0 pr-12 pl-10 text-base shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 md:text-base [&::-webkit-search-cancel-button]:hidden";
 
 /** The user's bubble: the composer's size, so a message keeps its size when sent. */
 export const USER_MESSAGE_CLASS =
