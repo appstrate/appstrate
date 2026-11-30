@@ -111,6 +111,22 @@ export function reviewItems(
   });
 }
 
+/** A review's identity: the tool at the definition it waits with (one tool may list several). */
+export function reviewKey(item: Pick<ReviewItem, "name" | "fingerprint">): string {
+  return `${item.name}\0${item.fingerprint ?? ""}`;
+}
+
+/**
+ * The review to show once `key` is decided: the next one in the queue, else the one before it,
+ * else none (the queue is done). Read from the queue as it stood when the decision was taken.
+ */
+export function reviewAfter(items: readonly ReviewItem[], key: string): string | null {
+  const at = items.findIndex((item) => reviewKey(item) === key);
+  if (at < 0) return null;
+  const next = items[at + 1] ?? items[at - 1];
+  return next ? reviewKey(next) : null;
+}
+
 /** A tool an agent can call: no verdict (a catalog without one) or `available`. */
 export function isUsableToolStatus(status: ToolCatalogEntry["status"] | undefined): boolean {
   return status === undefined || status === "available";

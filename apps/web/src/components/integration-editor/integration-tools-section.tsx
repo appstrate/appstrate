@@ -10,7 +10,7 @@
  * `tools_policy` keys), plus, for a remote server, the tools it lists and each
  * space's verdict on them (`status`): what a space approves or blocks is set
  * from the row menus (`IntegrationToolPolicySection`), and which tools an agent
- * calls is chosen in the agent.
+ * calls is chosen in the agent. A tool that waits for a review opens it from its row.
  *
  * The catalog is the server's reading of the SAVED package (empty while the
  * package is being created); the scopes follow the draft, so an applied change
@@ -45,6 +45,7 @@ import {
   type ToolPolicyAccess,
 } from "./integration-tool-policy-section";
 import { RequiredScopesField } from "./required-scopes-field";
+import { ToolsWithoutPermissionNotice } from "./tools-without-permission-notice";
 import {
   getAllowUndeclaredTools,
   getAuths,
@@ -62,6 +63,7 @@ export function IntegrationToolsSection({
   snapshot,
   spacePolicy,
   edit,
+  forkable,
 }: {
   packageId: string;
   /** The saved package's effective tool catalog (`tool_catalog`). */
@@ -74,6 +76,8 @@ export function IntegrationToolsSection({
   allowUndeclaredTools?: boolean;
   /** The draft manifest, when the reader may change the package. */
   edit?: { manifest: Record<string, unknown>; onChange: (next: Record<string, unknown>) => void };
+  /** Someone else's package: a copy is where its tools' scopes can be declared. */
+  forkable?: boolean;
 }) {
   const { t } = useTranslation(["agents", "settings", "common"]);
   // The tool being edited, or "new" for a tool added by name.
@@ -121,7 +125,13 @@ export function IntegrationToolsSection({
   return (
     <div className="flex flex-col gap-4">
       {snapshot && (
-        <ToolSnapshotSummary packageId={packageId} snapshot={snapshot} tools={entries} />
+        <ToolSnapshotSummary
+          packageId={packageId}
+          snapshot={snapshot}
+          tools={entries}
+          onEditScopes={edit ? setPolicyTarget : undefined}
+          forkOf={forkable ? packageId : undefined}
+        />
       )}
       {edit ? (
         <AllowUndeclaredToggle manifest={edit.manifest} onChange={edit.onChange} />
@@ -142,6 +152,11 @@ export function IntegrationToolsSection({
           <PackageToolCatalog
             tools={[...entries, ...controls.extraRows]}
             listedAt={snapshot?.summary?.listed_at}
+            rowAction={(tool) => controls.openReview(tool.name)}
+            rowActionable={(tool) => controls.reviewable(tool.name)}
+            rowActionLabel={(tool) =>
+              t("integrationTools.policy.review.dialogTitle", { name: tool.name })
+            }
             actions={
               <PageActionsMenu
                 actions={[
@@ -226,64 +241,87 @@ export function IntegrationToolsSection({
 }
 
 /**
- * The last listing of the server (when, with which connection, what moved), the tools without a
- * declared permission, and the button that lists again. `tools` is what the table shows: in the
- * editor, the draft's policy.
+ * The last listing of the server (when, with which connection, what moved) beside the button that
+ * lists again, then what the reader should know of it as notices: a truncated listing, tools
+ * without a declared permission and the way to declare it. `tools` is what the table shows: in
+ * the editor, the draft's policy.
  */
 function ToolSnapshotSummary({
   packageId,
   snapshot,
   tools,
+  onEditScopes,
+  forkOf,
 }: {
   packageId: string;
   snapshot: ToolSnapshot;
   tools: PackageTool[];
+  /** Opens a tool's scopes, when the reader edits the draft. */
+  onEditScopes?: (name: string) => void;
+  /** The package to duplicate to declare them, when the reader does not own it. */
+  forkOf?: string;
 }) {
   const { t } = useTranslation("agents");
   const refresh = useToolSnapshotRefresh(packageId);
-  const withoutScopes = snapshot.oauth ? tools.filter(isToolWithoutPermission).length : 0;
   const { summary, refreshBlock } = snapshot;
   return (
-    <div className="flex flex-col gap-2" data-testid="integration-tool-snapshot">
-      <p className="text-muted-foreground text-sm">
-        {summary
-          ? t("integrationTools.snapshot.summary", {
-              date: formatDateField(summary.listed_at),
-              added: summary.added,
-              missing: summary.missing,
-              modified: summary.modified,
-            })
-          : t("integrationTools.snapshot.never")}
-      </p>
-      {snapshot.connectionLabel && (
-        <p className="text-muted-foreground text-sm">
-          {t("integrationTools.snapshot.connection", { label: snapshot.connectionLabel })}
-        </p>
-      )}
-      {summary?.truncated && (
-        <p className="text-warning text-sm" data-testid="integration-tool-snapshot-truncated">
-          {t("integrationTools.snapshot.truncated")}
-        </p>
-      )}
-      {withoutScopes > 0 && (
-        <p className="text-warning text-sm">
-          {t("integrationTools.withoutScopes", { count: withoutScopes })}
-        </p>
-      )}
-      <ServerReadControl
-        label={t("integrationTools.snapshot.refresh")}
-        blockedBy={refreshBlock}
-        isPending={refresh.isPending}
-        error={refresh.error}
-        onRun={refresh.run}
-        buttonTestId="integration-tool-snapshot-refresh"
-      >
-        {refreshBlock === null && (
-          <p className="text-muted-foreground text-xs" data-testid="integration-tool-snapshot-hint">
-            {t("integrationTools.snapshot.refreshHint")}
+    <div className="flex flex-col gap-3" data-testid="integration-tool-snapshot">
+      {/* What the table was read from on the left, the way to read it again on the right. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <p className="text-foreground text-sm">
+            {summary
+              ? t("integrationTools.snapshot.summary", {
+                  date: formatDateField(summary.listed_at),
+                  added: summary.added,
+                  missing: summary.missing,
+                  modified: summary.modified,
+                })
+              : t("integrationTools.snapshot.never")}
           </p>
-        )}
-      </ServerReadControl>
+          {snapshot.connectionLabel && (
+            <p className="text-muted-foreground text-xs">
+              {t("integrationTools.snapshot.connection", { label: snapshot.connectionLabel })}
+            </p>
+          )}
+          {refreshBlock === null && (
+            <p
+              className="text-muted-foreground text-xs"
+              data-testid="integration-tool-snapshot-hint"
+            >
+              {t("integrationTools.snapshot.refreshHint")}
+            </p>
+          )}
+        </div>
+        {/* Bounded: a refusal and the connections it offers wrap under the button. */}
+        <div className="sm:max-w-xs">
+          <ServerReadControl
+            label={t("integrationTools.snapshot.refresh")}
+            blockedBy={refreshBlock}
+            isPending={refresh.isPending}
+            error={refresh.error}
+            onRun={refresh.run}
+            buttonTestId="integration-tool-snapshot-refresh"
+          />
+        </div>
+      </div>
+      {summary?.truncated && (
+        <Alert
+          variant="warning"
+          size="sm"
+          role="note"
+          data-testid="integration-tool-snapshot-truncated"
+        >
+          <AlertDescription>{t("integrationTools.snapshot.truncated")}</AlertDescription>
+        </Alert>
+      )}
+      {snapshot.oauth && (
+        <ToolsWithoutPermissionNotice
+          names={tools.filter(isToolWithoutPermission).map((tool) => tool.name)}
+          onEdit={onEditScopes}
+          forkOf={forkOf}
+        />
+      )}
     </div>
   );
 }

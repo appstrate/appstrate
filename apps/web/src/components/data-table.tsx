@@ -22,7 +22,7 @@
  *   (`sticky`), so a row is always named and its actions in reach.
  */
 
-import { useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { cn } from "@appstrate/ui/cn";
@@ -39,6 +39,7 @@ import { ErrorState } from "./page-states";
 import { CellPlaceholder } from "./table-cells";
 import { identityColumnIndex } from "../lib/column-visibility";
 import { useColumnWidths } from "../stores/column-widths-store";
+import { handOver } from "../lib/row-click";
 
 export interface DataColumn<T> {
   /** Stable handle, independent of the label — a column set is a list of these. */
@@ -178,23 +179,6 @@ function widthClass<T>(column: DataColumn<T>): string | undefined {
 /** Opaque, so what scrolls behind it stays hidden; it follows the row's hover colour. */
 const HELD = "sticky z-20 bg-(--dt-surface)";
 const HELD_HOVER = "transition-colors group-hover/row:bg-(--dt-surface-hover)";
-
-/** What answers a click by itself: a click on it is its own, not the row's. */
-const OWN_CLICK =
-  'a,button,input,select,textarea,label,summary,[role="button"],[role="menuitem"],[role="checkbox"],[role="switch"],[role="combobox"],[role="radio"],[role="tab"],[tabindex]:not([tabindex="-1"])';
-
-/**
- * A raised element sits above the row's cover and takes the click meant for the row: a name
- * kept readable (its `title`), or a held cell. Whatever is not a control hands the click over.
- * A plain click only (a modifier is the link's own business), on what is inside the row (a menu
- * portal bubbles through React, not through the DOM).
- */
-function handOver(e: MouseEvent<HTMLElement>, open: () => void) {
-  const target = e.target as Element;
-  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-  if (!e.currentTarget.contains(target) || target.closest(OWN_CLICK)) return;
-  open();
-}
 
 const MAX_COLUMN_WIDTH = 720;
 

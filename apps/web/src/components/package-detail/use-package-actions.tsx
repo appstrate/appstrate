@@ -28,15 +28,14 @@ import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useSpaceAction, useSpacesFor } from "../../hooks/use-space-action";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { useUrlModal } from "../../hooks/use-url-modal";
-import { splitPackageRef } from "../../lib/package-paths";
 import { catalogueHref } from "../../lib/catalogue-link";
 import { removalLeavesPage } from "../../lib/catalogue-gates";
 import { agentCreationWithIntegrationPath } from "../../lib/creation-handoff";
 import { PACKAGE_TYPE_ICON } from "../../lib/package-type-icon";
 import { ConfirmModal } from "../confirm-modal";
 import { RemoveFromSpaceConfirm } from "../remove-from-space-confirm";
-import { ForkPackageModal } from "../fork-package-modal";
 import { isOwnedSource } from "./owned-source";
+import { usePackageFork } from "./use-package-fork";
 import { MoveHomeSpaceDialog } from "./move-home-space-dialog";
 import { SharePackageDialog, SHARE_PARAM } from "./share-package-dialog";
 import { useCatalogueEntry } from "./catalogue-link";
@@ -44,7 +43,6 @@ import { menuSections, type PackageMenuEntry } from "./package-menu";
 import {
   deedEntry,
   deedOfAction,
-  deedInSpaces,
   spaceDeedLabels,
   usePlacementDeeds,
   type SpaceDeed,
@@ -118,7 +116,6 @@ export function usePackageActions({
   const { on: overview } = useOverviewMode();
   const deletePkg = useDeletePackage(type);
   const [movingHome, setMovingHome] = useState(false);
-  const [forkSpaceId, setForkSpaceId] = useState<string | null>(null);
   // The space each act targets, kept while its dialog fades out.
   const [removing, setRemoving] = useState<string | null>(null);
   const [deactivating, setDeactivating] = useState<string | null>(null);
@@ -146,9 +143,7 @@ export function usePackageActions({
   const showDelete = isOwned && detail?.home_deletable === true;
   const spaceIds = detail?.space_ids;
   const published = (detail?.version_count ?? 0) > 0;
-  // Forking writes a NEW package in the space it is made in: one where the reader writes the type.
-  const forkAction = useSpacesFor({ permission: packagePermission(type, "write") });
-  const showFork = forkAction.offered && !isOwned;
+  const fork = usePackageFork(packageId, type);
   // The export needs `<type>:read`, which a summary-only caller (an `agents:run` runner) lacks,
   // in a readable placement. The file is the same from each of them.
   const readers = useSpacesFor(
@@ -182,14 +177,7 @@ export function usePackageActions({
       () => navigate(agentCreationWithIntegrationPath(packageId)),
     ),
   );
-  const forkEntry = deedEntry(
-    deedInSpaces(
-      overview,
-      forkAction.targets,
-      spaceDeedLabels(t, "spaceChoice.fork", "spaceChoice.forkIn"),
-      setForkSpaceId,
-    ),
-  );
+  const forkEntry = deedEntry(fork.deed);
 
   const entries: PackageMenuEntry[] = [
     {
@@ -357,15 +345,7 @@ export function usePackageActions({
           }}
         />
       )}
-      {forkSpaceId && showFork && (
-        <ForkPackageModal
-          spaceId={forkSpaceId}
-          onClose={() => setForkSpaceId(null)}
-          packageId={packageId}
-          defaultName={splitPackageRef(packageId).name}
-          type={type}
-        />
-      )}
+      {!isOwned && fork.modal}
 
       <RemoveFromSpaceConfirm
         removal={

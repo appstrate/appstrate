@@ -8,7 +8,9 @@ import {
   isToolWithoutPermission,
   isUsableToolStatus,
   latestApprovals,
+  reviewAfter,
   reviewItems,
+  reviewKey,
   toolHints,
   type ToolPolicy,
 } from "../integration-tool-policy";
@@ -183,5 +185,23 @@ describe("isUsableToolStatus", () => {
     for (const status of ["missing", "pending", "blocked"] as const) {
       expect(isUsableToolStatus(status)).toBe(false);
     }
+  });
+});
+
+describe("the review queue", () => {
+  const item = (name: string, fingerprint: string | null) =>
+    ({ name, fingerprint }) as Parameters<typeof reviewAfter>[0][number];
+  const queue = [item("search", "a"), item("search", "b"), item("export", null)];
+
+  it("tells apart two definitions of one tool", () => {
+    expect(reviewKey(queue[0]!)).not.toBe(reviewKey(queue[1]!));
+    expect(reviewKey(queue[2]!)).toBe(reviewKey(item("export", null)));
+  });
+
+  it("moves on to the next review, the one before at the end, none once the queue is done", () => {
+    expect(reviewAfter(queue, reviewKey(queue[0]!))).toBe(reviewKey(queue[1]!));
+    expect(reviewAfter(queue, reviewKey(queue[2]!))).toBe(reviewKey(queue[1]!));
+    expect(reviewAfter([queue[2]!], reviewKey(queue[2]!))).toBeNull();
+    expect(reviewAfter(queue, "gone")).toBeNull();
   });
 });

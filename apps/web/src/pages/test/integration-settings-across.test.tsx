@@ -46,6 +46,11 @@ const DETAIL = {
   block_user_connections: false,
 } as unknown as IntegrationDetailWire;
 
+/** A remote server lists a tool the working space has not decided on yet. */
+const PENDING_SEARCH: IntegrationDetailWire["tool_catalog"] = [
+  { name: "search", status: "pending", origin: "listed", modified: false },
+];
+
 /** The page's wiring: the configuration space is the page's, handed down. */
 function Settings({
   spaceIds,
@@ -63,6 +68,7 @@ function Settings({
       detail={{
         ...DETAIL,
         active,
+        tool_catalog: remote ? PENDING_SEARCH : DETAIL.tool_catalog,
         manifest: (remote
           ? {
               source: {
@@ -156,7 +162,8 @@ describe("an integration's configuration with a space selected", () => {
 // same lines and never reads or writes a space the page does not name.
 describe("an integration's tool review", () => {
   const POLICY = 'data-testid="integration-tool-policy"';
-  const REVIEW = 'data-testid="tool-review"';
+  // What a reader who may decide is shown of the pending tool: the notice that opens its review.
+  const REVIEW = 'data-testid="tool-review-notice"';
   const POLICY_KEY = [
     "get",
     "/api/integrations/{packageId}/tool-policy",
@@ -178,7 +185,11 @@ describe("an integration's tool review", () => {
       testSpace("spc_a", ["integrations:read", ...workingGrants], "Studio"),
       testSpace("spc_b", ["integrations:read", "integrations:configure"], "Coffre"),
     ]);
-    queryClient.setQueryData(POLICY_KEY, { listed: [], approvals: [], blocks: [] });
+    queryClient.setQueryData(POLICY_KEY, {
+      listed: [{ name: "search", fingerprint: "s", definition: {} }],
+      approvals: [],
+      blocks: [],
+    });
     return renderInSpace(<Settings spaceIds={spaceIds} active={active} remote />, {
       overview,
       queryClient,
@@ -216,5 +227,11 @@ describe("an integration's tool review", () => {
     const html = tools(false, ["integrations:configure"]);
     expect(html).toContain(REVIEW);
     expect(html).not.toContain(SPACE_LINE);
+  });
+
+  it("opens the pending tool's review from its row for a reader who decides, only", () => {
+    const ROW = 'aria-label="Examiner « search »"';
+    expect(tools(false, ["integrations:configure"])).toContain(ROW);
+    expect(tools(true, [])).not.toContain(ROW);
   });
 });
