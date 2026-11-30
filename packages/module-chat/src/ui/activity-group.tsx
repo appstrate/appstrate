@@ -2,7 +2,9 @@
 
 /**
  * What the assistant did between two texts, on one line (`activityGroupOf`): a disclosure, folded,
- * from one call on. Opened, its calls are lines under a rail, each opening its call in the context
+ * from one call on. While it ends the running message it is open, its steps appearing one by one,
+ * when the reader follows the turn's activity (`activity-auto-open-store.ts`, on by default), and
+ * folds once the turn moves past it; the reader's own click takes the fold for good. Opened, its calls are lines under a rail, each opening its call in the context
  * panel (`ToolStep`). A call the context panel reveals (`reveal-tool-call.ts`) opens its group: a
  * folded one does not mount its steps. A settled group of reasoning alone that says nothing past
  * its first line is that line, with nothing to open.
@@ -47,6 +49,7 @@ import { deriveToolPhase } from "./tool-result.ts";
 import type { StoredResults } from "./use-call-presentation.ts";
 import { presentationSubject } from "./tool-presentation.ts";
 import { forgetRevealedToolCalls, useRevealedToolCalls } from "./reveal-tool-call.ts";
+import { useActivityAutoOpenEnabled } from "./activity-auto-open-store.ts";
 import {
   ACTIVITY_BLOCK_CLASS,
   ACTIVITY_CONTENT_CLASS,
@@ -153,7 +156,9 @@ export function ActivityGroup({
   );
   const { opened } = useRevealedToolCalls();
   const revealed = callIds.some((id) => opened.has(id));
-  const [readerOpen, setReaderOpen] = React.useState(false);
+  // The reader's click takes the fold; until then it follows the turn when they chose to.
+  const autoOpen = useActivityAutoOpenEnabled();
+  const [readerOpen, setReaderOpen] = React.useState<boolean | null>(null);
   const clock = useTurnClock(running);
   const onOpenChange = (open: boolean) => {
     setReaderOpen(open);
@@ -174,7 +179,10 @@ export function ActivityGroup({
         <ActivityLabel>{title || t("reasoning.done")}</ActivityLabel>
       </ActivityLine>
     ) : (
-      <Collapsible open={readerOpen || revealed} onOpenChange={onOpenChange}>
+      <Collapsible
+        open={(readerOpen ?? (autoOpen && running)) || revealed}
+        onOpenChange={onOpenChange}
+      >
         {/* The spark is a sibling of the trigger: a live region inside a button is not exposed. */}
         <ActivityLine lead={lead}>
           <CollapsibleTrigger render={<ActivityTrigger />}>

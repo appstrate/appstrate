@@ -45,6 +45,7 @@ export const LOCAL_STORAGE_KEYS = {
   chatContextAllSpaces: { zone: "chat", key: "contextAllSpaces", scope: "user" },
   chatPackageAuthoring: { zone: "chat", key: "packageAuthoring", scope: "user" },
   chatInlineRunModel: { zone: "chat", key: "inlineRunModel", scope: "user" },
+  chatActivityAutoOpen: { zone: "chat", key: "activityAutoOpen", scope: "user" },
 } as const satisfies Record<string, LocalStorageEntry>;
 
 /** Every `sessionStorage` key the app writes, in the same format. */

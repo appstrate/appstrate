@@ -28,6 +28,17 @@ import { ReasoningStep } from "../src/ui/reasoning.tsx";
 import { ActivityModeContext } from "../src/ui/activity-mode.ts";
 import { createMessageQueue } from "../src/ui/message-queue.ts";
 import { forgetRevealedToolCalls, revealThreadItem } from "../src/ui/reveal-tool-call.ts";
+import { setActivityAutoOpenEnabled } from "../src/ui/activity-auto-open-store.ts";
+
+/** Renders as a reader who does not follow the turn's activity: the running group stays folded. */
+function folded<T>(draw: () => T): T {
+  setActivityAutoOpenEnabled(false);
+  try {
+    return draw();
+  } finally {
+    setActivityAutoOpenEnabled(true);
+  }
+}
 
 type ChatHelpers = Parameters<typeof useAISDKRuntime>[0];
 type Parts = ChatHelpers["messages"][number]["parts"];
@@ -181,8 +192,18 @@ afterEach(() => {
 });
 
 describe("the reasoning of an assistant turn", () => {
-  it("is the turn's line while the model reasons: the spark, its first line shimmering, folded", () => {
+  it("is the turn's line while the model reasons, open on its text by default", () => {
     const html = render([reasoning(REASONING, "streaming")]);
+    expect(statusRegions(html)).toBe(1);
+    expect(disclosures(html)).toBe(1);
+    expect(openDisclosures(html)).toBe(1);
+    expect(groupTrigger(html)).toContain(REASONING_TITLE);
+    // Its text's block is mounted (a streaming text renders empty under SSR: smoothing is client-side).
+    expect(html).toContain('<div class="pb-2 pl-6">');
+  });
+
+  it("is the turn's line while the model reasons: the spark, its first line shimmering, folded", () => {
+    const html = folded(() => render([reasoning(REASONING, "streaming")]));
     expect(statusRegions(html)).toBe(1);
     expect(disclosures(html)).toBe(1);
     expect(openDisclosures(html)).toBe(0);
@@ -225,7 +246,7 @@ describe("the reasoning of an assistant turn", () => {
   });
 
   it("shares its line with the tool call that follows: one group, naming the call that runs", () => {
-    const html = render([reasoning(REASONING, "done"), pendingToolCall]);
+    const html = folded(() => render([reasoning(REASONING, "done"), pendingToolCall]));
     expect(disclosures(html)).toBe(1);
     expect(statusRegions(html)).toBe(1);
     expect(groupTrigger(html)).toContain("tool.name.list_agents");
@@ -234,11 +255,13 @@ describe("the reasoning of an assistant turn", () => {
   });
 
   it("keeps reasoning split by a tool call on one line, the model thinking again", () => {
-    const html = render([
-      reasoning(REASONING, "done"),
-      pendingToolCall,
-      reasoning(REASONING_AFTER_TOOL, "streaming"),
-    ]);
+    const html = folded(() =>
+      render([
+        reasoning(REASONING, "done"),
+        pendingToolCall,
+        reasoning(REASONING_AFTER_TOOL, "streaming"),
+      ]),
+    );
     expect(disclosures(html)).toBe(1);
     expect(statusRegions(html)).toBe(1);
     expect(groupTrigger(html)).toContain("reasoning.running");
@@ -383,8 +406,17 @@ describe("the reasoning of an assistant turn", () => {
 });
 
 describe("a running turn's one status region, whatever its tail", () => {
-  it("is the group's disclosure from its first chunk: the spark leading, the call's name shimmering", () => {
+  it("is the group's disclosure from its first chunk, open on the call's line by default", () => {
     const html = render([lookup("s1", "issues", false)]);
+    expect(statusRegions(html)).toBe(1);
+    expect(disclosures(html)).toBe(1);
+    expect(openDisclosures(html)).toBe(1);
+    expect(callLines(html)).toBe(1);
+    expect(html).toContain('data-tool-call-id="s1"');
+  });
+
+  it("is the group's disclosure from its first chunk: the spark leading, the call's name shimmering", () => {
+    const html = folded(() => render([lookup("s1", "issues", false)]));
     expect(statusRegions(html)).toBe(1);
     expect(disclosures(html)).toBe(1);
     expect(openDisclosures(html)).toBe(0);

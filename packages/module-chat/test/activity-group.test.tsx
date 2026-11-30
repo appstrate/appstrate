@@ -17,6 +17,7 @@ import { Collapsible } from "@appstrate/ui/components/collapsible";
 
 import { ChatHostProvider } from "../src/ui/runtime-context.ts";
 import { ActivityGroup } from "../src/ui/activity-group.tsx";
+import { setActivityAutoOpenEnabled } from "../src/ui/activity-auto-open-store.ts";
 import { ActivityModeContext, type ActivityMode } from "../src/ui/activity-mode.ts";
 import { ThinkingStatus } from "../src/ui/reasoning.tsx";
 import { testHost } from "./test-host.ts";
@@ -128,7 +129,7 @@ describe("an activity group's tree over a turn", () => {
   const html = (line: ReactNode) =>
     renderToStaticMarkup(<ChatHostProvider value={testHost()}>{line}</ChatHostProvider>);
 
-  it("folds a lone call into a disclosure for its whole life, the spark leading while it runs", () => {
+  it("makes a lone call a disclosure for its whole life, the spark leading while it runs", () => {
     const live = slots(running).line;
     const done = slots(settled).line;
     expect(live.type).toBe(Collapsible);
@@ -137,7 +138,32 @@ describe("an activity group's tree over a turn", () => {
     const doneLine = (done.props.children as ReactNode[])[0] as ReactElement<{ lead?: ReactNode }>;
     expect(isValidElement(liveLine.props.lead) && liveLine.props.lead.type).toBe(ThinkingStatus);
     expect(doneLine.props.lead).toBeNull();
-    expect(html(live)).toContain('aria-expanded="false"');
+    // Followed by default: open while it runs, folded once the turn moves past it.
+    expect(html(live)).toContain('aria-expanded="true"');
+    expect(html(done)).toContain('aria-expanded="false"');
+  });
+
+  it("stays folded while it runs when the reader does not follow the turn's activity", () => {
+    setActivityAutoOpenEnabled(false);
+    try {
+      const live = slots(groupTree([lookup("s1", false)], "streaming", [0])).line;
+      expect(live.type).toBe(Collapsible);
+      expect(html(live)).toContain('aria-expanded="false"');
+    } finally {
+      setActivityAutoOpenEnabled(true);
+    }
+  });
+
+  it("opens a running group of reasoning alone that will say more, and folds it once settled", () => {
+    const thinking = {
+      type: "reasoning",
+      text: "Je cherche.\nPuis je lis.",
+      state: "streaming",
+    } as const;
+    const live = slots(groupTree([thinking], "streaming", [0])).line;
+    expect(live.type).toBe(Collapsible);
+    expect(html(live)).toContain('aria-expanded="true"');
+    const done = slots(groupTree([{ ...thinking, state: "done" }, answer], "ready", [0])).line;
     expect(html(done)).toContain('aria-expanded="false"');
   });
 

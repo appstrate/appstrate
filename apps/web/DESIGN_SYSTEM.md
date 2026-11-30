@@ -849,7 +849,10 @@ never grouped, so never folded. The chat
 uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it cannot
 import from `apps/web`. What the assistant does between two texts is ONE line (`activity-group.tsx`, drawn with the
 primitives of `activity-line.tsx`): its reasoning and its tool calls are a group from the first
-step on, folded from one call on, so a second call changes nothing but the label. The line has no
+step on, folded from one call on, so a second call changes nothing but the label. While it ends
+the running turn it is open, its steps appearing one by one, when the reader follows the turn's
+activity (Preferences › Appearance › Chat, per user, on by default), and folds once a text follows
+it; off, it stays folded on its status line. The reader's click takes the fold for good. The line has no
 box: a 16px lead slot on the text column's edge, a label, a chevron; the slot holds the spark while
 the turn runs and stays empty once settled (no icon for a reasoning or for folded calls). While it ends the running turn it is the turn's status:
 the spark (`ThinkingStatus`, `reasoning.tsx`: four coral balls swapping diagonals, pure CSS,
