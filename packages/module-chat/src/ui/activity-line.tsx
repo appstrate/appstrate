@@ -44,6 +44,19 @@ export function ActivityLead({
   );
 }
 
+/** The entry of a line arriving under a rail already on screen. */
+const LINE_ENTRY_CLASS =
+  "duration-base ease-surface motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1";
+
+/** `true` once the enclosing rail has committed: the rail is on screen. `null` outside any rail. */
+const RailOnScreenContext = React.createContext<React.RefObject<boolean> | null>(null);
+
+/**
+ * A line under a rail eases in when it mounts while the rail is already on screen (a step or a log
+ * line arriving live); one that mounts with the rail (first render, an unfolded disclosure, a
+ * reopened history) does not move. Outside a rail (header, loading line) it never animates. The
+ * entry is decided once, at the line's first render.
+ */
 export function ActivityLine({
   lead,
   className,
@@ -53,8 +66,10 @@ export function ActivityLine({
   /** `null`: no slot, the label on the column's edge. */
   lead: React.ReactNode;
 }) {
+  const railOnScreen = React.useContext(RailOnScreenContext);
+  const [enters] = React.useState(() => railOnScreen?.current === true);
   return (
-    <div {...rest} className={cn(LINE_CLASS, className)}>
+    <div {...rest} className={cn(LINE_CLASS, enters && LINE_ENTRY_CLASS, className)}>
       {lead == null ? null : <ActivityLead>{lead}</ActivityLead>}
       {children}
     </div>
@@ -129,9 +144,20 @@ export function ActivityId({ children }: { children: React.ReactNode }) {
   return <code className="min-w-0 shrink-100 truncate text-xs">{children}</code>;
 }
 
-/** The steps under a header: a rule under its lead slot, their own slots under its label. */
+/**
+ * The steps under a header: a rule under its lead slot, their own slots under its label. It tells
+ * its lines when it is on screen (after its first commit), so only lines added afterwards ease in.
+ */
 export function ActivityRail({ children }: { children: React.ReactNode }) {
-  return <div className="border-border ml-2 border-l pl-[15px]">{children}</div>;
+  const onScreen = React.useRef(false);
+  React.useEffect(() => {
+    onScreen.current = true;
+  }, []);
+  return (
+    <RailOnScreenContext value={onScreen}>
+      <div className="border-border ml-2 border-l pl-[15px]">{children}</div>
+    </RailOnScreenContext>
+  );
 }
 
 /** What opens under a step, aligned on its label. */

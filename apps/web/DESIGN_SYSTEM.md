@@ -869,7 +869,8 @@ detail); reasoning
 alone reads its first line. A running turn holds one spark: on that line, or on the loading line
 (« Réflexion en cours… ») of the same shape before any step exists. The thread names, the context
 panel details: a reasoning reads in place, a call never unfolds in the thread. Opened, the group is
-a rail of steps of the same height: a reasoning (`ReasoningStep`, led by a brain) opens its text
+a rail of steps of the same height (a line arriving under an open rail eases in; what is there
+when the rail appears does not move): a reasoning (`ReasoningStep`, led by a brain) opens its text
 under its line, a
 call (`ToolStep`, drawn by `ThreadCallLine` in `tool-uis.tsx`) is a button, darkening under the
 pointer like the group's trigger, that opens it on its line of the panel's Tools tab, its raw
