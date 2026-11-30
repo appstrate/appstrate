@@ -10,7 +10,9 @@ import { spaceLabel } from "../lib/space-label";
 /**
  * Where the user stands: the working space (null in « Tous les espaces », `overview`), the
  * context's label (the space, or « Tous les espaces »), and « Organization, context » as a screen
- * reader says it. The switcher and the shell's sidebar opener read them.
+ * reader says it. The switcher and the shell's sidebar opener read them. Before the space listing
+ * answers, a reader who chose « Tous les espaces » already reads it: an organization switch lands
+ * there, and the label waits only when it would name a space.
  */
 export function useContextNames() {
   const { t } = useTranslation();
@@ -19,11 +21,12 @@ export function useContextNames() {
   const currentSpaceId = useCurrentSpaceId();
   const overview = useOverviewMode();
   const currentSpace = overview.on ? null : (spaces?.find((s) => s.id === currentSpaceId) ?? null);
-  const contextLabel = overview.on
-    ? t("overview.title")
-    : currentSpace
-      ? spaceLabel(currentSpace, t)
-      : undefined;
+  const contextLabel =
+    overview.on || (!overview.known && overview.chosen)
+      ? t("overview.title")
+      : currentSpace
+        ? spaceLabel(currentSpace, t)
+        : undefined;
   return {
     currentSpace,
     overview: overview.on,

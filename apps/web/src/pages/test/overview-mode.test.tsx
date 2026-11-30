@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import type { QueryClient } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
 import { reporter } from "../../test/agent-detail.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -155,6 +155,26 @@ describe("the switcher", () => {
   it("names the mode where it names the working space", () => {
     expect(renderIn(true, <OrgSwitcher />).html).toContain('title="Tous les espaces"');
     expect(renderIn(false, <OrgSwitcher />).html).toContain('title="Studio"');
+  });
+
+  it("names the chosen mode before the spaces answer, and waits for them to name a space", () => {
+    const pending = (overview: boolean) => {
+      const queryClient = new QueryClient();
+      queryClient.setQueryData(
+        ["orgs"],
+        [{ id: "org_1", name: "Acme", slug: "acme", role: "member", permissions: [] }],
+      );
+      return renderInSpace(
+        <SidebarProvider>
+          <OrgSwitcher />
+        </SidebarProvider>,
+        { overview, queryClient },
+      );
+    };
+    expect(pending(true)).toContain('title="Tous les espaces"');
+    expect(pending(true)).toContain("(actuel : Acme, Tous les espaces)");
+    expect(pending(false)).not.toContain("Tous les espaces");
+    expect(pending(false)).toContain("(actuel : Acme)");
   });
 });
 
