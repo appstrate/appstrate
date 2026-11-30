@@ -68,6 +68,8 @@ function renderSections(rows: {
   google: Read<SocialProviderView>;
   github?: Read<SocialProviderView>;
 }): {
+  /** What the page says before its sections. */
+  lead: string;
   smtp: string;
   google: string;
   github: string;
@@ -103,12 +105,10 @@ function renderSections(rows: {
     id: SPACE_ID,
   });
   try {
-    const sections = render(<SpaceAuthTab />, { queryClient })
-      .split("<section")
-      .slice(1);
+    const [lead, ...sections] = render(<SpaceAuthTab />, { queryClient }).split("<section");
     expect(sections).toHaveLength(3);
     const [smtp, google, github] = sections as [string, string, string];
-    return { smtp, google, github };
+    return { lead: lead!, smtp, google, github };
   } finally {
     org.mockRestore();
     current.mockRestore();
@@ -128,6 +128,17 @@ function secretInput(section: string): string {
   expect(tags).toHaveLength(1);
   return tags[0]!;
 }
+
+describe("the page", () => {
+  it("says it configures the end users' sign-in, not the organization's", () => {
+    const { lead, smtp, google, github } = renderSections({ smtp: null, google: null });
+    expect(lead).toContain("utilisateurs finaux");
+    expect(lead).toContain("La connexion des membres de l'organisation n'est pas concernée.");
+    expect(smtp).toContain("E-mail (SMTP)");
+    expect(google).toContain("Google");
+    expect(github).toContain("GitHub");
+  });
+});
 
 describe("a configured section", () => {
   const rows = { smtp: SMTP, google: GOOGLE };

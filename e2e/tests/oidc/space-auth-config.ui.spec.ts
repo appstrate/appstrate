@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Per-space authentication settings (workspace settings → Authentification),
+ * Per-space authentication settings (workspace settings → Utilisateurs finaux →
+ * Moyens de connexion),
  * driven through the form and read back two ways: what the tab re-seeds itself
  * with after a reload, and what the routes put on the wire.
  *
@@ -54,7 +55,7 @@ test.describe("Space authentication settings — UI", () => {
     const host = `smtp-${Date.now().toString(36)}.example.com`;
 
     await page.goto(AUTH_TAB_PATH);
-    const smtp = section(page, /^Serveur SMTP/);
+    const smtp = section(page, /^E-mail \(SMTP\)/);
     await expect(smtp.getByText("Non configuré")).toBeVisible();
 
     await field(smtp, "Hôte").locator("input").fill(host);
@@ -139,7 +140,7 @@ test.describe("Space authentication settings — UI", () => {
     const clientSecret = "e2e-google-client-secret";
 
     await page.goto(AUTH_TAB_PATH);
-    const google = section(page, /^Google Sign-In/);
+    const google = section(page, /^Google/);
     await expect(google.getByText("Non configuré")).toBeVisible();
 
     await field(google, "Client ID").locator("input").fill(clientId);
@@ -177,7 +178,7 @@ test.describe("Space authentication settings — UI", () => {
       ),
     ).toBeVisible();
     // The other provider shares the tab, not the row.
-    await expect(section(page, /^GitHub Sign-In/).getByText("Non configuré")).toBeVisible();
+    await expect(section(page, /^GitHub/).getByText("Non configuré")).toBeVisible();
 
     const res = await apiClient.get(`/spaces/${spaceId}/social-providers/google`);
     expect(res.status()).toBe(200);
