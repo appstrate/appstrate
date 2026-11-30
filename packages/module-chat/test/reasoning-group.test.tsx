@@ -471,8 +471,8 @@ describe("a running turn's one status region, whatever its tail", () => {
     expect(disclosures(html)).toBe(2);
     expect(openDisclosures(html)).toBe(2);
     expect(callLines(html)).toBe(2);
-    // The reasoning step draws no brain: its line has no lead icon.
-    expect(count(html, "lucide-brain")).toBe(0);
+    // Inside the group a step keeps its icon: the reasoning step is led by a brain.
+    expect(count(html, "lucide-brain")).toBe(1);
     expect(statusRegions(html)).toBe(1);
   });
 

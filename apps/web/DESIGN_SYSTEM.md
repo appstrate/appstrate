@@ -853,8 +853,9 @@ step on, folded from one call on, so a second call changes nothing but the label
 the running turn it is open, its steps appearing one by one, when the reader follows the turn's
 activity (Preferences › Appearance › Chat, per user, on by default), and folds once a text follows
 it; off, it stays folded on its status line. The reader's click takes the fold for good. The line has no
-box: a 16px lead slot on the text column's edge, a label, a chevron; the slot holds the spark while
-the turn runs and stays empty once settled (no icon for a reasoning or for folded calls). While it ends the running turn it is the turn's status:
+box: while the turn runs a 16px lead slot on the text column's edge holds the spark; settled, the
+line has no slot and its label starts on the column's edge (no icon for a reasoning or for folded
+calls at this level; the steps inside keep theirs). While it ends the running turn it is the turn's status:
 the spark (`ThinkingStatus`, `reasoning.tsx`: four coral balls swapping diagonals, pure CSS,
 `.spark` in `styles.css`, still under reduced motion), the step in progress in shimmering text
 (`.shimmer-text`, plain under reduced motion) and the turn's clock from 1 s. Settled, it counts its
@@ -862,7 +863,7 @@ calls, one or more (« 1 consultation », « 3 consultations · 1 action »), fa
 alone reads its first line. A running turn holds one spark: on that line, or on the loading line
 (« Réflexion en cours… ») of the same shape before any step exists. The thread names, the context
 panel details: a reasoning reads in place, a call never unfolds in the thread. Opened, the group is
-a rail of steps of the same height: a reasoning (`ReasoningStep`, no lead icon) opens its text
+a rail of steps of the same height: a reasoning (`ReasoningStep`, led by a brain) opens its text
 under its line, a
 call (`ToolStep`, drawn by `ThreadCallLine` in `tool-uis.tsx`) is a button, darkening under the
 pointer like the group's trigger, that opens it on its line of the panel's Tools tab, its raw

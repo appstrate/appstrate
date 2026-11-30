@@ -89,11 +89,10 @@ export function ConversationSkeleton({
   );
 }
 
-/** An activity line on its way: `ActivityLine`'s row, its 16px icon and a short label. */
+/** A settled activity group's line on its way: `ActivityLine`'s row, its label on the column's edge. */
 function ActivityLineSkeleton({ width }: { width: string }) {
   return (
-    <div className="desktop-pointer:h-8 flex h-10 items-center gap-2">
-      <Skeleton className="size-4 rounded-sm" />
+    <div className="desktop-pointer:h-8 flex h-10 items-center">
       <Skeleton className={cn("h-3.5", width)} />
     </div>
   );

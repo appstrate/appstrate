@@ -13,6 +13,7 @@
  */
 
 import * as React from "react";
+import { BrainIcon } from "lucide-react";
 import { useAuiState } from "@assistant-ui/react";
 import {
   Collapsible,
@@ -126,7 +127,8 @@ export function ReasoningStep({
   if (solo) return <div className={ACTIVITY_DETAIL_CLASS}>{children}</div>;
   return (
     <Collapsible open={readerOpen ?? streaming} onOpenChange={setReaderOpen}>
-      <ActivityLine lead={null}>
+      {/* A step under its group's line: led by its icon, like the calls beside it. */}
+      <ActivityLine lead={<BrainIcon aria-hidden />}>
         <CollapsibleTrigger render={<ActivityTrigger />}>
           <ActivityLabel active={streaming}>
             {title || t(streaming ? "reasoning.running" : "reasoning.done")}

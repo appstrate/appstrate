@@ -170,7 +170,8 @@ describe("an activity group's tree over a turn", () => {
   it("counts a settled lone call in its header (the count word, not the call), with no lead icon", () => {
     const markup = html(slots(settled).line);
     expect(markup).toContain("tool.actions.done");
-    // The lead slot holds nothing once settled: no brain, eye or list icon.
+    // No lead slot once settled: the label starts on the column's edge, no brain, eye or list icon.
+    expect(markup).not.toContain("size-4 shrink-0");
     expect(markup).not.toContain("lucide-brain");
     expect(markup).not.toContain("lucide-eye");
     expect(markup).not.toContain("lucide-list-tree");

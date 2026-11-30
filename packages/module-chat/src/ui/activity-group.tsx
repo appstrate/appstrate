@@ -11,8 +11,9 @@
  *
  * Ending the running message, the line holds the turn's one status region (spark, step in
  * progress, clock); settled, it counts its calls (« 1 consultation », « 2 actions »), failures
- * apart, or reads its reasoning's first line. Its lead slot holds the spark while it runs and
- * stays empty once settled: the line's words say what it is.
+ * apart, or reads its reasoning's first line. It leads with the spark while it runs and with
+ * nothing once settled, its label then on the text column's edge: the line's words say what it
+ * is. Its steps keep their icons.
  *
  * `children` is rendered in two places: as steps under the rail, and as the breakout that stays in
  * view whatever the fold (`activity-mode.ts`: a connect card, a launched run, a created package's
