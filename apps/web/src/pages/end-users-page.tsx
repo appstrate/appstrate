@@ -108,7 +108,7 @@ function EndUsersPageContent() {
 
       <DataTable
         tableId="end-users"
-        label={t("endUsers.pageTitle")}
+        label={t("workspaceSettings.sectionEndUsers")}
         columns={columns}
         rows={endUsers}
         rowKey={(user) => user.id}

@@ -2,6 +2,7 @@
 
 import type { LucideIcon } from "lucide-react";
 import {
+  AppWindow,
   Blocks,
   BrainCircuit,
   Building,
@@ -10,12 +11,14 @@ import {
   KeyRound,
   Laptop,
   LayoutGrid,
+  LogIn,
   Palette,
   Plug,
   Settings,
   Shield,
   ShieldCheck,
   User,
+  UserRound,
   Users,
   Webhook,
 } from "lucide-react";
@@ -77,11 +80,20 @@ export function visibleSettingsSections(
       items: [
         entry("/workspace-settings/general", Settings, "orgSettings.tabGeneral"),
         entry("/workspace-settings/members", Users, "spaceMembers.tabTitle"),
-        entry("/workspace-settings/auth", Shield, "integration.presentation.authentication"),
         entry("/workspace-settings/api-keys", KeyRound, "orgSettings.tabApiKeys"),
-        entry("/workspace-settings/oauth", KeyRound, "spaceSettings.tabOauth"),
-        entry("/workspace-settings/end-users", Users, "endUsers.pageTitle"),
         entry("/workspace-settings/webhooks", Webhook, "webhooks.pageTitle"),
+      ],
+    },
+    // The people who sign in to the space's applications without being members
+    // of the organization: kept apart from the team so no entry reads as the
+    // organization's own sign-in.
+    {
+      scope: "workspace",
+      labelKey: "workspaceSettings.sectionEndUsers",
+      items: [
+        entry("/workspace-settings/end-users", UserRound, "endUsers.pageTitle"),
+        entry("/workspace-settings/oauth", AppWindow, "spaceSettings.tabOauth"),
+        entry("/workspace-settings/auth", LogIn, "spaceAuth.navTitle"),
       ],
     },
     {
@@ -101,6 +113,14 @@ export function visibleSettingsSections(
   return sections
     .map((section) => ({ ...section, items: section.items.filter((item) => item !== null) }))
     .filter((section) => section.items.length > 0);
+}
+
+/** The rail's section holding a settings URL; `undefined` when the rail lists none. */
+export function activeSettingsSection(
+  sections: UnifiedSettingsSection[],
+  pathname: string,
+): UnifiedSettingsSection | undefined {
+  return sections.find((section) => section.items.some((item) => isUnder(pathname, item.to)));
 }
 
 /**

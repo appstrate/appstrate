@@ -14,6 +14,7 @@ import {
 } from "../../../lib/settings-surface";
 import {
   activeSettingsItem,
+  activeSettingsSection,
   firstSettingsPath,
   settingsContentKey,
   visibleSettingsSections,
@@ -142,6 +143,64 @@ describe("unified settings navigation", () => {
   });
 });
 
+describe("end-user section", () => {
+  const ADMIN = [
+    "space-settings:write",
+    "space-members:read",
+    "api-keys:read",
+    "oauth-clients:read",
+    "end-users:read",
+    "webhooks:read",
+  ];
+  const rail = (inPersonalSpace = false) =>
+    sectionsFor(ALL_FEATURES, ADMIN, inPersonalSpace)
+      .filter((section) => section.scope === "workspace")
+      .map((section) => ({ group: section.labelKey, items: section.items.map((i) => i.to) }));
+
+  it("keeps the screens about end users apart from the team's", () => {
+    expect(rail()).toEqual([
+      {
+        group: "workspaceSettings.sectionGeneral",
+        items: [
+          "/workspace-settings/general",
+          "/workspace-settings/members",
+          "/workspace-settings/api-keys",
+          "/workspace-settings/webhooks",
+        ],
+      },
+      {
+        group: "workspaceSettings.sectionEndUsers",
+        items: [
+          "/workspace-settings/end-users",
+          "/workspace-settings/oauth",
+          "/workspace-settings/auth",
+        ],
+      },
+    ]);
+  });
+
+  it("keeps only the sign-in methods in a personal space, whose rows stay deletable", () => {
+    expect(rail(true)).toEqual([
+      {
+        group: "workspaceSettings.sectionGeneral",
+        items: ["/workspace-settings/general", "/workspace-settings/webhooks"],
+      },
+      { group: "workspaceSettings.sectionEndUsers", items: ["/workspace-settings/auth"] },
+    ]);
+  });
+
+  it("names the group of the page shown, which the breadcrumb links to", () => {
+    const sections = sectionsFor(ALL_FEATURES, ADMIN);
+    expect(activeSettingsSection(sections, "/workspace-settings/auth")?.labelKey).toBe(
+      "workspaceSettings.sectionEndUsers",
+    );
+    expect(activeSettingsSection(sections, "/workspace-settings/webhooks/wh_1")?.labelKey).toBe(
+      "workspaceSettings.sectionGeneral",
+    );
+    expect(activeSettingsSection(sections, "/workspace-settings/unknown")).toBeUndefined();
+  });
+});
+
 describe("settings index", () => {
   it("opens each scope on its own first entry", () => {
     const admin = sectionsFor(ALL_FEATURES, [...GUEST, "space-settings:write", "api-keys:read"]);
@@ -194,7 +253,8 @@ describe("settings surfaces", () => {
     inSurface(sections, surface).map((section) => section.scope);
 
   it("lists what the caller administers in Settings and their own account in Preferences", () => {
-    expect(scopes("settings")).toEqual(["organization", "workspace"]);
+    // The workspace spans two groups: its team, then its end users.
+    expect(scopes("settings")).toEqual(["organization", "workspace", "workspace"]);
     expect(scopes("preferences")).toEqual(["account"]);
   });
 

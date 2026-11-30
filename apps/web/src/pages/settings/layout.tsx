@@ -53,6 +53,7 @@ import { MD_AND_UP, useMediaQuery } from "../../hooks/use-media-query";
 import { breadcrumbStore } from "../../stores/breadcrumb-store";
 import {
   activeSettingsItem,
+  activeSettingsSection,
   firstSettingsPath,
   settingsContentKey,
   type UnifiedSettingsNavItem,
@@ -63,9 +64,14 @@ import { useSettingsSections } from "./use-settings-sections";
 /** The rails' groups, as they stand before the caller's permissions say which entries exist. */
 const RAIL_PLACEHOLDER: { scope: SettingsScope; labelKey: string; rows: number }[] = [
   { scope: "organization", labelKey: "source.org", rows: 6 },
-  { scope: "workspace", labelKey: "workspaceSettings.sectionGeneral", rows: 5 },
+  { scope: "workspace", labelKey: "workspaceSettings.sectionGeneral", rows: 4 },
+  { scope: "workspace", labelKey: "workspaceSettings.sectionEndUsers", rows: 3 },
   { scope: "account", labelKey: "preferences.sectionAccount", rows: 5 },
 ];
+
+/** A scope may span several groups: its context selector heads the first one only. */
+const opensScope = (groups: readonly { scope: SettingsScope }[], index: number) =>
+  groups.findIndex((group) => group.scope === groups[index]!.scope) === index;
 
 interface ScopeNavigationProps {
   section: UnifiedSettingsSection;
@@ -131,7 +137,9 @@ export function UnifiedSettingsLayout() {
   // A scope's index on a phone: the list of sections is the page (`SettingsIndexRedirect` stays put).
   const showsList = useSectionListIsPage() && isSettingsIndex(location.pathname);
   const indexHref = SETTINGS_INDEX[activeScope];
-  const activeSection = sections.find((section) => section.scope === activeScope);
+  const activeSection =
+    activeSettingsSection(sections, location.pathname) ??
+    sections.find((section) => section.scope === activeScope);
   const contentKey = settingsContentKey(location.pathname, currentOrg?.id ?? null, spaceId);
   const label = (key: string) => t(key, { ns: "settings" });
   const { titleKey, icon: surfaceIcon } = SETTINGS_SURFACES[surface];
@@ -178,21 +186,21 @@ export function UnifiedSettingsLayout() {
       {/* One run of groups, no rule between them: a group's title marks its scope. */}
       <div className="flex-1 [&>section+section]:pt-0">
         {ready
-          ? sections.map((section) => (
+          ? sections.map((section, index) => (
               <ScopeNavigation
-                key={section.scope}
+                key={section.labelKey}
                 section={section}
                 activeItem={activeItem}
-                contextSelector={selectors[section.scope]}
+                contextSelector={opensScope(sections, index) ? selectors[section.scope] : null}
                 label={label}
                 asList={asList}
               />
             ))
           : // Entries are gated per space, so none exists until the permissions
             // land: hold each group's place rather than insert rows later.
-            inSurface(RAIL_PLACEHOLDER, surface).map((group) => (
-              <RailGroup key={group.scope} title={label(group.labelKey)}>
-                {selectors[group.scope]}
+            inSurface(RAIL_PLACEHOLDER, surface).map((group, index, groups) => (
+              <RailGroup key={group.labelKey} title={label(group.labelKey)}>
+                {opensScope(groups, index) && selectors[group.scope]}
                 <div className="mt-1.5 flex flex-col gap-0.5" aria-hidden>
                   {Array.from({ length: group.rows }, (_, i) => (
                     <div
