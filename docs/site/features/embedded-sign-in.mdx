@@ -15,7 +15,7 @@ Every OAuth client has a level, fixed when it is created. The level decides who 
 | ---------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `instance` | Platform users, through an app that lets them pick an organization afterwards | `actor_type` `user`, with no organization and no space               | Declared by the operator with `OIDC_INSTANCE_CLIENTS` at boot. Not in the web app, not through the admin API |
 | `org`      | Members of one organization, in your internal tools                           | `actor_type` `dashboard_user`, with `org_id` and `org_role`          | **Settings**, **Organization**, **Team SSO**                                                                 |
-| `space`    | The end-users of your product, in one team space                              | `actor_type` `end_user`, with `org_id`, `space_id` and `end_user_id` | **Settings**, **End users**, **Applications**                                                                |
+| `space`    | The end-users of your product, in one team space                              | `actor_type` `end_user`, with `org_id`, `space_id` and `end_user_id` | **Settings**, **End users**, **SSO**                                                                         |
 
 The level, and the organization or space a client is pinned to, cannot be changed afterwards. The client name cannot be changed either. To embed sign-in in a product for your customers, you want a **space** client. The other two levels exist for people who already have a platform account.
 
@@ -23,7 +23,7 @@ The level, and the organization or space a client is pinned to, cannot be change
 
 You need a team space (a personal space takes no OAuth client and answers `409 personal_space_takes_no_oauth_clients`) and the `oauth-clients:write` permission, which owners and admins hold by default.
 
-1. Open **Settings**, go to the **End users** section for the space and choose **Applications**.
+1. Open **Settings**, go to the **End users** section for the space and choose **SSO**.
 2. Choose **New client**.
 3. Fill the form (the fields are described below) and choose **New client** again to save.
 4. Copy the **Client ID** and **Client Secret** from the dialog. The secret is shown once.
