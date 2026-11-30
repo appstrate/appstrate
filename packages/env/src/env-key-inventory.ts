@@ -64,6 +64,7 @@ export const PLATFORM_ENV_NAMESPACES: ReadonlySet<string> = new Set([
   "LEGAL",
   "LLM",
   "LOG",
+  "MICROSOFT",
   "MIGRATIONS",
   "MODEL",
   "MODULE",
