@@ -38,6 +38,11 @@ import { CATALOGUE_KINDS } from "../lib/catalogue-link";
 import { usePageBreadcrumb } from "../hooks/use-overlay-breadcrumb";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { isSettingsIndex } from "../lib/route-access";
+import {
+  inSurface,
+  SETTINGS_RAIL_PLACEHOLDER,
+  settingsSurfaceFromPath,
+} from "../lib/settings-surface";
 import { useCurrentOrgId } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
@@ -994,6 +999,8 @@ export function OverlayPanelSkeleton({ list, children }: { list?: boolean; child
   const { pathname } = useLocation();
   // A settings scope's index is, on a phone, the list of sections; from `md` up it lands on a page.
   const sectionList = !list && isSettingsIndex(pathname);
+  const surface = settingsSurfaceFromPath(pathname);
+  const railGroups = surface ? inSurface(SETTINGS_RAIL_PLACEHOLDER, surface) : [];
   const page = (
     <>
       <PanelTitleBlock />
@@ -1035,12 +1042,12 @@ export function OverlayPanelSkeleton({ list, children }: { list?: boolean; child
         </div>
         {sectionList ? (
           <>
-            {/* The settings layout's list of sections: each group's rows. */}
+            {/* The settings layout's list of sections: each group's rows, as its rail holds them. */}
             <div className="-mt-3 md:hidden" aria-hidden>
-              {Array.from({ length: 2 }, (_, group) => (
-                <div key={group} className="py-3">
+              {railGroups.map((group) => (
+                <div key={group.labelKey} className="py-3">
                   <Skeleton className="mb-2 h-3 w-24" />
-                  {Array.from({ length: 5 }, (_, i) => (
+                  {Array.from({ length: group.rows }, (_, i) => (
                     <div key={i} className="flex h-11 items-center gap-3 px-2">
                       <Skeleton className="size-4 shrink-0 rounded-sm" />
                       <Skeleton className="h-3.5 w-3/5" />

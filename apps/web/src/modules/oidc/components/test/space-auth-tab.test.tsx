@@ -134,9 +134,11 @@ describe("the page", () => {
     const { lead, smtp, google, github } = renderSections({ smtp: null, google: null });
     expect(lead).toContain("utilisateurs finaux");
     expect(lead).toContain("La connexion des membres de l'organisation n'est pas concernée.");
-    expect(smtp).toContain("E-mail (SMTP)");
-    expect(google).toContain("Google");
-    expect(github).toContain("GitHub");
+    const heading = (section: string) =>
+      section.match(/<h2[^>]*>(.*?)<\/h2>/s)![1]!.replace(/<[^>]+>/g, "");
+    expect(heading(smtp)).toStartWith("E-mail (SMTP)");
+    expect(heading(google)).toStartWith("Google");
+    expect(heading(github)).toStartWith("GitHub");
   });
 });
 

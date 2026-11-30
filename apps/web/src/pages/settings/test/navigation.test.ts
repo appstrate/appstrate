@@ -42,6 +42,15 @@ function destinations(features: Features, granted: string[], inPersonalSpace = f
 const orgEntries = (paths: string[]) => paths.filter((path) => isUnder(path, "/org-settings"));
 
 const GUEST = ["org:read", "spaces:read", "models:read", "proxies:read"];
+/** Every workspace screen's read, as a team-space admin holds them. */
+const SPACE_ADMIN = [
+  "space-settings:write",
+  "space-members:read",
+  "api-keys:read",
+  "oauth-clients:read",
+  "end-users:read",
+  "webhooks:read",
+];
 
 describe("unified settings navigation", () => {
   it("keeps collaborator SSO available independently of its activation state", () => {
@@ -119,15 +128,7 @@ describe("unified settings navigation", () => {
   });
 
   it("drops the team-space entries in a personal space, whatever the grants", () => {
-    const all = [
-      "space-settings:write",
-      "space-members:read",
-      "api-keys:read",
-      "oauth-clients:read",
-      "end-users:read",
-      "webhooks:read",
-    ];
-    const shown = destinations(ALL_FEATURES, all, true);
+    const shown = destinations(ALL_FEATURES, SPACE_ADMIN, true);
     for (const path of [
       "/workspace-settings/members",
       "/workspace-settings/api-keys",
@@ -145,16 +146,8 @@ describe("unified settings navigation", () => {
 });
 
 describe("end-user section", () => {
-  const ADMIN = [
-    "space-settings:write",
-    "space-members:read",
-    "api-keys:read",
-    "oauth-clients:read",
-    "end-users:read",
-    "webhooks:read",
-  ];
   const rail = (inPersonalSpace = false) =>
-    sectionsFor(ALL_FEATURES, ADMIN, inPersonalSpace)
+    sectionsFor(ALL_FEATURES, SPACE_ADMIN, inPersonalSpace)
       .filter((section) => section.scope === "workspace")
       .map((section) => ({ group: section.labelKey, items: section.items.map((i) => i.to) }));
 
@@ -191,7 +184,7 @@ describe("end-user section", () => {
   });
 
   it("names the group of the page shown, which the breadcrumb links to", () => {
-    const sections = sectionsFor(ALL_FEATURES, ADMIN);
+    const sections = sectionsFor(ALL_FEATURES, SPACE_ADMIN);
     expect(activeSettingsSection(sections, "/workspace-settings/auth")?.labelKey).toBe(
       "workspaceSettings.sectionEndUsers",
     );
@@ -209,7 +202,7 @@ describe("end-user section", () => {
         scopeSelectorPlacement(sections, index),
       ]);
     };
-    expect(placements(ADMIN)).toEqual([
+    expect(placements(SPACE_ADMIN)).toEqual([
       ["source.org", "group"],
       ["workspaceSettings.sectionGeneral", "group"],
       ["workspaceSettings.sectionEndUsers", null],

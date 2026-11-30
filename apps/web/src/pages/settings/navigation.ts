@@ -29,6 +29,7 @@ import {
   type RoutePath,
   type SettingsScope,
 } from "../../lib/route-access";
+import { SCOPE_LABEL_KEYS } from "../../lib/settings-surface";
 
 export interface UnifiedSettingsNavItem {
   to: RoutePath;
@@ -41,13 +42,6 @@ export interface UnifiedSettingsSection {
   labelKey: string;
   items: UnifiedSettingsNavItem[];
 }
-
-/** Each scope's own name: the title of the group that holds its context selector. */
-export const SCOPE_LABEL_KEYS: Record<SettingsScope, string> = {
-  organization: "source.org",
-  workspace: "workspaceSettings.sectionGeneral",
-  account: "preferences.sectionAccount",
-};
 
 /**
  * The rail as drawn: entries whose route `RouteGate` refuses (feature, team
@@ -164,7 +158,9 @@ export function activeSettingsItem(
   sections: UnifiedSettingsSection[],
   pathname: string,
 ): UnifiedSettingsNavItem | undefined {
-  return sections.flatMap((section) => section.items).find((item) => isUnder(pathname, item.to));
+  return activeSettingsSection(sections, pathname)?.items.find((item) =>
+    isUnder(pathname, item.to),
+  );
 }
 
 /** Keys the content outlet: a context switch remounts the page instead of flashing the previous scope's data. */
