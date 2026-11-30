@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A run on two lines, as the context panel's Runs tab draws it (the thread draws a run on one
- * activity line, `ThreadRunLine`). Presentational: everything comes by props, so it reads no chat
+ * A run on two lines, as the context panel's Runs tab draws it (the thread draws a run as a
+ * disclosure, `ThreadRunLine`). Presentational: everything comes by props, so it reads no chat
  * host and no assistant-ui state. The lead is the agent's 32px tile with the run's state on a badge
  * at its corner; line 1 the name, then what follows it on the right; line 2 what the run says. Both
  * lines have a fixed height, so nothing that arrives later (the badge, the logos, the duration, a

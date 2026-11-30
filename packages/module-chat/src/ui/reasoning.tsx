@@ -8,8 +8,9 @@
  * A running turn has ONE status region (`ThinkingStatus`). assistant-ui emits the `indicator` part
  * only while the message runs and its last part is neither text nor reasoning
  * (`MessageGroupedParts.js`, `shouldShowIndicator`): that is the loading line. A message ending in
- * an activity group (`endsInActivity`) draws the region in that group's header instead, and the
- * loading line draws nothing.
+ * an activity group (`endsInActivity`) draws the region in that group's header instead, and one
+ * ending on a run's line (`endsInRunningStandaloneCall`) in that line's header; the loading line
+ * then draws nothing.
  */
 
 import * as React from "react";
@@ -20,10 +21,13 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@appstrate/ui/components/collapsible";
-import { useChatHost, type ChatTranslate } from "./runtime-context.ts";
-import { endsInActivity, type GroupablePart } from "./conversation-tools.ts";
-import { reasoningTitleAt, showStep } from "./turn-status.ts";
-import { deriveToolPhase } from "./tool-result.ts";
+import { useChatHost } from "./runtime-context.ts";
+import {
+  endsInActivity,
+  endsInRunningStandaloneCall,
+  type GroupablePart,
+} from "./conversation-tools.ts";
+import { reasoningTitleAt } from "./turn-status.ts";
 import { useTurnClock } from "./use-turn-clock.ts";
 import {
   ACTIVITY_BLOCK_CLASS,
@@ -36,13 +40,6 @@ import {
 } from "./activity-line.tsx";
 import { useActivityMode } from "./activity-mode.ts";
 
-/** A thread part as the loading line reads it. */
-type ThreadPart = Parameters<typeof deriveToolPhase>[0] & {
-  readonly type: string;
-  readonly toolName?: string;
-  readonly args?: unknown;
-};
-
 /** One full loop of the spark (each diagonal swaps twice), in ms (`.spark` in styles.css). */
 const SPARK_LOOP_MS = 2400;
 
@@ -52,7 +49,7 @@ const SPARK_LOOP_MS = 2400;
  */
 export function ThinkingStatus({ label }: { label: string }) {
   // Every mount joins one clock, so the loader moving between the loading line
-  // and a group's header mid-turn does not restart.
+  // and a group's or a run's header mid-turn does not restart.
   const [phase] = React.useState(() => `${-(performance.now() % SPARK_LOOP_MS)}ms`);
   return (
     <span
@@ -71,24 +68,20 @@ export function ThinkingStatus({ label }: { label: string }) {
   );
 }
 
-/** The call a message ends on while it runs (a run's line), named as the turn's step; "" otherwise. */
-function runningCallLabel(parts: readonly ThreadPart[], t: ChatTranslate): string {
-  const last = parts[parts.length - 1];
-  if (last?.type !== "tool-call" || deriveToolPhase(last) !== "running") return "";
-  return showStep(last, undefined, t).label;
-}
-
 /**
- * The `indicator` part: the spark, the clock, and what the turn is on (the call still running
- * above it, else the model thinking). One line, like what replaces it.
+ * The `indicator` part: the spark, the clock, and the model thinking. One line, like what replaces
+ * it. It draws nothing while another line holds the turn's status region: the group the message
+ * ends in, or the run's line it ends on (`endsInRunningStandaloneCall`).
  */
 export function LoadingLine() {
   const { t } = useChatHost();
-  const deferred = useAuiState((s) => endsInActivity(s.message.parts as readonly GroupablePart[]));
-  const step = useAuiState((s) => runningCallLabel(s.message.parts as readonly ThreadPart[], t));
+  const deferred = useAuiState((s) => {
+    const parts = s.message.parts as readonly GroupablePart[];
+    return endsInActivity(parts) || endsInRunningStandaloneCall(parts);
+  });
   const clock = useTurnClock(!deferred);
   if (deferred) return null;
-  const label = step || t("reasoning.running");
+  const label = t("reasoning.running");
   return (
     <ActivityLine lead={<ThinkingStatus label={label} />} className={ACTIVITY_BLOCK_CLASS}>
       <ActivityLabel active>{label}</ActivityLabel>

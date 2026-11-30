@@ -861,7 +861,7 @@ import from `apps/web`. What the assistant does between two texts is ONE line (`
 primitives of `activity-line.tsx`): its reasoning and its tool calls are a group from the first
 step on, folded from one call on, so a second call changes nothing but the label. While it ends
 the running turn it is open, its steps appearing one by one, when the reader follows the turn's
-activity (Preferences › Appearance › Chat, per user, on by default), and folds once a text follows
+activity (Preferences › Appearance › Chat, per user, off by default), and folds once a text follows
 it; off, it stays folded on its status line. The reader's click takes the fold for good. The line has no
 box: while the turn runs a 16px lead slot on the text column's edge holds the spark; settled, the
 line has no slot and its label starts on the column's edge (no icon for a reasoning or for folded
@@ -875,7 +875,9 @@ detail); reasoning
 alone reads its first line. A running turn holds one spark: on that line, or on the loading line
 (« Réflexion en cours… ») of the same shape before any step exists. The thread names, the context
 panel details: a reasoning reads in place, a call never unfolds in the thread. Opened, the group is
-a rail of steps of the same height: a reasoning (`ReasoningStep`, led by a brain) opens its text
+a rail of steps of the same height (a line arriving under an open rail eases in, growing in height
+and fading in; what is there when the rail appears does not move): a reasoning (`ReasoningStep`, led
+by a brain) opens its text
 under its line, a
 call (`ToolStep`, drawn by `ThreadCallLine` in `tool-uis.tsx`) is a button, darkening under the
 pointer like the group's trigger, that opens it on its line of the panel's Tools tab, its raw
@@ -888,19 +890,31 @@ under its line (what the failure says is detail, in the panel), and a small red 
 and the call's detail in the panel holds it. The panel locates a call or a run back in the thread
 (« Voir dans le fil », `revealThreadItem`): a call's group opens and its line is ringed. What needs
 the reader stays in view under the line whatever the fold: a connect card, a launched run, a
-created package's link, a read skill's chip. A run started from the chat is a
-line like every other activity of the thread, so the thread reads as one rhythm (`ThreadRunLine`,
-`thread-run-line.tsx`, drawn with the call's own `CallLine`): no border, no background, no tint.
-The agent's 16px identity tile leads (a neutral bot tile for an inline run or an unknown agent);
-the agent's name is the line's control, shimmering while the run goes, a button that opens its run
-in the context panel (`ChatHost.openThreadItem`, the one way the thread opens a call or a run
-there), on its line of Runs; a launch that failed before any run existed opens its call on its line
-of Tools instead, and a run the reader cannot read names it in plain text. After it, muted: the run's state (its status icon, then the
-paced live log, truncated in the room left, or the outcome's short label), its duration, the
-agent's integration logos, its space and the run page's link; the line's height is fixed, so
-nothing that arrives moves it. A failure's message is never under the line: the run's own error is
-in its panel, a launch failure's in the call's. Under it, muted, aligned on the name: the notice that
-the reader's role cannot read the run, and the run's files. The model picker is `model-select.tsx`, whose list is the shared `ModelPickerList` (section 5). The thread sits on the
+created package's link, a read skill's chip. A run started from the chat reads like an activity
+group (`ThreadRunLine`, `thread-run-line.tsx`): no border, no background, no tint. Its header is a
+group's, drawn by the same code (`ActivityLine`, `GlyphStack`): the agent's name, shimmering while
+the run goes, the agent's size-3.5 glyph in the glyph stack where a group puts its subjects (the bot
+icon for an inline run or an unknown agent), a chevron and the run page's link; nothing else. It
+leads with the spark only when it holds the turn's status region (the running message ends on this
+run's call, outside any group: `runLineHoldsTurnStatus`, the loading line then draws nothing), else
+the name is on the column's edge, like a settled group's label. It carries the spark but no clock:
+its state, duration, integrations and space are in the context panel. The name toggles the
+disclosure, open while the run goes whatever the activity preference (an agent's messages are meant
+for the reader), folded once it settles, the reader's click winning. Unfolded, under the rail, one
+line per message of the agent's own log, no icon, truncated (the last 8, after « N messages
+précédents »), an error-level message ending with the red cross; a run that failed or timed out says
+so in words on the last line with the cross, a cancelled one without it, a successful one adds
+nothing. Every line opens the run in the context panel (`ChatHost.openThreadItem`, the one way the
+thread opens a call or a run there), on its line of Runs. With nothing to unfold the header is a
+plain line, its name that button; it becomes the disclosure at its first message, never back. A
+run that failed or timed out ends its header with the cross too, folded or not, so a failure shows
+at a glance; a cancelled or successful one carries none. A launch that failed before any run existed is the same disclosure, folded,
+its one line « Échec du lancement » ending with the cross and opening its call on its line of Tools
+(plain text when the call is not known), with no run page link; a run the reader cannot read names
+it in plain text. A failure's message is never in the thread: the run's own error is in its panel, a
+launch failure's in the call's. Under the header, outside the disclosure, muted, on the column's
+edge: the notice that the reader's role cannot read the run, and the run's files.
+The model picker is `model-select.tsx`, whose list is the shared `ModelPickerList` (section 5). The thread sits on the
 canvas, surfaces on it are white cards, and heights hold across states (no jump).
 The context panel (`modules/chat/conversation-sidebar.tsx`) is transparent on that
 canvas and floats beside the thread: its cards and its previewed file are `Card` /

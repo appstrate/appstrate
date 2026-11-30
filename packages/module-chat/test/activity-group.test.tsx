@@ -138,19 +138,20 @@ describe("an activity group's tree over a turn", () => {
     const doneLine = (done.props.children as ReactNode[])[0] as ReactElement<{ lead?: ReactNode }>;
     expect(isValidElement(liveLine.props.lead) && liveLine.props.lead.type).toBe(ThinkingStatus);
     expect(doneLine.props.lead).toBeNull();
-    // Followed by default: open while it runs, folded once the turn moves past it.
-    expect(html(live)).toContain('aria-expanded="true"');
+    // Folded by default, whatever its stage.
+    expect(html(live)).toContain('aria-expanded="false"');
     expect(html(done)).toContain('aria-expanded="false"');
   });
 
-  it("stays folded while it runs when the reader does not follow the turn's activity", () => {
-    setActivityAutoOpenEnabled(false);
+  it("is open while it runs, folded once the turn moves past it, when the reader follows the turn's activity", () => {
+    setActivityAutoOpenEnabled(true);
     try {
       const live = slots(groupTree([lookup("s1", false)], "streaming", [0])).line;
-      expect(live.type).toBe(Collapsible);
-      expect(html(live)).toContain('aria-expanded="false"');
+      const done = slots(groupTree([lookup("s1", true), answer], "ready", [0])).line;
+      expect(html(live)).toContain('aria-expanded="true"');
+      expect(html(done)).toContain('aria-expanded="false"');
     } finally {
-      setActivityAutoOpenEnabled(true);
+      setActivityAutoOpenEnabled(false);
     }
   });
 
@@ -160,11 +161,16 @@ describe("an activity group's tree over a turn", () => {
       text: "Je cherche.\nPuis je lis.",
       state: "streaming",
     } as const;
-    const live = slots(groupTree([thinking], "streaming", [0])).line;
-    expect(live.type).toBe(Collapsible);
-    expect(html(live)).toContain('aria-expanded="true"');
-    const done = slots(groupTree([{ ...thinking, state: "done" }, answer], "ready", [0])).line;
-    expect(html(done)).toContain('aria-expanded="false"');
+    setActivityAutoOpenEnabled(true);
+    try {
+      const live = slots(groupTree([thinking], "streaming", [0])).line;
+      expect(live.type).toBe(Collapsible);
+      expect(html(live)).toContain('aria-expanded="true"');
+      const done = slots(groupTree([{ ...thinking, state: "done" }, answer], "ready", [0])).line;
+      expect(html(done)).toContain('aria-expanded="false"');
+    } finally {
+      setActivityAutoOpenEnabled(false);
+    }
   });
 
   it("counts a settled lone call in its header (the count word, not the call), with no lead icon", () => {

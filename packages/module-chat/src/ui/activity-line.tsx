@@ -44,6 +44,22 @@ export function ActivityLead({
   );
 }
 
+/**
+ * A line arriving under a rail already on screen grows from no height and fades in; the
+ * `desktop-pointer` start overrides the line's own `desktop-pointer` height.
+ */
+const LINE_ENTRY_CLASS =
+  "duration-slow ease-surface motion-safe:transition-[height,opacity] motion-safe:starting:h-0 motion-safe:starting:desktop-pointer:h-0 motion-safe:starting:opacity-0";
+
+/** `true` once the enclosing rail has committed: the rail is on screen. `null` outside any rail. */
+const RailOnScreenContext = React.createContext<boolean | null>(null);
+
+/**
+ * A line under a rail eases in when it mounts while the rail is already on screen (a step or a log
+ * line arriving live); one that mounts with the rail (first render, an unfolded disclosure, a
+ * reopened history) does not move. Outside a rail (header, loading line) it never animates. The
+ * entry is decided once, at the line's first render.
+ */
 export function ActivityLine({
   lead,
   className,
@@ -53,8 +69,10 @@ export function ActivityLine({
   /** `null`: no slot, the label on the column's edge. */
   lead: React.ReactNode;
 }) {
+  const railOnScreen = React.useContext(RailOnScreenContext);
+  const [enters] = React.useState(() => railOnScreen === true);
   return (
-    <div {...rest} className={cn(LINE_CLASS, className)}>
+    <div {...rest} className={cn(LINE_CLASS, enters && LINE_ENTRY_CLASS, className)}>
       {lead == null ? null : <ActivityLead>{lead}</ActivityLead>}
       {children}
     </div>
@@ -106,7 +124,7 @@ export function FailedGlyph({ label }: { label?: string }) {
   );
 }
 
-/** A label, shimmering while what it names is in progress (`.shimmer-text`, still under reduced motion). */
+/** A label, shimmering while what it names is in progress (`.shimmer-text`). */
 export function ActivityLabel({
   active = false,
   className,
@@ -129,9 +147,21 @@ export function ActivityId({ children }: { children: React.ReactNode }) {
   return <code className="min-w-0 shrink-100 truncate text-xs">{children}</code>;
 }
 
-/** The steps under a header: a rule under its lead slot, their own slots under its label. */
+/**
+ * The steps under a header: a rule under its lead slot, their own slots under its label. It tells
+ * its lines when it is on screen (after its first commit), so only lines added afterwards ease in.
+ */
 export function ActivityRail({ children }: { children: React.ReactNode }) {
-  return <div className="border-border ml-2 border-l pl-[15px]">{children}</div>;
+  const [onScreen, setOnScreen] = React.useState(false);
+  // One render after the first commit, the documented two-pass pattern: there is no external
+  // system to subscribe to, only "this rail has painted".
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot mount flag
+  React.useEffect(() => setOnScreen(true), []);
+  return (
+    <RailOnScreenContext value={onScreen}>
+      <div className="border-border ml-2 border-l pl-[15px]">{children}</div>
+    </RailOnScreenContext>
+  );
 }
 
 /** What opens under a step, aligned on its label. */

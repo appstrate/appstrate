@@ -185,13 +185,13 @@ describe("chat surfaces held to the caller's grants", () => {
 
     const denied = card([]);
     expect(denied).toContain("run.noAccess");
-    expect(denied).not.toContain("run.starting");
+    expect(denied).not.toContain("shimmer-text");
     expect(denied).not.toContain('title="run.openPage"');
     // A run out of reach has nothing to show in the panel either: its name is no button.
     expect(denied).not.toContain("<button");
 
     const granted = card(["runs:read"]);
-    expect(granted).toContain("run.starting");
+    expect(granted).toContain("shimmer-text");
     expect(granted).toContain('title="run.openPage"');
     expect(granted).toContain("?enterSpace=spc_b");
     expect(granted).toContain("<button");
@@ -213,7 +213,7 @@ describe("chat run line", () => {
     ],
   };
   /** The line under a commands cache holding `agents`, keyed as `useChatCommands` reads it outside a transport. */
-  const card = (packageId: string | undefined, phase: "running" | "error" = "running") => {
+  const card = (packageId: string | undefined) => {
     const qc = new QueryClient();
     qc.setQueryData(["packages", "chat-commands", undefined, null], {
       skills: [],
@@ -226,25 +226,23 @@ describe("chat run line", () => {
           agentLabel="@acme/bot"
           initialPackageId={packageId}
           spaceId={agent.spaceId}
-          phase={phase}
+          phase="running"
         />
       </ChatHostProvider>,
       { queryClient: qc },
     );
   };
 
-  it("leads with the agent's tile and follows its name with its integrations, named", () => {
+  it("stacks the agent's glyph after its name, its integrations left to the context panel", () => {
     const html = card("@acme/bot");
-    expect(html).toContain("size-4 shrink-0 rounded-sm");
-    expect(html).not.toContain("bg-muted text-muted-foreground flex size-4");
-    const label = i18n.t("common:integrationStack.label", { names: "Gmail, Slack" });
-    expect(html).toContain(`role="img" aria-label="${label}"`);
-    expect(html.indexOf(label)).toBeGreaterThan(html.indexOf("@acme/bot<"));
+    expect(html).toContain('class="flex shrink-0 items-center -space-x-1"');
+    expect(html).toContain("bg-identity-pink-tile");
+    expect(html).not.toContain('data-testid="integration-logo-stack"');
   });
 
-  it("draws the neutral bot tile, and no logos, for an agent the commands do not hold", () => {
+  it("stacks the bot icon, and no logos, for an agent the commands do not hold", () => {
     const html = card("@inline/shadow");
-    expect(html).toContain("bg-muted text-muted-foreground flex size-4");
+    expect(html).toContain("lucide-bot");
     expect(html).not.toContain('data-testid="integration-logo-stack"');
   });
 
@@ -294,22 +292,6 @@ describe("chat run line", () => {
       </ChatHostProvider>,
     );
     expect(opened).toEqual([{ kind: "run", id: "run_1" }]);
-  });
-
-  it("is no button on a launch failure: no run to open, its state on the line", () => {
-    const failed = card("@acme/bot", "error");
-    expect(failed).not.toContain("<button");
-    expect(failed).toContain("run.launchFailed");
-  });
-
-  it("follows the name with its state: a spinner until it is known, an alert on a launch failure", () => {
-    const starting = card("@acme/bot");
-    expect(starting).not.toContain("absolute -right-1 -bottom-1");
-    expect(starting).toContain("animate-spin");
-    const failed = card("@acme/bot", "error");
-    expect(failed).not.toContain("animate-spin");
-    expect(failed).toContain("text-destructive");
-    expect(failed).toContain("run.launchFailed");
   });
 });
 

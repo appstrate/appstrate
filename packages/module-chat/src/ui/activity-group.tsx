@@ -3,18 +3,20 @@
 /**
  * What the assistant did between two texts, on one line (`activityGroupOf`): a disclosure, folded,
  * from one call on. While it ends the running message it is open, its steps appearing one by one,
- * when the reader follows the turn's activity (`activity-auto-open-store.ts`, on by default), and
- * folds once the turn moves past it; the reader's own click takes the fold for good. Opened, its calls are lines under a rail, each opening its call in the context
- * panel (`ToolStep`). A call the context panel reveals (`reveal-tool-call.ts`) opens its group: a
- * folded one does not mount its steps. A group of reasoning alone that says nothing past its first
- * line is that line, with nothing to open, from its first chunk: it becomes a disclosure once its
- * text says more, never the other way.
+ * when the reader follows the turn's activity (`activity-auto-open-store.ts`, off by default), and
+ * folds once the turn moves past it; the reader's own click takes the fold for good. Opened, its
+ * calls are lines under a rail, each opening its call in the context panel (`ToolStep`). A call
+ * the context panel reveals (`reveal-tool-call.ts`) opens its group: a folded one does not mount
+ * its steps. A group of reasoning alone that says nothing past its first line is that line, with
+ * nothing to open, from its first chunk: it becomes a disclosure once its text says more, never
+ * the other way.
  *
  * Ending the running message, the line holds the turn's one status region (spark, step in
  * progress, clock); settled, it counts its calls (« 1 consultation », « 2 actions »), failures
- * in words after them (« · 1 erreur », no cross: the failed steps inside carry it), or reads its reasoning's first line. It leads with the spark while it runs and with
- * nothing once settled, its label then on the text column's edge: the line's words say what it
- * is. Its steps keep their icons.
+ * in words after them (« · 1 erreur », no cross: the failed steps inside carry it), or reads its
+ * reasoning's first line. It leads with the spark while it runs and with nothing once settled, its
+ * label then on the text column's edge: the line's words say what it is. Its steps keep their
+ * icons.
  *
  * `children` is rendered in two places: as steps under the rail, and as the breakout that stays in
  * view whatever the fold (`activity-mode.ts`: a connect card, a launched run, a created package's

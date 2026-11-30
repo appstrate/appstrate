@@ -32,18 +32,18 @@ function switchTag(html: string): string {
   return tag;
 }
 
-afterEach(() => setActivityAutoOpenEnabled(true));
+afterEach(() => setActivityAutoOpenEnabled(false));
 
 describe("PreferencesAppearancePage", () => {
-  it("offers to follow the turn's activity in the chat, on by default", () => {
+  it("offers to follow the turn's activity in the chat, off by default", () => {
     const html = page(true);
     expect(html).toContain("Déplier l'activité pendant le tour");
-    expect(switchTag(html)).toContain('aria-checked="true"');
+    expect(switchTag(html)).toContain('aria-checked="false"');
   });
 
-  it("reads the preference once turned off", () => {
-    setActivityAutoOpenEnabled(false);
-    expect(switchTag(page(true))).toContain('aria-checked="false"');
+  it("reads the preference once turned on", () => {
+    setActivityAutoOpenEnabled(true);
+    expect(switchTag(page(true))).toContain('aria-checked="true"');
   });
 
   it("draws no chat group without the chat module", () => {

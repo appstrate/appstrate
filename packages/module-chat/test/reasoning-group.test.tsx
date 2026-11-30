@@ -30,13 +30,13 @@ import { createMessageQueue } from "../src/ui/message-queue.ts";
 import { forgetRevealedToolCalls, revealThreadItem } from "../src/ui/reveal-tool-call.ts";
 import { setActivityAutoOpenEnabled } from "../src/ui/activity-auto-open-store.ts";
 
-/** Renders as a reader who does not follow the turn's activity: the running group stays folded. */
-function folded<T>(draw: () => T): T {
-  setActivityAutoOpenEnabled(false);
+/** Renders as a reader who follows the turn's activity (off by default): the running group is open. */
+function followed<T>(draw: () => T): T {
+  setActivityAutoOpenEnabled(true);
   try {
     return draw();
   } finally {
-    setActivityAutoOpenEnabled(true);
+    setActivityAutoOpenEnabled(false);
   }
 }
 
@@ -196,8 +196,8 @@ afterEach(() => {
 });
 
 describe("the reasoning of an assistant turn", () => {
-  it("is the turn's line while the model reasons, open on its text by default", () => {
-    const html = render([reasoning(REASONING, "streaming")]);
+  it("is the turn's line while the model reasons, open on its text for a reader who follows the activity", () => {
+    const html = followed(() => render([reasoning(REASONING, "streaming")]));
     expect(statusRegions(html)).toBe(1);
     expect(disclosures(html)).toBe(1);
     expect(openDisclosures(html)).toBe(1);
@@ -207,7 +207,7 @@ describe("the reasoning of an assistant turn", () => {
   });
 
   it("is the turn's line while the model reasons: the spark, its first line shimmering, folded", () => {
-    const html = folded(() => render([reasoning(REASONING, "streaming")]));
+    const html = render([reasoning(REASONING, "streaming")]);
     expect(statusRegions(html)).toBe(1);
     expect(disclosures(html)).toBe(1);
     expect(openDisclosures(html)).toBe(0);
@@ -267,7 +267,7 @@ describe("the reasoning of an assistant turn", () => {
   });
 
   it("shares its line with the tool call that follows: one group, naming the call that runs", () => {
-    const html = folded(() => render([reasoning(REASONING, "done"), pendingToolCall]));
+    const html = render([reasoning(REASONING, "done"), pendingToolCall]);
     expect(disclosures(html)).toBe(1);
     expect(statusRegions(html)).toBe(1);
     expect(groupTrigger(html)).toContain("tool.name.list_agents");
@@ -276,13 +276,11 @@ describe("the reasoning of an assistant turn", () => {
   });
 
   it("keeps reasoning split by a tool call on one line, the model thinking again", () => {
-    const html = folded(() =>
-      render([
-        reasoning(REASONING, "done"),
-        pendingToolCall,
-        reasoning(REASONING_AFTER_TOOL, "streaming"),
-      ]),
-    );
+    const html = render([
+      reasoning(REASONING, "done"),
+      pendingToolCall,
+      reasoning(REASONING_AFTER_TOOL, "streaming"),
+    ]);
     expect(disclosures(html)).toBe(1);
     expect(statusRegions(html)).toBe(1);
     expect(groupTrigger(html)).toContain("reasoning.running");
@@ -328,7 +326,7 @@ describe("the reasoning of an assistant turn", () => {
     expect(answered).not.toContain("reasoning.");
   });
 
-  it("names the run a message ends on while it runs, not the model thinking", () => {
+  it("moves the spark to the run's header when the message ends on a running run, the loading line drawing nothing", () => {
     const run = {
       type: "dynamic-tool",
       toolName: "run_and_wait",
@@ -337,8 +335,24 @@ describe("the reasoning of an assistant turn", () => {
       input: { kind: "agent", scope: "@acme", name: "digest" },
     } as const;
     const html = render([run]);
+    // One status region: the run header's, ahead of its trigger; never the loading line's too.
     expect(statusRegions(html)).toBe(1);
     expect(html).not.toContain("reasoning.running");
+    expect(html.indexOf("chat-thinking-status")).toBeLessThan(html.indexOf("shimmer-text"));
+  });
+
+  it("gives the spark back to the loading line once the run's call settles", () => {
+    const run = {
+      type: "dynamic-tool",
+      toolName: "run_and_wait",
+      toolCallId: "call_run",
+      state: "output-available",
+      input: { kind: "agent", scope: "@acme", name: "digest" },
+      output: { ok: true },
+    } as const;
+    const html = render([run]);
+    expect(statusRegions(html)).toBe(1);
+    expect(html).toContain("reasoning.running");
   });
 
   it("never receives a reasoning part without readable text: the loading line stays", () => {
@@ -432,8 +446,8 @@ describe("the reasoning of an assistant turn", () => {
 });
 
 describe("a running turn's one status region, whatever its tail", () => {
-  it("is the group's disclosure from its first chunk, open on the call's line by default", () => {
-    const html = render([lookup("s1", "issues", false)]);
+  it("is the group's disclosure from its first chunk, open on the call's line for a reader who follows the activity", () => {
+    const html = followed(() => render([lookup("s1", "issues", false)]));
     expect(statusRegions(html)).toBe(1);
     expect(disclosures(html)).toBe(1);
     expect(openDisclosures(html)).toBe(1);
@@ -442,7 +456,7 @@ describe("a running turn's one status region, whatever its tail", () => {
   });
 
   it("is the group's disclosure from its first chunk: the spark leading, the call's name shimmering", () => {
-    const html = folded(() => render([lookup("s1", "issues", false)]));
+    const html = render([lookup("s1", "issues", false)]);
     expect(statusRegions(html)).toBe(1);
     expect(disclosures(html)).toBe(1);
     expect(openDisclosures(html)).toBe(0);

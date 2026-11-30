@@ -119,11 +119,6 @@ export function runOutcomeText(
   return runFailureMessage(status, error) ?? t(runStatusLineKey(status));
 }
 
-/** The state text's classes: a log line is monospace, every state replays the enter animation. */
-export function stateTextClass(log: boolean): string {
-  return `${log ? "font-mono " : ""}animate-in fade-in slide-in-from-bottom-1 ease-surface duration-base`;
-}
-
 /** Is this op-id one whose result we can mine for a launched run id? */
 export function isRunLaunchOp(opId: string | undefined): opId is RunLaunchOp {
   return !!opId && (RUN_LAUNCH_OPS as readonly string[]).includes(opId);
@@ -371,11 +366,13 @@ export function extractAgentLabel(args: Record<string, unknown> | undefined): st
 export interface VisibleLogEntry {
   id: number;
   text: string;
+  /** Logged at `error` level (the `log` tool's levels: `info`, `warn`, `error`). */
+  error: boolean;
 }
 
 /**
- * The ordered sequence of the agent's own log-tool output — the queue the run
- * line tickers through one entry at a time. ONLY `event === "log"` rows qualify:
+ * The ordered sequence of the agent's own log-tool output — the messages a run's
+ * line and its panel detail list. ONLY `event === "log"` rows qualify:
  * the platform writes them for the agent's explicit `log` tool
  * (`@appstrate/platform`), never for the auto-emitted runtime lifecycle /
  * tool-call breadcrumbs (which share `type='progress'` but keep
@@ -395,9 +392,52 @@ export function visibleLogEntries(logs: readonly RunLogLine[]): VisibleLogEntry[
         : line.data && typeof line.data === "object"
           ? JSON.stringify(line.data)
           : undefined);
-    if (text) out.push({ id: line.id, text });
+    if (text) out.push({ id: line.id, text, error: line.level === "error" });
   }
   return out;
+}
+
+/** How many of a run's last messages its thread line lists. */
+export const RUN_MESSAGES_SHOWN = 8;
+
+/** A way a run ends that its thread line states in words: a run's failed end, or a launch that failed before any run. */
+type RunFailureOutcome = Extract<RunStatus, "failed" | "timeout" | "cancelled"> | "launchFailed";
+
+/** What a run's thread line unfolds: the count of earlier messages, its last ones, a failed outcome. */
+export interface RunSteps {
+  earlier: number;
+  messages: VisibleLogEntry[];
+  outcome: RunFailureOutcome | undefined;
+}
+
+export function runSteps(
+  entries: readonly VisibleLogEntry[],
+  status: RunStatus | undefined,
+  launchFailed: boolean,
+): RunSteps {
+  const messages = entries.slice(-RUN_MESSAGES_SHOWN);
+  return {
+    earlier: entries.length - messages.length,
+    messages,
+    outcome: launchFailed
+      ? "launchFailed"
+      : status === "failed" || status === "timeout" || status === "cancelled"
+        ? status
+        : undefined,
+  };
+}
+
+/** i18n key of a run's outcome line. */
+export function runOutcomeLineKey(outcome: RunFailureOutcome): string {
+  return outcome === "launchFailed" ? "run.launchFailed" : runStatusLineKey(outcome);
+}
+
+/** Whether a run's line has something to unfold: a failed launch, or a readable run with a step. */
+export function shouldDisclose(steps: RunSteps, readable: boolean): boolean {
+  return (
+    steps.outcome === "launchFailed" ||
+    (readable && (steps.messages.length > 0 || steps.outcome !== undefined))
+  );
 }
 
 /**

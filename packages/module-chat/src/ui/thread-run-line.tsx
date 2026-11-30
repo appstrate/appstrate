@@ -1,45 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A run in the thread, on one line: the line every activity of the thread is drawn with (`CallLine`,
- * `call-step.tsx`, the one `ThreadCallLine` draws a tool call with), so a run reads in the thread's
- * rhythm. No box: the thread names, the context panel details. Rendered for every run-launch
- * tool-call (`runAgent` / `runInline` / `run_and_wait`) from the moment it starts, before the run id
- * is even known, on a line of fixed height: nothing that arrives later moves the block.
+ * A run in the thread, read like an activity group: a header line and the run's messages under a
+ * rail. Rendered for every run-launch call (`runAgent` / `runInline` / `run_and_wait`) from the
+ * moment it starts, before the run id is known. No box: the thread names, the context panel
+ * details (status, duration, integrations, space, result, error).
  *
- * The lead is the agent's 16px identity tile (`AgentTile`; a neutral bot tile for an inline run or
- * an agent the `/chat/commands` data does not hold in the run's space). The control is the agent's
- * name (its title in that data, else the launch's label), shimmering while the run is in flight: a button opening the
- * run in the host's context panel (`openThreadItem`), where its result, files and log follow it;
- * a launch that failed opens its call there instead, and a run the reader cannot read is plain text.
- * After it, muted: the run's state, a status icon and its text, which is the run's own log-tool
- * output while it goes (the `event='log'` rows the platform writes for the agent's explicit `log`
- * tool of `@appstrate/platform`, NOT runtime lifecycle or tool-call breadcrumbs), streamed over the
- * run's SSE channel (`useRunLogStream`) and paced one at a time (`useLogTicker`, ≥500ms each) with
- * a fade/slide animation, truncated in the room left; `run.starting` before the first log, then
- * `run.running`, and the outcome's short label once terminal. Then the duration, the agent's
- * integrations (`IntegrationLogoStack`, the stack the panel's Runs tab and the agent cards draw, as
- * the `/chat/commands` data holds them for the run's space; none when the line does not know that
- * space, another space's install would answer), the run's space and the run page's link.
+ * The header holds the agent's name (shimmering while in flight), its glyph in the group's glyph
+ * stack, a chevron and the run page's link. It leads with the spark only while it holds the
+ * turn's status region (`holdsTurnStatus`); otherwise the name sits on the column's edge.
  *
- * A failure's message is detail: the run's own error is in its panel, the launch call's in the
- * panel's Tools tab, never under the line. Under it, aligned on the name: the notice that the
- * reader's role cannot read the run (no panel to open then), the run's file chips and the notice of
- * a truncated file list. A visually hidden status region announces the settled outcome, never the
- * streaming log.
+ * The name toggles the disclosure: open while the run is in flight, whatever the activity
+ * preference (an agent's messages are meant for the reader), folded once it settles; the reader's
+ * click wins for good. With nothing to unfold (no message, no outcome yet) the header is a plain
+ * line, its name a button opening the run in the panel; it becomes the disclosure once, never
+ * back. A launch that failed before any run existed is the same disclosure, folded. A run that
+ * failed or timed out, its launch included, ends its header with the cross; a cancelled one does
+ * not.
+ *
+ * Under the header, outside the disclosure: the notice for a run the reader cannot read, the run's
+ * file chips and the notice of a truncated file list. A visually hidden status region announces
+ * the settled outcome, never the streaming log.
  */
 
 import * as React from "react";
-import { AlertTriangleIcon, ExternalLinkIcon, LockIcon } from "lucide-react";
-import { RunStatusIcon } from "@appstrate/ui/components/run-status";
-import { Spinner } from "@appstrate/ui/components/spinner";
-import { IntegrationLogoStack } from "@appstrate/ui/components/integration-logo-stack";
-import { useLiveElapsedMs } from "@appstrate/ui/use-live-elapsed-ms";
+import { ExternalLinkIcon } from "lucide-react";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@appstrate/ui/components/collapsible";
 import { runReadAccess, useRunLogStream } from "./use-run-log-stream.ts";
-import { useLogTicker } from "./use-log-ticker.ts";
-import { formatDuration } from "@appstrate/core/format";
 import { useCanIn, useChatHost } from "./runtime-context.ts";
-import { CallSpace } from "./call-space.tsx";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
 import {
   autoPresentFile,
@@ -48,29 +40,43 @@ import {
   isTerminalStatus,
   mergeRunFiles,
   publishedFilesFromLogs,
-  runOutcomeText,
+  runOutcomeLineKey,
   runStatusLineKey,
+  runSteps,
+  shouldDisclose,
   visibleLogEntries,
   type ChatRunFile,
-  stateTextClass,
+  type RunSteps,
 } from "./run-events.ts";
 import type { RunStatus } from "@appstrate/core/run-status";
 import { FileAttachment } from "./file-attachment.tsx";
 import type { ToolPhase } from "./tool-result.ts";
-import { AgentTile } from "./agent-glyph.tsx";
+import { AgentGlyph } from "./agent-glyph.tsx";
+import { GlyphStack } from "./subject-glyph.tsx";
+import { ThinkingStatus } from "./reasoning.tsx";
 import { useKnownAgent } from "./use-chat-commands.ts";
-import { ActivityTrigger } from "./activity-line.tsx";
-import { CallLine, CallName, UNDER_LINE_CLASS } from "./call-step.tsx";
+import {
+  ACTIVITY_CONTENT_CLASS,
+  ActivityChevron,
+  ActivityLabel,
+  ActivityLine,
+  ActivityRail,
+  ActivityTrigger,
+  FailedGlyph,
+} from "./activity-line.tsx";
+import { CallLine, CallName } from "./call-step.tsx";
+
+/** What sits under the header, outside the disclosure, on the column's edge. */
+const UNDER_HEADER_CLASS = "pb-1.5";
 
 /**
- * Row of file attachments surfaced under a run's line — the same unified renderer the thread uses
- * for sent attachments: the attachment chip, an image's thumbnail or the file type's icon leading.
- * Clicking a file opens the host's viewer.
+ * Row of file attachments surfaced under a run's header — the same unified renderer the thread
+ * uses for sent attachments. Clicking a file opens the host's viewer.
  */
 function FileChips({ files, spaceId }: { files: ChatRunFile[]; spaceId?: string }) {
   if (files.length === 0) return null;
   return (
-    <div className={`flex flex-wrap gap-1.5 ${UNDER_LINE_CLASS}`}>
+    <div className={`flex flex-wrap gap-1.5 ${UNDER_HEADER_CLASS}`}>
       {files.map((file) => (
         <FileAttachment
           key={file.id}
@@ -81,29 +87,81 @@ function FileChips({ files, spaceId }: { files: ChatRunFile[]; spaceId?: string 
   );
 }
 
-/**
- * The run's status icon, beside the state's text (no label — the text says it). Prefers the run's
- * real status (SSE / launch result); until that exists it falls back to the tool-call phase so a
- * just-started run still shows a spinner (or an error state) rather than nothing. A non-terminal
- * run spins; each way of ending has its own icon, a failure its one cross.
- */
-function StatusIcon({
-  status,
-  phase,
-  denied,
+/** A step's words: a button opening the run (or its call), plain text without an opener. */
+function StepLabel({ onOpen, children }: { onOpen?: (() => void) | undefined; children: string }) {
+  const label = <ActivityLabel>{children}</ActivityLabel>;
+  return onOpen ? <ActivityTrigger onClick={onOpen}>{label}</ActivityTrigger> : label;
+}
+
+/** The run's lines under the rail, each opening `onOpen` when there is one. */
+export function RunStepLines({
+  steps,
+  onOpen,
 }: {
-  status: RunStatus | undefined;
-  phase: ToolPhase;
-  denied: boolean;
+  steps: RunSteps;
+  onOpen?: (() => void) | undefined;
 }) {
-  if (denied) return <LockIcon className="text-muted-foreground" />;
-  if (status) {
-    return <RunStatusIcon status={status} />;
-  }
-  if (phase === "error") {
-    return <AlertTriangleIcon className="text-destructive" />;
-  }
-  return <Spinner className="text-muted-foreground" />;
+  const { t } = useChatHost();
+  const { earlier, messages, outcome } = steps;
+  return (
+    <ActivityRail>
+      {earlier > 0 ? (
+        <ActivityLine key="earlier" lead={null}>
+          <StepLabel onOpen={onOpen}>{t("run.earlierMessages", { count: earlier })}</StepLabel>
+        </ActivityLine>
+      ) : null}
+      {/* Keyed by slot: a full window shifts its rows in place, so the rail keeps its height. */}
+      {messages.map((message, slot) => (
+        <ActivityLine key={slot} lead={null}>
+          <StepLabel onOpen={onOpen}>{message.text}</StepLabel>
+          {message.error ? <FailedGlyph label={t("run.logError")} /> : null}
+        </ActivityLine>
+      ))}
+      {outcome ? (
+        <ActivityLine key="outcome" lead={null}>
+          <StepLabel onOpen={onOpen}>{t(runOutcomeLineKey(outcome))}</StepLabel>
+          {/* The words say the failure: the cross is decorative. */}
+          {outcome === "cancelled" ? null : <FailedGlyph />}
+        </ActivityLine>
+      ) : null}
+    </ActivityRail>
+  );
+}
+
+/** The header as a disclosure: open while in flight, whatever the reader's activity preference. */
+export function RunHeaderDisclosure({
+  inFlight,
+  lead,
+  name,
+  link,
+  failure,
+  children,
+}: {
+  inFlight: boolean;
+  lead: React.ReactNode;
+  name: React.ReactNode;
+  link: React.ReactNode;
+  /** The run failed: the cross ends the header, folded or not. */
+  failure?: { label: string } | undefined;
+  children: React.ReactNode;
+}) {
+  const [readerOpen, setReaderOpen] = React.useState<boolean | null>(null);
+  return (
+    <Collapsible open={readerOpen ?? inFlight} onOpenChange={setReaderOpen}>
+      <CallLine
+        lead={lead}
+        control={
+          <CollapsibleTrigger render={<ActivityTrigger />}>
+            {name}
+            <ActivityChevron />
+          </CollapsibleTrigger>
+        }
+        trailing={link}
+        failure={failure}
+      />
+      <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>{children}</CollapsibleContent>
+    </Collapsible>
+  );
 }
 
 export function ThreadRunLine({
@@ -115,6 +173,7 @@ export function ThreadRunLine({
   spaceId,
   initialFiles,
   phase,
+  holdsTurnStatus = false,
 }: {
   /** The call the line stands for, when the context panel reveals it by this line. */
   toolCallId?: string | undefined;
@@ -122,7 +181,7 @@ export function ThreadRunLine({
   initialStatus?: string;
   agentLabel?: string;
   initialPackageId?: string;
-  /** The space the call acted in (stamped on every call that acts in a space): the run is read and opened there. */
+  /** The space the call acted in (stamped on every acting call): the run is read there. */
   spaceId?: string;
   /**
    * Files from the persisted tool result — survive reload; merged with the live
@@ -130,34 +189,23 @@ export function ThreadRunLine({
    * fresh array here defeats the `files` memo, makes `autoPresented` a new
    * object, and re-fires the auto-present effect. The caller
    * (`RunLaunchLine` in `tool-uis.tsx`) memoizes it for that reason — its own
-   * renders are driven by assistant-ui, once per stream chunk. The line's
-   * internal 500 ms `useLogTicker` is not involved: that state lives here, and
-   * it never re-invokes the parent's extraction.
+   * renders are driven by assistant-ui, once per stream chunk.
    */
   initialFiles?: ChatRunFile[];
   phase: ToolPhase;
+  /** The turn's status region is this header's (`runLineHoldsTurnStatus`): lead with the spark. */
+  holdsTurnStatus?: boolean;
 }) {
   const anchor = useRevealAnchor(toolCallId, runId);
   const canIn = useCanIn();
-  const {
-    logs,
-    status,
-    packageId,
-    startedAt,
-    completedAt,
-    duration,
-    producedFiles,
-    producedFilesTruncated,
-    sweepDone,
-    runDenied,
-    error,
-  } = useRunLogStream(
-    runId,
-    initialStatus,
-    initialPackageId,
-    spaceId,
-    runReadAccess((permission) => canIn(spaceId, permission)),
-  );
+  const { logs, status, packageId, producedFiles, producedFilesTruncated, sweepDone, runDenied } =
+    useRunLogStream(
+      runId,
+      initialStatus,
+      initialPackageId,
+      spaceId,
+      runReadAccess((permission) => canIn(spaceId, permission)),
+    );
 
   // Files: the persisted tool-result list (reload-safe), the frames that arrive
   // live over the log stream (`file.published` — chips appear the moment an
@@ -176,21 +224,14 @@ export function ThreadRunLine({
   const effectiveStatus =
     status ?? (isTerminalStatus(initialStatus) ? (initialStatus as RunStatus) : undefined);
 
-  // Live execution time — ticks while running, then settles on the
-  // server-authoritative `runs.duration` (same value the run page shows).
-  // The local `completedAt - startedAt` fallback covers frames that predate
-  // the duration column being populated.
-  const liveElapsedMs = useLiveElapsedMs(startedAt, completedAt);
-  const elapsedMs = duration ?? liveElapsedMs;
-
-  // Pace the log line: a burst of lines plays back one at a time (≥500ms each)
-  // rather than flashing straight to the last one. `current` carries a stable
-  // `id` so the line element remounts on change and re-runs its enter animation.
-  // Memoized: this line lives inside the streaming thread, so it re-renders on
-  // every chunk, and the filter walked the whole log array each time.
-  const visible = React.useMemo(() => visibleLogEntries(logs), [logs]);
-  const current = useLogTicker(visible);
-  const { lang, openFile, openThreadItem, t, linkInSpace } = useChatHost();
+  // Memoized: this line lives inside the streaming thread, so it re-renders on every chunk, and
+  // the filter walks the whole log array.
+  const launchFailed = !runId && phase === "error";
+  const steps = React.useMemo(
+    () => runSteps(visibleLogEntries(logs), effectiveStatus, launchFailed),
+    [logs, effectiveStatus, launchFailed],
+  );
+  const { openFile, openThreadItem, t, linkInSpace } = useChatHost();
   // A line that mounted already complete belongs to history: never let N old
   // runs fight over the panel. A line mounted for a live call presents through
   // the exact same host opener as a direct file click.
@@ -214,26 +255,22 @@ export function ThreadRunLine({
   }, [autoPresentEligible, openFile, autoPresented, runId, spaceId]);
 
   const terminal = isTerminalStatus(effectiveStatus);
-  const launchFailed = !runId && phase === "error";
-  // Without a run read nothing will ever report on a live run: say so rather
-  // than reading "starting" forever, and offer no link to a page that 403s.
+  // Without a run read nothing will ever report on a live run: say so rather than shimmering
+  // forever, and offer no link to a page that 403s.
   const denied = !!runId && runDenied && !terminal;
   const inFlight = !terminal && !launchFailed && !denied;
-  // The state's short text, keyed so each new one remounts and runs the enter animation over the
-  // last: once terminal the outcome's label, a launch failure its own, a live run its paced log
-  // line (`run.starting` / `run.running` before the first). A denied run's line holds its lock
-  // alone; its notice is under the line.
-  const state = terminal
-    ? { id: -1, text: t(runStatusLineKey(effectiveStatus)), log: false }
-    : launchFailed
-      ? { id: -1, text: t("run.launchFailed"), log: false }
-      : denied
-        ? undefined
-        : current
-          ? { id: current.id, text: current.text, log: true }
-          : { id: -1, text: runOutcomeText(effectiveStatus, error, t), log: false };
+  const readable = !!runId && !runDenied;
+  // The disclosure opens on a status the server reported (`status`), never on the persisted
+  // launch result's transient `pending`: a reloaded history would flash open, then fold.
+  const liveConfirmed = inFlight && status !== undefined;
+  // A failed or timed-out run (or launch) ends its header with the cross, so a folded failure
+  // shows at a glance; a cancellation is a stop, not a failure.
+  const failure =
+    steps.outcome && steps.outcome !== "cancelled"
+      ? { label: t(runOutcomeLineKey(steps.outcome)) }
+      : undefined;
   // The settled outcome, announced once: never the streaming log.
-  const outcome = terminal
+  const announcement = terminal
     ? t(runStatusLineKey(effectiveStatus))
     : launchFailed
       ? t("run.launchFailed")
@@ -243,76 +280,75 @@ export function ThreadRunLine({
   // The run's page in the space its call named (`linkInSpace` names it only when it is not the
   // working one).
   const runPath = runId && !runDenied ? buildRunPageHref(packageId, runId) : undefined;
-  const effectiveRunHref = runPath ? linkInSpace(runPath, spaceId) : undefined;
+  const runHref = runPath ? linkInSpace(runPath, spaceId) : undefined;
   const agent = useKnownAgent(packageId ? { packageId, spaceId } : undefined);
   const label = agent?.title ?? agentLabel ?? t("run.fallbackLabel");
-  const name = <CallName label={label} running={inFlight} />;
+  // The name, then the agent's glyph where a group stacks its subjects.
+  const name = (
+    <>
+      <CallName label={label} running={inFlight} />
+      <GlyphStack
+        items={[
+          { key: "agent", node: <AgentGlyph agent={agent} label={label} className="size-3.5" /> },
+        ]}
+      />
+    </>
+  );
+  const lead = holdsTurnStatus ? <ThinkingStatus label={label} /> : null;
+  const link = runHref ? (
+    <a
+      href={runHref}
+      className="hover:text-foreground flex h-full shrink-0 items-center"
+      title={t("run.openPage")}
+      aria-label={t("run.openPage")}
+    >
+      <ExternalLinkIcon className="size-3.5" />
+    </a>
+  ) : null;
+  // What the line opens in the panel: the run, else the call that failed to launch one (and why,
+  // in the Tools tab); nothing for a run the reader cannot read or a failed launch with no call.
+  const open =
+    runId && !runDenied
+      ? () => openThreadItem({ kind: "run", id: runId })
+      : launchFailed && toolCallId
+        ? () => openThreadItem({ kind: "call", id: toolCallId })
+        : undefined;
+
+  // The plain line becomes the disclosure once, never back, whatever `steps` or `readable` do next.
+  const [disclosed, setDisclosed] = React.useState(false);
+  if (!disclosed && shouldDisclose(steps, readable)) setDisclosed(true);
 
   return (
     <div {...anchor} className={`rounded-sm ${REVEAL_RING_CLASS}`}>
-      <CallLine
-        lead={<AgentTile agent={agent} label={label} />}
-        control={
-          runId && !runDenied ? (
-            <ActivityTrigger onClick={() => openThreadItem({ kind: "run", id: runId })}>
-              {name}
-            </ActivityTrigger>
-          ) : launchFailed && toolCallId ? (
-            // No run to open: the call that failed to launch one, and why, in the Tools tab.
-            <ActivityTrigger onClick={() => openThreadItem({ kind: "call", id: toolCallId })}>
-              {name}
-            </ActivityTrigger>
-          ) : (
-            name
-          )
-        }
-        trailing={
-          <>
-            {/* The state shrinks before anything else and truncates: a long log line never wraps,
-                and never pushes what follows out of the line. */}
-            <span className="flex min-w-0 items-center gap-1.5 overflow-hidden text-xs">
-              <span aria-hidden className="flex shrink-0 [&_svg]:size-3.5">
-                <StatusIcon status={effectiveStatus} phase={phase} denied={denied} />
-              </span>
-              {state ? (
-                <span className="grid min-w-0 *:col-start-1 *:row-start-1 *:truncate">
-                  <span key={state.id} className={stateTextClass(state.log)}>
-                    {state.text}
-                  </span>
-                </span>
-              ) : null}
-            </span>
-            {elapsedMs !== undefined ? (
-              <span className="shrink-0 text-xs tabular-nums">
-                {formatDuration(elapsedMs, lang)}
-              </span>
-            ) : null}
-            <IntegrationLogoStack integrations={(spaceId && agent?.integrations) || []} />
-            <CallSpace spaceId={spaceId} />
-            {effectiveRunHref ? (
-              <a
-                href={effectiveRunHref}
-                className="hover:text-foreground flex h-full shrink-0 items-center"
-                title={t("run.openPage")}
-                aria-label={t("run.openPage")}
-              >
-                <ExternalLinkIcon className="size-3.5" />
-              </a>
-            ) : null}
-          </>
-        }
-      />
+      {disclosed ? (
+        <RunHeaderDisclosure
+          inFlight={liveConfirmed}
+          lead={lead}
+          name={name}
+          link={link}
+          failure={failure}
+        >
+          <RunStepLines steps={steps} onOpen={open} />
+        </RunHeaderDisclosure>
+      ) : (
+        <CallLine
+          lead={lead}
+          control={open ? <ActivityTrigger onClick={open}>{name}</ActivityTrigger> : name}
+          trailing={link}
+          failure={failure}
+        />
+      )}
       {denied ? (
-        <p className={`text-muted-foreground text-xs ${UNDER_LINE_CLASS}`}>{t("run.noAccess")}</p>
+        <p className={`text-muted-foreground text-xs ${UNDER_HEADER_CLASS}`}>{t("run.noAccess")}</p>
       ) : null}
       <span role="status" className="sr-only">
-        {outcome}
+        {announcement}
       </span>
       {/* The authoritative read is one page of at most 100 rows and this line does not page; a
           run that produced more says so rather than showing a silently short list. */}
       <FileChips files={files} spaceId={spaceId} />
       {producedFilesTruncated ? (
-        <p className={`text-muted-foreground text-xs ${UNDER_LINE_CLASS}`}>
+        <p className={`text-muted-foreground text-xs ${UNDER_HEADER_CLASS}`}>
           {t("run.filesTruncated")}
         </p>
       ) : null}

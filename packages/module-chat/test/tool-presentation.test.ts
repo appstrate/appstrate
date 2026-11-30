@@ -10,7 +10,13 @@ import { describe, it, expect } from "bun:test";
 import { BookOpenIcon, EyeIcon, FileTextIcon, PlugIcon, Trash2Icon, ZapIcon } from "lucide-react";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { callPresentation, showCall } from "../src/ui/tool-presentation.ts";
-import { activityGroupOf, endsInActivity, isPanelLookup } from "../src/ui/conversation-tools.ts";
+import {
+  activityGroupOf,
+  endsInActivity,
+  endsInRunningStandaloneCall,
+  isPanelLookup,
+  runLineHoldsTurnStatus,
+} from "../src/ui/conversation-tools.ts";
 
 /** The FR bundle's verbs and tags; a key it lacks shows its default value, else the key. */
 const FR: Record<string, string> = {
@@ -364,5 +370,41 @@ describe("endsInActivity", () => {
     expect(endsInActivity([])).toBe(false);
     expect(endsInActivity([read, { type: "text" }])).toBe(false);
     expect(endsInActivity([read, { type: "tool-call", toolName: "run_and_wait" }])).toBe(false);
+  });
+});
+
+describe("the run line holding the turn's status region", () => {
+  const run = {
+    type: "tool-call",
+    toolName: "run_and_wait",
+    toolCallId: "r",
+    status: { type: "running" },
+  };
+  const done = { ...run, status: { type: "complete" }, result: { ok: true } };
+  const read = { type: "tool-call", toolName: "search", toolCallId: "a" };
+
+  it("endsInRunningStandaloneCall: the last part is a standalone call still in progress", () => {
+    expect(endsInRunningStandaloneCall([run])).toBe(true);
+    expect(endsInRunningStandaloneCall([read, run])).toBe(true);
+    expect(endsInRunningStandaloneCall([done])).toBe(false);
+    expect(endsInRunningStandaloneCall([run, { type: "text" }])).toBe(false);
+    expect(endsInRunningStandaloneCall([read])).toBe(false);
+    expect(endsInRunningStandaloneCall([])).toBe(false);
+  });
+
+  it("is true only for a running message ending on this call", () => {
+    const ctx = { messageRunning: true };
+    expect(runLineHoldsTurnStatus([run], "r", ctx)).toBe(true);
+    expect(runLineHoldsTurnStatus([read, run], "r", ctx)).toBe(true);
+    // Not the message's running turn.
+    expect(runLineHoldsTurnStatus([run], "r", { ...ctx, messageRunning: false })).toBe(false);
+    // Not the last part.
+    expect(runLineHoldsTurnStatus([run, { type: "text" }], "r", ctx)).toBe(false);
+    expect(runLineHoldsTurnStatus([run, read], "r", ctx)).toBe(false);
+    // Another run's line.
+    expect(runLineHoldsTurnStatus([run], "other", ctx)).toBe(false);
+    expect(runLineHoldsTurnStatus([run], undefined, ctx)).toBe(false);
+    // The call settled: the loading line is back.
+    expect(runLineHoldsTurnStatus([done], "r", ctx)).toBe(false);
   });
 });

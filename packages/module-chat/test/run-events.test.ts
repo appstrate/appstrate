@@ -32,10 +32,14 @@ import {
   resolveAttachmentContent,
   safeJsonParse,
   runFailureMessage,
+  runOutcomeLineKey,
   runOutcomeText,
   runStatusLineKey,
+  runSteps,
+  RUN_MESSAGES_SHOWN,
   visibleLogEntries,
   type RunLogLine,
+  type VisibleLogEntry,
 } from "../src/ui/run-events.ts";
 
 describe("shouldOpenLiveTail", () => {
@@ -103,6 +107,32 @@ describe("run-events helpers", () => {
     expect(runOutcomeText("failed", undefined, t)).toBe("<run.status.failed>");
     expect(runOutcomeText("cancelled", "stopped", t)).toBe("<run.status.cancelled>");
     expect(runOutcomeText("success", undefined, t)).toBe("<run.status.success>");
+  });
+
+  it("unfolds a run's last messages, the count of earlier ones, and a failed outcome", () => {
+    const entries = (n: number): VisibleLogEntry[] =>
+      Array.from({ length: n }, (_, i) => ({ id: i + 1, text: `m${i + 1}`, error: false }));
+    expect(runSteps([], "running", false)).toEqual({
+      earlier: 0,
+      messages: [],
+      outcome: undefined,
+    });
+    expect(runSteps(entries(3), undefined, false).messages.map((m) => m.id)).toEqual([1, 2, 3]);
+    expect(runSteps(entries(RUN_MESSAGES_SHOWN), "running", false).earlier).toBe(0);
+    const many = runSteps(entries(RUN_MESSAGES_SHOWN + 5), "running", false);
+    expect(many.earlier).toBe(5);
+    expect(many.messages).toHaveLength(RUN_MESSAGES_SHOWN);
+    expect(many.messages[0]?.id).toBe(6);
+    expect(many.messages.at(-1)?.id).toBe(RUN_MESSAGES_SHOWN + 5);
+    expect(runSteps([], "failed", false).outcome).toBe("failed");
+    expect(runSteps([], "timeout", false).outcome).toBe("timeout");
+    expect(runSteps([], "cancelled", false).outcome).toBe("cancelled");
+    expect(runSteps(entries(2), "success", false).outcome).toBeUndefined();
+    expect(runSteps([], "pending", false).outcome).toBeUndefined();
+    // A launch that failed before any run existed: its own outcome, whatever the status.
+    expect(runSteps([], undefined, true).outcome).toBe("launchFailed");
+    expect(runOutcomeLineKey("launchFailed")).toBe("run.launchFailed");
+    expect(runOutcomeLineKey("failed")).toBe(runStatusLineKey("failed"));
   });
 
   it("extracts run id and status from invoke and run_and_wait results", () => {
@@ -190,17 +220,21 @@ describe("run-events helpers", () => {
         { id: 2, event: "progress", message: "hidden" },
         { id: 1, event: "log", message: "first" },
         { id: 3, event: "log", data: { step: 2 } },
+        { id: 4, event: "log", level: "error", message: "Gmail refused the token" },
+        { id: 5, event: "log", level: "warn", message: "slow" },
         { message: "bad" },
       ],
     });
-    expect(logs.map((l) => l.id)).toEqual([2, 1, 3]);
+    expect(logs.map((l) => l.id)).toEqual([2, 1, 3, 4, 5]);
 
     const merged = mergeLogs([{ id: 1, message: "old" }], [{ id: 1, message: "new" }, { id: 2 }]);
     expect(merged).toEqual([{ id: 1, message: "new" }, { id: 2 }]);
 
     expect(visibleLogEntries(logs as RunLogLine[])).toEqual([
-      { id: 1, text: "first" },
-      { id: 3, text: '{"step":2}' },
+      { id: 1, text: "first", error: false },
+      { id: 3, text: '{"step":2}', error: false },
+      { id: 4, text: "Gmail refused the token", error: true },
+      { id: 5, text: "slow", error: false },
     ]);
   });
 
