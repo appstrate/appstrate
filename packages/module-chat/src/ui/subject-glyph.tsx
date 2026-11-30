@@ -41,7 +41,7 @@ export function SubjectGlyph({
 const MAX_STACKED = 4;
 
 /** One glyph of a {@link GlyphStack}: a key unique in the stack, and the glyph (size-3.5). */
-export interface StackedGlyph {
+interface StackedGlyph {
   readonly key: string;
   readonly node: React.ReactNode;
 }

@@ -432,9 +432,12 @@ export function runOutcomeLineKey(outcome: RunFailureOutcome): string {
   return outcome === "launchFailed" ? "run.launchFailed" : runStatusLineKey(outcome);
 }
 
-/** Whether a run's line has something to unfold, and may unfold it: a readable run or a failed launch. */
-export function shouldDisclose(steps: RunSteps, readable: boolean, launchFailed: boolean): boolean {
-  return (readable || launchFailed) && (steps.messages.length > 0 || steps.outcome !== undefined);
+/** Whether a run's line has something to unfold: a failed launch, or a readable run with a step. */
+export function shouldDisclose(steps: RunSteps, readable: boolean): boolean {
+  return (
+    steps.outcome === "launchFailed" ||
+    (readable && (steps.messages.length > 0 || steps.outcome !== undefined))
+  );
 }
 
 /**

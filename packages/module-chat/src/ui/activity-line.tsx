@@ -44,7 +44,10 @@ export function ActivityLead({
   );
 }
 
-/** A line arriving under a rail already on screen grows from no height and fades in. */
+/**
+ * A line arriving under a rail already on screen grows from no height and fades in; the
+ * `desktop-pointer` start overrides the line's own `desktop-pointer` height.
+ */
 const LINE_ENTRY_CLASS =
   "duration-slow ease-surface motion-safe:transition-[height,opacity] motion-safe:starting:h-0 motion-safe:starting:desktop-pointer:h-0 motion-safe:starting:opacity-0";
 

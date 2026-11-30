@@ -110,9 +110,7 @@ export function RunStepLines({
           <StepLabel onOpen={onOpen}>{t("run.earlierMessages", { count: earlier })}</StepLabel>
         </ActivityLine>
       ) : null}
-      {/* Keyed by slot, not message id: once the window is full a new message shifts the rows in
-          place instead of unmounting the oldest and mounting the newest, so the rail's height
-          stays steady. */}
+      {/* Keyed by slot: a full window shifts its rows in place, so the rail keeps its height. */}
       {messages.map((message, slot) => (
         <ActivityLine key={slot} lead={null}>
           <StepLabel onOpen={onOpen}>{message.text}</StepLabel>
@@ -131,7 +129,7 @@ export function RunStepLines({
 }
 
 /** The header as a disclosure: open while in flight, whatever the reader's activity preference. */
-export function RunDisclosure({
+export function RunHeaderDisclosure({
   inFlight,
   lead,
   name,
@@ -308,7 +306,7 @@ export function ThreadRunLine({
     </a>
   ) : null;
   // What the line opens in the panel: the run, else the call that failed to launch one (and why,
-  // in the Tools tab); nothing for a run the reader cannot read or a call drawn in a group.
+  // in the Tools tab); nothing for a run the reader cannot read or a failed launch with no call.
   const open =
     runId && !runDenied
       ? () => openThreadItem({ kind: "run", id: runId })
@@ -318,12 +316,12 @@ export function ThreadRunLine({
 
   // The plain line becomes the disclosure once, never back, whatever `steps` or `readable` do next.
   const [disclosed, setDisclosed] = React.useState(false);
-  if (!disclosed && shouldDisclose(steps, readable, launchFailed)) setDisclosed(true);
+  if (!disclosed && shouldDisclose(steps, readable)) setDisclosed(true);
 
   return (
     <div {...anchor} className={`rounded-sm ${REVEAL_RING_CLASS}`}>
       {disclosed ? (
-        <RunDisclosure
+        <RunHeaderDisclosure
           inFlight={liveConfirmed}
           lead={lead}
           name={name}
@@ -331,7 +329,7 @@ export function ThreadRunLine({
           failure={failure}
         >
           <RunStepLines steps={steps} onOpen={open} />
-        </RunDisclosure>
+        </RunHeaderDisclosure>
       ) : (
         <CallLine
           lead={lead}

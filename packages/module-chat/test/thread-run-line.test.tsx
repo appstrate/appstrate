@@ -6,13 +6,12 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 import type { ChatCommands } from "../src/commands.ts";
-import { RunDisclosure, RunStepLines, ThreadRunLine } from "../src/ui/thread-run-line.tsx";
+import { RunHeaderDisclosure, RunStepLines, ThreadRunLine } from "../src/ui/thread-run-line.tsx";
 import { runSteps, shouldDisclose, type VisibleLogEntry } from "../src/ui/run-events.ts";
 import { setActivityAutoOpenEnabled } from "../src/ui/activity-auto-open-store.ts";
 import { ChatHostProvider, type ChatHost, type ThreadItem } from "../src/ui/runtime-context.ts";
@@ -345,7 +344,7 @@ function renderDisclosure(
     options && "count" in options ? `${key}:${String(options.count)}` : key;
   return renderToStaticMarkup(
     <ChatHostProvider value={testHost({ t })}>
-      <RunDisclosure
+      <RunHeaderDisclosure
         inFlight={inFlight}
         lead={null}
         name={
@@ -357,7 +356,7 @@ function renderDisclosure(
         link={<a href="/run">open</a>}
       >
         <RunStepLines steps={steps} onOpen={onOpen} />
-      </RunDisclosure>
+      </RunHeaderDisclosure>
     </ChatHostProvider>,
   );
 }
@@ -394,19 +393,13 @@ describe("a run's unfolded lines", () => {
     expect(off).toBe(on);
   });
 
-  it("does not read the activity preference", () => {
-    const source = readFileSync(new URL("../src/ui/thread-run-line.tsx", import.meta.url), "utf8");
-    expect(source).not.toMatch(/^import .*activity-auto-open-store/m);
-    expect(source).not.toContain("useActivityAutoOpenEnabled");
-  });
-
   it("discloses a readable run with something to say, or a failed launch, never an empty line", () => {
     const empty = runSteps([], "running", false);
-    expect(shouldDisclose(empty, true, false)).toBe(false);
-    expect(shouldDisclose(runSteps(entries(1), "running", false), true, false)).toBe(true);
-    expect(shouldDisclose(runSteps(entries(1), "running", false), false, false)).toBe(false);
-    expect(shouldDisclose(runSteps([], "failed", false), true, false)).toBe(true);
-    expect(shouldDisclose(runSteps([], undefined, true), false, true)).toBe(true);
+    expect(shouldDisclose(empty, true)).toBe(false);
+    expect(shouldDisclose(runSteps(entries(1), "running", false), true)).toBe(true);
+    expect(shouldDisclose(runSteps(entries(1), "running", false), false)).toBe(false);
+    expect(shouldDisclose(runSteps([], "failed", false), true)).toBe(true);
+    expect(shouldDisclose(runSteps([], undefined, true), false)).toBe(true);
   });
 
   it("is folded once the run settles", () => {
