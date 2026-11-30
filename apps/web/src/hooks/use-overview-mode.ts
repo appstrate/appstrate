@@ -29,7 +29,8 @@ function useChoiceKey(): string | null {
 
 /**
  * « Tous les espaces »: a mode laid over the working space, on while the reader chose it AND it is
- * offered; `known` once the space listing answered. A surface passes `on` to its data hooks as
+ * offered; `known` once the space listing answered; `chosen` is the reader's choice alone, for what
+ * shows before the listing says whether the mode is offered. A surface passes `on` to its data hooks as
  * `spanning`; a data hook never reads it itself. A row's detail page acts in the one space it was
  * opened in, and reads it to name that space, list across spaces, or ask where to act.
  */
@@ -49,7 +50,7 @@ export function useOverviewMode() {
 
   const on = chosen && overviewOffered(spaces);
   const known = spaces !== undefined || isError;
-  return { on, known, choose };
+  return { on, known, chosen, choose };
 }
 
 /**

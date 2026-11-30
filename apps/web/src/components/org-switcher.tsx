@@ -154,6 +154,21 @@ function OverviewTile({ className }: { className?: string }) {
   );
 }
 
+/** The space rows while the listing loads, each in a row's box: tile, name, role. */
+function SpaceRowsSkeleton() {
+  return (
+    <div className="flex flex-col gap-1" aria-hidden>
+      {["w-24", "w-16"].map((width) => (
+        <div key={width} className="flex items-center gap-2.5 px-2 py-1.5">
+          <Skeleton className="size-6 shrink-0 rounded-md" />
+          <Skeleton className={cn("h-3.5", width)} />
+          <Skeleton className="ml-auto h-3 w-28" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Where a space is created: the organization's spaces settings, its creation dialog open. */
 const NEW_SPACE_ADDRESS = `/org-settings/spaces?${NEW_SPACE_PARAM}=1`;
 
@@ -268,7 +283,11 @@ export function OrgSwitcher() {
       });
   };
   const overviewLabel = t("overview.title");
-  const offersOverview = overviewOffered(orgSpaces.data) && matchesSearch(query, [overviewLabel]);
+  // Offered by nearly every listing, so it shows while the spaces load; only their rows wait.
+  const offersOverview =
+    (orgSpaces.isPending || overviewOffered(orgSpaces.data)) &&
+    matchesSearch(query, [overviewLabel]);
+  const overviewCurrent = orgSpaces.isPending ? overview.chosen : overview.on;
 
   const spaceName: ReactNode = currentContextLabel ? (
     <span className="truncate" title={currentContextLabel}>
@@ -381,12 +400,7 @@ export function OrgSwitcher() {
 
             <div className={cn("flex min-h-0 flex-col p-2", isMobile ? "border-t" : "border-l")}>
               <ColumnHeader label={t("switcher.workspacesColumn")} />
-              {orgSpaces.isPending ? (
-                <div className="flex flex-col gap-1 p-2">
-                  <Skeleton className="h-5 w-2/3" />
-                  <Skeleton className="h-5 w-1/2" />
-                </div>
-              ) : orgSpaces.isError ? (
+              {orgSpaces.isError ? (
                 <p className="text-destructive px-2 py-4 text-xs">{t("error.generic")}</p>
               ) : shownSpaces.length === 0 && !offersOverview ? (
                 <p className="text-muted-foreground px-2 py-4 text-xs">
@@ -398,9 +412,9 @@ export function OrgSwitcher() {
                   {offersOverview && (
                     <div className="border-b pb-1">
                       <PickerRow
-                        aria-current={overview.on || undefined}
+                        aria-current={overviewCurrent || undefined}
                         onClick={chooseOverview}
-                        rowClassName={overview.on && "bg-primary/10 hover:bg-primary/10"}
+                        rowClassName={overviewCurrent && "bg-primary/10 hover:bg-primary/10"}
                         onNavigate={closeSwitcherAndSidebar}
                       >
                         <OverviewTile className="size-6 rounded-md" />
@@ -410,6 +424,7 @@ export function OrgSwitcher() {
                       </PickerRow>
                     </div>
                   )}
+                  {orgSpaces.isPending && <SpaceRowsSkeleton />}
                   {shownSpaces.map((space) => {
                     const isCurrent = space.id === currentSpaceId && !overview.on;
                     const enterable = isSpaceEnterable(space);
