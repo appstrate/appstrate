@@ -185,13 +185,13 @@ describe("chat surfaces held to the caller's grants", () => {
 
     const denied = card([]);
     expect(denied).toContain("run.noAccess");
-    expect(denied).not.toContain("run.starting");
+    expect(denied).not.toContain("shimmer-text");
     expect(denied).not.toContain('title="run.openPage"');
     // A run out of reach has nothing to show in the panel either: its name is no button.
     expect(denied).not.toContain("<button");
 
     const granted = card(["runs:read"]);
-    expect(granted).toContain("run.starting");
+    expect(granted).toContain("shimmer-text");
     expect(granted).toContain('title="run.openPage"');
     expect(granted).toContain("?enterSpace=spc_b");
     expect(granted).toContain("<button");
@@ -233,13 +233,11 @@ describe("chat run line", () => {
     );
   };
 
-  it("leads with the agent's tile and follows its name with its integrations, named", () => {
+  it("leads with the agent's tile, its integrations left to the context panel", () => {
     const html = card("@acme/bot");
     expect(html).toContain("size-4 shrink-0 rounded-sm");
     expect(html).not.toContain("bg-muted text-muted-foreground flex size-4");
-    const label = i18n.t("common:integrationStack.label", { names: "Gmail, Slack" });
-    expect(html).toContain(`role="img" aria-label="${label}"`);
-    expect(html.indexOf(label)).toBeGreaterThan(html.indexOf("@acme/bot<"));
+    expect(html).not.toContain('data-testid="integration-logo-stack"');
   });
 
   it("draws the neutral bot tile, and no logos, for an agent the commands do not hold", () => {
@@ -296,22 +294,21 @@ describe("chat run line", () => {
     expect(opened).toEqual([{ kind: "run", id: "run_1" }]);
   });
 
-  it("is no button on a launch failure: no run to open, its state on the line", () => {
-    const failed = card("@acme/bot", "error");
-    expect(failed).not.toContain("<button");
-    expect(failed).toContain("run.launchFailed");
-  });
-
-  it("follows the name with its state: a spinner until it is known, an alert on a launch failure", () => {
+  it("folds a launch failure under its header, no cross and no state on the header", () => {
     const starting = card("@acme/bot");
-    expect(starting).not.toContain("absolute -right-1 -bottom-1");
-    expect(starting).toContain("animate-spin");
+    expect(starting).not.toContain("animate-spin");
+    expect(starting).not.toContain("lucide-chevron-right");
     const failed = card("@acme/bot", "error");
-    expect(failed).not.toContain("animate-spin");
-    expect(failed).toContain("text-destructive");
-    expect(failed).toContain("run.launchFailed");
+    expect(failed).toContain("lucide-chevron-right");
+    expect(failed).toContain('aria-expanded="false"');
+    expect(failed).not.toContain("text-destructive");
+    expect(announcedRun(failed)).toBe("run.launchFailed");
   });
 });
+
+/** A run line's visually hidden status text. */
+const announcedRun = (html: string) =>
+  /<span role="status" class="sr-only">([^<]*)<\/span>/.exec(html)?.[1];
 
 describe("conversation sidebar usage", () => {
   const session = (windowAssumed: boolean) =>

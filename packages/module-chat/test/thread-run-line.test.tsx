@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A run in the thread: one activity line, no box, led by the agent's 16px tile, its name a button
- * opening the run in the context panel; what a short state cannot say goes under the line, in full.
+ * A run in the thread, read like an activity group: a header (the agent's tile, its name, a
+ * chevron, the run page's link) unfolding the run's messages, each opening the run in the panel.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -11,8 +11,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 import type { ChatCommands } from "../src/commands.ts";
-import { ThreadRunLine } from "../src/ui/thread-run-line.tsx";
-import { stateTextClass } from "../src/ui/run-events.ts";
+import { RunDisclosure, RunStepLines, ThreadRunLine } from "../src/ui/thread-run-line.tsx";
+import { runSteps, type VisibleLogEntry } from "../src/ui/run-events.ts";
+import { setActivityAutoOpenEnabled } from "../src/ui/activity-auto-open-store.ts";
 import { ChatHostProvider, type ChatHost, type ThreadItem } from "../src/ui/runtime-context.ts";
 import { testHost } from "./test-host.ts";
 
@@ -71,6 +72,10 @@ function render(
 /** The markup past the image preloads React hoists before the root. */
 const rooted = (html: string) => html.replace(/^(<link [^>]*\/>)+/, "");
 
+/** The visually hidden status region's text: what the line announces. */
+const announced = (html: string) =>
+  /<span role="status" class="sr-only">([^<]*)<\/span>/.exec(html)?.[1];
+
 /** The root element's class list. */
 function rootClass(html: string): string {
   const match = /^<div[^>]*class="([^"]*)"/.exec(rooted(html));
@@ -99,13 +104,6 @@ function clickable(node: ReactNode): ReactElement<{ onClick: () => void }> | und
 }
 
 describe("a run's line in the thread", () => {
-  it("keeps a log line's monospace and its enter animation as separate classes", () => {
-    const html = renderToStaticMarkup(<span className={stateTextClass(true)} />);
-    expect(html).toContain("font-mono animate-in");
-    expect(html).not.toContain("font-monoanimate-in");
-    expect(stateTextClass(false)).toStartWith("animate-in");
-  });
-
   it("is a line with no border, background or card padding", () => {
     const root = rootClass(render());
     expect(root).not.toMatch(/(^|\s)border(\s|$|-)/);
@@ -114,29 +112,19 @@ describe("a run's line in the thread", () => {
     expect(render()).toContain("desktop-pointer:h-8 flex h-10");
   });
 
-  it("names the agent by its title and draws its integrations' logos", () => {
+  it("holds only the tile, the name and the run page's link: no state, duration, logos or space", () => {
     const html = render({ runId: "run_1", initialStatus: "running", spaceId: "spc_a" });
     expect(html).toContain(">Agent amont<");
     expect(html).not.toContain(">@acme/agent-amont<");
-    expect(html).toContain('src="https://cdn.test/slack.svg"');
-    expect(html).toContain('data-testid="integration-logo-stack"');
-    expect(html).toContain('aria-label="Integrations: Slack"');
-  });
-
-  it("draws the install of the run's space, not the agent's first entry", () => {
-    const html = render({ runId: "run_1", initialStatus: "running", spaceId: "spc_b" });
-    expect(html).toContain('src="https://cdn.test/gmail.svg"');
-    expect(html).not.toContain("slack.svg");
-    // A space the agent is not offered in holds no install: the neutral tile, no logos.
-    const elsewhere = render({ runId: "run_1", initialStatus: "running", spaceId: "spc_c" });
-    expect(elsewhere).toContain("bg-muted text-muted-foreground flex size-4");
-    expect(elsewhere).not.toContain('data-testid="integration-logo-stack"');
-  });
-
-  it("draws no integrations without the run's space: the first entry's may be another install", () => {
-    const html = render({ runId: "run_1", initialStatus: "running" });
-    expect(html).toContain(">Agent amont<");
+    expect(html).toContain('title="run.openPage"');
     expect(html).not.toContain('data-testid="integration-logo-stack"');
+    expect(html).not.toContain("run.starting");
+    expect(html).not.toContain("run.running");
+    expect(html).not.toContain("animate-spin");
+    expect(html).not.toContain("tabular-nums");
+    expect(html).not.toContain("spc_a<");
+    // Nothing to unfold yet: no chevron.
+    expect(html).not.toContain("lucide-chevron-right");
   });
 
   it("leads with the agent's 16px tile, a neutral bot tile for an agent the data does not hold", () => {
@@ -146,7 +134,7 @@ describe("a run's line in the thread", () => {
     expect(unknown).toContain("@acme/agent-amont");
   });
 
-  it("makes the name the button, opening the run in the host's panel", () => {
+  it("with nothing to unfold, makes the name the button opening the run in the host's panel", () => {
     const html = render({ runId: "run_1", initialStatus: "running" });
     // The button holds the name and nothing else: its accessible name is the agent's.
     expect(html).toMatch(
@@ -175,37 +163,66 @@ describe("a run's line in the thread", () => {
     expect(opened).toEqual([{ kind: "run", id: "run_1" }]);
   });
 
-  it("is plain text without a run id nor a call to open, its failure's message drawn nowhere", () => {
-    const html = render({ phase: "error" });
-    expect(html).not.toContain("<button");
-    expect(html).not.toMatch(/<p[\s>]/);
-    expect(html).toContain("run.launchFailed");
+  it("adds nothing to unfold for a successful run", () => {
+    const html = render({ runId: "run_1", initialStatus: "success", phase: "success" });
+    expect(html).not.toContain("lucide-chevron-right");
+    // Announced, never drawn.
+    expect(html.match(/run\.status\.success/g)?.length).toBe(1);
+    expect(announced(html)).toBe("run.status.success");
   });
 
-  it("makes a failed launch with its call a button opening that call in the panel", () => {
-    const html = render({ phase: "error", toolCallId: "call_1" });
-    expect(html).toMatch(/<button[^>]*><span class="[^"]*">Agent amont<\/span><\/button>/);
+  it("unfolds a failed run, folded once settled, its outcome said on the last line", () => {
+    const html = render({ runId: "run_1", initialStatus: "failed", phase: "success" });
+    expect(html).toContain("lucide-chevron-right");
+    expect(html).toContain('aria-expanded="false"');
+  });
 
-    const opened: ThreadItem[] = [];
-    function Probe() {
-      clickable(
-        ThreadRunLine({
-          toolCallId: "call_1",
-          runId: undefined,
-          agentLabel: "@acme/agent-amont",
-          phase: "error",
-        }),
-      )?.props.onClick();
-      return null;
+  it("folds a failed launch, its header with no cross and no run page link", () => {
+    for (const html of [render({ phase: "error" }), render({ phase: "error", toolCallId: "c" })]) {
+      expect(html).toContain("lucide-chevron-right");
+      expect(html).toContain('aria-expanded="false"');
+      expect(html).not.toContain("lucide-x");
+      expect(html).not.toContain("text-destructive");
+      expect(html).not.toContain('title="run.openPage"');
+      expect(html).not.toMatch(/<p[\s>]/);
     }
-    renderToStaticMarkup(
-      <QueryClientProvider client={new QueryClient()}>
-        <ChatHostProvider value={testHost({ openThreadItem: (item) => opened.push(item) })}>
-          <Probe />
-        </ChatHostProvider>
-      </QueryClientProvider>,
-    );
+  });
+
+  it("opens a failed launch's call from its lines when the call is known, nothing otherwise", () => {
+    /** The `onOpen` the line hands its step lines. */
+    function stepOpener(toolCallId: string | undefined, opened: ThreadItem[]) {
+      let onOpen: unknown = "unset";
+      function Probe() {
+        (function walk(node: ReactNode) {
+          if (Array.isArray(node)) return node.forEach(walk);
+          if (!isValidElement<Record<string, unknown>>(node)) return;
+          if ("steps" in node.props) onOpen = node.props.onOpen;
+          for (const value of Object.values(node.props)) walk(value as ReactNode);
+        })(
+          ThreadRunLine({
+            toolCallId,
+            runId: undefined,
+            agentLabel: "@acme/agent-amont",
+            phase: "error",
+          }),
+        );
+        return null;
+      }
+      renderToStaticMarkup(
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatHostProvider value={testHost({ openThreadItem: (item) => opened.push(item) })}>
+            <Probe />
+          </ChatHostProvider>
+        </QueryClientProvider>,
+      );
+      return onOpen;
+    }
+    const opened: ThreadItem[] = [];
+    const onOpen = stepOpener("call_1", opened);
+    expect(typeof onOpen).toBe("function");
+    (onOpen as () => void)();
     expect(opened).toEqual([{ kind: "call", id: "call_1" }]);
+    expect(stepOpener(undefined, [])).toBeUndefined();
   });
 
   it("draws no message under the line when the call errored with a run id", () => {
@@ -213,23 +230,26 @@ describe("a run's line in the thread", () => {
     expect(html).not.toMatch(/<p[\s>]/);
   });
 
-  it("states a failed run's short outcome on the line, with one cross only", () => {
-    const html = render({ runId: "run_1", initialStatus: "failed" });
-    expect(html).toContain("run.status.failed");
-    expect(html.match(/<svg[^>]*lucide-circle-x/g)?.length).toBe(1);
-    expect(html).not.toContain("lucide-x ");
-    expect(html).not.toContain('role="img" aria-label="tool.failed');
-  });
-
-  it("is no button for a reader who cannot read the run, its notice under the line", () => {
+  it("is no button for a reader who cannot read the run, its notice on the column's edge", () => {
     const html = render(
       { runId: "run_1", initialStatus: "running" },
       { host: { can: () => false, canIn: () => false } },
     );
     expect(html).not.toContain("<button");
     expect(html).not.toContain('title="run.openPage"');
-    expect(html).not.toContain("run.starting");
-    expect(html).toContain(">run.noAccess</p>");
+    expect(html).toContain('<p class="text-muted-foreground text-xs pb-1.5">run.noAccess</p>');
+  });
+
+  it("draws its files under the header, outside the disclosure, on the column's edge", () => {
+    const html = render({
+      runId: "run_1",
+      initialStatus: "failed",
+      phase: "success",
+      initialFiles: [{ id: "file_1", uri: "appstrate://file/file_1", name: "report.csv" }],
+    });
+    expect(html).toContain("report.csv");
+    expect(html).toContain('<div class="flex flex-wrap gap-1.5 pb-1.5">');
+    expect(html).not.toContain("pl-6");
   });
 
   it("anchors the panel's reveal on its root", () => {
@@ -241,9 +261,144 @@ describe("a run's line in the thread", () => {
   });
 });
 
-/** The visually hidden status region's text: what the line announces. */
-const announced = (html: string) =>
-  /<span role="status" class="sr-only">([^<]*)<\/span>/.exec(html)?.[1];
+/** `n` messages, the ids in `errors` logged at `error` level. */
+function entries(n: number, errors: number[] = []): VisibleLogEntry[] {
+  return Array.from({ length: n }, (_, i) => ({
+    id: i + 1,
+    text: `message ${i + 1}`,
+    error: errors.includes(i + 1),
+  }));
+}
+
+/** A run's disclosure over its lines, as the line draws it once it has something to unfold. */
+function renderDisclosure(
+  steps: ReturnType<typeof runSteps>,
+  { inFlight = true, onOpen = () => {} }: { inFlight?: boolean; onOpen?: () => void } = {},
+) {
+  const t = (key: string, options?: Record<string, unknown>) =>
+    options && "count" in options ? `${key}:${String(options.count)}` : key;
+  return renderToStaticMarkup(
+    <ChatHostProvider value={testHost({ t })}>
+      <RunDisclosure
+        inFlight={inFlight}
+        lead={<span data-lead />}
+        name={<span>Agent amont</span>}
+        link={<a href="/run">open</a>}
+      >
+        <RunStepLines steps={steps} onOpen={onOpen} />
+      </RunDisclosure>
+    </ChatHostProvider>,
+  );
+}
+
+describe("a run's unfolded lines", () => {
+  it("is open while the run is in flight, its messages one line each with no icon", () => {
+    const html = renderDisclosure(runSteps(entries(2), "running", false));
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain(">message 1<");
+    expect(html).toContain(">message 2<");
+    expect(html).not.toContain("font-mono");
+    // The name is the disclosure's trigger, its chevron inside.
+    expect(html).toMatch(/<button[^>]*aria-expanded="true"[^>]*><span>Agent amont<\/span><svg/);
+  });
+
+  it("is open while in flight whatever the activity preference, the reader's click winning", () => {
+    for (const enabled of [false, true]) {
+      setActivityAutoOpenEnabled(enabled);
+      try {
+        const html = renderDisclosure(runSteps(entries(2), "running", false));
+        expect(html).toContain('aria-expanded="true"');
+        expect(html).toContain(">message 1<");
+      } finally {
+        setActivityAutoOpenEnabled(false);
+      }
+    }
+  });
+
+  it("is folded once the run settles", () => {
+    const html = renderDisclosure(runSteps(entries(2), "success", false), { inFlight: false });
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain(">message 1<");
+  });
+
+  it("lists the last 8 messages after the count of the earlier ones", () => {
+    const html = renderDisclosure(runSteps(entries(11), "running", false));
+    expect(html).toContain(">run.earlierMessages:3<");
+    expect(html).not.toContain(">message 3<");
+    expect(html).toContain(">message 4<");
+    expect(html).toContain(">message 11<");
+    expect(renderDisclosure(runSteps(entries(8), "running", false))).not.toContain(
+      "run.earlierMessages",
+    );
+  });
+
+  it("ends an error-level message with the cross, an info message with none", () => {
+    const html = renderDisclosure(runSteps(entries(2, [2]), "running", false));
+    expect(html.match(/role="img" aria-label="run.logError"/g)?.length).toBe(1);
+    expect(html.indexOf("run.logError")).toBeGreaterThan(html.indexOf(">message 2<"));
+  });
+
+  it("says a failed or timed-out run on its last line with the cross, a cancelled one without", () => {
+    for (const status of ["failed", "timeout"] as const) {
+      const html = renderDisclosure(runSteps(entries(1), status, false));
+      expect(html).toContain(`>run.status.${status}<`);
+      expect(html.indexOf(`run.status.${status}`)).toBeGreaterThan(html.indexOf(">message 1<"));
+      expect(html.match(/lucide-x/g)?.length).toBe(1);
+      expect(html).toContain(`>run.status.${status}</span></button><span aria-hidden="true"`);
+    }
+    const cancelled = renderDisclosure(runSteps(entries(1), "cancelled", false));
+    expect(cancelled).toContain(">run.status.cancelled<");
+    expect(cancelled).not.toContain("lucide-x");
+    expect(renderDisclosure(runSteps(entries(1), "success", false))).not.toContain("run.status");
+  });
+
+  it("says a failed launch on its one line, the cross after a button, plain text without an opener", () => {
+    const steps = runSteps([], undefined, true);
+    const html = renderDisclosure(steps, { inFlight: false });
+    expect(html).toContain('aria-expanded="false"');
+    const open = renderToStaticMarkup(
+      <ChatHostProvider value={testHost()}>
+        <RunStepLines steps={steps} onOpen={() => {}} />
+      </ChatHostProvider>,
+    );
+    expect(open).toMatch(
+      /<button[^>]*><span class="[^"]*">run\.launchFailed<\/span><\/button><span aria-hidden="true" class="text-destructive/,
+    );
+    const plain = renderToStaticMarkup(
+      <ChatHostProvider value={testHost()}>
+        <RunStepLines steps={steps} />
+      </ChatHostProvider>,
+    );
+    expect(plain).not.toContain("<button");
+    expect(plain).toContain(">run.launchFailed<");
+    expect(plain).toContain("lucide-x");
+  });
+
+  it("opens the run in the panel from every line", () => {
+    let opened = 0;
+    const steps = runSteps(entries(10), "failed", false);
+    const buttons: Array<{ onClick: () => void }> = [];
+    function Probe() {
+      (function walk(node: ReactNode) {
+        if (Array.isArray(node)) return node.forEach(walk);
+        if (!isValidElement<Record<string, unknown>>(node)) return;
+        if (typeof node.props.onOpen === "function")
+          buttons.push({ onClick: node.props.onOpen as () => void });
+        for (const value of Object.values(node.props)) walk(value as ReactNode);
+      })(RunStepLines({ steps, onOpen: () => (opened += 1) }));
+      return null;
+    }
+    renderToStaticMarkup(
+      <ChatHostProvider value={testHost()}>
+        <Probe />
+      </ChatHostProvider>,
+    );
+    // The earlier row, 8 messages, the outcome.
+    expect(buttons).toHaveLength(10);
+    for (const button of buttons) button.onClick();
+    expect(opened).toBe(10);
+  });
+});
 
 describe("what a run's line announces", () => {
   it("announces the settled outcome", () => {
