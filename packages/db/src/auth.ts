@@ -823,7 +823,8 @@ function buildAuth(options: CreateAuthOptions) {
         disableDefaultScope: true,
         scope: ["openid", "profile", "email"],
         disableProfilePhoto: true,
-        // The SPA uses the redirect flow only; no replayable id_token door.
+        // The SPA uses the redirect flow only. Better Auth checks the issuer and
+        // tenant of a client-supplied id_token, not the `xms_edov` rule above.
         disableIdTokenSignIn: true,
         mapProfileToUser: mapMicrosoftProfile,
       },

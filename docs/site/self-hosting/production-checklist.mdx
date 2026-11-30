@@ -111,7 +111,11 @@ MICROSOFT_TENANT_ID=organizations
 
 `MICROSOFT_TENANT_ID` defaults to `organizations`, which admits work and school accounts only. A single-tenant app registration needs its tenant GUID here, and the same value restricts sign-in to that tenant. Personal Microsoft accounts and guest users of a tenant are always refused: only a member signing in to their own tenant is accepted.
 
-`xms_edov` is required. An Entra administrator can set any email address on a user, so an address alone proves nothing. Appstrate accepts a Microsoft identity only when Entra asserts, through `xms_edov`, that the tenant verified the domain of that address. Without the claim, or when it is false, the sign-in is refused with `email_not_found`, and linking a Microsoft account from the preferences page is refused too.
+`xms_edov` is required. An Entra administrator can set any email address on a user, so an address alone proves nothing. Appstrate accepts a Microsoft identity only when Entra asserts, through `xms_edov`, that the tenant verified the domain of that address. Without the claim, or when it is false, the sign-in is refused with `email_not_found`, and linking a Microsoft account from the preferences page is refused too. Each refusal is logged as `auth: Microsoft sign-in refused`, with the tenant id and the reason: if every member of a tenant is refused at once, check that the app registration still emits `xms_edov`.
+
+Never set `removeUnverifiedEmailClaim` to `false` on the app registration (`authenticationBehaviors` in Microsoft Graph). Its default removes the `email` claim when Entra cannot verify the domain, and it is the first line of defense against forged addresses.
+
+An instance that serves a single organization is simpler to run with its tenant GUID in `MICROSOFT_TENANT_ID`: only that tenant's administrator can then set the addresses its members sign in with.
 
 A tenant that restricts user consent needs an administrator to grant consent once before its members can sign in.
 

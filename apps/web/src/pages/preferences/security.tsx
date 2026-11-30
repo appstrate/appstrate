@@ -112,7 +112,6 @@ function LinkedAccountsSection({
             icon: MicrosoftIcon,
             account: microsoftAccount,
             link: linkMicrosoft,
-            linkingKey: "preferences.linkingGoogle" as const,
             linkKey: "preferences.linkMicrosoft" as const,
           },
         ]
