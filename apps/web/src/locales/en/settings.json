@@ -211,7 +211,7 @@
   "preferences.language": "Language",
   "preferences.chat": "Chat",
   "preferences.activityAutoOpen": "Expand activity during the turn",
-  "preferences.activityAutoOpenDescription": "Tools appear one by one while the assistant works, then fold away when it answers.",
+  "preferences.activityAutoOpenDescription": "Tools appear one by one while the assistant works, then fold away when it answers. A run stays unfolded while it runs.",
   "preferences.langFr": "Français",
   "preferences.langEn": "English",
   "preferences.currentPassword": "Current password",

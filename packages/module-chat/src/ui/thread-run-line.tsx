@@ -51,6 +51,7 @@ import {
   runOutcomeLineKey,
   runStatusLineKey,
   runSteps,
+  shouldDisclose,
   visibleLogEntries,
   type ChatRunFile,
   type RunSteps,
@@ -74,9 +75,6 @@ import { CallLine, CallName } from "./call-step.tsx";
 /** What sits under the header, outside the disclosure, on the column's edge. */
 const UNDER_HEADER_CLASS = "pb-1.5";
 
-/** A message line's entrance. */
-const ENTER_CLASS = "animate-in fade-in slide-in-from-bottom-1 ease-surface duration-base";
-
 /**
  * Row of file attachments surfaced under a run's header — the same unified renderer the thread
  * uses for sent attachments. Clicking a file opens the host's viewer.
@@ -94,9 +92,6 @@ function FileChips({ files, spaceId }: { files: ChatRunFile[]; spaceId?: string 
     </div>
   );
 }
-
-/** Whether a run's line has anything to unfold. */
-const hasSteps = (steps: RunSteps) => steps.messages.length > 0 || steps.outcome !== undefined;
 
 /** A step's words: a button opening the run (or its call) in the panel, plain text without an opener. */
 function StepLabel({ onOpen, children }: { onOpen?: (() => void) | undefined; children: string }) {
@@ -122,7 +117,7 @@ export function RunStepLines({
         </ActivityLine>
       ) : null}
       {messages.map((message) => (
-        <ActivityLine key={message.id} lead={null} className={ENTER_CLASS}>
+        <ActivityLine key={message.id} lead={null}>
           <StepLabel onOpen={onOpen}>{message.text}</StepLabel>
           {message.error ? <FailedGlyph label={t("run.logError")} /> : null}
         </ActivityLine>
@@ -298,9 +293,13 @@ export function ThreadRunLine({
         ? () => openThreadItem({ kind: "call", id: toolCallId })
         : undefined;
 
+  // The plain line becomes the disclosure once, never back, whatever `steps` or `readable` do next.
+  const [disclosed, setDisclosed] = React.useState(false);
+  if (!disclosed && shouldDisclose(steps, readable, launchFailed)) setDisclosed(true);
+
   return (
     <div {...anchor} className={`rounded-sm ${REVEAL_RING_CLASS}`}>
-      {(readable || launchFailed) && hasSteps(steps) ? (
+      {disclosed || shouldDisclose(steps, readable, launchFailed) ? (
         <RunDisclosure inFlight={inFlight} lead={lead} name={name} link={link}>
           <RunStepLines steps={steps} onOpen={open} />
         </RunDisclosure>

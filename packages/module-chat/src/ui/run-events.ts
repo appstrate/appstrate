@@ -432,6 +432,11 @@ export function runOutcomeLineKey(outcome: RunFailureOutcome): string {
   return outcome === "launchFailed" ? "run.launchFailed" : runStatusLineKey(outcome);
 }
 
+/** Whether a run's line has something to unfold, and may unfold it: a readable run or a failed launch. */
+export function shouldDisclose(steps: RunSteps, readable: boolean, launchFailed: boolean): boolean {
+  return (readable || launchFailed) && (steps.messages.length > 0 || steps.outcome !== undefined);
+}
+
 /**
  * A file surfaced under a run's line: the stable id + uri (for chaining) plus a
  * display name. `mime`/`size` are optional (present in the persisted tool

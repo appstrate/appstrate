@@ -211,7 +211,7 @@
   "preferences.language": "Langue",
   "preferences.chat": "Chat",
   "preferences.activityAutoOpen": "Déplier l'activité pendant le tour",
-  "preferences.activityAutoOpenDescription": "Les outils apparaissent un par un pendant que l'assistant travaille, puis se replient quand il répond.",
+  "preferences.activityAutoOpenDescription": "Les outils apparaissent un par un pendant que l'assistant travaille, puis se replient quand il répond. Un run reste déplié pendant son exécution.",
   "preferences.langFr": "Français",
   "preferences.langEn": "English",
   "preferences.currentPassword": "Mot de passe actuel",
