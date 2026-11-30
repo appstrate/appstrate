@@ -859,7 +859,9 @@ calls at this level; the steps inside keep theirs). While it ends the running tu
 the spark (`ThinkingStatus`, `reasoning.tsx`: four coral balls swapping diagonals, pure CSS,
 `.spark` in `styles.css`, still under reduced motion), the step in progress in shimmering text
 (`.shimmer-text`, plain under reduced motion) and the turn's clock from 1 s. Settled, it counts its
-calls, one or more (« 1 consultation », « 3 consultations · 1 action »), failures apart; reasoning
+calls, one or more (« 1 consultation », « 3 consultations · 1 action »), failures in words after
+them (« · 1 erreur », no cross on the line: the cross marks each failed step inside and the panel's
+detail); reasoning
 alone reads its first line. A running turn holds one spark: on that line, or on the loading line
 (« Réflexion en cours… ») of the same shape before any step exists. The thread names, the context
 panel details: a reasoning reads in place, a call never unfolds in the thread. Opened, the group is
@@ -869,11 +871,10 @@ call (`ToolStep`, drawn by `ThreadCallLine` in `tool-uis.tsx`) is a button, dark
 pointer like the group's trigger, that opens it on its line of the panel's Tools tab, its raw
 input / output there. A group of one reasoning draws no second line: its header names it, and
 opening it shows its text directly under the header's label; calls always open on the rail, one or
-twenty. A settled reasoning that says nothing past its first line is a plain line: the same label, no
-chevron, nothing to open. A failed call is marked, not told: no red border or lead icon, no message
+twenty. A reasoning that says nothing past its first line is a plain line from its first chunk: the
+same label, no chevron, nothing to open; it becomes a disclosure once its text says more, never back. A failed call is marked, not told: no red border or lead icon, no message
 under its line (what the failure says is detail, in the panel), and a small red cross
-(`FailedGlyph`, named « Échec · HTTP 404 » for assistive tech) ends the line; the same cross, decorative, precedes the muted failed count on a
-group's line; only what ends the turn stays red. The HTTP status is no badge: the cross names it,
+(`FailedGlyph`, named « Échec · HTTP 404 » for assistive tech) ends the line; a group's line counts its failures in words (« · 1 erreur ») without the cross; only what ends the turn stays red. The HTTP status is no badge: the cross names it,
 and the call's detail in the panel holds it. The panel locates a call or a run back in the thread
 (« Voir dans le fil », `revealThreadItem`): a call's group opens and its line is ringed. What needs
 the reader stays in view under the line whatever the fold: a connect card, a launched run, a

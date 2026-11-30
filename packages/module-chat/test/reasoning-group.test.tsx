@@ -219,10 +219,27 @@ describe("the reasoning of an assistant turn", () => {
     expect(html).not.toContain(REASONING_BODY);
   });
 
-  it("reads « thinking » until the reasoning's first line is whole", () => {
-    const trigger = groupTrigger(render([reasoning("Lister les", "streaming")]));
-    expect(trigger).toContain("reasoning.running");
-    expect(trigger).not.toContain("Lister les");
+  it("reads « thinking » on a plain line until the reasoning's first line is whole", () => {
+    const html = render([reasoning("Lister les", "streaming")]);
+    // Nothing past a first line yet: no disclosure to open.
+    expect(disclosures(html)).toBe(0);
+    expect(statusRegions(html)).toBe(1);
+    expect(html).toContain("reasoning.running");
+    expect(html).not.toContain("Lister les");
+  });
+
+  it("keeps a reasoning of one line a plain line from its first chunk to the settled turn", () => {
+    const live = render([reasoning("Question simple.\n", "streaming")]);
+    expect(disclosures(live)).toBe(0);
+    expect(statusRegions(live)).toBe(1);
+    expect(live).toContain("Question simple.");
+    const done = render([
+      reasoning("Question simple.\n", "done"),
+      { type: "text", text: "Réponse directe.", state: "streaming" },
+    ]);
+    expect(disclosures(done)).toBe(0);
+    expect(statusRegions(done)).toBe(0);
+    expect(done).toContain("Question simple.");
   });
 
   it("keeps the spark on the line between the end of the reasoning and the next part", () => {
@@ -544,13 +561,12 @@ describe("a failed tool call, softened and never hidden", () => {
   const failed = [failedCall({ status: 404, error: "Agent introuvable" }), answer];
   const amongOthers = [lookup("s1", "issues"), ...failed];
 
-  it("marks its folded group's line with a decorative cross and a muted count", () => {
+  it("counts the failures on its folded group's line in words, without a cross", () => {
     const trigger = groupTrigger(render(amongOthers, "ready"));
-    // The cross is decorative beside the count that says the failure: said once.
-    expect(trigger).toContain('aria-hidden="true" class="text-destructive shrink-0"');
-    expect(trigger).not.toContain('aria-label="tool.failed');
+    // The cross marks the failed step inside and the panel's detail, never the group's line.
+    expect(trigger).not.toContain("text-destructive");
+    expect(trigger).not.toContain("lucide-x");
     expect(trigger).toContain("tool.reads.failed");
-    expect(trigger).not.toMatch(/class="text-destructive"[^>]*>tool\.reads\.failed/);
   });
 
   it("opened, shows its step's cross naming the failure and its HTTP status, and no message", () => {
@@ -596,7 +612,7 @@ describe("a failed tool call, softened and never hidden", () => {
     ]);
     const trigger = groupTrigger(html);
     expect(trigger).toContain("tool.name.search");
-    expect(trigger).toContain('class="text-destructive shrink-0"');
+    expect(trigger).not.toContain("text-destructive");
     expect(trigger).toContain("tool.reads.failed");
   });
 });

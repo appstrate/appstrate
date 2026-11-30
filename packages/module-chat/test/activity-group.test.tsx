@@ -181,7 +181,7 @@ describe("an activity group's tree over a turn", () => {
     expect(slots(joined).line.type).toBe(Collapsible);
   });
 
-  it("says a failed lone call by its cross and its failure count, no message anywhere in its line", () => {
+  it("says a failed lone call by its failure count alone, no cross or message in its line", () => {
     const failed = groupTree(
       [
         {
@@ -200,7 +200,8 @@ describe("an activity group's tree over a turn", () => {
     const { line } = slots(failed);
     expect(line.type).toBe(Collapsible);
     const markup = html(line);
-    expect(markup).toContain("lucide-x");
+    // In words on the group's line: the cross is for the failed step inside.
+    expect(markup).not.toContain("lucide-x");
     expect(markup).toContain("tool.reads.failed");
     expect(markup).not.toContain("Recherche impossible");
     expect(markup).toContain('aria-expanded="false"');

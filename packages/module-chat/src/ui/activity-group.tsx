@@ -6,12 +6,13 @@
  * when the reader follows the turn's activity (`activity-auto-open-store.ts`, on by default), and
  * folds once the turn moves past it; the reader's own click takes the fold for good. Opened, its calls are lines under a rail, each opening its call in the context
  * panel (`ToolStep`). A call the context panel reveals (`reveal-tool-call.ts`) opens its group: a
- * folded one does not mount its steps. A settled group of reasoning alone that says nothing past
- * its first line is that line, with nothing to open.
+ * folded one does not mount its steps. A group of reasoning alone that says nothing past its first
+ * line is that line, with nothing to open, from its first chunk: it becomes a disclosure once its
+ * text says more, never the other way.
  *
  * Ending the running message, the line holds the turn's one status region (spark, step in
  * progress, clock); settled, it counts its calls (« 1 consultation », « 2 actions »), failures
- * apart, or reads its reasoning's first line. It leads with the spark while it runs and with
+ * in words after them (« · 1 erreur », no cross: the failed steps inside carry it), or reads its reasoning's first line. It leads with the spark while it runs and with
  * nothing once settled, its label then on the text column's edge: the line's words say what it
  * is. Its steps keep their icons.
  *
@@ -60,7 +61,6 @@ import {
   ActivityLine,
   ActivityRail,
   ActivityTrigger,
-  FailedGlyph,
 } from "./activity-line.tsx";
 import { ActivityModeContext, type ActivityMode } from "./activity-mode.ts";
 
@@ -87,7 +87,7 @@ interface GroupFacts {
   readonly running: boolean;
   /** The step in progress while running. */
   readonly step?: { label: string; idText?: string };
-  /** A settled group of reasoning alone: its first line, and whether its text says more. */
+  /** A group of reasoning alone: its first line, and whether its text says more. */
   readonly title: string;
   readonly saysMore: boolean;
 }
@@ -109,7 +109,9 @@ function groupFacts(
     if (reasoning && !inRun) reasoningRuns += 1;
     inRun = reasoning;
   }
-  const reasoningAlone = calls.length === 0 && !running;
+  // Read while it runs too: a reasoning that says nothing past its first line is a plain line from
+  // its first chunk, never a disclosure that turns into one once settled.
+  const reasoningAlone = calls.length === 0;
   return {
     ids: calls.map((part) => part.toolCallId ?? ""),
     lookups: calls.filter(isStampedLookup).length,
@@ -174,10 +176,22 @@ export function ActivityGroup({
   const steps = <ActivityModeContext value={stepMode}>{children}</ActivityModeContext>;
 
   const line =
-    calls === 0 && !running && !facts.saysMore ? (
-      // Reasoning that says nothing past its title: the disclosure's line without its trigger.
+    calls === 0 && !facts.saysMore ? (
+      // Reasoning that says nothing past its title, so far: the disclosure's line without its
+      // trigger. It turns into the disclosure once its text says more, never back.
       <ActivityLine lead={lead}>
-        <ActivityLabel>{title || t("reasoning.done")}</ActivityLabel>
+        {running ? (
+          <>
+            <ActivityLabel active>{stepLabel}</ActivityLabel>
+            {clock ? (
+              <span aria-hidden className="shrink-0 tabular-nums">
+                {clock}
+              </span>
+            ) : null}
+          </>
+        ) : (
+          <ActivityLabel>{title || t("reasoning.done")}</ActivityLabel>
+        )}
       </ActivityLine>
     ) : (
       <Collapsible
@@ -197,11 +211,9 @@ export function ActivityGroup({
             ) : (
               <span className="shrink-0">{activityCounts(t, { lookups, actions })}</span>
             )}
+            {/* Failures counted in words: the cross marks each failed call, inside. */}
             {failed > 0 ? (
-              <>
-                <FailedGlyph />
-                <span className="shrink-0">{t("tool.reads.failed", { count: failed })}</span>
-              </>
+              <span className="shrink-0">· {t("tool.reads.failed", { count: failed })}</span>
             ) : null}
             {/* Ticking every second: out of the line's accessible name. */}
             {running && clock ? (
