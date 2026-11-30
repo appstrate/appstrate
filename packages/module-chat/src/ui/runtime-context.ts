@@ -29,7 +29,7 @@
  * context hop for a value that never leaves the file would be pure ceremony.
  */
 
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 import type { PickerConfig, PickerCredential } from "@appstrate/ui/components/model-picker-groups";
 import type { ModelSizing } from "./model-fit.ts";
 
@@ -65,6 +65,22 @@ export type RenderSpaces = (
   /** `tilesOnly`: the tiles alone, no name (two at most, then « +N »), for a line with no room for it. */
   options?: { tilesOnly?: boolean },
 ) => ReactNode;
+
+/** One view of the host's context panel (its tab), as a conversation's « … » names it. */
+export interface ConversationContextView {
+  id: string;
+  label: string;
+  Icon: ComponentType<{ className?: string }>;
+}
+
+/**
+ * The host's context panel, reached from a conversation's « … »: each view opens that conversation
+ * with the panel on it. The host lists only the views the caller may read.
+ */
+export interface ConversationContextViews {
+  views: readonly ConversationContextView[];
+  open: (sessionId: string, viewId: string) => void;
+}
 
 const ChatTransportContext = createContext<ChatTransport | null>(null);
 

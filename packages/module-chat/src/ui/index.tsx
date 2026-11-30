@@ -63,6 +63,8 @@ export type {
   ChatRequest,
   ChatTranslate,
   ChatTransport,
+  ConversationContextView,
+  ConversationContextViews,
   GetHeaders,
   OpenFile,
   OpenFileTarget,
