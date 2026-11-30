@@ -226,6 +226,22 @@ describe("Organizations API", () => {
       expect(resolved.overrideVersionLabel).toBe("1.0.0");
     });
 
+    it("answers one concurrent create with the documented slug_taken problem", async () => {
+      const user = await createTestUser();
+      const create = () =>
+        app.request("/api/orgs", {
+          method: "POST",
+          headers: { Cookie: user.cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "Concurrent", slug: "concurrent-slug" }),
+        });
+      const replies = await Promise.all([create(), create()]);
+      expect(replies.map((r) => r.status).sort()).toEqual([201, 400]);
+      expect(await replies.find((r) => r.status === 400)!.json()).toMatchObject({
+        code: "slug_taken",
+        status: 400,
+      });
+    });
+
     it("rejects duplicate slug with 400", async () => {
       await createTestContext({ orgSlug: "taken-slug" });
       const otherUser = await createTestUser();
@@ -880,6 +896,7 @@ describe("Organizations API", () => {
           api_version: CURRENT_API_VERSION,
           dashboard_sso_enabled: true,
           restrict_package_copy: true,
+          personal_space_role: { preset_role: "operator" },
         }),
       });
       expect(res.status).toBe(200);
@@ -894,6 +911,7 @@ describe("Organizations API", () => {
         apiVersion: CURRENT_API_VERSION,
         dashboardSsoEnabled: true,
         restrictPackageCopy: true,
+        personalSpaceRole: { presetRole: "operator", customRoleId: null },
       });
     });
 
@@ -1148,10 +1166,13 @@ describe("Organizations API", () => {
         "displayName",
         "email",
         "joinedAt",
+        "personal_space_default_role",
+        "personal_space_role",
         "role",
         "spaces",
         "userId",
       ]);
+      expect(body.personal_space_role).toBeNull();
 
       // Persisted
       await assertDbHas(

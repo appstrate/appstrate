@@ -40,12 +40,8 @@ import {
   type Permission,
 } from "./permissions.ts";
 import { isUserPrincipal } from "./principal.ts";
-import {
-  callerOrgRole,
-  callerPersonalOwnerId,
-  credentialAdmitsSpace,
-  credentialConfinedToSpaces,
-} from "./view-as.ts";
+import { recordDispatchSpaces } from "./internal-dispatch.ts";
+import { callerOrgRole, credentialAdmitsSpace, credentialConfinedToSpaces } from "./view-as.ts";
 import { orgOrSystemFilter, notEphemeralFilter } from "./package-helpers.ts";
 import { ApiError, forbidden, notFound, invalidRequest } from "./errors.ts";
 import {
@@ -321,7 +317,7 @@ async function assertPackageReachable(
   const [pkg, accessible, placedIn] = await Promise.all([
     loadPackageRow(packageId, sourceOrgId),
     reach(c, source),
-    loadPlacementSpaces(packageId, sourceOrgId),
+    placedSpaceIds(sourceOrgId, packageId),
   ]);
   assertPackageIsReachable(packageId, pkg, placedIn, accessible);
   return pkg;
@@ -359,20 +355,6 @@ async function loadPackageRow(packageId: string, orgId: string) {
   const pkg = await findPackageRow(packageId, orgId);
   if (!pkg) throw notFound(`Package '${packageId}' not found`);
   return pkg;
-}
-
-/**
- * Every space of `orgId` the package is placed in beyond its home — a
- * `space_packages` row there, or every space when the package is offered to the
- * organization — the placements {@link placementGrantsRead} needs, the home
- * being a column on the package row itself.
- *
- * Split out from the row read because the write path never needs it: authority
- * is the home alone, so the placements are loaded only when a refusal has to
- * decide between 403 and 404.
- */
-async function loadPlacementSpaces(packageId: string, orgId: string): Promise<string[]> {
-  return placedSpaceIds(orgId, packageId);
 }
 
 /**
@@ -489,16 +471,22 @@ async function holdsPackageWriteAuthority(c: Context<AppEnv>, packageId: string)
 /**
  * {@link assertPackageShareAccessForPlacement} as a question, for bundle import: place the
  * root here when the caller may ({@link callerPlacementAuthority}), else `null`
- * and `root_active: false`.
+ * and `root_active: false`. A personal space is never a placement target: `null`.
  */
 export async function heldPlacementAuthority(
   c: Context<AppEnv>,
   packageId: string,
+  visibleSpaceId: string,
+  record?: (ids: readonly string[]) => Promise<boolean>,
 ): Promise<PlacementAuthority | null> {
   const orgId = c.get("orgId");
+  const accessible = await placementAccessSpaces(c);
+  if (accessible.some((space) => space.id === visibleSpaceId && space.ownerUserId !== null)) {
+    return null;
+  }
   const pkg = await findPackageRow(packageId, orgId);
   if (!pkg || isSystemPackageRow(pkg) || pkg.orgId !== orgId) return null;
-  const authority = await callerPlacementAuthority(c, pkg.type);
+  const authority = await callerPlacementAuthority(c, pkg, { visibleSpaceId, record });
   return authority.authorizeHome(pkg.homeSpaceId) ? authority : null;
 }
 
@@ -638,13 +626,27 @@ export async function assertPackageShareAccessForPlacement(
 /** The caller as a placer: `shared_by` plus the share rule as a predicate `placePackage` re-asks against the locked home. */
 export async function callerPlacementAuthority(
   c: Context<AppEnv>,
-  type: PackageType,
+  pkg: Pick<PackageAccessRow, "type" | "homeSpaceId">,
+  destination: {
+    visibleSpaceId: string | null;
+    record?: (ids: readonly string[]) => Promise<boolean>;
+  },
 ): Promise<PlacementAuthority> {
   const accessible = await placementAccessSpaces(c);
-  const permission = packagePermission(type, "share");
+  const permission = packagePermission(pkg.type, "share");
+  // Import may ask whether the caller can place before it knows the answer. Only record an
+  // authorized home. A user share addresses a person and never exposes their private space.
+  const record = destination.record ?? ((ids: readonly string[]) => recordDispatchSpaces(c, ids));
+  const tracked =
+    holdsHomeAuthority(pkg, accessible, permission) &&
+    (await record([pkg.homeSpaceId, destination.visibleSpaceId].filter((id) => id !== null)));
   return {
     sharedBy: c.get("user").id,
-    authorizeHome: (homeSpaceId) => holdsHomeAuthority({ homeSpaceId }, accessible, permission),
+    // The transaction rechecks the locked home. A concurrent move must not turn a tracked
+    // operation into a write under an unseen home's authority.
+    authorizeHome: (homeSpaceId) =>
+      (!tracked || homeSpaceId === pkg.homeSpaceId) &&
+      holdsHomeAuthority({ homeSpaceId }, accessible, permission),
   };
 }
 
@@ -713,8 +715,8 @@ export type PlacementRemovalAuthority = "home" | "recipient";
 
 /**
  * Authority to withdraw a placement from `targetSpaceId`, held by either side
- * (RBAC spec §6.10): the home's `<type>:share`, or the target's deactivation
- * grant (waived in the caller's own personal space). Same 404/403 split as
+ * (RBAC spec §6.10): the home's `<type>:share`, or the target space's
+ * deactivation grant. Same 404/403 split as
  * {@link assertPackageShareAccess}. Returns the rule as a predicate over the
  * home, which `revokePackageShare` re-asks against the locked home.
  */
@@ -737,11 +739,10 @@ export async function assertPlacementRemovalAccess(
   );
   const share = packagePermission(pkg.type, "share");
   const target = accessible.find((space) => space.id === targetSpaceId);
-  const ownerId = callerPersonalOwnerId(c, c.get("orgId"));
   const recipientSide =
     target !== undefined &&
-    ((ownerId !== null && target.ownerUserId === ownerId) ||
-      target.permissions.has(spacePackagePermission(pkg.type, "deactivate")));
+    target.ownerUserId === null &&
+    target.permissions.has(spacePackagePermission(pkg.type, "deactivate"));
   const authorityFor = (homeSpaceId: string | null): PlacementRemovalAuthority | null =>
     holdsHomeAuthority({ homeSpaceId }, accessible, share)
       ? "home"
@@ -754,7 +755,7 @@ export async function assertPlacementRemovalAccess(
     assertPackageIsReachable(
       packageId,
       pkg,
-      await loadPlacementSpaces(packageId, c.get("orgId")),
+      await placedSpaceIds(c.get("orgId"), packageId),
       accessible,
     );
   } else if (authority === null) {
@@ -767,7 +768,18 @@ export async function assertPlacementRemovalAccess(
       `Withdrawing '${packageId}' from that space requires '${share}' in its home space, or '${spacePackagePermission(pkg.type, "deactivate")}' in that space.`,
     );
   }
-  return { pkg, authorityFor };
+  const tracked = await recordDispatchSpaces(c, [
+    ...(authority === "home" && pkg.homeSpaceId ? [pkg.homeSpaceId] : []),
+    ...(target ? [target.id] : []),
+  ]);
+  return {
+    pkg,
+    authorityFor(homeSpaceId) {
+      const lockedAuthority = authorityFor(homeSpaceId);
+      if (tracked && lockedAuthority === "home" && homeSpaceId !== pkg.homeSpaceId) return null;
+      return lockedAuthority;
+    },
+  };
 }
 
 /** The spaces the home rule reads: {@link packageAccessSpaces}, or {@link placementAccessSpaces} for a placement write. */
@@ -830,7 +842,7 @@ async function refuseHomeAuthority(
   assertPackageIsReachable(
     packageId,
     pkg,
-    await loadPlacementSpaces(packageId, c.get("orgId")),
+    await placedSpaceIds(c.get("orgId"), packageId),
     accessible,
   );
   reportPermissionDenial(c, permission);

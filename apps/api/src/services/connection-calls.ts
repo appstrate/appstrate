@@ -35,18 +35,25 @@ export interface ConnectionCallView {
   apiKeyId: string | null;
   auth_method: string;
   runId: string | null;
+  chat_session_id: string | null;
   method: string;
-  host: string;
+  /** NULL: an operation of a local MCP server, whose upstream requests are not seen. */
+  host: string | null;
   outcome: string;
   duration_ms: number;
-  request_id: string;
+  /** The platform request that made the call; NULL for a call a run's sidecar reported. */
+  request_id: string | null;
+  /** When the call started; NULL when not recorded. */
+  called_at: string | null;
+  /** The call's identity; NULL when not recorded. */
+  call_id: string | null;
 }
 
 export interface ConnectionCallFilters {
   connectionId?: string;
   actorId?: string;
   runId?: string;
-  /** Inclusive bounds on `created_at`. */
+  /** Inclusive bounds on when the row was written (`created_at`). */
   startDate?: Date;
   endDate?: Date;
 }
@@ -71,11 +78,14 @@ function toView(row: ConnectionCallRow): ConnectionCallView {
     apiKeyId: row.apiKeyId,
     auth_method: row.authMethod,
     runId: row.runId,
+    chat_session_id: row.chatSessionId,
     method: row.method,
     host: row.host,
     outcome: row.outcome,
     duration_ms: row.durationMs,
     request_id: row.requestId,
+    called_at: row.calledAt?.toISOString() ?? null,
+    call_id: row.callId,
   };
 }
 

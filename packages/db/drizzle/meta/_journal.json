@@ -785,6 +785,76 @@
       "when": 1795251387821,
       "tag": "0111_org_package_offers",
       "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "7",
+      "when": 1795340000000,
+      "tag": "0112_chat_skill_pins",
+      "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1795476000000,
+      "tag": "0113_tenant_space_references",
+      "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1795477000000,
+      "tag": "0114_credential_refresh_and_reconnection",
+      "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1795723802142,
+      "tag": "0115_role_studio_and_personal_default",
+      "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1795726657999,
+      "tag": "0116_connection_calls_chat_session",
+      "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1795800000000,
+      "tag": "0117_package_audience",
+      "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1795800609530,
+      "tag": "0118_credential_death_cause_preset_role_and_call_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1795858430197,
+      "tag": "0119_model_configs",
+      "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1795978493000,
+      "tag": "0120_model_credential_suspended",
+      "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1795981370760,
+      "tag": "0121_integration_tools_and_scopes",
+      "breakpoints": true
     }
   ]
 }

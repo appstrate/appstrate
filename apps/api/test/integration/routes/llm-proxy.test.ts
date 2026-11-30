@@ -28,18 +28,21 @@
  * network traffic leaves the test harness.
  */
 
-import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, spyOn } from "bun:test";
+import type { ModelProviderDefinition } from "@appstrate/core/module";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { llmUsage, modelProviderCredentials, orgModels } from "@appstrate/db/schema";
-import { encryptCredentials } from "@appstrate/connect";
+import { llmUsage, modelProviderCredentials } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { flushRedis } from "../../helpers/redis.ts";
+import { registerModelProvider } from "../../../src/services/model-providers/registry.ts";
+import { seedTestModelProviders } from "../../helpers/model-providers.ts";
 import {
   seedApiKey,
+  seedModelConfigFor,
   seedOrgModelProviderKey,
   seedOrgModelProviderOAuth,
   seedOrgModel,
@@ -58,7 +61,6 @@ import { openaiResponsesAdapter } from "../../../src/services/llm-proxy/openai-r
 import type { LlmProxyPrincipal } from "../../../src/services/llm-proxy/types.ts";
 import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
 import { loadModel } from "../../../src/services/org-models.ts";
-import { updateOrgSettings } from "../../../src/services/organizations.ts";
 import {
   CACHE_STATUS_HIT as HIT,
   CACHE_STATUS_MISS as MISS,
@@ -84,6 +86,35 @@ function restoreCacheEnv(): void {
 }
 
 const app = getTestApp();
+
+/**
+ * `openai` and `mistral` keep their production endpoint, so the wire-shape tests below reach the
+ * allowlisted mock (`api.*.test`) through a gateway configuration of the same wire format. Only
+ * `openai-compatible` (completions) and `anthropic-compatible` ship as gateways.
+ */
+const RESPONSES_GATEWAY = "test-gateway-openai-responses";
+const MISTRAL_GATEWAY = "test-gateway-mistral-conversations";
+
+function registerShapeGateway(providerId: string, apiShape: ModelProviderDefinition["apiShape"]) {
+  registerModelProvider({
+    providerId,
+    displayName: providerId,
+    iconUrl: "openai",
+    description: "Synthetic gateway for the llm-proxy wire-shape tests.",
+    apiShape,
+    defaultBaseUrl: "https://gateway.example.test/v1",
+    baseUrlOverridable: true,
+    authMode: "api_key",
+    featuredModels: [],
+  });
+}
+
+beforeAll(() => {
+  seedTestModelProviders();
+  registerShapeGateway(RESPONSES_GATEWAY, "openai-responses");
+  registerShapeGateway(MISTRAL_GATEWAY, "mistral-conversations");
+});
+afterAll(() => seedTestModelProviders());
 
 interface Harness {
   ctx: TestContext;
@@ -112,7 +143,7 @@ async function buildHarness(overrides?: {
   });
   const model = await seedOrgModel({
     orgId: ctx.orgId,
-    credentialId: providerKey.id,
+    configId: providerKey.configId!,
     label: "Preset",
     modelId: overrides?.modelId ?? "gpt-4o-2024-08-06",
     enabled: true,
@@ -488,6 +519,7 @@ describe("POST /api/llm-proxy/openai-completions/v1/chat/completions", () => {
       writesOrg: true,
       deletesOrg: true,
       connects: true,
+      createsConfigs: true,
     });
     expect(listed.find((c) => c.id === h.credentialId)!.needs_reconnection).toBe(true);
     expect((await call()).status).not.toBe(401);
@@ -667,13 +699,14 @@ describe("POST /api/llm-proxy/anthropic-messages/v1/messages", () => {
 
   it("forwards with x-api-key and merges SSE usage frames", async () => {
     const h = await buildHarness({
+      providerId: "anthropic-compatible",
       apiShape: "anthropic-messages",
       baseUrl: "https://api.anthropic.test",
       modelId: "claude-sonnet-4-5-20250929",
       upstreamKey: "sk-ant-42",
     });
 
-    let captured: { headers: Headers; bodyBytes: Uint8Array } | null = null;
+    let captured: { url: string; headers: Headers; bodyBytes: Uint8Array } | null = null;
 
     const sseBody =
       `event: message_start\n` +
@@ -685,8 +718,9 @@ describe("POST /api/llm-proxy/anthropic-messages/v1/messages", () => {
       `event: message_stop\n` +
       `data: {"type":"message_stop"}\n\n`;
 
-    mockUpstream(async (_input, init) => {
+    mockUpstream(async (input, init) => {
       captured = {
+        url: typeof input === "string" ? input : (input as URL).toString(),
         headers: new Headers(init?.headers as Record<string, string>),
         bodyBytes: init?.body as Uint8Array,
       };
@@ -719,6 +753,7 @@ describe("POST /api/llm-proxy/anthropic-messages/v1/messages", () => {
     expect(echoedBody).toBe(sseBody);
 
     expect(captured).not.toBeNull();
+    expect(captured!.url).toBe("https://api.anthropic.test/v1/messages");
     expect(captured!.headers.get("x-api-key")).toBe("sk-ant-42");
     expect(captured!.headers.get("anthropic-version")).toBe("2024-10-01");
     const forwardedBody = JSON.parse(new TextDecoder().decode(captured!.bodyBytes));
@@ -773,6 +808,7 @@ describe("POST /api/llm-proxy/mistral-conversations/v1/chat/completions", () => 
 
   it("forwards with Authorization: Bearer and substitutes the model id", async () => {
     const h = await buildHarness({
+      providerId: MISTRAL_GATEWAY,
       apiShape: "mistral-conversations",
       baseUrl: "https://api.mistral.test",
       modelId: "mistral-large-latest",
@@ -849,9 +885,10 @@ describe("POST /api/llm-proxy/openai-responses/v1/responses", () => {
 
   it("forwards to /v1/responses and meters the streamed response.completed usage", async () => {
     const h = await buildHarness({
+      providerId: RESPONSES_GATEWAY,
       apiShape: "openai-responses",
       baseUrl: "https://api.openai.test/v1",
-      modelId: "gpt-5.1-2025-11-13",
+      modelId: "gpt-5.1",
     });
 
     let captured: { url: string; headers: Headers; bodyBytes: Uint8Array } | null = null;
@@ -859,13 +896,13 @@ describe("POST /api/llm-proxy/openai-responses/v1/responses", () => {
       `event: ${type}\ndata: ${JSON.stringify({ type, ...rest })}\n\n`;
     const sseBody =
       frame("response.created", {
-        response: { id: "resp_1", model: "gpt-5.1-2025-11-13", status: "in_progress", usage: null },
+        response: { id: "resp_1", model: "gpt-5.1", status: "in_progress", usage: null },
       }) +
       frame("response.output_text.delta", { item_id: "msg_1", delta: "ok" }) +
       frame("response.completed", {
         response: {
           id: "resp_1",
-          model: "gpt-5.1-2025-11-13",
+          model: "gpt-5.1",
           status: "completed",
           usage: {
             input_tokens: 100,
@@ -903,7 +940,7 @@ describe("POST /api/llm-proxy/openai-responses/v1/responses", () => {
     const forwardedBody = JSON.parse(new TextDecoder().decode(captured!.bodyBytes));
     // Model substituted, `store` forced off; no chat-completions `stream_options`.
     expect(forwardedBody).toEqual({
-      model: "gpt-5.1-2025-11-13",
+      model: "gpt-5.1",
       input: "hi",
       stream: true,
       store: false,
@@ -929,7 +966,7 @@ describe("POST /api/llm-proxy/openai-responses/v1/responses — unmetered featur
   afterEach(() => restoreFetch());
 
   it("refuses background mode with 400 naming the field, before any upstream call", async () => {
-    const h = await buildHarness({ apiShape: "openai-responses", modelId: "gpt-5.1-2025-11-13" });
+    const h = await buildHarness({ apiShape: "openai-responses", modelId: "gpt-5.1" });
     let upstreamCalls = 0;
     mockUpstream(async () => {
       upstreamCalls++;
@@ -1365,7 +1402,9 @@ describe("POST /api/llm-proxy/* — model-alias swap", () => {
   });
 
   it("rewrites the echoed real id back to the alias in every SSE frame", async () => {
+    // A gateway: its connections serve an id outside any catalog.
     const h = await buildHarness({
+      providerId: "anthropic-compatible",
       apiShape: "anthropic-messages",
       baseUrl: "https://api.anthropic.test",
       modelId: "deepseek-chat-SECRET",
@@ -1436,8 +1475,6 @@ describe("POST /api/llm-proxy/* — model-alias swap", () => {
 // before any upstream call. `proxyLlmCall` takes the principal directly, so each
 // credential path is driven without minting a JWT per user.
 describe("POST /api/llm-proxy/* — personal model credentials", () => {
-  const UPSTREAM_BASE = "https://api.openai.test/v1";
-
   /** A run's payment as the run router passes it: the payer the run recorded, and its launch credential. */
   const runPayment = (runCredentialId: string | null, payerUserId: string | null) => ({
     payerUserId,
@@ -1450,96 +1487,68 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
   });
   afterEach(() => restoreFetch());
 
-  /** An org model bound to no credential: each member must bring their own. */
-  async function seedUnboundModel(orgId: string, modelId = "gpt-4o-2024-08-06"): Promise<string> {
-    const [model] = await db
-      .insert(orgModels)
-      .values({
-        orgId,
-        providerId: "openai",
-        credentialId: null,
-        label: "Unbound",
-        modelId,
-        enabled: true,
-      })
-      .returning();
-    return model!.id;
-  }
-
-  /** Another personal openai key of `ctx.user`; `createdAt` in the past ranks it first. */
-  async function addPersonalKey(ctx: TestContext, apiKey: string, createdAt?: Date) {
-    await db.insert(modelProviderCredentials).values({
+  /** An openai API key of the configuration; `owner` null = the organization's. */
+  async function addKey(
+    ctx: TestContext,
+    configId: string,
+    owner: string | null,
+    apiKey: string,
+    createdAt?: Date,
+  ): Promise<string> {
+    const row = await seedOrgModelProviderKey({
       orgId: ctx.orgId,
-      ownerUserId: ctx.user.id,
-      label: apiKey,
+      configId,
       providerId: "openai",
-      credentialsEncrypted: encryptCredentials({ kind: "api_key", apiKey }),
-      baseUrlOverride: UPSTREAM_BASE,
+      ownerUserId: owner,
+      label: apiKey,
+      apiKey,
       createdBy: ctx.user.id,
-      ...(createdAt ? { createdAt } : {}),
+      createdAt,
     });
+    return row.id;
   }
 
   /**
-   * An org with an unbound model (`presetId`), a model bound to the org key
-   * (`boundPresetId`), and a personal key held by the org's user.
+   * An org with one openai configuration provided by members, holding one model (`presetId`)
+   * and a personal key held by the org's user.
    */
   async function buildPersonalHarness(): Promise<{
     ctx: TestContext;
+    configId: string;
     presetId: string;
-    boundPresetId: string;
-    orgCredentialId: string;
     personalCredentialId: string;
   }> {
     const ctx = await createTestContext({ orgSlug: "personalkeys" });
-    const orgKey = await seedOrgModelProviderKey({
+    const configId = await seedModelConfigFor(ctx.orgId, "openai", null, "members");
+    const model = await seedOrgModel({
       orgId: ctx.orgId,
-      label: "Org key",
-      providerId: "openai",
-      apiShape: "openai-responses",
-      baseUrl: UPSTREAM_BASE,
-      apiKey: "sk-org",
-    });
-    const bound = await seedOrgModel({
-      orgId: ctx.orgId,
-      providerId: "openai",
-      credentialId: orgKey.id,
+      configId,
       label: "Preset",
       modelId: "gpt-4o-2024-08-06",
       enabled: true,
     });
-    const [personal] = await db
-      .insert(modelProviderCredentials)
-      .values({
-        orgId: ctx.orgId,
-        ownerUserId: ctx.user.id,
-        label: "My key",
-        providerId: "openai",
-        credentialsEncrypted: encryptCredentials({ kind: "api_key", apiKey: "sk-personal" }),
-        baseUrlOverride: UPSTREAM_BASE,
-        createdBy: ctx.user.id,
-      })
-      .returning();
-    return {
-      ctx,
-      presetId: await seedUnboundModel(ctx.orgId),
-      boundPresetId: bound.id,
-      orgCredentialId: orgKey.id,
-      personalCredentialId: personal!.id,
-    };
+    const personalCredentialId = await addKey(ctx, configId, ctx.user.id, "sk-personal");
+    return { ctx, configId, presetId: model.id, personalCredentialId };
   }
 
-  /** Bind the unbound model to the org key (dropping the bound twin, which holds that binding). */
-  async function bindToOrgKey(h: {
+  /** The same model in a configuration provided by the organization, served by an organization key. */
+  async function buildOrganizationHarness(): Promise<{
+    ctx: TestContext;
+    configId: string;
     presetId: string;
-    boundPresetId: string;
     orgCredentialId: string;
-  }) {
-    await db.delete(orgModels).where(eq(orgModels.id, h.boundPresetId));
-    await db
-      .update(orgModels)
-      .set({ credentialId: h.orgCredentialId })
-      .where(eq(orgModels.id, h.presetId));
+  }> {
+    const ctx = await createTestContext({ orgSlug: "orgkeys" });
+    const configId = await seedModelConfigFor(ctx.orgId, "openai");
+    const model = await seedOrgModel({
+      orgId: ctx.orgId,
+      configId,
+      label: "Preset",
+      modelId: "gpt-4o-2024-08-06",
+      enabled: true,
+    });
+    const orgCredentialId = await addKey(ctx, configId, null, "sk-org");
+    return { ctx, configId, presetId: model.id, orgCredentialId };
   }
 
   /**
@@ -1579,14 +1588,13 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
     return { status: response.status, authorization };
   }
 
-  it("a jwt_user's personal key serves an unbound model, and the ledger reads it as the payer's own spend", async () => {
+  const userPrincipal = (ctx: TestContext) =>
+    ({ kind: "jwt_user", userId: ctx.user.id, orgId: ctx.orgId }) as const;
+
+  it("a jwt_user's personal key serves a model of a configuration with no org connection, and the ledger reads it as the payer's own spend", async () => {
     const h = await buildPersonalHarness();
 
-    const result = await proxyAs(
-      { kind: "jwt_user", userId: h.ctx.user.id, orgId: h.ctx.orgId },
-      h.presetId,
-      { payerUserId: h.ctx.user.id },
-    );
+    const result = await proxyAs(userPrincipal(h.ctx), h.presetId, { payerUserId: h.ctx.user.id });
 
     expect(result.status).toBe(200);
     expect(result.authorization).toBe("Bearer sk-personal");
@@ -1596,20 +1604,25 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
     expect(row!.payerUserId).toBe(h.ctx.user.id);
   });
 
-  it("a jwt_user holding a personal key is served by the org key on a bound model", async () => {
+  it("on a configuration provided by members, a member with no key of their own is refused, never served by another's", async () => {
     const h = await buildPersonalHarness();
 
-    const result = await proxyAs(
-      { kind: "jwt_user", userId: h.ctx.user.id, orgId: h.ctx.orgId },
-      h.boundPresetId,
-      { payerUserId: h.ctx.user.id },
-    );
+    const mine = await proxyAs(userPrincipal(h.ctx), h.presetId, { payerUserId: h.ctx.user.id });
+    expect(mine.authorization).toBe("Bearer sk-personal");
 
-    expect(result.status).toBe(200);
+    const bob = await memberContext(h.ctx, "member");
+    await expect(
+      proxyAs(userPrincipal(bob), h.presetId, { payerUserId: bob.user.id }),
+    ).rejects.toMatchObject({ status: 409, code: "model_credential_required" });
+  });
+
+  it("on a configuration provided by the organization, a jwt_user is served by the organization key", async () => {
+    const h = await buildOrganizationHarness();
+    const result = await proxyAs(userPrincipal(h.ctx), h.presetId, { payerUserId: h.ctx.user.id });
     expect(result.authorization).toBe("Bearer sk-org");
   });
 
-  it("an api_key principal never spends its user's personal key: the org key on a bound model, a refusal on an unbound one", async () => {
+  it("an api_key principal never spends its user's personal key: a configuration provided by members refuses it", async () => {
     const h = await buildPersonalHarness();
     const key = await seedApiKey({
       orgId: h.ctx.orgId,
@@ -1624,9 +1637,6 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
       userId: h.ctx.user.id,
     } as const;
 
-    expect((await proxyAs(principal, h.boundPresetId, { payerUserId: null })).authorization).toBe(
-      "Bearer sk-org",
-    );
     let upstreamCalls = 0;
     await expect(
       proxyAs(principal, h.presetId, { payerUserId: null }, () => {
@@ -1636,10 +1646,9 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
     expect(upstreamCalls).toBe(0);
   });
 
-  it("a run serves the credential it launched with: the personal key on an unbound model, the org credential on a bound one", async () => {
+  it("a run serves the credential it launched with: the personal key, or the organization's", async () => {
     const h = await buildPersonalHarness();
     const run = { kind: "run", orgId: h.ctx.orgId } as const;
-
     const personal = await proxyAs(
       run,
       h.presetId,
@@ -1647,7 +1656,9 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
     );
     expect(personal.authorization).toBe("Bearer sk-personal");
 
-    const org = await proxyAs(run, h.boundPresetId, runPayment(h.orgCredentialId, null));
+    const o = await buildOrganizationHarness();
+    const orgRun = { kind: "run", orgId: o.ctx.orgId } as const;
+    const org = await proxyAs(orgRun, o.presetId, runPayment(o.orgCredentialId, null));
     expect(org.authorization).toBe("Bearer sk-org");
   });
 
@@ -1670,44 +1681,29 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
     expect(await db.select().from(llmUsage)).toHaveLength(0);
   });
 
-  it("a run keeps its launch credential after its payer adds a key and after an admin binds the model", async () => {
+  it("a run keeps its launch credential after its payer adds a key", async () => {
     const h = await buildPersonalHarness();
     const run = { kind: "run", orgId: h.ctx.orgId } as const;
     const launched = runPayment(h.personalCredentialId, h.ctx.user.id);
     expect((await proxyAs(run, h.presetId, launched)).authorization).toBe("Bearer sk-personal");
 
-    // The payer adds a key that ranks ahead of the launch one (personal keys rank oldest first).
-    await addPersonalKey(h.ctx, "sk-added-later", new Date("2020-01-01T00:00:00Z"));
+    // The payer adds a key that ranks ahead of the launch one (oldest first within a rank).
+    await addKey(h.ctx, h.configId, h.ctx.user.id, "sk-added-later", new Date("2020-01-01"));
     clearResolvedModelCache();
 
     expect((await proxyAs(run, h.presetId, launched)).authorization).toBe("Bearer sk-personal");
     // The payer's own public call now sees the new key: the run's launch credential is what kept it.
-    const publicCall = await proxyAs(
-      { kind: "jwt_user", userId: h.ctx.user.id, orgId: h.ctx.orgId },
-      h.presetId,
-      { payerUserId: h.ctx.user.id },
-    );
+    const publicCall = await proxyAs(userPrincipal(h.ctx), h.presetId, {
+      payerUserId: h.ctx.user.id,
+    });
     expect(publicCall.authorization).toBe("Bearer sk-added-later");
-
-    // An admin binds the model to the org key mid-run: the run still spends its launch key.
-    await bindToOrgKey(h);
-    clearResolvedModelCache();
-    expect((await proxyAs(run, h.presetId, launched)).authorization).toBe("Bearer sk-personal");
   });
 
-  it("a run whose personal credential was deleted is refused, never served by another member's key, and served by the org once the model is bound", async () => {
+  it("a run whose personal credential was deleted is refused, never served by another member's key nor by its payer's new one", async () => {
     const h = await buildPersonalHarness();
     const run = { kind: "run", orgId: h.ctx.orgId } as const;
     const bob = await memberContext(h.ctx, "member");
-    await db.insert(modelProviderCredentials).values({
-      orgId: h.ctx.orgId,
-      ownerUserId: bob.user.id,
-      label: "Bob's key",
-      providerId: "openai",
-      credentialsEncrypted: encryptCredentials({ kind: "api_key", apiKey: "sk-bob" }),
-      baseUrlOverride: UPSTREAM_BASE,
-      createdBy: bob.user.id,
-    });
+    await addKey(h.ctx, h.configId, bob.user.id, "sk-bob");
     // The run launched on the payer's personal key; the deletion nulls `runs.model_credential_id`.
     await db
       .delete(modelProviderCredentials)
@@ -1723,28 +1719,23 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
     expect(upstreamCalls).toBe(0);
     expect(await db.select().from(llmUsage)).toHaveLength(0);
 
-    await bindToOrgKey(h);
+    // A run with no launch credential is served by the organization alone, which a
+    // configuration provided by members never connects: its payer's new key does not serve it.
+    await addKey(h.ctx, h.configId, h.ctx.user.id, "sk-new");
     clearResolvedModelCache();
-    expect((await proxyAs(run, h.presetId, runPayment(null, h.ctx.user.id))).authorization).toBe(
-      "Bearer sk-org",
-    );
+    await expect(proxyAs(run, h.presetId, runPayment(null, h.ctx.user.id))).rejects.toMatchObject({
+      status: 409,
+      code: "model_credential_required",
+    });
   });
 
-  it("a run on a personal credential is refused once the organization switches personal credentials off", async () => {
-    const h = await buildPersonalHarness();
-    const run = { kind: "run", orgId: h.ctx.orgId } as const;
-    const launched = runPayment(h.personalCredentialId, h.ctx.user.id);
-    expect((await proxyAs(run, h.presetId, launched)).authorization).toBe("Bearer sk-personal");
-
-    await updateOrgSettings(h.ctx.orgId, { personal_model_credentials: false });
-    await expect(proxyAs(run, h.presetId, launched)).rejects.toBeInstanceOf(
-      LlmProxyUnsupportedModelError,
-    );
-  });
-
-  it("refuses an unbound model when the payer's only personal credential is a subscription, which the proxy never serves", async () => {
+  it("refuses a model when the payer's only personal connection is a subscription, which the proxy never serves", async () => {
     const ctx = await createTestContext({ orgSlug: "proxysubscription" });
-    const presetId = await seedUnboundModel(ctx.orgId, TEST_OAUTH_MODEL_ID);
+    const model = await seedOrgModel({
+      orgId: ctx.orgId,
+      configId: await seedModelConfigFor(ctx.orgId, TEST_OAUTH_PROVIDER_ID, null, "members"),
+      modelId: TEST_OAUTH_MODEL_ID,
+    });
     const subscription = await seedOrgModelProviderOAuth({
       orgId: ctx.orgId,
       providerId: TEST_OAUTH_PROVIDER_ID,
@@ -1752,30 +1743,24 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
       ownerUserId: ctx.user.id,
     });
     // Control: outside the proxy the subscription does serve the model.
-    expect((await loadModel(ctx.orgId, presetId, ctx.user.id))?.credentialId).toBe(subscription.id);
+    expect((await loadModel(ctx.orgId, model.id, ctx.user.id))?.credentialId).toBe(subscription.id);
 
     let upstreamCalls = 0;
     await expect(
-      proxyAs(
-        { kind: "jwt_user", userId: ctx.user.id, orgId: ctx.orgId },
-        presetId,
-        { payerUserId: ctx.user.id },
-        () => {
-          upstreamCalls++;
-        },
-      ),
+      proxyAs(userPrincipal(ctx), model.id, { payerUserId: ctx.user.id }, () => {
+        upstreamCalls++;
+      }),
     ).rejects.toMatchObject({ status: 409, code: "model_credential_required" });
     expect(upstreamCalls).toBe(0);
   });
 
-  it("refuses an unbound model with 409 model_credential_required before any upstream call", async () => {
+  it("refuses a model no connection serves with 409 model_credential_required before any upstream call", async () => {
     const ctx = await createTestContext({ orgSlug: "unboundmodel" });
-    const presetId = await seedUnboundModel(ctx.orgId);
+    const configId = await seedModelConfigFor(ctx.orgId, "openai");
+    const model = await seedOrgModel({ orgId: ctx.orgId, configId, modelId: "gpt-4o-2024-08-06" });
 
     await expect(
-      proxyAs({ kind: "jwt_user", userId: ctx.user.id, orgId: ctx.orgId }, presetId, {
-        payerUserId: ctx.user.id,
-      }),
+      proxyAs(userPrincipal(ctx), model.id, { payerUserId: ctx.user.id }),
     ).rejects.toMatchObject({ status: 409, code: "model_credential_required" });
     expect(await db.select().from(llmUsage)).toHaveLength(0);
   });

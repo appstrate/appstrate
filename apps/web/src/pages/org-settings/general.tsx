@@ -26,7 +26,7 @@ import { ConfirmModal } from "../../components/confirm-modal";
 import { SaveFeedback } from "../../components/settings/save-feedback";
 import { fieldWriteState } from "../../lib/field-write-state";
 import { OrgSettingToggle } from "../../components/settings/org-setting-toggle";
-import { PersonalCredentialsSetting } from "../../components/settings/personal-credentials-setting";
+import { PersonalSpaceRoleSetting } from "../../components/settings/personal-space-role-setting";
 import { EmptyState } from "../../components/page-states";
 import { errorMessage } from "../../lib/mutation-error";
 import { orgKeys } from "../../lib/query-keys";
@@ -229,8 +229,8 @@ export function OrgSettingsGeneralPage() {
             />
           </SettingsGroup>
 
-          <SettingsGroup title={t("providers.col.models")}>
-            <PersonalCredentialsSetting />
+          <SettingsGroup title={t("orgSettings.personalSpacesTitle")}>
+            <PersonalSpaceRoleSetting />
           </SettingsGroup>
         </>
       )}

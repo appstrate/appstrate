@@ -9,7 +9,13 @@
 
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { organizationMembers, spaceMembers, spaceRoles, spaces } from "@appstrate/db/schema";
+import {
+  organizationMembers,
+  organizations,
+  spaceMembers,
+  spaceRoles,
+  spaces,
+} from "@appstrate/db/schema";
 import type { OrgRole } from "@appstrate/core/permissions";
 import { assertSpaceId } from "./ids.ts";
 import {
@@ -17,6 +23,10 @@ import {
   MEMBERSHIP_COLUMNS,
   memberFromJoin,
   membershipOn,
+  PERSONAL_SPACE_DEFAULT_COLUMNS,
+  personalSpaceDefaultOn,
+  psr,
+  type PersonalSpaceDefaultColumns,
   type SpaceMemberRow,
 } from "./space-role.ts";
 
@@ -50,11 +60,8 @@ export const SPACE_CONTEXT_COLUMNS = {
 } as const;
 
 /**
- * The space row, or null if it is not in `orgId`. Where a CLIENT-SUPPLIED
- * space id enters (middleware, MCP router — SSE auth enters through
- * {@link loadSpaceAccess}, which carries the same guard), hence the id-shape guard,
- * run BEFORE the SELECT: a retired `app_` id is un-migrated data, not a missing
- * row, and must throw rather than 404 (header, key and row would still agree).
+ * Returns the space in this organization, or null when it is absent. Validate the ID
+ * before querying so malformed input receives a 400 and a missing space receives a 404.
  */
 export async function validateSpaceInOrg(
   spaceId: string,
@@ -75,6 +82,8 @@ export interface SpaceAccessSnapshot {
   member: SpaceMemberRow | null;
   /** `null` when `userId` is not a member of the organization. */
   orgRole: OrgRole | null;
+  /** The org's `personal_space_role` columns, from the same statement (RBAC spec §4.4). */
+  personalDefault: PersonalSpaceDefaultColumns;
 }
 
 /**
@@ -104,8 +113,11 @@ export async function loadSpaceAccessForIds(
       space: SPACE_CONTEXT_COLUMNS,
       ...MEMBERSHIP_COLUMNS,
       orgRole: organizationMembers.role,
+      ...PERSONAL_SPACE_DEFAULT_COLUMNS,
     })
     .from(spaces)
+    .innerJoin(organizations, eq(organizations.id, spaces.orgId))
+    .leftJoin(psr, personalSpaceDefaultOn)
     .leftJoin(spaceMembers, membershipOn(userId))
     .leftJoin(spaceRoles, customRoleOn)
     .leftJoin(
@@ -120,5 +132,6 @@ export async function loadSpaceAccessForIds(
     space: row.space,
     member: memberFromJoin(row),
     orgRole: row.orgRole,
+    personalDefault: row,
   }));
 }

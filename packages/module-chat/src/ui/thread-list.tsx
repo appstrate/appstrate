@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Conversation list + the conversation's settings dialog. Plain React Query over
+ * Conversation list + the conversation's « … » menu. Plain React Query over
  * the session REST API (no assistant-ui thread-list runtime): the URL is the
  * single source of truth, selection just navigates. Mutations (rename/delete)
  * invalidate the list; the active conversation's first message invalidates it too
@@ -9,25 +9,28 @@
  *
  * Both pieces are mounted by the HOST SHELL, not by `ChatPage`: the list is the
  * chat's navigation (it sits in the shell sidebar, where Studio's nav sits) and
- * the settings button sits in the shell header's actions. They read the same two
- * contexts `ChatPage` publishes, so the host renders both below its own
+ * the open conversation's « … » sits in the shell header's actions. They read the
+ * same two contexts `ChatPage` publishes, so the host renders both below its own
  * `ChatTransportProvider` / `SelectConversationProvider`, and they share the
- * thread's React Query key, so one request feeds all of it. Renaming happens in
- * the settings dialog only: the header's trail shows the name, it does not edit it.
+ * thread's React Query key, so one request feeds all of it. A row and the header
+ * open the same menu (`ConversationActionsMenu`): the trail shows the name, it does
+ * not edit it.
  *
  * The list renders into the host's sidebar (a `SidebarProvider` must be above
  * it): it IS the chat's navigation, so it uses the same rows, groups and active
  * fill as Studio's, or the two products would not read as one app.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { flushSync } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  ChevronDownIcon,
   EllipsisIcon,
   MessagesSquareIcon,
+  PencilIcon,
   PlusIcon,
   SearchIcon,
-  Settings2Icon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
@@ -35,13 +38,15 @@ import { cn } from "@appstrate/ui/cn";
 import { useNowTick } from "@appstrate/ui/use-now-tick";
 import { Spinner } from "@appstrate/ui/components/spinner";
 import { Button } from "@appstrate/ui/components/button";
+import { Input } from "@appstrate/ui/components/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@appstrate/ui/components/dropdown-menu";
-import { Input } from "@appstrate/ui/components/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
 import { Label } from "@appstrate/ui/components/label";
 import {
   Dialog,
@@ -83,10 +88,23 @@ import {
   SESSIONS_QUERY_KEY,
   type SessionSummary,
 } from "./sessions.ts";
-import { ConversationRowSkeleton } from "./conversation-skeleton.tsx";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@appstrate/ui/components/collapsible";
+import { readCollapsedGroups, setGroupFolded } from "./collapsed-groups.ts";
+import { ConversationGroupSkeleton } from "./conversation-skeleton.tsx";
 import { groupSessionsByDate, type SessionGroupKey } from "./session-groups.ts";
-import { NOTE_TEXT_CLASS, READING_TEXT_DENSE_CLASS, SEARCH_INPUT_CLASS } from "./phone-text.ts";
-import { useSessions } from "./use-sessions.ts";
+import {
+  NEW_CONVERSATION_CLASS,
+  NEW_CONVERSATION_ICON_CLASS,
+  SEARCH_TOGGLE_CLASS,
+  NOTE_TEXT_CLASS,
+  READING_TEXT_DENSE_CLASS,
+  SEARCH_INPUT_CLASS,
+} from "./phone-text.ts";
+import { useActiveSession, useSessions } from "./use-sessions.ts";
 
 const SEARCH_DEBOUNCE_MS = 250;
 const SEARCH_MAX_LENGTH = 200;
@@ -98,6 +116,16 @@ const GROUP_LABEL_KEY: Record<SessionGroupKey, string> = {
   month: "threads.group.month",
   older: "threads.group.older",
 };
+
+/** The folded date groups: read once on mount, written through on each toggle. */
+function useCollapsedGroups() {
+  const [collapsed, setCollapsed] = useState(readCollapsedGroups);
+  const setFolded = (key: SessionGroupKey, folded: boolean) => {
+    const next = setGroupFolded(collapsed, key, folded);
+    setCollapsed(next);
+  };
+  return [collapsed, setFolded] as const;
+}
 
 /** The trimmed search term, settled `delay` ms after the last keystroke (cleared at once). */
 function useDebouncedTerm(input: string, delay: number): string {
@@ -118,11 +146,17 @@ function useDebouncedTerm(input: string, delay: number): string {
  * only row that survives the icon rail, where the conversations themselves
  * cannot be shown.
  *
+ * Every row is one line, for a writer as for a reader: the title, then one block
+ * on the right — the tiles of the spaces the conversation touched (their names in
+ * `title`, and in the row's « … »), then its status when it has one (generating,
+ * unread); the « … » takes the whole block's place on hover.
+ * The date is the group's (« Aujourd'hui », …), not the row's.
+ *
  * A conversation whose reply arrived while the user was elsewhere reads as
  * unread until it is opened; `activeId` is never counted, since looking at it
  * IS reading it.
  *
- * `t`, `can` and `formatAge` arrive as props, not from `useChatHost()`: the
+ * `t` and `can` arrive as props, not from `useChatHost()`: the
  * shell mounts this list outside `ChatPage`, where the host bag is published.
  */
 export function ChatConversationList({
@@ -130,21 +164,18 @@ export function ChatConversationList({
   t,
   can,
   renderSpaces,
-  formatAge,
 }: {
   activeId: string | null;
   t: ChatTranslate;
   can: ChatCan;
-  /** Names spaces: every row shows the spaces its conversation touched. */
+  /** Names spaces: every row shows the tiles of the spaces its conversation touched. */
   renderSpaces: RenderSpaces;
-  /**
-   * How old an ISO date is as of `now`, as a bare quantity in the host's
-   * language (« 5 min », « 3 j »): a row's age column is 56px.
-   */
-  formatAge: (iso: string, now: number) => string;
 }) {
   const select = useSelectConversation();
   const [input, setInput] = useState("");
+  // The search is a magnifier beside "New conversation" that unfolds the field below the row.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchField = useRef<HTMLInputElement>(null);
   const term = useDebouncedTerm(input, SEARCH_DEBOUNCE_MS);
   const searching = term !== "";
   // The plain list always runs (same key as the nav badge): it decides whether
@@ -162,11 +193,15 @@ export function ChatConversationList({
   } = searching ? found : base;
   const now = useNowTick();
   const list = sessions ?? [];
+  const [collapsedGroups, setFolded] = useCollapsedGroups();
   const groups = searching ? [] : groupSessionsByDate(list, new Date(now));
   // Starting a conversation is a write, as are rename and delete; a reader also gets its own empty copy.
   const canWrite = can("chat:write");
   const hasAny = (base.data?.length ?? 0) > 0;
-  const showSearch = hasAny || input !== "";
+  // Shown while the list loads too, as most lists have rows: the rows must not move down on load.
+  const showSearch = base.isLoading || hasAny || input !== "";
+  // Gone once the field shows: it carries its own magnifier.
+  const showSearchToggle = showSearch && !searchOpen;
 
   const row = (s: SessionSummary) => (
     <ConversationRow
@@ -174,7 +209,6 @@ export function ChatConversationList({
       session={s}
       active={s.id === activeId}
       unread={s.unread && s.id !== activeId}
-      age={formatAge(s.updatedAt, now)}
       t={t}
       canWrite={canWrite}
       renderSpaces={renderSpaces}
@@ -182,52 +216,91 @@ export function ChatConversationList({
   );
   return (
     <>
-      {/* Starting a conversation is a write: a reader only rereads its own. */}
-      {canWrite && (
+      {/* Starting a conversation is a write: a reader gets the magnifier alone. */}
+      {(canWrite || showSearchToggle) && (
         <SidebarGroup className="pb-0">
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton onClick={() => select?.(null)} tooltip={t("threads.new")}>
-                <PlusIcon />
-                <span>{t("threads.new")}</span>
-              </SidebarMenuButton>
+              {canWrite && (
+                <SidebarMenuButton
+                  onClick={() => select?.(null)}
+                  tooltip={t("threads.new")}
+                  // The room kept for the magnifier gives way, animated, while the field is open.
+                  className={cn(
+                    NEW_CONVERSATION_CLASS,
+                    !showSearchToggle && "desktop-pointer:pr-2 pr-2",
+                  )}
+                >
+                  {/* A phone's row has its icon in a round tile, as the rows below it have theirs. */}
+                  <span className={NEW_CONVERSATION_ICON_CLASS}>
+                    <PlusIcon />
+                  </span>
+                  <span>{t("threads.new")}</span>
+                </SidebarMenuButton>
+              )}
+              {showSearchToggle && (
+                <button
+                  type="button"
+                  aria-label={t("threads.search.open")}
+                  data-testid="chat-search-toggle"
+                  onClick={() => {
+                    // The field is hidden until this state lands: commit it now so the focus stays
+                    // inside the tap, the only place iOS opens the keyboard from.
+                    flushSync(() => setSearchOpen(true));
+                    searchField.current?.focus();
+                  }}
+                  className={cn(
+                    SEARCH_TOGGLE_CLASS,
+                    canWrite ? "absolute top-0 right-0" : "ml-auto",
+                  )}
+                >
+                  <SearchIcon />
+                </button>
+              )}
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
       )}
-      <SidebarGroup className="min-h-0 flex-1 group-data-[collapsible=icon]:hidden">
-        {showSearch && (
-          <div className="relative mb-1">
-            <SearchIcon className="text-sidebar-foreground/50 pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2" />
-            <SidebarInput
-              type="search"
-              value={input}
-              maxLength={SEARCH_MAX_LENGTH}
-              placeholder={t("threads.search.placeholder")}
-              aria-label={t("threads.search.placeholder")}
-              onChange={(event) => setInput(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && input !== "") {
-                  event.preventDefault();
-                  setInput("");
-                }
-              }}
-              className={SEARCH_INPUT_CLASS}
-            />
-            {input !== "" && (
-              <button
-                type="button"
-                aria-label={t("threads.search.clear")}
-                title={t("threads.search.clear")}
-                onClick={() => setInput("")}
-                className="text-sidebar-foreground/70 hover:text-sidebar-foreground absolute top-1/2 right-1.5 -translate-y-1/2 rounded-md p-0.5"
-              >
-                <XIcon className="size-3.5" />
-              </button>
-            )}
-          </div>
-        )}
-        {(searching || groups.length === 0) && (
+      {showSearch && searchOpen && (
+        <div className="relative mx-2 mt-2 mb-1 group-data-[collapsible=icon]:hidden">
+          <SearchIcon className="text-sidebar-foreground/50 desktop-pointer:left-2 desktop-pointer:size-3.5 pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2" />
+          <SidebarInput
+            ref={searchField}
+            type="search"
+            value={input}
+            maxLength={SEARCH_MAX_LENGTH}
+            placeholder={t("threads.search.placeholder")}
+            aria-label={t("threads.search.placeholder")}
+            onChange={(event) => setInput(event.target.value)}
+            // An empty field folds back into its magnifier.
+            onBlur={() => input === "" && setSearchOpen(false)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && input !== "") {
+                event.preventDefault();
+                setInput("");
+              }
+            }}
+            className={SEARCH_INPUT_CLASS}
+          />
+          <button
+            type="button"
+            aria-label={t(input !== "" ? "threads.search.clear" : "threads.search.close")}
+            title={t(input !== "" ? "threads.search.clear" : "threads.search.close")}
+            data-testid="chat-search-clear"
+            onClick={() => {
+              setInput("");
+              setSearchOpen(false);
+            }}
+            className="text-sidebar-foreground/70 hover:text-sidebar-foreground desktop-pointer:right-1.5 desktop-pointer:p-0.5 absolute top-1/2 right-0.5 -translate-y-1/2 rounded-md p-3.5"
+          >
+            <XIcon className="desktop-pointer:size-3.5 size-4" />
+          </button>
+        </div>
+      )}
+      <SidebarGroup
+        className={cn("min-h-0 flex-1 group-data-[collapsible=icon]:hidden", showSearch && "pt-0")}
+      >
+        {(searching || (!isLoading && groups.length === 0)) && (
           <SidebarGroupLabel className={NOTE_TEXT_CLASS}>
             {t(searching ? "threads.results" : "threads.title")}
           </SidebarGroupLabel>
@@ -235,30 +308,47 @@ export function ChatConversationList({
         {/* Grows only with rows to scroll: an empty list must not push its
             empty state to the bottom of the sidebar. The negative margins
             stretch the scroll box over the group's padding to the sidebar's
-            edges, as Studio's nav scrolls; `w-auto` lets `-mr-2` widen it. */}
+            edges, as Studio's nav scrolls; `w-auto` lets `-mr-2` widen it.
+            `scroll-fade-y` fades the edge that hides rows, as the dashboard's
+            agent row does sideways. */}
         <SidebarMenu
           className={
             list.length > 0 || isLoading
-              ? "-mr-2 -mb-2 min-h-0 w-auto flex-1 overflow-y-auto pr-2 pb-2"
+              ? "scroll-fade-y -mr-2 -mb-2 min-h-0 w-auto flex-1 overflow-y-auto pr-2 pb-2"
               : undefined
           }
         >
-          {isLoading &&
-            Array.from({ length: 5 }, (_, i) => (
-              <SidebarMenuItem key={i}>
-                <ConversationRowSkeleton />
-              </SidebarMenuItem>
-            ))}
+          {isLoading && <ConversationGroupSkeleton dated={!searching} />}
           {searching
             ? list.map(row)
-            : groups.map((group) => (
-                <li key={group.key} className="flex flex-col gap-1">
-                  <SidebarGroupLabel className="mt-1 h-6 px-2 text-sm md:text-[11px]">
-                    {t(GROUP_LABEL_KEY[group.key])}
-                  </SidebarGroupLabel>
-                  <ul className="flex flex-col gap-1">{group.sessions.map(row)}</ul>
-                </li>
-              ))}
+            : groups.map((group) => {
+                const folded = collapsedGroups.has(group.key);
+                const active = folded ? group.sessions.find((s) => s.id === activeId) : undefined;
+                return (
+                  <Collapsible
+                    key={group.key}
+                    render={<li className="flex flex-col gap-1" />}
+                    open={!folded}
+                    onOpenChange={(open) => setFolded(group.key, !open)}
+                  >
+                    <SidebarGroupLabel
+                      render={<CollapsibleTrigger />}
+                      className="group/label desktop-pointer:hover:bg-sidebar-accent desktop-pointer:hover:text-sidebar-accent-foreground desktop-pointer:h-6 desktop-pointer:text-[11px] mt-1 h-10 justify-start gap-1 px-2 text-left text-sm [&>svg]:size-3"
+                    >
+                      {t(GROUP_LABEL_KEY[group.key])}
+                      <ChevronDownIcon
+                        aria-hidden
+                        className="-rotate-90 transition-transform group-data-panel-open/label:rotate-0"
+                      />
+                    </SidebarGroupLabel>
+                    <CollapsibleContent render={<ul className="flex flex-col gap-1" />}>
+                      {group.sessions.map(row)}
+                    </CollapsibleContent>
+                    {/* A folded group still shows the open conversation, alone under its heading. */}
+                    {active && <ul className="flex flex-col gap-1">{row(active)}</ul>}
+                  </Collapsible>
+                );
+              })}
           {/* A plain button, not a menu row: a menu row closes the phone's
               drawer, and loading more must leave it open on the list. */}
           {hasNextPage && (
@@ -305,18 +395,10 @@ export function ChatConversationList({
   );
 }
 
-/** The spaces a conversation touched, named by the host; « Tous les espaces » when it touched none. */
-function sessionSpaces(session: SessionSummary, renderSpaces: RenderSpaces, t: ChatTranslate) {
-  return session.space_ids.length > 0
-    ? renderSpaces(session.space_ids)
-    : t("common:overview.title");
-}
-
 function ConversationRow({
   session,
   active,
   unread,
-  age,
   t,
   canWrite,
   renderSpaces,
@@ -324,31 +406,151 @@ function ConversationRow({
   session: SessionSummary;
   active: boolean;
   unread: boolean;
-  /** How old the conversation is, already rendered (« 5 min »). */
-  age: string;
   t: ChatTranslate;
   canWrite: boolean;
   renderSpaces: RenderSpaces;
 }) {
+  const select = useSelectConversation();
+
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        isActive={active}
+        onClick={() => select?.(session.id)}
+        size="lg"
+        // One line: a thumb's 48px on touch, Studio's 32px rows under a mouse. On touch the « … » is
+        // always there, at the right of the row: the padding keeps the row clear of it.
+        // The host's space tiles ring themselves in `--tile-ring`: the row's background in each
+        // of its states.
+        className={cn(
+          "desktop-pointer:h-8 desktop-pointer:pr-2 pr-11",
+          "[--tile-ring:var(--sidebar)] hover:[--tile-ring:var(--sidebar-accent)] active:[--tile-ring:var(--sidebar-accent)] data-[active=true]:[--tile-ring:var(--sidebar-accent)]",
+        )}
+      >
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <span
+            className={cn(
+              "block min-w-0 flex-1 truncate text-left leading-4 max-md:text-base max-md:leading-5",
+              unread && "font-semibold",
+            )}
+          >
+            {session.title ?? t("threads.new")}
+          </span>
+          {/* The right side, one block: the tiles of the spaces it touched, then its status when
+              it has one (generating, unread). Under a mouse the « … » takes the place of the whole
+              block on hover, on focus and while its popup is open, so the block is at least as
+              wide as the « … ». */}
+          <span
+            data-testid="chat-session-trailing"
+            className="desktop-pointer:min-w-6 desktop-pointer:group-hover/menu-item:opacity-0 desktop-pointer:group-focus-within/menu-item:opacity-0 desktop-pointer:group-has-[[data-popup-open]]/menu-item:opacity-0 flex shrink-0 items-center justify-end gap-2 transition-opacity"
+          >
+            {session.space_ids.length > 0 && (
+              <span data-testid="chat-session-space-tiles" className="flex items-center">
+                {renderSpaces(session.space_ids, { tilesOnly: true })}
+              </span>
+            )}
+            {session.generating ? (
+              <Spinner
+                data-testid="chat-session-status"
+                className="text-sidebar-foreground/70 size-3.5"
+                aria-label={t("threads.generating")}
+              />
+            ) : (
+              unread && (
+                <span
+                  data-testid="chat-session-status"
+                  className="bg-primary size-2 rounded-full"
+                  aria-label={t("threads.unread")}
+                  title={t("threads.unread")}
+                />
+              )
+            )}
+          </span>
+        </span>
+      </SidebarMenuButton>
+      {/* One « … », the same items on every format: always there and a thumb's size on touch,
+          revealed by hover or focus under a mouse. A reader's names the spaces alone. */}
+      <ConversationActionsMenu
+        session={session}
+        active={active}
+        t={t}
+        canWrite={canWrite}
+        renderSpaces={renderSpaces}
+      >
+        <button
+          type="button"
+          aria-label={t(canWrite ? "threads.actions.openFor" : "threads.actions.spacesFor", {
+            title: session.title ?? t("threads.new"),
+          })}
+          className="text-sidebar-foreground/70 active:bg-sidebar-accent desktop-pointer:top-1 desktop-pointer:right-2 desktop-pointer:size-6 desktop-pointer:opacity-0 desktop-pointer:group-hover/menu-item:opacity-100 desktop-pointer:group-focus-within/menu-item:opacity-100 desktop-pointer:data-popup-open:opacity-100 desktop-pointer:hover:bg-sidebar-border desktop-pointer:hover:text-sidebar-foreground absolute top-0 right-0 flex h-12 w-11 items-center justify-center rounded-md transition-opacity"
+        >
+          <EllipsisIcon className="desktop-pointer:size-3.5 size-5" />
+        </button>
+      </ConversationActionsMenu>
+    </SidebarMenuItem>
+  );
+}
+
+/** The classes of the element holding a conversation's spaces, in a menu's label or a popover. */
+const CONVERSATION_SPACES_CLASS = cn(
+  "text-muted-foreground flex min-w-0 items-center font-normal [--tile-ring:var(--popover)] max-md:[--tile-ring:var(--background)]",
+  NOTE_TEXT_CLASS,
+);
+
+/** The spaces a conversation reaches, by name; the caller wraps them. */
+function ConversationSpaces({
+  session,
+  t,
+  renderSpaces,
+}: {
+  session: SessionSummary;
+  t: ChatTranslate;
+  renderSpaces: RenderSpaces;
+}) {
+  // A row shows their tiles alone, and a touch has no hover to read their `title`.
+  return session.space_ids.length > 0
+    ? renderSpaces(session.space_ids)
+    : t("common:overview.title");
+}
+
+/**
+ * A conversation's « … »: the spaces it reaches, then for a writer « Renommer » and « Supprimer »,
+ * for a row and for the open conversation in the host's header alike. A reader's opens a popover
+ * with the spaces alone. `children` is the trigger. Below
+ * `md` the menu is a panel from the bottom, titled by the conversation. Deleting the `active`
+ * conversation leaves it for a new one.
+ */
+function ConversationActionsMenu({
+  session,
+  active,
+  t,
+  canWrite,
+  renderSpaces,
+  children,
+}: {
+  session: SessionSummary;
+  active: boolean;
+  t: ChatTranslate;
+  /** Renaming and deleting are writes: a reader's menu names the spaces alone. */
+  canWrite: boolean;
+  renderSpaces: RenderSpaces;
+  children: ReactElement;
+}) {
   const transport = useChatTransport();
   const select = useSelectConversation();
   const queryClient = useQueryClient();
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const dialogTrigger = useRef<HTMLButtonElement | null>(null);
-  const menuTrigger = useRef<HTMLButtonElement>(null);
-  const menuAction = useRef<"settings" | "delete" | null>(null);
-  const restoreDialogFocus = (event: Event) => {
-    if (dialogTrigger.current?.isConnected) {
-      event.preventDefault();
-      dialogTrigger.current.focus();
-    }
-  };
   const [deleting, setDeleting] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
+  // Closing a dialog opened from the menu hands the focus back to its trigger. A trigger gone with
+  // its deleted conversation takes nothing: the next conversation's composer keeps its autofocus.
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  const restoreDialogFocus = () => (menuTrigger.current?.isConnected ? menuTrigger.current : false);
+  const title = session.title ?? t("threads.new");
 
   // The dialog stays open while the delete is in flight and on failure (it says
-  // so); it closes only once the row is gone.
+  // so); it closes only once the conversation is gone.
   const onDelete = async () => {
     if (!transport) return;
     setDeleting(true);
@@ -368,142 +570,23 @@ function ConversationRow({
   };
 
   return (
-    <SidebarMenuItem>
-      <SidebarMenuButton
-        isActive={active}
-        onClick={() => select?.(session.id)}
-        size="lg"
-        // Room for the fixed-width right slot below, which is absolutely
-        // positioned and would otherwise sit on top of a long title. The host's stacked space tiles
-        // ring themselves in `--tile-ring`: the row's background in each of its states.
-        className={cn(
-          canWrite ? "desktop-pointer:pr-16 pr-[4.5rem]" : "desktop-pointer:pr-16 pr-8",
-          "[--tile-ring:var(--sidebar)] hover:[--tile-ring:var(--sidebar-accent)] active:[--tile-ring:var(--sidebar-accent)] data-[active=true]:[--tile-ring:var(--sidebar-accent)]",
-        )}
-      >
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span
-            className={cn(
-              "block truncate text-left leading-4 max-md:text-base max-md:leading-5",
-              unread && "font-semibold",
-            )}
-          >
-            {session.title ?? t("threads.new")}
-          </span>
-          <span
-            data-testid="chat-session-spaces"
-            className={`text-sidebar-foreground/70 flex h-4 min-w-0 items-center max-md:h-5 ${NOTE_TEXT_CLASS}`}
-          >
-            {sessionSpaces(session, renderSpaces, t)}
-          </span>
-        </span>
-      </SidebarMenuButton>
-      {/* Fixed-width right slot: spinner / unread dot / timestamp have different
-          natural widths — without w-14 the title's truncation point reflows on
-          every generating↔idle transition. Hover swaps them for the row's
-          actions; a reader has none, so for them hover changes nothing. */}
-      <div
-        className={cn(
-          "desktop-pointer:w-14 pointer-events-none absolute top-1 right-1 flex h-6 w-6 items-center justify-end rounded-md",
-          canWrite &&
-            "desktop-pointer:right-1 desktop-pointer:group-hover/menu-item:bg-sidebar-accent desktop-pointer:group-focus-within/menu-item:bg-sidebar-accent right-11",
-        )}
-      >
-        {session.generating ? (
-          <Spinner
-            className="text-sidebar-foreground/70 size-3.5"
-            aria-label={t("threads.generating")}
-          />
-        ) : unread ? (
-          <span
-            className={`bg-primary size-2 rounded-full transition-opacity ${canWrite ? "desktop-pointer:group-hover/menu-item:opacity-0 desktop-pointer:group-focus-within/menu-item:opacity-0" : ""}`}
-            aria-label={t("threads.unread")}
-            title={t("threads.unread")}
-          />
-        ) : (
-          <span
-            className={`text-sidebar-foreground/70 desktop-pointer:inline hidden text-xs transition-opacity ${canWrite ? "desktop-pointer:group-hover/menu-item:opacity-0 desktop-pointer:group-focus-within/menu-item:opacity-0" : ""}`}
-          >
-            {age}
-          </span>
-        )}
-        {/* pointer-events must track visibility: opacity-0 alone keeps the
-            invisible buttons tappable. Touchscreens use the separate 44 px menu trigger. */}
-        {canWrite && (
-          <div className="desktop-pointer:flex pointer-events-none absolute right-0 hidden items-center gap-0.5 rounded-md p-0.5 opacity-0 transition-opacity group-focus-within/menu-item:pointer-events-auto group-focus-within/menu-item:opacity-100 group-hover/menu-item:pointer-events-auto group-hover/menu-item:opacity-100">
-            <button
-              type="button"
-              aria-label={t("threads.settings.openFor", {
-                title: session.title ?? t("threads.new"),
-              })}
-              title={t("threads.settings.title")}
-              onClick={(event) => {
-                dialogTrigger.current = event.currentTarget;
-                setSettingsOpen(true);
-              }}
-              className="text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-border rounded-md p-0.5"
-            >
-              <Settings2Icon className="size-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label={t("common:btn.delete")}
-              title={t("common:btn.delete")}
-              onClick={(event) => {
-                dialogTrigger.current = event.currentTarget;
-                setDeleteFailed(false);
-                setConfirmingDelete(true);
-              }}
-              className="text-sidebar-foreground/70 hover:text-destructive hover:bg-destructive/10 rounded-md p-0.5"
-            >
-              <Trash2Icon className="size-3.5" />
-            </button>
-          </div>
-        )}
-      </div>
-      {canWrite && (
+    <>
+      {canWrite ? (
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label={t("threads.actions.openFor", {
-                title: session.title ?? t("threads.new"),
-              })}
-              ref={menuTrigger}
-              className="text-sidebar-foreground/70 active:bg-sidebar-accent desktop-pointer:hidden absolute top-0 right-0 flex h-12 w-11 items-center justify-center rounded-md"
-            >
-              <EllipsisIcon className="size-5" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="min-w-48"
-            onCloseAutoFocus={(event) => {
-              const action = menuAction.current;
-              if (!action) return;
-              event.preventDefault();
-              menuAction.current = null;
-              dialogTrigger.current = menuTrigger.current;
-              if (action === "settings") setSettingsOpen(true);
-              else {
-                setDeleteFailed(false);
-                setConfirmingDelete(true);
-              }
-            }}
-          >
-            <DropdownMenuItem
-              className="min-h-11"
-              onSelect={() => {
-                menuAction.current = "settings";
-              }}
-            >
-              <Settings2Icon />
-              {t("threads.settings.title")}
+          <DropdownMenuTrigger ref={menuTrigger} render={children} />
+          <DropdownMenuContent align="end" className="min-w-40" sheetTitle={title}>
+            <DropdownMenuLabel data-testid="chat-menu-spaces" className={CONVERSATION_SPACES_CLASS}>
+              <ConversationSpaces session={session} t={t} renderSpaces={renderSpaces} />
+            </DropdownMenuLabel>
+            <DropdownMenuItem onClick={() => setRenaming(true)}>
+              <PencilIcon />
+              {t("threads.rename")}
             </DropdownMenuItem>
             <DropdownMenuItem
-              className="text-destructive focus:text-destructive min-h-11"
-              onSelect={() => {
-                menuAction.current = "delete";
+              variant="destructive"
+              onClick={() => {
+                setDeleteFailed(false);
+                setConfirmingDelete(true);
               }}
             >
               <Trash2Icon />
@@ -511,109 +594,126 @@ function ConversationRow({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-      )}
-      <AlertDialog
-        open={confirmingDelete}
-        onOpenChange={(open) => !deleting && setConfirmingDelete(open)}
-      >
-        <AlertDialogContent data-testid="chat-delete-confirm" onCloseAutoFocus={restoreDialogFocus}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("threads.delete.title")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("threads.delete.description", { title: session.title ?? t("threads.new") })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {deleteFailed && (
-            <p role="alert" className="text-destructive text-sm">
-              {t("threads.delete.error")}
-            </p>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>{t("common:btn.cancel")}</AlertDialogCancel>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={deleting}
-              onClick={() => void onDelete()}
+      ) : (
+        // A reader has no action: a menu would be empty for assistive tech, so the spaces open
+        // in a popover (a panel from the bottom on a phone, as the menu's).
+        <Popover>
+          <PopoverTrigger render={children} />
+          <PopoverContent align="end" className="w-auto min-w-40 p-2">
+            <div
+              data-testid="chat-menu-spaces"
+              className={cn(CONVERSATION_SPACES_CLASS, "px-2 py-1.5")}
             >
-              {deleting && <Spinner className="mr-1.5 size-3.5" />}
-              {t("common:btn.delete")}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      {settingsOpen && (
-        <ConversationSettingsDialog
+              <ConversationSpaces session={session} t={t} renderSpaces={renderSpaces} />
+            </div>
+          </PopoverContent>
+        </Popover>
+      )}
+      {canWrite && (
+        <AlertDialog
+          open={confirmingDelete}
+          onOpenChange={(open) => !deleting && setConfirmingDelete(open)}
+        >
+          <AlertDialogContent data-testid="chat-delete-confirm" finalFocus={restoreDialogFocus}>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{t("threads.delete.title")}</AlertDialogTitle>
+              <AlertDialogDescription>
+                {t("threads.delete.description", { title })}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            {deleteFailed && (
+              <p role="alert" className="text-destructive text-sm">
+                {t("threads.delete.error")}
+              </p>
+            )}
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={deleting}>{t("common:btn.cancel")}</AlertDialogCancel>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={deleting}
+                onClick={() => void onDelete()}
+              >
+                {deleting && <Spinner className="mr-1.5 size-3.5" />}
+                {t("common:btn.delete")}
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
+      {canWrite && renaming && (
+        <ConversationRenameDialog
           session={session}
           t={t}
-          onCloseAutoFocus={restoreDialogFocus}
-          onClose={() => setSettingsOpen(false)}
+          finalFocus={restoreDialogFocus}
+          onClose={() => setRenaming(false)}
         />
-      )}
-    </SidebarMenuItem>
-  );
-}
-
-/**
- * The open conversation's settings button, for the host's header actions. Renders
- * nothing until the conversation is known, or for a reader (settings are writes).
- */
-export function ChatConversationSettingsButton(props: {
-  activeId: string | null;
-  t: ChatTranslate;
-  can: ChatCan;
-}) {
-  return <ConversationSettingsButton key={props.activeId} {...props} />;
-}
-
-function ConversationSettingsButton({
-  activeId,
-  t,
-  can,
-}: {
-  activeId: string | null;
-  t: ChatTranslate;
-  can: ChatCan;
-}) {
-  const [open, setOpen] = useState(false);
-  const { data: sessions } = useSessions();
-  const session = activeId ? sessions?.find((s) => s.id === activeId) : undefined;
-  if (!session || !can("chat:write")) return null;
-  return (
-    <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="size-8"
-        aria-label={t("threads.settings.title")}
-        title={t("threads.settings.title")}
-        onClick={() => setOpen(true)}
-      >
-        <Settings2Icon className="size-4" />
-      </Button>
-      {open && (
-        <ConversationSettingsDialog session={session} t={t} onClose={() => setOpen(false)} />
       )}
     </>
   );
 }
 
 /**
- * The conversation's settings: its name, saved explicitly (Enregistrer or Enter),
+ * The open conversation's « … » in the host's header, on every format: the same menu as its row.
+ * Renders nothing until the conversation is stored. A reader gets it too, with the spaces alone
+ * (renaming and deleting are writes). The conversation is read like the trail reads it, so one
+ * opened outside the list's filter has it too.
+ */
+export function ChatConversationMenu({
+  activeId,
+  t,
+  can,
+  renderSpaces,
+}: {
+  activeId: string | null;
+  t: ChatTranslate;
+  can: ChatCan;
+  renderSpaces: RenderSpaces;
+}) {
+  const transport = useChatTransport() ?? undefined;
+  const session = useActiveSession(transport, activeId ?? "", activeId !== null);
+  if (!session) return null;
+  const canWrite = can("chat:write");
+  // Named after what it opens: a reader's lists the spaces alone.
+  const label = t(canWrite ? "threads.actions.conversation" : "threads.actions.spaces");
+  return (
+    <ConversationActionsMenu
+      key={session.id}
+      session={session}
+      active
+      t={t}
+      canWrite={canWrite}
+      renderSpaces={renderSpaces}
+    >
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={label}
+        title={label}
+        data-testid="chat-conversation-menu"
+      >
+        <EllipsisIcon className="size-4" />
+      </Button>
+    </ConversationActionsMenu>
+  );
+}
+
+/**
+ * Renaming the conversation: its name, saved explicitly (« Renommer » or Enter),
  * never on blur. The dialog stays open on a refusal and says so: the chat's own
  * fetch is not toasted by the app's mutation cache.
  */
-function ConversationSettingsDialog({
+function ConversationRenameDialog({
   session,
   t,
   onClose,
-  onCloseAutoFocus,
+  finalFocus,
 }: {
   session: SessionSummary;
   t: ChatTranslate;
   onClose: () => void;
-  onCloseAutoFocus?: (event: Event) => void;
+  finalFocus?: () => HTMLElement | boolean;
 }) {
   const transport = useChatTransport();
   const queryClient = useQueryClient();
@@ -643,20 +743,20 @@ function ConversationSettingsDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
-      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent finalFocus={finalFocus}>
         <DialogHeader>
-          <DialogTitle>{t("threads.settings.title")}</DialogTitle>
-          <DialogDescription>{t("threads.settings.description")}</DialogDescription>
+          <DialogTitle>{t("threads.renameDialog.title")}</DialogTitle>
+          <DialogDescription>{t("threads.renameDialog.description")}</DialogDescription>
         </DialogHeader>
         <form
-          id="chat-conversation-settings"
+          id="chat-conversation-rename"
           className="flex flex-col gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             void save();
           }}
         >
-          <Label htmlFor="chat-conversation-name">{t("threads.settings.name")}</Label>
+          <Label htmlFor="chat-conversation-name">{t("threads.renameDialog.name")}</Label>
           <Input
             id="chat-conversation-name"
             autoFocus
@@ -675,9 +775,9 @@ function ConversationSettingsDialog({
           <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
             {t("common:btn.cancel")}
           </Button>
-          <Button type="submit" form="chat-conversation-settings" disabled={saving || !dirty}>
+          <Button type="submit" form="chat-conversation-rename" disabled={saving || !dirty}>
             {saving && <Spinner className="mr-1.5 size-3.5" />}
-            {t("common:btn.save")}
+            {t("threads.rename")}
           </Button>
         </DialogFooter>
       </DialogContent>

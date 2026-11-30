@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import type { AppstrateRequestExtra } from "@appstrate/mcp-transport";
+import { AGENT_PROMPT_META_KEY, type AppstrateRequestExtra } from "@appstrate/mcp-transport";
 import {
   buildAgentPromptProvider,
   type PromptSpace,
@@ -25,6 +25,10 @@ interface FakeAgent {
   version?: string;
   display_name?: string;
   description?: string;
+  icon?: string;
+  color?: string;
+  /** The index rows' entries, malformed ones included. */
+  integrations?: unknown[];
   input?: Record<string, unknown>;
 }
 
@@ -46,6 +50,9 @@ function fakeDispatch(agentsBySpace: Record<string, FakeAgent[]>) {
           id: agent.id,
           display_name: agent.display_name,
           description: agent.description ?? "",
+          icon: agent.icon ?? null,
+          color: agent.color ?? null,
+          integrations: agent.integrations ?? [],
           // The draft manifest's version: present whether or not anything is published.
           version: "0.0.1",
           published: agent.version !== undefined,
@@ -72,7 +79,11 @@ const space = (id: string, name: string, runs = true): PromptSpace => ({
   surface: { runs },
 });
 
-function provider(spaces: PromptSpace[], agentsBySpace: Record<string, FakeAgent[]>) {
+function provider(
+  spaces: PromptSpace[],
+  agentsBySpace: Record<string, FakeAgent[]>,
+  namesSpace = true,
+) {
   const fake = fakeDispatch(agentsBySpace);
   return {
     prompts: buildAgentPromptProvider({
@@ -83,6 +94,7 @@ function provider(spaces: PromptSpace[], agentsBySpace: Record<string, FakeAgent
         return fake.dispatch(request);
       },
       spaces,
+      namesSpace,
     }),
     requests: fake.requests,
   };
@@ -120,10 +132,71 @@ describe("agent prompts — prompts/list", () => {
         title: "Writer",
         description: 'Launches a metered run of the Appstrate agent "Writer": Writes.',
         arguments: [expect.objectContaining({ name: "request", required: false })],
+        _meta: {
+          [AGENT_PROMPT_META_KEY]: {
+            packageId: "@acme/writer",
+            spaceId: "spc_a",
+            icon: null,
+            color: null,
+            integrations: [],
+          },
+        },
       },
     ]);
     // One listing read for the one space with `run_and_wait`: no agent detail, no other space.
     expect(requests).toEqual([{ spaceId: "spc_a", path: "/api/agents" }]);
+  });
+
+  it("carries the agent's icon, colour and integrations in the prompt's _meta", async () => {
+    const { prompts } = provider([space("spc_a", "Alpha")], {
+      spc_a: [
+        {
+          id: "@acme/writer",
+          version: "1.0.0",
+          icon: "lucide:bot",
+          color: "teal",
+          integrations: [
+            { id: "@acme/gmail", name: "Gmail", icon: "logos:gmail", required: true },
+            // Malformed entries, an empty id included, are dropped alone.
+            { id: "", name: "Ghost", icon: null, required: false },
+            { id: "@acme/broken", icon: null },
+          ],
+        },
+      ],
+    });
+    const [listed] = await prompts.list(noExtra);
+    // The index's entry as the tile stack draws it: its `required` stays the index's business.
+    expect(listed!._meta).toEqual({
+      [AGENT_PROMPT_META_KEY]: {
+        packageId: "@acme/writer",
+        spaceId: "spc_a",
+        icon: "lucide:bot",
+        color: "teal",
+        integrations: [{ id: "@acme/gmail", name: "Gmail", icon: "logos:gmail" }],
+      },
+    });
+  });
+
+  it("names in each prompt's _meta the space whose install it describes", async () => {
+    const gmail = { id: "@acme/gmail", name: "Gmail", icon: null, required: true };
+    const slack = { id: "@acme/slack", name: "Slack", icon: null, required: true };
+    const { prompts } = provider([space("spc_a", "Alpha"), space("spc_b", "Beta")], {
+      spc_a: [{ id: "@acme/writer", version: "1.0.0", integrations: [gmail] }],
+      spc_b: [{ id: "@acme/writer", version: "1.0.0", integrations: [slack] }],
+    });
+    const listed = await prompts.list(noExtra);
+    expect(
+      listed.map((prompt) => {
+        const meta = prompt._meta?.[AGENT_PROMPT_META_KEY] as {
+          spaceId: string;
+          integrations: { id: string }[];
+        };
+        return [prompt.name, meta.spaceId, meta.integrations.map((i) => i.id)];
+      }),
+    ).toEqual([
+      ["run-writer", "spc_a", ["@acme/gmail"]],
+      ["run-beta-writer", "spc_b", ["@acme/slack"]],
+    ]);
   });
 
   it("lists nothing when the caller can run in no space", async () => {
@@ -139,18 +212,32 @@ describe("agent prompts — prompts/list", () => {
     expect(await prompts.list(noExtra)).toEqual([]);
   });
 
-  it("names the same agent in a second space run-<space>-<name>, another agent run-<scope>-<name>", async () => {
-    const { prompts } = provider([space("spc_a", "Alpha"), space("spc_b", "Beta Team")], {
-      spc_a: [{ id: "@acme/writer", version: "1.0.0" }],
-      spc_b: [
-        { id: "@acme/writer", version: "1.0.0" },
-        { id: "@other/writer", version: "2.0.0" },
-      ],
-    });
-    const names = (await prompts.list(noExtra)).map((p) => p.name);
-    expect(names).toEqual(["run-writer", "run-beta-team-writer", "run-other-writer"]);
-    expect(await textOf(prompts, "run-beta-team-writer")).toContain('"space_id":"spc_b"');
-    expect(await textOf(prompts, "run-other-writer")).toContain('"scope":"@other"');
+  it("keeps launch prompt names under permutations of the returned agents within each space", async () => {
+    const spaces = [space("spc_a", "Alpha"), space("spc_b", "Beta Team")];
+    const writer = { id: "@acme/writer", version: "1.0.0" };
+    const other = { id: "@other/writer", version: "2.0.0" };
+    for (const agents of [
+      [writer, other],
+      [other, writer],
+    ]) {
+      const { prompts } = provider(spaces, { spc_a: [writer], spc_b: agents });
+      expect((await prompts.list(noExtra)).map((p) => p.name)).toEqual([
+        "run-writer",
+        "run-beta-team-writer",
+        "run-other-writer",
+      ]);
+      expect(await textOf(prompts, "run-beta-team-writer")).toContain('"space_id":"spc_b"');
+      expect(await textOf(prompts, "run-other-writer")).toContain('"scope":"@other"');
+    }
+  });
+
+  it("names no space_id on a connection pinned to one space, whose tools refuse it", async () => {
+    const { prompts } = provider(
+      [space("spc_a", "Alpha")],
+      { spc_a: [{ id: "@acme/writer", version: "1.0.0" }] },
+      false,
+    );
+    expect(await textOf(prompts, "run-writer")).not.toContain("space_id");
   });
 
   it("names only published agents: an unpublished namesake in an earlier space claims nothing", async () => {
@@ -229,6 +316,37 @@ describe("agent prompts — prompts/get", () => {
       if (!(error instanceof McpError)) throw new Error(`expected an McpError for ${name}`);
       expect(error.code).toBe(ErrorCode.InvalidParams);
       expect(error.message).toContain(`Invalid prompt name: ${name}`);
+    }
+  });
+
+  it("answers a failing agent read with an internal error, not invalid params", async () => {
+    const fake = fakeDispatch({ spc_a: [{ id: "@acme/reader", version: "1.0.0" }] });
+    for (const failure of [
+      (request: Request) =>
+        new URL(request.url).pathname === "/api/agents"
+          ? fake.dispatch(request)
+          : Promise.resolve(Response.json({ code: "boom" }, { status: 503 })),
+      (request: Request) =>
+        new URL(request.url).pathname === "/api/agents"
+          ? fake.dispatch(request)
+          : Promise.reject(new Error("socket closed")),
+    ]) {
+      const prompts = buildAgentPromptProvider({
+        origin: "http://localhost:3000",
+        authHeaders: new Headers({ authorization: "Bearer test" }),
+        dispatchIn: (spaceId) => (request) => {
+          request.headers.set("x-space-id", spaceId);
+          return failure(request);
+        },
+        spaces: [space("spc_a", "Alpha")],
+        namesSpace: true,
+      });
+      const error = await Promise.resolve(prompts.get("run-reader", {}, noExtra)).then(
+        () => undefined,
+        (rejection: unknown) => rejection,
+      );
+      if (!(error instanceof McpError)) throw new Error("expected an McpError");
+      expect(error.code).toBe(ErrorCode.InternalError);
     }
   });
 });

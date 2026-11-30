@@ -42,6 +42,7 @@ import {
   seedRun,
   seedSchedule,
   seedApiKey,
+  configIdOf,
 } from "../../helpers/seed.ts";
 import { deactivatePackage } from "../../../src/services/space-packages.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
@@ -256,22 +257,20 @@ describe("runner preset", () => {
       const res = await app.request("/api/me/context", { headers: authHeaders(ctx) });
       expect(res.status).toBe(200);
       return (await res.json()) as {
-        agents: { packageId: string }[];
-        agents_total: number;
-        skills: { packageId: string }[];
-        skills_total: number;
+        agents: { data: { packageId: string }[]; total: number };
+        skills: { data: { packageId: string }[]; total: number };
       };
     };
 
     const asRunner = await contextFor(runner);
-    expect(asRunner.agents.map((a) => a.packageId)).toContain(AGENT_ID);
-    expect(asRunner.skills).toEqual([]);
-    expect(asRunner.skills_total).toBe(0);
+    expect(asRunner.agents.data.map((a) => a.packageId)).toContain(AGENT_ID);
+    expect(asRunner.skills.data).toEqual([]);
+    expect(asRunner.skills.total).toBe(0);
 
     const asOperator = await contextFor(operator);
-    expect(asOperator.agents.map((a) => a.packageId)).toContain(AGENT_ID);
-    expect(asOperator.skills.map((sk) => sk.packageId)).toEqual([SKILL_ID]);
-    expect(asOperator.skills_total).toBe(1);
+    expect(asOperator.agents.data.map((a) => a.packageId)).toContain(AGENT_ID);
+    expect(asOperator.skills.data.map((sk) => sk.packageId)).toEqual([SKILL_ID]);
+    expect(asOperator.skills.total).toBe(1);
   });
 
   it("403s every other agent and package read", async () => {
@@ -318,8 +317,11 @@ describe("runner preset", () => {
   const INLINE_PATHS = ["/api/runs/inline", "/api/runs/inline/validate"] as const;
   const WRITE_DENIED = "Insufficient permissions: agents:write required";
   const RUN_DENIED = "Insufficient permissions: agents:run required";
+  // The inline doors answer one actionable refusal for either missing half.
+  const COMPOSE_DENIED = '"code":"inline_run_not_allowed_in_space"';
   /** Neither half of the composing guard refused this response. */
-  const passedGuard = (text: string) => !text.includes(WRITE_DENIED) && !text.includes(RUN_DENIED);
+  const passedGuard = (text: string) =>
+    !text.includes(COMPOSE_DENIED) && !text.includes(WRITE_DENIED) && !text.includes(RUN_DENIED);
   const postInline = (path: string, ctx: TestContext) =>
     app.request(path, {
       method: "POST",
@@ -346,7 +348,7 @@ describe("runner preset", () => {
       ] as const) {
         const res = await postInline(path, ctx);
         expect(`${label} ${path}: ${res.status}`).toBe(`${label} ${path}: 403`);
-        expect(await res.text()).toContain(WRITE_DENIED);
+        expect(await res.text()).toContain(COMPOSE_DENIED);
       }
     }
   });
@@ -361,10 +363,11 @@ describe("runner preset", () => {
     }
   });
 
-  it("refuses the inline route to a key missing either half", async () => {
+  it("refuses the inline route to a key missing either half, or both", async () => {
     for (const [scopes, denial] of [
-      [["agents:run"], WRITE_DENIED],
-      [["agents:write"], RUN_DENIED],
+      [["agents:run"], COMPOSE_DENIED],
+      [["agents:write"], COMPOSE_DENIED],
+      [["agents:read"], COMPOSE_DENIED],
     ] as const) {
       const key = await keyFor([...scopes]);
       const res = await app.request("/api/runs/inline", {
@@ -399,7 +402,7 @@ describe("runner preset", () => {
       ] as const) {
         const res = await postRemote(ctx, inlineSource());
         expect(`${label}: ${res.status}`).toBe(`${label}: 403`);
-        expect(await res.text()).toContain(WRITE_DENIED);
+        expect(await res.text()).toContain(COMPOSE_DENIED);
       }
     });
 
@@ -408,6 +411,50 @@ describe("runner preset", () => {
       const res = await postRemote(builder, inlineSource());
       expect(res.status).not.toBe(403);
       expect(passedGuard(await res.text())).toBe(true);
+    });
+
+    it("answers the inline refusal to a key holding neither permission, on all three doors", async () => {
+      const key = await keyFor(["agents:read"]);
+      const doors: Array<[string, string]> = [
+        ["/api/runs/inline", inlineBody()],
+        ["/api/runs/inline/validate", inlineBody()],
+        ["/api/runs/remote", remote(inlineSource())],
+      ];
+      for (const [path, body] of doors) {
+        const res = await app.request(path, {
+          method: "POST",
+          headers: keyHeaders(key.rawKey),
+          body,
+        });
+        expect(`${path}: ${res.status}`).toBe(`${path}: 403`);
+        const text = await res.text();
+        expect(text).toContain(COMPOSE_DENIED);
+        expect(text).toContain("active_in_spaces");
+      }
+    });
+
+    it("keeps the `agents:run` refusal for a registry source of a caller holding neither", async () => {
+      const key = await keyFor(["agents:read"]);
+      const res = await app.request("/api/runs/remote", {
+        method: "POST",
+        headers: keyHeaders(key.rawKey),
+        body: remote(registrySource()),
+      });
+      expect(res.status).toBe(403);
+      const text = await res.text();
+      expect(text).toContain(RUN_DENIED);
+      expect(text).not.toContain(COMPOSE_DENIED);
+    });
+
+    it("lets a malformed body fall through to the validation", async () => {
+      const key = await keyFor(["agents:read"]);
+      const res = await app.request("/api/runs/remote", {
+        method: "POST",
+        headers: keyHeaders(key.rawKey),
+        body: "{not json",
+      });
+      expect(res.status).toBe(403);
+      expect(await res.text()).not.toContain(COMPOSE_DENIED);
     });
 
     it("asks only `agents:run` of the registry source", async () => {
@@ -519,7 +566,8 @@ describe("runner preset", () => {
       inputSettings: { values: { topic: "weekly", tone: LOCKED_VALUE }, locked: ["tone"] },
     });
 
-    const credentialId = await createApiKeyCredential({
+    const { id: credentialId } = await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: owner.orgId,
       userId: owner.user.id,
       ownerUserId: null,
@@ -527,9 +575,13 @@ describe("runner preset", () => {
       providerId: "openai",
       apiKey: "sk-test-not-a-real-key",
     });
-    const modelDbId = await createOrgModel(owner.orgId, "Runner GPT", "gpt-5.5", owner.user.id, {
-      credentialId,
-    });
+    const modelDbId = await createOrgModel(
+      owner.orgId,
+      "Runner GPT",
+      "gpt-5.5",
+      owner.user.id,
+      await configIdOf(credentialId),
+    );
     await setDefaultModel(owner.orgId, modelDbId);
 
     // A run of the same agent, launched by someone else: the runner holds

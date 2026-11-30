@@ -250,6 +250,16 @@ describe("the spaces a bearer is bound to", () => {
     ).toBeUndefined();
   });
 
+  it("refuses a signed origin outside the bearer's reach", async () => {
+    const bearer = { ...claims, permissions: ["mcp:read"], spaceIds: ["spc_a"] };
+    expect(
+      await resolve(mintMcpLoopbackToken({ ...bearer, originSpaceId: "spc_outside" })),
+    ).toBeNull();
+    const ephemeral = await resolve(mintMcpLoopbackToken({ ...bearer, originSpaceId: "spc_a" }));
+    expect(ephemeral?.extra?.originSpaceId).toBe("spc_a");
+    expect(ephemeral?.extra?.beforeMcpSpaceAct).toBeUndefined();
+  });
+
   it("lifts the restriction only for an explicit `false`; absent or `true` stays restricted", async () => {
     const mint = (restricted?: boolean) =>
       resolve(

@@ -14,6 +14,11 @@ export function turnModelLabel(message: unknown): string | null {
   return turnMetadataFromMessage(sourceMessage(message))?.modelLabel ?? null;
 }
 
+/** The connection that served the turn, frozen the same way; `null` when the turn names none. */
+export function turnConnectionLabel(message: unknown): string | null {
+  return turnMetadataFromMessage(sourceMessage(message))?.connectionLabel ?? null;
+}
+
 /** The sentence the badge reads out: a failed turn names its model but answered nothing. */
 export function turnModelSentenceKey(message: unknown): "model.answeredBy" | "model.failedWith" {
   return turnFailed(turnMetadataFromMessage(sourceMessage(message)))
@@ -21,7 +26,8 @@ export function turnModelSentenceKey(message: unknown): "model.answeredBy" | "mo
     : "model.answeredBy";
 }
 
-function turnModelId(message: unknown): string | null {
+/** The org-model id a turn names; `null` when it carries none. */
+export function turnModelId(message: unknown): string | null {
   return turnMetadataFromMessage(sourceMessage(message))?.modelId ?? null;
 }
 

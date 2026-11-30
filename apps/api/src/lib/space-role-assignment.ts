@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The "exactly one role reference" body shape, in one place: three routes differ only in what
- * sits beside the role, and `assignmentColumns` assumes the xor rule and its message held.
+ * The "exactly one role reference" rule for a body that carries fields beside the role (a space
+ * id, a user reference): a flat object, the form the OpenAPI request-body comparison reads. A body
+ * that is the role alone uses core's `spaceRoleReferenceSchema`.
  */
 
 import { z } from "zod";
 import { SPACE_ROLE_PRESETS } from "@appstrate/core/permissions";
 import type { SpaceAssignment, SpaceRolePreset } from "@appstrate/core/permissions";
-import type { SpaceRoleAssignment } from "../services/space-members.ts";
+import type { SpaceRoleAssignment } from "@appstrate/shared-types";
 import { isSpaceId, isSpaceRoleId } from "./ids.ts";
 
 /** `.refine()` returns a wrapper nothing can `.extend()`, so shape and rule ship apart. */
@@ -46,9 +47,7 @@ export function toAssignment(data: {
 
 export const spaceAssignmentSchema = exactlyOneRole(
   z.object({
-    // Shape-checked like the `custom_role_id` beside it: a retired `app_` id
-    // resolves to no space, and without this it reports that as "space not
-    // found" — the same silence `SPACE_ID_RE` exists to end.
+    // Reject a malformed ID before looking up its space.
     spaceId: z.string().refine(isSpaceId, {
       message: "Malformed space id. Expected `spc_` followed by a canonical UUID.",
     }),
@@ -56,11 +55,16 @@ export const spaceAssignmentSchema = exactlyOneRole(
   }),
 );
 
-/** Audit payloads name a role with camelCase explicit keys (CASING_CONVENTIONS 4m), never the body. */
+/** A `space_members` row's role columns, one set; how audits name a role (CASING_CONVENTIONS 4m). */
+export type SpaceRoleColumns = {
+  presetRole: SpaceRolePreset | null;
+  customRoleId: string | null;
+};
+
 export function auditSpaceRole(data: {
   preset_role?: SpaceRolePreset | null;
   custom_role_id?: string | null;
-}): { presetRole: SpaceRolePreset | null; customRoleId: string | null } {
+}): SpaceRoleColumns {
   return { presetRole: data.preset_role ?? null, customRoleId: data.custom_role_id ?? null };
 }
 

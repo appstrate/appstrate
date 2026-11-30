@@ -38,12 +38,18 @@ import { effectivePermissions, orgPermissions, type Permission } from "./permiss
 import {
   resolveSpaceRole,
   spacePermissions,
-  toSpaceRoleWire,
+  toSpaceRoleReference,
   type SpaceMemberRow,
   type SpaceRoleRef,
 } from "./space-role.ts";
 import { canGrantSpaceRole } from "./space-role-policy.ts";
-import { loadSpaceAccess, validateSpaceInOrg, type SpaceContextRow } from "./space-lookup.ts";
+import { auditSpaceRole } from "./space-role-assignment.ts";
+import {
+  loadSpaceAccess,
+  validateSpaceInOrg,
+  type SpaceAccessSnapshot,
+  type SpaceContextRow,
+} from "./space-lookup.ts";
 import { isUserPrincipal } from "./principal.ts";
 import type { AppEnv } from "../types/index.ts";
 
@@ -72,6 +78,7 @@ const viewAsSchema = z
     space: z.string().refine((v) => SPACE_ID_RE.test(v), {
       message: "space must be a `spc_` id followed by a canonical UUID",
     }),
+    // The textual form of a space-role reference: `preset:<preset_role>` | `custom:<custom_role_id>`.
     role: z
       .string()
       .refine(
@@ -102,6 +109,7 @@ const personaSchema: z.ZodType<ViewAsPersona> = z.object({
             key: z.string(),
             name: z.string(),
             permissions: z.array(z.string()),
+            showsStudio: z.boolean(),
           }),
         }),
       ]),
@@ -238,9 +246,8 @@ async function validatePersonaSpace(
   // the role to someone else. Owners and admins carry no `space_members` row, so `null` IS it.
   const real = effectivePermissions({
     orgPermissions: orgPermissions(realOrgRole),
-    // `null` caller: the space is not personal (refused above), so the
-    // parameter cannot change the answer.
-    spacePermissions: spacePermissions(resolveSpaceRole(realOrgRole, space, null, null)),
+    // The space is not personal (refused above): no personal-space default.
+    spacePermissions: spacePermissions(resolveSpaceRole(realOrgRole, space, null, null, null)),
   });
   if (!canGrantSpaceRole(real, role)) {
     onDenial(`view_as:${requested.role.kind}`);
@@ -269,7 +276,13 @@ async function resolvePersonaSpaceRole(
   if (!row) throw viewAsNotFound(`Role '${ref.roleId}' not found in this organization`);
   return {
     kind: "custom",
-    role: { id: row.id, key: row.key, name: row.name, permissions: row.permissions },
+    role: {
+      id: row.id,
+      key: row.key,
+      name: row.name,
+      permissions: row.permissions,
+      showsStudio: row.showsStudio,
+    },
   };
 }
 
@@ -449,6 +462,19 @@ export function personaSpaceMember(persona: ViewAsPersona, spaceId: string): Spa
   return persona.space?.spaceId === spaceId ? { ref: persona.space.role } : null;
 }
 
+/** What `resolveSpaceRole` reads about the caller in one space: the snapshot without the org role. */
+export type CallerSpaceAccess = Pick<SpaceAccessSnapshot, "space" | "member"> & {
+  personalDefault: SpaceAccessSnapshot["personalDefault"] | null;
+};
+
+function toCallerAccess({
+  space,
+  member,
+  personalDefault,
+}: SpaceAccessSnapshot): CallerSpaceAccess {
+  return { space, member, personalDefault };
+}
+
 /**
  * `space` re-read with the caller's row as one snapshot (RBAC spec §4.4), `null`
  * if it was deleted in between. Under a preview, `space` as passed with the persona's overlay.
@@ -456,11 +482,14 @@ export function personaSpaceMember(persona: ViewAsPersona, spaceId: string): Spa
 export async function callerSpaceAccess(
   c: Context<AppEnv>,
   space: SpaceContextRow,
-): Promise<{ space: SpaceContextRow; member: SpaceMemberRow | null } | null> {
+): Promise<CallerSpaceAccess | null> {
   const persona = personaFor(c, space.orgId);
-  if (persona) return { space, member: personaSpaceMember(persona, space.id) };
+  // A persona reaches no personal space, so it carries no personal-space default.
+  if (persona) {
+    return { space, member: personaSpaceMember(persona, space.id), personalDefault: null };
+  }
   const snapshot = await loadSpaceAccess(space.id, space.orgId, c.get("user").id);
-  return snapshot && { space: snapshot.space, member: snapshot.member };
+  return snapshot && toCallerAccess(snapshot);
 }
 
 /**
@@ -471,14 +500,14 @@ export async function callerSpaceAccessById(
   c: Context<AppEnv>,
   spaceId: string,
   orgId: string,
-): Promise<{ space: SpaceContextRow; member: SpaceMemberRow | null } | null> {
+): Promise<CallerSpaceAccess | null> {
   const persona = personaFor(c, orgId);
   if (persona) {
     const space = await validateSpaceInOrg(spaceId, orgId);
-    return space && { space, member: personaSpaceMember(persona, space.id) };
+    return space && { space, member: personaSpaceMember(persona, space.id), personalDefault: null };
   }
   const snapshot = await loadSpaceAccess(spaceId, orgId, c.get("user").id);
-  return snapshot && { space: snapshot.space, member: snapshot.member };
+  return snapshot && toCallerAccess(snapshot);
 }
 
 /**
@@ -525,6 +554,7 @@ export async function callerPermissionsInSpace(
     snapshot.space,
     persona ? personaSpaceMember(persona, spaceId) : snapshot.member,
     callerPersonalOwnerId(c, orgId),
+    snapshot.personalDefault,
   );
   return effectiveInSpace(c, ref, orgHalfFor(c, orgId, snapshot.orgRole).orgPermissions);
 }
@@ -544,7 +574,10 @@ export function viewAsAudit(persona: ViewAsPersona): Record<string, unknown> {
   return {
     orgRole: persona.orgRole,
     space: persona.space
-      ? { spaceId: persona.space.spaceId, role: toSpaceRoleWire(persona.space.role) }
+      ? {
+          spaceId: persona.space.spaceId,
+          role: auditSpaceRole(toSpaceRoleReference(persona.space.role)),
+        }
       : null,
   };
 }

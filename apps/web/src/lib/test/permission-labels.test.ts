@@ -47,6 +47,10 @@ describe.each([
 ])("permission labels (%s)", (_lang, bundle) => {
   const t = (key: string) => bundle[key] ?? key;
 
+  it("names the Studio row of the role screens", () => {
+    expect(bundle["roles.showsStudio"]).toBeString();
+  });
+
   it.each([...CORE_PERMISSIONS, ...MODULE_PERMISSIONS])(
     "names %s and its resource",
     (permission) => {

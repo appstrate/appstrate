@@ -4,7 +4,14 @@ import { packageSourceValues } from "@appstrate/db/schema";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
 import { PROXY_STATUS_HEADER, STD_RESPONSE_HEADERS } from "../headers.ts";
 import { MAX_CONNECTIONS_PER_INTEGRATION, SCOPE_TOKEN_RE } from "@appstrate/core/integration";
+import {
+  MAX_APPROVED_FINGERPRINTS_PER_TOOL,
+  OBSERVED_TOOLS_MAX_COUNT,
+  observedToolNameSchema,
+} from "@appstrate/core/sidecar-types";
+import { INTEGRATION_CALLBACK_TEMPLATES } from "../../lib/integration-callback-url.ts";
 import { CONNECTION_LABEL_MAX } from "../../lib/connection-label.ts";
+import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
 import { CONNECTION_ACTIONS, CONNECTION_SCOPES } from "@appstrate/shared-types";
 
 /**
@@ -88,6 +95,22 @@ const packageIdParam = {
   required: true,
   description: "Integration package id (e.g. `@official/gmail`).",
   schema: { type: "string", pattern: "^@[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$" },
+} as const;
+
+/** A tool name as the code bounds it (`observedToolNameSchema`). */
+export const TOOL_NAME_MAX_LENGTH = observedToolNameSchema.maxLength as number;
+export const toolNameJsonSchema = {
+  type: "string",
+  minLength: 1,
+  maxLength: TOOL_NAME_MAX_LENGTH,
+} as const;
+
+export const toolNameParam = {
+  name: "toolName",
+  in: "path",
+  required: true,
+  description: `The tool's name as the server lists it, 1 to ${TOOL_NAME_MAX_LENGTH} characters (percent-encode a \`/\`).`,
+  schema: toolNameJsonSchema,
 } as const;
 
 export const authKeyParam = {
@@ -266,7 +289,7 @@ export const connectionActionsSchema = {
   type: "array",
   items: { type: "string", enum: [...CONNECTION_ACTIONS] },
   description:
-    "What the caller may do with this connection: `rename`, `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space).",
+    "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space).",
 } as const;
 
 export const spaceIdSchema = {
@@ -329,6 +352,8 @@ export const integrationConnectionSchema = {
     "identity_claims",
     "scopes_granted",
     "needs_reconnection",
+    "needs_reconnection_cause",
+    "needs_reconnection_at",
     "expiresAt",
     "owner_type",
     "owner_id",
@@ -348,7 +373,14 @@ export const integrationConnectionSchema = {
     account_id: { type: "string" },
     identity_claims: { type: ["object", "null"], additionalProperties: true },
     scopes_granted: { type: "array", items: { type: "string" } },
+    requested_scopes: {
+      type: "array",
+      items: { type: "string" },
+      description:
+        "The scopes a server asked for (HTTP 403 `insufficient_scope`) that the connection does not hold: the step-up the owner can grant by reconnecting with them (`initiateIntegrationConnect` with `connection_id` and `scopes`). Empty when none; cleared once a reconnect grants them. The owner's only.",
+    },
     needs_reconnection: { type: "boolean" },
+    ...NEEDS_RECONNECTION_RECORD_PROPERTIES,
     expiresAt: { type: ["string", "null"], format: "date-time" },
     owner_type: { type: "string", enum: ["user", "end_user"] },
     owner_id: { type: "string" },
@@ -612,10 +644,39 @@ const authStatusSchema = {
 
 const toolCatalogEntrySchema = {
   type: "object",
-  required: ["name"],
+  required: ["name", "status", "origin", "modified"],
   properties: {
     name: { type: "string" },
     description: { type: "string" },
+    status: {
+      type: "string",
+      enum: ["available", "missing", "pending", "blocked"],
+      description:
+        "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool holding an approval (the space's or the organization's), declared or not, only at definitions nobody approved; or an undeclared tool of a closed catalog that nobody approved. `blocked`: the space or the organization refuses it, whatever its definition (`block_level`).",
+    },
+    block_level: {
+      type: "string",
+      enum: ["space", "organization"],
+      description:
+        "A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block.",
+    },
+    approval_level: {
+      type: "string",
+      enum: ["space", "organization"],
+      description:
+        "A tool holding an approval only: who approved the definition in use (of a definition the server lists, else of any). `organization`: an organization approval, which holds in every space (it wins when both levels approved). `space`: this space's own.",
+    },
+    origin: {
+      type: "string",
+      enum: ["declared", "approved", "listed"],
+      description:
+        "`declared`: in the manifest's catalog. `approved`: undeclared, approved in this space or for the whole organization. `listed`: only the server lists it.",
+    },
+    modified: {
+      type: "boolean",
+      description:
+        "A tool holding an approval, declared or not: a listed definition is not one the space or the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it).",
+    },
     policy: {
       type: "object",
       properties: {
@@ -646,9 +707,10 @@ export const proxyConnectionVerdictProperties = {
       "unusable",
       "proxy_closed",
       "not_required",
+      "not_published",
     ],
     description:
-      "`not_required` — the integration declares no auths (AFPS §7.2): it binds no connection, the proxy has nothing to inject, the server sync reaches its server directly, and outside a run its tools are listed and called without a connection (`/api/credential-proxy/tools`, `/tools/call`). `ready` — one connection is bound and passes its health checks. `must_choose` — several connections apply, or only connections other members shared (`must_choose_connection`): a call names one. `needs_reconnection` — the bound connection must be reconnected. `none` — no connection in reach (`not_connected`). `not_permitted` — the caller holds neither `credential-proxy:call` nor `credential-proxy:call-own`, which the proxy route requires, or an enforced org default governs the integration and the caller holds only `credential-proxy:call-own` (`call_permission_required`). `default_unavailable` — the org default cannot bind: a member is gone or on another auth (`pinned_connection_unavailable`), the set is empty (`required_integration_unbound`) or past the cap (`connection_set_too_large`). `unusable` — the bound connection cannot serve the call (`insufficient_scopes`, `auth_serves_no_selected_tool`, or another selection refusal). `proxy_closed` — the space closes the credential proxy outside a run (`credential_proxy_open: false`): whatever the caller's role and connections, a call outside a run answers `403 credential_proxy_closed`, and only a run reaches the integration's connections.",
+      "`not_required` — the integration declares no auths (AFPS §7.2): it binds no connection, the proxy has nothing to inject, the server sync reaches its server directly, and outside a run its tools are listed and called without a connection (`/api/credential-proxy/tools`, `/tools/call`). `ready` — one connection is bound and passes its health checks. `must_choose` — several connections apply, or only connections other members shared (`must_choose_connection`): a call names one. `needs_reconnection` — the bound connection must be reconnected. `none` — no connection in reach (`not_connected`). `not_permitted` — the caller holds neither `credential-proxy:call` nor `credential-proxy:call-own`, which the proxy route requires, or an enforced org default governs the integration and the caller holds only `credential-proxy:call-own` (`call_permission_required`). `default_unavailable` — the org default cannot bind: a member is gone or on another auth (`pinned_connection_unavailable`), the set is empty (`required_integration_unbound`) or past the cap (`connection_set_too_large`). `unusable` — the bound connection cannot serve the call (`insufficient_scopes`, `auth_serves_no_selected_tool`, or another selection refusal). `proxy_closed` — the space closes the credential proxy outside a run (`credential_proxy_open: false`): whatever the caller's role and connections, a call outside a run answers `403 credential_proxy_closed`, and only a run reaches the integration's connections. `not_published` — the integration has no published version, so the proxy answers `404` to any call outside a run whatever the connections (publish one); it outranks every other status.",
   },
   imposed: {
     type: "boolean",
@@ -663,20 +725,54 @@ const integrationDetailSchema = {
     "manifest",
     "auths",
     "tool_catalog",
+    "tool_snapshot",
     "allow_undeclared_tools",
     "active",
     "block_user_connections",
     "platform_redirect_uri",
     "proxy_connection",
+    "availability",
   ],
   properties: {
     manifest: { type: "object", additionalProperties: true },
+    // The library's projection for the current space (`packageAvailabilityIn`).
+    availability: { $ref: "#/components/schemas/PackageAvailability" },
     auths: { type: "array", items: authStatusSchema },
     // Effective agent-facing tool catalog. Resolved server-side from the
     // `source.server.tools` (local source) minus `hidden_tools` and
     // auto-hidden connect.tool primitives. Falls back to
     // `manifest.tools_policy` keys when a local server declares no catalog.
     tool_catalog: { type: "array", items: toolCatalogEntrySchema },
+    tool_snapshot: {
+      oneOf: [
+        {
+          type: "object",
+          required: ["connection_id", "listed_at", "truncated", "added", "missing", "modified"],
+          properties: {
+            connection_id: { type: ["string", "null"], format: "uuid" },
+            listed_at: { type: "string", format: "date-time" },
+            truncated: { type: "boolean" },
+            added: {
+              type: "integer",
+              description:
+                "Tools the server lists that the manifest does not declare and the space has neither approved nor blocked.",
+            },
+            missing: {
+              type: "integer",
+              description: "Tools the manifest or an approval names that no listing returns.",
+            },
+            modified: {
+              type: "integer",
+              description:
+                "Entries of `tool_catalog` flagged `modified`: for a tool holding an approval, a listed definition neither the space nor the organization approved; for a declared tool holding none, a listed definition that changed since first seen.",
+            },
+          },
+        },
+        { type: "null" },
+      ],
+      description:
+        "The latest stored listing of the server behind `tool_catalog`, summarised; `null` when none was recorded yet.",
+    },
     // AFPS §4.4 — the tool(s) an agent inherits when it declares this
     // integration without an `integrations_configuration.<id>.tools`
     // selection. Pairs with `tool_catalog` so a builder sees what is on by
@@ -711,8 +807,15 @@ const integrationDetailSchema = {
       required: ["status", "imposed"],
       additionalProperties: false,
       description:
-        "The connection an unnamed credential-proxy call outside a run (`/api/credential-proxy/proxy` with no `X-Run-Id` and no `X-Connection-Id`) gets for THIS caller in the current space: the same selection, under the caller's reach (`credential-proxy:call` reaches the connections usable in the space, `credential-proxy:call-own` alone the caller's own), with the space's org default applied. It is judged against this response's `manifest` — the latest published version, else the draft while nothing is published — which is what the proxy authorizes a call against once a version exists, and what the server sync of a never-published draft (`POST /api/integrations/{packageId}/discover`) authorizes against. A published integration whose draft changed its auths is judged on the published auths, so a sync of that draft may still answer otherwise. Unlike `auths[].ready`, it is the governed answer. It names no connection. The proxy also requires the integration to be active here (`active`), which this verdict does not repeat.",
-      properties: proxyConnectionVerdictProperties,
+        "The connection an unnamed credential-proxy call outside a run (`/api/credential-proxy/proxy` with no `X-Run-Id` and no `X-Connection-Id`) gets for THIS caller in the current space: the same selection, under the caller's reach (`credential-proxy:call` reaches the connections usable in the space, `credential-proxy:call-own` alone the caller's own), with the space's org default applied. It is judged against this response's `manifest` — the latest published version, else the draft while nothing is published — which is what the proxy authorizes a call against once a version exists, and what the server sync of a never-published draft (`POST /api/integrations/{packageId}/discover`) authorizes against. A published integration whose draft changed its auths is judged on the published auths, so a sync of that draft may still answer otherwise. Unlike `auths[].ready`, it is the governed answer. A ready verdict identifies the selected account when it is listed in this response. The proxy also requires the integration to be active here (`active`), which this verdict does not repeat.",
+      properties: {
+        ...proxyConnectionVerdictProperties,
+        connection_id: {
+          type: "string",
+          description:
+            "Selected connection from auths[].connections when the unnamed call is ready.",
+        },
+      },
     },
   },
 } as const;
@@ -746,7 +849,7 @@ const connectKickoffRelayProperties = {
     type: "string",
     format: "uuid",
     description:
-      "Reconnect this existing connection in place instead of creating a new one. Added scopes then apply to every agent that uses it: to give one agent more rights without widening the others, omit it and pass the required `scopes`. Do not duplicate an integration to change its scopes; create another connection.",
+      "Reconnect this existing connection in place only when both credentials identify the same upstream account and instance. An unidentified account (account_id default) requires another connection. Its shares, pins and schedules keep the original ID until explicitly changed. A space's gate on new member connections (`block_user_connections`) never refuses a renewal. Added scopes then apply to every agent that uses it: to give one agent more rights without widening the others, omit it and pass the required `scopes`. Do not duplicate an integration to change its scopes; create another connection.",
   },
 } as const;
 
@@ -791,7 +894,7 @@ const connectRunResponses = {
 
 /** How a declarative `connect.login` (AFPS §7.7) refuses, on both connect surfaces. */
 const CONNECT_LOGIN_400 =
-  "A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`, or HTTP 400 or 401 other than a refused OAuth client. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent.";
+  "A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent.";
 const CONNECT_LOGIN_502 =
   "A declarative login (`connect.login`) could not complete: the service could not be reached, or answered 429 or 5xx (`login_upstream_unavailable`). A `Retry-After` the service sent is relayed, as the header and as `retry_after`, except on an oauth2 auth, whose token request relays none. On an oauth2 auth, `login_upstream_unavailable` also covers any other 4xx (a 403 is often a firewall refusing the client), an unusable 2xx (no `access_token`, or a `token_type` absent or other than `Bearer`, compared case-insensitively), and an `issuer` whose metadata cannot be read, refused before anything is sent. On an oauth2 auth, an OAuth client its token endpoint refuses is `oauth_client_rejected`. Once an oauth2 token request may have redeemed the grant — a timeout, a 5xx, an unusable 2xx, or any refusal after a successful token request, whatever its status (400, 404, 500 or 502) — the problem carries the extension member `grant_may_be_redeemed: true` and its detail says so; it is absent when the answer was a 4xx or the request was never sent.";
 const CONNECT_LOGIN_403 =
@@ -799,7 +902,7 @@ const CONNECT_LOGIN_403 =
 /** An oauth2 `connect.login` whose chosen OAuth client is gone by the token request, on both connect surfaces. */
 const CONNECT_LOGIN_409 = {
   description:
-    "oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). An auth with no usable OAuth client is the 403.",
+    "`identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). An auth with no usable OAuth client is the 403.",
   content: {
     "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
   },
@@ -811,6 +914,164 @@ const connectLogin502Headers = {
 const problemJson = {
   "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
 } as const;
+/** Where a tool-policy row applies. */
+const toolPolicyLevelSchema = {
+  type: "string",
+  enum: ["space", "organization"],
+  description:
+    "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it. Once the organization approves a tool, only the organization's approvals count for that tool, in every space: a space's approval of it counts for nothing (and is not listed) until the organization withdraws its own.",
+} as const;
+
+/** The tool policy of one level: what was listed, and the approvals and blocks holding there. */
+export const toolPolicyViewSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["listed", "approvals", "blocks"],
+  properties: {
+    listed: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["name", "fingerprint", "definition"],
+        properties: {
+          name: { type: "string" },
+          fingerprint: { type: "string" },
+          definition: { type: ["object", "null"], additionalProperties: true },
+        },
+        additionalProperties: false,
+      },
+    },
+    approvals: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["tool_name", "fingerprint", "definition", "approved_by", "approved_at", "level"],
+        properties: {
+          tool_name: { type: "string" },
+          fingerprint: { type: "string" },
+          definition: {
+            type: "object",
+            additionalProperties: true,
+            description: "The definition reviewed when it was approved.",
+          },
+          approved_by: { type: ["string", "null"] },
+          approved_at: { type: "string", format: "date-time" },
+          level: toolPolicyLevelSchema,
+        },
+        additionalProperties: false,
+      },
+    },
+    blocks: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["tool_name", "blocked_by", "blocked_at", "level"],
+        properties: {
+          tool_name: { type: "string" },
+          blocked_by: { type: ["string", "null"] },
+          blocked_at: { type: "string", format: "date-time" },
+          level: toolPolicyLevelSchema,
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+} as const;
+
+/** The body of a tool-policy approval, at either level. */
+export const approveToolsRequestBody = {
+  required: true,
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["tools"],
+        properties: {
+          tools: {
+            type: "array",
+            minItems: 1,
+            maxItems: 100,
+            items: {
+              type: "object",
+              required: ["name", "fingerprint"],
+              properties: {
+                name: toolNameJsonSchema,
+                fingerprint: {
+                  type: "string",
+                  pattern: "^[0-9a-f]{64}$",
+                  description:
+                    "A SHA-256 tool definition fingerprint, as the tool policy lists it.",
+                },
+              },
+              additionalProperties: false,
+            },
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+} as const;
+
+/** The refusals of a tool-policy approval, at either level. */
+export const approveTools409 = {
+  description: `\`tool_snapshot_stale\` — the server no longer lists the named tools (\`tools\`) at that fingerprint: refresh the snapshot and review again; \`tool_definition_unavailable\` — the listed definition of the named tools (\`tools\`) was too large to keep, so it cannot be reviewed nor approved; \`tool_approvals_limit\` — the named tools (\`tools\`) would exceed ${MAX_APPROVED_FINGERPRINTS_PER_TOOL} approved definitions at this level; \`tool_hidden\` — the named tools (\`tools\`) are ones the platform hides (\`hidden_tools\`, the connect tool), and cannot be approved.`,
+  headers: STD_RESPONSE_HEADERS,
+  content: problemJson,
+} as const;
+
+/** A space's approval refused: its tools are governed by an organization approval. */
+const toolGovernedByOrganizationApproval =
+  "`tool_governed_by_organization` — the organization approved the named tools (`tools`): only the organization's approvals count for them, in every space, so a space cannot approve them; ask a holder of `org-integrations:configure` to approve the definition at the organization level.";
+
+/** The refusals of a space's tool approval: those of either level, and the organization's governance. */
+const approveSpaceTools409 = {
+  ...approveTools409,
+  description: `${approveTools409.description} ${toolGovernedByOrganizationApproval}`,
+} as const;
+
+/** The body of a tool-policy block, at either level. */
+export const blockToolsRequestBody = {
+  required: true,
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["tools"],
+        properties: {
+          tools: {
+            type: "array",
+            minItems: 1,
+            maxItems: 100,
+            items: toolNameJsonSchema,
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+} as const;
+
+/** The refusal of a tool-policy block, at either level. */
+export const blockTools409 = {
+  description: `\`tool_blocks_limit\` — a space would have more than ${OBSERVED_TOOLS_MAX_COUNT} tools of this integration blocked, its own and the organization's together (\`tools\` names the ones the request would add): lift a block first.`,
+  headers: STD_RESPONSE_HEADERS,
+  content: problemJson,
+} as const;
+
+/** What every tool-policy write requires at a level, `permission` and a dashboard session, and how often it may be made. */
+export const toolPolicyWriteNote = (permission: string) =>
+  `Requires \`${permission}\` and a dashboard session (any other credential: \`403 dashboard_session_required\`). Rate limited to 30 requests per minute.`;
+
+/** The refusal of a tool-policy write: a credential that is not the dashboard's session, or a missing `permission`. */
+export const toolPolicyWrite403 = (permission: string) =>
+  ({
+    description: `\`dashboard_session_required\` — the credential is not a dashboard session; otherwise \`${permission}\` is missing.`,
+    headers: STD_RESPONSE_HEADERS,
+    content: problemJson,
+  }) as const;
+const spaceToolPolicyWrite403 = toolPolicyWrite403("integrations:configure");
+const SPACE_TOOL_POLICY_WRITE_NOTE = toolPolicyWriteNote("integrations:configure");
 const grantMayBeRedeemedProperty = {
   grant_may_be_redeemed: {
     type: "boolean",
@@ -1020,6 +1281,7 @@ export const integrationsPaths = {
   "/api/integrations/callback": {
     get: {
       operationId: "integrationsOAuthCallback",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
       summary: "Integration OAuth2 callback (popup)",
       description:
@@ -1028,9 +1290,10 @@ export const integrationsPaths = {
       responses: oauthCallbackResponses,
     },
   },
-  "/api/integrations/callback/{tag}": {
+  [INTEGRATION_CALLBACK_TEMPLATES.dcr]: {
     get: {
       operationId: "integrationsOAuthCallbackForServer",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
       summary:
         "Integration OAuth2 callback of an auto-provisioned (DCR) client's authorization server (popup)",
@@ -1050,9 +1313,10 @@ export const integrationsPaths = {
       responses: oauthCallbackResponses,
     },
   },
-  "/api/integrations/callback/cimd/{tag}": {
+  [INTEGRATION_CALLBACK_TEMPLATES.metadata]: {
     get: {
       operationId: "integrationsOAuthCallbackForMetadataDocument",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
       summary: "Integration OAuth2 callback of a client metadata document (popup)",
       description:
@@ -1219,9 +1483,9 @@ export const integrationsPaths = {
     post: {
       operationId: "syncIntegrationFromServer",
       tags: ["Integrations"],
-      summary: "Propose manifest fields from the integration's connected MCP server",
+      summary: "Propose identity fields from the integration's connected MCP server",
       description:
-        "Connects to the remote MCP server of the integration's draft (the working copy being edited, published or not) through the credential proxy, authorized against that draft — the same connection selection outside a run, `authorized_uris` allowlist, egress guard and 401 refresh as `/api/credential-proxy/proxy`, its listing journaled as one call of the connection (`GET /api/integrations/calls`); the server's own values (`Mcp-Session-Id`, cursors) are sent back as written, never substituted; an integration declaring no auths (AFPS §7.2) has nothing to inject, and its server is reached directly, egress-guarded on every hop, without a connection — and returns what it reports, as manifest fields for the editor to merge: every tool of `tools/list` (cursor pagination, at most 500 tools over 20 pages of at most 2 MiB each) as an empty `tools_policy` entry each and as an entry of `tools`, and as `default_tools` only the tools annotated `readOnlyHint: true` and not `destructiveHint: true`, `serverInfo.title` (else `name`) as `display_name`, `description`, `websiteUrl` as `homepage`, a raster of `serverInfo.icons` (else the site's icon) as `icon_source`, and `instructions` (at most 32 KiB, cut at a line boundary with an `instructions_truncated` warning). The whole sync is bounded to 20 seconds, the icon lookup included (best-effort: past the bound it finds none). Persists nothing. Only a Streamable HTTP server is supported. Requires write authority on the package in its home space and, when the draft declares auths, `credential-proxy:call-own` in the current space (with `credential-proxy:call`, a connection shared into the space is usable too). Rate limited to 10 requests per minute.",
+        "Opens a session on the remote MCP server of the integration's draft (the working copy being edited, published or not) and returns the identity it reports: manifest fields (`display_name`, `description`, `homepage`, `icon`), an icon source, the server's instructions and warnings. Lists no tool and persists nothing (tools: `…/tool-snapshot/refresh`). The session is the same as the snapshot's: through the credential proxy, authorized against the draft (the same connection selection outside a run, `authorized_uris` allowlist, egress guard and 401 refresh as `/api/credential-proxy/proxy`, journaled as one call of the connection, `GET /api/integrations/calls`); an integration declaring no auths (AFPS §7.2) is reached directly, egress-guarded on every hop, without a connection. The proposal holds `serverInfo.title` (else `name`) as `display_name`, `description`, `websiteUrl` as `homepage`, a raster of `serverInfo.icons` (else the site's icon) as `icon_source`, and `instructions` (at most 32 KiB, cut at a line boundary with an `instructions_truncated` warning; omitted when the package already has its own `INTEGRATION.md`). Bounded to 20 seconds, the icon lookup included (best-effort). Only a Streamable HTTP server is supported. Requires write authority on the package in its home space and, when the draft declares auths, `credential-proxy:call-own` in the current space. Rate limited to 10 requests per minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1238,7 +1502,7 @@ export const integrationsPaths = {
                   type: "string",
                   format: "uuid",
                   description:
-                    "The connection to call the server with; omitted, the proxy's selection (`X-Connection-Id` semantics). Ignored for an integration declaring no auths, whose server is reached without a connection.",
+                    "The connection to call the server with, whose variables render a templated server URL; omitted, the proxy's selection (`X-Connection-Id` semantics). Refused for an integration declaring no auths, whose server is reached without a connection.",
                 },
               },
               additionalProperties: false,
@@ -1254,25 +1518,13 @@ export const integrationsPaths = {
             "application/json": {
               schema: {
                 type: "object",
-                required: ["manifest", "icon_source", "instructions", "tools", "warnings"],
+                required: ["manifest", "icon_source", "instructions", "warnings"],
                 properties: {
                   manifest: {
                     type: "object",
-                    required: ["default_tools", "tools_policy"],
                     description:
-                      "A partial AFPS integration manifest: only the fields the server reported.",
+                      "A partial AFPS integration manifest: only the identity fields the server reported.",
                     properties: {
-                      default_tools: {
-                        type: "array",
-                        items: { type: "string" },
-                        description:
-                          "The selection an agent inherits: only the tools the server annotates `readOnlyHint: true` and not `destructiveHint: true`, in server order; empty when it annotates none. Discovering a tool never selects it otherwise.",
-                      },
-                      tools_policy: {
-                        type: "object",
-                        additionalProperties: { type: "object" },
-                        description: "Every tool listed, each with an empty policy.",
-                      },
                       display_name: { type: "string" },
                       description: { type: "string" },
                       homepage: { type: "string", format: "uri" },
@@ -1289,41 +1541,6 @@ export const integrationsPaths = {
                     description:
                       "The server's `initialize` instructions, for the editor to propose as `INTEGRATION.md`; null when it sent none, or when the package's draft already holds an `INTEGRATION.md` (whatever its content, empty included).",
                   },
-                  tools: {
-                    type: "array",
-                    description:
-                      "Every tool listed, in server order, one entry per name (the first listed wins), for the editor to show and select from. MCP annotations are the server's untrusted hints: `read_only` only drives the `default_tools` pre-selection.",
-                    items: {
-                      type: "object",
-                      required: ["name", "read_only", "destructive"],
-                      properties: {
-                        name: { type: "string" },
-                        title: {
-                          type: "string",
-                          maxLength: 200,
-                          description:
-                            "The tool's `title` (else `annotations.title`), trimmed, at most 200 characters (a cut ends with `…`); absent when empty.",
-                        },
-                        description: {
-                          type: "string",
-                          maxLength: 1024,
-                          description:
-                            "The tool's `description`, trimmed, at most 1024 characters (a cut ends with `…`); absent when empty.",
-                        },
-                        read_only: {
-                          type: "boolean",
-                          description:
-                            "True only when the server annotates the tool `readOnlyHint: true`.",
-                        },
-                        destructive: {
-                          type: "boolean",
-                          description:
-                            "True only when the server annotates the tool `destructiveHint: true`. An untrusted hint like `read_only`; a destructive tool is never in the proposal's `default_tools`, even when also annotated read-only.",
-                        },
-                      },
-                      additionalProperties: false,
-                    },
-                  },
                   warnings: {
                     type: "array",
                     items: {
@@ -1332,7 +1549,7 @@ export const integrationsPaths = {
                       properties: {
                         code: {
                           type: "string",
-                          enum: ["tools_truncated", "instructions_truncated"],
+                          enum: ["instructions_truncated"],
                         },
                         message: { type: "string" },
                       },
@@ -1364,7 +1581,7 @@ export const integrationsPaths = {
         },
         "422": {
           description:
-            "`integration_not_remote` — the integration is not backed by a remote MCP server; `sync_transport_unsupported` — its server uses the SSE transport; `sync_url_templated` — its server URL is chosen per connection (`{$variable.…}`).",
+            "`integration_not_remote` — the integration is not backed by a remote MCP server; `sync_transport_unsupported` — its server uses the SSE transport; `remote_url_unrenderable` — the server URL is built from connection variables (`{$variable.…}`) and the selected connection's do not render it.",
           headers: STD_RESPONSE_HEADERS,
           content: problemJson,
         },
@@ -1384,13 +1601,264 @@ export const integrationsPaths = {
       },
     },
   },
+  "/api/integrations/{packageId}/tool-snapshot/refresh": {
+    post: {
+      operationId: "refreshIntegrationToolSnapshot",
+      tags: ["Integrations"],
+      summary: "List the remote server's tools again into the integration's snapshot",
+      description:
+        "Lists the tools of the integration's published remote MCP server now, bypassing the cached listing, through the credential proxy with the connection the caller's selection picks (or `connection_id`): the same selection, `authorized_uris` allowlist and egress guard as a credential-proxy call outside a run, journaled as one call of the connection. It reads the latest published version, not the draft. The listing is recorded as the snapshot of that connection (of the integration alone when it declares no auths); it feeds the per-space tool review (approve or block a tool) and the author's action to declare a listed tool in the integration. Requires `integrations:read` and `credential-proxy:call-own`. Rate limited to 10 requests per minute.",
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        packageIdParam,
+      ],
+      requestBody: {
+        required: false,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              properties: {
+                connection_id: {
+                  type: "string",
+                  format: "uuid",
+                  description:
+                    "The connection to list with; omitted, the proxy's selection. Refused for an integration declaring no auths.",
+                },
+              },
+              additionalProperties: false,
+            },
+          },
+        },
+      },
+      responses: {
+        "200": {
+          description: "The snapshot as it now stands.",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["tool_snapshot"],
+                properties: {
+                  tool_snapshot: {
+                    type: "object",
+                    required: ["connection_id", "listed_at", "truncated", "tool_count"],
+                    properties: {
+                      connection_id: {
+                        type: ["string", "null"],
+                        format: "uuid",
+                        description:
+                          "The connection listed with; null for an integration declaring no auths.",
+                      },
+                      listed_at: { type: "string", format: "date-time" },
+                      truncated: {
+                        type: "boolean",
+                        description: "The server lists more tools than are read.",
+                      },
+                      tool_count: { type: "integer", minimum: 0 },
+                    },
+                    additionalProperties: false,
+                  },
+                },
+                additionalProperties: false,
+              },
+            },
+          },
+        },
+        "400": {
+          description: "`validation_failed` — the request body is invalid.",
+          headers: STD_RESPONSE_HEADERS,
+          content: problemJson,
+        },
+        "403": {
+          description:
+            "`integrations:read` or `credential-proxy:call-own` missing, `credential_proxy_closed` — the space's `credential_proxy_open` is `false`, whatever the caller's role —, or the proxy refused the call (`unauthorized_target`, `blocked_target`).",
+          headers: STD_RESPONSE_HEADERS,
+          content: problemJson,
+        },
+        "404": {
+          description:
+            "The integration is unknown, has no published version, or is not active in the space; `credential_not_found` — the caller has no connection of the integration to list with (or the one named by `connection_id`).",
+          headers: STD_RESPONSE_HEADERS,
+          content: problemJson,
+        },
+        "409": {
+          description:
+            "The proxy's connection-selection conflicts: `must_choose_connection` when the caller holds several usable connections and the body names none, `needs_reconnection`.",
+          headers: STD_RESPONSE_HEADERS,
+          content: problemJson,
+        },
+        "422": {
+          description:
+            "`integration_not_remote` — the integration is not backed by a remote MCP server; `sync_transport_unsupported` — its server uses the SSE transport (only Streamable HTTP is listed); `remote_url_unrenderable` — the connection's variables do not render the server URL.",
+          headers: STD_RESPONSE_HEADERS,
+          content: problemJson,
+        },
+        "429": { $ref: "#/components/responses/RateLimited" },
+        "500": {
+          description:
+            "`internal_error` — the server was listed but the snapshot could not be recorded.",
+          headers: STD_RESPONSE_HEADERS,
+          content: problemJson,
+        },
+        "502": {
+          description:
+            "`bad_gateway` — the server could not be listed (no `Proxy-Status`); `upstream_credential_rejected` — it refused the connection's credential; `credential_unusable` — the stored credential cannot be sent as the integration declares; the proxy's other relayed codes carry their `Proxy-Status`.",
+          headers: { ...STD_RESPONSE_HEADERS, ...PROXY_STATUS_HEADER },
+          content: problemJson,
+        },
+        "504": {
+          description:
+            "`timeout` — the server did not answer the listing in time (no `Proxy-Status`).",
+          headers: STD_RESPONSE_HEADERS,
+          content: problemJson,
+        },
+      },
+    },
+  },
+  "/api/integrations/{packageId}/tool-policy": {
+    get: {
+      operationId: "getIntegrationToolPolicy",
+      tags: ["Integrations"],
+      summary: "Read what the space decided about the integration's tools",
+      description:
+        "What a space can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) the caller's connections last listed (`definition` is null for a tool past the snapshot's size cap), the `approvals` (pinned definitions, several fingerprints per tool may coexist) and the `blocks` holding in the space: its own and the organization's, each row's `level` saying which. Requires `integrations:read`.",
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        packageIdParam,
+      ],
+      responses: {
+        "200": {
+          description: "The tool policy view.",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/json": {
+              schema: toolPolicyViewSchema,
+            },
+          },
+        },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+      },
+    },
+  },
+  "/api/integrations/{packageId}/tool-policy/approvals": {
+    post: {
+      operationId: "approveIntegrationTools",
+      tags: ["Integrations"],
+      summary: "Approve (pin) the current definition of tools in the space",
+      description:
+        "Approves each `{ name, fingerprint }` as the server last listed it, in this space, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: from then on the tool runs here only at an approved definition, and an undeclared tool of a closed catalog runs at all. Another fingerprint already approved for the same tool stays approved. A tool the organization approved is the organization's to decide: only its approvals count for it, in every space, and approving it here is refused (`409 tool_governed_by_organization`). At most " +
+        MAX_APPROVED_FINGERPRINTS_PER_TOOL +
+        " definitions of one tool are approved at one level (`409 tool_approvals_limit`). Audited as `integration.tool.approved`, one event per tool newly approved. " +
+        SPACE_TOOL_POLICY_WRITE_NOTE,
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        packageIdParam,
+      ],
+      requestBody: approveToolsRequestBody,
+      responses: {
+        "204": { description: "Approved", headers: STD_RESPONSE_HEADERS },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": spaceToolPolicyWrite403,
+        "429": { $ref: "#/components/responses/RateLimited" },
+        "404": { $ref: "#/components/responses/NotFound" },
+        "409": approveSpaceTools409,
+      },
+    },
+  },
+  "/api/integrations/{packageId}/tool-policy/approvals/{toolName}": {
+    delete: {
+      operationId: "revokeIntegrationToolApproval",
+      tags: ["Integrations"],
+      summary: "Withdraw every approval of a tool in the space",
+      description:
+        "Removes all approved fingerprints of the tool set for this space; an organization approval of it stays and keeps holding here (a space approval of a tool the organization approved counted for nothing anyway). Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked`, one event per approval removed (tool and fingerprint). " +
+        SPACE_TOOL_POLICY_WRITE_NOTE,
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        packageIdParam,
+        toolNameParam,
+      ],
+      responses: {
+        "204": { description: "No approval of the tool remains", headers: STD_RESPONSE_HEADERS },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": spaceToolPolicyWrite403,
+        "429": { $ref: "#/components/responses/RateLimited" },
+        "404": { $ref: "#/components/responses/NotFound" },
+      },
+    },
+  },
+  "/api/integrations/{packageId}/tool-policy/blocks": {
+    post: {
+      operationId: "blockIntegrationTools",
+      tags: ["Integrations"],
+      summary: "Block tools of the integration in the space",
+      description:
+        "Blocks the named tools, declared or not: a blocked tool is neither offered nor callable in this space. Already blocked names are ignored. Blocking an `api_call` tool also removes its `api_upload` companion; blocking an `api_upload` tool alone leaves the `api_call` and refuses an upload (a streamed request) through the credential proxy as it does in runs. A space has at most " +
+        OBSERVED_TOOLS_MAX_COUNT +
+        " tools per integration blocked, its own and the organization's together (`409 tool_blocks_limit`). Audited as `integration.tool.blocked`, one event per tool newly blocked. " +
+        SPACE_TOOL_POLICY_WRITE_NOTE,
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        packageIdParam,
+      ],
+      requestBody: blockToolsRequestBody,
+      responses: {
+        "204": { description: "Blocked", headers: STD_RESPONSE_HEADERS },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": spaceToolPolicyWrite403,
+        "429": { $ref: "#/components/responses/RateLimited" },
+        "404": { $ref: "#/components/responses/NotFound" },
+        "409": blockTools409,
+      },
+    },
+  },
+  "/api/integrations/{packageId}/tool-policy/blocks/{toolName}": {
+    delete: {
+      operationId: "unblockIntegrationTool",
+      tags: ["Integrations"],
+      summary: "Lift the block on a tool in the space",
+      description:
+        "Lifts this space's own block. Answers 204 when the tool is no longer blocked here, whether or not it was (the audit event `integration.tool.unblocked` is recorded only when a block was lifted). A tool only the organization blocks is refused (`409 tool_governed_by_organization`): no space lifts an organization block. A tool both levels block stays blocked once the space's own block is lifted, its catalog entry `block_level: organization`. " +
+        SPACE_TOOL_POLICY_WRITE_NOTE,
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        packageIdParam,
+        toolNameParam,
+      ],
+      responses: {
+        "204": {
+          description: "The space holds no block of the tool",
+          headers: STD_RESPONSE_HEADERS,
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": spaceToolPolicyWrite403,
+        "429": { $ref: "#/components/responses/RateLimited" },
+        "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "`tool_governed_by_organization` — only the organization blocks the tool (`tools`), and no space lifts an organization block.",
+          headers: STD_RESPONSE_HEADERS,
+          content: problemJson,
+        },
+      },
+    },
+  },
   "/api/integrations/{packageId}": {
     get: {
       operationId: "getIntegration",
       tags: ["Integrations"],
       summary: "Get integration detail + per-auth status",
       description:
-        "Detail of one integration, read FROM the current space: the integration must be PLACED there — homed there, holding a row there, or shipped with the deployment. An integration homed elsewhere and placed nowhere else answers 404, whatever the caller's organization role (RBAC spec §3.6), exactly as `GET /api/packages/integrations/{packageId}` does for the same row. Being placed is not being active: the response carries `active` for the current space.",
+        "Detail of one integration, read FROM the current space: the integration must be PLACED there — homed there, holding a row there, or shipped with the deployment. An integration homed elsewhere and placed nowhere else answers 404, whatever the caller's organization role (RBAC spec §3.6), exactly as `GET /api/packages/integrations/{packageId}` does for the same row. Being placed is not being active: the response carries `active` for the current space, and `availability`, the library's projection for it (why it is placed here, whether the space runs it, and whether this caller may offer it).",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1670,7 +2138,7 @@ export const integrationsPaths = {
                   type: "string",
                   format: "uuid",
                   description:
-                    "Existing connection to renew in place (api_key/PAT/custom); the new credential then serves every agent that uses it. Omit on a fresh connect — the write then INSERTs a new row; to give one agent a different credential, create a new connection rather than duplicating the integration.",
+                    "Existing connection to renew in place only if the credentials identify the same upstream account and instance (409 identity_mismatch otherwise). A key or password without an account identity requires another connection. Shares, pins and schedules keep the original ID until explicitly changed. When an administrator restricts creation (`block_user_connections`), a renewal is still accepted; for another connection, choose a shared one or ask the administrator to provide one. Omit on a fresh connect — the write then INSERTs a new row; to give one agent a different credential, create a new connection rather than duplicating the integration.",
                 },
                 variables: connectionVariablesSchema,
               },
@@ -1826,6 +2294,7 @@ export const integrationsPaths = {
   "/api/integrations/connect/start": {
     get: {
       operationId: "startIntegrationConnect",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
       summary: "Hosted connect dispatch (token)",
       description:
@@ -1882,6 +2351,7 @@ export const integrationsPaths = {
   "/api/integrations/connect/context": {
     get: {
       operationId: "getIntegrationConnectContext",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
       summary: "Hosted form render context (page cookie)",
       description:
@@ -1907,6 +2377,20 @@ export const integrationsPaths = {
                       "The auth declaration the form renders. Credentials the platform mints (the `private_key` of `@appstrate/ssh`) are removed from `credentials.schema` — display only; submissions are validated against the full schema.",
                   },
                   connection_id: { type: ["string", "null"] },
+                  reconnecting: {
+                    type: ["object", "null"],
+                    required: ["label", "account_id"],
+                    properties: {
+                      label: { type: "string" },
+                      account_id: {
+                        type: ["string", "null"],
+                        description:
+                          "The upstream account the connection identifies; null when it identifies none.",
+                      },
+                    },
+                    description:
+                      "The connection this session renews in place, so the form can name the account the new credentials must belong to; null on a fresh connect.",
+                  },
                   csrf: { type: ["string", "null"] },
                   variables: {
                     type: ["object", "null"],
@@ -1939,6 +2423,7 @@ export const integrationsPaths = {
   "/api/integrations/connect/submit": {
     post: {
       operationId: "submitIntegrationConnect",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
       summary: "Hosted form credential submit (page cookie + CSRF)",
       description:

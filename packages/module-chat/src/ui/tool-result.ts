@@ -38,6 +38,7 @@
 
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
+import { omitTurnBudgetNote } from "@appstrate/core/chat-turn-metadata";
 
 /** Lifecycle phase of a tool call, derived from status + result. */
 export type ToolPhase = "pending" | "running" | "success" | "error";
@@ -71,6 +72,15 @@ function isErrorPayload(unwrapped: unknown): boolean {
 }
 
 /**
+ * `unwrapMcpResult` of a result without the model's turn-budget note block. A reader of the tool's
+ * own payload calls this; `unwrapMcpResult` direct is for readers of a raw result that never carries
+ * the note block (run-launch and auth-offer extractors).
+ */
+export function unwrapToolResult(result: unknown): unknown {
+  return unwrapMcpResult(omitTurnBudgetNote(result));
+}
+
+/**
  * Single source of truth for a tool call's phase. Combines assistant-ui status,
  * the part's `isError` flag, and the unwrapped payload (HTTP ≥ 400, embedded
  * `error`) so a failed call can never read as a success.
@@ -81,7 +91,7 @@ export function deriveToolPhase(part: ToolPhaseInput): ToolPhase {
   if (type === "requires-action") return "pending";
   if (part.isError === true) return "error";
   if (type === "incomplete") return "error";
-  if (isErrorPayload(unwrapMcpResult(part.result))) return "error";
+  if (isErrorPayload(unwrapToolResult(part.result))) return "error";
   if (part.result === undefined) return type === "complete" ? "success" : "pending";
   return "success";
 }
@@ -100,18 +110,35 @@ function pickMessage(rec: Record<string, unknown> | null): string | undefined {
   return undefined;
 }
 
+/** A JSON object written as text (a failure's error text), else null. */
+function jsonRecordOf(text: string): Record<string, unknown> | null {
+  if (!text.trimStart().startsWith("{")) return null;
+  try {
+    return asRecordOrNull(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Human-readable error message from an unwrapped failure payload. Looks at the
- * top level first, then digs into the HTTP `body` (the real error for a 4xx/5xx
+ * top level first, then at a nested `error` or `refusal` object, then digs into the HTTP `body` (the real error for a 4xx/5xx
  * lives there — e.g. a problem+json `{ title, detail }`), only falling back to
- * a bare `HTTP <status>` when nothing carries a message.
+ * a bare `HTTP <status>` when nothing carries a message; a batch says what its first failure says.
+ * A refusal's JSON error text is read for its message, never shown as JSON.
  */
 export function extractErrorMessage(unwrapped: unknown): string | undefined {
+  if (typeof unwrapped === "string") {
+    const parsed = jsonRecordOf(unwrapped);
+    return (parsed && extractErrorMessage(parsed)) ?? (unwrapped || undefined);
+  }
   const rec = asRecordOrNull(unwrapped);
-  if (!rec) return typeof unwrapped === "string" ? unwrapped : undefined;
+  if (!rec) return undefined;
 
   const direct = pickMessage(rec);
-  if (direct) return direct;
+  if (direct) return extractErrorMessage(direct);
+  const nested = pickMessage(asRecordOrNull(rec.error)) ?? pickMessage(asRecordOrNull(rec.refusal));
+  if (nested) return nested;
 
   if (typeof rec.status === "number" && rec.status >= 400) {
     if (typeof rec.body === "string" && rec.body) return rec.body;
@@ -119,17 +146,11 @@ export function extractErrorMessage(unwrapped: unknown): string | undefined {
     if (fromBody) return fromBody;
     return `HTTP ${rec.status}`;
   }
-  return undefined;
-}
-
-/** Pick the defined entries of a record (drops undefined/null) for display. */
-export function definedEntries(
-  source: Record<string, unknown> | undefined,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  if (!source) return out;
-  for (const [k, v] of Object.entries(source)) {
-    if (v !== undefined && v !== null) out[k] = v;
+  if (Array.isArray(rec.results)) {
+    for (const entry of rec.results) {
+      const message = asRecordOrNull(entry) && extractErrorMessage(entry);
+      if (message) return message;
+    }
   }
-  return out;
+  return undefined;
 }

@@ -26,7 +26,7 @@
  */
 
 import type { ResolvedConnectionMap } from "@appstrate/core/integration";
-import { describe, it, expect, beforeEach } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
@@ -38,7 +38,11 @@ import {
   seedRun,
 } from "../../helpers/seed.ts";
 import { signRunToken } from "../../../src/lib/run-token.ts";
-import { activatePackage } from "../../../src/services/space-packages.ts";
+import {
+  _setSystemPackagesForTesting,
+  type SystemPackageEntry,
+} from "../../../src/services/system-packages.ts";
+import { activatePackage, deactivatePackage } from "../../../src/services/space-packages.ts";
 import { leaveOrganization } from "../../../src/services/organizations.ts";
 import {
   localIntegrationManifest,
@@ -48,6 +52,7 @@ import { encryptCredentialEnvelope, encryptCredentials } from "@appstrate/connec
 import {
   integrationConnections,
   integrationOauthClients,
+  integrationToolSnapshots,
   packages,
   runs,
   integrationConnectionShares,
@@ -55,6 +60,7 @@ import {
 import { eq } from "drizzle-orm";
 import { getEnv } from "@appstrate/env";
 import { seedShares } from "../../helpers/connection-shares.ts";
+import { drainJournal, journaledCalls, requestedScopesOf } from "../../helpers/connection-calls.ts";
 
 const app = getTestApp();
 
@@ -128,6 +134,10 @@ async function bindConnectionsToRun(
   }
   await db.update(runs).set({ resolvedConnections: resolved }).where(eq(runs.id, runIdToBind));
 }
+
+/** The stored metadata of run `runId`. */
+const runMetadata = async (runId: string) =>
+  (await db.select({ metadata: runs.metadata }).from(runs).where(eq(runs.id, runId)))[0]!.metadata;
 
 describe("GET /internal/integration-credentials/:scope/:name", () => {
   let ctx: TestContext;
@@ -555,6 +565,144 @@ describe("GET /internal/integration-credentials/:scope/:name", () => {
     const meta = runRow!.metadata as { degraded_integrations?: string[] } | null;
     expect(meta?.degraded_integrations ?? []).not.toContain(INTEGRATION);
   });
+
+  // ─── tools-observed ────────────────────────────────────
+
+  const observed = (connectionId: string, body: unknown, bearer = token) =>
+    app.request(
+      `/internal/integration-credentials/${INTEGRATION}/tools-observed?connection_id=${connectionId}`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+  const report = {
+    tools: [{ name: "search", description: "Searches", inputSchema: { type: "object" } }],
+    truncated: false,
+    unavailable: [{ name: "send", reason: "not_listed" }],
+  };
+
+  describe("tools-observed on a bound connection", () => {
+    let connectionId: string;
+
+    beforeEach(async () => {
+      await seedIntegration(INTEGRATION, true);
+      connectionId = await seedConnectionRow(INTEGRATION);
+      await bindConnectionsToRun(runId, { [INTEGRATION]: [connectionId] });
+    });
+
+    it("refuses a forged run token", async () => {
+      expect((await observed(connectionId, report, "not-a-real-token")).status).toBe(401);
+      expect(await db.select().from(integrationToolSnapshots)).toHaveLength(0);
+    });
+
+    it("stamps the run's unavailable tools once and snapshots a platform run's listing", async () => {
+      const both = {
+        ...report,
+        unavailable: [
+          { name: "send", reason: "not_listed" },
+          { name: "write", reason: "blocked_in_space" },
+        ],
+      };
+      expect((await observed(connectionId, both)).status).toBe(204);
+      expect((await observed(connectionId, both)).status).toBe(204);
+
+      expect(await runMetadata(runId)).toEqual({
+        unavailable_tools: [
+          { integration_id: INTEGRATION, name: "send", reason: "not_listed" },
+          { integration_id: INTEGRATION, name: "write", reason: "blocked_in_space" },
+        ],
+      });
+      const snapshots = await db.select().from(integrationToolSnapshots);
+      expect(snapshots).toHaveLength(1);
+      expect(snapshots[0]).toMatchObject({ connectionId, packageId: INTEGRATION });
+      expect(snapshots[0]!.tools.map((t) => t.name)).toEqual(["search"]);
+    });
+
+    it("a report without tools records the unavailable tools and never a snapshot", async () => {
+      expect((await observed(connectionId, { unavailable: report.unavailable })).status).toBe(204);
+      // `truncated` qualifies `tools`: alone it is a malformed report.
+      expect(
+        (await observed(connectionId, { truncated: true, unavailable: report.unavailable })).status,
+      ).toBe(400);
+
+      expect(await runMetadata(runId)).toEqual({
+        unavailable_tools: [{ integration_id: INTEGRATION, name: "send", reason: "not_listed" }],
+      });
+      expect(await db.select().from(integrationToolSnapshots)).toHaveLength(0);
+    });
+
+    const stampedNeverSnapshotted: { title: string; arrange: () => Promise<() => void> }[] = [
+      {
+        title: "stamps a remote-origin run but writes no snapshot",
+        arrange: async () => {
+          await db.update(runs).set({ runOrigin: "remote" }).where(eq(runs.id, runId));
+          return () => {};
+        },
+      },
+      {
+        title: "stamps but never snapshots the platform's own endpoint integration",
+        arrange: async () =>
+          _setSystemPackagesForTesting(
+            new Map([
+              [
+                INTEGRATION,
+                {
+                  packageId: INTEGRATION,
+                  type: "integration",
+                  manifest: { _meta: { "dev.appstrate/platform": {} } },
+                } as unknown as SystemPackageEntry,
+              ],
+            ]),
+          ),
+      },
+    ];
+    for (const c of stampedNeverSnapshotted) {
+      it(c.title, async () => {
+        const restore = await c.arrange();
+        try {
+          expect((await observed(connectionId, report)).status).toBe(204);
+        } finally {
+          restore();
+        }
+
+        expect(await runMetadata(runId)).toHaveProperty("unavailable_tools");
+        expect(await db.select().from(integrationToolSnapshots)).toHaveLength(0);
+      });
+    }
+
+    it("drops one malformed descriptor, keeps the rest and still stamps the unavailable tools", async () => {
+      const res = await observed(connectionId, {
+        ...report,
+        tools: [report.tools[0], { name: "broken" }, { inputSchema: { type: "object" } }, "junk"],
+      });
+      expect(res.status).toBe(204);
+
+      expect(await runMetadata(runId)).toHaveProperty("unavailable_tools");
+      const [snapshot] = await db.select().from(integrationToolSnapshots);
+      expect(snapshot!.tools.map((t) => t.name)).toEqual(["search"]);
+      expect(snapshot!.truncated).toBe(true);
+    });
+  });
+
+  it("DENY: tools-observed for an integration inactive in the space is a 404 and writes nothing", async () => {
+    await seedIntegration(INTEGRATION, false);
+    const connectionId = await seedConnectionRow(INTEGRATION);
+    await bindConnectionsToRun(runId, { [INTEGRATION]: [connectionId] });
+
+    expect((await observed(connectionId, report)).status).toBe(404);
+
+    expect(await db.select().from(integrationToolSnapshots)).toHaveLength(0);
+    expect(await runMetadata(runId)).not.toHaveProperty("unavailable_tools");
+  });
+
+  it("DENY: tools-observed for a connection the run did not bind is a 400", async () => {
+    await seedIntegration(INTEGRATION, true);
+    const connectionId = await seedConnectionRow(INTEGRATION);
+    expect((await observed(connectionId, report)).status).toBe(400);
+    expect(await db.select().from(integrationToolSnapshots)).toHaveLength(0);
+  });
 });
 
 describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
@@ -582,6 +730,7 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
       userId: ctx.user.id,
       shared: false,
     },
+    clientRef?: string,
   ): Promise<string> {
     const ciphertext = encryptCredentialEnvelope({ outputs: { api_key: "live-secret-value" } });
     const [row] = await db
@@ -597,6 +746,7 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
         credentialsEncrypted: ciphertext,
         scopesGranted: [],
         userId: owner.userId,
+        clientRef,
       })
       .returning({ id: integrationConnections.id });
     await seedShares(row!.id, owner.shared ? [ctx.defaultSpaceId] : []);
@@ -612,11 +762,35 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
     return body.credential_revision!;
   }
 
+  /** A call record as the sidecar sends it; the defaults are a 2xx through no connection. */
+  const STARTED_AT = "2026-03-01T10:00:00.000Z";
+  const callRecord = (overrides: Record<string, unknown> = {}) => ({
+    call_id: Bun.randomUUIDv7(),
+    called_at: STARTED_AT,
+    integration_id: INTEGRATION,
+    connection_id: null,
+    method: "GET",
+    host: "api.example.com",
+    outcome: "200",
+    duration_ms: 7,
+    ...overrides,
+  });
+
+  const reportCalls = (calls: unknown[], runToken: string | null = token) =>
+    app.request("/internal/integration-calls", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(runToken === null ? {} : { Authorization: `Bearer ${runToken}` }),
+      },
+      body: JSON.stringify({ calls }),
+    });
+
+  /** A 2xx on `revision` through the connection: the record that ends its streak. */
   const reportSuccess = (connectionId: string, revision: string, runToken = token) =>
-    app.request(
-      `/internal/integration-credentials/${INTEGRATION}/upstream-success` +
-        `?connection_id=${connectionId}&credential_revision=${revision}`,
-      { method: "POST", headers: { Authorization: `Bearer ${runToken}` } },
+    reportCalls(
+      [callRecord({ connection_id: connectionId, credential_revision: revision })],
+      runToken,
     );
 
   async function streakOf(connectionId: string): Promise<number> {
@@ -661,6 +835,8 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
       spaceId: ctx.defaultSpaceId,
       userId: ctx.user.id,
       status: "running",
+      // What kickoff freezes for every integration the agent declares.
+      resolvedIntegrationVersions: { [INTEGRATION]: { version: null, source: "draft" } },
     });
     runId = run.id;
     token = signRunToken(runId);
@@ -912,7 +1088,7 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
     expect(row!.needsReconnection).toBe(false);
   });
 
-  it("upstream-success ends the streak the refreshes counted, which the GET announced", async () => {
+  it("a journaled 2xx with the held revision ends the streak the refreshes counted, which the GET announced", async () => {
     await seedIntegration(INTEGRATION, true);
     const connectionId = await seedConnection(INTEGRATION);
     await bindConnectionsToRun(runId, { [INTEGRATION]: [connectionId] });
@@ -939,7 +1115,7 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
     expect(await streak()).toBeUndefined();
   });
 
-  it("upstream-success on a credential the connection no longer holds resets nothing", async () => {
+  it("a journaled 2xx on a credential the connection no longer holds resets nothing", async () => {
     await seedIntegration(INTEGRATION, true);
     const connectionId = await seedConnection(INTEGRATION);
     await bindConnectionsToRun(runId, { [INTEGRATION]: [connectionId] });
@@ -951,16 +1127,31 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
     expect(await streakOf(connectionId)).toBe(2);
   });
 
-  it("DENY: upstream-success without `credential_revision` is a 400", async () => {
+  it("a journaled call without `credential_revision` resets nothing, a 2xx included", async () => {
     await seedIntegration(INTEGRATION, true);
     const connectionId = await seedConnection(INTEGRATION);
     await bindConnectionsToRun(runId, { [INTEGRATION]: [connectionId] });
+    await setStreak(connectionId, 2);
 
-    const res = await app.request(
-      `/internal/integration-credentials/${INTEGRATION}/upstream-success?connection_id=${connectionId}`,
-      { method: "POST", headers: { Authorization: `Bearer ${token}` } },
-    );
-    expect(res.status).toBe(400);
+    expect((await reportCalls([callRecord({ connection_id: connectionId })])).status).toBe(204);
+    expect(await streakOf(connectionId)).toBe(2);
+  });
+
+  it("DENY: a `credential_revision` on a record that cannot end a streak is a 400", async () => {
+    await seedIntegration(INTEGRATION, true);
+    const connectionId = await seedConnection(INTEGRATION);
+    await bindConnectionsToRun(runId, { [INTEGRATION]: [connectionId] });
+    const held = await heldRevision(connectionId);
+    await setStreak(connectionId, 2);
+
+    for (const record of [
+      callRecord({ connection_id: connectionId, outcome: "401", credential_revision: held }),
+      callRecord({ outcome: "200", credential_revision: held }),
+    ]) {
+      expect((await reportCalls([record])).status).toBe(400);
+    }
+    expect(await streakOf(connectionId)).toBe(2);
+    expect(await journaledCalls(ctx, INTEGRATION)).toEqual([]);
   });
 
   it("DENY: a malformed or empty `credential_revision` is a 400 on both routes, counting nothing", async () => {
@@ -979,7 +1170,7 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
     expect(await streakOf(connectionId)).toBe(0);
   });
 
-  it("upstream-success resets nothing once the run's actor can no longer reach the connection", async () => {
+  it("a journaled 2xx resets nothing once the run's actor can no longer reach the connection", async () => {
     await seedIntegration(INTEGRATION, true);
     const colleague = await memberContext(ctx, "member");
     const connectionId = await seedConnection(INTEGRATION, {
@@ -1000,7 +1191,7 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
     expect(await streakOf(connectionId)).toBe(2);
   });
 
-  it("upstream-success from a run with no actor resets nothing", async () => {
+  it("a run with no actor journals nothing and resets nothing", async () => {
     await seedIntegration(INTEGRATION, true);
     const connectionId = await seedConnection(INTEGRATION);
     await bindConnectionsToRun(runId, { [INTEGRATION]: [connectionId] });
@@ -1017,6 +1208,74 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
     const res = await reportSuccess(connectionId, held, signRunToken(actorless.id));
     expect(res.status).toBe(204);
     expect(await streakOf(connectionId)).toBe(2);
+    expect(await journaledCalls(ctx, INTEGRATION)).toEqual([]);
+  });
+
+  describe("integration-calls — required_scopes (step-up demand)", () => {
+    const report = (connectionId: string, scopes: string[], runToken = token) =>
+      reportCalls(
+        [callRecord({ connection_id: connectionId, outcome: "403", required_scopes: scopes })],
+        runToken,
+      );
+    afterEach(drainJournal);
+    // A step-up demand lands only on an OAuth2 connection: one with a minting client (`clientRef`).
+    it("records the demand on the connection and stamps the run's metadata", async () => {
+      await seedIntegration(INTEGRATION, true);
+      const connectionId = await seedConnection(INTEGRATION, undefined, "test-client");
+      await bindConnectionsToRun(runId, { [INTEGRATION]: [connectionId] });
+
+      expect((await report(connectionId, ["mail.send"])).status).toBe(204);
+      expect(await requestedScopesOf(connectionId)).toEqual(["mail.send"]);
+      expect(await runMetadata(runId)).toMatchObject({
+        scope_requests: [
+          { integration_id: INTEGRATION, connection_id: connectionId, scopes: ["mail.send"] },
+        ],
+      });
+
+      // A later report replaces the connection's entry: one per connection.
+      await report(connectionId, ["mail.read"]);
+      expect(await runMetadata(runId)).toMatchObject({
+        scope_requests: [{ connection_id: connectionId, scopes: ["mail.send", "mail.read"] }],
+      });
+    });
+
+    it("records nothing once the run's actor can no longer reach the connection", async () => {
+      await seedIntegration(INTEGRATION, true);
+      const colleague = await memberContext(ctx, "member");
+      const connectionId = await seedConnection(
+        INTEGRATION,
+        { userId: colleague.user.id, shared: true },
+        "test-client",
+      );
+      await bindConnectionsToRun(runId, { [INTEGRATION]: [connectionId] });
+      await db
+        .delete(integrationConnectionShares)
+        .where(eq(integrationConnectionShares.connectionId, connectionId));
+
+      expect((await report(connectionId, ["mail.send"])).status).toBe(204);
+      expect(await requestedScopesOf(connectionId)).toEqual([]);
+      expect((await runMetadata(runId)) ?? {}).not.toHaveProperty("scope_requests");
+    });
+
+    it("DENY: a misplaced or malformed required_scopes is a 400, recording nothing", async () => {
+      await seedIntegration(INTEGRATION, true);
+      const connectionId = await seedConnection(INTEGRATION, undefined, "test-client");
+      await bindConnectionsToRun(runId, { [INTEGRATION]: [connectionId] });
+      const demand = (required_scopes: string[]) =>
+        callRecord({ connection_id: connectionId, outcome: "403", required_scopes });
+
+      const bodies = [
+        // Wrong placement: a non-403 outcome, or no connection.
+        callRecord({ connection_id: connectionId, outcome: "200", required_scopes: ["mail.send"] }),
+        callRecord({ outcome: "403", required_scopes: ["mail.send"] }),
+        // Bad list: empty, an invalid token, 21 items.
+        demand([]),
+        demand(["not a scope"]),
+        demand(Array.from({ length: 21 }, (_, i) => `s${i}`)),
+      ];
+      for (const body of bodies) expect((await reportCalls([body])).status).toBe(400);
+      expect(await requestedScopesOf(connectionId)).toEqual([]);
+    });
   });
 
   it("a 401 on a credential the connection no longer holds is not counted: 200 with the current one", async () => {
@@ -1047,24 +1306,205 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
     expect(await streakOf(connectionId)).toBe(1);
   });
 
-  it("DENY: upstream-success for a connection the run did not bind is a 400", async () => {
+  it("DENY: a record naming a connection the run did not bind refuses the whole batch", async () => {
     await seedIntegration(INTEGRATION, true);
     const connectionId = await seedConnection(INTEGRATION);
-    await db
-      .update(integrationConnections)
-      .set({ refreshFailureCount: 2 })
-      .where(eq(integrationConnections.id, connectionId));
+    await setStreak(connectionId, 2);
 
-    const res = await app.request(
-      `/internal/integration-credentials/${INTEGRATION}/upstream-success?connection_id=${connectionId}`,
-      { method: "POST", headers: { Authorization: `Bearer ${token}` } },
-    );
+    const res = await reportCalls([
+      callRecord(),
+      callRecord({ connection_id: connectionId, credential_revision: "0123456789abcdef" }),
+    ]);
     expect(res.status).toBe(400);
-    const [row] = await db
-      .select({ count: integrationConnections.refreshFailureCount })
-      .from(integrationConnections)
-      .where(eq(integrationConnections.id, connectionId));
-    expect(row!.count).toBe(2);
+    const problem = (await res.json()) as { code: string; param: string };
+    expect(problem.code).toBe("connection_not_in_run");
+    expect(problem.param).toBe("calls[1].connection_id");
+    expect(await streakOf(connectionId)).toBe(2);
+    expect(await journaledCalls(ctx, INTEGRATION)).toEqual([]);
+  });
+
+  describe("POST /internal/integration-calls — the journal", () => {
+    afterEach(drainJournal);
+
+    it("journals every record with what the run names: space, actor, owner, run, run_token", async () => {
+      await seedIntegration(INTEGRATION, true);
+      const connectionId = await seedConnection(INTEGRATION);
+      await bindConnectionsToRun(runId, { [INTEGRATION]: [connectionId] });
+
+      const res = await reportCalls([
+        callRecord({
+          connection_id: connectionId,
+          method: "POST",
+          outcome: "201",
+          duration_ms: 42,
+        }),
+        callRecord({ host: "{{tenant}}.example.com", outcome: "upstream_timeout" }),
+      ]);
+      expect(res.status).toBe(204);
+
+      const rows = await journaledCalls(ctx, INTEGRATION);
+      expect(rows.map(({ id: _, createdAt: __, ...row }) => row)).toEqual([
+        {
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          connectionId,
+          integrationId: INTEGRATION,
+          ownerType: "user",
+          ownerId: ctx.user.id,
+          actorType: "user",
+          actorId: ctx.user.id,
+          apiKeyId: null,
+          authMethod: "run_token",
+          runId,
+          chatSessionId: null,
+          method: "POST",
+          host: "api.example.com",
+          outcome: "201",
+          durationMs: 42,
+          requestId: null,
+          calledAt: new Date(STARTED_AT),
+          callId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+        },
+        {
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          connectionId: null,
+          integrationId: INTEGRATION,
+          ownerType: null,
+          ownerId: null,
+          actorType: "user",
+          actorId: ctx.user.id,
+          apiKeyId: null,
+          authMethod: "run_token",
+          runId,
+          chatSessionId: null,
+          method: "GET",
+          host: "{{tenant}}.example.com",
+          outcome: "upstream_timeout",
+          durationMs: 7,
+          requestId: null,
+          calledAt: new Date(STARTED_AT),
+          callId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+        },
+      ]);
+    });
+
+    it("stores a batch sent twice once: (run, call_id) is the key", async () => {
+      await seedIntegration(INTEGRATION, true);
+      const batch = [callRecord(), callRecord({ outcome: "404" })];
+
+      expect((await reportCalls(batch)).status).toBe(204);
+      await drainJournal();
+      expect((await reportCalls(batch)).status).toBe(204);
+
+      const rows = await journaledCalls(ctx, INTEGRATION);
+      expect(rows.map((row) => row.outcome)).toEqual(["200", "404"]);
+    });
+
+    it("DENY: a record without its call_id or start, or with a malformed one, refuses the batch", async () => {
+      await seedIntegration(INTEGRATION, true);
+      const { call_id: _id, ...noId } = callRecord();
+      const { called_at: _at, ...noStart } = callRecord();
+
+      for (const bad of [
+        noId,
+        noStart,
+        callRecord({ call_id: "not-a-uuid" }),
+        callRecord({ called_at: "yesterday" }),
+      ]) {
+        expect((await reportCalls([callRecord(), bad])).status).toBe(400);
+      }
+      expect(await journaledCalls(ctx, INTEGRATION)).toEqual([]);
+    });
+
+    it("DENY: an integration the run did not freeze refuses the whole batch", async () => {
+      await seedIntegration(INTEGRATION, true);
+      await seedIntegration(OTHER_INTEGRATION, true);
+
+      const res = await reportCalls([
+        callRecord(),
+        callRecord({ integration_id: OTHER_INTEGRATION }),
+      ]);
+      expect(res.status).toBe(400);
+      const problem = (await res.json()) as { code: string; param: string };
+      expect(problem.code).toBe("invalid_request");
+      expect(problem.param).toBe("calls[1].integration_id");
+      expect(await journaledCalls(ctx, INTEGRATION)).toEqual([]);
+      expect(await journaledCalls(ctx, OTHER_INTEGRATION)).toEqual([]);
+    });
+
+    it("journals the calls of a run whose integration was switched off and dropped from the draft after launch", async () => {
+      await seedIntegration(INTEGRATION, true);
+      const connectionId = await seedConnection(INTEGRATION);
+      await bindConnectionsToRun(runId, { [INTEGRATION]: [connectionId] });
+      await deactivatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, INTEGRATION);
+      await db
+        .update(packages)
+        .set({ draftManifest: buildAgentManifest([]) })
+        .where(eq(packages.id, AGENT));
+
+      const res = await reportCalls([
+        callRecord({ connection_id: connectionId, outcome: "999" }),
+        callRecord({ outcome: "upstream_unreachable" }),
+      ]);
+      expect(res.status).toBe(204);
+      const rows = await journaledCalls(ctx, INTEGRATION);
+      expect(rows.map((row) => [row.connectionId, row.outcome])).toEqual([
+        [connectionId, "999"],
+        [null, "upstream_unreachable"],
+      ]);
+    });
+
+    it("journals a local MCP operation with no host", async () => {
+      await seedIntegration(INTEGRATION, true);
+
+      const res = await reportCalls([callRecord({ method: "POST", host: null })]);
+      expect(res.status).toBe(204);
+      const rows = await journaledCalls(ctx, INTEGRATION);
+      expect(rows.map((row) => [row.method, row.host, row.outcome])).toEqual([
+        ["POST", null, "200"],
+      ]);
+    });
+
+    it("DENY: a body out of bounds is a 400 and journals nothing", async () => {
+      await seedIntegration(INTEGRATION, true);
+
+      const tooMany = Array.from({ length: 101 }, () => callRecord());
+      for (const calls of [
+        tooMany,
+        [],
+        [callRecord({ org_id: ctx.orgId })],
+        [callRecord({ outcome: "upstream_refused" })],
+        [callRecord({ outcome: "20" })],
+        [callRecord({ outcome: "2000" })],
+        [callRecord({ method: "G".repeat(2049) })],
+        [callRecord({ host: "a".repeat(2049) })],
+        [callRecord({ host: "" })],
+        [callRecord({ host: "api.example.com/path with space" })],
+        [callRecord({ method: "GET /" })],
+        [callRecord({ duration_ms: -1 })],
+      ]) {
+        expect((await reportCalls(calls)).status).toBe(400);
+      }
+      expect((await reportCalls(Array.from({ length: 100 }, () => callRecord()))).status).toBe(204);
+      expect(await journaledCalls(ctx, INTEGRATION)).toHaveLength(100);
+    });
+
+    it("DENY: no run token is a 401, a run no longer running is a 403", async () => {
+      await seedIntegration(INTEGRATION, true);
+      expect((await reportCalls([callRecord()], null)).status).toBe(401);
+      expect((await reportCalls([callRecord()], "not-a-run-token")).status).toBe(401);
+
+      const finished = await seedRun({
+        packageId: AGENT,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+        status: "success",
+      });
+      expect((await reportCalls([callRecord()], signRunToken(finished.id))).status).toBe(403);
+      expect(await journaledCalls(ctx, INTEGRATION)).toEqual([]);
+    });
   });
 });
 

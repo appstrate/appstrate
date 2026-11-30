@@ -24,7 +24,14 @@ import {
   type Model,
 } from "@appstrate/runner-pi";
 import type { ModelInputModality } from "@appstrate/core/module";
-import { buildPiModel } from "@appstrate/runner-pi/pi-model";
+import type { TokenUsage } from "@appstrate/core/token-usage";
+import {
+  addRequestUsage,
+  buildPiModel,
+  piTokenCounts,
+  resolvePiContextWindow,
+  type PiTokenCounts,
+} from "@appstrate/runner-pi/pi-model";
 import type { OrgModel } from "../llm.ts";
 import { UNKNOWN_INPUT_MODALITIES } from "../file-input.ts";
 
@@ -43,6 +50,8 @@ interface PiChatModelBindingBase {
   model: Model<Api>;
   /** AuthStorage key: the model's Pi provider key. */
   provider: string;
+  /** The row declares no window: {@link model} runs on `buildPiModel`'s fallback. */
+  windowAssumed?: true;
 }
 
 export interface PiProxyModelBinding extends PiChatModelBindingBase {
@@ -68,6 +77,44 @@ export interface PiOAuthModelBinding extends PiChatModelBindingBase {
 }
 
 export type ResolvedPiChatModelBinding = PiProxyModelBinding | PiOAuthModelBinding;
+
+/** Who a chat usage row is attributed to. */
+export type ChatUsageOwner = Pick<
+  ChatUsageRecord,
+  "orgId" | "userId" | "chatSessionId" | "presetId"
+>;
+
+/**
+ * The usage row of the provider requests a binding made, each request in the tier band it was
+ * priced at. Null when llm-proxy meters the binding itself, or when the requests spent nothing.
+ */
+export function inlineUsageRecord(
+  binding: ResolvedPiChatModelBinding,
+  owner: ChatUsageOwner,
+  requests: readonly Partial<PiTokenCounts>[],
+  durationMs: number,
+): Omit<ChatUsageRecord, "credentialId"> | null {
+  if (binding.metering.kind !== "inline") return null;
+  const { cost } = binding.metering;
+  const usage = requests.reduce<TokenUsage>(
+    (total, request) => addRequestUsage(total, request, cost),
+    {},
+  );
+  const { input, output, cacheRead, cacheWrite } = piTokenCounts(usage);
+  if (input + output + cacheRead + cacheWrite === 0) return null;
+  return {
+    ...owner,
+    modelId: binding.model.id,
+    apiShape: binding.model.api as ChatUsageRecord["apiShape"],
+    inputTokens: input,
+    outputTokens: output,
+    cacheReadTokens: cacheRead,
+    cacheWriteTokens: cacheWrite,
+    ...(usage.tiers ? { tiers: usage.tiers } : {}),
+    cost,
+    durationMs,
+  };
+}
 
 /**
  * Chat already resolves one concrete model before entering Pi. The targeted
@@ -132,6 +179,9 @@ export function createPiProxyModelBinding(args: {
   return {
     authMode: "proxy",
     model,
+    ...(resolvePiContextWindow(args.model.contextWindow).assumed
+      ? { windowAssumed: true as const }
+      : {}),
     provider: model.provider,
     runtimeApiKey: "proxy",
     authExtension: createPiProxyAuthExtension(args.mintBearer),
@@ -158,6 +208,9 @@ export function createPiOAuthModelBinding(
   return {
     authMode: "oauth2",
     model: piModel,
+    ...(resolvePiContextWindow(model.contextWindow).assumed
+      ? { windowAssumed: true as const }
+      : {}),
     provider: piModel.provider,
     runtimeApiKey: model.accessToken,
     metering: { kind: "inline", cost: model.cost },

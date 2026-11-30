@@ -4,6 +4,8 @@ import { packageSourceValues } from "@appstrate/db/schema";
 import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
 import { APPEARANCE_PROPERTIES, INACTIVE_REQUIRED_INTEGRATIONS } from "../schemas.ts";
+import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
+import { DEFAULT_PACKAGE_HINT_LIMIT } from "../../services/space-packages.ts";
 import {
   agentPackageIdParam,
   connectionActionsSchema,
@@ -30,6 +32,34 @@ import {
   shareableSpacesSchema,
 } from "./integrations.ts";
 
+/**
+ * A capped list of `/api/me/context`, one envelope for every such list. Whole or withheld, never a
+ * prefix: past the cap `data` is empty, `truncated` is true, and `total` still counts every
+ * entry. `total` is always present and equals `data.length` when `truncated` is false.
+ */
+function cappedList(items: Record<string, unknown>, description: string) {
+  return {
+    type: "object",
+    description,
+    required: ["data", "truncated", "total"],
+    properties: {
+      data: {
+        type: "array",
+        description: "The entries, whole; empty when `truncated` is true.",
+        items,
+      },
+      truncated: {
+        type: "boolean",
+        description: `True when more than ${DEFAULT_PACKAGE_HINT_LIMIT} entries exist and \`data\` was withheld.`,
+      },
+      total: {
+        type: "integer",
+        description: "How many entries there are, listed or withheld.",
+      },
+    },
+  };
+}
+
 /** One connection on the account surface, as the list (`GET /api/me/connections`) returns it. */
 const meConnectionEntrySchema = {
   type: "object",
@@ -38,8 +68,11 @@ const meConnectionEntrySchema = {
     "kind",
     "label",
     "scopes_granted",
+    "requested_scopes",
     "connected_at",
     "needs_reconnection",
+    "needs_reconnection_cause",
+    "needs_reconnection_at",
     "expiresAt",
     "identity",
     "auth_key",
@@ -47,6 +80,7 @@ const meConnectionEntrySchema = {
     "shared_spaces",
     "allowed_actions",
     "shareable_spaces",
+    "reconnect_space_id",
     "reused_by_agents",
     "locked_by",
     "org",
@@ -58,8 +92,15 @@ const meConnectionEntrySchema = {
     kind: { type: "string", enum: ["integration"] },
     label: { type: "string" },
     scopes_granted: { type: "array", items: { type: "string" } },
+    requested_scopes: {
+      type: "array",
+      items: { type: "string" },
+      description:
+        "The scopes a server asked for (HTTP 403 `insufficient_scope`) that the connection does not hold; empty when none. Granted by reconnecting with them (`initiateIntegrationConnect` with `connection_id` and `scopes`).",
+    },
     connected_at: { type: "string", format: "date-time" },
     needs_reconnection: { type: "boolean" },
+    ...NEEDS_RECONNECTION_RECORD_PROPERTIES,
     expiresAt: {
       oneOf: [{ type: "string", format: "date-time" }, { type: "null" }],
     },
@@ -83,6 +124,11 @@ const meConnectionEntrySchema = {
     },
     allowed_actions: connectionActionsSchema,
     shareable_spaces: shareableSpacesSchema,
+    reconnect_space_id: {
+      type: ["string", "null"],
+      description:
+        "The space of `org` to start its renewal in (`X-Space-Id` of `POST /api/integrations/{packageId}/auths/{authKey}/connect/session` with `connection_id`): one where the caller holds `integrations:connect`, the integration is placed, and the connection serves. Its own or origin space is preferred. The current connect manifest must declare the auth method. An OAuth method needs a client usable at the connection's scope or support for automatic client provisioning. `null` exactly when `allowed_actions` lacks `reconnect`.",
+    },
     locked_by: lockedBySchema,
     org: {
       type: "object",
@@ -120,6 +166,7 @@ export const mePaths = {
   "/api/me/orgs": {
     get: {
       operationId: "listMyOrgs",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Profile"],
       summary: "List orgs the authenticated caller belongs to",
       description:
@@ -198,6 +245,7 @@ export const mePaths = {
   "/api/me/connections": {
     get: {
       operationId: "listMyConnections",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Profile"],
       summary: "List the caller's connections across every org/space",
       description:
@@ -257,9 +305,12 @@ export const mePaths = {
     put: {
       ...connectionShareAllSpacesOperation,
       operationId: "setMeConnectionShareAllSpaces",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Me"],
       summary: "Share an owned connection with current and future team spaces",
       parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XViewAs" },
         {
           name: "connectionId",
           in: "path",
@@ -267,11 +318,20 @@ export const mePaths = {
           schema: { type: "string", format: "uuid" },
         },
       ],
+      responses: {
+        ...connectionShareAllSpacesOperation.responses,
+        "400": {
+          $ref: "#/components/responses/ViewAsRefused",
+          description: "Invalid sharing request, or a refused persona switch.",
+        },
+        "401": { $ref: "#/components/responses/Unauthorized" },
+      },
     },
   },
   "/api/me/connections/{connectionId}/shares/{spaceId}": {
     put: {
       operationId: "shareMyConnection",
+      "x-appstrate-space": { kind: "target", parameter: "spaceId" },
       tags: ["Profile"],
       summary: "Share one of the caller's connections into a space",
       description:
@@ -313,6 +373,7 @@ export const mePaths = {
     },
     delete: {
       operationId: "unshareMyConnection",
+      "x-appstrate-space": { kind: "target", parameter: "spaceId" },
       tags: ["Profile"],
       summary: "Withdraw one of the caller's connections from a space",
       description:
@@ -524,6 +585,7 @@ export const mePaths = {
   "/api/me/connections/{connectionId}/delete-impact": {
     get: {
       operationId: "getMyConnectionDeleteImpact",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Profile"],
       summary: "The caller's pins and schedules a connection delete would rewrite",
       description:
@@ -639,6 +701,7 @@ export const mePaths = {
   "/api/me/connections/{connectionId}": {
     patch: {
       operationId: "updateMyConnection",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Profile"],
       summary: "Rename one of the caller's own connections",
       description:
@@ -682,6 +745,7 @@ export const mePaths = {
     },
     delete: {
       operationId: "deleteMyConnection",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Profile"],
       summary: "Delete one of the caller's own connections (destructive)",
       description:
@@ -741,6 +805,7 @@ export const mePaths = {
   "/api/me/connections/{connectionId}/handoff": {
     get: {
       operationId: "getMyConnectionHandoff",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Profile"],
       summary: "What is due on the target when this connection is deleted",
       description:
@@ -794,7 +859,8 @@ export const mePaths = {
         "direct API/MCP callers — so an agent can prefer already-connected integrations and " +
         "respect the caller's role (operations beyond it 403 at invoke time). The space is " +
         "the one the credential (API key, token) is bound to — an `X-Space-Id` naming another " +
-        "is refused — else the one `X-Space-Id` names; with neither the request is a 400.",
+        "is refused — else the one `X-Space-Id` names. With neither, the answer holds `user` " +
+        "and `org` alone: every other field belongs to one space.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -807,19 +873,17 @@ export const mePaths = {
             "application/json": {
               schema: {
                 type: "object",
-                required: [
-                  "user",
-                  "org",
-                  "space",
-                  "connections",
-                  "recent_runs",
-                  "agents",
-                  "agents_truncated",
-                  "agents_total",
-                  "skills",
-                  "skills_truncated",
-                  "skills_total",
-                ],
+                required: ["user", "org"],
+                // The space-level part comes whole or not at all.
+                dependentRequired: {
+                  space: [
+                    "connections",
+                    "connectable_integrations",
+                    "recent_runs",
+                    "agents",
+                    "skills",
+                  ],
+                },
                 properties: {
                   user: {
                     type: "object",
@@ -832,24 +896,22 @@ export const mePaths = {
                   },
                   org: {
                     type: "object",
-                    required: ["id", "role"],
+                    required: ["id", "role", "name", "slug"],
                     properties: {
                       id: { type: "string" },
                       role: {
                         type: "string",
                         enum: ["owner", "admin", "member", "guest", "end_user"],
                       },
-                      name: {
-                        type: ["string", "null"],
-                        description: "Human-readable organization name.",
-                      },
-                      slug: { type: ["string", "null"], description: "Organization slug." },
+                      name: { type: "string", description: "Human-readable organization name." },
+                      slug: { type: "string", description: "Organization slug." },
                     },
                   },
                   space: {
                     type: "object",
                     description:
-                      "The space this request resolved to. Every list in this payload is " +
+                      "The space this request resolved to, absent when it named none (as is " +
+                      "every list). Every list in this payload is " +
                       "scoped to it. An empty list means nothing of that kind is available to " +
                       "this caller in this space, this is not the space you meant, or the " +
                       "caller's permissions do not cover that list.",
@@ -865,6 +927,16 @@ export const mePaths = {
                       },
                     },
                   },
+                  connectable_integrations: cappedList(
+                    { type: "string" },
+                    "Ids of the integrations active in the current space that the caller has not " +
+                      "connected and for which a connect flow can start (an `oauth2` auth needs a " +
+                      "usable client), sorted by id. One whose only connection needs " +
+                      "reconnection is not listed: it stays in `connections`, flagged " +
+                      "`needs_reconnection`. Empty unless the caller holds `integrations:read` and " +
+                      "`integrations:connect`; one whose member connections the space blocks is " +
+                      "listed only under `integrations:configure`.",
+                  ),
                   recent_runs: {
                     type: "array",
                     description:
@@ -896,6 +968,7 @@ export const mePaths = {
                         "name",
                         "source",
                         "active",
+                        "via",
                         "connections",
                       ],
                       properties: {
@@ -906,6 +979,12 @@ export const mePaths = {
                           type: "boolean",
                           description:
                             "Whether the integration is active in this space. False: the caller holds a connection usable here, but a run binds nothing of the integration until it is activated (or offered to the organization) here; `version` and `default_tools` are then absent.",
+                        },
+                        via: {
+                          type: ["string", "null"],
+                          enum: ["home", "shared", "system", "organization", null],
+                          description:
+                            "Why the integration is placed in this space (`PackagePlacement.via`, one definition for the library, the integration sheet and this list); `null` when it is not placed here: the caller holds a connection usable here, but the integration itself does not reach this space.",
                         },
                         connections: {
                           type: "array",
@@ -959,15 +1038,8 @@ export const mePaths = {
                       },
                     },
                   },
-                  agents: {
-                    type: "array",
-                    description:
-                      "Agents ACTIVE in the current space (capped), each with the required " +
-                      "integrations that keep it from launching here. Only " +
-                      "present when the caller holds the `agents:run` permission; empty otherwise. " +
-                      "When `agents_truncated` is true, the full list is reachable via the " +
-                      "`listAgents` operation.",
-                    items: {
+                  agents: cappedList(
+                    {
                       type: "object",
                       required: [
                         "packageId",
@@ -1010,25 +1082,13 @@ export const mePaths = {
                         source: { type: "string", enum: [...packageSourceValues] },
                       },
                     },
-                  },
-                  agents_truncated: {
-                    type: "boolean",
-                    description:
-                      "True when the agent list was capped (full list via `listAgents`).",
-                  },
-                  agents_total: {
-                    type: "integer",
-                    description: "Total active agents before the cap.",
-                  },
-                  skills: {
-                    type: "array",
-                    description:
-                      "Skills the caller could attach to an agent in the current space " +
-                      "(capped). A catalogue read, not a runnable hint: only present when the " +
-                      "caller holds the `skills:read` permission; empty otherwise. Skills are not run directly — declare them under an agent " +
-                      "manifest's `dependencies.skills`. When `skills_truncated` is true, the " +
-                      "full list is reachable via the `listSkills` operation.",
-                    items: {
+                    "Agents ACTIVE in the current space, ordered by id, each with the required " +
+                      "integrations that keep it from launching here. Empty unless the " +
+                      "caller holds the `agents:run` permission. The full list " +
+                      "is the `listAgents` operation (the MCP `search` tool finds them by keyword).",
+                  ),
+                  skills: cappedList(
+                    {
                       type: "object",
                       required: [
                         "packageId",
@@ -1069,16 +1129,13 @@ export const mePaths = {
                         source: { type: "string", enum: [...packageSourceValues] },
                       },
                     },
-                  },
-                  skills_truncated: {
-                    type: "boolean",
-                    description:
-                      "True when the skill list was capped (full list via `listSkills`).",
-                  },
-                  skills_total: {
-                    type: "integer",
-                    description: "Total active skills before the cap.",
-                  },
+                    "Skills the caller could attach to an agent in the current space, ordered by " +
+                      "id. A catalogue read, not a runnable hint: empty unless the caller " +
+                      "holds the `skills:read` permission. Skills are not run " +
+                      "directly: declare them under an agent manifest's `dependencies.skills`. The " +
+                      "full list is the `listSkills` operation (the MCP `search` tool finds them " +
+                      "by keyword).",
+                  ),
                 },
               },
               example: {
@@ -1095,6 +1152,7 @@ export const mePaths = {
                     name: "Gmail",
                     source: "own",
                     active: true,
+                    via: "system",
                     connections: [
                       {
                         id: "conn_1",
@@ -1110,6 +1168,7 @@ export const mePaths = {
                     name: "ClickUp",
                     source: "shared",
                     active: true,
+                    via: "organization",
                     connections: [
                       {
                         id: "conn_2",
@@ -1121,6 +1180,11 @@ export const mePaths = {
                     ],
                   },
                 ],
+                connectable_integrations: {
+                  data: ["@appstrate/slack"],
+                  truncated: false,
+                  total: 1,
+                },
                 recent_runs: [
                   {
                     packageId: "@appstrate/triage",
@@ -1130,33 +1194,37 @@ export const mePaths = {
                     error: "Gmail token expired",
                   },
                 ],
-                agents: [
-                  {
-                    packageId: "@appstrate/triage",
-                    display_name: "Inbox Triage",
-                    description: "Sorts and labels incoming email.",
-                    takes_input: false,
-                    inactive_required_integrations: [],
-                    published: true,
-                    home_writable: false,
-                    source: "system",
-                  },
-                ],
-                agents_truncated: false,
-                agents_total: 1,
-                skills: [
-                  {
-                    packageId: "@appstrate/web-research",
-                    display_name: "Web Research",
-                    description: "Multi-source web search and synthesis.",
-                    version: "1.2.0",
-                    published: true,
-                    home_writable: false,
-                    source: "system",
-                  },
-                ],
-                skills_truncated: false,
-                skills_total: 1,
+                agents: {
+                  data: [
+                    {
+                      packageId: "@appstrate/triage",
+                      display_name: "Inbox Triage",
+                      description: "Sorts and labels incoming email.",
+                      takes_input: false,
+                      inactive_required_integrations: [],
+                      published: true,
+                      home_writable: false,
+                      source: "system",
+                    },
+                  ],
+                  truncated: false,
+                  total: 1,
+                },
+                skills: {
+                  data: [
+                    {
+                      packageId: "@appstrate/web-research",
+                      display_name: "Web Research",
+                      description: "Multi-source web search and synthesis.",
+                      version: "1.2.0",
+                      published: true,
+                      home_writable: false,
+                      source: "system",
+                    },
+                  ],
+                  truncated: false,
+                  total: 1,
+                },
               },
             },
           },

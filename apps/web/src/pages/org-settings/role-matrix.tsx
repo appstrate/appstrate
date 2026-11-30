@@ -8,7 +8,7 @@
 import { useTranslation } from "react-i18next";
 import { PermissionMark } from "../../components/permission-mark";
 import { PermissionMatrix } from "../../components/permission-matrix";
-import { spaceRoleLabel, useRoleVocabulary, type RoleObject } from "../../hooks/use-roles";
+import { catalogRoleLabel, useRoleVocabulary, type RoleObject } from "../../hooks/use-roles";
 import {
   groupPermissionsByResource,
   permissionLabel,
@@ -19,12 +19,14 @@ export function RoleMatrix({ roles }: { roles: RoleObject[] }) {
   const { t } = useTranslation(["settings", "common"]);
   const { data: vocabulary } = useRoleVocabulary();
 
-  // Rows: the catalog once loaded; before that every permission some role holds (admin holds the lot).
+  // Rows: the catalog once loaded; before that every permission some role holds (admin holds the
+  // lot). The Studio is its own last row, read from `shows_studio`.
   const permissions = vocabulary
     ? vocabulary.flatMap((group) => group.permissions.map((entry) => entry.permission))
     : [...new Set(roles.flatMap((role) => role.permissions))].sort();
   const columnKey = (role: RoleObject) => role.id ?? role.key;
   const held = new Map(roles.map((role) => [columnKey(role), new Set(role.permissions)]));
+  const showsStudio = new Map(roles.map((role) => [columnKey(role), role.shows_studio]));
   const firstCustom = roles.find((role) => role.kind === "custom");
 
   return (
@@ -37,18 +39,34 @@ export function RoleMatrix({ roles }: { roles: RoleObject[] }) {
         firstHeader={t("roles.matrixPermission")}
         columns={roles.map((role) => ({
           key: columnKey(role),
-          label: spaceRoleLabel(role, t) ?? role.name,
+          label: catalogRoleLabel(role, t),
           dividerBefore: role === firstCustom,
         }))}
-        groups={groupPermissionsByResource(permissions).map(([resource, group]) => ({
-          label: permissionResourceLabel(resource, t),
-          rows: group.map((permission) => ({
-            key: permission,
-            label: permissionLabel(permission, t),
-            title: permission,
-            cell: (column) => <PermissionMark granted={held.get(column)!.has(permission)} />,
+        groups={[
+          ...groupPermissionsByResource(permissions).map(([resource, group]) => ({
+            label: permissionResourceLabel(resource, t),
+            rows: group.map((permission) => ({
+              key: permission,
+              label: permissionLabel(permission, t),
+              title: permission,
+              cell: (column: string) => (
+                <PermissionMark granted={held.get(column)!.has(permission)} />
+              ),
+            })),
           })),
-        }))}
+          {
+            label: t("products.studio", { ns: "common" }),
+            rows: [
+              {
+                key: "shows_studio",
+                label: t("roles.showsStudio"),
+                cell: (column: string) => (
+                  <PermissionMark granted={showsStudio.get(column) === true} />
+                ),
+              },
+            ],
+          },
+        ]}
       />
     </div>
   );

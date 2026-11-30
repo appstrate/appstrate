@@ -3,17 +3,17 @@
 /**
  * The space an action naming no space acts in, chosen where the action is (`useSpaceAction`'s
  * `choose`): its own trigger opens a menu of the spaces it may act in, under a label naming the
- * deed (« Créer dans… »). The catalogue's « Ajouter à… » (`CatalogueAddButton`) is the same menu
+ * deed (« Créer dans… »); an entry of a menu opens them as its sub-menu, which its own words name
+ * (a level of the sheet on a phone). The catalogue's « Ajouter à… » (`CatalogueAddButton`) is the same menu
  * as a menu of checkboxes: each entry says whether the deed is done there, and a click undoes it
  * where it may be undone. One click on a space acts; nothing else is asked.
  */
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -34,17 +34,14 @@ interface SpaceEntryState {
 
 type EntryStates = (spaceId: string) => SpaceEntryState;
 
-/** The menu's body: its label, then one entry per space. */
+/** One entry per space. */
 function SpaceChoiceItems({ choice, states }: { choice: SpaceChoiceMenu; states?: EntryStates }) {
   return (
     <>
-      <DropdownMenuLabel className="text-muted-foreground text-xs font-medium">
-        {choice.label}
-      </DropdownMenuLabel>
       {choice.spaces.map((space) => {
         if (!states) {
           return (
-            <DropdownMenuItem key={space.id} onSelect={() => choice.onPick(space.id)}>
+            <DropdownMenuItem key={space.id} onClick={() => choice.onPick(space.id)}>
               <SpaceName space={space} size="md" className="flex-1" />
             </DropdownMenuItem>
           );
@@ -55,7 +52,8 @@ function SpaceChoiceItems({ choice, states }: { choice: SpaceChoiceMenu; states?
             key={space.id}
             checked={state.checked}
             disabled={state.disabled}
-            onSelect={() => choice.onPick(space.id)}
+            closeOnClick
+            onClick={() => choice.onPick(space.id)}
           >
             <SpaceName space={space} size="md" className="flex-1" />
             {state.note && (
@@ -69,7 +67,7 @@ function SpaceChoiceItems({ choice, states }: { choice: SpaceChoiceMenu; states?
 }
 
 /**
- * `children` (a button, a link) as the trigger of the menu of spaces when there is a choice;
+ * `children` (a button) as the trigger of the menu of spaces when there is a choice;
  * as they are otherwise. The trigger's own click does nothing then (`useSpaceAction`'s `run`).
  */
 export function SpaceChoiceDropdown({
@@ -79,16 +77,17 @@ export function SpaceChoiceDropdown({
 }: {
   choice: SpaceChoiceMenu | undefined;
   states?: EntryStates;
-  children: ReactNode;
+  children: ReactElement;
 }) {
-  if (!choice) return <>{children}</>;
+  if (!choice) return children;
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
+      <DropdownMenuTrigger render={children} />
       {/* A portal still bubbles through the React tree: a pick must not reach a row's own click. */}
       <DropdownMenuContent
         align="end"
         className="min-w-56"
+        title={choice.label}
         onClick={(event) => event.stopPropagation()}
       >
         <SpaceChoiceItems choice={choice} states={states} />
@@ -97,7 +96,7 @@ export function SpaceChoiceDropdown({
   );
 }
 
-/** A menu entry whose deed asks for the space first: a sub-menu of them, opened from the entry. */
+/** A menu entry whose deed asks for the space first: a sub-menu of them, named by the entry. */
 export function SpaceChoiceSubmenu({
   choice,
   trigger,

@@ -3,59 +3,30 @@
 import { $api, type paths } from "../api/client";
 import { ApiError } from "../api/errors";
 import { useInvalidatePaths } from "./use-invalidate-paths";
+import { MODEL_CACHE_PATHS } from "../lib/query-keys";
 import { rowToEntry } from "../lib/model-form-payload";
 import { refusalMessage } from "../lib/mutation-error";
 import type { ModelChoicePlan } from "../lib/model-choice";
 
-/** Where the models of a choice live: an organization key, or no key (each person's own). */
-interface ModelChoiceTarget {
-  credentialId: string | null;
-  /** The service, named on a model left to personal keys. */
-  providerId: string;
-}
-
-/** The key to mint first, in « Add a provider »: nothing else exists until the models are chosen. */
-export interface NewProviderCredential {
-  label: string;
-  providerId: string;
-  apiKey: string;
-  baseUrlOverride?: string;
-}
-
-export type ModelChoiceBody =
+type ModelChoiceBody =
   paths["/api/models/apply"]["post"]["requestBody"]["content"]["application/json"];
 
-/** The body of a choice (key, models added, switched back on, default, switched off); the server applies it in that order, in one transaction. */
+/** The body of a choice (models added, switched back on, switched off) in a configuration; the server applies it in one transaction. */
 export function modelChoiceBody(input: {
   plan: ModelChoicePlan;
-  target: ModelChoiceTarget;
-  newCredential?: NewProviderCredential;
+  configId: string;
 }): ModelChoiceBody {
-  const { plan, target, newCredential } = input;
-  const credential: ModelChoiceBody["credential"] = newCredential
-    ? {
-        label: newCredential.label,
-        providerId: newCredential.providerId,
-        api_key: newCredential.apiKey,
-        ...(newCredential.baseUrlOverride
-          ? { base_url_override: newCredential.baseUrlOverride }
-          : {}),
-      }
-    : target.credentialId
-      ? { id: target.credentialId }
-      : null;
+  const { plan, configId } = input;
   return {
-    credential,
-    ...(credential === null ? { providerId: target.providerId } : {}),
+    config_id: configId,
     add: plan.add.map(rowToEntry),
     enable: plan.grant.map((model) => model.id),
     disable: plan.withdraw.map((model) => model.id),
-    ...(plan.defaultModelId ? { default_model_id: plan.defaultModelId } : {}),
   };
 }
 
 /** A refused choice: nothing was written. */
-export interface ModelChoiceRefusal {
+interface ModelChoiceRefusal {
   /** The upstream ids the refusal names, one per refused entry. */
   failedModelIds: string[];
   /** What the server said of the first refusal it has a sentence for, else `null`. */
@@ -81,9 +52,7 @@ export function choiceRefusal(err: unknown, plan: ModelChoicePlan): ModelChoiceR
           ? (plan.grant[at]?.modelId ?? undefined)
           : list === "disable"
             ? (plan.withdraw[at]?.modelId ?? undefined)
-            : list === "default_model_id"
-              ? (plan.defaultModelId ?? undefined)
-              : undefined;
+            : undefined;
     if (!modelId) return null;
     failedModelIds.push(modelId);
     refusal ??= refusalMessage({
@@ -97,13 +66,12 @@ export function choiceRefusal(err: unknown, plan: ModelChoicePlan): ModelChoiceR
 
 /** Applies a choice in one write: all of it, or — refused — none of it. */
 export function useApplyModelChoice() {
-  const invalidate = useInvalidatePaths("/api/models", "/api/model-provider-credentials");
+  const invalidate = useInvalidatePaths(...MODEL_CACHE_PATHS);
   const mutation = $api.useMutation("post", "/api/models/apply", {
     meta: { errorHandledByCaller: true },
     onSuccess: invalidate,
   });
   const apply = (input: Parameters<typeof modelChoiceBody>[0]) =>
     mutation.mutateAsync({ body: modelChoiceBody(input) });
-  const applyBody = (body: ModelChoiceBody) => mutation.mutateAsync({ body });
-  return { apply, applyBody, isPending: mutation.isPending };
+  return { apply, isPending: mutation.isPending };
 }

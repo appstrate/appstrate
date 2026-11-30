@@ -41,7 +41,7 @@ export interface RefreshContext {
 /**
  * Error thrown by {@link performTokenRequest} when the token endpoint call fails.
  *
- * `kind` discriminates between three cases that callers MUST treat differently:
+ * `kind` discriminates between four cases that callers MUST treat differently:
  *
  * - `"revoked"`: the OAuth server answered `{ "error": "invalid_grant" }`
  *   (RFC 6749 §5.2) on `HTTP 400`, `HTTP 401` (mandated by §5.2 when client
@@ -51,7 +51,7 @@ export interface RefreshContext {
  *   `needsReconnection = true`.
  *
  * - `"transient"`: every other failure mode (network error, timeout, 5xx,
- *   non-JSON body, other 4xx, other OAuth error codes, a 2xx with neither
+ *   non-JSON body, other 4xx, unknown OAuth error codes, a 2xx with neither
  *   `access_token` nor `error`). The credential
  *   might still be valid — callers MUST NOT flag the connection, and should
  *   just fail the current request. Flagging on transient errors produces
@@ -62,6 +62,10 @@ export interface RefreshContext {
  * - `"client_rejected"`: the server rejected the client itself (`invalid_client`
  *   or `unauthorized_client`). The grant may be intact: callers MUST NOT flag
  *   the connection nor count it as a transient failure.
+ *
+ * - `"misconfigured"`: the request is wrong whatever the grant (`invalid_scope`,
+ *   `unsupported_grant_type`): a manifest or client defect. Same
+ *   treatment as `"client_rejected"`: never flag, never count.
  */
 export class RefreshError extends Error {
   constructor(
@@ -75,6 +79,7 @@ export class RefreshError extends Error {
      * `preserve-caught-error` cannot see custom classes, so this is on us.
      */
     options?: ErrorOptions,
+    public readonly oauthError?: string,
   ) {
     super(message, options);
     this.name = "RefreshError";
@@ -104,7 +109,7 @@ const PLATFORM_OWNED_PARAMS = [
 /**
  * Perform an OAuth2 token request (RFC 6749 §3.2) carrying `grant`: add the
  * `resource` and the client authentication, POST it, classify failures into
- * {@link RefreshError} (`revoked` / `client_rejected` / `transient`), and parse
+ * {@link RefreshError} (`revoked` / `client_rejected` / `misconfigured` / `transient`), and parse
  * the success body. `keepRefreshToken` is the token kept when the response omits
  * one. Table-specific concerns — which row to write back, `needsReconnection`
  * flips — stay in the caller so the wire mechanics stay isolated and reusable.
@@ -112,7 +117,7 @@ const PLATFORM_OWNED_PARAMS = [
 export async function performTokenRequest(
   ctx: RefreshContext,
   grant: Readonly<Record<string, string>>,
-  opts: { label: string; keepRefreshToken?: string },
+  opts: { label: string; keepRefreshToken?: string; requireTokenType?: boolean },
 ): Promise<RefreshExchangeResult> {
   // A malformed grant is a configuration fault, never a `RefreshError`: nothing is sent.
   if (!grant.grant_type) throw new Error(`${opts.label}: the grant carries no grant_type`);
@@ -179,7 +184,7 @@ export async function performTokenRequest(
   // caller's current token substituted: on a refresh that would persist the very
   // token it exists to replace and reset `needsReconnection` / the failure
   // streak on a dead credential.
-  const read = await readTokenResponse(response);
+  const read = await readTokenResponse(response, opts.requireTokenType);
   if (!read.ok) {
     throw new RefreshError(
       `${opts.label} failed: ${read.summary}`,
@@ -187,6 +192,7 @@ export async function performTokenRequest(
       read.status,
       read.body,
       read.cause === undefined ? undefined : { cause: read.cause },
+      read.error,
     );
   }
 

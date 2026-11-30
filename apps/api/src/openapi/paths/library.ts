@@ -60,8 +60,9 @@ const PACKAGES_EXAMPLE = {
       home_writable: true,
       home_deletable: true,
       home_shareable: true,
-      offered_to_org: false,
+      org_offer: null,
       org_offerable: true,
+      active_by_default: false,
       placements: [
         {
           space_id: "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -102,8 +103,9 @@ const PACKAGES_EXAMPLE = {
       home_writable: false,
       home_deletable: false,
       home_shareable: false,
-      offered_to_org: false,
+      org_offer: null,
       org_offerable: false,
+      active_by_default: true,
       placements: [
         {
           space_id: "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -143,6 +145,7 @@ const organizationLibraryPaths = {
   "/api/library": {
     get: {
       operationId: "getLibrary",
+      "x-appstrate-space": { kind: "aggregate" },
       tags: ["Library"],
       summary: "Organization library — the placement map, graded by caller",
       description:

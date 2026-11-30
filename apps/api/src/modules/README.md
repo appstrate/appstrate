@@ -377,7 +377,8 @@ to accept only their own half, so the wrong-mode call does not compile.
   free-tier policy and OIDC's per-client org policy are independent), so
   dispatching them first-match-wins would silently disable all but the first.
 - **Events** (`emitEvent`, broadcast-to-all): `onRunStatusChange`,
-  `onRunConnectionMissing`, `onOrgCreate`, `onOrgDelete`, `onOrgMemberRemove`.
+  `onRunConnectionMissing`, `onCredentialNeedsReconnection`, `onOrgCreate`, `onOrgDelete`,
+  `onOrgMemberRemove`.
   Handlers run for side effects only; errors in one handler are **isolated** and
   do not block others — that isolation is the difference from a broadcast hook.
 
@@ -481,7 +482,7 @@ const myModule: AppstrateModule = {
 
 **Ordering.** Strategies are tried in module load order (topological sort by `manifest.dependencies`). First non-null resolution wins. Core auth (API key + cookie) runs only when every strategy has returned `null`.
 
-**What a resolution sets on `c`.** Mirrors what core API-key auth sets: `user`, `orgId`, `orgSlug?`, `orgRole`, `authMethod`, `principalKind`, `spaceId`, `permissions` (as a string set), optional `endUser`. `principalKind` is REQUIRED and declares what the credential is — `"user"` (the platform user themselves, by any transport), `"delegate"` (an API key or a third-party OAuth client — the user's authority under a ceiling of its own, never their identity) or `"end_user"` (an external identity, set iff `endUser` is) — and it is what the personal-space, per-principal-grant and cross-organization gates read, they and nothing else (RBAC spec §7). The pipeline refuses a strategy that omits it or declares an unknown value rather than bucketing it. The three other inputs answer other questions: `authMethod === "api_key"` is read only about the key OBJECT itself (its space or org binding), `authMethod === "session"` only where the question IS the first-party cookie transport (a realm check, the platform-admin surfaces), and the optional `deferOrgResolution` only says WHEN org and permissions get resolved. None of the three is an identity signal. A resolution is inline or deferred (`AuthResolution` is a union): inline, `permissions` is its ceiling; deferred, it carries no `orgRole`, empty `permissions`, and its ceiling in `scopeCeiling`. Downstream middleware treats strategy-authenticated requests the same as API-key requests — org-context and permission-resolution middlewares are skipped because the strategy has already resolved everything.
+**What a resolution sets on `c`.** Mirrors what core API-key auth sets: `user`, `orgId`, `orgRole`, `authMethod`, `principalKind`, `spaceId`, `permissions` (as a string set), optional `endUser`. `principalKind` is REQUIRED and declares what the credential is — `"user"` (the platform user themselves, by any transport), `"delegate"` (an API key or a third-party OAuth client — the user's authority under a ceiling of its own, never their identity) or `"end_user"` (an external identity, set iff `endUser` is) — and it is what the personal-space, per-principal-grant and cross-organization gates read, they and nothing else (RBAC spec §7). The pipeline refuses a strategy that omits it or declares an unknown value rather than bucketing it. The three other inputs answer other questions: `authMethod === "api_key"` is read only about the key OBJECT itself (its space or org binding), `authMethod === "session"` only where the question IS the first-party cookie transport (a realm check, the platform-admin surfaces), and the optional `deferOrgResolution` only says WHEN org and permissions get resolved. None of the three is an identity signal. A resolution is inline or deferred (`AuthResolution` is a union): inline, `permissions` is its ceiling; deferred, it carries no `orgRole`, empty `permissions`, and its ceiling in `scopeCeiling`. Downstream middleware treats strategy-authenticated requests the same as API-key requests — org-context and permission-resolution middlewares are skipped because the strategy has already resolved everything.
 
 **`permissions` type.** `readonly string[]` at the contract layer (not the typed `Permission[]` union) to keep the core RBAC catalog out of `@appstrate/core`. Use permission strings that match core's `resource:action` vocabulary — `requirePermission()` guards will 403 on unknown strings at request time.
 
@@ -520,6 +521,40 @@ Applications embedding Appstrate headlessly that want an "admin dashboard" view 
 Modules that expose HTTP routes should also provide `openApiPaths()` (path items) and, if they use shared response/request shapes, `openApiComponentSchemas()` (component schemas) plus `openApiSchemas()` (Zod → OpenAPI registry entries for request-body validation). The loader merges contributions from every loaded module into the final spec; `scripts/verify-openapi.ts` replays the same merge at check time and flags any mismatch between declared paths and the baseline.
 
 Every operation `openApiPaths()` documents must be served by a terminal handler on a route your router mounts — a middleware alone does not serve, while an `ALL` prefix proxy (`router.all("/x/*", handler)`) serves everything beneath it. A sub-app attached with `mount()` does not serve (its handler is middleware to the route table): forward to it from a route handler instead, `router.all("/x/*", (c) => handler(c.req.raw))`. `registerPlatformApp()` (`apps/api/src/lib/platform-app.ts`) joins each documented operation onto its route's guards at boot and refuses to boot on one no route serves, since it would otherwise be published as needing no permission.
+
+An operation also declares how a caller selects its space. Mounted `requireSpaceContext()` or
+`markSpaceRescope("id", middleware)` supplies the request or path target automatically. A route
+inside a core request-space family inherits its guard, except on a public or run-authenticated door.
+For other routes, put `x-appstrate-space` on each OpenAPI operation alongside `operationId`.
+
+| Declaration                                                                                                                       | When to use it                                                                                                                                                             |
+| --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{ kind: "organization" }`                                                                                                        | The request takes no acting space, including account-owned and public endpoints.                                                                                           |
+| `{ kind: "request" }`                                                                                                             | A module enters the caller's request space itself.                                                                                                                         |
+| `{ kind: "target", parameter: "id" }`                                                                                             | A path parameter names the acting space. Use `source: "query"` or `"body"` for a parameter in that bag, and `optional: true` when its omission selects organization scope. |
+| `{ kind: "aggregate" }`                                                                                                           | The route reads the caller's reachable spaces. A space-bound dispatch confines that reach. For a conditional enrichment, `permission` names the grant that enables it.     |
+| `{ kind: "resource", source: "row" }`                                                                                             | The authorized row determines the space. Mount `withAuthorizedRow(loadAndAuthorize, act)` on the by-id route.                                                              |
+| `{ kind: "resource", source: "body", parameter: "spaceId", level_parameter: "level", space_level: "space" }`                      | A discriminated body chooses an organization-level or space-level resource.                                                                                                |
+| `{ kind: "resource", source: "query", parameter: "spaceId", all_parameter: "all", organization_permission: "org-webhooks:read" }` | A list supports a space filter, an all-spaces flag and an organization-level default with the given grant.                                                                 |
+
+A request-space operation can declare `default: "personal"` for personal creation or inline work.
+A run accepting both registry and inline sources uses `default: "personal_for_inline_source"`
+to apply that default only when `body.source.kind` is `"inline"`. If the REST body requires the
+same space as the request header, name its field with `parameter`. MCP uses that field when supplied
+and fills it when the destination is already known.
+
+On a body- or query-selected resource, `space_permission` names the grant required on the space branch when the two levels use different permissions.
+
+Registration checks the declared fields against the documented path, query or JSON body and its
+discriminator variants. It rejects missing or unknown scopes and declarations that contradict the
+mounted space middleware. Each route still enforces its own RBAC during
+dispatch. For a row-addressed resource, the loader verifies its organization, credential reach and
+row-level permissions and returns the row with its `spaceId` (null for an organization row).
+Import `withAuthorizedRow` from `@appstrate/core/permissions` in built-in and npm modules.
+It awaits the dispatch target check before handing that same row to the action.
+The registration rejects a row declaration whose terminal handler does not perform that check,
+including a literal or constrained sibling that would bypass it for some IDs. A test for a
+mixed-scope module should exercise both branches with the same caller.
 
 Because discovery is filesystem-based, adding a new endpoint only requires touching the module's own `openapi/` directory — no central list to update.
 

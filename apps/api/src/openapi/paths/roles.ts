@@ -16,10 +16,11 @@ export const rolesPaths = {
   "/api/org-roles": {
     get: {
       operationId: "listOrgRoles",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Roles"],
       summary: "List organization roles",
       description:
-        'The four organization roles (`owner`, `admin`, `member`, `guest`) and the org-level permissions each grants — the platform\'s own matrix with what the loaded modules contribute at `level: "org"`. The same in every organization and for every caller (no preview, no credential ceiling): it describes the roles, not the caller. Any member may read it.',
+        'The four organization roles (`owner`, `admin`, `member`, `guest`) and the org-level permissions each grants — the platform\'s own matrix with what the loaded modules contribute at `level: "org"`. The same in every organization and for every caller (no preview, no credential ceiling): it describes the roles, not the caller. Membership is checked in the organization selected by X-Org-Id. Any member may read it.',
       parameters: [{ $ref: "#/components/parameters/XOrgId" }],
       responses: {
         "200": {
@@ -62,10 +63,11 @@ export const rolesPaths = {
   "/api/roles": {
     get: {
       operationId: "listRoles",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Roles"],
       summary: "List space roles",
       description:
-        'Every role assignable in a space of this organization: the four platform presets (`kind: "preset"`, read-only, `id: null`) followed by the organization\'s own bundles (`kind: "custom"`).',
+        'Every role assignable in a space of this organization: the platform presets (`kind: "preset"`, read-only, `id: null`) followed by the organization\'s own bundles (`kind: "custom"`).',
       parameters: [{ $ref: "#/components/parameters/XOrgId" }],
       responses: {
         "200": {
@@ -94,6 +96,7 @@ export const rolesPaths = {
     },
     post: {
       operationId: "createRole",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Roles"],
       summary: "Create a custom space role",
       description:
@@ -120,6 +123,12 @@ export const rolesPaths = {
                   type: "array",
                   items: { type: "string", minLength: 1 },
                   description: "Space-level permission strings the role grants (at least one).",
+                },
+                shows_studio: {
+                  type: "boolean",
+                  default: true,
+                  description:
+                    "Whether holders see the Studio's screens in the interface. Default `true`. A display attribute, not a permission and not a boundary: the API answers the role's permissions either way.",
                 },
               },
               additionalProperties: false,
@@ -155,10 +164,11 @@ export const rolesPaths = {
   "/api/roles/vocabulary": {
     get: {
       operationId: "listRoleVocabulary",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Roles"],
       summary: "List the permissions a custom role may hold",
       description:
-        "The space-level permission strings a custom role can be built from, grouped by resource. `api_key_grantable` mirrors `GET /api/api-keys/available-scopes`; `requires_one_of` names the reads a role holding the permission must also hold.",
+        "The space-level permission strings a custom role can be built from, grouped by resource. `api_key_grantable` mirrors `GET /api/api-keys/available-scopes`; `requires_one_of` names the reads a role holding the permission must also hold. Whether a role shows the Studio is not a permission: it is the role's `shows_studio`.",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }],
       responses: {
         "200": {
@@ -193,10 +203,11 @@ export const rolesPaths = {
   "/api/roles/{id}": {
     patch: {
       operationId: "updateRole",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Roles"],
       summary: "Update a custom space role",
       description:
-        "Rename, re-describe or re-scope a bundle. Requires `roles:write`. The `srl_` id never changes, so assignments follow the edit. A `permissions` array is validated as on create: an unknown string is a 400 naming it, and a set holding a permission without one of the reads its vocabulary entry's `requires_one_of` names is a 400 naming each missing read. A request without `permissions` is not re-judged.",
+        "Rename, re-describe or re-scope a bundle. Requires `roles:write`. The `srl_` id never changes, so assignments follow the edit. A `permissions` array is validated as on create: an unknown string is a 400 naming it, and a set holding a permission without one of the reads its vocabulary entry's `requires_one_of` names is a 400 naming each missing read. A request without `permissions` is not re-judged. `shows_studio` alone changes whether holders see the Studio.",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }, ROLE_ID_PARAM],
       requestBody: {
         required: true,
@@ -209,6 +220,11 @@ export const rolesPaths = {
                 name: { type: "string", minLength: 1, maxLength: 100 },
                 description: { type: ["string", "null"], maxLength: 500 },
                 permissions: { type: "array", items: { type: "string", minLength: 1 } },
+                shows_studio: {
+                  type: "boolean",
+                  description:
+                    "Whether holders see the Studio's screens in the interface. Absent = unchanged.",
+                },
               },
               additionalProperties: false,
             },
@@ -241,10 +257,11 @@ export const rolesPaths = {
     },
     delete: {
       operationId: "deleteRole",
+      "x-appstrate-space": { kind: "organization" },
       tags: ["Roles"],
       summary: "Delete a custom space role",
       description:
-        "Remove a bundle. Requires `roles:delete` (owner/admin). Refused with 409 `role_in_use` while any space member holds the role or any PENDING invitation assigns it — the problem body carries `member_count` and `pending_invitation_count`. Reassign them first.",
+        "Remove a bundle. Requires `roles:delete` (owner/admin). Refused with 409 `role_in_use` while any space member holds the role (a member's own override in their personal space included), any PENDING invitation assigns it, an OIDC client's sign-up policy (`signup_space_assignments`) assigns it, or the organization's `personal_space_role` setting names it — the problem body carries `member_count`, `pending_invitation_count`, `signup_assignment_count` and `org_default`. Reassign them, edit the sign-up policies, or change that setting, first.",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }, ROLE_ID_PARAM],
       responses: {
         "204": { description: "Role deleted", headers: REQUEST_ID_ONLY_HEADERS },
@@ -261,7 +278,12 @@ export const rolesPaths = {
                   { $ref: "#/components/schemas/ProblemDetail" },
                   {
                     type: "object",
-                    required: ["member_count", "pending_invitation_count"],
+                    required: [
+                      "member_count",
+                      "pending_invitation_count",
+                      "signup_assignment_count",
+                      "org_default",
+                    ],
                     properties: {
                       member_count: {
                         type: "integer",
@@ -271,6 +293,16 @@ export const rolesPaths = {
                         type: "integer",
                         description:
                           "Pending invitations whose `space_assignments` name this role.",
+                      },
+                      signup_assignment_count: {
+                        type: "integer",
+                        description:
+                          "The organization's OIDC clients whose `signup_space_assignments` assign this role.",
+                      },
+                      org_default: {
+                        type: "boolean",
+                        description:
+                          "Whether the organization's `personal_space_role` setting names this role.",
                       },
                     },
                   },

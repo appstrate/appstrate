@@ -20,22 +20,29 @@ import {
   getRemoteSource,
   isUnauthenticatedIntegration,
   missingScopesForConnection,
-  resolveIntegrationToolCatalog,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
-import { normaliseMcpToolNamespace } from "@appstrate/core/naming";
 import { API_CALL_TOOL_NAME, API_UPLOAD_TOOL_NAME } from "@appstrate/afps-shared/api-tool-naming";
 import {
   fnv1a64Hex,
+  integrationNamespaces,
   isValidMcpToolName,
   MCP_TOOL_NAME_MAX_LENGTH,
   normaliseMcpToolBody,
 } from "@appstrate/afps-shared/mcp-naming";
 import type { ProblemDetail } from "@appstrate/core/api-errors";
+import type { ToolDescriptorReduction } from "@appstrate/mcp-transport";
 import { ApiError, notFound } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
 import type { ProxyConnectionStatus } from "../integration-connections.ts";
+import {
+  apiCallBlocks,
+  declaredToolNames,
+  loadToolSpacePolicy,
+  unblockedApprovedToolNames,
+  type ToolSpacePolicy,
+} from "../integration-tool-catalog.ts";
 import {
   activeIntegrationIds,
   connectionsOutsideRun,
@@ -45,6 +52,7 @@ import {
   type IntegrationOutsideRun,
 } from "./integration-resolver.ts";
 import {
+  catalogUnavailable,
   connectionIdRefusedWithoutAuth,
   listingDeadline,
   listRemoteTools,
@@ -72,8 +80,12 @@ interface RemoteTool extends ToolBase {
   kind: "remote";
   /** The name the server lists it by: `tools/call` takes it. */
   remote_name: string;
+  /** The server's display name for it: untrusted, for display only. */
+  title?: string;
   input_schema: Record<string, unknown>;
   output_schema?: Record<string, unknown>;
+  /** The schema shown is partial: the budget steps applied to the server's descriptor, in order. */
+  schema_reduced?: ToolDescriptorReduction[];
   /** The server could not be listed: the tool is declared, without description or schema. */
   catalog_unreadable?: true;
   /** Per connection lacking some, the scopes its `tools_policy` entry requires. */
@@ -81,6 +93,12 @@ interface RemoteTool extends ToolBase {
 }
 
 export type IntegrationTool = ApiCallTool | RemoteTool;
+
+interface ListedIntegrationIdentity {
+  integration_package_id: string;
+  display_name: string;
+  icon?: string;
+}
 
 interface UnlistedIntegration {
   integration_package_id: string;
@@ -94,6 +112,8 @@ interface TruncatedCatalog {
 
 export interface IntegrationToolListing {
   tools: IntegrationTool[];
+  /** The integrations of `tools`, once each. */
+  integrations: ListedIntegrationIdentity[];
   connections: ConnectionOutsideRun[];
   /** The integrations active here that the caller has no usable connection of. */
   not_ready: IntegrationOutsideRun[];
@@ -119,7 +139,8 @@ interface IntegrationToolQuery {
 /**
  * The `proxy_connection` statuses of an integration without a usable connection: a call naming
  * none is refused, and no connection a call could name instead clears it. `proxy_closed` is none
- * of a listing's: `reachOutsideRun` refuses a closed space before it.
+ * of a listing's: `reachOutsideRun` refuses a closed space before it. Nor is `not_published`:
+ * the listing judges the published manifests alone.
  */
 const NOT_READY_STATUSES: ReadonlySet<ProxyConnectionStatus> = new Set([
   "none",
@@ -130,51 +151,6 @@ const NOT_READY_STATUSES: ReadonlySet<ProxyConnectionStatus> = new Set([
 ]);
 
 const LIST_CONCURRENCY = 3;
-/** Hex digits of the package id's hash a clashing namespace takes first; 16 at most. */
-const NAMESPACE_HASH_LENGTH = 6;
-const MAX_NAMESPACE_HASH_LENGTH = 16;
-
-/**
- * The namespace of each integration active in a space: its normalised id, without the trailing
- * `_` the length cut may leave, followed by `_` and a hash of its id while it equals another's.
- * No namespace holds `__` or ends with `_`, so distinct namespaces never yield the same
- * `{ns}__{body}` name, and the result depends on the set of ids alone.
- */
-export function integrationNamespaces(ids: readonly string[]): Map<string, string> {
-  const bases = new Map(
-    ids.map((id) => {
-      let base = normaliseMcpToolNamespace(id);
-      while (base.endsWith("_")) base = base.slice(0, -1);
-      return [id, base];
-    }),
-  );
-  const hashLength = new Map<string, number>(
-    ids.map((id) => [id, bases.get(id) ? 0 : NAMESPACE_HASH_LENGTH]),
-  );
-  const namespaceOf = (id: string) => {
-    const base = bases.get(id)!;
-    const length = hashLength.get(id)!;
-    if (length === 0) return base;
-    const hash = fnv1a64Hex(id).slice(0, length);
-    return base ? `${base}_${hash}` : hash;
-  };
-  for (;;) {
-    const holders = new Map<string, string[]>();
-    for (const id of ids) {
-      const namespace = namespaceOf(id);
-      holders.set(namespace, [...(holders.get(namespace) ?? []), id]);
-    }
-    const clashing = [...holders.values()].filter((group) => group.length > 1).flat();
-    const growable = clashing.filter((id) => hashLength.get(id)! < MAX_NAMESPACE_HASH_LENGTH);
-    if (growable.length === 0) break;
-    for (const id of growable) {
-      const length = hashLength.get(id)!;
-      hashLength.set(id, length === 0 ? NAMESPACE_HASH_LENGTH : length + 2);
-    }
-  }
-  return new Map(ids.map((id) => [id, namespaceOf(id)]));
-}
-
 /** Hex digits of the upstream name's hash a transformed tool name ends with. */
 const TOOL_NAME_HASH_LENGTH = 8;
 
@@ -283,9 +259,7 @@ function apiCallToolNames(
   namespace: string,
   manifest: IntegrationManifest,
 ): Map<string, string> {
-  const catalog = new Set(
-    resolveIntegrationToolCatalog({ integration: manifest }).map((entry) => entry.name),
-  );
+  const catalog = new Set(declaredToolNames(manifest));
   const holders = new Map<string, string[]>();
   for (const config of getApiCallConfigs(manifest)) {
     if (!catalog.has(config.toolName)) continue;
@@ -311,17 +285,20 @@ interface ListedIntegration {
   connections: readonly ConnectionOutsideRun[];
   /** Exposed name → `api_call` tool name. */
   apiCallNames: ReadonlyMap<string, string>;
+  /** What the space approved and blocked among the integration's tools. */
+  policy: ToolSpacePolicy;
 }
 
 function apiCallTools(entry: ListedIntegration): ApiCallTool[] {
-  const { id, namespace, manifest, connections } = entry;
+  const { id, namespace, manifest, connections, policy } = entry;
   const configs = getApiCallConfigs(manifest);
   const described = typeof manifest.description === "string" ? manifest.description.trim() : "";
   // A sentence follows it: a description left open is closed.
-  const about = `${manifest.display_name ?? manifest.name}.${
+  const about = `${manifest.display_name || manifest.name}.${
     described ? ` ${/[.!?…]$/.test(described) ? described : `${described}.`}` : ""
   }`;
   return configs.flatMap((config): ApiCallTool[] => {
+    if (apiCallBlocks(config, policy.blocks).callBlocked) return [];
     const name = apiCallToolName(namespace, config.toolName);
     const reached = connections.filter((c) => c.auth_key === config.authKey);
     if (entry.apiCallNames.get(name) !== config.toolName || reached.length === 0) return [];
@@ -359,6 +336,7 @@ async function readRemoteCatalog(
       ...caller,
       integrationId: entry.id,
       manifest: entry.manifest,
+      policy: entry.policy,
       ...(id ? { connectionId: id } : {}),
       cachedOnly,
     });
@@ -386,35 +364,15 @@ type RemoteListing =
  * namespace when it allows undeclared tools, else one of its declared tools' names.
  */
 function mayNameRemoteTool(entry: ListedIntegration, name: string): boolean {
+  const { policy } = entry;
   if (!name.startsWith(`${entry.namespace}__`)) return false;
   if (allowsUndeclaredTools(entry.manifest)) return true;
-  return exposeRemoteTools(
-    entry.id,
-    entry.namespace,
-    offeredRemoteToolNames(entry.manifest, undefined),
-  ).has(name);
-}
-
-/**
- * The catalog could not be read to prove what `name` calls, `listing_failure` saying why when
- * known. Retryable: a later listing may read it.
- */
-function catalogUnavailable(
-  integrationId: string,
-  name: string,
-  listingFailure: string | undefined,
-): ApiError {
-  return new ApiError({
-    status: 503,
-    code: "tool_catalog_unavailable",
-    title: "Tool Catalog Unavailable",
-    detail:
-      `The catalog of ${integrationId}'s MCP server could not be read` +
-      (listingFailure ? ` (${listingFailure})` : "") +
-      `, and only it can say which of its tools '${name}' names; nothing was sent. ` +
-      `The call may be retried once a listing reads the catalog.`,
-    ...(listingFailure ? { extensions: { listing_failure: listingFailure } } : {}),
-  });
+  // An approved tool is named like a declared one; its listing says whether it is offered.
+  const nameable = new Set([
+    ...offeredRemoteToolNames(entry.manifest, undefined, policy),
+    ...unblockedApprovedToolNames(policy),
+  ]);
+  return exposeRemoteTools(entry.id, entry.namespace, nameable).has(name);
 }
 
 /**
@@ -426,7 +384,7 @@ async function remoteTools(
   entry: ListedIntegration,
   query: Pick<IntegrationToolQuery, "name" | "connectionId" | "cachedOnly">,
 ): Promise<RemoteListing> {
-  const { id: integrationId, namespace, manifest, connections } = entry;
+  const { id: integrationId, namespace, manifest, connections, policy } = entry;
   if (
     query.name !== undefined &&
     query.connectionId !== undefined &&
@@ -458,7 +416,7 @@ async function remoteTools(
       },
     };
   }
-  const about = manifest.display_name ?? manifest.name;
+  const about = manifest.display_name || manifest.name;
   const remoteTool = (
     name: string,
     upstream: RemoteToolCatalog["tools"][number],
@@ -482,8 +440,10 @@ async function remoteTools(
       integration_package_id: integrationId,
       description: upstream.description ? `${about}. ${upstream.description}` : `${about}.`,
       remote_name: upstream.name,
+      ...(upstream.title ? { title: upstream.title } : {}),
       input_schema: upstream.input_schema,
       ...(upstream.output_schema ? { output_schema: upstream.output_schema } : {}),
+      ...(upstream.schema_reduced ? { schema_reduced: upstream.schema_reduced } : {}),
       ...(unreadable ? { catalog_unreadable: true as const } : {}),
       connection_ids: connections.map((c) => c.connection_id),
       ...(Object.keys(missing).length > 0 ? { missing_scopes: missing } : {}),
@@ -512,6 +472,9 @@ async function remoteTools(
     // Its server unread, an undeclared tool is called by the name it was given, when that name
     // is its own; any other name needs the catalog.
     const upstream = selfNamedUpstream(namespace, named);
+    if (upstream !== undefined && policy.blocks.includes(upstream)) {
+      return { tools: [], truncatedAt: null };
+    }
     if (upstream === undefined) {
       return {
         unlisted: {
@@ -575,19 +538,22 @@ export async function listIntegrationTools(
     byIntegration.set(id, [...(byIntegration.get(id) ?? []), connection]);
   }
   const namespaces = integrationNamespaces(activeIds);
-  const integrations = [...byIntegration]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([id, connections]): ListedIntegration => {
-      const namespace = namespaces.get(id)!;
-      const manifest = manifests.get(id)!;
-      return {
-        id,
-        namespace,
-        manifest,
-        connections,
-        apiCallNames: apiCallToolNames(id, namespace, manifest),
-      };
-    });
+  const integrations = await Promise.all(
+    [...byIntegration]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(async ([id, connections]): Promise<ListedIntegration> => {
+        const namespace = namespaces.get(id)!;
+        const manifest = manifests.get(id)!;
+        return {
+          id,
+          namespace,
+          manifest,
+          connections,
+          apiCallNames: apiCallToolNames(id, namespace, manifest),
+          policy: await loadToolSpacePolicy(scope, id, manifest),
+        };
+      }),
+  );
 
   const httpTools = new Map(integrations.map((entry) => [entry.id, apiCallTools(entry)]));
   const named = (tools: IntegrationTool[]) =>
@@ -596,10 +562,21 @@ export async function listIntegrationTools(
     const ids = new Set(tools.map((tool) => tool.integration_package_id));
     return reachable.filter((c) => ids.has(c.integration_package_id));
   };
+  const identitiesOf = (tools: IntegrationTool[]): ListedIntegrationIdentity[] =>
+    [...new Set(tools.map((tool) => tool.integration_package_id))].map((id) => {
+      const manifest = manifests.get(id)!;
+      // AFPS allows an empty `display_name`.
+      return {
+        integration_package_id: id,
+        display_name: manifest.display_name || manifest.name,
+        ...(typeof manifest.icon === "string" && manifest.icon ? { icon: manifest.icon } : {}),
+      };
+    });
   const httpMatch = named([...httpTools.values()].flat());
   if (query.name !== undefined && httpMatch.length > 0) {
     return {
       tools: httpMatch,
+      integrations: identitiesOf(httpMatch),
       connections: connectionsOf(httpMatch),
       not_ready: [],
       unlisted: [],
@@ -664,6 +641,7 @@ export async function listIntegrationTools(
   const shown = named(tools);
   return {
     tools: shown,
+    integrations: identitiesOf(shown),
     connections: connectionsOf(shown),
     not_ready: notReady,
     unlisted,

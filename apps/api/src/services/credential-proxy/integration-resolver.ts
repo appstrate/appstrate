@@ -28,6 +28,8 @@ import {
   type AfpsHttpDelivery as ConnectAfpsHttpDelivery,
   type ProxyCredentialsPayload,
 } from "@appstrate/connect";
+import { getApiCallConfigs } from "@appstrate/core/integration";
+import type { McpEndpoint } from "@appstrate/core/mcp-endpoint";
 import { credentialTemplateRefs } from "@appstrate/afps-shared/credential-template";
 import {
   renderAuthAuthorizedUris,
@@ -35,6 +37,7 @@ import {
 } from "../integration-manifest-helpers.ts";
 import { actorOwns, type Actor } from "../../lib/actor.ts";
 import { connectionVariablesOf } from "../../lib/connection-identity.ts";
+import { getErrorMessage } from "@appstrate/core/errors";
 import { logger } from "../../lib/logger.ts";
 import { decryptStoredCredential } from "../../lib/stored-credential.ts";
 import { notFound, type ResolutionFieldError } from "../../lib/errors.ts";
@@ -55,11 +58,18 @@ import {
   type ResolvedConnectionRow,
   type RunBoundSelection,
 } from "../integration-connections.ts";
+import { renderRemoteSource } from "../integration-manifest-helpers.ts";
+import {
+  apiCallBlocks,
+  loadToolSpacePolicy,
+  toolBlockedInSpace,
+} from "../integration-tool-catalog.ts";
 import { listOrgDefaultsForResolver } from "../integration-org-defaults-service.ts";
 import { listActivePackages } from "../space-packages.ts";
 import type { ConnectionVariables } from "../connect/connection-variables.ts";
 import {
   readIntegrationManifestForProxy,
+  readPublishedIntegrationManifests,
   type ResolvedIntegrationVersion,
 } from "../integration-service.ts";
 import { refreshConnectionCredential } from "../integration-token-refresh.ts";
@@ -141,6 +151,15 @@ type ResolveIntegrationProxyInput = {
   connectionId?: string;
   /** How the caller names `connectionId`; the header when omitted. */
   connectionNaming?: ConnectionNaming;
+  /**
+   * The call is the remote MCP transport itself: the space's tool policy is the caller's, per
+   * tool, and the MCP endpoint is its own to reach. Otherwise the policy applies here: a
+   * connection whose auth's `api_call` the space blocked is refused (its `api_upload` too, on a
+   * streamed `upload`), and the result names the remote MCP endpoint the call must not reach.
+   */
+  mcpTransport?: true;
+  /** A streamed upload (the `api_upload` door). */
+  upload?: true;
 } & ProxyCallPath;
 
 interface ResolvedIntegrationProxyCredentials {
@@ -155,6 +174,8 @@ interface ResolvedIntegrationProxyCredentials {
   authKey: string;
   /** Consecutive upstream rejections counted before this call (`upstreamRejectionStreak`). */
   rejectionStreak: number;
+  /** Unless `mcpTransport`: the connection's rendered remote MCP endpoint, `null` when it has none. */
+  remoteMcp: McpEndpoint | null;
 }
 
 /**
@@ -173,17 +194,83 @@ export async function resolveIntegrationProxyCredentials(
     );
   }
 
-  const connection = await resolveConnection(input, manifest);
+  let connection = await resolveConnection(input, manifest);
   if (!connection) throw new IntegrationCredentialNotFoundError(noConnectionMessage(input));
 
-  const payload = buildPayload(input.integrationId, manifest, connection);
+  // The space's policy refuses before anything is refreshed: a refused call must not touch the credential.
+  const policy = input.mcpTransport
+    ? null
+    : await loadToolSpacePolicy(
+        { orgId: input.orgId, spaceId: input.spaceId },
+        input.integrationId,
+        manifest,
+      );
+  const assertNotBlocked = (authKey: string): void => {
+    if (!policy) return;
+    for (const config of getApiCallConfigs(manifest)) {
+      if (config.authKey !== authKey) continue;
+      const { callBlocked, uploadBlocked } = apiCallBlocks(config, policy.blocks);
+      if (callBlocked) throw toolBlockedInSpace(input.integrationId, config.toolName);
+      if (input.upload && uploadBlocked) {
+        throw toolBlockedInSpace(input.integrationId, config.uploadToolName!);
+      }
+    }
+  };
+  assertNotBlocked(connection.authKey);
+
+  // A credential about to expire is refreshed before it is sent, not after its first 401.
+  let payload: ProxyCredentialsPayload | null = null;
+  let credentialRevision = connection.credentialRevision;
+  const authDef = manifest.auths?.[connection.authKey];
+  let outcome: Awaited<ReturnType<typeof refreshConnectionCredential>> | null = null;
+  if (authDef) {
+    try {
+      outcome = await refreshConnectionCredential({
+        connection,
+        integrationId: input.integrationId,
+        manifest,
+        authDef,
+        trigger: { kind: "expiring" },
+      });
+    } catch (err) {
+      // The stored token may still be valid: a failed pre-check must not fail the call.
+      logger.warn("credential-proxy: pre-send refresh failed — serving the stored credential", {
+        integrationId: input.integrationId,
+        connectionId: connection.id,
+        error: getErrorMessage(err),
+      });
+    }
+  }
+  switch (outcome?.status) {
+    case "refreshed":
+      // The 401 path names the credential the call carried: the one just written.
+      credentialRevision = outcome.credentialRevision;
+      payload = payloadOrThrow(input.integrationId, manifest, connection, outcome.fields);
+      break;
+    case "dead": {
+      // Flagged just now: the selection answers as it does for a connection flagged before the call.
+      const reselected = await resolveConnection(input, manifest);
+      if (!reselected) throw new IntegrationCredentialNotFoundError(noConnectionMessage(input));
+      if (reselected.authKey !== connection.authKey) assertNotBlocked(reselected.authKey);
+      connection = reselected;
+      credentialRevision = connection.credentialRevision;
+      break;
+    }
+    // `kept`: nothing to do. `retry`: the stored credential is served, the upstream decides.
+  }
+
+  const remoteMcp: McpEndpoint | null = input.mcpTransport
+    ? null
+    : renderRemoteSource(manifest, connection.variables);
+
   return {
-    payload,
+    payload: payload ?? buildPayload(input.integrationId, manifest, connection),
     declaredUris: declaredUrisOf(manifest, connection.authKey),
     connectionId: connection.id,
-    credentialRevision: connection.credentialRevision,
+    credentialRevision,
     authKey: connection.authKey,
     rejectionStreak: upstreamRejectionStreak(connection),
+    remoteMcp,
   };
 }
 
@@ -210,9 +297,11 @@ export async function forceRefreshIntegrationProxyCredentials(
     integrationId: input.integrationId,
     manifest,
     authDef,
-    scope: { orgId: input.orgId, spaceId: input.spaceId },
-    actor: input.actor,
-    trigger: { kind: "rejected", revision: rejectedRevision },
+    trigger: {
+      kind: "rejected",
+      revision: rejectedRevision,
+      reach: { spaceId: input.spaceId, actor: input.actor },
+    },
   });
   let fields: Record<string, string> | null;
   switch (outcome.status) {
@@ -319,19 +408,13 @@ export async function listConnectionsOutsideRun(
  * The published manifest of each of `integrationIds` that has one: the version a call outside a
  * run is authorized against.
  */
-export async function publishedManifests(
+export function publishedManifests(
   orgId: string,
   integrationIds: readonly string[],
 ): Promise<Map<string, IntegrationManifest>> {
-  const loaded = await Promise.all(
-    integrationIds.map((id) => readIntegrationManifestForProxy(id, orgId, null)),
+  return readPublishedIntegrationManifests(integrationIds, orgId).then(
+    ({ manifests }) => manifests,
   );
-  const manifests = new Map<string, IntegrationManifest>();
-  integrationIds.forEach((id, i) => {
-    const result = loaded[i]!;
-    if (result.ok) manifests.set(id, result.manifest);
-  });
-  return manifests;
 }
 
 /**
@@ -512,6 +595,15 @@ function buildPayload(
       `Failed to decrypt credentials for integration '${integrationId}'`,
     );
   }
+  return payloadOrThrow(integrationId, manifest, connection, fields);
+}
+
+function payloadOrThrow(
+  integrationId: string,
+  manifest: IntegrationManifest,
+  connection: ResolvedConnectionRow,
+  fields: Record<string, string>,
+): ProxyCredentialsPayload {
   const payload = buildPayloadFromFields(
     manifest,
     connection.authKey,

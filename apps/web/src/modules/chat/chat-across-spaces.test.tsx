@@ -5,7 +5,8 @@
  * conversation panel keeps its lists live across spaces, and the grants the module reads.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import { Route, Routes } from "react-router-dom";
 import type { QueryClient } from "@tanstack/react-query";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -22,12 +23,14 @@ const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { ChatModulePage } = await import("./chat-page.tsx");
 const { SpaceTilesOf } = await import("../../components/space-name.tsx");
 const { renderSpaces } = await import("./render-spaces.tsx");
-const { ConversationSpacesControl } = await import("./conversation-spaces.tsx");
 const { ChatSidebar } = await import("./chat-sidebar.tsx");
-const { ConversationFiles, ConversationRuns, ShownFile } =
-  await import("./conversation-sidebar.tsx");
+const crumbTitle = await import("./chat-crumb-title.ts");
+const { sessionsQueryKey } = await import("../../../../../packages/module-chat/src/ui/sessions.ts");
+const { ConversationFiles, ShownFile } = await import("./conversation-sidebar.tsx");
+const { ConversationRuns } = await import("./conversation-runs-tab.tsx");
 const { useConversationTabs } = await import("./use-conversation-tabs.ts");
 const { useChatCan, useChatTransport } = await import("./use-chat-runtime.ts");
+const { usePermissions } = await import("../../hooks/use-permissions.ts");
 const { useCanReach } = await import("../../hooks/use-can-reach.ts");
 const { ACROSS_SPACES_POLL_MS } = await import("../../lib/across-spaces.ts");
 
@@ -36,6 +39,15 @@ await i18n.changeLanguage("fr");
 await i18n.loadNamespaces(["chat"]);
 
 const space = (id: string, permissions: string[]) => testSpace(id, permissions, id);
+
+/** The Runs list's props past its conversation: every line folded. */
+const RUNS_PROPS = {
+  openRunId: null,
+  missing: false,
+  onOpenChange: () => {},
+  onShowInThread: () => {},
+  onSelectFile: () => {},
+};
 
 /** `node` with the overview mode chosen and, when `spaces` is given, the space listing answered. */
 function renderOverview(
@@ -60,10 +72,88 @@ describe("the chat while the mode is not known", () => {
     expect(html).toContain("Chargement");
   });
 
+  it("publishes the trail from the page, with no list mounted (a phone's closed drawer)", () => {
+    const trail = spyOn(crumbTitle, "chatTrailEntries");
+    try {
+      const queryClient = memberSpaceClient([]);
+      queryClient.removeQueries({ queryKey: ["get", "/api/spaces"] });
+      renderInSpace(
+        <SidebarProvider>
+          <Routes>
+            <Route path="/chat/:conversationId" element={<ChatModulePage />} />
+          </Routes>
+        </SidebarProvider>,
+        { queryClient, overview: true, initialEntries: ["/chat/chs_1"] },
+      );
+      // The conversation's name slot is held while the mode is not known.
+      expect(trail).toHaveBeenCalledWith("Chat", null, true);
+    } finally {
+      trail.mockRestore();
+    }
+  });
+
+  it("leaves the trail to the page: the list publishes none", () => {
+    const trail = spyOn(crumbTitle, "chatTrailEntries");
+    try {
+      renderOverview(<ChatSidebar />);
+      expect(trail).not.toHaveBeenCalled();
+    } finally {
+      trail.mockRestore();
+    }
+  });
+
   it("holds the list's shape, with the real « new conversation » row", () => {
     const { html } = renderOverview(<ChatSidebar />);
     expect(html).toContain("Nouvelle conversation");
     expect(html).toContain('data-sidebar="menu-skeleton"');
+  });
+});
+
+describe("the chat's trail once the mode is known", () => {
+  it("names the open conversation in the trail from the page once the mode is known", () => {
+    const trail = spyOn(crumbTitle, "chatTrailEntries");
+    // The thread reads the page's visibility: a document, no DOM or effects.
+    const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: { visibilityState: "visible" },
+    });
+    try {
+      const queryClient = memberSpaceClient([space("spc_a", ["chat:read", "chat:write"])]);
+      queryClient.setQueryData(sessionsQueryKey("spc_a"), {
+        pages: [
+          {
+            data: [
+              {
+                id: "chs_1",
+                title: "Budget",
+                unread: false,
+                generating: false,
+                updatedAt: "",
+                spaceId: "spc_a",
+                restricted: false,
+                space_ids: ["spc_a"],
+              },
+            ],
+            hasMore: false,
+          },
+        ],
+        pageParams: [undefined],
+      });
+      renderInSpace(
+        <SidebarProvider>
+          <Routes>
+            <Route path="/chat/:conversationId" element={<ChatModulePage />} />
+          </Routes>
+        </SidebarProvider>,
+        { queryClient, overview: true, initialEntries: ["/chat/chs_1"] },
+      );
+      expect(trail).toHaveBeenCalledWith("Chat", "Budget", false);
+    } finally {
+      trail.mockRestore();
+      if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
+      else Reflect.deleteProperty(globalThis, "document");
+    }
   });
 });
 
@@ -75,7 +165,7 @@ describe("the conversation panel", () => {
 
   it("polls the runs of every space: the SSE stream carries the working space only", () => {
     const { queryClient } = renderOverview(
-      <ConversationRuns conversationId="chs_1" active />,
+      <ConversationRuns conversationId="chs_1" active {...RUNS_PROPS} />,
       spaces,
     );
     const query = queryClient
@@ -117,7 +207,7 @@ describe("the conversation panel", () => {
       testSpace("spc_a", ["chat:read", permission]),
       testSpace("spc_b", ["chat:read"]),
     ];
-    const runList = <ConversationRuns conversationId="chs_1" active />;
+    const runList = <ConversationRuns conversationId="chs_1" active {...RUNS_PROPS} />;
     const fileList = <ConversationFiles conversationId="chs_1" active onSelect={() => {}} />;
     // The row is drawn either way; only its space's name depends on how many spaces admit the list.
     const cases: [React.ReactElement, string, string, unknown[], string][] = [
@@ -144,11 +234,36 @@ describe("the conversation panel", () => {
     );
   }
 
-  it("lists the runs and files tabs where some space admits them, else Info alone", () => {
-    expect(renderOverview(<Tabs />, spaces).html).toContain("<p>runs,info</p>");
+  it("lists the runs and files tabs where some space admits them, beside Summary, Tools and Info", () => {
+    expect(renderOverview(<Tabs />, spaces).html).toContain("<p>summary,runs,tools,info</p>");
     const files = [space("spc_a", ["chat:read"]), space("spc_b", ["chat:read", "files:read"])];
-    expect(renderOverview(<Tabs />, files).html).toContain("<p>files,info</p>");
-    expect(renderOverview(<Tabs />, [space("spc_a", ["chat:read"])]).html).toContain("<p>info</p>");
+    expect(renderOverview(<Tabs />, files).html).toContain("<p>summary,files,tools,info</p>");
+    expect(renderOverview(<Tabs />, [space("spc_a", ["chat:read"])]).html).toContain(
+      "<p>summary,tools,info</p>",
+    );
+  });
+
+  it("lists the runs and files tabs for a role without the Studio: the chat keeps its data", () => {
+    const chatOnly = [
+      testSpace("spc_a", ["chat:read", "runs:read", "files:read"], "spc_a", { studio: false }),
+    ];
+    expect(renderOverview(<Tabs />, chatOnly).html).toContain(
+      "<p>summary,runs,files,tools,info</p>",
+    );
+  });
+
+  it("opens a run of a space without the Studio with no way to its page: a Studio screen", () => {
+    const runs = [makeRun({ id: "run_a", spaceId: "spc_a", packageId: "@acme/reporter" })];
+    const html = (studio: boolean) =>
+      listed(
+        <ConversationRuns conversationId="chs_1" active {...RUNS_PROPS} openRunId="run_a" />,
+        [testSpace("spc_a", ["chat:read", "runs:read"], "spc_a", { studio })],
+        "/api/orgs/{orgId}/runs",
+        runs,
+      );
+    expect(html(false)).toContain("#42");
+    expect(html(false)).not.toContain("/runs/run_a");
+    expect(html(true)).toContain("/runs/run_a");
   });
 });
 
@@ -166,7 +281,25 @@ describe("the grants the chat module reads", () => {
     renderOverview(<Probe permission={permission} />, spaces).html;
 
   // The rule itself is `grantedInSomeActingSpace` (`lib/test/space-lists.test.ts`): this pins the wiring.
-  it("reads the space listing and the organization's grants", () => {
+  it("keeps an administrator grant absent from the previewed space out of both the working gate and the chat", () => {
+    const qc = memberSpaceClient([space("spc_a", ["chat:read", "chat:write", "mcp:read"])]);
+    qc.setQueryData(
+      ["orgs"],
+      [{ id: "org_1", name: "Acme", role: "admin", permissions: ["files:read"] }],
+    );
+    function Gates() {
+      return (
+        <p>
+          {String(usePermissions().can("files:read"))}|{String(useChatCan()("files:read"))}
+        </p>
+      );
+    }
+    expect(
+      renderInSpace(<Gates />, { queryClient: qc, overview: false, spaceId: "spc_a" }),
+    ).toContain("<p>false|false</p>");
+  });
+
+  it("reads each space's effective grants", () => {
     expect(can("skills:read")).toContain("<p>true</p>");
     expect(can("files:read")).toContain("<p>false</p>");
   });
@@ -204,7 +337,7 @@ describe("a file of another space in the context panel", () => {
     const { queryClient } = renderOverview(
       <ShownFile
         file={{ id: "file_1", name: "a.md", spaceId: "spc_b" }}
-        backToList={false}
+        from="thread"
         onClose={() => {}}
       />,
       spaces,
@@ -218,7 +351,7 @@ describe("a file of another space in the context panel", () => {
     const { queryClient } = renderOverview(
       <ShownFile
         file={{ id: "file_1", name: "a.md", spaceId: "spc_a" }}
-        backToList={false}
+        from="thread"
         onClose={() => {}}
       />,
       spaces,
@@ -299,31 +432,5 @@ describe("the spaces a conversation touched", () => {
   it("leaves the spaces the reader does not reach out", () => {
     const { html } = renderOverview(<SpaceTilesOf spaceIds={["spc_a", "spc_gone"]} />, spaces);
     expect(tiles(html)).toBe(1);
-  });
-
-  it("draws one tile per space in the top bar's trigger, named for assistive tech", () => {
-    const { html } = renderOverview(
-      <ConversationSpacesControl spaces={spaces.slice(0, 2)} />,
-      spaces,
-    );
-    expect(tiles(html)).toBe(2);
-    expect(html).toContain("Espaces de la conversation : ");
-    expect(html).not.toContain("+");
-  });
-
-  it("counts the spaces past the visible tiles", () => {
-    const many = ["a", "b", "c", "d", "e"].map((id) => ({
-      ...spaces[0]!,
-      id: `spc_${id}`,
-      name: id,
-    }));
-    const { html } = renderOverview(<ConversationSpacesControl spaces={many} />, spaces);
-    expect(tiles(html)).toBe(3);
-    expect(html).toContain("+2");
-  });
-
-  it("draws nothing for a conversation that touched no space", () => {
-    const { html } = renderOverview(<ConversationSpacesControl spaces={[]} />, spaces);
-    expect(html).not.toContain("conversation-spaces");
   });
 });

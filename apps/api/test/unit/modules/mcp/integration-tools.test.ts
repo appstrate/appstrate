@@ -13,6 +13,7 @@
 import { describe, it, expect, afterEach } from "bun:test";
 import type { AppstrateRequestExtra } from "@appstrate/mcp-transport";
 import { withImpliedPermissions } from "@appstrate/core/permissions";
+import { readToolPresentation } from "@appstrate/core/mcp-presentation";
 import {
   FORWARDED_AUTH_HEADERS,
   type Dispatch,
@@ -88,6 +89,15 @@ const CONNECTION_ID = "8a6f2f0e-1c1b-4c58-9a36-0d7b7a1f3c11";
 /** The tool `@acme/items` exposes. */
 const TOOL = "acme_items__api_call";
 
+/** The presentation `call_integration_tool` stamps on a call to `@acme/docs`' `search`. */
+const SEARCH_STAMP = {
+  "dev.appstrate/presentation": {
+    call: "remote_tool",
+    title: "search",
+    subject: { kind: "integration", id: "@acme/docs", display_name: "@acme/docs" },
+  },
+};
+
 /** A connection of a listed tool, as `GET /api/credential-proxy/tools` gives it. */
 function connection(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -149,6 +159,10 @@ const listingOf =
           ),
         ).values(),
       ],
+      // Each listed integration once, under its own name.
+      integrations: [...new Set(tools.map((tool) => tool.integration_package_id as string))].map(
+        (id) => ({ integration_package_id: id, display_name: id }),
+      ),
       not_ready: rest.not_ready ?? [],
       unlisted: rest.unlisted ?? [],
       truncated_catalogs: rest.truncated_catalogs ?? [],
@@ -318,6 +332,18 @@ describe("search — integration_tool kind", () => {
   };
   const toolNames = (payload: Record<string, unknown>) =>
     (payload.items as Array<{ id: string }>).map((tool) => tool.id);
+
+  it("reports a malformed catalogue as an upstream failure before exposing its tools", async () => {
+    const made = makeTools(CALL_OWN, undefined, true, {
+      listing: () => Response.json({ tools: [{ connection_ids: 72 }] }),
+    });
+    const result = await made.byName
+      .get("call_integration_tool")!
+      .handler({ tool: TOOL, arguments: {} }, {} as AppstrateRequestExtra);
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain("invalid_integration_catalog");
+    expect(made.calls).toHaveLength(0);
+  });
 
   it("with no argument, lists every tool, and each connection they reach once with every field", async () => {
     const { result, payload, listings, calls, events } = await search({});
@@ -493,6 +519,7 @@ describe("search — integration_tool kind", () => {
         }),
       },
     );
+    expect(payload.note).toContain("follow the space-choice instructions for that refusal");
     expect(toolNames(payload)).toEqual([TOOL]);
     expect(payload.not_ready).toEqual([
       {
@@ -1187,6 +1214,49 @@ describe("call_integration_tool — result", () => {
   });
 });
 
+describe("call_integration_tool — an api_call's presentation", () => {
+  const presented = async (args: Record<string, unknown>) =>
+    readToolPresentation((await apiCall(args)).result._meta);
+  const subject = { kind: "integration" as const, id: INTEGRATION, display_name: INTEGRATION };
+
+  it("names the method of its one request", async () => {
+    expect(await presented({ requests: [get({ method: "DELETE" })] })).toEqual({
+      call: "proxied_request",
+      method: "DELETE",
+      requests: 1,
+      subject,
+    });
+  });
+
+  it("names no method for a batch of several, and its size", async () => {
+    expect(await presented({ requests: [get(), get({ method: "POST" })] })).toEqual({
+      call: "proxied_request",
+      requests: 2,
+      subject,
+    });
+  });
+
+  it("reads refused arguments the same way, guessing nothing", async () => {
+    // One request refused for a field it does not declare: its method is still the call's.
+    expect(await presented({ requests: [get({ method: "PUT", bogus: 1 })] })).toEqual({
+      call: "proxied_request",
+      method: "PUT",
+      requests: 1,
+      subject,
+    });
+    // A refused batch names its size, no method; a method outside `requests` names neither.
+    expect(await presented({ requests: [get(), { method: 7 }] })).toEqual({
+      call: "proxied_request",
+      requests: 2,
+      subject,
+    });
+    expect(await presented({ method: "GET", target: TARGET })).toEqual({
+      call: "proxied_request",
+      subject,
+    });
+  });
+});
+
 describe("typed tools of a remote MCP integration", () => {
   const REMOTE = "@acme/docs";
   const inputSchema = {
@@ -1227,7 +1297,21 @@ describe("typed tools of a remote MCP integration", () => {
 
     expect(best!.input_schema).toEqual(inputSchema);
     expect(best!.usage).toContain("the server's own tool result");
+    expect("schema_reduced" in best!).toBe(false);
     expect(made.calls).toHaveLength(0);
+  });
+
+  it("describes a tool whose schemas were reduced with the steps applied", async () => {
+    const reduced = ["output_schema", "schema_documentation", "input_schema"];
+    const made = makeTools(CALL_OWN, undefined, true, {
+      listing: listingOf([
+        remoteTool({ input_schema: { type: "object" }, schema_reduced: reduced }),
+      ]),
+    });
+    const best = await describeTool(made, "acme_docs__search");
+    expect(best!.schema_reduced).toEqual(reduced);
+    expect(best!.input_schema).toEqual({ type: "object" });
+    expect(best!.usage).toContain("`schema_reduced`");
   });
 
   it("merges a tool listed in two spaces: both spaces, each connection's missing scopes", async () => {
@@ -1340,7 +1424,7 @@ describe("typed tools of a remote MCP integration", () => {
     // Relayed as the server answered, marked relayed whatever it claimed.
     expect(result).toEqual({
       ...upstream,
-      _meta: { "acme.example/page": 2, "dev.appstrate/relayed": true },
+      _meta: { "acme.example/page": 2, "dev.appstrate/relayed": true, ...SEARCH_STAMP },
     });
     const call = callTool(made.calls)!;
     expect(await call.json()).toEqual({
@@ -1436,7 +1520,10 @@ describe("typed tools of a remote MCP integration", () => {
       .get("call_integration_tool")!
       .handler({ tool: "acme_docs__search", arguments: { q: "x" } }, noExtra);
     // As is, marked relayed: a third party wrote it whole.
-    expect(result).toEqual({ ...upstream, _meta: { "dev.appstrate/relayed": true } });
+    expect(result).toEqual({
+      ...upstream,
+      _meta: { "dev.appstrate/relayed": true, ...SEARCH_STAMP },
+    });
   });
 
   it("explains missing_scopes in a typed tool's usage only", async () => {
@@ -1554,6 +1641,46 @@ describe("search — what an integration_tool search says it leaves out", () => 
     expect(payload.note).not.toContain("500");
   });
 
+  it.each([
+    ["spc_a", "spc_b", 120],
+    ["spc_b", "spc_a", 120],
+    ["spc_a", "spc_b", 40],
+  ] as const)(
+    "reports catalog truncation across %s then %s when B lists %i tools",
+    async (first, second, countB) => {
+      const spaces = [{ id: first }, { id: second }] as McpSpace[];
+      const found = await searchIntegrationTools(
+        spaces,
+        (space) => ({
+          origin: "https://test.local",
+          authHeaders: new Headers(),
+          dispatch: async () =>
+            listingOf([], {
+              truncated_catalogs: [
+                {
+                  integration_package_id: INTEGRATION,
+                  listed_tools: space?.id === "spc_a" ? 40 : countB,
+                },
+              ],
+            })(),
+          observe: () => {},
+          runs: false,
+        }),
+        { tokens: [], limit: 10, cachedOnly: true },
+        undefined,
+      );
+      if ("refused" in found) throw new Error("refused");
+      expect(found.searched.toSorted()).toEqual(["spc_a", "spc_b"]);
+      expect(found.section.note).toContain(`${INTEGRATION}'s catalog is incomplete`);
+      if (countB === 40) {
+        expect(found.section.note).toContain("only the first 40 tool(s)");
+      } else {
+        expect(found.section.note).not.toMatch(/\b(?:40|120)\b/);
+        expect(found.section.note).toContain("the number of tools read varies by space");
+      }
+    },
+  );
+
   it("says when the integration it filters on offers nothing", async () => {
     const payload = await search({ integration: "@acme/empty" }, { listing: listingOf([]) });
     expect(payload).toMatchObject({ total: 0, items: [] });
@@ -1561,7 +1688,7 @@ describe("search — what an integration_tool search says it leaves out", () => 
   });
 
   it("lists a remote integration whose server the platform refused to list, with that refusal", async () => {
-    const refusal = { status: 429, code: "rate_limited", detail: "Too many requests." };
+    const refusal = await problem(429, "rate_limited", "Too many requests.").json();
     const payload = await search(
       {},
       {
@@ -1638,8 +1765,9 @@ describe("call_integration_tool — a result past the budget", () => {
     expect(result._meta).toEqual({
       "dev.appstrate/truncated": true,
       "dev.appstrate/relayed": true,
+      ...SEARCH_STAMP,
     });
-    expect(jsonBytes(result)).toBeLessThanOrEqual(256 * 1024);
+    expect(jsonBytes(result)).toBeLessThanOrEqual(BUDGET);
   });
 
   /** What `call_integration_tool` relays for a tool answering `upstream`. */
@@ -1648,12 +1776,14 @@ describe("call_integration_tool — a result past the budget", () => {
       .byName.get("call_integration_tool")!
       .handler({ tool: "acme_docs__search", arguments: {} }, noExtra);
   const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  // The budget bounds the server's result: the presentation stamp rides beside it.
+  const BUDGET = 256 * 1024 + jsonBytes(SEARCH_STAMP);
 
   it("cuts a text block to its text alone, dropping the fields that made it too large", async () => {
     const result = await relayedResult({
       content: [{ type: "text", text: "x", _meta: { pad: "p".repeat(1536 * 1024) } }],
     });
-    expect(jsonBytes(result)).toBeLessThanOrEqual(256 * 1024);
+    expect(jsonBytes(result)).toBeLessThanOrEqual(BUDGET);
     const [cut] = result.content as Array<Record<string, unknown>>;
     expect(Object.keys(cut!).sort()).toEqual(["text", "type"]);
     expect(cut!.text).toStartWith("x\n[cut: 1 of 1 bytes kept");
@@ -1663,7 +1793,7 @@ describe("call_integration_tool — a result past the budget", () => {
     const result = await relayedResult({
       content: [{ type: "text", text: "\u0001".repeat(600 * 1024) }],
     });
-    expect(jsonBytes(result)).toBeLessThanOrEqual(256 * 1024);
+    expect(jsonBytes(result)).toBeLessThanOrEqual(BUDGET);
     const [cut] = (result.content as Array<{ text: string }>).map((block) => block.text);
     // Each control character weighs six bytes as JSON.
     expect(cut!.split("\n[cut: ")[0]!.length).toBeGreaterThan(40 * 1024);
@@ -1674,7 +1804,7 @@ describe("call_integration_tool — a result past the budget", () => {
       content: Array.from({ length: 2000 }, (_, i) => ({ type: "text", text: `${i}`.repeat(80) })),
       structuredContent: { rows: "r".repeat(300 * 1024) },
     });
-    expect(jsonBytes(result)).toBeLessThanOrEqual(256 * 1024);
+    expect(jsonBytes(result)).toBeLessThanOrEqual(BUDGET);
     expect(result.structuredContent).toBeUndefined();
     const texts = (result.content as Array<{ text: string }>).map((block) => block.text);
     expect(texts.at(-1)).toContain("and its structuredContent dropped");
@@ -1688,7 +1818,7 @@ describe("call_integration_tool — a result past the budget", () => {
       ],
       structuredContent: { count: 1 },
     });
-    expect(jsonBytes(result)).toBeLessThanOrEqual(256 * 1024);
+    expect(jsonBytes(result)).toBeLessThanOrEqual(BUDGET);
     expect(result.structuredContent).toEqual({ count: 1 });
   });
 

@@ -2,63 +2,21 @@
 
 Operational scripts that rewrite row **contents** once, against the deployments
 that need it, and are then finished. They are **not** replayed, **not** part of
-boot, and **never** live in `packages/db/drizzle/`.
+boot, and **never** live in `packages/db/drizzle/`. An operator runs them, with one
+exception: a deployment whose data is disposable (staging) has the compose
+`appstrate-data-scripts` service apply the pending ones before the platform starts
+(`MIGRATIONS_DATA_SCRIPTS=apply-disposable-data`, `docs/NO_TRANSITIONAL_CODE.md` §2).
 
-See `docs/NO_TRANSITIONAL_CODE.md` for why the split exists — both halves of the
-`documents` → `files` rename were botched by ignoring it, each costing a
-production incident.
+See [the migration policy](../../docs/NO_TRANSITIONAL_CODE.md) for the boundary between schema changes and operator-run data changes.
 
-## Release beta.58 — shipped
-
-**Filed as done, 2026-09-18.** This page carried that release's runbook in the
-present imperative for as long as it was the next thing to happen. It has
-happened: `ghcr.io/appstrate/appstrate:1.0.0-beta.58` is what production runs,
-and a runbook kept past its window reads as live instruction to whoever opens
-this file for the NEXT release. The runbook itself is in git history; what
-survives here is the state it left, read back off production on 2026-09-18.
-
-| Read back                            | Value                                                   |
-| ------------------------------------ | ------------------------------------------------------- |
-| `drizzle.__drizzle_migrations`       | **68** rows — `0000` … `0067`, the whole pending batch  |
-| `drizzle.ee_migrations`              | 8 — the billing module's own journal, self-applied      |
-| `ee_billing_accounts`                | 31, with 717 claimed ledger rows                        |
-| `org_members` by role                | 31 owner / 16 admin / 1 member / **2 guest** / 0 viewer |
-| `oauth_clients.self_service IS NULL` | 0                                                       |
-| `packages_org_package_has_home`      | `convalidated = true`                                   |
-| personal spaces                      | 6, against 50 memberships                               |
-
-What that establishes, per script, without re-deriving it from a plan:
-
-- **`0010` ran.** The billing module's seven `ee_*` tables are in the
-  platform database under their own journal, and 31 billing accounts came
-  across. This was the one irreversible step of the release: `0010` is
-  idempotent BY REFUSAL, so a target already holding billing rows is refused
-  for good.
-- **`0008` + `0012` + `0017` ran.** No row reads `viewer` and two read `guest`.
-- **`0011` ran**, or had nothing to fold: no `oauth_clients` row is left NULL.
-- **`0014` ran**, and validated `0067`'s `NOT VALID` check as it ends by doing.
-  Every org package that is not `ephemeral` has a home.
-- **`0013` ran, first in the window; `0009` was not needed.** Their
-  preconditions are the unique indexes `uq_org_models_unaliased_binding` and
-  `uq_org_invitations_pending`, both of which exist — and the batch that
-  creates them applies in ONE transaction, so it could not have committed with
-  a duplicate left: `0013` removed the duplicate bindings, and there was no
-  duplicate pending invitation for `0009` to cancel.
-- **`0015` has not run, by design.** It is the one step that belongs outside
-  the window: `provisionMember` creates a personal space at every membership
-  door and `GET /api/spaces` repairs the caller's own, so what `0015` buys is
-  the members who do not log in soon. 6 of 50 exist because 6 members have been
-  through a door since. Pre-flight the space count before running it.
-
-**What it owed, and no longer does: `0068`.** Production never waited on it —
-`0014` validated `0067`'s check there. A FRESH install did, since the drizzle
-tree alone never validates it. `0068_packages_org_home_validate.sql` shipped in
-`v1.0.0-beta.59` (#1467) and closes it; the reasoning, and why it could not ride
-in beta.58's own batch, is under **Shipped in the follow-up release** below.
-
-The per-subject sections below are not runbooks and never were. They explain
-what each script does and what it checks, which is what the next release reads
-them for.
+For a deployment crossing beta.58, rehearse from its own database and use the
+per-script preflights below. Check the OAuth client authentication methods before
+installing the new image. Resolve duplicate model bindings and pending invitations
+before the unique indexes are created. Schedule the billing transfer with the
+platform stopped. Script `0010` refuses a target that already contains billing rows.
+Preserve the target backup for recovery. Run the RBAC and package-home backfills at their documented
+schema boundaries, and run `0014` before `0016`. The optional `0015` provisions
+personal spaces for existing members who have not returned since the upgrade.
 
 ## Release beta.67 — order of operations
 
@@ -162,6 +120,10 @@ authority; `bun run verify:no-migration-dml` enforces it.
    the counts UNMEASURED, so a reader never mistakes a required value for an
    observed one.
 5. **Verifiable** — ship the "before" and "after" queries alongside it.
+6. **Unattended, when the boot guard waits on it** — a script with an entry in
+   `PENDING_DATA_SCRIPTS` is a `.ts` script that, given `--apply`, finishes or exits
+   non-zero without input: staging applies it with nobody watching
+   (`docs/NO_TRANSITIONAL_CODE.md` §2). A `.sql` entry is never applied there.
 
 ## Running one
 
@@ -181,9 +143,8 @@ Exceptions: `0020` is a dry run unless given `-v apply=on` (see its header);
 
 ## Detail — RBAC rollout (drizzle `0056` + `0059`, scripts `0008` + `0009` + `0012` + `0017`)
 
-**Not a runbook.** The order lives in "Release beta.58" above: these files are its
-before the drizzle batch (`0009`) and after it (`0008`, `0012`, `0017`). What follows is what
-each one is for and which query decides whether it has work.
+Run the duplicate-invitation preflight before the migration batch and follow the
+schema boundaries below for `0008`, `0012` and `0017`.
 
 One thing to confirm on the rehearsal copy before anything else: every
 organization that has chat sessions has a default space, because `0056` promotes
@@ -289,8 +250,7 @@ organization that has chat sessions has a default space, because `0056` promotes
 
 ## Detail — OAuth-provider 1.7.3 rollout (drizzle `0057`, script `0011`)
 
-**Not a runbook.** `0011` is step 4 of "Release beta.58"; the pre-flight below is
-its pre-flight, and it is the one that cannot wait for the window.
+Record the affected clients before deploying the new image, then run `0011` after `0057`.
 
 1. **Pre-flight, before the 1.7.3 image is deployed.** 1.7.3 reads a stored
    NULL `token_endpoint_auth_method` as `client_secret_basic` and then refuses
@@ -350,14 +310,7 @@ its pre-flight, and it is the one that cannot wait for the window.
 
 ## Detail — Personal spaces & sharing rollout (drizzle `0063` … `0067`, scripts `0014` + `0016` + `0015`)
 
-**Not a runbook.** `0014` and `0016` are step 4 of "Release beta.58", in that
-order; `0015` is its step 7. What is below is the reasoning, the pre-flights and
-the validation lists the runbook points at.
-
-These five migrations are NOT a batch of their own: production's watermark is
-`0055`, so they arrive inside the same twelve-migration transaction as `0056` …
-`0062`. Nothing here needs a new environment variable — `TRUST_PROXY` and
-`MODULES` are owed by the release's own configuration steps, not by these files.
+Run `0014` after `0067`, then `0016`. Schedule the optional `0015` outside the maintenance window.
 
 `0016` is second because it reads what `0014` writes. It gives every
 `space_packages` row that sits outside its package's home the `package_shares`
@@ -686,40 +639,13 @@ buys is the members who will not log in soon — their space exists before someo
 shares a package to them. Idempotent; a second run inserts zero rows and
 `missing_personal_space_after` must print 0.
 
-### Shipped in the follow-up release — `0068 … VALIDATE CONSTRAINT`
+### Validate package homes before schema migration `0068`
 
-`0067` adds `packages_org_package_has_home` `NOT VALID`, and `0014` — an
-operator script — is what validates it, so the drizzle tree by itself never did:
-a fresh install, where `0014` never runs, kept
-`pg_constraint.convalidated = false` for ever, and
-`docs/NO_TRANSITIONAL_CODE.md` §2's pattern (`ADD … NOT VALID` in one migration,
-`VALIDATE` in a later one) was left half-written. It could not be closed in THIS
-release: the batch applies every pending migration, `0067` included, BEFORE
-the operator scripts run — so a `VALIDATE` inside that batch would have scanned
-`packages` while every `home_space_id` was still NULL, raised `23514` and rolled
-the whole transaction back, the deploy failing on the very migration meant to
-confirm it. **The shape recurs**: when a constraint's precondition is an
-operator script that runs after the batch, its `VALIDATE` belongs in the NEXT
-release, never in the one that adds the constraint.
-
-**It shipped** as `packages/db/drizzle/0068_packages_org_home_validate.sql` in
-`v1.0.0-beta.59`, one statement —
-`ALTER TABLE "packages" VALIDATE CONSTRAINT "packages_org_package_has_home";`.
-Where `0014` has committed it is a no-op: production, read read-only on
-2026-09-18, already carries `pg_constraint.convalidated = true`, and the
-statement itself was rehearsed there inside a transaction that was then rolled
-back, which succeeded. Its real job is the fresh-install path, where `0014`
-never runs and the constraint would otherwise stay `NOT VALID` for ever; on a
-deployment that somehow skipped `0014` it fails loudly with `23514` — the
-intended failure, not an accident.
-
-**Where this is recorded.** In `0067`'s own header, under "THE REMAINING HALF",
-the way `0056` records its `viewer` window, and in `0068`'s header, which
-carries the closing half. Neither is to be edited now that the debt is paid: a
-shipped migration is never rewritten, and the reasoning those two headers carry
-is what the next reader of this shape needs. Issue #1450 is closed by
-`v1.0.0-beta.59`; this page is not the record — it is a release runbook, and a
-runbook gets filed as done.
+On an existing installation upgrading across `0067`, run `0014` and check
+its counts before applying `0068_packages_org_home_validate.sql`. The latter
+validates `packages_org_package_has_home` and fails with SQLSTATE `23514` if
+an organization package covered by the constraint still lacks a home. On a fresh
+database the schema migrations can run together.
 
 ### Rollback — what is actually reversible
 
@@ -1363,6 +1289,43 @@ Rollback: `0100` is one-way at boot — an older build inserts `space_packages` 
 `enabled`. Restore the `pg_dump`. `0048` is re-runnable (a second run writes nothing); the emptied
 `package_shares` is not rebuilt from the rows, so reverting it is restoring the dump.
 
+## Detail — Personal spaces take the org offer only (script `0059`, drizzle `0117`)
+
+**Not a runbook.** A personal space runs what its owner creates, what the organization offers
+(`org_package_offers`, either mode) and what the deployment runs by default; a share no longer
+places anything there, and the notification kind `package_shared` is gone. Drizzle `0117`
+re-states the kind CHECK `notifications_type_valid` `NOT VALID`, so existing `package_shared` rows
+survive the migration. Databases still hold rows written under the previous rule, so the release
+refuses to boot until `0059` has run (the `0059` entry of `PENDING_DATA_SCRIPTS`,
+`apps/api/src/lib/boot-guards/pending-data-scripts.ts`). `pg_dump` BEFORE the deploy, the platform
+stopped, drizzle `0117` applied:
+
+1. `0059` dry run, then `--apply`. The rows it looks at are an ORGANIZATION package's
+   `space_packages` rows in a personal space, outside the package's home, with no offer to the
+   organization (system packages are left alone). (a) An ENABLED integration among them is kept by
+   an `available` offer (`offered_by` NULL, audited `package.offered_to_org` by the `system` actor,
+   `reason: personal_space_audience`): its owner switched on something only the old waiver allowed.
+   Every row an offer keeps in a personal space, those and the rows of packages already offered,
+   becomes a decision about that offer (`placed_by_offer` true, `shared_by` NULL), so withdrawing
+   the offer later removes it.
+   (b) Every other such row (a team package shared into the space, a switched-off integration) is
+   deleted as `withdrawPlacement` deletes: its enabled schedules in that space disabled
+   `package_removed`, the row removed, `package.unshared` audited (`reason: personal_space`). Each
+   is printed. The queue is not touched (the platform is stopped): at boot only enabled schedules
+   are synced, and a leftover job removes itself at its next fire. (c) `package_shared`
+   notifications are deleted and `ALTER TABLE notifications VALIDATE CONSTRAINT
+notifications_type_valid` runs. One transaction, rolled back on a dry run; a second `--apply`
+   writes nothing. An integration named by `SYSTEM_INTEGRATIONS` is active by the deployment's
+   default, which a script reading only the database cannot see: its row with no offer is treated
+   as any other.
+2. Start the app.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0059-personal-space-audience.ts` is the dry
+run; `--apply` commits. It refuses to run with neither `DATABASE_URL` nor `PGLITE_DATA_DIR` set.
+
+Rollback: restore the `pg_dump`. The deleted rows and the deleted notifications are not rebuilt by
+any script.
+
 ## Detail — Organization icons pointing at an image in object storage (script `0049`, drizzle `0101`)
 
 **Not a runbook.** Drizzle `0097` stored an uploaded organization logo as `image:<version>`, its
@@ -1544,8 +1507,7 @@ server` line and above all every `UNFOLDED` line: a dry run with any `UNFOLDED` 
    For a signed version, or when `AFPS_SIGNATURE_POLICY=required`, run the dry run with
    `--signing-dir <private-directory>`. It writes the exact prospective unsigned bundles there,
    named by their canonical content digest. Give each request to the publisher for inspection.
-   The publisher signs it on their own machine with
-   `afps sign <digest>.afps-bundle --key <trusted-key.json> --out <digest>.signed.afps-bundle`.
+   The publisher signs it from the Appstrate monorepo root on their machine after `bun install`: `bun packages/afps-runtime/bin/afps.ts sign <digest>.afps-bundle --key <trusted-key.json> --out <digest>.signed.afps-bundle`.
    Place the returned bundle alongside its request and repeat the dry run and apply with the same
    directory. Only its signature is imported. The platform verifies it against the actual migrated
    content under the configured trust root before any write. Keep the directory for retries. A
@@ -1605,6 +1567,34 @@ overwritten in place, so restoring the database alone leaves rewritten archives 
 `integrity` no longer matches them (an integrity mismatch at run time), and the server archives
 queued for deletion are gone once the outbox has run.
 
+## 0057 — Run notification scope
+
+If the candidate's `before-schema` check finds notifications outside their run's scope, stop writers and rehearse on the restore. Run `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/migration/0057-repair-run-notification-spaces.sql` (on PGlite, execute the SQL with the app stopped). The script corrects the space only when the original organization, the run's recorded actor and its current member or end-user record agree. It preserves recipient, read state and payload. A second execution updates zero corrected rows.
+
+The last query lists identifiers of unresolved notifications. Check their recipients against the run and the historical membership or delivery records. A system run can have multiple recipients. Determine the intended tenant and recipient before an individual correction. Keep traffic closed until the preflight returns zero, including independently checked read markers and grants on later installations. Record the affected counts in the deployment log.
+
+## Historical chat messages — `before-traffic`
+
+`verify-beta68-upgrade.ts before-traffic` lists, under `chat · messages incompatible with history replay`, each stored message that `historicalChatMessageSchema` refuses, as `session_id=… seq=…`. The next turn in such a conversation is refused with a 400, so the check keeps chat closed. It prints identifiers only, never message content.
+
+On the restore, read the shape of each listed row without its text. Every listed message keeps at least one line, whatever its JSON types:
+
+```sql
+SELECT m.seq, jsonb_typeof(m.content) AS content_type, m.content->>'role' AS role,
+       jsonb_typeof(m.content->'parts') AS parts_type, p.position,
+       jsonb_typeof(p.part) AS part_json_type, p.part->>'type' AS part_type,
+       array(SELECT jsonb_object_keys(
+         CASE WHEN jsonb_typeof(p.part) = 'object' THEN p.part ELSE '{}'::jsonb END)) AS part_keys
+FROM chat_messages m
+LEFT JOIN LATERAL jsonb_array_elements(
+  CASE WHEN jsonb_typeof(m.content->'parts') = 'array' THEN m.content->'parts' ELSE '[]'::jsonb END
+) WITH ORDINALITY AS p(part, position) ON true
+WHERE m.seq IN (/* listed seq values */)
+ORDER BY m.seq, p.position;
+```
+
+The refused shapes are: content that is not an object, a role other than `user` or `assistant`, a message whose `parts` is missing or not an array, a part that is not an object, a text part without `text`, a file part without `mediaType` or without an `upload://` / `appfile://` URL, and a `data-agent-prompt` part outside a user message, repeated in one message, or whose `data` is not `{ name, title, text? }`. Repair them with the next numbered script, written against the exact shape found and rehearsed on the restore. Never edit the rows by hand in production. Re-run `before-traffic` until the count is `0`, then reopen chat.
+
 ## Detail — Marked OAuth refresh tokens deleted (script `0056`)
 
 **Run it once after deploying the release that ends OAuth tokens by deleting them (#2325), inside or after the deploy window; the app may keep running.** Better Auth reads a refresh token marked `revoked` and presented again outside the reuse window as stolen, and deletes every refresh token of that (client, user) pair on every resource, other orgs included. Until this release the platform marked tokens at member exit and at password change, and `0019` did the same; the code now deletes them, but the rows already marked are still in the database and each is a trigger a stale client can pull.
@@ -1614,6 +1604,46 @@ queued for deletion are gone once the outbox has run.
 It prints `marked_to_delete` / `rotated_kept` / `live_kept` (read-only preview), `refresh_tokens_deleted`, and `marked_refresh_tokens_left`, which must be `0`. A second run prints `0` deleted. `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/migration/0056-delete-marked-oauth-refresh-tokens.sql`; under PGlite, with the app stopped. Idempotent.
 
 Rollback: not possible without restoring the backup, and not needed: the deleted rows granted nothing.
+
+## Detail — Model credentials' `needs_reconnection` column mirrored from the blob (script `0058`, drizzle `0114`)
+
+**Required before the release that makes the column the only authority (drizzle `0118`, #2437) starts: it refuses to boot while a row is pending (the `0058` entry of `PENDING_DATA_SCRIPTS`).** `0114` added `model_provider_credentials.needs_reconnection` defaulting to `false`, as a mirror of `blob.needsReconnection`. From #2437 on, the column is the only authority and the blob's flag is no longer read, so a model credential flagged dead before `0114` would read as alive and be used again until `0058` copies the flag into the column.
+
+`0058` copies the blob's flag into the column. Dry run by default: it lists the unflagged rows whose blob says flagged (`id`, provider) with `unflagged rows scanned`, `blob flagged, column not` and `unreadable`, and writes nothing. `--apply` sets `needs_reconnection = true` on exactly those rows in one transaction and exits 1 unless none is left. A blob that cannot be decrypted is listed and left alone. Idempotent: a second run finds nothing. Nothing else is touched, and the rows' tokens stay as they are.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0058-model-credential-needs-reconnection-mirror.ts [--apply]`; under PGlite, the database named and the app stopped (`lib/database-target.ts`). Rehearse on a restored dump and record the counts in the Log below.
+
+Rollback: restore the backup, or set the column back to `false` on the listed ids; not needed, the rows are dead either way.
+
+## Detail — Personal-space default preset role moved to its column (script `0060`, drizzle `0118`)
+
+**Run after drizzle `0118` has applied (the column does not exist before), before the platform serves: the release refuses to boot while a row is pending (the `0060` entry of `PENDING_DATA_SCRIPTS`). Sequence: migrate, boot refused by the guard, run the script, restart.** The default role of members in their personal space was the `org_settings` key `personal_space_role` when a preset; `0118` adds the typed column `organizations.personal_space_preset_role` and the platform reads nothing else, so until `0060` has run a preset default below `admin` is ignored.
+
+`0060` copies the key into the column for each organization that holds it, then removes the key. `updated_at` is left alone. One transaction, dry run by default (each organization is printed with the column's value), `--apply` commits, a second `--apply` writes nothing.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0060-personal-space-preset-role.ts [--apply]`; under PGlite, the database named and the app stopped (`lib/database-target.ts`).
+
+Rollback: restore the `pg_dump`; the key is not rebuilt by any script.
+
+## Detail — Stored chat tool parts brought to the current stamps (script `0061`)
+
+**Display only; not a boot guard.** Two contracts of a stored tool part changed and the readers keep no compatibility read. (a) The spaces a successful call acted in were stored as `output.actedSpaceIds`; they now live only in `resultProviderMetadata.appstrate.actedSpaceIds` (`appstrateToolPartMetadataSchema`). (b) The model-facing `[turn budget] …` note was the trailing text block of a tool result, recognised by its text; it is now recognised only by its `_meta` marker (`turnBudgetNoteBlock`). Not running `0061` has one effect: an old conversation loses the space badge of its calls and shows the budget note text in the old results. Nothing is refused, nothing is lost; the app may keep running.
+
+`0061` rewrites `chat_messages.content` only (no other column, the table has no `updated_at`). (a) For each tool part whose output carries `actedSpaceIds`, a list of strings moves into `resultProviderMetadata.appstrate.actedSpaceIds` (merged with the metadata already there, a present value is never overwritten) and the key leaves the output, which is what the chat persists for the same call today; a value that is not a list of strings is dropped from the output and stamped nowhere. (b) The trailing block of a stored result (`output.content`, or a bare block array) that starts with `[turn budget] ` and carries no marker is replaced by the block `turnBudgetNoteBlock` produces. Dry run by default: it prints `messages scanned`, `parts rewritten (actedSpaceIds)`, `dropped (malformed actedSpaceIds)`, `blocks marked (turn budget)` and `rows changed`, and writes nothing. `--apply` commits per page of 100 rows (each page selected `FOR UPDATE`, rewritten and committed in its own short transaction, `lock_timeout` 5s), so the app can keep running and an interrupted run is re-run to resume; the final verification runs outside any write transaction and the script exits 1 unless none is left. Idempotent: a second run finds nothing.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0061-chat-tool-part-stamps.ts [--apply]`; under PGlite, the database named and the app stopped (`lib/database-target.ts`). Rehearse on a restored dump and record the counts in the Log below.
+
+Rollback: restore the backup; not needed, the rewritten form is the one every reader understands.
+
+## Detail — Model connections and models joined to a model configuration (script `0062`, drizzle `0119`)
+
+**Run after drizzle `0119` has applied, before the platform serves: the release refuses to boot while a connection or an organization model has no `config_id` (the `0062` entry of `PENDING_DATA_SCRIPTS`). Sequence: migrate, boot refused by the guard, run the script, restart.** A model is now served by the connections of its configuration (`model_configs`), never by a binding of its own; `0119` adds the table and the nullable `config_id` columns and keeps the retired `model_provider_credentials.base_url_override`, `org_models.provider_id` and `org_models.credential_id` for this script only.
+
+`0062` joins every connection and organization model to a model configuration, decides each configuration's `provided_by`, merges duplicate non-aliased models and removes the retired `personal_model_credentials` setting. The rules, and every line the report prints (`UNSERVED PERSONAL CONNECTION`, `KEPT ORGANIZATION`, `UNREGISTERED PROVIDER`, `UNCHOSEN ENDPOINT`, merge losses, serving changes), are in the header of `0062-model-configs.ts`. One transaction per organization, dry run by default, `--apply` commits and exits 1 unless no row is left; a second `--apply` writes nothing.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0062-model-configs.ts [--apply]`; under PGlite, the database named and the app stopped (`lib/database-target.ts`). Rehearse on a restored dump and record the counts in the Log below.
+
+Rollback: restore the `pg_dump`; merged models are deleted.
 
 ## Log
 
@@ -1672,3 +1702,9 @@ Rollback: not possible without restoring the backup, and not needed: the deleted
 | 0054 | not yet             | `mcp-server` packages folded into the local integrations that ran them (server block, tools, `_meta`, payload files, `user_config` bridge → `delivery.env`), `dependencies.mcp_servers` dropped, every `mcp-server` package deleted (#2220) — **run in the deploy window, app stopped, BEFORE the migrations** (drizzle `0106` drops the `mcp-server` enum label and fails while a row of that type remains); also removes stored `mcp-servers:*` grants                                                                                                                                                                                                                                     | dry run lists the `mcp-server` packages, the integrations folded, the `note` / `UNFOLDED` lines and the storage target; `--apply` refuses (exit 1, nothing written) on any `UNFOLDED` line, else commits in one transaction after verifying none is left; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 0055 | not yet             | chat `read_file` / `read_resource` calls on an `appfile://` persisted before #2280 (the file's text, or its bytes as a base64 resource) rewritten as the receipt the chat now persists (`{ uri, mimeType?, size?, note }`, no content); receipts, platform metadata and `skill://` reads untouched — model replay keeps only the file reference — **run in the release window with the app stopped**: until it has run, loading an old thread can return its stored file contents to the browser                                                                                                                                                                                             | dry run prints the messages and file reads to rewrite; `--apply` rewrites them in one transaction, exits 1 unless none is left; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0056 | not yet             | refresh tokens marked by an administrative revocation (`revoked IS NOT NULL AND rotated_at IS NULL`: member exit, password change, `0019`, `/oauth2/revoke`, sign-out of non-`offline_access` tokens) deleted, access tokens through the `refresh_id` cascade, rotated-out rows kept (#2325) — **run once after the release that deletes instead of marking; the app may keep running**                                                                                                                                                                                                                                                                                                      | prints marked_to_delete / rotated_kept / live_kept, deleted, and left (must be 0); a second run deletes 0                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| 0057 | not yet             | Repair a run notification’s space where its organization, run and recipient agree, before copying recipient read state.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | On an isolated beta.68 restore with one deliberately incorrect space, the preflight went from 1 to 0 and the recipient read marker survived 0113 and 0052 on PostgreSQL 16.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| 0058 | not yet             | `model_provider_credentials.needs_reconnection` set to `true` on the credentials whose blob is flagged and whose column (added by drizzle `0114`, defaulting to `false`) is not, since the blob's flag is no longer read (#2411, #2437) — **run after drizzle `0114` and BEFORE the app starts**: the release refuses to boot while such a row remains; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                        | dry run lists the rows and the three counts; `--apply` flags them in one transaction, exits 1 unless none is left; an unreadable blob is listed and left; a second run finds nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| 0059 | not applied         | organization packages in a personal space with no offer to the organization: an enabled integration kept by an `available` offer (audited `package.offered_to_org`), every other row deleted with its enabled schedules disabled `package_removed` (audited `package.unshared`), then the `package_shared` notifications deleted and `notifications_type_valid` validated (#2428) — **run after drizzle `0117` and BEFORE the app starts**: the release refuses to boot while such a row or notification remains; `.ts`, dry run by default, `--apply` to commit                                                                                                                             | offers created, rows kept by an offer, rows deleted and schedules disabled (each printed), notifications deleted, in one transaction rolled back on a dry run; a second `--apply` writes nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 0060 | not yet             | `org_settings.personal_space_role` (a preset key) moved into `organizations.personal_space_preset_role`, then the key removed (#2437) — **run after drizzle `0118` and BEFORE the app starts**: the release refuses to boot while an organization still holds the key; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                         | each organization printed with the column's new value, in one transaction rolled back on a dry run; a second `--apply` writes nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| 0061 | not yet             | stored chat tool parts brought to the current stamps: `output.actedSpaceIds` moved into `resultProviderMetadata.appstrate.actedSpaceIds` (merged, never overwriting), and the trailing `[turn budget]` text block of a tool result given its `_meta` marker (`turnBudgetNoteBlock`) — **display only, not a boot guard**: until it has run an old conversation loses the space badge of its calls and shows the budget note text in old results; `.ts`, dry run by default, `--apply` to commit                                                                                                                                                                                              | dry run prints `messages scanned`, `parts rewritten (actedSpaceIds)`, `dropped (malformed actedSpaceIds)`, `blocks marked (turn budget)` and `rows changed`; `--apply` commits per page, exits 1 unless none is left; a second run finds nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 0062 | not yet             | every model connection and organization model joined to a model configuration, duplicates merged, `personal_model_credentials` removed (#2451) — **run after drizzle `0119`, BEFORE the app starts** (boot guard); dry run by default                                                                                                                                                                                                                                                                                                                                                                                                                                                        | per-organization report; `--apply` exits 1 unless none is left. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |

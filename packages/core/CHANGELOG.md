@@ -9,6 +9,128 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `@appstrate/core/www-authenticate` exports `SCOPE_TOKEN_RE` (the scope-token pattern, also re-exported by `@appstrate/core/integration`), `parseBearerChallenge`, `BearerChallenge`, `requiredScopesFromChallenge` (the scopes a server asks for on a 401 or a 403 `insufficient_scope`), `sanitiseRequiredScopes` and `MAX_REQUIRED_SCOPES` (the most scopes kept from one challenge).
+- `@appstrate/core/mcp-endpoint` (new subpath) exports `targetsMcpEndpoint` and `McpEndpoint`: whether a URL falls on an integration's remote MCP endpoint, so the credential proxy can refuse it.
+- `@appstrate/core/sidecar-types` exports the schemas and bounds of the tools-observed report: `OBSERVED_TOOLS_MAX_COUNT`, `OBSERVED_TOOLS_MAX_BYTES`, `observedToolNameSchema` (a tool name of at most 128 characters, MCP's own bound), `observedToolSchema`, and `toolFingerprintSchema` (a SHA-256 tool definition fingerprint, 64 lowercase hex characters).
+- `IntegrationSpawnSpec` gains `approvedToolFingerprints` (the approved definition fingerprints of the tools the sidecar gates, keyed by tool name: every selected tool that holds an approval, declared or not, on a closed or an open catalog, plus the undeclared tools of a closed catalog; at most `MAX_APPROVED_FINGERPRINTS_PER_TOOL` = 32 per tool, exported from `@appstrate/core/sidecar-types`) and `blockedTools` (the names a space blocks, which the sidecar excludes and reports as `blocked_in_space`). `IntegrationBootReport.spawned[].unavailableTools` (`UnavailableTool`) names the selected tools a connection does not expose, each with an `UnavailableToolReason`, derived from `UNAVAILABLE_TOOL_REASONS`.
+- `@appstrate/core/integration` exports `hiddenToolNames`: the names the platform withholds from every surface. A hidden tool never appears in the catalog.
+- `validateAgentIntegrationScopes` takes `options.approvedTools` and `options.withheldTools`. An approved name counts as a known tool (a hidden name never validates); a withheld name is refused with the new code `tool_definition_changed` (`AgentIntegrationScopeError.code`), on an open or a closed catalog, even when the source declares it, which is how the platform refuses a pinned tool whose current definition is not approved.
+- **`connectionLabel`** on the served variants of `ChatModelResolution`
+  (`@appstrate/core/chat-contract`) and on `AppstrateTurnMetadata`
+  (`@appstrate/core/chat-turn-metadata`): the name of the model connection that served a chat
+  turn, frozen at write time. Optional: absent when none served and for a built-in or aliased
+  model.
+
+### Changed
+
+- `validateAgentIntegrationScopes` on a catalog with `allow_undeclared_tools` accepts an explicit tool name the source does not declare; it used to refuse it as `unknown_tool`.
+- **BREAKING** — `validateAgentIntegrationScopes` treats a `remote` source that declares no tools as a closed catalog: every explicit tool selection is refused unless the tool is approved in the space (`options.approvedTools`); it used to accept any name. Only a `local` or `none` source declaring no tools keeps the no-check rule of AFPS §7.1.
+
+## [19.0.0] — 2026-11-29
+
+### Added
+
+- **Type `AppstrateToolPartMetadata`** and
+  `readAppstrateToolPartMetadata` (`@appstrate/core/chat-turn-metadata`): the shape the chat stamps
+  on an AI SDK tool part under `providerMetadata.appstrate` (`lookup`, `spaceId`, `presentation`,
+  `durationMs`, `actedSpaceIds`). The reader returns `undefined` for a missing or non-object entry
+  and drops a malformed field instead of the whole stamp.
+- **`onCredentialNeedsReconnection`** (`@appstrate/core/module`, `ModuleEvents`) and its
+  `CredentialNeedsReconnectionParams` payload, discriminated by `kind`
+  (`integration_connection` | `model_provider_credential`). One best-effort announcement per
+  `needs_reconnection` false to true flip; carries the `CredentialDeathCause`
+  (`CREDENTIAL_DEATH_CAUSES`, `@appstrate/core/sidecar-types`).
+- **`@appstrate/core/mcp-presentation`**: how a client shows one MCP tool call.
+  `TOOL_PRESENTATION_META_KEY` (`dev.appstrate/presentation`) names the `_meta` entry the platform
+  stamps on a tool result and `toolPresentationSchema` describes it: a union discriminated by the
+  required `call` (`operation`, `proxied_request`, `remote_tool`, `search`, `caller`), each variant
+  with only its own fields (`proxied_request` carries the `requests` batch size; a search lists at
+  most `MAX_PRESENTED_ITEMS`). A subject's `icons` are MCP `Icon`s (`PresentationIcon`). Types
+  `ToolPresentation`, `PresentationSubject`. `readToolPresentation` reads it, `undefined` when the
+  entry is absent or malformed (a result without `call` included). `isLookupTool` tells a tool
+  whose calls only look things up: it declares the standard `annotations.readOnlyHint: true`.
+- **`turnBudgetNoteBlock`, `isTurnBudgetNoteBlock`,
+  `omitTurnBudgetNote`** (`@appstrate/core/chat-turn-metadata`): the chat's model-facing
+  turn-budget line (`formatTurnBudgetNote`) is a text block marked
+  `_meta["dev.appstrate/turn-budget"]` (audience `assistant`); readers recognise it by the marker,
+  never by its text.
+- `SPACE_ROLE_ID_REGEX` and `isSpaceRolePreset` in `@appstrate/core/permissions`.
+- `spaceRoleReferenceSchema` (`{ preset_role }` | `{ custom_role_id }`, the one wire shape of a
+  space-role reference, `personal_space_role` included) and `orgSettingsWireSchema`
+  (`orgSettingsReadSchema` with `personal_space_role` read through it) in
+  `@appstrate/core/permissions`.
+- **`spaceActs`, `SpaceAct`** (`@appstrate/core/mcp-spaces`).
+  The acts a caller holds in one space (`invoke_operations`, `run_agents`, `inline_runs`,
+  `call_integration_tools`, `create_packages`), in one vocabulary for the MCP `get_me` tool's
+  `spaces[].can` and the chat's context block. `SPACE_ACTS` lists them.
+- **`@appstrate/core/me-context`**: `meContextSchema` (the body of `GET /api/me/context`, each
+  capped list one `{ data, truncated, total }` envelope), `getMeResultSchema` (the MCP `get_me`
+  result, which declares it as its `outputSchema`). Objects are
+  loose: a field the server adds does not fail a reader.
+- **`flattenName`** (`@appstrate/core/mcp-spaces`): a name made one bounded line (control and
+  format characters removed, whitespace runs collapsed). `describeSpace` flattens the space name
+  with it, so a name holding a line break cannot forge a heading in a prompt.
+- **`SPACE_LIST_INLINE_MAX`, `describeSpaceList`** (`@appstrate/core/mcp-spaces`): above
+  `SPACE_LIST_INLINE_MAX` (12) reachable spaces, an MCP `space_id` description and a refusal's text
+  give the count and point to `get_me` instead of describing each space, and the `space_id` `enum`
+  is dropped; a refusal's `accepted` still lists every space.
+- **`CALL_JOURNAL_DRAIN_DEADLINE_MS`, `CALL_JOURNAL_FLUSH_TIMEOUT_MS`,
+  `SIDECAR_SIGTERM_GRACE_SECONDS`** (`@appstrate/core/sidecar-types`): the three bounds of a run's
+  call-journal drain, derived one from another (drain deadline < flush timeout < SIGTERM grace).
+
+### Removed
+
+- **`MODEL_BINDINGS`, `ModelBinding`** — BREAKING (`@appstrate/core/model-payer`). A listed model
+  is no longer bound to one credential (`system` | `org` | `user` | `managed`): its model
+  configuration's connections serve it, so the vocabulary has no reader. `MODEL_PAYERS` and
+  `MODEL_CREDENTIAL_OWNERS` stay.
+- **`personal_model_credentials` in `orgSettingsSchema` and `orgSettingsReadSchema`** — BREAKING.
+  Whose connections serve a model is now a property of each model configuration
+  (`provided_by`: `organization` or `members`), not an organization setting; the key is part of
+  neither schema, and script 0062 removes the stored key after reading it to choose the side of
+  the configurations it creates.
+- **`personal_space_role` in `orgSettingsSchema` and `orgSettingsReadSchema`** — BREAKING. The
+  personal-space default role is no longer stored in the settings document but in two columns of
+  the organization; the key is part of neither schema, and a stored `personal_space_role` key is
+  ignored on read (`toOrgSettings` serves the role from the columns), and script 0060 removes it. The org settings as
+  served (`OrgSettings` in `@appstrate/shared-types`) follow `orgSettingsWireSchema`, where
+  `personal_space_role` is a role reference object, never a bare string.
+- **`SPACE_CHOICE_META_KEY`** — BREAKING (`@appstrate/core/mcp-spaces`). An MCP call that needs a
+  space and names none is refused with the eligible spaces in the refusal alone (`accepted`, and
+  by name in `error`): the chat no longer renders a picker from result metadata, its model asks
+  the user.
+- **`AuthResolution.orgSlug`** — BREAKING (`@appstrate/core/module`). No strategy supplied it, so a
+  bearer resolved inline reached routes without an organization slug or name; the platform now
+  reads both from the organization `orgId` names, for every inline resolution.
+- **`formatAge`** — BREAKING (`@appstrate/core/format`). Its one reader, the chat's conversation
+  list, no longer shows an age per row: the day groups (« Aujourd'hui », …) carry it. Use
+  `formatRelativeTime` for a relative date.
+
+## [18.0.0] — 2026-11-24
+
+### Added
+
+- `@appstrate/core/chat-message` exports `historicalChatMessageSchema` for persisted messages and
+  `chatThreadMessagesSchema` for submitted threads. The chat module and upgrade check share these
+  validators. `AGENT_PROMPT_PART_TYPE` and `agentPromptDataSchema` describe an agent launch part,
+  and `CHAT_MESSAGE_MAX_BYTES` sets the submitted message size limit.
+
+- `displayAccountId` and `PLACEHOLDER_ACCOUNT_ID` identify integration connections that can be renewed on the same upstream account.
+
+- `AUTH_META_KEY`, `CONNECT_META_KEY`, `OAUTH_META_KEY` and their readers `appstrateAuthRequired`, `getAppstrateConnectMeta`, `getAppstrateOAuthMeta` describe the published integration metadata fields.
+- `recallMemoryOutputSchema` and `runHistoryOutputSchema` describe the structured results of the run history and recall tools.
+
+- `resourceReadWithinLimits`, `MCP_RESOURCE_MAX_ITEMS` and `MCP_RESOURCE_MAX_BYTES` bound a complete MCP resource read across the sidecar and runner.
+- `integrationSpawnSpecSchema` and `integrationSpawnSpecsSchema` in `@appstrate/core/sidecar-types` validate declared launch specs before integration boot.
+- `modelErrorReason` in `@appstrate/core/model-error` reads a known reason from the structured provider refusal carried by a terminal run.
+
+- `assistantVisibleMcpResult` in `@appstrate/core/mcp-result` projects tool results to their assistant audience before workspace, history, or model use.
+
+- **`@appstrate/core/skill-address`**: the `skill://` URI grammar alone — `SKILL_URI_PREFIX`,
+  `skillFileUri`, `parseSkillUri`, `parseSkillUriPackage` and the `SkillAddress` type — with no
+  server-only import, so a browser bundle can parse a skill URI.
+- **`personal_space_role`** org setting (`orgSettingsSchema`, `admin` | `operator`, read as `admin` when
+  absent): `operator` caps the role an org member holds in their own personal space.
 - **`AuthResolution.spaceIdsRestricted`** (`@appstrate/core/module`, #2336): whether `spaceIds` is a
   restriction the person chose (default `true`). `false` marks the set as the spaces the person acts
   in, so the credential acts on connections as the person while staying confined everywhere else.
@@ -20,21 +142,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `formatAge` the same span as a bare quantity for a narrow column (`Intl.NumberFormat` units:
   « 5 min », « 3 j »). One unit ladder for both: minutes, hours, days under 30, months of 30
   days, years; counts truncated toward zero, days as 24-hour spans rather than calendar days.
+- `@appstrate/core/permissions` exports `withAuthorizedRow(loadAndAuthorize, act)` for module
+  routes whose space comes from a row. The action receives the authorized row after the platform
+  checks its destination. `setRowTargetChecker` wires that check at boot and
+  `AUTHORIZED_ROW_MARKER` lets registration verify the mounted handler.
+- `@appstrate/core/mcp-spaces` exports `defaultMcpSpaceId` for resolving the designated
+  destination of an MCP call. `OPERATION_SPACES_META_KEY` identifies the spaces the call used
+  and `SPACE_CHOICE_META_KEY` identifies the eligible destinations when a user choice is required.
 - `projectActiveInSpaces` in `@appstrate/core/mcp-spaces` filters launch alternatives by the spaces
   where the tool can repeat the operation. `ACTIVE_IN_SPACES_HINT` is the optional instruction
   accompanying those alternatives. `ACTIVE_SPACES_META_KEY` identifies the disclosed space IDs
   in MCP result metadata so a chat can record them before showing the result.
+- **`RESERVE_CEILING_TOKENS`** (`@appstrate/core/token-budget`, #2324): the absolute cap on the
+  response reserve (64 000), see the `### Changed` entry below.
+- **`DEFAULT_CONTEXT_WINDOW`, `DEFAULT_MAX_TOKENS`** (`@appstrate/core/token-budget`, #2324): the
+  limits of a model nothing else sizes (128 000 / 16 384), moved from `@appstrate/runner-pi` so
+  the chat's gauge sizes a catalog row as the runner does.
+- **`AppstrateTurnContext.windowAssumed`** (`@appstrate/core/chat-turn-metadata`, #2324): `true`
+  when the model declares no window and `window` is the engine's fallback. Optional and additive.
 - **`AppstrateTurnContext`, `AppstrateTurnMetadata.context`** (`@appstrate/core/chat-turn-metadata`,
   #2318): the context of a chat turn's last settled model call (`tokens`), the window the engine
-  ran against (`window`), its compaction threshold (`compactAt`) and whether the engine
-  summarized the history during the turn (`compacted`). Optional and additive: a
+  ran against (`window`) and its compaction threshold (`compactAt`). Optional and additive: a
   turn that measured nothing carries none.
 - **`NamedSpace.personal`** (`@appstrate/core/mcp-spaces`, #2328): optional flag for the
   caller's own personal space; `describeSpace` then appends `, your personal space`. Additive:
   a space without it is described exactly as before.
 
+- **`AppstrateTurnSummary`, `AppstrateTurnMetadata.summary`** (`@appstrate/core/chat-turn-metadata`,
+  #2324): the summary of the history a chat turn made (`text`), the first message kept beside it
+  (`keptFrom: { messageId, offset }`) and the context size before summarizing (`tokensBefore`).
+  Later turns on the branch start from it instead of summarizing the whole history again.
+  Optional and additive: a turn that summarized nothing carries none.
+
+### Changed
+
+- **`CHAT_MAX_STEPS` is 30** (was 16), so `CHAT_TOOL_STEP_BUDGET` is 29. A chat turn that chains
+  integration tools spent most of 15 tool steps reading schemas; the cap still stops loops and
+  keeps one closing step, and `CHAT_TURN_DEADLINE_MS` is unchanged.
+
+- Upgrading the platform requires modules to declare `x-appstrate-space` on OpenAPI operations
+  whose scope the mounted guards do not supply. Registration fails at startup on a missing or
+  contradictory contract. Modules with row-scoped operations must use `withAuthorizedRow` from
+  `@appstrate/core/permissions`. See the [module authoring guide](../../apps/api/src/modules/README.md#openapi-contributions).
+
+- `validateManifest` now rejects a root `runtime_tools` field on an agent when validating new packages.
+  Select the tools of the `@appstrate/platform` integration through `integrations_configuration`.
+  Stored packages read with `retiredDependencyKeys: "tolerate"` retain their previous behavior.
+- Integration manifest validation now reports malformed `dev.appstrate/auth`, `dev.appstrate/oauth`
+  and `dev.appstrate/connect` metadata at the offending field. The metadata keys remain optional.
+- `ConnectionResolutionError.remedy` is now also set on `needs_reconnection` when the connection
+  has no identified upstream account (`PLACEHOLDER_ACCOUNT_ID`). Such a connection cannot be
+  renewed in place: `remedy` names the binding to change (`new_connection`, `rebind_by_admin` or
+  `rebind_by_schedule_owner`) instead. Its absence still means the owner can reconnect it.
+
+- **`deriveResponseReserveTokens` caps the reserve at `RESERVE_CEILING_TOKENS` (64 000)**
+  (`@appstrate/core/token-budget`): pi-ai clamps the `max_tokens` it sends, so the reserve is room
+  for a reply plus the summary trigger, not the model's max output. On a 1M window, a 384k
+  `maxTokens` now summarizes at 936k instead of 616k, and a null `maxTokens` (reserve 20 % of the
+  window: 200k → 64k) at 936k instead of 800k. Reserves already below 64k are unchanged.
+
 ### Removed
 
+- **`SKILL_URI_PREFIX`, `skillFileUri`, `parseSkillUri`, `parseSkillUriPackage`, `SkillAddress`
+  from `@appstrate/core/skill-uri`** — BREAKING. They live in `@appstrate/core/skill-address`
+  alone; import them from there. `skill-uri` keeps the entries, limits, `_meta` keys and
+  `skillFileDigest` (`node:crypto`).
 - **`relativeAge`, `RelativeAgeUnit`** — BREAKING (`@appstrate/core/format`). They returned a
   past-only `{ unit, count }` that every caller translated with its own keys, rounding where the
   schedules needed truncation and clamping every future date to now. Use `formatRelativeTime`

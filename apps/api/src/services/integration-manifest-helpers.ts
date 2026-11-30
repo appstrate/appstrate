@@ -111,17 +111,6 @@ export interface AfpsManifestConnect {
   _meta?: Record<string, unknown>;
 }
 
-/** `connect._meta["dev.appstrate/connect"]`: the run policy AFPS leaves to the consumer. */
-interface AppstrateConnectMeta {
-  tool?: string;
-  run_at?: "link" | "run-start";
-  reauth_on?: number[];
-  produces?: string[];
-  persist_login_secret?: boolean;
-}
-
-const APPSTRATE_CONNECT_META_KEY = "dev.appstrate/connect";
-
 /**
  * A `delivery.env` / `delivery.files` template rendered for one connection; `null` when it renders
  * empty, so an entry whose credential field is absent is skipped rather than injected blank.
@@ -187,6 +176,15 @@ export function isSafeDeliveryFilePath(path: string): boolean {
   return true;
 }
 
+/** The names of the platform's own `api_call` / `api_upload` tools: granted by their own selection, never named to a server. */
+export function syntheticToolNames(manifest: IntegrationManifest): Set<string> {
+  return new Set(
+    getApiCallConfigs(manifest).flatMap((config) =>
+      config.uploadToolName ? [config.toolName, config.uploadToolName] : [config.toolName],
+    ),
+  );
+}
+
 /**
  * Auths whose connection exposes a tool of `selection` — a server's own tools via any auth, an
  * `api_call` only via its own. `null` when every auth does, or none does (not a connection
@@ -200,11 +198,7 @@ export function authKeysServingSelection(
   const kind = getIntegrationSourceKind(manifest);
   if (kind === "local" || kind === "remote") {
     if (isToolsWildcard(selection)) return null;
-    const apiCallNames = new Set(
-      getApiCallConfigs(manifest).flatMap((cfg) =>
-        cfg.uploadToolName ? [cfg.toolName, cfg.uploadToolName] : [cfg.toolName],
-      ),
-    );
+    const apiCallNames = syntheticToolNames(manifest);
     if (selection.some((name) => !apiCallNames.has(name))) return null;
   }
   const serving = new Set(selectedApiCallConfigs(manifest, selection).map((cfg) => cfg.authKey));
@@ -298,11 +292,4 @@ export function usesAutoProvisionedClient(
     auth.token_endpoint_auth_method === "none" &&
     (getRemoteSource(manifest) !== null || hasPerConnectionAuthServer(manifest, auth))
   );
-}
-
-export function getAppstrateConnectMeta(
-  connect: AfpsManifestConnect | undefined,
-): AppstrateConnectMeta | undefined {
-  const meta = connect?._meta?.[APPSTRATE_CONNECT_META_KEY];
-  return meta && typeof meta === "object" ? (meta as AppstrateConnectMeta) : undefined;
 }

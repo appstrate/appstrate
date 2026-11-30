@@ -17,9 +17,10 @@
  * nothing is « here » (`useHereSpaceId`) and every deed names its space.
  */
 import { PendingButton } from "@/components/app-ui/pending-button";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { LucideIcon } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, ExternalLink, LibraryBig } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
@@ -60,7 +61,6 @@ import { useCurrentSpaceId } from "../hooks/use-current-space";
 import {
   cataloguePlacement,
   detailSpace,
-  inPlacedTab,
   type CataloguePlacement,
   type PlacementState,
 } from "../lib/catalogue-placement";
@@ -89,6 +89,7 @@ import {
 } from "./catalogue-columns";
 import { RailLink } from "./settings/rail-link";
 import { RailGroup, RailHeader } from "./settings/rail-shell";
+import { RailCount } from "./settings/rail-link";
 import { SettingsHeading } from "./settings/settings-heading";
 
 const TITLE_KEY: Record<PackageType, string> = {
@@ -257,7 +258,7 @@ export function OrgCatalogueModal({
     // agents and skills (placed by their home) would empty it.
     if (discovering) return true;
     const placement = placementById.get(item.id);
-    return placement ? inPlacedTab(placement) : false;
+    return !!placement && !placement.unplaced;
   });
   const mayActivateIn = (pkg: LibraryPackageItem, targetSpaceId: string) =>
     activationGate(pkg, targetSpaceId, true).allowed;
@@ -515,18 +516,49 @@ export function OrgCatalogueModal({
       options={views.map(({ id, label }) => ({ value: id, label }))}
     />
   );
-  const kindRows = CATALOGUE_KINDS.map((type) => (
+  // The kinds, drawn as the rail's rows from `md` up and as chips in the band below.
+  const kinds = CATALOGUE_KINDS.map((type) => ({
+    type,
+    to: catalogueListAddress(type, view, location.search),
+    icon: PACKAGE_TYPE_ICON[type],
+    label: t(TITLE_KEY[type]),
+    count: library?.packages[type]?.length,
+    current: type === active,
+  }));
+  const kindRows = kinds.map((kind) => (
     <RailLink
-      key={type}
-      item={{
-        to: catalogueListAddress(type, view, location.search),
-        icon: PACKAGE_TYPE_ICON[type],
-      }}
-      label={t(TITLE_KEY[type])}
-      count={library?.packages[type]?.length}
-      active={type === active}
+      key={kind.type}
+      item={{ to: kind.to, icon: kind.icon }}
+      label={kind.label}
+      count={kind.count}
+      active={kind.current}
     />
   ));
+  // The current kind's chip in view, on arrival, once the counts land (they widen the chips
+  // before it) and when the row comes back from a package preview — not on every refetch, which
+  // would undo the reader's own scroll.
+  const kindChipsRef = useRef<HTMLElement>(null);
+  const countsLoaded = library !== undefined;
+  const chipsShown = !previewed;
+  useEffect(() => {
+    kindChipsRef.current
+      ?.querySelector('[aria-current="page"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active, countsLoaded, chipsShown]);
+  // Below `md` the kinds sit in the band, beside the close control, so they stay in reach while
+  // the list scrolls; `-ml-6 pl-6` lets them scroll out faded under the band's padding. A package
+  // opened from the list has its own way back, so the row steps aside there.
+  const kindChips = (
+    <nav
+      ref={kindChipsRef}
+      aria-label={t("catalogue.kinds")}
+      className="no-scrollbar scroll-fade-x -ml-6 flex min-w-0 flex-1 scroll-px-6 gap-1.5 overflow-x-auto pl-6 md:hidden"
+    >
+      {kinds.map((kind) => (
+        <KindChip key={kind.type} {...kind} />
+      ))}
+    </nav>
+  );
   const rail = (
     <div className="flex h-full flex-col">
       <RailHeader icon={LibraryBig} title={t("common:nav.catalogue")} />
@@ -542,7 +574,6 @@ export function OrgCatalogueModal({
 
   return (
     <PanelLayout
-      title={t("common:nav.catalogue")}
       rail={rail}
       // Where the reader is, kept in place while the pane scrolls: the kind
       // they are browsing, or the package they opened, with the way back.
@@ -570,14 +601,17 @@ export function OrgCatalogueModal({
             </span>
           </div>
         ) : (
-          <span
-            className={cn(
-              "duration-fast text-sm font-semibold transition-opacity",
-              stuck ? "opacity-100" : "opacity-0",
-            )}
-          >
-            {t(titleKey)}
-          </span>
+          <>
+            {kindChips}
+            <span
+              className={cn(
+                "duration-fast text-sm font-semibold transition-opacity max-md:hidden",
+                stuck ? "opacity-100" : "opacity-0",
+              )}
+            >
+              {t(titleKey)}
+            </span>
+          </>
         )
       }
     >
@@ -734,5 +768,49 @@ export function OrgCatalogueModal({
         />
       )}
     </PanelLayout>
+  );
+}
+
+/**
+ * One of the catalogue's kinds on a phone, a link like the rail's row it stands for. The pill is
+ * drawn at the view switcher's height (32 px) inside a 44 px touch target.
+ */
+function KindChip({
+  to,
+  icon: Icon,
+  label,
+  current,
+  count,
+}: {
+  to: string;
+  icon: LucideIcon;
+  label: string;
+  current: boolean;
+  count?: number;
+}) {
+  return (
+    <Link
+      to={to}
+      aria-current={current ? "page" : undefined}
+      className="group flex h-11 shrink-0 items-center focus-visible:outline-none"
+    >
+      <span
+        className={cn(
+          "group-focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors group-focus-visible:ring-2",
+          current
+            ? "bg-primary text-primary-foreground border-primary font-medium"
+            : "text-muted-foreground group-hover:bg-accent group-hover:text-foreground",
+        )}
+      >
+        <Icon className="size-3.5 shrink-0" aria-hidden />
+        {label}
+        {count !== undefined && (
+          <RailCount
+            count={count}
+            className={cn(current && "bg-primary-foreground/20 text-primary-foreground")}
+          />
+        )}
+      </span>
+    </Link>
   );
 }

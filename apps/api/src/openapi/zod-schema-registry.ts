@@ -34,10 +34,12 @@ import {
   setDefaultSchema as modelsSetDefaultSchema,
   testInlineSchema as modelsTestInlineSchema,
 } from "../routes/models.ts";
+import { createModelConfigSchema, updateModelConfigSchema } from "../routes/model-configs.ts";
 
 // --- API Key schemas (routes/api-keys.ts) ---
 import { createApiKeySchema } from "../routes/api-keys.ts";
 import { callRemoteToolSchema } from "../routes/credential-proxy.ts";
+import { integrationCallsBodySchema, toolsObservedSchema } from "../routes/internal.ts";
 
 // --- Organization schemas (routes/organizations.ts) ---
 import {
@@ -83,7 +85,8 @@ import {
   packageJsonCreateWithContentSchema,
   packageJsonUpdateSchema,
   packageHomeSpaceSchema,
-  shareTargetSchema,
+  packageOrgOfferSchema,
+  sharePackageSchema,
   createVersionBodySchema,
 } from "../routes/packages.ts";
 
@@ -92,13 +95,13 @@ import {
   createSpaceSchema,
   updateSpaceSchema,
   addSpaceMemberSchema,
-  updateSpaceMemberSchema,
   activatePackageSchema,
   updatePackageSchema,
 } from "../routes/spaces.ts";
 
 // --- Role schemas (routes/roles.ts) ---
 import { createSpaceRoleSchema, updateSpaceRoleSchema } from "../routes/roles.ts";
+import { spaceRoleReferenceSchema } from "@appstrate/core/permissions";
 
 // --- Run launch schemas (routes/runs.ts) ---
 import { runAgentBodySchema } from "../routes/runs.ts";
@@ -127,6 +130,8 @@ import {
   importConnectionSchema,
   connectOAuthSchema,
   updateSettingsSchema,
+  approveToolsSchema,
+  blockToolsSchema,
   setPinSchema,
   setOrgDefaultSchema,
   oauthClientCreateSchema,
@@ -137,7 +142,7 @@ import {
   connectSubmitSchema,
   setDefaultClientSchema,
   discoverIntegrationSchema,
-  syncFromServerSchema,
+  connectionIdBodySchema,
 } from "../routes/integrations.ts";
 
 // ---------------------------------------------------------------------------
@@ -178,6 +183,18 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   // ─── Models ─────────────────────────────────────────────────────────────
   {
     method: "POST",
+    path: "/api/model-configs",
+    jsonSchema: toJsonSchema(createModelConfigSchema),
+    description: "Create model configuration",
+  },
+  {
+    method: "PATCH",
+    path: "/api/model-configs/{id}",
+    jsonSchema: toJsonSchema(updateModelConfigSchema),
+    description: "Update model configuration",
+  },
+  {
+    method: "POST",
     path: "/api/models",
     jsonSchema: toJsonSchema(createModelSchema),
     description: "Create model",
@@ -192,7 +209,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     method: "POST",
     path: "/api/models/apply",
     jsonSchema: toJsonSchema(applyModelChoiceSchema),
-    description: "Apply a model-provider choice",
+    description: "Apply a configuration's model choice",
   },
   {
     method: "PUT",
@@ -303,6 +320,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/orgs/{orgId}/members/{userId}",
     jsonSchema: toJsonSchema(updateRoleSchema),
     description: "Update member role",
+  },
+  {
+    method: "PUT",
+    path: "/api/orgs/{orgId}/members/{userId}/personal-space-role",
+    jsonSchema: toJsonSchema(spaceRoleReferenceSchema),
+    description: "Set a member's role in their personal space",
   },
   {
     method: "PATCH",
@@ -434,7 +457,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "PATCH",
     path: "/api/spaces/{id}/members/{userId}",
-    jsonSchema: toJsonSchema(updateSpaceMemberSchema),
+    jsonSchema: toJsonSchema(spaceRoleReferenceSchema),
     description: "Change a space member's role",
   },
 
@@ -522,10 +545,17 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   },
 
   {
+    method: "PUT",
+    path: "/api/packages/{scope}/{name}/org-offer",
+    jsonSchema: toJsonSchema(packageOrgOfferSchema),
+    description: "Offer a package to the organization",
+  },
+
+  {
     method: "POST",
     path: "/api/packages/{scope}/{name}/shares",
-    jsonSchema: toJsonSchema(shareTargetSchema),
-    description: "Share a package with a person or a space",
+    jsonSchema: toJsonSchema(sharePackageSchema),
+    description: "Share a package with a team space",
   },
 
   {
@@ -563,12 +593,28 @@ const coreSchemas: OpenApiSchemaEntry[] = [
 
   // ─── Package draft file tree ────────────────────────────────────────────
 
+  // ─── Sidecar reports ────────────────────────────────────────────────────
+  {
+    method: "POST",
+    path: "/internal/integration-credentials/{scope}/{name}/tools-observed",
+    jsonSchema: toJsonSchema(toolsObservedSchema),
+    description: "Report the tools a run listed from a remote integration",
+  },
+
   // ─── Credential proxy ───────────────────────────────────────────────────
   {
     method: "POST",
     path: "/api/credential-proxy/tools/call",
     jsonSchema: toJsonSchema(callRemoteToolSchema),
     description: "Call a typed tool of a remote MCP integration",
+  },
+
+  // ─── Internal (sidecar) ─────────────────────────────────────────────────
+  {
+    method: "POST",
+    path: "/internal/integration-calls",
+    jsonSchema: toJsonSchema(integrationCallsBodySchema),
+    description: "Journal the upstream calls a run's sidecar dispatched",
   },
 
   // ─── Integrations ───────────────────────────────────────────────────────
@@ -581,8 +627,14 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "POST",
     path: "/api/integrations/{packageId}/discover",
-    jsonSchema: toJsonSchema(syncFromServerSchema),
+    jsonSchema: toJsonSchema(connectionIdBodySchema),
     description: "Propose manifest fields from the integration's connected MCP server",
+  },
+  {
+    method: "POST",
+    path: "/api/integrations/{packageId}/tool-snapshot/refresh",
+    jsonSchema: toJsonSchema(connectionIdBodySchema),
+    description: "List the remote server's tools again into the integration's snapshot",
   },
   {
     method: "POST",
@@ -607,6 +659,18 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/integrations/{packageId}/auths/{authKey}/connect/oauth2",
     jsonSchema: toJsonSchema(connectOAuthSchema),
     description: "Headless OAuth2 start for an integration auth",
+  },
+  {
+    method: "POST",
+    path: "/api/integrations/{packageId}/tool-policy/approvals",
+    jsonSchema: toJsonSchema(approveToolsSchema),
+    description: "Approve (pin) tool definitions in the space",
+  },
+  {
+    method: "POST",
+    path: "/api/integrations/{packageId}/tool-policy/blocks",
+    jsonSchema: toJsonSchema(blockToolsSchema),
+    description: "Block tools of the integration in the space",
   },
   {
     method: "PATCH",
@@ -685,6 +749,18 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client",
     jsonSchema: toJsonSchema(setDefaultClientSchema),
     description: "Select the org-level default OAuth client for an integration auth",
+  },
+  {
+    method: "POST",
+    path: "/api/org-integrations/{scope}/{name}/tool-policy/approvals",
+    jsonSchema: toJsonSchema(approveToolsSchema),
+    description: "Approve (pin) tool definitions for the whole organization",
+  },
+  {
+    method: "POST",
+    path: "/api/org-integrations/{scope}/{name}/tool-policy/blocks",
+    jsonSchema: toJsonSchema(blockToolsSchema),
+    description: "Block tools of the integration in every space of the organization",
   },
 
   // ─── Member integration pins (routes/me.ts) ─────────────────────────────

@@ -20,9 +20,11 @@ import {
   packageVersions,
   spaces,
 } from "@appstrate/db/schema";
+import type { OrgOfferMode } from "@appstrate/db/schema";
 import {
   conflict,
   forbidden,
+  invalidRequest,
   notFound,
   parseBody,
   type ResolutionFieldError,
@@ -31,12 +33,25 @@ import { inputSettingsSchema } from "../lib/jsonb-schemas.ts";
 import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { asRecord } from "@appstrate/core/safe-json";
+import { isRuntimeBoundIntegration } from "@appstrate/core/integration";
 import type { PackageType } from "@appstrate/core/validation";
 import type { ResolvedRunConfig } from "@appstrate/shared-types";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { assertSpaceInScope, spaceListingOrder } from "./spaces.ts";
-import { listOrgOffers, placementReadFilter, placementRowJoin } from "./package-placement.ts";
+import {
+  isPersonalSpace,
+  listOrgOffers,
+  placementReadFilter,
+  placementRowJoin,
+} from "./package-placement.ts";
 import { getLatestVersionId } from "./package-versions.ts";
+import {
+  governingIntegrationManifest,
+  readPublishedIntegrationManifests,
+} from "./integration-service.ts";
+import { isAuthConnectable, readOAuthClientRegistrations } from "./reconnect-methods.ts";
+import { userConnectionsBlocked } from "./connection-reach.ts";
+import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import {
   inactiveDeclaredIntegrations,
   inactiveRequiredIntegrationIds,
@@ -50,10 +65,12 @@ import {
 } from "./agent-version-resolver.ts";
 import {
   activeHereSql,
+  isActiveByDefault,
   isActiveHere,
   isActiveWithoutRow,
   type ActivatablePackage,
 } from "./package-activation.ts";
+import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
 
 // ---------------------------------------------------------------------------
 // Activate / Deactivate
@@ -97,16 +114,37 @@ export async function loadPlaceablePackage(
     .limit(1)
     .for(lock);
   if (!pkg) throw notFound(`Package '${packageId}' not found in this organization`);
-  const offeredToOrg = (await listOrgOffers(scope.orgId, [packageId], tx)).has(packageId);
-  return { ...pkg, offeredToOrg };
+  const orgOffer = (await listOrgOffers(scope.orgId, [packageId], tx)).get(packageId) ?? null;
+  return { ...pkg, orgOffer };
 }
 
 /** Placed here without a row — shipped with the deployment, homed here, or offered to the organization. */
 function placedWithoutRow(
-  pkg: { source: string | null; homeSpaceId: string | null; offeredToOrg: boolean },
+  pkg: { source: string | null; homeSpaceId: string | null; orgOffer: OrgOfferMode | null },
   spaceId: string,
 ): boolean {
-  return pkg.source === "system" || pkg.homeSpaceId === spaceId || pkg.offeredToOrg;
+  return pkg.source === "system" || pkg.homeSpaceId === spaceId || pkg.orgOffer !== null;
+}
+
+/**
+ * What a personal space may have switched on: what it creates (the home), what
+ * the organization offers (either mode) and what the deployment runs by
+ * default. Nothing is placed there by a share. Switching off is always allowed,
+ * so this guards only the writes that turn a package on.
+ */
+export function mayLandInPersonalSpace(
+  pkg: ActivatablePackage & { homeSpaceId: string | null },
+  spaceId: string,
+): boolean {
+  return pkg.homeSpaceId === spaceId || pkg.orgOffer !== null || isActiveByDefault(pkg);
+}
+
+/** 409 `personal_space_takes_offers_only`: the package is not offered to the organization. */
+function personalSpaceTakesOffersOnly(packageId: string) {
+  return conflict(
+    "personal_space_takes_offers_only",
+    `'${packageId}' is not offered to the organization: a personal space only runs what it creates, what the organization offers, and the deployment's defaults. An organization owner or admin can offer it (PUT /api/packages/{scope}/{name}/org-offer).`,
+  );
 }
 
 /** The agent and its local decision stay locked until the schedule insert or re-arm commits. */
@@ -140,7 +178,8 @@ export interface PlacementAuthority {
  * The one door that creates a row outside the home (RBAC spec §6.10). Refuses
  * 403 without `<type>:share` in the locked home (checked first, so a caller who
  * no longer governs the package learns nothing), 409 `share_target_is_home`,
- * 409 `package_has_no_version`. `pkg` comes from `loadPlaceablePackage` in this
+ * 409 `personal_space_takes_offers_only` for any personal target, 409
+ * `package_has_no_version`. `pkg` comes from `loadPlaceablePackage` in this
  * transaction. Returns `null` when a row already existed (left untouched).
  */
 export async function placePackage(
@@ -160,6 +199,8 @@ export async function placePackage(
       "This package already lives in that space — sharing it there would place it in itself.",
     );
   }
+  // A share never lands in a personal space: only the offer reaches it.
+  if (await isPersonalSpace(tx, spaceId)) throw personalSpaceTakesOffersOnly(pkg.id);
   await assertHasPublishedVersion(pkg.id, tx);
   const [row] = await tx
     .insert(spacePackages)
@@ -254,6 +295,11 @@ export async function activatePackageWithin(
   const existing = await currentPlacement(tx, packageId, scope.spaceId);
   // The activation rule, read before the write.
   const wasActive = isActiveHere(pkg, existing);
+  // Switching on in a personal space is asked before any placement: a sharer
+  // gets the refusal, not a row.
+  if (!mayLandInPersonalSpace(pkg, scope.spaceId) && (await isPersonalSpace(tx, scope.spaceId))) {
+    throw personalSpaceTakesOffersOnly(packageId);
+  }
   const switchOn = async (created: boolean, shared: boolean) => {
     const [row] = await tx
       .update(spacePackages)
@@ -354,6 +400,11 @@ export async function deactivatePackage(
   packageId: string,
 ): Promise<{ changed: boolean }> {
   await assertSpaceInScope(scope);
+  if (listRuntimeBoundSystemIntegrationIds().includes(packageId)) {
+    throw invalidRequest(
+      `'${packageId}' serves the run's own tools and stays active in every space.`,
+    );
+  }
 
   return db.transaction(async (tx) => {
     const pkg = await loadPlaceablePackage(tx, scope, packageId);
@@ -515,6 +566,25 @@ export async function packagePlacementsInSpaces(
     .orderBy(sql`(${spaces.id} = ${packages.homeSpaceId}) IS TRUE DESC`, ...spaceListingOrder());
 }
 
+/** All readable placements of the requested packages in the candidate spaces, including switched-off placements. */
+export async function listPackagePlacements(
+  orgId: string,
+  packageIds: string[],
+  spaceIds: string[],
+  type: PackageType,
+) {
+  const query = db.select({ packageId: packages.id, spaceId: spaces.id }).from(packages).$dynamic();
+  return joinSpacePlacements(query, orgId, spaceIds)
+    .where(
+      and(
+        inArray(packages.id, packageIds),
+        eq(packages.type, type),
+        readablePlacementFilter(orgId),
+      ),
+    )
+    .orderBy(...spaceListingOrder());
+}
+
 /** The `spaceIds` where every one of `packageIds` is placed, readable and active. */
 export async function spacesActiveForAll(
   orgId: string,
@@ -545,18 +615,13 @@ export function activeSpaceIds() {
 }
 
 /**
- * ORDER BY for the TWO reads below — {@link listActivePackages}, which the
- * agent index and the served skills draw from, and `listActivePackageHints`,
- * the capped caller-context list: system first, then by id. One function so an index and
- * the hints the model is handed for it cannot rank the SAME active set
- * differently.
- *
- * The tie-break is load-bearing — Postgres does not order rows within an equal
- * sort key. It makes the cap stable, since which 15 of N survive is otherwise
- * undefined, and two identical get_me calls answer the same list.
+ * ORDER BY of the active-package reads, by package id alone: no provenance ranks
+ * first, so a model reading any of them is handed no preference. Shared by
+ * {@link listActivePackages}, {@link listServedSkillPlacements} and
+ * `listActivePackageHints`.
  */
 function packageListingOrder() {
-  return [sql`CASE WHEN ${packages.source} = 'system' THEN 0 ELSE 1 END`, packages.id];
+  return [packages.id];
 }
 
 /**
@@ -664,7 +729,7 @@ export function isPublished(row: { source: string | null; latestVersionId: numbe
   return row.source === "system" || row.latestVersionId != null;
 }
 
-const DEFAULT_PACKAGE_HINT_LIMIT = 15;
+export const DEFAULT_PACKAGE_HINT_LIMIT = 15;
 
 /**
  * Options every hint listing takes. `homeWritable` is a callback rather than a
@@ -687,17 +752,14 @@ interface HintOptions {
  * List the packages of one `type` an actor in this space could use, as a
  * bounded hint for the get_me caller context. "Could use" is
  * {@link activePackagesFilter}, the activation half of the run gate: a system
- * package, or a placement row that says `enabled`. The list is capped (`limit`) so a
- * large catalog doesn't bloat the payload — the long tail stays reachable
- * via `search`.
+ * package, or a placement row that says `enabled`. Past `limit` the list is
+ * withheld whole, since any subset would rank some entries above the rest:
+ * `total` and `truncated` send the reader to `search`.
  *
  * Bounded IN SQL. One get_me call runs it twice (agents, then skills): the
- * activation filter and the LIMIT sit in the query, so only the
- * returned rows' manifests (`draft_manifest` JSONB) cross the wire, and
- * `total` rides along as a window count over the filtered set (evaluated
- * before the LIMIT, so it is the size of the whole catalog, not of the page).
- * The ordering is `packageListingOrder` — a total order, which is what
- * makes the cap deterministic.
+ * activation filter and the LIMIT sit in the query, `total` rides along as a
+ * window count over the filtered set (evaluated before the LIMIT), and the
+ * manifests (`draft_manifest` JSONB) are only selected when the set fits `limit`.
  *
  * The base hint (id/name/description/source) is uniform across package types;
  * `project` layers on the type-specific extras from the manifest. Access gating
@@ -723,7 +785,7 @@ async function listActivePackageHints<T extends PackageHint>(
       type: packages.type,
       source: packages.source,
       homeSpaceId: packages.homeSpaceId,
-      draftManifest: packages.draftManifest,
+      draftManifest: sql<unknown>`CASE WHEN count(*) OVER () <= ${limit} THEN ${packages.draftManifest} END`,
       // `latest` dist-tag version id — non-null iff the package has a published
       // version. Lets `published` below be answered without an N+1 (a draft-only
       // agent must be run with `version=draft`).
@@ -738,8 +800,10 @@ async function listActivePackageHints<T extends PackageHint>(
     .limit(limit);
 
   const total = rows[0]?.total ?? 0;
+  const truncated = total > limit;
+  const kept = truncated ? [] : rows;
 
-  const items = rows.map((row) => {
+  const items = kept.map((row) => {
     const manifest = asRecord(row.draftManifest) as Record<string, unknown>;
     const base: PackageHint = {
       packageId: typeof manifest.name === "string" ? manifest.name : row.id,
@@ -755,7 +819,7 @@ async function listActivePackageHints<T extends PackageHint>(
     return project(base, manifest);
   });
 
-  return { items, rows, truncated: total > items.length, total };
+  return { items, rows: kept, truncated, total };
 }
 
 /** One entry in the active-agent hint exposed via get_me. */
@@ -767,10 +831,10 @@ interface ActiveAgentHint extends PackageHint {
 }
 
 interface ActiveAgentHintsResult {
-  agents: ActiveAgentHint[];
-  /** True when the catalog was capped by `limit` (more reachable via search). */
+  data: ActiveAgentHint[];
+  /** True when the catalog exceeded `limit`, `data` then empty (reach it via search). */
   truncated: boolean;
-  /** Total active agents before the cap. */
+  /** Total active agents. */
   total: number;
 }
 
@@ -798,11 +862,11 @@ export async function listActiveAgentHints(
     await selectorlessLaunchManifests(rows),
     scope,
   );
-  const agents = items.map((item, i) => ({
+  const data = items.map((item, i) => ({
     ...item,
     inactive_required_integrations: inactive[i]!,
   }));
-  return { agents, truncated, total };
+  return { data, truncated, total };
 }
 
 /** One entry in the active-skill hint exposed via get_me. */
@@ -813,10 +877,10 @@ interface ActiveSkill extends PackageHint {
 }
 
 interface ActiveSkillsResult {
-  skills: ActiveSkill[];
-  /** True when the catalog was capped by `limit` (more reachable via search). */
+  data: ActiveSkill[];
+  /** True when the catalog exceeded `limit`, `data` then empty (reach it via search). */
   truncated: boolean;
-  /** Total active skills before the cap. */
+  /** Total active skills. */
   total: number;
 }
 
@@ -839,7 +903,7 @@ export async function listActiveSkills(
     }),
     opts,
   );
-  return { skills: items, truncated, total };
+  return { data: items, truncated, total };
 }
 
 /** The run gate: is this package active in this space (RBAC spec §6.10)? The row wins, system packages included; with no row the deployment default decides. Carries the org boundary itself. */
@@ -1043,7 +1107,7 @@ export async function updateSpacePackage(
       return;
     }
     // The public settings door accepts a local row or a current organization offer.
-    if (opts?.requirePlacement ? !pkg.offeredToOrg : !placedWithoutRow(pkg, scope.spaceId)) {
+    if (opts?.requirePlacement ? pkg.orgOffer === null : !placedWithoutRow(pkg, scope.spaceId)) {
       throw notFound(`Package '${packageId}' is not placed in this space`);
     }
     await tx
@@ -1067,4 +1131,48 @@ export async function updateSpacePackage(
       });
   };
   return opts?.tx ? work(opts.tx) : db.transaction(work);
+}
+
+/**
+ * The integrations active here, outside the runtime-bound ones, that `connected` does not name and
+ * for which a connect flow can start ({@link isAuthConnectable} on at least one auth). One whose
+ * members' connections the space blocks is left out unless the caller `canConfigure`, as connection
+ * creation refuses it. Whole or withheld: more than the cap returns no ids, never a prefix.
+ */
+export async function listConnectableIntegrations(
+  scope: SpaceScope,
+  connected: ReadonlySet<string>,
+  opts: { canConfigure: boolean },
+): Promise<{ data: string[]; truncated: boolean; total: number }> {
+  const active = await listActivePackages(scope.orgId, [scope.spaceId], "integration");
+  const open = active.filter(
+    (row) => !connected.has(row.id) && !isRuntimeBoundIntegration(row.draftManifest),
+  );
+  const openIds = open.map((row) => row.id);
+  const [blocked, published, registrations] = await Promise.all([
+    opts.canConfigure || openIds.length === 0
+      ? []
+      : db
+          .select({ id: packages.id })
+          .from(packages)
+          .where(
+            and(inArray(packages.id, openIds), userConnectionsBlocked(scope.spaceId, packages.id)),
+          ),
+    readPublishedIntegrationManifests(openIds, scope.orgId),
+    openIds.length === 0 ? [] : readOAuthClientRegistrations(scope.orgId, openIds, [scope.spaceId]),
+  ]);
+  const blockedIds = new Set(blocked.map((row) => row.id));
+  const ids = open
+    .filter((row) => {
+      if (blockedIds.has(row.id)) return false;
+      const manifest = governingIntegrationManifest(row.id, published, row.draftManifest);
+      return Object.entries(manifest?.auths ?? {}).some(([key, auth]) =>
+        isAuthConnectable(row.id, manifest!, key, auth as AfpsManifestAuth, registrations),
+      );
+    })
+    .map((row) => row.id)
+    .sort();
+  return ids.length > DEFAULT_PACKAGE_HINT_LIMIT
+    ? { data: [], truncated: true, total: ids.length }
+    : { data: ids, truncated: false, total: ids.length };
 }

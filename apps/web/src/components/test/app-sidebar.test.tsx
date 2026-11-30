@@ -85,3 +85,78 @@ describe("the sidebar in « Tous les espaces »", () => {
     expect(sidebar(true, true)).toContain('href="/catalogue/agent"');
   });
 });
+
+describe("the sidebar of a role without the Studio", () => {
+  it("offers the Catalogue in the chat: an overlay stands over both products", () => {
+    const html = renderInSpace(
+      <SidebarProvider>
+        <AppSidebar product="chat" />
+      </SidebarProvider>,
+      {
+        overview: false,
+        queryClient: memberSpaceClient([
+          testSpace("spc_a", ["chat:read", "spaces:read"], "Atelier", { studio: false }),
+        ]),
+      },
+    );
+    expect(catalogueShown(html)).toBe(true);
+  });
+});
+
+describe("the drawer's head", () => {
+  const render = (product: "studio" | "chat") =>
+    renderInSpace(
+      <SidebarProvider>
+        <AppSidebar product={product} />
+      </SidebarProvider>,
+      { overview: false, queryClient: memberSpaceClient([testSpace("spc_a", ["runs:read"])]) },
+    );
+
+  it("closes from its own corner in every product, the drawer being the whole screen on a phone", () => {
+    for (const product of ["chat", "studio"] as const) {
+      expect(render(product)).toContain('data-testid="sidebar-close"');
+    }
+  });
+
+  it("holds the bell below md, just before the close button", () => {
+    for (const product of ["chat", "studio"] as const) {
+      const html = render(product);
+      const bell = html.match(/<button[^>]*aria-label="Notifications"[^>]*>/)?.[0] ?? "";
+      expect(bell).toMatch(/class="[^"]*md:hidden/);
+      expect(bell).not.toContain("max-md:hidden");
+      expect(html.indexOf(bell)).toBeLessThan(html.indexOf('data-testid="sidebar-close"'));
+    }
+  });
+
+  it("sizes the switcher to its names on a phone, its chevrons right after them", () => {
+    const html = render("studio");
+    const trigger = html.match(/<button[^>]*data-testid="org-switcher-button"[^>]*>/)?.[0] ?? "";
+    // The sidebar's width from md up only.
+    expect(trigger).toMatch(/class="[^"]*max-w-full md:w-full/);
+    expect(trigger).not.toMatch(/class="[^"]*(?<![:\w-])w-full/);
+    const names = html
+      .slice(html.indexOf(trigger))
+      .match(/<span class="([^"]*leading-tight[^"]*)"/)?.[1];
+    expect(names?.split(" ")).toContain("md:flex-1");
+    expect(names?.split(" ")).not.toContain("flex-1");
+  });
+});
+
+describe("the drawer's footer", () => {
+  const render = (product: "studio" | "chat") =>
+    renderInSpace(
+      <SidebarProvider>
+        <AppSidebar product={product} />
+      </SidebarProvider>,
+      { overview: false, queryClient: memberSpaceClient([testSpace("spc_a", ["runs:read"])]) },
+    );
+
+  it("carries the same Settings entry in the chat as in Studio, on every format", () => {
+    for (const product of ["chat", "studio"] as const) {
+      const html = render(product);
+      const entry = html.indexOf("<span>Paramètres</span>");
+      expect(entry).toBeGreaterThan(-1);
+      expect(html.slice(html.lastIndexOf("<ul", entry), entry)).not.toContain("max-md:hidden");
+    }
+  });
+});

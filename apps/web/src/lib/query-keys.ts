@@ -10,6 +10,7 @@
 
 import type { InvalidateQueryFilters, QueryClient } from "@tanstack/react-query";
 import type { paths } from "../api/schema";
+import type { SpaceKind } from "./space-filter";
 
 type Id = string | null | undefined;
 
@@ -31,6 +32,16 @@ export function spansSpaces(queryKey: readonly unknown[]): boolean {
 export type GetPath = {
   [P in keyof paths]: paths[P] extends { get: object } ? P : never;
 }[keyof paths];
+
+/**
+ * What a write to a model, a configuration or a connection changes: the models, the
+ * configurations (their state, counts and models) and the connections. Every such write rereads all three.
+ */
+export const MODEL_CACHE_PATHS = [
+  "/api/models",
+  "/api/model-configs",
+  "/api/model-provider-credentials",
+] as const satisfies readonly GetPath[];
 
 /** Invalidates typed-client queries by spec path (the prefix of every `[method, path, init]` key); `refetchType` `"none"` only marks stale, `"all"` also refetches inactive entries. */
 export function invalidatePaths(
@@ -83,6 +94,8 @@ export const paginatedRunsKeys = {
     kind: string | null | undefined,
     status: string | null | undefined,
     unread: boolean | undefined,
+    spaceKind: SpaceKind | undefined,
+    spaceIds: string | undefined,
     search: string | null | undefined,
     limit: number,
   ) =>
@@ -90,14 +103,7 @@ export const paginatedRunsKeys = {
       "paginated-runs",
       orgId,
       spaceId,
-      endpoint,
-      user,
-      kind,
-      status,
-      unread,
-      search,
-      // `search, limit` stay last: `placeholderData` keeps rows across a search change only (`keepsRunRows`).
-      limit,
+      { endpoint, user, kind, status, unread, spaceKind, spaceIds, search, limit },
     ] as const,
 };
 

@@ -37,6 +37,7 @@ import {
   wrapClient,
   type AppstrateToolDefinition,
 } from "@appstrate/mcp-transport";
+import { noJournal } from "./helpers/call-journal.ts";
 
 function makeDeps(overrides?: Partial<AppDeps>): AppDeps {
   return {
@@ -122,6 +123,7 @@ async function buildTestApp(opts: {
         declaredUris: ["https://api.example.com/**"],
         fetchCredentials: defaultFetchCredentials,
         refreshCredentials: defaultFetchCredentials,
+        journal: noJournal,
       },
     ],
     { proxyDeps, blobStore, tokenBudget: opts.tokenBudget },
@@ -388,6 +390,7 @@ describe("token-aware spill — env-var configuration via buildSidecarRuntimeDep
             declaredUris: ["https://api.example.com/**"],
             fetchCredentials: defaultFetchCredentials,
             refreshCredentials: defaultFetchCredentials,
+            journal: noJournal,
           },
         ],
         runtimeDeps,
@@ -465,6 +468,20 @@ describe("token-aware spill — env-var configuration via buildSidecarRuntimeDep
         proxyUrl: "",
         modelContextWindow: 200_000,
         modelMaxTokens: 64_000, // Claude Sonnet thinking — must be preserved
+      },
+    });
+    const runtimeDeps = buildSidecarRuntimeDeps(appDeps);
+    expect(runtimeDeps.tokenBudget.reserveTokens).toBe(64_000);
+  });
+
+  it("caps the reserve at 64k on a 1M window with a 384k max output", () => {
+    const appDeps = makeDeps({
+      config: {
+        platformApiUrl: "http://mock:3000",
+        runToken: "tok",
+        proxyUrl: "",
+        modelContextWindow: 1_000_000,
+        modelMaxTokens: 384_000,
       },
     });
     const runtimeDeps = buildSidecarRuntimeDeps(appDeps);

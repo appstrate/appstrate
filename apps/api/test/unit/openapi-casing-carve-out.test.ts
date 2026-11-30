@@ -143,6 +143,12 @@ export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
   referencedOrgId: OAUTH_CLIENTS,
   referencedSpaceId: OAUTH_CLIENTS,
   structuredContent: MCP_TOOL_RESULT,
+  mediaType: {
+    reason: "AI SDK FileUIPart wire field",
+    within: [
+      "#/paths/~1api~1orgs~1{orgId}~1chat/post/requestBody/content/application~1json/schema/properties/messages/items/properties/parts/items/",
+    ],
+  },
 };
 
 /**
@@ -173,6 +179,7 @@ const SNAKE_TWIN_EXCEPTIONS = new Set([
   // The enumerated counter-exception of the placement / share family.
   "#/components/schemas/PackagePlacement/properties/space_id",
   "#/components/schemas/PackagePlacement/properties/shared_by/properties/user_id",
+  "#/components/schemas/PackageAvailability/properties/shared_by/properties/user_id",
   "#/components/schemas/PackageShare/properties/shared_by/properties/user_id",
   // Internal sidecar↔platform wire, documented snake_case end to end.
   "#/components/schemas/IntegrationCredentialsResponse/properties/auths/items/properties/expires_at",

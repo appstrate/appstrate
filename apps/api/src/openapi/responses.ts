@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { REQUEST_ID_ONLY_HEADERS } from "./headers.ts";
+import { REQUEST_ID_ONLY_HEADERS, STD_RESPONSE_HEADERS } from "./headers.ts";
 
 /** The `content` of an error response: an RFC 9457 `ProblemDetail`. */
 export const problemContent = {
@@ -29,6 +29,18 @@ export const agentNotActiveContent = {
       anyOf: [
         { $ref: "#/components/schemas/ProblemDetail" },
         { $ref: "#/components/schemas/AgentNotActiveInSpaceProblem" },
+      ],
+    },
+  },
+} as const;
+
+/** The `content` of a 403 that may be `inline_run_not_allowed_in_space`: `anyOf`, as above. */
+export const inlineRunForbiddenContent = {
+  "application/problem+json": {
+    schema: {
+      anyOf: [
+        { $ref: "#/components/schemas/ProblemDetail" },
+        { $ref: "#/components/schemas/InlineRunNotAllowedProblem" },
       ],
     },
   },
@@ -101,6 +113,18 @@ export const mcpTransportResponses = {
  * Reusable OpenAPI response definitions — RFC 9457 Problem Details format.
  */
 export const responses = {
+  ModelConfigNotResolved: {
+    description:
+      "The connection (or the pairing, or the credential to reconnect) names no usable model configuration. `model_config_required` — no `config_id`, the organization has no configuration for the provider's family and the caller does not hold `models:write`, the only grant that creates one; pass `config_id` or ask a member who manages models. `model_config_ambiguous` — no `config_id` and several configurations of the family could take it, even counting only those of its side; pass `config_id` (the problem body carries `config_count`). `model_config_provided_by_organization` / `model_config_provided_by_members` — the connection is of the side its configuration is not provided by (at redeem: the configuration changed side since the mint).",
+    headers: REQUEST_ID_ONLY_HEADERS,
+    content: problemContent,
+  },
+  ModelConfigProvidedBySideRefused: {
+    description:
+      "`model_config_provided_by_organization` / `model_config_provided_by_members` — the credential is of the side its model configuration is not provided by (a personal connection to a configuration provided by the organization, or an organization connection to one provided by members): it serves nothing and is not probed.",
+    headers: REQUEST_ID_ONLY_HEADERS,
+    content: problemContent,
+  },
   VersionArtifactUnavailable: {
     description:
       "The selected published version's archive is missing, corrupt, or lacks the content entry its type requires (`prompt.md` for an agent, `SKILL.md` for a skill) — `version_artifact_unavailable`. Nothing is substituted for it, not even the working copy, and nothing is written. When the version is about to run (a run or schedule) and `AFPS_SIGNATURE_POLICY` is `required`, the signature gate answers first: a corrupt archive is `bundle_invalid` and an unsigned or untrusted one `bundle_signature_invalid`, both 422. An archive past the decompression ceiling answers `422 package_archive_unreadable`.",
@@ -300,7 +324,7 @@ export const responses = {
       "(`field: integrations.<id>`), and a `must_choose_connection` item lists " +
       "`candidate_connections` to pick from via `connection_overrides`. What does not block is " +
       "a `warnings[]` item of the success response (see LaunchWarnings). Or `model_credential_required` — " +
-      "the model is unbound and the caller has no usable personal credential for it.",
+      "no connection of the model's configuration serves it for the caller (the organization has none that serves it, and the caller has no usable personal one).",
     headers: REQUEST_ID_ONLY_HEADERS,
     content: {
       "application/problem+json": {
@@ -348,16 +372,6 @@ export const responses = {
             },
           },
         },
-      },
-    },
-  },
-  /** The 409 of `POST /api/models` — one row per binding (`PATCH` words the same rule inline). */
-  ModelAlreadyAdded: {
-    description:
-      "`model_already_added` — this organization already has a model row for this `(credentialId, modelId)` pair, or, for a model each member serves with their own credential (`credentialId` null), for this `(providerId, modelId)` pair. One row per binding: `llm_usage` attributes spend to the model row's id, so a second row would split that model's reporting across the two. The problem body carries `existing_model_id`, the row that already holds the binding. Managed (`aliased`) models are exempt — an alias is a deliberate public identity over a backing model, so several may share one binding.",
-    content: {
-      "application/problem+json": {
-        schema: { $ref: "#/components/schemas/ProblemDetail" },
       },
     },
   },
@@ -571,6 +585,38 @@ export const responses = {
             "This Idempotency-Key was already used with a different method, URL or body. Use a new key for different requests.",
           code: "idempotency_conflict",
           request_id: "req_abc123",
+        },
+      },
+    },
+  },
+} as const;
+
+export const scopedRunListValidationError = {
+  $ref: "#/components/responses/ValidationError",
+  description:
+    "Unknown query parameter, limit outside its range, unrecognized status, or search longer than 200 characters.",
+} as const;
+
+/** A successful page of space, organization, agent or schedule runs. */
+export const runListPage = {
+  description: "Paginated run list",
+  headers: {
+    ...STD_RESPONSE_HEADERS,
+    Link: { $ref: "#/components/headers/Link" },
+  },
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["object", "data", "total", "hasMore"],
+        properties: {
+          object: { type: "string", enum: ["list"] },
+          data: {
+            type: "array",
+            items: { $ref: "#/components/schemas/Run" },
+          },
+          total: { type: "integer" },
+          hasMore: { type: "boolean" },
         },
       },
     },

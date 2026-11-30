@@ -10,6 +10,7 @@ export function TranslatedUiLabels({ children }: { children: ReactNode }) {
   const labels = useMemo(
     () => ({
       close: t("btn.close"),
+      back: t("btn.back"),
       sidebar: t("nav.sidebar"),
       sidebarDescription: t("nav.sidebarDescription"),
       toggleSidebar: t("nav.toggleSidebar"),
@@ -18,6 +19,10 @@ export function TranslatedUiLabels({ children }: { children: ReactNode }) {
       copy: t("btn.copy"),
       copied: t("btn.copied"),
       copyFailed: t("error.copyFailed"),
+      moreInfo: t("btn.moreInfo"),
+      integrations: t("integrationStack.title"),
+      integrationsNamed: (names: string) => t("integrationStack.label", { names }),
+      integrationInactive: (name: string) => t("integrationStack.inactive", { name }),
     }),
     [t],
   );

@@ -12,13 +12,12 @@ import type {
   ConnectionResolutionSource,
   ConnectionScopeFit,
   IntegrationManifest,
-  IntegrationToolCatalogEntry,
 } from "@appstrate/core/integration";
 import type { ResolutionFieldError } from "@appstrate/core/api-errors";
+import type { CredentialDeathCause } from "@appstrate/core/sidecar-types";
 
 export type IntegrationManifestView = IntegrationManifest;
 export type IntegrationManifestAuth = NonNullable<IntegrationManifest["auths"]>[string];
-export type IntegrationAuthType = IntegrationManifestAuth["type"];
 
 /**
  * An agent's integration declaration flattened by `parseManifestIntegrations`:
@@ -47,7 +46,13 @@ export const CONNECTION_SCOPES = ["org", "space"] as const;
 export type ConnectionScope = (typeof CONNECTION_SCOPES)[number];
 
 /** Actions a caller may take on a connection, listed per row on the list surfaces. */
-export const CONNECTION_ACTIONS = ["rename", "share", "share_all_spaces", "unshare_here"] as const;
+export const CONNECTION_ACTIONS = [
+  "rename",
+  "reconnect",
+  "share",
+  "share_all_spaces",
+  "unshare_here",
+] as const;
 export type ConnectionAction = (typeof CONNECTION_ACTIONS)[number];
 
 /** Where a connection reaches, as one reader sees it. */
@@ -74,7 +79,13 @@ export interface IntegrationConnection extends ConnectionReach {
   /** Identity claims extracted via `extractTokenIdentity` (e.g. `sub`, `email`). */
   identity_claims: Record<string, unknown> | null;
   scopes_granted: string[];
+  /** The owner's only: scopes a server asked for that this connection does not hold. */
+  requested_scopes?: string[];
   needs_reconnection: boolean;
+  /** Why the credential died; null while healthy, or when the cause is not recorded. */
+  needs_reconnection_cause: CredentialDeathCause | null;
+  /** When it died (RFC 3339); null under the same conditions as the cause. */
+  needs_reconnection_at: string | null;
   expiresAt: string | null;
   owner_type: "user" | "end_user";
   owner_id: string;
@@ -119,7 +130,7 @@ export interface IntegrationConnection extends ConnectionReach {
 
 export interface IntegrationAuthStatus {
   auth_key: string;
-  type: IntegrationAuthType;
+  type: IntegrationManifestAuth["type"];
   required: boolean;
   /** Scopes declared in the manifest (the ones the connect button requests). */
   scopes: string[];
@@ -156,20 +167,6 @@ export interface IntegrationAuthStatus {
    */
   client_auto_provisioned: boolean;
 }
-
-/**
- * One entry in the agent-facing tool catalog the picker consumes. Resolved
- * server-side by `resolveIntegrationToolCatalog` from a local source's
- * `source.server.tools` minus `hidden_tools` and auto-hidden
- * connect.tool primitives. Falls back to the integration's sparse
- * `tools_policy{}` keys when the server declares no `tools`. Per-tool `policy`
- * is attached verbatim from `integration.tools_policy[name]` when declared.
- *
- * Re-exported from `@appstrate/core` rather than duplicated: the resolver
- * already emits this exact wire shape (snake_case `policy.required_scopes`),
- * so backend producer and frontend consumer read one definition.
- */
-export type { IntegrationToolCatalogEntry };
 
 export interface IntegrationOAuthClient {
   /** Row UUID — the `client_ref` handle for rotate / delete / default-client. */
@@ -217,6 +214,8 @@ export interface AccessibleIntegrationConnection extends ConnectionReach {
   /** OAuth scopes granted to this connection (empty for api_key/basic). */
   scopes_granted: string[];
   needs_reconnection: boolean;
+  /** What the caller may do with this connection, as on the integration's connection list. */
+  allowed_actions: ConnectionAction[];
 }
 
 /**

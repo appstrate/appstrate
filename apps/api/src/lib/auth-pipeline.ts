@@ -20,7 +20,10 @@ import type { Context, Hono } from "hono";
 import type { AuthStrategy } from "@appstrate/core/module";
 import { PRINCIPAL_KINDS } from "@appstrate/core/module";
 import { parseBearer } from "@appstrate/core/bearer";
+import { eq } from "drizzle-orm";
 import { getAuth } from "@appstrate/db/auth";
+import { db } from "@appstrate/db/client";
+import { organizations } from "@appstrate/db/schema";
 import { API_KEY_PREFIX, validateApiKey } from "../services/api-keys.ts";
 import { requireOrgContext } from "../middleware/org-context.ts";
 import { requirePlatformRealm } from "../middleware/realm-guard.ts";
@@ -38,10 +41,7 @@ import { adoptViewAs, orgHalfFor, resolveViewAs, viewAsTransportGuard } from "./
 import { principalGrants } from "./principal-permissions.ts";
 import { toScopeCeiling } from "./permissions.ts";
 import { getClientIp, propagateRequestClientIp } from "./client-ip.ts";
-import {
-  INTEGRATION_CALLBACK_PATH,
-  INTEGRATION_TAGGED_CALLBACK_PATH,
-} from "./integration-callback-url.ts";
+import { skipAuth } from "./auth-paths.ts";
 import { logger } from "./logger.ts";
 import { withPublicAppOrigin } from "./public-url.ts";
 import type { AppEnv, OrgRole } from "../types/index.ts";
@@ -188,8 +188,11 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
         }
         c.set("principalKind", resolution.principalKind);
         c.set("user", resolution.user);
-        if (resolution.orgId !== undefined) c.set("orgId", resolution.orgId);
-        if (resolution.orgSlug !== undefined) c.set("orgSlug", resolution.orgSlug);
+        if (resolution.orgId !== undefined) {
+          c.set("orgId", resolution.orgId);
+          // A deferred resolution gets the organization's identity from org context.
+          if (!resolution.deferOrgResolution) await setOrgIdentity(c, resolution.orgId);
+        }
         if (resolution.orgRole !== undefined) c.set("orgRole", resolution.orgRole);
         // Before the permission write: `applyOrgPermissions` reads the persona.
         adoptViewAs(c, resolution.orgId, resolution.extra);
@@ -259,6 +262,7 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
       c.set("user", { id: keyInfo.userId, email: keyInfo.email, name: keyInfo.name });
       c.set("orgId", keyInfo.orgId);
       c.set("orgSlug", keyInfo.orgSlug);
+      c.set("orgName", keyInfo.orgName);
       c.set("orgRole", keyInfo.creatorRole);
       // The key's scopes are the ceiling; the grant is the creator's live
       // authority narrowed by them. The space half arrives in
@@ -313,15 +317,16 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
       return next();
     }
 
-    // Fallback: cookie session
-    const { session, setCookies } = await readSessionWithCookies(c);
+    // Fallback: Better Auth session — from the presented bearer, else the cookie
+    const { session, setCookies, viaBearer } = await readSessionWithCookies(c);
     if (!session?.user) {
       // Bury the stale BA cookie before bouncing the request. Without this,
       // a cookie left behind by a redeploy (rotated `BETTER_AUTH_SECRET`,
       // wiped `session` rows, …) keeps re-arriving on every subsequent
       // request and the SPA loops between `/login` and `/auth/callback`
-      // with no surfaceable error.
-      clearStaleAuthCookies(c);
+      // with no surfaceable error. Never when a bearer failed: the cookie
+      // was not the credential judged, and may be a live session.
+      if (!viaBearer) clearStaleAuthCookies(c);
       throw unauthorized("Invalid or missing session");
     }
 
@@ -476,68 +481,6 @@ function applyOrgPermissions(
 }
 
 /**
- * Paths that skip both auth and org-context middleware. The `publicPaths`
- * set is passed in so callers can merge module-contributed paths with the
- * core allowlist.
- *
- * Exported so call sites that need to gate downstream middleware on the
- * same rule (e.g. space-context, api-version) can share this function.
- *
- * `headers` carries the request-scoped bypasses (e.g. pairing-token bearer
- * auth on /pair/redeem) that would otherwise have to be encoded as
- * conditionals inside the static `publicPaths` allowlist.
- *
- * It is REQUIRED, and deliberately so: it used to be optional, and the test
- * harness (`apps/api/test/helpers/app.ts`) silently omitted it on the two
- * middlewares it wires after the pipeline — the omission type-checked, so the
- * harness evaluated a different predicate from production with nothing to say
- * so. Every call site has a `Context` in hand and can pass `c.req.raw.headers`;
- * making the parameter mandatory turns that class of drift into a compile
- * error.
- */
-export function skipAuth(
-  path: string,
-  publicPaths: ReadonlySet<string>,
-  headers: Headers,
-): boolean {
-  if (!path.startsWith("/api/")) return true;
-  if (path.startsWith("/api/auth/")) return true; // Better Auth handles its own auth
-  if (path.startsWith("/api/realtime/")) return true; // SSE endpoints use cookie auth internally
-  if (path === INTEGRATION_CALLBACK_PATH) return true; // Integration OAuth redirect — no session
-  if (INTEGRATION_TAGGED_CALLBACK_PATH.test(path)) return true; // Its per-authorization-server twin
-  // Hosted connect portal — token/page-cookie authenticated at the
-  // route layer. The authed MINT route lives at
-  // `/api/integrations/:packageId/auths/:authKey/connect/session` (packageId
-  // prefix) and does NOT match this, so it keeps its session/permission guard.
-  if (path.startsWith("/api/integrations/connect/")) return true;
-  if (path === "/api/uploads/_content") return true; // FS direct-upload sink — auth via HMAC token
-  if (path === "/api/docs" || path === "/api/openapi.json") return true;
-  // Unified-runner run-scoped routes: event ingestion
-  // (`/api/runs/:id/events[/finalize|/heartbeat]`) and the agent
-  // workspace self-provisioning fetches (`/api/runs/:id/workspace`,
-  // `/files`, `/files/:name`), and the run MCP server of a remote run
-  // (`/api/runs/:id/mcp`). All authenticate via a Standard
-  // Webhooks HMAC signature at the route layer — not via JWT / API key /
-  // cookie.
-  if (REMOTE_RUN_EVENT_PATH_PATTERN.test(path)) return true;
-  if (publicPaths.has(path)) return true; // module-contributed public paths
-  // OAuth model-provider pair-redeem is bearer-only: `Authorization: Bearer appp_…`
-  // is the ONLY accepted auth shape. The route handler atomically consumes
-  // the matching `model_provider_pairings` row; the row's userId/orgId/
-  // providerId become the request context, replacing the cookie/API-key
-  // chain entirely. Requests without the bearer reach the route handler
-  // and 401 there.
-  if (path === "/api/model-providers-oauth/pair/redeem") {
-    const auth = headers.get("authorization") ?? headers.get("Authorization");
-    if (parseBearer(auth)?.startsWith("appp_")) return true;
-  }
-  return false;
-}
-
-const REMOTE_RUN_EVENT_PATH_PATTERN =
-  /^\/api\/runs\/[^/]+\/(events(\/finalize|\/heartbeat)?|workspace|files(\/[^/]+)?|mcp)$/;
-
-/**
  * Device-flow + CLI-token content-type shim.
  *
  * RFC 8628 specifies `application/x-www-form-urlencoded` at `/device/code`;
@@ -623,4 +566,19 @@ function skipOrgContext(path: string): boolean {
   // until it is added here with a guard of its own.
   if (/^\/api\/admin\/storage-deletion-jobs(\/|$)/.test(path)) return true;
   return false;
+}
+
+/**
+ * The organization's slug and name, for a principal resolved inline: org context, which sets
+ * them for a session or a deferred resolution, does not run for it.
+ */
+async function setOrgIdentity(c: Context<AppEnv>, orgId: string): Promise<void> {
+  const [org] = await db
+    .select({ slug: organizations.slug, name: organizations.name })
+    .from(organizations)
+    .where(eq(organizations.id, orgId))
+    .limit(1);
+  if (!org) throw unauthorized("The credential's organization no longer exists");
+  c.set("orgSlug", org.slug);
+  c.set("orgName", org.name);
 }

@@ -81,6 +81,8 @@ interface ListProps {
   /** A first row that clears the choice: names what it falls back to. */
   inherit?: { label: string; modelId: string | null };
   renderIcon?: (model: PickerModel) => ReactNode;
+  /** A secondary line under a model's name, as its reason (the chat flags a model its conversation outgrows). */
+  renderNote?: (model: PickerModel) => ReactNode;
   /** The host's link to where the person adds or reconnects a key of their own. */
   fixLink?: (label: string) => ReactNode;
   /**
@@ -88,6 +90,11 @@ interface ListProps {
    * keeps its reason.
    */
   selectable?: (model: PickerModel) => boolean;
+  /**
+   * A control at the end of a model's row (its settings). Its click and its Enter reach it alone:
+   * neither selects the row.
+   */
+  rowAction?: (model: PickerModel) => ReactNode;
   className?: string;
   listClassName?: string;
 }
@@ -99,8 +106,10 @@ export function ModelPickerList({
   labels,
   inherit,
   renderIcon,
+  renderNote,
   fixLink,
   selectable,
+  rowAction,
   className,
   listClassName,
 }: ListProps) {
@@ -169,10 +178,23 @@ export function ModelPickerList({
                           {labels.reasons[blocked]}
                         </div>
                       )}
+                      {renderNote?.(model)}
                     </div>
                     <Check
                       className={cn("mt-0.5", model.id === value ? "opacity-100" : "opacity-0")}
                     />
+                    {rowAction && (
+                      // cmdk selects the highlighted row on Enter anywhere inside the list.
+                      <span
+                        className="contents"
+                        onClick={(event) => event.stopPropagation()}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") event.stopPropagation();
+                        }}
+                      >
+                        {rowAction(model)}
+                      </span>
+                    )}
                   </CommandItem>
                 );
               })}
@@ -210,36 +232,37 @@ export function ModelPicker({
         : labels.gone;
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          id={id}
-          type="button"
-          variant="outline"
-          role="combobox"
-          aria-expanded={open}
-          disabled={disabled}
-          className="text-foreground w-full justify-between font-normal"
-        >
-          <span className="flex min-w-0 items-center gap-2">
-            {entry && renderIcon?.(entry.model)}
-            <span className="truncate">{text}</span>
-            {entry?.blocked && (
-              <span className="text-muted-foreground shrink-0 text-xs">
-                {labels.reasons[entry.blocked]}
-              </span>
-            )}
-          </span>
-          <ChevronsUpDown className="text-muted-foreground shrink-0" />
-        </Button>
+      <PopoverTrigger
+        render={
+          <Button
+            id={id}
+            type="button"
+            variant="outline"
+            role="combobox"
+            disabled={disabled}
+            className="text-foreground w-full justify-between font-normal"
+          />
+        }
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          {entry && renderIcon?.(entry.model)}
+          <span className="truncate">{text}</span>
+          {entry?.blocked && (
+            <span className="text-muted-foreground shrink-0 text-xs">
+              {labels.reasons[entry.blocked]}
+            </span>
+          )}
+        </span>
+        <ChevronsUpDown className="text-muted-foreground shrink-0" />
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-(--radix-popover-trigger-width) min-w-72 p-0">
+      <PopoverContent align="start" className="w-(--anchor-width) min-w-72 p-0">
         <ModelPickerList
           groups={groups}
           value={value}
           labels={labels}
           inherit={inherit}
           renderIcon={renderIcon}
-          listClassName="max-h-[min(24rem,var(--radix-popover-content-available-height))]"
+          listClassName="max-h-[min(24rem,var(--available-height))]"
           {...list}
           onSelect={(modelId) => {
             setOpen(false);

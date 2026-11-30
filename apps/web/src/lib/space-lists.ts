@@ -7,7 +7,7 @@
 
 import { chatActsIn } from "@appstrate/core/chat-contract";
 import { CORE_RESOURCE_LEVELS } from "@appstrate/core/permissions";
-import { isUnder, ROUTE_ACCESS, SETTINGS_INDEX, type RoutePath } from "./route-access";
+import { grantsRoute, isUnder, ROUTE_ACCESS, SETTINGS_INDEX, type RoutePath } from "./route-access";
 
 /** Only `member` access enters: scoping to a listed `access: "none"` space 403s every request. */
 export function isSpaceEnterable(space: { access: string }): boolean {
@@ -34,53 +34,49 @@ const SPACE_LISTS = Object.keys(LIST_ROUTE) as SpaceList[];
 /** What the caller may do in one space: its effective set there, the org-level grants included. */
 export type SpaceGate = (permission: string) => boolean;
 
+/** What a space admits: its gate, and the space for what the gate does not carry (the Studio). */
+type SpaceAdmits = (can: SpaceGate, space: { shows_studio: boolean }) => boolean;
+
 /** A route's declaration, read uniformly: the permissions that open it, if any. */
 const accessOf = (path: RoutePath) =>
   ROUTE_ACCESS[path] as { anyOf?: readonly string[]; spansSpaces?: boolean };
 
 /** A space admits a route where its gate opens it. */
 const routeAdmits =
-  (path: RoutePath) =>
-  (can: SpaceGate): boolean =>
-    accessOf(path).anyOf?.some(can) ?? false;
+  (path: RoutePath): SpaceAdmits =>
+  (can, space) =>
+    grantsRoute(path, can, space.shows_studio);
 
-/** A space admits a list where its gate opens the list's route. */
-export const listAdmits = (list: SpaceList) => routeAdmits(LIST_ROUTE[list]);
+/** A space admits a list where its gate grants the list route's own permissions, Studio or not. */
+export const listAdmits =
+  (list: SpaceList): ((can: SpaceGate) => boolean) =>
+  (can) =>
+    ROUTE_ACCESS[LIST_ROUTE[list]].anyOf.some(can);
+
+/** The product a list is shown in: the Studio's screens also ask each space for the Studio. */
+export type ListSurface = "studio" | "chat";
+
+export const listAdmitsOn = (list: SpaceList, surface: ListSurface): SpaceAdmits =>
+  surface === "chat" ? listAdmits(list) : routeAdmits(LIST_ROUTE[list]);
 
 interface ListedSpace {
   id: string;
   access: string;
   permissions: readonly string[];
+  /** Whether the caller's role shows the Studio's screens in this space. */
+  shows_studio: boolean;
 }
 
-function gateIn(
-  space: { permissions: readonly string[] },
-  orgPermissions: readonly string[] = [],
-): SpaceGate {
-  return (permission) =>
-    orgPermissions.includes(permission) || space.permissions.includes(permission);
-}
-
-/**
- * The spaces held with a role that `admits`, each judged as `usePermissions().can` judges the
- * working space. A list's permissions are of space level, so its verdicts need no `orgPermissions`.
- */
+/** The API projects each space's effective grants, including the caller's organization grants. */
 export function spacesWhere<S extends ListedSpace>(
   spaces: readonly S[] | undefined,
-  orgPermissions: readonly string[] | undefined,
   admits: (can: SpaceGate, space: S) => boolean,
 ): S[] {
   return (spaces ?? []).filter(
-    (space) => isSpaceEnterable(space) && admits(gateIn(space, orgPermissions), space),
+    (space) =>
+      isSpaceEnterable(space) &&
+      admits((permission) => space.permissions.includes(permission), space),
   );
-}
-
-/**
- * The spaces held with a role: what a list asking no role grant spans (the notification feed's
- * org route), and so what its « Tout marquer comme lu » marks.
- */
-export function spacesHeld<S extends ListedSpace>(spaces: readonly S[] | undefined): S[] {
-  return spacesWhere(spaces, undefined, () => true);
 }
 
 /** Whether `permission` holds in a row's space: the working space's gate, or the row's own. */
@@ -89,12 +85,11 @@ export function grantsInRowSpace(
   workingSpaceId: string | null,
   can: SpaceGate,
   spaces: readonly ListedSpace[] | undefined,
-  orgPermissions: readonly string[] | undefined,
   permission: string,
 ): boolean {
   if (!rowSpaceId || rowSpaceId === workingSpaceId) return can(permission);
   const space = spaces?.find((s) => s.id === rowSpaceId);
-  return !!space && isSpaceEnterable(space) && gateIn(space, orgPermissions)(permission);
+  return !!space && isSpaceEnterable(space) && space.permissions.includes(permission);
 }
 
 /**
@@ -104,16 +99,12 @@ export function grantsInRowSpace(
  */
 export function grantedForRow(
   spaces: readonly ListedSpace[] | undefined,
-  orgPermissions: readonly string[] | undefined,
   spaceId: string | null,
   permission: string,
 ): boolean {
   return (
-    spacesWhere(
-      spaces,
-      orgPermissions,
-      (can, space) => (!spaceId || space.id === spaceId) && can(permission),
-    ).length > 0
+    spacesWhere(spaces, (can, space) => (!spaceId || space.id === spaceId) && can(permission))
+      .length > 0
   );
 }
 
@@ -133,10 +124,10 @@ export function spaceChoice(
   return { kind: "ask" };
 }
 
-/** The « Tous les espaces » is offered from two spaces admitting at least one of the lists. */
+/** The « Tous les espaces » is offered from two spaces granting at least one list's own permissions. */
 export function overviewOffered(spaces: readonly ListedSpace[] | undefined): boolean {
-  const admits = (can: SpaceGate) => SPACE_LISTS.some((list) => listAdmits(list)(can));
-  return spacesWhere(spaces, undefined, admits).length >= 2;
+  const admits: SpaceAdmits = (can) => SPACE_LISTS.some((list) => listAdmits(list)(can));
+  return spacesWhere(spaces, admits).length >= 2;
 }
 
 const listOf = (path: RoutePath) => SPACE_LISTS.find((list) => LIST_ROUTE[list] === path);
@@ -194,20 +185,15 @@ export function spanningRouteVerdict(
   // An `open` route (a file) is granted by its own declaration.
   if (!spanning || !spaces || !accessOf(path).anyOf) return undefined;
   const admits = routeAdmits(path);
-  return spacesWhere(spaces, undefined, admits).length > 0 ? "granted" : "denied";
+  return spacesWhere(spaces, admits).length > 0 ? "granted" : "denied";
 }
 
 /**
  * The spaces the chat acts in, as the backend's acting set judges them: held with
  * a role, the caller's gate granting the chat's acting permissions there.
  */
-export function actingSpaces<S extends ListedSpace>(
-  spaces: readonly S[] | undefined,
-  orgPermissions: readonly string[] | undefined,
-): S[] {
-  return spacesWhere(spaces, orgPermissions, (_can, space) =>
-    chatActsIn([...(orgPermissions ?? []), ...space.permissions]),
-  );
+export function actingSpaces<S extends ListedSpace>(spaces: readonly S[] | undefined): S[] {
+  return (spaces ?? []).filter((space) => isSpaceEnterable(space) && chatActsIn(space.permissions));
 }
 
 /**
@@ -217,12 +203,9 @@ export function actingSpaces<S extends ListedSpace>(
  */
 export function grantedInSomeActingSpace(
   spaces: readonly ListedSpace[] | undefined,
-  orgPermissions: readonly string[] | undefined,
   permission: string,
 ): boolean {
-  return actingSpaces(spaces, orgPermissions).some((space) =>
-    gateIn(space, orgPermissions)(permission),
-  );
+  return actingSpaces(spaces).some((space) => space.permissions.includes(permission));
 }
 
 /**
@@ -234,10 +217,8 @@ export function connectionRowConfigures(
   conn: { org: { id: string }; space: { id: string } | null },
   orgId: string | null | undefined,
   spaces: readonly ListedSpace[] | undefined,
-  orgPermissions: readonly string[] | undefined,
 ): boolean {
   return (
-    conn.org.id === orgId &&
-    grantedForRow(spaces, orgPermissions, conn.space?.id ?? null, "integrations:configure")
+    conn.org.id === orgId && grantedForRow(spaces, conn.space?.id ?? null, "integrations:configure")
   );
 }

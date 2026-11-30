@@ -727,11 +727,12 @@ export function LogViewer({
           <div className="flex items-center gap-2">
             {headerActions}
             <PageActionsMenu>
-              <DropdownMenuItem onSelect={handleCopy}>
+              <DropdownMenuItem onClick={handleCopy}>
                 {copied ? <Check /> : <Copy />}
                 {copied ? t("common:btn.copied") : t("log.copyLogs")}
               </DropdownMenuItem>
               <DropdownMenuCheckboxItem
+                closeOnClick
                 checked={autoScroll}
                 onCheckedChange={(checked) => (checked ? followLatest() : setAutoScroll(false))}
               >
@@ -877,8 +878,8 @@ export function LogEntryInspector({
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{t("log.inspectorTitle")}</h2>
         <Button
           variant="ghost"
-          size="icon"
-          className="text-muted-foreground size-7"
+          size="icon-sm"
+          className="text-muted-foreground desktop-pointer:size-7"
           onClick={onClose}
           aria-label={t("common:btn.close")}
         >

@@ -20,7 +20,7 @@ import {
   createOrganization,
   getUserOrganizations,
   getOrgMembers,
-  isSlugAvailable,
+  updateOrganization,
   getOrgById,
   provisionMember,
   removeMember,
@@ -131,20 +131,15 @@ describe("organizations service", () => {
       expect(orgSettingsPatchSchema.safeParse({ future_key: 1 }).success).toBe(false);
     });
 
-    it("getOrgSettings parses the stored row through orgSettingsReadSchema — defaults applied, unknown keys kept", async () => {
+    it("getOrgSettings parses the stored row through orgSettingsReadSchema — stored values served, unknown keys kept", async () => {
       const org = await createOrganization("Parse Org", "parse-org", userId);
 
-      // An empty stored row reads the schema default: personal model
-      // credentials are allowed unless the organization turned them off.
-      await db.update(organizations).set({ orgSettings: {} }).where(eq(organizations.id, org.id));
-      expect((await getOrgSettings(org.id)).personal_model_credentials).toBe(true);
-
-      // A stored value is served as-is, not overridden by the default.
+      // A stored value is served as-is.
       await db
         .update(organizations)
-        .set({ orgSettings: { personal_model_credentials: false } })
+        .set({ orgSettings: { dashboard_sso_enabled: false } })
         .where(eq(organizations.id, org.id));
-      expect((await getOrgSettings(org.id)).personal_model_credentials).toBe(false);
+      expect((await getOrgSettings(org.id)).dashboard_sso_enabled).toBe(false);
 
       // A key no schema declares survives the read verbatim (`.loose()`).
       // The read is a parse with defaults, not a strip: an unknown key is
@@ -155,7 +150,7 @@ describe("organizations service", () => {
         .where(eq(organizations.id, org.id));
       expect(await getOrgSettings(org.id)).toEqual({
         api_version: CURRENT_API_VERSION,
-        personal_model_credentials: true,
+        personal_space_role: { preset_role: "admin" },
         future_key: "kept",
       } as never);
     });
@@ -382,31 +377,16 @@ describe("organizations service", () => {
     });
   });
 
-  // ── isSlugAvailable ───────────────────────────────────────
-
-  describe("isSlugAvailable", () => {
-    it("returns true for an unused slug", async () => {
-      const available = await isSlugAvailable("never-used-slug");
-      expect(available).toBe(true);
-    });
-
-    it("returns false for a slug already in use", async () => {
-      await createOrganization("Taken Org", "taken-slug", userId);
-
-      const available = await isSlugAvailable("taken-slug");
-      expect(available).toBe(false);
-    });
-
-    it("returns true again after the org is deleted", async () => {
-      const org = await createOrganization("Del Org", "del-slug", userId);
-
-      expect(await isSlugAvailable("del-slug")).toBe(false);
-
-      // Import deleteOrganization for cleanup
-      const { deleteOrganization } = await import("../../../src/services/organizations.ts");
-      await deleteOrganization(org.id);
-
-      expect(await isSlugAvailable("del-slug")).toBe(true);
+  describe("organization slug ownership", () => {
+    it("accepts the current owner's slug and refuses another owner's slug on rename", async () => {
+      const first = await createOrganization("First", "first", userId);
+      await createOrganization("Second", "second", userId);
+      expect((await updateOrganization(first.id, { slug: "first" })).slug).toBe("first");
+      await expect(updateOrganization(first.id, { slug: "second" })).rejects.toMatchObject({
+        status: 400,
+        code: "slug_taken",
+      });
+      expect((await getOrgById(first.id))?.slug).toBe("first");
     });
   });
 

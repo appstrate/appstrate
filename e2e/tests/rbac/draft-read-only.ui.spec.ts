@@ -21,8 +21,9 @@
  * to reach the exact branch.
  */
 
-import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { test, expect, seedRolePreview } from "../../fixtures/browser.fixture.ts";
 import { createAgent } from "../../helpers/seed.ts";
+import { seedModel } from "../../helpers/models.ts";
 
 test("a never-published agent opens read-only for an operator, and becomes launchable once published", async ({
   authedPage: page,
@@ -43,32 +44,18 @@ test("a never-published agent opens read-only for an operator, and becomes launc
   // The org needs a model, or "Lancer" is disabled for a reason that has
   // nothing to do with versions and both halves of this test read the same.
   // Nothing here reaches the provider — no run is started.
-  const credential = await apiClient.post("/model-provider-credentials", {
-    providerId: "anthropic",
-    api_key: "sk-ant-e2e",
-  });
-  expect(credential.status(), await credential.text()).toBe(201);
-  const model = await apiClient.post("/models", {
-    modelId: "claude-sonnet-4-5-20250929",
-    credentialId: (await credential.json()).id,
-  });
-  expect(model.status(), await model.text()).toBe(201);
+  await seedModel(apiClient);
 
-  await page.addInitScript(
-    (persona) => {
-      localStorage.setItem("appstrate_view_as", JSON.stringify(persona));
+  await seedRolePreview(page, {
+    orgId: browserCtx.org.orgId,
+    orgRole: "member",
+    space: {
+      spaceId: browserCtx.org.defaultSpaceId,
+      role: "preset:operator",
+      roleLabel: "Operator",
+      spaceName: "Default",
     },
-    {
-      orgId: browserCtx.org.orgId,
-      orgRole: "member",
-      space: {
-        spaceId: browserCtx.org.defaultSpaceId,
-        role: "preset:operator",
-        roleLabel: "Operator",
-        spaceName: "Default",
-      },
-    },
-  );
+  });
 
   // The list shows it — creating a package activates it at its home, and the
   // index is the active set — so the detail must answer, and answer 200. The

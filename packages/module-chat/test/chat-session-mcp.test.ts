@@ -143,7 +143,7 @@ beforeEach(async () => {
   await seedSpaceMember({ spaceId: lecture.id, userId: caller.user.id, presetRole: "viewer" });
   ceiling = turnPermissions(unionOf("operator", "admin", "viewer"), {
     authoring: true,
-    skillMode: "auto",
+    skillDiscovery: true,
   });
 });
 
@@ -262,7 +262,7 @@ describe("a chat turn's loopback bearer on the MCP endpoints", () => {
   it("is narrowed by the turn: without authoring the write is refused in Gestion too", async () => {
     const narrowed = turnPermissions(unionOf("operator", "admin", "viewer"), {
       authoring: false,
-      skillMode: "auto",
+      skillDiscovery: true,
     });
     expect(narrowed).not.toContain("agents:write");
     const refused = await invoke(bearer(caller, narrowed), gestion.id, "createAgent", {});
@@ -370,11 +370,17 @@ describe("a chat turn's loopback bearer on the MCP endpoints", () => {
     expect(envelope.result?.isError).toBeFalsy();
     const content = envelope.result?.content as Array<{ text: string }>;
     const me = JSON.parse(content[0]!.text) as {
-      spaces: Array<{ id: string }>;
+      spaces: Array<{ id: string; can: string[] }>;
       body: { space: { id: string } };
     };
     expect(me.spaces.map((space) => space.id).sort()).toEqual(turnSpaces().sort());
     expect(me.body.space.id).toBe(gestion.id);
+    // Each space names what the caller's role there allows: an admin of Gestion creates
+    // packages, an operator of the default space runs agents and creates none.
+    const can = (spaceId: string) => me.spaces.find((space) => space.id === spaceId)!.can;
+    expect(can(gestion.id)).toContain("create_packages");
+    expect(can(owner.defaultSpaceId)).toContain("run_agents");
+    expect(can(owner.defaultSpaceId)).not.toContain("create_packages");
     // Outside the allowlist, though the caller reaches it as a viewer: refused.
     const outside = await rpc(headers, "tools/call", {
       name: "get_me",

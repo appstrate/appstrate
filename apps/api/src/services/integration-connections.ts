@@ -23,7 +23,11 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
+import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
+import { MAX_REQUIRED_SCOPES, sanitiseRequiredScopes } from "@appstrate/core/www-authenticate";
+import { settleScopeRequestNotices } from "./state/notifications.ts";
+import { recordRunScopeRequest } from "./state/runs.ts";
 import {
   spacePackages,
   integrationConnections,
@@ -40,16 +44,19 @@ import {
   encryptCredentialEnvelope,
   decryptCredentials,
   decryptCredentialsToStringMap,
-  isClientMetadataRedirectTag,
 } from "@appstrate/connect";
+import type { CredentialDeathCause } from "@appstrate/core/sidecar-types";
+import {
+  announceCredentialNeedsReconnection,
+  announceRequestedScopes,
+} from "./credential-reconnection.ts";
 import { issuerOfClientMetadataDocumentRef } from "../lib/integration-client-metadata.ts";
 import {
   resolveSystemClientForAuth,
   getDefaultSystemIntegrationClient,
-  listSystemIntegrationClientsFor,
   type SystemIntegrationClientDefinition,
 } from "./integration-client-registry.ts";
-import { isActiveHere } from "./package-activation.ts";
+import { isActiveHere, placementVia, type PlacementVia } from "./package-activation.ts";
 import {
   listOfferedToSpaceOrg,
   placementReadFilter,
@@ -62,6 +69,7 @@ import {
   type DbOrTx,
   type Tx,
 } from "../lib/db-helpers.ts";
+import { nextScheduleVersion } from "../lib/schedule-version.ts";
 import { logger } from "../lib/logger.ts";
 import {
   decryptForDisplay,
@@ -93,13 +101,19 @@ import {
   ownRowInSpace,
   ownUsableInSpace,
   sharedInto,
+  usableByAnyUserInSpace,
   usableInSpace,
   type ConnectionCaller,
 } from "./connection-reach.ts";
 import { shareableSpaces } from "./connection-shares.ts";
 import {
+  authClientFlags,
+  readOAuthClientRegistrations,
+  reconnectMethods,
+} from "./reconnect-methods.ts";
+import {
   boundSpacesOf,
-  writesDelegated,
+  reconnectScopeAllows,
   type ConnectionPrincipal,
 } from "../lib/connection-principal.ts";
 import type { OrgRole } from "@appstrate/core/permissions";
@@ -112,29 +126,29 @@ import {
 import {
   integrationCallbackUrl,
   authorizationServerTag,
-  redirectTagOf,
+  taggedCallbackOf,
 } from "../lib/integration-callback-url.ts";
 import { CONNECTION_LABEL_MAX, toMintedLabel } from "../lib/connection-label.ts";
 import { dedupeLabel } from "@appstrate/core/dedupe-label";
 import type { Actor, AuthorizationServerBinding, ResolvedOAuthClient } from "@appstrate/connect";
 import {
+  appstrateAuthRequired,
+  PLACEHOLDER_ACCOUNT_ID,
+  displayAccountId,
   allowsUndeclaredTools,
   isUnauthenticatedIntegration,
-  resolveIntegrationToolCatalog,
+  partitionScopesByAuthCatalog,
   readDefaultTools,
   type ConnectionCandidate,
   type ConnectionOverrides,
   type ConnectionResolutionError,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
-import type { ConnectionReach, IntegrationToolCatalogEntry } from "@appstrate/shared-types";
+import type { ConnectionReach } from "@appstrate/shared-types";
+import { loadEffectiveToolCatalog, type EffectiveToolEntry } from "./integration-tool-catalog.ts";
+import type { ToolSnapshot } from "./integration-tool-snapshot-reads.ts";
 import type { ConnectionVariables } from "./connect/connection-variables.ts";
-import {
-  PLACEHOLDER_ACCOUNT_ID,
-  connectionVariablesOf,
-  displayAccountId,
-  sameConnectionVariables,
-} from "../lib/connection-identity.ts";
+import { connectionVariablesOf, sameConnectionVariables } from "../lib/connection-identity.ts";
 import {
   hasPerConnectionAuthServer,
   toSupportedTokenEndpointAuthMethod,
@@ -157,6 +171,7 @@ import { lockIntegrationGovernance } from "./integration-pins-service.ts";
 import {
   actorIdentityOf,
   candidateOf,
+  isUserConnectionCreationBlocked,
   proxyRequirement,
   resolveConnections,
   toLaunchOverrides,
@@ -169,8 +184,14 @@ import {
 import { requireRunBoundMember } from "../lib/run-bound-connection.ts";
 import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import type { IntegrationAuthStatus } from "@appstrate/shared-types";
-import { readIntegrationManifestForConnect } from "./integration-service.ts";
+import {
+  readIntegrationManifestForConnect,
+  readIntegrationManifestForProxy,
+  governingIntegrationManifest,
+  readPublishedIntegrationManifests,
+} from "./integration-service.ts";
 import { assertSpaceInScope } from "./spaces.ts";
+import { recordAudit, trackAudit } from "./audit.ts";
 
 // ─────────────────────────────────────────────
 // Types
@@ -229,7 +250,7 @@ async function loadConnectManifestOrThrow(
 }
 
 /** The manifest connecting reads ({@link readIntegrationManifestForConnect}), or a 404. */
-async function loadManifestOrThrow(
+export async function loadManifestOrThrow(
   scope: SpaceScope | OrgScope,
   packageId: string,
 ): Promise<IntegrationManifest> {
@@ -243,6 +264,9 @@ async function loadManifestOrThrow(
 /** What every credential and spawn resolver reads of a connection row (`id`: refresh write-back). */
 interface ActorConnectionRow {
   id: string;
+  /** The row's own scope (`spaceId` `null`: org level): it picks the OAuth client tiers refresh may use. */
+  orgId: string;
+  spaceId: string | null;
   credentialsEncrypted: string;
   expiresAt: Date | null;
   scopesGranted: string[];
@@ -269,17 +293,37 @@ export interface ReconnectTarget {
   scopesGranted: string[];
 }
 
-// IDOR guard on a client-supplied reconnect target. Ownership, not usability:
-// `block_user_connections` never stops a renewal.
-export async function assertConnectionBelongsToActor(
-  connectionId: string,
-  input: { spaceId: string; integrationId: string; authKey: string },
-  principal: ConnectionPrincipal,
-): Promise<ReconnectTarget> {
-  const target = await readReconnectTarget({ ...input, connectionId, actor: principal.actor });
-  if (!target) throw notFound("Connection not found");
-  assertDelegatedReconnect(writesDelegated(principal), target.spaceId, input.spaceId);
-  return target;
+/**
+ * Authorize a credential write before the interactive, direct or run-offered connect flow starts.
+ * An existing connection must be the caller's own in the requested scope. Only a creation is
+ * subject to the space's block, which an integration governor may override.
+ */
+export async function connectTarget(
+  input: { spaceId: string; integrationId: string; authKey: string; connectionId?: string },
+  writer: { actor: Actor; delegated: boolean; canConfigure: boolean },
+): Promise<ReconnectTarget | null> {
+  if (input.connectionId) {
+    const target = await readReconnectTarget({
+      ...input,
+      connectionId: input.connectionId,
+      actor: writer.actor,
+    });
+    if (!target) throw notFound("Connection not found");
+    assertDelegatedReconnect(writer.delegated, target.spaceId, input.spaceId);
+    return target;
+  }
+  if (
+    !writer.canConfigure &&
+    (await isUserConnectionCreationBlocked(input.spaceId, input.integrationId))
+  ) {
+    throw new ApiError({
+      status: 403,
+      code: "connection_blocked_by_admin",
+      title: "Connection Blocked by Admin",
+      detail: `Creation of personal connections to '${input.integrationId}' is disabled by an admin of this space. Use the shared connection instead.`,
+    });
+  }
+  return null;
 }
 
 /**
@@ -291,7 +335,7 @@ function assertDelegatedReconnect(
   rowSpaceId: string | null,
   spaceId: string,
 ): void {
-  if (delegated && rowSpaceId !== spaceId) {
+  if (!reconnectScopeAllows(delegated, rowSpaceId, spaceId)) {
     throw forbidden(
       "A credential bound to spaces cannot reconnect a connection serving the whole organization: its owner reconnects it from their own session",
     );
@@ -325,17 +369,7 @@ function reachableConnection(
  * Short, non-reversible digest of the stored ciphertext: any credential write changes it, so a
  * caller holding a superseded credential can say which one it holds without seeing the current one.
  */
-const credentialRevision = sql<string>`left(encode(sha256(convert_to(${integrationConnections.credentialsEncrypted}, 'UTF8')), 'hex'), 16)`;
-
-/** The connection's current {@link credentialRevision}; `null` once the row is gone. */
-export async function readCredentialRevision(connectionId: string): Promise<string | null> {
-  const [row] = await db
-    .select({ credentialRevision })
-    .from(integrationConnections)
-    .where(eq(integrationConnections.id, connectionId))
-    .limit(1);
-  return row?.credentialRevision ?? null;
-}
+export const credentialRevision = sql<string>`left(encode(sha256(convert_to(${integrationConnections.credentialsEncrypted}, 'UTF8')), 'hex'), 16)`;
 
 /**
  * A connection by id, in the space, within the actor's reach (own or shared): the spawn and
@@ -353,6 +387,8 @@ export async function loadAccessibleConnectionById(
   const [row] = await db
     .select({
       id: integrationConnections.id,
+      orgId: integrationConnections.orgId,
+      spaceId: integrationConnections.spaceId,
       integrationId: integrationConnections.integrationId,
       authKey: integrationConnections.authKey,
       credentialsEncrypted: integrationConnections.credentialsEncrypted,
@@ -571,7 +607,7 @@ async function selectConnection(
  * The connection an unnamed credential-proxy call outside a run gets for the caller, as one status:
  * {@link selectAccessibleConnection}'s outcome under `reach`, judged against `manifest` — the one
  * the integration detail serves (its latest published version, else the draft while none is), which
- * the proxy authorizes against. It names no connection and no colleague; `active` reports the
+ * the proxy authorizes against. Only a connection visible on the detail may be named; `active` reports the
  * other condition the proxy checks.
  *
  *   - `ready`: one connection binds and passes its health checks.
@@ -585,6 +621,9 @@ async function selectConnection(
  *   - `unusable`: `insufficient_scopes`, `auth_serves_no_selected_tool`, or another refusal (logged).
  *   - `proxy_closed`: the space closes the credential proxy outside a run, whatever the caller's
  *     role: only a run reaches its connections.
+ *   - `not_published`: the integration has no published version, which the proxy answers 404
+ *     (`readIntegrationManifestForProxy`); it outranks every other status, since no call can
+ *     succeed. A saved draft is read by the detail, never by the proxy.
  *
  * `imposed`: an enforced org default governs the integration here — the space's admins decide.
  */
@@ -597,19 +636,28 @@ export type ProxyConnectionStatus =
   | "default_unavailable"
   | "unusable"
   | "proxy_closed"
-  | "not_required";
+  | "not_required"
+  | "not_published";
 
-export async function proxyConnectionVerdict(
+async function proxyConnectionVerdict(
   packageId: string,
   manifest: IntegrationManifest,
-  context: { spaceId: string; actor: Actor; reach: ReachOutsideRun },
-): Promise<{ status: ProxyConnectionStatus; imposed: boolean }> {
-  const { status, imposed } = await proxyConnectionOutcome(packageId, manifest, {
+  context: { orgId: string; spaceId: string; actor: Actor; reach: ReachOutsideRun },
+  auths: IntegrationAuthStatus[],
+): Promise<{ status: ProxyConnectionStatus; imposed: boolean; connection_id?: string }> {
+  // Read once, for `imposed` and for the selection.
+  const orgDefaults = await listOrgDefaultsForResolver(context.spaceId);
+  const proxyRead = await readIntegrationManifestForProxy(packageId, context.orgId, null);
+  if (!proxyRead.ok && proxyRead.failure.kind === "not_published") {
+    return { status: "not_published", imposed: orgDefaults[packageId]?.enforce === true };
+  }
+  const { status, imposed, connectionId } = await proxyConnectionOutcome(packageId, manifest, {
     ...context,
-    // Read once, for `imposed` and for the selection.
-    orgDefaults: await listOrgDefaultsForResolver(context.spaceId),
+    orgDefaults,
   });
-  return { status, imposed };
+  const visible =
+    connectionId && auths.some((auth) => auth.connections.some((c) => c.id === connectionId));
+  return { status, imposed, ...(visible ? { connection_id: connectionId } : {}) };
 }
 
 /**
@@ -626,7 +674,12 @@ async function proxyConnectionOutcome(
     reach: ReachOutsideRun;
     orgDefaults: Record<string, OrgDefaultPick>;
   },
-): Promise<{ status: ProxyConnectionStatus; imposed: boolean; refusal?: ResolutionFieldError }> {
+): Promise<{
+  status: ProxyConnectionStatus;
+  imposed: boolean;
+  connectionId?: string;
+  refusal?: ResolutionFieldError;
+}> {
   const { orgDefaults, reach } = context;
   const imposed = orgDefaults[packageId]?.enforce === true;
   if (isUnauthenticatedIntegration(manifest)) return { status: "not_required", imposed };
@@ -637,7 +690,7 @@ async function proxyConnectionOutcome(
   return selectConnection(packageId, manifest, null, selection).then(
     ({ row, notConnected }) =>
       row
-        ? { status: "ready" as const, imposed }
+        ? { status: "ready" as const, imposed, connectionId: row.id }
         : { status: "none" as const, imposed, ...(notConnected ? { refusal: notConnected } : {}) },
     (err: unknown) => {
       if (!(err instanceof ApiError)) throw err;
@@ -724,6 +777,26 @@ export async function listReachableConnections(
   );
 }
 
+/**
+ * Of `userIds`, those whose usable connections in `spaceId` include `connectionId`: everyone when
+ * it is shared into the space, else its owner when the space lets the owner bind it. One query.
+ */
+export async function usersReachingConnection(
+  spaceId: string,
+  connectionId: string,
+  userIds: readonly string[],
+): Promise<string[]> {
+  if (userIds.length === 0) return [];
+  const [row] = await db
+    .select({ userId: integrationConnections.userId, shared: sql<boolean>`${sharedInto(spaceId)}` })
+    .from(integrationConnections)
+    .where(
+      and(eq(integrationConnections.id, connectionId), usableByAnyUserInSpace(spaceId, userIds)),
+    );
+  if (!row) return [];
+  return row.shared ? [...userIds] : userIds.filter((id) => id === row.userId);
+}
+
 function loadSelectableRows(where: SQL | undefined) {
   return db
     .select({ ...getTableColumns(integrationConnections), credentialRevision })
@@ -737,6 +810,8 @@ type SelectableRow = Awaited<ReturnType<typeof loadSelectableRows>>[number];
 function toResolvedRow(row: SelectableRow): ResolvedConnectionRow {
   const {
     id,
+    orgId,
+    spaceId,
     authKey,
     credentialsEncrypted,
     credentialRevision,
@@ -749,6 +824,8 @@ function toResolvedRow(row: SelectableRow): ResolvedConnectionRow {
   } = row;
   return {
     id,
+    orgId,
+    spaceId,
     authKey,
     credentialsEncrypted,
     credentialRevision,
@@ -789,6 +866,8 @@ function resolutionConflict(error: ConnectionResolutionError): ApiError {
 /** An integration's activation in a space; `blockUserConnections` is `false` without a row. */
 interface IntegrationActivation {
   active: boolean;
+  /** Why the integration is placed in the space (`placementVia`); `null`: it is not placed there. */
+  via: PlacementVia | null;
   blockUserConnections: boolean;
 }
 
@@ -796,8 +875,9 @@ interface IntegrationActivation {
  * The activation of each integration of `packageIds` in the space, in one SELECT, by the rule
  * {@link isActiveHere} states for every package type: a `space_packages` row's `enabled` wins (a
  * deactivated system integration keeps an `enabled = false` row: the opt-out is sticky); without a
- * row, a system integration (`SYSTEM_INTEGRATIONS`) is active and any other is not. Every
- * requested id is in the map.
+ * row, a system integration (`SYSTEM_INTEGRATIONS`) is active and any other is not. Beside it, the
+ * provenance of the placement ({@link placementVia}), read off the same rows. Every requested id is
+ * in the map, a package the catalogue does not hold included.
  */
 export async function resolveIntegrationActivations(
   packageIds: readonly string[],
@@ -807,28 +887,36 @@ export async function resolveIntegrationActivations(
   if (packageIds.length === 0) return result;
   const rows = await db
     .select({
+      id: packages.id,
+      type: packages.type,
+      source: packages.source,
+      homeSpaceId: packages.homeSpaceId,
       packageId: spacePackages.packageId,
       enabled: spacePackages.enabled,
+      placedByOffer: spacePackages.placedByOffer,
       blockUserConnections: spacePackages.blockUserConnections,
     })
-    .from(spacePackages)
-    .where(
-      and(
-        eq(spacePackages.spaceId, spaceId),
-        inArray(spacePackages.packageId, packageIds as string[]),
-      ),
-    );
-  const byId = new Map(rows.map((r) => [r.packageId, r]));
+    .from(packages)
+    .leftJoin(spacePackages, placementRowJoin(packages.id, spaceId))
+    .where(inArray(packages.id, packageIds as string[]));
+  const byId = new Map(rows.map((r) => [r.id, r]));
   const offered = await listOfferedToSpaceOrg(spaceId, packageIds);
   for (const id of packageIds) {
-    const row = byId.get(id);
+    const found = byId.get(id);
+    const pkg = {
+      id,
+      type: found?.type ?? "integration",
+      source: found?.source ?? null,
+      homeSpaceId: found?.homeSpaceId ?? null,
+      orgOffer: offered.get(id) ?? null,
+    };
+    const row = found?.packageId
+      ? { enabled: found.enabled!, placedByOffer: found.placedByOffer! }
+      : undefined;
     result.set(id, {
-      // `source` is not read for an integration: `SYSTEM_INTEGRATIONS` is the deployment's offer.
-      active: isActiveHere(
-        { id, type: "integration", source: null, offeredToOrg: offered.has(id) },
-        row,
-      ),
-      blockUserConnections: row?.blockUserConnections === true,
+      active: isActiveHere(pkg, row),
+      via: placementVia(pkg, spaceId, row),
+      blockUserConnections: found?.blockUserConnections === true,
     });
   }
   return result;
@@ -1398,27 +1486,21 @@ function assertConnectClientUsable(client: IntegrationOAuthClientWithSecret): vo
  * The per-server callbacks are each trusted for one server by what the flow's state holds. A row an
  * admin registers on one would carry its tag into a state requiring nothing — a hostile server's
  * code delivered on that row's flow (mix-up). Only an auto-provisioned row carries a plain tag.
- */
-function isReservedRedirectTag(tag: string, autoProvisioned: boolean): boolean {
-  // Write side; the connect side is the stricter {@link assertRedirectBoundToFlow}.
-  return isClientMetadataRedirectTag(tag) || !autoProvisioned;
-}
-
-/**
+ *
  * Refuse a row's per-server redirect URI unless it is this flow's server's: a plain tag on an
  * auto-provisioned row, for the issuer the flow resolved; a `cimd/` tag on no row. Anything else
  * would send another server's tag with this flow's token endpoint.
  */
 function assertRedirectBoundToFlow(
   client: IntegrationOAuthClientWithSecret,
-  tag: string,
+  callback: NonNullable<ReturnType<typeof taggedCallbackOf>>,
   flowIssuer: string | undefined,
 ): void {
   const bound =
-    !isClientMetadataRedirectTag(tag) &&
+    callback.kind === "registered" &&
     client.autoProvisioned &&
     flowIssuer !== undefined &&
-    tag === authorizationServerTag(flowIssuer);
+    callback.tag === authorizationServerTag(flowIssuer);
   if (!bound) {
     throw new ApiError({
       status: 403,
@@ -1434,8 +1516,8 @@ function assertRedirectUriNotReserved(
   redirectUri: string | null | undefined,
   autoProvisioned: boolean,
 ): void {
-  const tag = redirectUri ? redirectTagOf(redirectUri) : undefined;
-  if (tag !== undefined && isReservedRedirectTag(tag, autoProvisioned)) {
+  const callback = redirectUri ? taggedCallbackOf(redirectUri) : undefined;
+  if (callback && (callback.kind === "metadata_document" || !autoProvisioned)) {
     throw new ApiError({
       status: 400,
       code: "redirect_uri_reserved",
@@ -1461,12 +1543,12 @@ function customConnectClient(
 ): ResolvedConnectClient {
   // Before the authorize redirect, never after the user has consented.
   assertConnectClientUsable(client);
-  const redirectTag = client.redirect_uri ? redirectTagOf(client.redirect_uri) : undefined;
-  if (redirectTag !== undefined) assertRedirectBoundToFlow(client, redirectTag, flowIssuer);
+  const callback = client.redirect_uri ? taggedCallbackOf(client.redirect_uri) : undefined;
+  if (callback) assertRedirectBoundToFlow(client, callback, flowIssuer);
   return {
     clientId: client.client_id,
     redirectUri: client.redirect_uri ?? null,
-    ...(redirectTag ? { redirectTag } : {}),
+    ...(callback ? { redirectTag: callback.tag } : {}),
     clientRef: client.id,
   };
 }
@@ -1537,13 +1619,15 @@ export function resolveConnectClient(
 /**
  * Resolve a pinned `client_ref` to the credentials that mint and refresh a connection's tokens: the
  * system registry, then this instance's metadata documents (public, bound to the server their URL
- * names), then `integration_oauth_clients` scoped to the space's tiers, integration and auth. The
+ * names), then `integration_oauth_clients` of the connection's own scope: its space's tier, and its
+ * org's (the only one an org-level connection has), by integration and auth. The
  * method comes back coherent with the secret; the row's declaration wins over the manifest's.
  * `null`: no such client here, or an unreadable ciphertext; a missing key id throws the 503.
  */
 export async function resolveIntegrationClientById(
   clientRef: string,
-  spaceId: string,
+  /** The connection's scope, never its caller's: another space's client must not resolve. */
+  clientScope: { orgId: string; spaceId: string | null },
   integrationId: string,
   authKey: string,
   manifestAuthMethod: string | undefined,
@@ -1575,7 +1659,6 @@ export async function resolveIntegrationClientById(
   if (!isUuid(clientRef)) return null;
 
   // 3) Custom client of this space or its org, by id AND fully scoped.
-  const spaceOrg = db.select({ orgId: spaces.orgId }).from(spaces).where(eq(spaces.id, spaceId));
   const [row] = await db
     .select({
       clientId: integrationOauthClients.clientId,
@@ -1587,12 +1670,12 @@ export async function resolveIntegrationClientById(
     .where(
       and(
         eq(integrationOauthClients.id, clientRef),
+        eq(integrationOauthClients.orgId, clientScope.orgId),
         or(
-          eq(integrationOauthClients.spaceId, spaceId),
-          and(
-            isNull(integrationOauthClients.spaceId),
-            inArray(integrationOauthClients.orgId, spaceOrg),
-          ),
+          clientScope.spaceId === null
+            ? undefined
+            : eq(integrationOauthClients.spaceId, clientScope.spaceId),
+          isNull(integrationOauthClients.spaceId),
         ),
         eq(integrationOauthClients.integrationId, integrationId),
         eq(integrationOauthClients.authKey, authKey),
@@ -2022,7 +2105,6 @@ interface PersistCredentialInput {
   /** Bootstrap secrets (login password), stored non-injectable (v2 envelope `inputs`). */
   inputs?: Record<string, unknown>;
   expiresAt?: Date | null;
-  needsReconnection?: boolean;
   accountId?: string;
   identityClaims?: Record<string, unknown>;
   scopesGranted?: string[];
@@ -2195,12 +2277,20 @@ function writerView(target: { scope: SpaceScope; delegated?: boolean }): Connect
 /**
  * The single writer of the credential columns of `integration_connections`: every acquisition and
  * refresh converges here. An explicit `connectionId` updates, none inserts (no upsert by account).
- * `null` only for an `update-by-id` that wrote nothing.
+ * `update-by-id` returns the written credential's revision, `null` when it wrote nothing.
  */
+export async function persistCredentialBundle(
+  target: Extract<PersistTarget, { kind: "update-by-id" }>,
+  input: PersistCredentialInput,
+): Promise<{ credentialRevision: string } | null>;
 export async function persistCredentialBundle(
   target: PersistTarget,
   input: PersistCredentialInput,
-): Promise<IntegrationConnectionSummary | null> {
+): Promise<IntegrationConnectionSummary | null>;
+export async function persistCredentialBundle(
+  target: PersistTarget,
+  input: PersistCredentialInput,
+): Promise<IntegrationConnectionSummary | { credentialRevision: string } | null> {
   const hasInputs = input.inputs && Object.keys(input.inputs).length > 0;
   const ciphertext = encryptCredentialEnvelope({
     outputs: input.credentials,
@@ -2252,11 +2342,12 @@ export async function persistCredentialBundle(
           credentialsEncrypted: ciphertext,
           identityClaims: input.identityClaims ?? {},
           scopesGranted: input.scopesGranted ?? [],
-          needsReconnection: input.needsReconnection ?? false,
+          needsReconnection: false,
           clientRef: input.clientRef ?? null,
           variables: input.variables ?? null,
           oauthResource: input.oauthResource ?? null,
           expiresAt: input.expiresAt ?? null,
+          refreshCheckedAt: now,
           label: labelValue,
           createdAt: now,
           updatedAt: now,
@@ -2275,18 +2366,28 @@ export async function persistCredentialBundle(
   }
 
   // UPDATE — shared column set; WHERE differs by target.
-  const clearsReconnection = !(input.needsReconnection ?? false);
-  const set: Partial<typeof integrationConnections.$inferInsert> = {
+  const set: PgUpdateSetSource<typeof integrationConnections> = {
     credentialsEncrypted: ciphertext,
     expiresAt: input.expiresAt ?? null,
-    needsReconnection: input.needsReconnection ?? false,
+    needsReconnection: false,
+    needsReconnectionCause: null,
+    needsReconnectionAt: null,
     // A credential write proves the connection healthy: the escalation count restarts.
     refreshFailureCount: 0,
+    // A fresh credential needs no sweep visit before the next day.
+    refreshCheckedAt: now,
     updatedAt: now,
   };
   if (input.accountId !== undefined) set.accountId = input.accountId;
   if (input.identityClaims !== undefined) set.identityClaims = input.identityClaims;
-  if (input.scopesGranted !== undefined) set.scopesGranted = input.scopesGranted;
+  if (input.scopesGranted !== undefined) {
+    set.scopesGranted = input.scopesGranted;
+    // What the grant now holds is no longer a demand.
+    set.requestedScopes = sql`array(select s from unnest(${integrationConnections.requestedScopes}) as s where s <> all(${sql`ARRAY[${sql.join(
+      input.scopesGranted.map((g) => sql`${g}`),
+      sql`, `,
+    )}]::text[]`}))`;
+  }
   // A reconnect re-stamps the minting client; the refresh write-back omits it.
   if (input.clientRef !== undefined) set.clientRef = input.clientRef;
   if (input.variables !== undefined) set.variables = input.variables;
@@ -2302,10 +2403,7 @@ export async function persistCredentialBundle(
       eq(integrationConnections.authKey, target.authKey),
       ownRowInSpace(target.scope.spaceId, target.actor),
     );
-    // A reconnect stays on the same upstream account and instance (AFPS §7.12); "default" never
-    // blocks. Read and write share one `FOR UPDATE` transaction, so no update slips between.
-    const checksAccount =
-      input.accountId !== undefined && input.accountId !== PLACEHOLDER_ACCOUNT_ID;
+    // Compare identities under the write lock. A placeholder names no known account.
     const checksVariables = input.variables !== undefined && input.variables !== null;
     const row = await db.transaction(async (tx) => {
       // A re-stamped client re-decides the scope: see {@link writesOrgScope}.
@@ -2340,11 +2438,13 @@ export async function persistCredentialBundle(
       if (clientSpace !== null && existing.spaceId !== clientSpace) {
         throw scopeNarrowingRefused("It was widened while this reconnect ran: reconnect it again.");
       }
-      if (
-        checksAccount &&
-        existing.accountId !== PLACEHOLDER_ACCOUNT_ID &&
-        existing.accountId !== input.accountId
-      ) {
+      if (!displayAccountId(input.accountId) || !displayAccountId(existing.accountId)) {
+        throw conflict(
+          "identity_mismatch",
+          "The upstream account could not be verified. Use a different connection, or ask a space administrator to provide one. Existing shares, pins and schedules still use the original connection.",
+        );
+      }
+      if (existing.accountId !== input.accountId) {
         throw conflict(
           "identity_mismatch",
           `This connection is linked to a different account (${existing.accountId}). Reconnect with the same account, or create a new connection.`,
@@ -2373,6 +2473,8 @@ export async function persistCredentialBundle(
         .where(eq(integrationConnections.id, target.connectionId))
         .returning();
       if (!updated) return undefined;
+      if (input.scopesGranted !== undefined && updated.requestedScopes.length === 0)
+        await settleScopeRequestNotices(tx, target.scope.orgId, updated.id);
       const shares = (await loadConnectionShares(tx, [updated.id])).get(updated.id) ?? [];
       return { updated, shares, widened };
     });
@@ -2387,8 +2489,8 @@ export async function persistCredentialBundle(
     });
   }
 
-  // update-by-id (system write-back), a no-op (`null`) on miss. A clearing write is gated on
-  // `needs_reconnection = false`, so a `true` set concurrently by
+  // update-by-id (system write-back), a no-op (`null`) on miss. The write clears the flag, so it
+  // is gated on `needs_reconnection = false`: a `true` set concurrently by
   // `markIntegrationConnectionNeedsReconnection` survives (that row's credentials are stale anyway).
   const { clientRef, credentialsEncrypted } = target.expect;
   const byIdWhere = and(
@@ -2397,10 +2499,17 @@ export async function persistCredentialBundle(
       ? isNull(integrationConnections.clientRef)
       : eq(integrationConnections.clientRef, clientRef),
     eq(integrationConnections.credentialsEncrypted, credentialsEncrypted),
-    clearsReconnection ? eq(integrationConnections.needsReconnection, false) : undefined,
+    eq(integrationConnections.needsReconnection, false),
   );
-  const [row] = await db.update(integrationConnections).set(set).where(byIdWhere).returning();
-  return row ? serializeIntegrationConnection(row, { here: null, shares: [], owner: null }) : null;
+  const [row] = await db.update(integrationConnections).set(set).where(byIdWhere).returning({
+    credentialRevision,
+    orgId: integrationConnections.orgId,
+    requestedScopes: integrationConnections.requestedScopes,
+  });
+  if (!row) return null;
+  if (input.scopesGranted !== undefined && row.requestedScopes.length === 0)
+    await settleScopeRequestNotices(db, row.orgId, target.connectionId);
+  return { credentialRevision: row.credentialRevision };
 }
 
 /**
@@ -2431,14 +2540,66 @@ export async function getIntegrationConnectionCredentialFields(
   return fields === KEY_UNAVAILABLE ? null : fields;
 }
 
-/** The only `needs_reconnection = true` write keeping the credentials; no-op once the row is gone. */
+/** The columns an announcement to a connection's owner reads, off the row it is about. */
+const ownerColumns = {
+  orgId: integrationConnections.orgId,
+  spaceId: integrationConnections.spaceId,
+  integrationId: integrationConnections.integrationId,
+  authKey: integrationConnections.authKey,
+  userId: integrationConnections.userId,
+  endUserId: integrationConnections.endUserId,
+};
+
+/** Announce the death of the connection `connectionId` to its owner (the CHECK: user XOR end user). */
+function announceConnectionDeath(
+  connectionId: string,
+  row: Pick<typeof integrationConnections.$inferSelect, keyof typeof ownerColumns>,
+  cause: CredentialDeathCause,
+): void {
+  void trackAudit(
+    recordAudit({
+      orgId: row.orgId,
+      spaceId: row.spaceId,
+      actorType: "system",
+      action: "integration.connection.needs_reconnection",
+      resourceType: "integration_connection",
+      resourceId: connectionId,
+      after: { cause },
+    }),
+  );
+  announceCredentialNeedsReconnection({
+    kind: "integration_connection",
+    orgId: row.orgId,
+    spaceId: row.spaceId,
+    connectionId,
+    packageId: row.integrationId,
+    authKey: row.authKey,
+    owner: actorFromIds(row.userId, row.endUserId)!,
+    cause,
+  });
+}
+
+/** One of two flip points; announces only its own flip. */
 export async function markIntegrationConnectionNeedsReconnection(
   connectionId: string,
+  cause: CredentialDeathCause,
 ): Promise<void> {
-  await db
+  const [flipped] = await db
     .update(integrationConnections)
-    .set({ needsReconnection: true, updatedAt: new Date() })
-    .where(eq(integrationConnections.id, connectionId));
+    .set({
+      needsReconnection: true,
+      needsReconnectionCause: cause,
+      needsReconnectionAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(integrationConnections.id, connectionId),
+        eq(integrationConnections.needsReconnection, false),
+      ),
+    )
+    .returning(ownerColumns);
+  if (flipped) announceConnectionDeath(connectionId, flipped, cause);
 }
 
 /** How {@link recordIntegrationRefreshFailure} counts a failure toward `maxFailures`. */
@@ -2451,7 +2612,9 @@ type RefreshFailureGate =
 /**
  * Record a credential failure (a transient refresh failure, or an upstream rejection of an
  * unrefreshable credential): increment and escalation in one statement, so concurrent failures lose
- * no count; `needsReconnection` is OR'd, never cleared. `null` when no row was counted.
+ * no count; `needsReconnection` is OR'd, never cleared. The statement joins the row's previous
+ * flag (locked `FOR UPDATE` in a CTE, `UPDATE ... FROM`), so it knows whether THIS statement
+ * flipped it and announces exactly then. `null` when no row was counted.
  */
 export async function recordIntegrationRefreshFailure(
   connectionId: string,
@@ -2459,28 +2622,50 @@ export async function recordIntegrationRefreshFailure(
   gate: RefreshFailureGate,
 ): Promise<{ failures: number; needsReconnection: boolean } | null> {
   const failures = sql`${integrationConnections.refreshFailureCount} + 1`;
+  const cause: CredentialDeathCause =
+    "reachable" in gate ? "unrefreshable" : "refresh_failures_exhausted";
   const escalates =
     "reachable" in gate
       ? sql`${failures} >= ${maxFailures}`
       : sql`${failures} >= ${maxFailures} AND ${integrationConnections.expiresAt} IS NOT NULL AND ${integrationConnections.expiresAt} < now() - make_interval(secs => ${gate.graceSeconds})`;
+  const prev = db.$with("prev").as(
+    db
+      .select({
+        id: integrationConnections.id,
+        wasFlagged: integrationConnections.needsReconnection,
+      })
+      .from(integrationConnections)
+      .where(
+        and(
+          eq(integrationConnections.id, connectionId),
+          "reachable" in gate ? gate.reachable : undefined,
+        ),
+      )
+      .for("update"),
+  );
   const [row] = await db
+    .with(prev)
     .update(integrationConnections)
     .set({
       refreshFailureCount: failures,
       needsReconnection: sql`${integrationConnections.needsReconnection} OR (${escalates})`,
+      needsReconnectionCause: sql`CASE WHEN NOT ${integrationConnections.needsReconnection} AND (${escalates}) THEN ${cause} ELSE ${integrationConnections.needsReconnectionCause} END`,
+      needsReconnectionAt: sql`CASE WHEN NOT ${integrationConnections.needsReconnection} AND (${escalates}) THEN now() ELSE ${integrationConnections.needsReconnectionAt} END`,
       updatedAt: sql`now()`,
     })
-    .where(
-      and(
-        eq(integrationConnections.id, connectionId),
-        "reachable" in gate ? gate.reachable : undefined,
-      ),
-    )
+    .from(prev)
+    .where(eq(integrationConnections.id, prev.id))
     .returning({
       failures: integrationConnections.refreshFailureCount,
       needsReconnection: integrationConnections.needsReconnection,
+      wasFlagged: prev.wasFlagged,
+      ...ownerColumns,
     });
-  return row ?? null;
+  if (!row) return null;
+  if (row.needsReconnection && !row.wasFlagged) {
+    announceConnectionDeath(connectionId, row, cause);
+  }
+  return { failures: row.failures, needsReconnection: row.needsReconnection };
 }
 
 /**
@@ -2545,6 +2730,116 @@ export function clearReachableUpstreamRejections(
   );
 }
 
+/**
+ * Record the scopes a server asked for (`insufficient_scope`) that a connection does not hold, for
+ * a caller whose `reach` reaches it. The ONE writer of `requested_scopes`, whatever the door (the
+ * credential proxy outside a run, a run's report); {@link persistCredentialBundle} is the one
+ * that clears it. Only valid scope tokens are kept, at most `MAX_REQUIRED_SCOPES`. Only an
+ * OAuth2 connection (one with a minting client) takes a demand: a consent is what grants scopes,
+ * and only its grant ever clears them. A demand that gains a scope is announced to the owner; a
+ * call made by a `run` also stamps the standing demand on that run (`scope_requests`).
+ */
+export async function recordRequestedScopes(
+  connectionId: string,
+  integrationId: string,
+  reach: { spaceId: string; actor: Actor },
+  scopes: readonly string[],
+  run?: { orgId: string; id: string },
+): Promise<string[] | null> {
+  const asked = await scopesTheConnectCanRequest(connectionId, integrationId, reach, scopes);
+  if (asked.length === 0) return null;
+  // Read and written under the row's lock: two concurrent demands merge, never overwrite each other.
+  const outcome = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({
+        granted: integrationConnections.scopesGranted,
+        requested: integrationConnections.requestedScopes,
+        ...ownerColumns,
+      })
+      .from(integrationConnections)
+      .where(
+        and(
+          reachableConnection(connectionId, integrationId, reach),
+          isNotNull(integrationConnections.clientRef),
+        ),
+      )
+      .limit(1)
+      .for("update");
+    if (!row) return null;
+    const granted = new Set(row.granted);
+    // At the cap the oldest demands give way: the latest refusal is the one the owner can act on.
+    const next = [...new Set([...row.requested, ...asked].filter((s) => !granted.has(s)))].slice(
+      -MAX_REQUIRED_SCOPES,
+    );
+    if (next.length === row.requested.length && next.every((s, i) => s === row.requested[i]))
+      return { next, announce: null };
+    await tx
+      .update(integrationConnections)
+      .set({ requestedScopes: next })
+      .where(reachableConnection(connectionId, integrationId, reach));
+    return { next, announce: next.some((s) => !row.requested.includes(s)) ? row : null };
+  });
+  if (!outcome) return null;
+  const { next, announce } = outcome;
+  if (announce) {
+    announceRequestedScopes({
+      orgId: announce.orgId,
+      spaceId: announce.spaceId,
+      connectionId,
+      owner: actorFromIds(announce.userId, announce.endUserId)!,
+    });
+    void trackAudit(
+      recordAudit({
+        orgId: announce.orgId,
+        spaceId: announce.spaceId,
+        actorType: reach.actor.type,
+        actorId: reach.actor.id,
+        action: "integration.connection.scopes_requested",
+        resourceType: "integration_connection",
+        resourceId: connectionId,
+        after: {
+          packageId: integrationId,
+          authKey: announce.authKey,
+          scopesAdded: next.filter((s) => !announce.requested.includes(s)),
+          requestedScopes: next,
+          ...(run ? { runId: run.id } : {}),
+        },
+      }),
+    );
+  }
+  if (run && next.length > 0) {
+    await recordRunScopeRequest(run.orgId, run.id, { integrationId, connectionId, scopes: next });
+  }
+  return next;
+}
+
+/**
+ * The valid scope tokens of `scopes` that a reconnect of this connection may request: the connect
+ * kickoffs refuse a scope outside the auth's `scope_catalog` (`scope_not_in_catalog`), so a demand
+ * the catalog does not carry could never be granted, hence never cleared. No catalog: all of them.
+ */
+async function scopesTheConnectCanRequest(
+  connectionId: string,
+  integrationId: string,
+  reach: { spaceId: string; actor: Actor },
+  scopes: readonly string[],
+): Promise<string[]> {
+  const valid = sanitiseRequiredScopes(scopes);
+  if (valid.length === 0) return [];
+  const [row] = await db
+    .select({ orgId: integrationConnections.orgId, authKey: integrationConnections.authKey })
+    .from(integrationConnections)
+    .where(reachableConnection(connectionId, integrationId, reach))
+    .limit(1);
+  if (!row) return [];
+  const read = await readIntegrationManifestForConnect(
+    { orgId: row.orgId, spaceId: reach.spaceId },
+    integrationId,
+  );
+  if (!read.ok) return [];
+  return partitionScopesByAuthCatalog(read.manifest.auths?.[row.authKey], valid).declared;
+}
+
 /** The rejection streak a connection carries into a call: its count, for a non-OAuth2 auth only. */
 export function upstreamRejectionStreak(connection: {
   clientRef: string | null;
@@ -2563,7 +2858,6 @@ export async function saveIntegrationConnection(
     accountId: input.accountId,
     identityClaims: input.identityClaims ?? {},
     scopesGranted: input.scopesGranted ?? [],
-    needsReconnection: false,
     expiresAt: input.expiresAt ?? null,
     ...(input.labelHint ? { labelHint: input.labelHint } : {}),
     ...(input.clientRef !== undefined ? { clientRef: input.clientRef } : {}),
@@ -2597,6 +2891,31 @@ export async function saveIntegrationConnection(
 }
 
 /**
+ * The actions `caller` holds on a listed row from `scope`'s space: {@link connectionActions}, with
+ * `reconnect` only where `methodAvailable` (by default, the methods of `scope`'s space) renews it.
+ */
+export async function listedConnectionActions(
+  scope: SpaceScope,
+  packageId: string,
+  caller: ConnectionCaller,
+  orgRole: OrgRole | null,
+  methodAvailable?: ReturnType<typeof reconnectMethods>,
+) {
+  let renews = methodAvailable;
+  if (!renews) {
+    const [read, registrations] = await Promise.all([
+      readIntegrationManifestForConnect(scope, packageId),
+      readOAuthClientRegistrations(scope.orgId, [packageId], [scope.spaceId]),
+    ]);
+    renews = reconnectMethods(new Map(read.ok ? [[packageId, read.manifest]] : []), registrations);
+  }
+  return (row: SelectableRow, rowShares: readonly string[]) =>
+    connectionActions(row, caller, rowShares.includes(scope.spaceId), orgRole).filter(
+      (action) => action !== "reconnect" || renews(packageId, row.authKey, row.spaceId),
+    );
+}
+
+/**
  * The resolver's `usable` set, each row projected for `caller` with the actions it holds and, for
  * its owner, the spaces it may share it into (`orgRole` `null`: none). `locked_by`: what a 409 would
  * refuse — an own row's delete, another's withdrawal from this space.
@@ -2606,12 +2925,21 @@ export async function listIntegrationConnections(
   packageId: string,
   caller: ConnectionCaller,
   orgRole: OrgRole | null,
+  methodAvailable?: ReturnType<typeof reconnectMethods>,
 ): Promise<IntegrationConnectionSummary[]> {
   await assertSpaceInScope(scope);
   const actor = caller.principal.actor;
   const rows = await listReachableConnections({ spaceId: scope.spaceId, actor }, "usable", [
     packageId,
   ]);
+  if (rows.length === 0) return [];
+  const actionsOf = await listedConnectionActions(
+    scope,
+    packageId,
+    caller,
+    orgRole,
+    methodAvailable,
+  );
   const ownerName = await resolveConnectionOwnerNames(rows);
   const own = rows.filter((row) => actorOwns(actor, row)).map((row) => row.id);
   const others = rows.filter((row) => !actorOwns(actor, row)).map((row) => row.id);
@@ -2635,7 +2963,7 @@ export async function listIntegrationConnections(
       ...serializeIntegrationConnection(row, view),
       owner_name: ownerName(row),
       locked_by: locks.get(row.id) ?? null,
-      allowed_actions: connectionActions(row, caller, rowShares.includes(scope.spaceId), orgRole),
+      allowed_actions: actionsOf(row, rowShares),
       ...(view.owner && row.userId !== null
         ? { shareable_spaces: shareable.get(row.id) ?? [] }
         : {}),
@@ -2657,6 +2985,8 @@ interface UsableIntegration {
   version?: string;
   /** AFPS §4.4 `default_tools`: what an agent inherits without a `tools` selection. */
   default_tools?: readonly string[] | "*";
+  /** Why it is placed in the space (`placementVia`); `null` when it is not placed there. */
+  via: PlacementVia | null;
   /** Present (true) when none of the actor's usable connections of it is healthy. */
   needs_reconnection?: true;
   /** The connections the actor may bind there, oldest first: a label resolves to an id here. */
@@ -2677,7 +3007,11 @@ interface UsableConnection {
  * The integrations the actor holds a connection it may bind ({@link usableInSpace}) for, one per
  * integration; `source`: own, shared, or both. `active` says whether the integration is switched on
  * in the space, as a run or a proxy call requires: an inactive one binds nothing here, and is listed
- * so the actor can be told its connection exists and why a run does not use it.
+ * so the actor can be told its connection exists and why a run does not use it. A connection whose
+ * auth the integration no longer declares binds nowhere and is left out, with an integration left
+ * with none. Declared auths are the published manifest's; the draft's only while the integration
+ * has no published version at all (the sheet's fallback); an integration whose versions exist but
+ * none resolves declares none, as the sheet answers 404 there.
  */
 export async function listUsableIntegrationsForActor(
   scope: SpaceScope,
@@ -2689,6 +3023,7 @@ export async function listUsableIntegrationsForActor(
       id: integrationConnections.id,
       integrationId: integrationConnections.integrationId,
       label: integrationConnections.label,
+      authKey: integrationConnections.authKey,
       accountId: integrationConnections.accountId,
       userId: integrationConnections.userId,
       endUserId: integrationConnections.endUserId,
@@ -2700,11 +3035,27 @@ export async function listUsableIntegrationsForActor(
     .orderBy(...OLDEST_FIRST);
   if (rows.length === 0) return [];
 
+  const listedIds = [...new Set(rows.map((row) => row.integrationId))];
+  const [pkgRows, published] = await Promise.all([
+    db
+      .select({ id: packages.id, draftManifest: packages.draftManifest })
+      .from(packages)
+      .where(inArray(packages.id, listedIds)),
+    readPublishedIntegrationManifests(listedIds, scope.orgId),
+  ]);
+  const drafts = new Map(pkgRows.map((p) => [p.id, p.draftManifest] as const));
+  const declaresAuth = (row: { integrationId: string; authKey: string }) =>
+    Object.hasOwn(
+      governingIntegrationManifest(row.integrationId, published, drafts.get(row.integrationId))
+        ?.auths ?? {},
+      row.authKey,
+    );
+
   const acc = new Map<
     string,
     { own: boolean; shared: boolean; healthy: boolean; connections: UsableConnection[] }
   >();
-  for (const row of rows) {
+  for (const row of rows.filter(declaresAuth)) {
     const entry = acc.get(row.integrationId) ?? {
       own: false,
       shared: false,
@@ -2726,12 +3077,9 @@ export async function listUsableIntegrationsForActor(
   }
 
   // Sorted on purpose: an unordered SELECT may permute it between identical calls.
-  const active = await listActiveIntegrationIds([...acc.keys()], scope.spaceId);
   const ids = [...acc.keys()].sort();
-  const pkgRows = await db
-    .select({ id: packages.id, draftManifest: packages.draftManifest })
-    .from(packages)
-    .where(inArray(packages.id, ids));
+  if (ids.length === 0) return [];
+  const activations = await resolveIntegrationActivations(ids, scope.spaceId);
   const nameMap = new Map(pkgRows.map((p) => [p.id, getPackageDisplayName(p)]));
   // The integration's own version, off the selected draft manifest: a caller pinning a
   // `dependencies.integrations` range needs no guess.
@@ -2749,12 +3097,13 @@ export async function listUsableIntegrationsForActor(
   return ids.map((integrationId) => {
     const { own, shared, healthy, connections } = acc.get(integrationId)!;
     const source: UsableIntegration["source"] = own && shared ? "both" : own ? "own" : "shared";
-    const isActive = active.has(integrationId);
+    const { active: isActive, via } = activations.get(integrationId)!;
     return {
       integration_package_id: integrationId,
       name: nameMap.get(integrationId) ?? integrationId,
       source,
       active: isActive,
+      via,
       // What a run would bind: nothing of an inactive integration.
       ...(isActive
         ? {
@@ -2995,7 +3344,7 @@ async function forgetDeletedConnection(
         ...(schedule.disables
           ? { enabled: false, disabledReason: "connection_deleted" as const, nextRunAt: null }
           : {}),
-        updatedAt: new Date(),
+        updatedAt: nextScheduleVersion,
       })
       .where(eq(schedules.id, schedule.id));
   }
@@ -3234,7 +3583,10 @@ export function serializeIntegrationConnection(
       ? ((row.identityClaims as Record<string, unknown> | null) ?? null)
       : null,
     scopes_granted: row.scopesGranted,
+    ...(view.owner ? { requested_scopes: row.requestedScopes } : {}),
     needs_reconnection: row.needsReconnection,
+    needs_reconnection_cause: row.needsReconnectionCause,
+    needs_reconnection_at: row.needsReconnectionAt?.toISOString() ?? null,
     expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
     owner_type: row.userId ? "user" : "end_user",
     owner_id: (row.userId ?? row.endUserId)!,
@@ -3248,21 +3600,65 @@ export function serializeIntegrationConnection(
   };
 }
 
-/** One connection's variables (AFPS §7.12); keyed by id alone — the caller checked ownership. */
-export async function getIntegrationConnectionVariables(
+/** What a reconnect shows of the connection it renews; keyed by id alone — the caller checked ownership. */
+export async function getReconnectedConnection(
   connectionId: string,
-): Promise<Record<string, string> | null> {
+): Promise<{ label: string; accountId: string; variables: Record<string, string> | null } | null> {
   const [row] = await db
-    .select({ variables: integrationConnections.variables })
+    .select({
+      label: integrationConnections.label,
+      accountId: integrationConnections.accountId,
+      variables: integrationConnections.variables,
+    })
     .from(integrationConnections)
     .where(eq(integrationConnections.id, connectionId))
     .limit(1);
-  return row?.variables ?? null;
+  return row ?? null;
 }
 
 // ─────────────────────────────────────────────
 // Aggregate views for the marketplace UI
 // ─────────────────────────────────────────────
+
+export interface ToolSnapshotSummary {
+  connection_id: string | null;
+  listed_at: string;
+  truncated: boolean;
+  added: number;
+  missing: number;
+  modified: number;
+}
+
+/** The most recent snapshot, with what the catalog says of the tools it listed. */
+function summariseToolSnapshot(
+  snapshots: readonly ToolSnapshot[],
+  catalog: readonly EffectiveToolEntry[],
+): ToolSnapshotSummary | null {
+  const latest = snapshots.reduce<ToolSnapshot | null>(
+    (best, s) => (best === null || s.listedAt > best.listedAt ? s : best),
+    null,
+  );
+  if (latest === null) return null;
+  return {
+    connection_id: latest.connectionId,
+    listed_at: latest.listedAt.toISOString(),
+    truncated: latest.truncated,
+    added: catalog.filter((e) => e.origin === "listed" && e.status !== "blocked").length,
+    missing: catalog.filter((e) => e.status === "missing").length,
+    modified: catalog.filter((e) => e.modified).length,
+  };
+}
+
+/**
+ * The snapshot targets that judge a space's tool catalog: the one shared target of an
+ * unauthenticated integration, otherwise the caller's listed connections.
+ */
+export function toolSnapshotConnectionIds(
+  manifest: IntegrationManifest,
+  connections: readonly { id: string }[],
+): (string | null)[] {
+  return isUnauthenticatedIntegration(manifest) ? [null] : connections.map((c) => c.id);
+}
 
 /** Marketplace detail view: the manifest and the per-auth status for the calling actor. */
 export async function getIntegrationAuthStatuses(
@@ -3275,14 +3671,14 @@ export async function getIntegrationAuthStatuses(
 ): Promise<{
   manifest: IntegrationManifest;
   auths: IntegrationAuthStatus[];
-  /** The agent-facing tool catalog ({@link resolveIntegrationToolCatalog}). */
-  tool_catalog: IntegrationToolCatalogEntry[];
+  /** The agent-facing tool catalog as this space can use it ({@link loadEffectiveToolCatalog}). */
+  tool_catalog: EffectiveToolEntry[];
+  /** The latest listing of the server behind it, summarised; `null` when none was recorded. */
+  tool_snapshot: ToolSnapshotSummary | null;
   /** AFPS §4.4: the tools an agent inherits without a `tools` selection; `undefined` when none. */
   default_tools: readonly string[] | "*" | undefined;
   /** AFPS §7.8, verbatim: gates the editor's "include all upstream tools" toggle. */
   allow_undeclared_tools: boolean;
-  /** Whether the integration is active in this space (the list endpoint's `active`). */
-  active: boolean;
   /** Only org admins may create personal connections here (`false` when not active). */
   block_user_connections: boolean;
   /**
@@ -3292,44 +3688,44 @@ export async function getIntegrationAuthStatuses(
    */
   platform_redirect_uri: string;
   /** What an unnamed proxy call outside a run gets for this caller ({@link proxyConnectionVerdict}). */
-  proxy_connection: { status: ProxyConnectionStatus; imposed: boolean };
+  proxy_connection: Awaited<ReturnType<typeof proxyConnectionVerdict>>;
 }> {
   await assertSpaceInScope(scope);
   const manifest = await loadManifestOrThrow(scope, packageId);
   const authsMap = manifest.auths ?? {};
 
-  const toolCatalog: IntegrationToolCatalogEntry[] = resolveIntegrationToolCatalog({
-    integration: manifest,
-  });
-
-  const allConnections = await listIntegrationConnections(scope, packageId, caller, orgRole);
-  // The settings list's precedence: env-backed system integrations stay active.
-  const activation = (await resolveIntegrationActivations([packageId], scope.spaceId)).get(
+  const oauthClients = await readOAuthClientRegistrations(
+    scope.orgId,
+    [packageId],
+    [scope.spaceId],
+  );
+  const allConnections = await listIntegrationConnections(
+    scope,
     packageId,
-  )!;
-  const oauthClients = await db
-    .select({
-      authKey: integrationOauthClients.authKey,
-      autoProvisioned: integrationOauthClients.autoProvisioned,
-    })
-    .from(integrationOauthClients)
-    .where(and(spaceVisibleFilter(scope), eq(integrationOauthClients.integrationId, packageId)));
-  // The clients a connect of the auth can use: a classic auth chooses among the manual rows only
-  // (`loadClientTiers`), so a leftover auto-provisioned row does not make it connectable.
-  const hasUsableOAuthClient = (key: string, autoProvisioned: boolean) =>
-    oauthClients.some((r) => r.authKey === key && (autoProvisioned || !r.autoProvisioned));
-
+    caller,
+    orgRole,
+    reconnectMethods(new Map([[packageId, manifest]]), oauthClients),
+  );
+  const [settings] = await db
+    .select({ blocked: spacePackages.blockUserConnections })
+    .from(spacePackages)
+    .where(and(eq(spacePackages.packageId, packageId), eq(spacePackages.spaceId, scope.spaceId)));
+  const { catalog: toolCatalog, snapshots } = await loadEffectiveToolCatalog({
+    orgId: scope.orgId,
+    spaceId: scope.spaceId,
+    packageId,
+    manifest,
+    connectionIds: toolSnapshotConnectionIds(manifest, allConnections),
+  });
   const auths: IntegrationAuthStatus[] = Object.entries(authsMap).map(([key, rawAuth]) => {
     // The run-policy `required` flag lives under `_meta["dev.appstrate/auth"]` (absent = false).
     const auth = rawAuth as AfpsManifestAuth;
-    const authMeta = (auth._meta?.["dev.appstrate/auth"] ?? undefined) as
-      { required?: boolean } | undefined;
     const resource = auth.resource ?? null;
     const keyConnections = allConnections.filter((c) => c.auth_key === key);
     return {
       auth_key: key,
       type: auth.type,
-      required: authMeta?.required === true,
+      required: appstrateAuthRequired(auth),
       scopes: auth.default_scopes ?? [],
       resource,
       connections: keyConnections,
@@ -3337,11 +3733,7 @@ export async function getIntegrationAuthStatuses(
       // `block_user_connections` a shared connection is a member's only path to a run.
       // Agent-agnostic: a run's readiness is `validateInlineRun`'s.
       ready: keyConnections.some((c) => !c.needs_reconnection),
-      has_oauth_client: hasUsableOAuthClient(key, usesAutoProvisionedClient(manifest, auth)),
-      // A shared platform client (SYSTEM_INTEGRATIONS) also serves connect.
-      has_system_client: listSystemIntegrationClientsFor(packageId, key).length > 0,
-      // Provisioned at connect time (CIMD or DCR): connectable without a registered client.
-      client_auto_provisioned: usesAutoProvisionedClient(manifest, auth),
+      ...authClientFlags(packageId, manifest, key, auth, oauthClients),
     };
   });
 
@@ -3349,16 +3741,22 @@ export async function getIntegrationAuthStatuses(
     manifest,
     auths,
     tool_catalog: toolCatalog,
+    tool_snapshot: summariseToolSnapshot(snapshots, toolCatalog),
     default_tools: readDefaultTools(manifest),
     allow_undeclared_tools: allowsUndeclaredTools(manifest),
-    active: activation.active,
-    block_user_connections: activation.blockUserConnections,
+    block_user_connections: settings?.blocked === true,
     platform_redirect_uri: integrationCallbackUrl(),
-    proxy_connection: await proxyConnectionVerdict(packageId, manifest, {
-      spaceId: scope.spaceId,
-      actor: caller.principal.actor,
-      reach,
-    }),
+    proxy_connection: await proxyConnectionVerdict(
+      packageId,
+      manifest,
+      {
+        orgId: scope.orgId,
+        spaceId: scope.spaceId,
+        actor: caller.principal.actor,
+        reach,
+      },
+      auths,
+    ),
   };
 }
 

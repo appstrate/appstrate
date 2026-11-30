@@ -3,10 +3,28 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { auditEvents } from "@appstrate/db/schema";
+import {
+  auditEvents,
+  modelConfigs,
+  modelProviderCredentials,
+  orgModels,
+} from "@appstrate/db/schema";
+import {
+  corruptCredentialBlob,
+  seedModelConfigFor,
+  seedOrgModel,
+  seedOrgModelProviderKey,
+  seedOrgModelProviderOAuth,
+} from "../../helpers/seed.ts";
+import { expectRejectedField } from "../../helpers/body-validation.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
-import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
+import {
+  createTestContext,
+  authHeaders,
+  memberContext,
+  type TestContext,
+} from "../../helpers/auth.ts";
 import { registerModelProvider } from "../../../src/services/model-providers/registry.ts";
 import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
 import { getModelProvider } from "../../../src/services/model-providers/registry.ts";
@@ -46,22 +64,11 @@ describe("Model Provider Keys API", () => {
     ctx = await createTestContext();
   });
 
-  describe("GET /api/model-provider-credentials/registry", () => {
-    it("says which providers accept a personal credential", async () => {
-      const res = await app.request(
-        "/api/model-provider-credentials/registry?fields=providerId,personal_allowed",
-        { headers: authHeaders(ctx) },
-      );
-      expect(res.status).toBe(200);
-      const body = (await res.json()) as {
-        data: { providerId: string; personal_allowed: boolean }[];
-      };
-      const allowed = (id: string) => body.data.find((p) => p.providerId === id)!.personal_allowed;
-      // An overridable endpoint is the organization's to choose; a fixed one may also be a member's own.
-      expect(allowed("openai-compatible")).toBe(false);
-      expect(allowed("test-oauth")).toBe(true);
-    });
+  /** A gateway configuration of the org on `baseUrl`: where its connections send their key. */
+  const gatewayConfig = (baseUrl: string) =>
+    seedModelConfigFor(ctx.orgId, "openai-compatible", baseUrl);
 
+  describe("GET /api/model-provider-credentials/registry", () => {
     it("serves each model's catalog cost, tiers included", async () => {
       const res = await app.request("/api/model-provider-credentials/registry", {
         headers: authHeaders(ctx),
@@ -206,9 +213,90 @@ describe("Model Provider Keys API", () => {
       // May include system model provider keys loaded at boot — just verify shape
     });
 
+    it("lists a configuration's connections in the order they are tried", async () => {
+      const configId = await seedModelConfigFor(ctx.orgId, "openai", null, "organization");
+      const at = (day: number) => new Date(`2026-01-0${day}`);
+      const seedKey = async (label: string, day: number) => {
+        const row = await seedOrgModelProviderKey({
+          orgId: ctx.orgId,
+          providerId: "openai",
+          label,
+          configId,
+        });
+        await db
+          .update(modelProviderCredentials)
+          .set({ createdAt: at(day) })
+          .where(eq(modelProviderCredentials.id, row.id));
+      };
+      // Inserted newest first, the subscription last: the order cannot come from insertion.
+      await seedKey("Newer key", 3);
+      await seedKey("Older key", 1);
+      await seedOrgModelProviderOAuth({
+        orgId: ctx.orgId,
+        providerId: "test-oauth",
+        label: "Subscription",
+        configId,
+      });
+
+      const res = await app.request("/api/model-provider-credentials", {
+        headers: authHeaders(ctx),
+      });
+      const body = (await res.json()) as any;
+      expect(
+        body.data.filter((c: any) => c.config_id === configId).map((c: any) => c.label),
+      ).toEqual(["Subscription", "Older key", "Newer key"]);
+    });
+
     it("returns 401 without authentication", async () => {
       const res = await app.request("/api/model-provider-credentials");
       expect(res.status).toBe(401);
+    });
+
+    it("serves the recorded death cause and its date, or null/null for a live credential", async () => {
+      const flagged = await seedOrgModelProviderOAuth({
+        orgId: ctx.orgId,
+        label: "Flagged",
+        needsReconnection: true,
+        needsReconnectionCause: "refresh_token_revoked",
+      });
+      const live = await seedOrgModelProviderOAuth({ orgId: ctx.orgId, label: "Live" });
+      const [stored] = await db
+        .select({ at: modelProviderCredentials.needsReconnectionAt })
+        .from(modelProviderCredentials)
+        .where(eq(modelProviderCredentials.id, flagged.id));
+
+      const res = await app.request("/api/model-provider-credentials", {
+        headers: authHeaders(ctx),
+      });
+      expect(res.status).toBe(200);
+      const { data } = (await res.json()) as { data: any[] };
+      const byId = (id: string) => data.find((c) => c.id === id);
+      expect(byId(flagged.id)).toMatchObject({
+        needs_reconnection: true,
+        needs_reconnection_cause: "refresh_token_revoked",
+        needs_reconnection_at: stored!.at!.toISOString(),
+      });
+      expect(byId(live.id)).toMatchObject({
+        needs_reconnection: false,
+        needs_reconnection_cause: null,
+        needs_reconnection_at: null,
+      });
+    });
+
+    it("derives credentials_undecryptable, with no date, for an unreadable blob", async () => {
+      const broken = await seedOrgModelProviderOAuth({ orgId: ctx.orgId, label: "Broken" });
+      await corruptCredentialBlob(broken.id);
+
+      const res = await app.request("/api/model-provider-credentials", {
+        headers: authHeaders(ctx),
+      });
+      expect(res.status).toBe(200);
+      const { data } = (await res.json()) as { data: any[] };
+      expect(data.find((c) => c.id === broken.id)).toMatchObject({
+        needs_reconnection: true,
+        needs_reconnection_cause: "credentials_undecryptable",
+        needs_reconnection_at: null,
+      });
     });
   });
 
@@ -251,7 +339,7 @@ describe("Model Provider Keys API", () => {
         body: JSON.stringify({
           providerId: "openai-compatible",
           api_key: "sk-local",
-          base_url_override: "http://10.255.255.9:9/v1",
+          config_id: await gatewayConfig("http://10.255.255.9:9/v1"),
         }),
       });
 
@@ -260,31 +348,60 @@ describe("Model Provider Keys API", () => {
       expect(body.label).toStartWith("10.255.255.9:9 · ");
     });
 
-    it("refuses a base URL that is not http(s)", async () => {
+    it("refuses an endpoint on a connection: it is its configuration's", async () => {
       const res = await app.request("/api/model-provider-credentials", {
         method: "POST",
         headers: authHeaders(ctx, { "Content-Type": "application/json" }),
         body: JSON.stringify({
-          providerId: "openai-compatible",
+          providerId: "openai",
           api_key: "sk-local",
-          base_url_override: "ftp://example.com/v1",
+          base_url_override: "http://10.255.255.9:9/v1",
         }),
       });
+      await expectRejectedField(res, "base_url_override");
+    });
 
+    it("refuses a gateway connection with no config_id: its endpoint is a configuration's choice", async () => {
+      const res = await app.request("/api/model-provider-credentials", {
+        method: "POST",
+        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ providerId: "openai-compatible", api_key: "sk-local" }),
+      });
       expect(res.status).toBe(400);
-      const body = (await res.json()) as any;
-      expect(body.errors[0].field).toBe("base_url_override");
+      expect(((await res.json()) as { param?: string }).param).toBe("config_id");
+    });
+
+    it("refuses a connection whose provider does not fit the named configuration — 400 connection_provider_mismatch", async () => {
+      const configId = await gatewayConfig("http://10.255.255.9:9/v1");
+      const res = await app.request("/api/model-provider-credentials", {
+        method: "POST",
+        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ providerId: "openai", api_key: "sk-x", config_id: configId }),
+      });
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { code?: string; param?: string };
+      expect(body.code).toBe("connection_provider_mismatch");
+      expect(body.param).toBe("config_id");
+    });
+
+    it("files a connection with no config_id under its provider's configuration, created once", async () => {
+      const post = (apiKey: string) =>
+        app.request("/api/model-provider-credentials", {
+          method: "POST",
+          headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+          body: JSON.stringify({ providerId: "openai", api_key: apiKey }),
+        });
+      const first = (await (await post("sk-one")).json()) as { config_id: string };
+      const second = (await (await post("sk-two")).json()) as { config_id: string };
+      expect(first.config_id).toBeString();
+      expect(second.config_id).toBe(first.config_id);
     });
 
     it.each([
       [
         "discover",
-        {
-          providerId: "openai-compatible",
-          api_key: "sk-local",
-          base_url_override: "ftp://x.test/v1",
-        },
-        "base_url_override",
+        { providerId: "openai-compatible", api_key: "sk-local", base_url: "ftp://x.test/v1" },
+        "base_url",
       ],
       [
         "test",
@@ -332,11 +449,11 @@ describe("Model Provider Keys API", () => {
 
     it("rejects camelCase `apiKey` / `baseUrlOverride` beside `providerId` on create", async () => {
       const res = await post("/api/model-provider-credentials", {
-        providerId: "openai-compatible",
+        providerId: "openai",
         apiKey: "sk-camel",
         baseUrlOverride: "http://10.255.255.9:9/v1",
       });
-      expect(res.status).toBe(400);
+      await expectRejectedField(res, "baseUrlOverride");
     });
 
     it("rejects camelCase `baseUrl` / `apiKey` beside `providerId` on inline test", async () => {
@@ -376,7 +493,7 @@ describe("Model Provider Keys API", () => {
       const res = await post("/api/model-provider-credentials", {
         providerId: "openai-compatible",
         api_key: "sk-local",
-        base_url_override: "http://10.255.255.9:9/v1",
+        config_id: await gatewayConfig("http://10.255.255.9:9/v1"),
       });
       expect(res.status).toBe(201);
       const body = (await res.json()) as Record<string, unknown>;
@@ -432,6 +549,79 @@ describe("Model Provider Keys API", () => {
         );
       expect(audit?.after).toEqual({ label: "Updated Label", rotated: true });
     });
+
+    it("suspends and resumes a connection, audited, without touching its secret", async () => {
+      const key = await seedOrgModelProviderKey({
+        orgId: ctx.orgId,
+        providerId: "openai",
+        label: "Key",
+        apiKey: "sk-org",
+      });
+      const model = await seedOrgModel({
+        orgId: ctx.orgId,
+        configId: key.configId!,
+        label: "GPT",
+        modelId: "gpt-5.5",
+        enabled: true,
+      });
+      const patch = (suspended: boolean) =>
+        app.request(`/api/model-provider-credentials/${key.id}`, {
+          method: "PATCH",
+          headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+          body: JSON.stringify({ suspended }),
+        });
+
+      const suspended = await patch(true);
+      expect(suspended.status).toBe(200);
+      expect(await suspended.json()).toMatchObject({
+        id: key.id,
+        suspended: true,
+        serves_model_ids: [],
+        needs_reconnection: false,
+      });
+      const configs = await app.request("/api/model-configs", { headers: authHeaders(ctx) });
+      expect(((await configs.json()) as any).data[0]).toMatchObject({
+        id: key.configId,
+        org_connection: "suspended",
+      });
+      const [audit] = await db
+        .select({ after: auditEvents.after })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.action, "model_provider_credential.updated"),
+            eq(auditEvents.resourceId, key.id),
+          ),
+        );
+      expect(audit?.after).toEqual({ suspended: true });
+
+      const resumed = await patch(false);
+      expect(await resumed.json()).toMatchObject({
+        suspended: false,
+        serves_model_ids: [model.id],
+      });
+      const [stored] = await db
+        .select({ blob: modelProviderCredentials.credentialsEncrypted })
+        .from(modelProviderCredentials)
+        .where(eq(modelProviderCredentials.id, key.id));
+      expect(stored?.blob).toBe(key.credentialsEncrypted);
+    });
+
+    it("hides an organization connection from a member who tries to suspend it", async () => {
+      const key = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
+      const member = await memberContext(ctx, "member");
+      const res = await app.request(`/api/model-provider-credentials/${key.id}`, {
+        method: "PATCH",
+        headers: authHeaders(member, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ suspended: true }),
+      });
+      expect(res.status).toBe(404);
+      const [stored] = await db
+        .select({ suspended: modelProviderCredentials.suspended })
+        .from(modelProviderCredentials)
+        .where(eq(modelProviderCredentials.id, key.id));
+      expect(stored?.suspended).toBe(false);
+    });
   });
 
   describe("DELETE /api/model-provider-credentials/:id", () => {
@@ -466,42 +656,41 @@ describe("Model Provider Keys API", () => {
       expect(found).toBeUndefined();
     });
 
-    it("returns 409 CREDENTIAL_IN_USE when an org_models row still references it", async () => {
-      // Create a credential.
+    it("deletes a connection its configuration's models are served by, keeping the models", async () => {
       const createRes = await app.request("/api/model-provider-credentials", {
         method: "POST",
         headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          label: "Pinned",
-          providerId: "anthropic",
-          api_key: "sk-anth-test",
-        }),
+        body: JSON.stringify({ label: "Org key", providerId: "anthropic", api_key: "sk-anth" }),
       });
-      const { id: credId } = (await createRes.json()) as { id: string };
-
-      // Attach a model to it so the FK is non-empty.
+      expect(createRes.status).toBe(201);
+      const { id: credId, config_id: configId } = (await createRes.json()) as {
+        id: string;
+        config_id: string;
+      };
       const modelRes = await app.request("/api/models", {
         method: "POST",
         headers: authHeaders(ctx, { "Content-Type": "application/json" }),
-        // `apiShape` / `baseUrl` are deliberately NOT part of this body — they
-        // are pinned by the credential's `providerId`. They used to be sent and
-        // silently stripped; the body is `.strict()` now, so they are gone.
-        body: JSON.stringify({
-          label: "Sonnet pinned",
-          credentialId: credId,
-          modelId: "claude-sonnet-4-6",
-        }),
+        body: JSON.stringify({ config_id: configId, modelId: "claude-sonnet-4-6" }),
       });
       expect(modelRes.status).toBe(201);
+      const { id: modelId } = (await modelRes.json()) as { id: string };
 
-      // Now attempt deletion — FK ON DELETE RESTRICT should surface as 409.
+      const list = await app.request("/api/model-provider-credentials", {
+        headers: authHeaders(ctx),
+      });
+      const { data } = (await list.json()) as {
+        data: { id: string; serves_model_ids: string[] }[];
+      };
+      expect(data.find((c) => c.id === credId)?.serves_model_ids).toEqual([modelId]);
+
+      // A model belongs to its configuration, not to the connection: removing the connection keeps it.
       const res = await app.request(`/api/model-provider-credentials/${credId}`, {
         method: "DELETE",
         headers: authHeaders(ctx),
       });
-      expect(res.status).toBe(409);
-      const body = (await res.json()) as { code?: string };
-      expect(body.code).toBe("credential_in_use");
+      expect(res.status).toBe(204);
+      const [model] = await db.select().from(orgModels).where(eq(orgModels.id, modelId));
+      expect(model?.configId).toBe(configId);
     });
   });
 
@@ -573,7 +762,7 @@ describe("Model Provider Keys API", () => {
         body: JSON.stringify({
           label: "Org A key",
           providerId: "openai-compatible",
-          base_url_override: "https://api.openai.com/v1",
+          config_id: await gatewayConfig("https://api.openai.com/v1"),
           api_key: "sk-org-a",
         }),
       });
@@ -601,7 +790,7 @@ describe("Model Provider Keys API", () => {
         body: JSON.stringify({
           label: "Local",
           providerId: "openai-compatible",
-          base_url_override: "http://10.255.255.9:9",
+          config_id: await gatewayConfig("http://10.255.255.9:9"),
           api_key: "sk-local",
         }),
       });
@@ -683,7 +872,7 @@ describe("Model Provider Keys API", () => {
         body: JSON.stringify({
           label: "Inline-existing",
           providerId: "openai-compatible",
-          base_url_override: "http://10.255.255.9:9",
+          config_id: await gatewayConfig("http://10.255.255.9:9"),
           api_key: "sk-stored",
         }),
       });
@@ -858,7 +1047,7 @@ describe("Model Provider Keys API", () => {
       try {
         const id = await createCredential({
           providerId: "openai-compatible",
-          base_url_override: stored.baseUrl,
+          config_id: await gatewayConfig(stored.baseUrl),
           api_key: "sk-stored",
         });
         const res = await testRoute({
@@ -880,7 +1069,7 @@ describe("Model Provider Keys API", () => {
       try {
         const custom = await createCredential({
           providerId: "openai-compatible",
-          base_url_override: stored.baseUrl,
+          config_id: await gatewayConfig(stored.baseUrl),
           api_key: "sk-stored",
         });
         const named = await createCredential({ providerId: "openai", api_key: "sk-named" });
@@ -909,7 +1098,7 @@ describe("Model Provider Keys API", () => {
       try {
         const id = await createCredential({
           providerId: "openai-compatible",
-          base_url_override: stored.baseUrl,
+          config_id: await gatewayConfig(stored.baseUrl),
           api_key: "sk-stored",
         });
         const res = await testRoute({
@@ -949,5 +1138,130 @@ describe("Model Provider Keys API", () => {
         await foreign.server.stop(true);
       }
     });
+  });
+});
+
+describe("a connection never creates a configuration for a caller without models:write", () => {
+  let owner: TestContext;
+
+  beforeEach(async () => {
+    await truncateAll();
+    owner = await createTestContext({ orgSlug: "mpc-config-creation" });
+  });
+
+  const post = (path: string, body: unknown, as: TestContext = owner) =>
+    app.request(path, {
+      method: "POST",
+      headers: authHeaders(as, { "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    });
+
+  const configCount = async () =>
+    (await db.select().from(modelConfigs).where(eq(modelConfigs.orgId, owner.orgId))).length;
+
+  it("refuses a member's credential without config_id when no configuration exists", async () => {
+    const member = await memberContext(owner, "member");
+    const res = await post(
+      "/api/model-provider-credentials",
+      { providerId: "openai", api_key: "sk-member", owner_type: "user" },
+      member,
+    );
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "model_config_required" });
+    expect(await configCount()).toBe(0);
+  });
+});
+
+describe("a connection without config_id among several configurations of its family", () => {
+  let owner: TestContext;
+
+  beforeEach(async () => {
+    await truncateAll();
+    owner = await createTestContext({ orgSlug: "mpc-config-choice" });
+  });
+
+  const config = async (providedBy: "organization" | "members") => {
+    const [row] = await db
+      .insert(modelConfigs)
+      .values({ orgId: owner.orgId, providerId: "openai", label: providedBy, providedBy })
+      .returning({ id: modelConfigs.id });
+    return row!.id;
+  };
+
+  const connect = (body: Record<string, unknown>) =>
+    app.request("/api/model-provider-credentials", {
+      method: "POST",
+      headers: authHeaders(owner, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ providerId: "openai", api_key: "sk-test", ...body }),
+    });
+
+  const joined = async () =>
+    (
+      await db
+        .select({ configId: modelProviderCredentials.configId })
+        .from(modelProviderCredentials)
+        .where(eq(modelProviderCredentials.orgId, owner.orgId))
+    ).map((row) => row.configId);
+
+  it("joins the only configuration of the connection's side", async () => {
+    await config("organization");
+    const members = await config("members");
+
+    const res = await connect({ owner_type: "user" });
+    expect(res.status, await res.clone().text()).toBe(201);
+    expect(await joined()).toEqual([members]);
+  });
+
+  it("refuses with 409 model_config_ambiguous when several of its side remain", async () => {
+    await config("organization");
+    await config("organization");
+
+    const res = await connect({});
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "model_config_ambiguous", config_count: 2 });
+    expect(await joined()).toEqual([]);
+  });
+});
+
+describe("POST /api/model-provider-credentials/test — a draft key on a gateway", () => {
+  const GATEWAY = "openai-compatible";
+  const BLOCKED_URL = "http://10.255.255.9:9/v1";
+  let owner: TestContext;
+
+  beforeEach(async () => {
+    await truncateAll();
+    owner = await createTestContext({ orgSlug: "mpc-draft-test" });
+  });
+
+  const draft = (as: TestContext, body: Record<string, unknown>) =>
+    app.request("/api/model-provider-credentials/test", {
+      method: "POST",
+      headers: authHeaders(as, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ providerId: GATEWAY, api_key: "sk-draft", ...body }),
+    });
+
+  it("refuses a member's draft without config_id or with a free base_url, accepts a free base_url from a writer", async () => {
+    const member = await memberContext(owner, "member");
+    const none = await draft(member, {});
+    expect(none.status).toBe(400);
+    expect(await none.json()).toMatchObject({ code: "invalid_request", param: "config_id" });
+
+    const free = await draft(member, { base_url: BLOCKED_URL });
+    expect(free.status).toBe(400);
+    expect(await free.json()).toMatchObject({ code: "invalid_request", param: "base_url" });
+
+    // A model-provider-credentials:write holder may probe a free endpoint.
+    const writer = await draft(owner, { base_url: BLOCKED_URL });
+    expect(writer.status, await writer.clone().text()).toBe(200);
+    expect(((await writer.json()) as { error: string }).error).toBe("BLOCKED_URL");
+  });
+
+  it("probes the stored configuration's endpoint when config_id is given, 404 for an unknown one", async () => {
+    const configId = await seedModelConfigFor(owner.orgId, GATEWAY, BLOCKED_URL);
+    const member = await memberContext(owner, "member");
+    const res = await draft(member, { config_id: configId });
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(((await res.json()) as { error: string }).error).toBe("BLOCKED_URL");
+    expect((await draft(owner, { config_id: crypto.randomUUID() })).status).toBe(404);
   });
 });

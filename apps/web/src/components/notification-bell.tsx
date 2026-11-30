@@ -8,8 +8,8 @@ import { CountBadge } from "./count-badge";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { RunStatusBadge } from "./status-badge";
 import { Button } from "@appstrate/ui/components/button";
+import { cn } from "@appstrate/ui/cn";
 import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
-import { Sheet, SheetContent, SheetTrigger } from "@appstrate/ui/components/sheet";
 import { Separator } from "@appstrate/ui/components/separator";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { EmptyState, ErrorState } from "./page-states";
@@ -19,13 +19,12 @@ import { useAgents } from "../hooks/use-packages";
 import { useOverviewMode } from "../hooks/use-overview-mode";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { useSpaces } from "../hooks/use-spaces";
-import { useIsMobile } from "@appstrate/ui/use-mobile";
 import { notificationHref, notificationRow, type NotificationItem } from "../lib/notification-row";
-import { spacesHeld } from "../lib/space-lists";
+import { isSpaceEnterable } from "../lib/space-lists";
 import { SpaceNameOf } from "./space-name";
 
 /**
- * The bell's list, exported for the rendering tests: a Radix popover mounts
+ * The bell's list, exported for the rendering tests: a closed popover mounts
  * nothing under `renderToStaticMarkup`, so the trigger's chrome is not what a
  * test can look at.
  */
@@ -165,7 +164,11 @@ export function NotificationContent({
   );
 }
 
-export function NotificationBell() {
+/**
+ * The bell and its list. It stands in the header from `md` up and in the drawer's first row
+ * below (`className` hides the other one): both read the same count, one opens at a time.
+ */
+export function NotificationBell({ className }: { className?: string }) {
   const { t } = useTranslation("common");
   // « Tous les espaces »: every space the caller holds a role in, as the org routes read them.
   const { on: spanning } = useOverviewMode();
@@ -187,15 +190,16 @@ export function NotificationBell() {
     fetchNextPage,
   } = useNotifications({ unread: true, limit: 50, spanning, enabled: open });
   const markAllRead = useMarkAllRead();
-  const isMobile = useIsMobile();
   const canReach = useCanReachInSpace();
   const unread = count ?? 0;
   const agentNames = new Map(agents?.map((a) => [a.id, a.display_name ?? a.id]));
 
   const triggerButton = (
-    <button
+    <Button
       type="button"
-      className="text-muted-foreground hover:text-foreground hover:bg-accent relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md border-none bg-transparent p-0 transition-colors"
+      variant="ghost"
+      size="icon-sm"
+      className={cn("text-muted-foreground relative shrink-0", className)}
       aria-label={t("notifications.ariaLabel")}
     >
       <Bell size={18} />
@@ -205,7 +209,7 @@ export function NotificationBell() {
         tone="spark"
         className="absolute -top-1 -right-1"
       />
-    </button>
+    </Button>
   );
 
   const contentProps = {
@@ -218,7 +222,9 @@ export function NotificationBell() {
     onItemClick: () => setOpen(false),
     // The spaces the list reads, every one of them.
     markAllRead: () =>
-      markAllRead.mutate(spanning ? spacesHeld(spaces).map((space) => space.id) : null),
+      markAllRead.mutate(
+        spanning ? (spaces ?? []).filter(isSpaceEnterable).map((space) => space.id) : null,
+      ),
     // Rows wait for the agent names: a title never shows the raw package id first.
     loading: notificationsPending || agentsLoading,
     failed: notificationsFailed && notifications === undefined,
@@ -227,20 +233,10 @@ export function NotificationBell() {
     onLoadMore: () => void fetchNextPage(),
   };
 
-  if (isMobile) {
-    return (
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetTrigger asChild>{triggerButton}</SheetTrigger>
-        <SheetContent side="bottom" className="rounded-t-xl p-0" showCloseButton={false}>
-          <NotificationContent {...contentProps} />
-        </SheetContent>
-      </Sheet>
-    );
-  }
-
+  // A popover from `md` up, a panel from the bottom below: the primitive decides.
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
+      <PopoverTrigger render={triggerButton} />
       <PopoverContent align="end" className="w-96 p-0">
         <NotificationContent {...contentProps} />
       </PopoverContent>

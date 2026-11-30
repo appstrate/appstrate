@@ -5,7 +5,20 @@ import {
   STD_RESPONSE_HEADERS,
   REQUEST_ID_ONLY_HEADERS,
 } from "../headers.ts";
+import { orgOfferModeValues } from "@appstrate/db/schema";
 import { ORG_READ_REACH } from "../parameters.ts";
+
+/** The body of both successes of `PUT …/org-offer`: the offer and what its activation warns of. */
+const ORG_OFFER_CONTENT = {
+  "application/json": {
+    schema: {
+      allOf: [
+        { $ref: "#/components/schemas/PackageOrgOffer" },
+        { $ref: "#/components/schemas/ActivationWarnings" },
+      ],
+    },
+  },
+};
 
 /** Every door that creates an organization package under a caller-chosen id refuses the platform's scopes. */
 const SCOPE_RESERVED_RULE =
@@ -324,7 +337,7 @@ const integrationPackageListResponses = {
  */
 function orgPackageIndexDescription(noun: string, single: string, permission: string): string {
   return (
-    `Read-only index of the ${noun} of every space of the organization where the caller holds \`${permission}\`: the rows of \`${single}\`, one row per package ACTIVE in at least one of those spaces, in the order of the single-space index (system packages first, then newest first). ` +
+    `Read-only index of the ${noun} of every space of the organization where the caller holds \`${permission}\`: the rows of \`${single}\`, one row per package ACTIVE in at least one of those spaces, in the order of the single-space index (newest first, then by id). ` +
     "`space_ids` names those spaces (map them to names with `GET /api/spaces`), the package's home first when it is one of them, then in the order of `GET /api/spaces`. `home_space_id` and the `home_*` flags follow the caller's role in the package's home, as on the single-space index. A caller who reads this type in no space gets an empty list. An unknown query parameter is rejected with `400`. " +
     ORG_READ_REACH
   );
@@ -334,6 +347,7 @@ export const packagesPaths = {
   "/api/orgs/{orgId}/packages/skills": {
     get: {
       operationId: "listOrgSkills",
+      "x-appstrate-space": { kind: "aggregate" },
       tags: ["Packages"],
       summary: "List skills across the organization's spaces",
       description: orgPackageIndexDescription("skills", "GET /api/packages/skills", "skills:read"),
@@ -347,6 +361,7 @@ export const packagesPaths = {
   "/api/orgs/{orgId}/packages/integrations": {
     get: {
       operationId: "listOrgIntegrationPackages",
+      "x-appstrate-space": { kind: "aggregate" },
       tags: ["Packages"],
       summary: "List integration packages across the organization's spaces",
       description: orgPackageIndexDescription(
@@ -364,6 +379,7 @@ export const packagesPaths = {
   "/api/packages/import-bundle": {
     post: {
       operationId: "importBundle",
+      "x-appstrate-space": { kind: "request", default: "personal" },
       tags: ["Packages"],
       summary: "Import a multi-package .afps-bundle",
       description:
@@ -495,6 +511,7 @@ export const packagesPaths = {
   "/api/packages/import": {
     post: {
       operationId: "importPackage",
+      "x-appstrate-space": { kind: "request", default: "personal" },
       tags: ["Packages"],
       summary: "Import a package from ZIP",
       description:
@@ -591,6 +608,7 @@ export const packagesPaths = {
   "/api/packages/import-github": {
     post: {
       operationId: "importPackageFromGithub",
+      "x-appstrate-space": { kind: "request", default: "personal" },
       tags: ["Packages"],
       summary: "Import a package from a GitHub URL",
       description:
@@ -1038,6 +1056,7 @@ export const packagesPaths = {
     },
     post: {
       operationId: "createSkill",
+      "x-appstrate-space": { kind: "request", default: "personal" },
       tags: ["Packages"],
       summary: "Create a skill",
       description: "Create a new skill in the organization packages.",
@@ -1585,6 +1604,7 @@ export const packagesPaths = {
     },
     post: {
       operationId: "createAgent",
+      "x-appstrate-space": { kind: "request", default: "personal" },
       tags: ["Packages"],
       summary: "Create a user agent",
       description:
@@ -2036,7 +2056,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Move a package to another home space",
       description:
-        "Change the package's home space — the space whose `<type>:write` authorizes editing, publishing, renaming and deleting it. The caller must hold that permission in BOTH the current home and the destination space, which must be one the caller can reach; an unreachable destination answers 404 rather than confirming it exists. The destination can never be a PERSONAL space (`409 home_move_into_personal_space`): a personal space homes only what is created or forked in it, and every member but a guest holds `admin` (hence `<type>:write`) in their own, so the move would otherwise put a team's package beyond every administrator's reach (RBAC spec §3.6 gives no admin a way in) for as long as its owner stays a member. `POST /api/packages/{scope}/{name}/fork` is the private copy. `home_space_id` is required and cannot be null: every package of the organization is homed in one of its spaces, and one that belongs to no team is homed in the organization's default space. Every other space keeps its `space_packages` row, which goes on placing the package there; the old home keeps the package through its own row unless `keep_in_previous_home` is `false`. The destination is ACTIVATED through the activation door itself — a package lives where it is written, exactly as creating one activates it at home — which writes the same `package.activated` audit entry a click on the switch would. A destination that had deliberately switched the package OFF keeps that decision: the move transfers authority over a package, not a verdict about what a space runs. The row the old home keeps now places the package outside its home, so `GET /api/packages/{scope}/{name}/shares` lists it (with a null sharer when nobody had placed it there), and revoking it removes the package from that space like any other revocation. The draft itself is edited through `PATCH /api/packages/{type}/{scope}/{name}`, under its `If-Match`.",
+        "Change the package's home space — the space whose `<type>:write` authorizes editing, publishing and renaming it. Deletion requires `<type>:delete` in the home. To move it, the caller must hold the type's `write` in BOTH the current home and the destination space, which must be one the caller can reach; an unreachable destination answers 404 rather than confirming it exists. The destination can never be a PERSONAL space (`409 home_move_into_personal_space`): a personal space homes only what is created or forked in it. Organization administrators cannot enter another member's personal space (RBAC §3.6). `POST /api/packages/{scope}/{name}/fork` is the private copy. `home_space_id` is required and cannot be null: every package of the organization is homed in one of its spaces, and one that belongs to no team is homed in the organization's default space. Every other space keeps its `space_packages` row, which goes on placing the package there; the old home keeps the package through its own row unless `keep_in_previous_home` is `false`. The destination is ACTIVATED through the activation door itself — a package lives where it is written, exactly as creating one activates it at home — which writes the same `package.activated` audit entry a click on the switch would. A destination that had deliberately switched the package OFF keeps that decision: the move transfers authority over a package, not a verdict about what a space runs. The row the old home keeps now places the package outside its home, so `GET /api/packages/{scope}/{name}/shares` lists it (with a null sharer when nobody had placed it there), and revoking it removes the package from that space like any other revocation. The draft itself is edited through `PATCH /api/packages/{type}/{scope}/{name}`, under its `If-Match`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2060,7 +2080,7 @@ export const packagesPaths = {
                   type: "boolean",
                   default: true,
                   description:
-                    "Does the space being LEFT keep the package? `true` (the default) leaves its `space_packages` row in place, so it goes on reading and running the package and nothing it had scheduled stops. `false` completes the move: that row is removed, settings and all, and every enabled schedule of the package in that space is disabled (`disabled_reason: package_removed`, jobs removed), in the same transaction. It asks no authority beyond the move's own `<type>:write` in both homes; requiring `<type>:share` as well would mean a caller holding `write` and not `share` could never move a package cleanly, only leave a copy behind, and withdrawing an access is the safe direction. An old home that held no row is left behind whatever the flag says: nothing places the package there once the home has moved, so its schedules there are disabled all the same. The audit entry `package.home_space_changed` records it as `keptInPreviousHome`.",
+                    "Does the space being LEFT keep the package? `true` (the default) leaves its `space_packages` row in place, so it goes on reading and running the package and nothing it had scheduled stops. `false` completes the move: that row is removed, settings and all, and every enabled schedule of the package in that space is disabled (`disabled_reason: package_removed`, jobs removed), in the same transaction. It asks no authority beyond the move's own `<type>:write` in both homes; requiring `<type>:share` as well would mean a caller holding `write` and not `share` could never move a package cleanly, only leave a copy behind, and withdrawing an access is the safe direction. A personal space is left whatever the flag says (outside its home it takes the organization's offer only: the row goes, or stays as a decision about the offer when the package is offered). An old home that held no row is left behind too: nothing places the package there once the home has moved, so its schedules there are disabled all the same. The audit entry `package.home_space_changed` records it as `keptInPreviousHome`.",
                 },
               },
               additionalProperties: false,
@@ -2110,7 +2130,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "List the spaces a package is shared with",
       description:
-        "The package's AUDIENCE — the spaces it is placed in outside its home, each with its `enabled` state there. Requires the package type's `share` permission in its home space; a package the caller cannot reach at all answers 404. A personal-space target is rendered as its OWNER, never as a space id.",
+        "The package's AUDIENCE — the spaces it is placed in outside its home, each with its `enabled` state there. Requires the package type's `share` permission in its home space; a package the caller cannot reach at all answers 404. Personal spaces never appear: they hold the package through the organization offer, not a share.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2149,9 +2169,9 @@ export const packagesPaths = {
     post: {
       operationId: "sharePackage",
       tags: ["Packages"],
-      summary: "Share a package with a person or a space",
+      summary: "Share a package with a team space",
       description:
-        "Place the package in a space outside its home — one `space_packages` row, the same placement `POST /api/spaces/{id}/packages` creates when it activates a package that is not there yet. The row lands switched ON when the caller may activate in the target (their own personal space, or a space where they hold the type's activation grant) and OFF otherwise: the package runs with the target's credentials, so its members switch it on themselves through `POST /api/spaces/{id}/packages`. Requires the package type's `share` permission in the package's home space; `share` is carried by the `admin` and `builder` presets and by no API key. A `user` target additionally requires `members:read` and is resolved server-side to that member's personal space, created if they have none (never by a share that is refused) — the sharer never learns its id. A `space` target must be a space the caller can reach, so another member's personal space is not targetable by id (404). Sharing a package with the space it already lives in is `409 share_target_is_home`. EVERY target requires the package to have a published version (`409 package_has_no_version`): outside its home a package runs its latest published version, so a placement with nothing published places nothing runnable. A share landing ON is an activation: the row it creates is audited `package.activated` as the activation door audits one. Idempotent: sharing the same pair twice answers 201 with the same entry and leaves an existing row's state as it stands. `warnings[]` follows `ActivationWarnings`: an AGENT whose row is ON in the target, when the caller may activate there (the row's state alone is not enough: a recipient may have switched it on themselves), carries, in `warnings[]`, each integration it declares that is not active there (`code: integration_not_active`, `required` saying whether a launch there is refused until it is activated, or starts without it): the share activates nothing else — the remedy is `POST /api/spaces/{id}/packages` with the integration's `packageId`.",
+        "Place the package in a space outside its home — one `space_packages` row, the same placement `POST /api/spaces/{id}/packages` creates when it activates a package that is not there yet. The row lands switched ON when the caller holds the type's activation grant in the target and OFF otherwise: the package runs with the target's credentials, so its members switch it on themselves through `POST /api/spaces/{id}/packages`. Requires the package type's `share` permission in the package's home space; `share` is carried by the `admin` and `builder` presets and by no API key. The target is a team space the caller can reach (`spaceId`). A PERSONAL space is never a target: `409 personal_space_takes_offers_only` (a personal space receives packages only through the organization offer, `PUT …/org-offer`; another member's personal space still answers 404). Sharing a package with the space it already lives in is `409 share_target_is_home`. EVERY target requires the package to have a published version (`409 package_has_no_version`): outside its home a package runs its latest published version, so a placement with nothing published places nothing runnable. A share landing ON is an activation: the row it creates is audited `package.activated` as the activation door audits one. Idempotent: sharing the same pair twice answers 201 with the same entry and leaves an existing row's state as it stands. `warnings[]` follows `ActivationWarnings`: an AGENT whose row is ON in the target, when the caller may activate there (the row's state alone is not enough: a recipient may have switched it on themselves), carries, in `warnings[]`, each integration it declares that is not active there (`code: integration_not_active`, `required` saying whether a launch there is refused until it is activated, or starts without it): the share activates nothing else — the remedy is `POST /api/spaces/{id}/packages` with the integration's `packageId`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2164,8 +2184,14 @@ export const packagesPaths = {
           "application/json": {
             schema: {
               type: "object",
-              required: ["target"],
-              properties: { target: { $ref: "#/components/schemas/ShareTarget" } },
+              required: ["spaceId"],
+              properties: {
+                spaceId: {
+                  type: "string",
+                  description:
+                    "Team space id (`spc_…`) the caller can reach. A personal space is `409 personal_space_takes_offers_only`: it receives packages through the organization offer (`PUT …/org-offer`) only.",
+                },
+              },
               additionalProperties: false,
             },
           },
@@ -2192,7 +2218,7 @@ export const packagesPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "The target space is the package's own home (`share_target_is_home`), or the package has no published version to place (`package_has_no_version` — publish one, then share). RFC 9457 problem+json.",
+            "The target space is the package's own home (`share_target_is_home`), the target is a personal space (`personal_space_takes_offers_only`), or the package has no published version to place (`package_has_no_version` — publish one, then share). RFC 9457 problem+json.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -2202,25 +2228,25 @@ export const packagesPaths = {
       },
     },
   },
-  "/api/packages/{scope}/{name}/shares/{target}": {
+  "/api/packages/{scope}/{name}/shares/{spaceId}": {
     delete: {
       operationId: "revokePackageShare",
       tags: ["Packages"],
       summary: "Withdraw a package share",
       description:
-        "Remove the placement: the target's `space_packages` row is deleted, its settings with it, and the package is no longer readable or runnable there. In the same transaction, every enabled schedule of the package in that space is disabled (`disabled_reason: package_removed`, jobs removed). Either side may withdraw: the home side, holding the package type's `share` in its home space, or the recipient side, holding the type's deactivation permission in the target space (waived in the caller's own personal space). 404 when the package is not placed in that target outside its home, or when the target is another member's personal space addressed by its space id. Audited as `package.unshared`, with `authority` (`home` or `recipient`) naming the side that withdrew it.",
+        "Remove the placement: the target's `space_packages` row is deleted, its settings with it, and the package is no longer readable or runnable there. In the same transaction, every enabled schedule of the package in that space is disabled (`disabled_reason: package_removed`, jobs removed). Either side may withdraw: the home side, holding the package type's `share` in its home space, or the recipient side, holding the type's deactivation permission in the target space. 404 when the package is not placed in that team space outside its home, or when the target is a personal space. Audited as `package.unshared`, with `authority` (`home` or `recipient`) naming the side that withdrew it.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
         { $ref: "#/components/parameters/PackageScope" },
         { $ref: "#/components/parameters/PackageName" },
         {
-          name: "target",
+          name: "spaceId",
           in: "path",
           required: true,
           schema: { type: "string" },
           description:
-            "The share's target exactly as `GET …/shares` published it: a space id (`spc_…`) for a `space` target, or the member's user id for a `user` target. A recipient names the space they act in: a team space by its id, their own personal space by its id or by their user id. The two are told apart by the space-id shape. The id of another member's personal space is never on the wire, so it is not a handle here: it answers 404.",
+            "The team space id (`spc_…`), the `spaceId` of a `GET …/shares` entry. Anything else is a 400.",
         },
       ],
       responses: {
@@ -2240,23 +2266,46 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Offer a package to the organization",
       description:
-        "Offer the package to its organization: it is then placed and ACTIVE in every space of the organization that holds no `space_packages` row of its own, personal spaces included. A space's own row always wins, so a space keeps the package off with an `enabled = false` row (sticky opt-out); with no offer and no row the deployment's default is unchanged. Requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; for a package homed in a space it ALSO requires the package type's `share` permission in that home, re-judged under lock like a placement (a system package has no home, so the organization role alone decides). A package homed in a space needs a published version (`409 package_has_no_version`): outside its home it runs its latest published version. Idempotent: offering twice answers 200 and leaves the offer as it is. Audited as `package.offered_to_org` (once, when the offer is created).",
+        "Offer the package to its organization with the `org_offer` mode in the body: it is then PLACED in every space of the organization that holds no `space_packages` row of its own, personal spaces included. Each mode is described on `org_offer`. A space's own row always wins, so a space keeps the package off with an `enabled = false` row (sticky opt-out); with no offer and no row the deployment's default is unchanged. Requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; for a package homed in a space it ALSO requires the package type's `share` permission in that home, re-judged under lock like a placement (a system package has no home, so the organization role alone decides). A package homed in a space needs a published version (`409 package_has_no_version`): outside its home it runs its latest published version. A package already active by the deployment's default (`active_by_default`) takes no new offer: `400`. Answers 201 when the offer is created; offering again in the same mode answers 200 and leaves the offer as it is, and offering in the other mode rewrites it (200). `warnings[]` follows `ActivationWarnings` and answers for both modes: for an AGENT, one item per integration it declares that is neither offered to the organization nor active by default (`code: integration_not_offered`, `required` saying whether a launch in a personal space is refused until it is offered, or proceeds without it); `[]` for any other type. Nothing is offered in their place: offering the integrations is a decision of its own, one `PUT …/org-offer` each. Audited as `package.offered_to_org` when the offer is created and as `package.offer_mode_changed` (with the previous mode) when its mode changes.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
         { $ref: "#/components/parameters/PackageScope" },
         { $ref: "#/components/parameters/PackageName" },
       ],
-      responses: {
-        "200": {
-          description: "The package is offered to the organization (new or already offered).",
-          headers: STD_RESPONSE_HEADERS,
-          content: {
-            "application/json": {
-              schema: { $ref: "#/components/schemas/PackageOrgOffer" },
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["org_offer"],
+              properties: {
+                org_offer: {
+                  type: "string",
+                  enum: [...orgOfferModeValues],
+                  description:
+                    "`on_by_default`: placed and active in every space holding no row of its own. `available`: placed in every such space and off until the space switches it on.",
+                },
+              },
+              additionalProperties: false,
             },
           },
         },
+      },
+      responses: {
+        "200": {
+          description:
+            "The package was already offered to the organization: the offer is re-asserted in that mode or its mode changed.",
+          headers: STD_RESPONSE_HEADERS,
+          content: ORG_OFFER_CONTENT,
+        },
+        "201": {
+          description: "The offer was created: the package is now offered in that mode.",
+          headers: STD_RESPONSE_HEADERS,
+          content: ORG_OFFER_CONTENT,
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
@@ -2294,6 +2343,7 @@ export const packagesPaths = {
   "/api/packages/{scope}/{name}/fork": {
     post: {
       operationId: "forkPackage",
+      "x-appstrate-space": { kind: "request", default: "personal" },
       tags: ["Packages"],
       summary: "Fork a package to your organization",
       description:
@@ -2405,6 +2455,7 @@ export const packagesPaths = {
     },
     post: {
       operationId: "createIntegrationPackage",
+      "x-appstrate-space": { kind: "request", default: "personal" },
       tags: ["Packages"],
       summary: "Create an integration package, including a remote MCP",
       description:

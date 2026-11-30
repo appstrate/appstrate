@@ -89,6 +89,8 @@ function page(
           access: "member",
           role: null,
           permissions,
+          // Every preset opens the Studio, where this page and the library are.
+          shows_studio: true,
           created_by: null,
           createdAt: "2026-09-05T10:00:00Z",
           updatedAt: "2026-09-05T10:00:00Z",
@@ -131,10 +133,11 @@ describe("the integration index", () => {
     expect(html).toContain("Zéphyr");
     expect(html).toContain("Boréal");
     expect(html).toContain("Kestrel");
-    // No « Distantes / Locales » tabs: the only tablist left is the cards/table switch.
+    // Table and cards change the presentation of a single list.
     expect(html).not.toContain("Distantes");
     expect(html).not.toContain("Locales");
-    expect(html.match(/role="tablist"/g)).toHaveLength(1);
+    expect(html).not.toContain('role="tablist"');
+    expect(html).toMatch(/role="group"[^>]*aria-label="Affichage de la liste"/);
   });
 
   it("filters on the source param", () => {

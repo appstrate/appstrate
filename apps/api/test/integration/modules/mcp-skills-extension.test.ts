@@ -12,11 +12,8 @@ import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { packageDistTags, packages } from "@appstrate/db/schema";
 import { unzipArtifact, zipArtifact } from "@appstrate/core/zip";
-import {
-  parseSkillUri,
-  SKILL_DEFINITION_META_KEY,
-  SKILL_LOCK_VERSION_META_KEY,
-} from "@appstrate/core/skill-uri";
+import { SKILL_DEFINITION_META_KEY, SKILL_LOCK_VERSION_META_KEY } from "@appstrate/core/skill-uri";
+import { parseSkillUri } from "@appstrate/core/skill-address";
 import { computeIntegrity } from "@appstrate/core/integrity";
 import * as storage from "@appstrate/db/storage";
 import { getTestApp } from "../../helpers/app.ts";
@@ -761,6 +758,23 @@ describe("search across spaces", () => {
     expect(pinned.data.searched_spaces).toBeUndefined();
   });
 
+  it("reports only the spaces an entry shown names: not one that answered nothing shown", async () => {
+    const one = await search(ownerHeaders(), { kinds: ["agent", "skill"], query: "third" });
+    expect(Object.keys(grantedIn(one.data, "skills"))).toEqual([
+      `skill://${third.id}/skillsext/third/third/SKILL.md`,
+    ]);
+    expect(one.data.searched_spaces).toEqual([third.id]);
+
+    const none = await search(ownerHeaders(), { kinds: ["agent", "skill"], query: "zzzunmatched" });
+    expect(none.data.searched_spaces).toBeUndefined();
+
+    // An agent cut by `limit` is not shown: its space is not reported.
+    const cut = await search(ownerHeaders(), { kinds: ["agent"], limit: 1 });
+    const agents = cut.data.agents as { total: number; items: Array<{ granted_in: string[] }> };
+    expect(agents.total).toBeGreaterThan(1);
+    expect(cut.data.searched_spaces).toEqual(agents.items[0]!.granted_in);
+  });
+
   it("describes an agent and a skill in the space it names, the agent's run_with naming it", async () => {
     const describe = async (args: Record<string, unknown>) =>
       parseSearch(await call(ownerHeaders(), "tools/call", { name: "describe", arguments: args }));
@@ -791,6 +805,29 @@ describe("search across spaces", () => {
     expect(Object.keys(grantedIn(all.data, "agents"))).toContain(AGENT_A);
     expect(Object.keys(grantedIn(all.data, "agents"))).not.toContain(AGENT_B);
     expect(Object.keys(grantedIn(all.data, "skills"))).toContain(teamUri());
+  });
+
+  it("describes skills given as `ids` in the space their URIs name, as one by one", async () => {
+    const describe = async (args: Record<string, unknown>) =>
+      parseSearch(await call(ownerHeaders(), "tools/call", { name: "describe", arguments: args }));
+    // No space_id: the space the URIs name is entered, as for a lone describe of each.
+    expect((await describe({ kind: "skill", ids: [teamUri()] })).data).toMatchObject({
+      kind: "skill",
+      items: [{ id: teamUri(), kind: "skill" }],
+    });
+    // Skills of two spaces: one call is one space, so the call asks which...
+    const ids = [toneUri(), teamUri()];
+    expect((await describe({ kind: "skill", ids })).data).toMatchObject({
+      code: "missing_argument",
+      arguments: ["space_id"],
+    });
+    // ...and in the one named, a skill of the other is refused on its own.
+    const mixed = await describe({ kind: "skill", ids, space_id: owner.defaultSpaceId });
+    expect(mixed.isError).toBe(false);
+    expect(mixed.data.items).toEqual([
+      expect.objectContaining({ id: toneUri(), kind: "skill" }),
+      expect.objectContaining({ id: teamUri(), isError: true, code: "space_mismatch" }),
+    ]);
   });
 
   it("still refuses a skill of another space than space_id, whatever the search found", async () => {

@@ -27,6 +27,8 @@ export interface MenuAction {
   to?: To;
   href?: string;
   disabled?: boolean;
+  /** Greys the deed out and says why, under its label. */
+  reason?: string;
   /** Destroys or revokes: drawn last, behind a separator, in the destructive tone. */
   destructive?: boolean;
   hidden?: boolean;

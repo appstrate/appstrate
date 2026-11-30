@@ -6,11 +6,12 @@ import type { RunAgentIdentity } from "../hooks/use-run-agent-identity";
 import { formatDateField } from "../lib/format-date";
 import { PackageIcon } from "./package-icon";
 import { RunProvenanceBadges } from "./run-provenance-badges";
+import { RunDegradedBadge } from "./run-detail/run-warnings";
 import { RunDuration } from "./run-duration";
 
 /**
  * Which run this is, on two lines, wherever a run is listed: the runs table's
- * « Run » column and `RunRow` (dashboard, chat panel) draw this same block.
+ * « Run » column and the dashboard's `RunRow` draw this same block.
  *
  * With its `agent`: the agent's tile and name, then `#42 · <start> · <duration>`
  * under them. Without (inside one agent, whose name is already the page's):
@@ -52,6 +53,7 @@ export function RunIdentity({
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-medium">{title}</span>
           <RunProvenanceBadges run={run} />
+          <RunDegradedBadge metadata={run.metadata} />
         </div>
         <p className="text-muted-foreground mt-0.5 truncate text-xs">
           {subtitle}

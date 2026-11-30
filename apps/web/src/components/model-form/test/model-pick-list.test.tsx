@@ -114,39 +114,13 @@ describe("ModelPickList", () => {
 describe("ModelPickList, the default model's access", () => {
   it("locks the box of the locked row and says why, and no other", () => {
     const html = list({ selectedIds: [FROM_CATALOG.id], lockedId: FROM_CATALOG.id });
-    // The Radix box is a button, with a twin native input: both disabled, for that one row.
+    // The box is a button, with a hidden native input beside it: both disabled, for that one row.
     expect(html.split(' disabled=""').length - 1).toBe(2);
     expect(list({ selectedIds: [FROM_CATALOG.id] })).not.toContain(' disabled=""');
     expect(html).toContain(`title="${settingsFr["models.choice.defaultLocked"]}"`);
     expect(list({ selectedIds: [FROM_CATALOG.id] })).not.toContain(
       settingsFr["models.choice.defaultLocked"],
     );
-  });
-});
-
-describe("ModelPickList, the default star of a key that needs reconnecting", () => {
-  const starred = (options: Partial<Parameters<typeof ModelPickList>[0]>) =>
-    list({
-      selectedIds: [FROM_ENDPOINT.id, FROM_CATALOG.id],
-      defaultId: FROM_ENDPOINT.id,
-      onDefaultChange: () => {},
-      ...options,
-    });
-
-  it("refuses the star to every other model, as the server would (model_needs_reconnection)", () => {
-    const html = starred({ defaultUnavailable: true });
-    const star = (pressed: boolean) =>
-      html.match(new RegExp(`<button[^>]*aria-pressed="${pressed}"[^>]*>`))![0];
-    expect(star(false)).toContain(' disabled=""');
-    expect(star(false)).toContain(`title="${settingsFr["credentials.unavailableHint"]}"`);
-    // The current default keeps its star.
-    expect(star(true)).not.toContain(' disabled=""');
-  });
-
-  it("offers the star on a healthy key", () => {
-    const html = starred({});
-    expect(html).not.toContain(' disabled=""');
-    expect(html).not.toContain(settingsFr["credentials.unavailableHint"]);
   });
 });
 

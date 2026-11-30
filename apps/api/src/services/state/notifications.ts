@@ -10,7 +10,6 @@ import {
   type RunAlertStatus,
   type NotificationPayloads,
   type NotificationType,
-  type PackageType,
 } from "@appstrate/db/schema";
 import { isUuid, scopedWhere, type DbOrTx } from "../../lib/db-helpers.ts";
 import { actorMatch, type Actor } from "../../lib/actor.ts";
@@ -129,47 +128,88 @@ export async function createAgentMessageNotifications(
 }
 
 /**
- * Tell one member that a package was shared INTO a space of theirs — the
- * "user" half of `POST /api/packages/{scope}/{name}/shares` (RBAC spec §6.10).
- *
- * The notification is scoped to the TARGET space, which for a share to a person
- * is their personal space: that is where the package actually became available,
- * and the bell reads notifications of the space the recipient is in.
- *
- * No `runId` — the entity is the package, carried in the payload the way
- * it is for a run, so the bell renders without a join. The SHARER's
- * name is in there for the same reason: "X shared Y with you" is the whole
- * content of this notification, and the bell has no query that would resolve a
- * user id. Best-effort like the run fan-out: the caller wraps it, because a
- * share that succeeded must not be reported as failed because a notification
- * row would not write.
+ * Writes one `integration_tools_review` notice per recipient in `spaceId`; the partial unique
+ * index (one unread notice per space, recipient and integration) absorbs the rest. Who to ask, and
+ * whether to, is `services/integration-tool-review.ts`'s judgement.
  */
-export async function createPackageShareNotification(params: {
+export async function insertToolReviewNotifications(params: {
   orgId: string;
   spaceId: string;
-  recipientUserId: string;
-  packageId: string;
-  packageType: PackageType;
-  sharedByName: string;
+  recipientUserIds: readonly string[];
+  payload: NotificationPayloads["integration_tools_review"];
 }): Promise<void> {
-  await db.insert(notifications).values({
-    orgId: params.orgId,
-    spaceId: params.spaceId,
-    recipientType: "user",
-    recipientId: params.recipientUserId,
-    type: "package_shared",
-    payload: {
-      packageId: params.packageId,
-      package_type: params.packageType,
-      shared_by_name: params.sharedByName,
-    },
-  });
+  if (params.recipientUserIds.length === 0) return;
+  await db
+    .insert(notifications)
+    .values(
+      params.recipientUserIds.map((userId) => ({
+        orgId: params.orgId,
+        spaceId: params.spaceId,
+        recipientType: "user" as const,
+        recipientId: userId,
+        type: "integration_tools_review" as const,
+        payload: toPgSafe(params.payload),
+      })),
+    )
+    .onConflictDoNothing();
+}
+
+/**
+ * Tell a connection's owner about it: `credential_needs_reconnection` (it died; one announcement per
+ * flip, no `runId`; model-provider credentials write no row here, who receives it is undecided
+ * #1310) or `connection_scopes_requested` (a server asked for scopes it does not hold; its partial
+ * unique index holds it to one unread notice per (recipient, connection), the rest is absorbed).
+ */
+export async function createConnectionNotice<
+  K extends "credential_needs_reconnection" | "connection_scopes_requested",
+>(
+  type: K,
+  params: {
+    orgId: string;
+    spaceId: string;
+    recipient: Actor;
+    payload: NotificationPayloads[K];
+  },
+): Promise<void> {
+  await db
+    .insert(notifications)
+    .values({
+      orgId: params.orgId,
+      spaceId: params.spaceId,
+      recipientType: params.recipient.type,
+      recipientId: params.recipient.id,
+      type,
+      payload: toPgSafe(params.payload),
+    })
+    .onConflictDoNothing();
+}
+
+/**
+ * Read the unread `connection_scopes_requested` notice of a connection once a grant left it no
+ * demand: the request it announced is settled, so the bell stops asking for it.
+ */
+export async function settleScopeRequestNotices(
+  executor: DbOrTx,
+  orgId: string,
+  connectionId: string,
+): Promise<void> {
+  await executor
+    .update(notifications)
+    .set({ readAt: new Date() })
+    .where(
+      and(
+        eq(notifications.orgId, orgId),
+        eq(notifications.type, "connection_scopes_requested"),
+        isNull(notifications.readAt),
+        sql`${notifications.payload}->>'connection_id' = ${connectionId}`,
+      ),
+    );
 }
 
 // --- The feed ---
 //
 // The bell: every notification of the caller, newest first. What reaches it was
-// decided when it was written (`notifyRunFinished`, the share notice), so no
+// decided when it was written (`notifyRunFinished`, the agent's `notify`, a dead connection), so no
 // read below filters a kind.
 
 const notificationColumns = {

@@ -97,6 +97,52 @@ they start with `packages/` or `e2e/`.
   state is not duplicated: the header's trail is not drawn by the page, a
   `PageHeader` publishes its `breadcrumbs` to `stores/breadcrumb-store.ts` and
   `ShellBreadcrumb` draws them.
+- **One header, one sidebar, every product and format** (`ShellHeader` and `AppSidebar`,
+  `components/app-shell.tsx`). While the sidebar is off screen (a phone, a collapsed desktop) one
+  control opens it (`SidebarOpener`): a burger, then the organization's avatar with the space's on
+  its corner (`OrgSpaceTile`, the switcher's own, stacked, never side by side), no names; its
+  accessible name says them, and it carries the unread dot of the Runs entry it hides and, below
+  `md`, that of the notification bell the drawer holds there (its accessible name counts both).
+  Then the trail (the last segment alone on a phone), the page's controls and, from `md` up, the
+  notification bell. Below `md` the bell leaves the header for the drawer so the page's title keeps
+  the room; the header never writes the organization's or the space's name either, the drawer
+  does. Controls are 44 px on touch. In the chat the trail is the conversation's name on every
+  format: the chat page publishes it, not the list, whose phone drawer is unmounted while closed.
+  The controls are the conversation's « … » then the context panel toggle. For a writer the « … »
+  is the same menu as its row (its spaces, Renommer, Supprimer); a reader's « … » opens a small
+  panel listing the conversation's spaces.
+- **The sidebar is the whole screen on a phone**: its first row is the organization switcher, as
+  wide as its names with its chevrons right after them (the sidebar's width from `md` up), then at
+  the row's end the notification bell (its list rises from the bottom, as every phone menu does)
+  and the close button, both 44 px. Then the Chat/Studio switch and the product's navigation.
+  Following a link folds the sheet, except the Chat/Studio switch: it swaps the sheet's content and
+  leaves it open (`lib/drawer-navigation.ts`), while the page behind moves to the product's landing
+  (a new conversation, the Studio's dashboard), so closing it without a choice still lands
+  somewhere. In the chat: "Nouvelle conversation" (a left-aligned row with its icon in a round
+  tile, like the conversations below) with the search as a magnifier at the end of that row, which unfolds a filled field (no border)
+  under it, closed by its X or by a tap elsewhere while empty, then the recent conversations (one
+  line each: the title, then the tiles of its spaces, two at most then « +N », named for a screen
+  reader; the names are in the "…" panel). A row keeps its « … » on touch: a phone user can act on
+  a conversation without opening it. Then the footer every drawer has: Catalogue, Settings
+  and the account.
+- **Getting-started cards** (`components/sidebar-tips.tsx`, rules in `lib/sidebar-tips.ts`): on a
+  desktop at least 760 px tall, a stack of small cards above Catalogue, one first step each (title,
+  two lines of text, a small visual, one outline button to its page). The next card peeks above the
+  top one; they turn every 6 s, hold still under the pointer or the focus, and stop once turned by
+  hand. A card leaves when its step is done (existing API only), on its own page, or dismissed.
+- **A phone's menus rise from the bottom**, and no screen decides it: `DropdownMenu` and `Popover`
+  (`packages/ui`) draw their content below `md` as a panel from the bottom (`SheetMenuContent`,
+  `packages/ui/src/components/sheet-menu.tsx`, on the bottom `Sheet`), with the same open state and
+  the same items; from `md` up they stay a dropdown and a popover. A menu's rows are 48 px tall
+  there, the destructive one in red and asking before it acts; a sub-menu is a group of rows under
+  its trigger's words; `sheetTitle` on a `DropdownMenuContent` names the panel in its heading. Never
+  choose the container by hand (`useIsMobile` + a `Sheet`): use the primitive. The chat composer is one line for good on a phone:
+  "+" (attach, skills, model, space limit, creation mode, the disclaimer), the field, send; the model is
+  named in the field's placeholder and chosen from the "+" panel's "Modèle" row, so no chip or tool
+  button stays beside the field. A dot on the "+" says a setting is off its default (never the space
+  limit, which is on whenever a space is selected). The model panel has no tabs: one icon at the end of
+  each model that has settings picks it and opens them, with a back arrow; the panel itself has a back
+  arrow to the "+" panel it was opened from, and picking a model closes it.
 - Settings and the catalogue are **routed overlays**: one dialog, `OverlayFrame`
   (`components/overlay-frame.tsx`, a layout route of the overlay tree), around
   `PanelLayout` (`components/panel-layout.tsx`, a rail on the left, one scroll
@@ -111,10 +157,14 @@ they start with `packages/` or `e2e/`.
   page that drew a `Dialog` of its own would be unmounted and mounted in turn,
   and the backdrop and the zoom would play twice (#2008). Rail pieces:
   `RailHeader`, `RailGroup`, `RailLink`, `ContextSelector`
-  (`components/settings/`). Settings are ONE shell (`pages/settings/layout.tsx`)
-  whose rail lists three sections — Organisation, Espace de travail, Compte
-  (`/preferences`) — built in `pages/settings/navigation.ts` from what each
-  route lets the caller reach.
+  (`components/settings/`). The rail's header and the content pane's sticky band are the
+  same fixed height, `PANEL_BAR_HEIGHT` (56 px, the close control centred in it), whatever
+  the band holds — never a height grown from its content. ONE shell (`pages/settings/layout.tsx`) draws two
+  dialogs, chosen by the URL (`lib/settings-surface.ts`): **Paramètres**, whose
+  rail lists Organisation and Espace de travail and ends on the link « Ouvrir les
+  préférences », and **Préférences** (`/preferences`), whose rail lists Compte.
+  The sections are built in `pages/settings/navigation.ts` from what each route
+  lets the caller reach.
 - A detail page that draws its title in the header (the agent, run, schedule and
   integration pages, and the skill and tool pages, through `DetailBar`,
   `components/detail-bar.tsx`) fills three slots the header
@@ -124,10 +174,10 @@ they start with `packages/` or `e2e/`.
   The slots are portals: the page keeps its context, so the tab bar still answers
   the page's own `<DetailTabs>`, which therefore wraps the whole page, header
   included. The header's first row is the same on every page, a detail page
-  included: burger, trail, bell. `DetailBar` publishes the trail (its `trail`
+  included: burger, trail, bell (from `md` up). `DetailBar` publishes the trail (its `trail`
   ancestors, then its title) like any page, and the lead, its actions and the
   tabs are rows under it.
-- Outside that, the header's right end stays personal (notification bell, profile).
+- Outside that, the header's right end stays personal (the notification bell, from `md` up).
   A page's controls reach it only through a slot, never by drawing in it.
 
 ## 3. Page anatomy (detail pages)
@@ -172,8 +222,9 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    (the trigger is then the menu of the spaces), and no entry when none grants it. Build it with
    `components/space-deed.ts`, and never twice on one page: an integration's « Activer » is its
    header button, not a menu entry. A space is named with `SpaceName`/`SpaceNameOf`, several with
-   `SpaceTileStack`; the integrations an agent connects to, on its card or row, with
-   `IntegrationLogoStack`. Both are `TileStack` (`components/tile-stack.tsx`), the one overlapping
+   `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
+   `IntegrationLogoStack` (`@appstrate/ui/components/integration-logo-stack`). Both are `TileStack`
+   (`@appstrate/ui/components/tile-stack`), the one overlapping
    stack: a new kind of stacked tile renders through it, never a stack of its own. A per-space
    section or tab shown in the mode opens with the space it is read in (`ConfigurationSpace`,
    `components/configuration-space.tsx`: the working space when the header names it,
@@ -367,8 +418,8 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A handful of options                                                 | `Select`                                                                                                                                                                                                                                                                                                                                                                                    |
 | Many options, or options worth searching (time zones, people, icons) | combobox: `Popover` + `Command`: `TimezoneSelect`, `ActorSelect`, the icon picker in `agent-editor/agent-appearance-fields.tsx`                                                                                                                                                                                                                                                             |
-| Several of a small set (weekdays)                                    | `ToggleGroup type="multiple"` (in `FrequencyComposer`)                                                                                                                                                                                                                                                                                                                                      |
-| One value, alternative editors (an icon: Lucide, emoji, image)       | `Tabs`, one editor per tab (`AppearancePicker`); never a `ToggleGroup type="single"`, which does not switch panels                                                                                                                                                                                                                                                                          |
+| Several of a small set (weekdays)                                    | `ToggleGroup multiple` (in `FrequencyComposer`)                                                                                                                                                                                                                                                                                                                                             |
+| One value, alternative editors (an icon: Lucide, emoji, image)       | `Tabs`, one editor per tab (`AppearancePicker`); never a `ToggleGroup`, which does not switch panels                                                                                                                                                                                                                                                                                        |
 | On / off                                                             | `Switch` (a `SettingRow` `toggle`)                                                                                                                                                                                                                                                                                                                                                          |
 | Several of a long set (scopes, permissions)                          | `ScopeMultiSelect` (`components/scope-multi-select.tsx`, a searchable multi combobox grouped by resource, with a count and an all / none shortcut)                                                                                                                                                                                                                                          |
 | A model (agent, schedule, run with options, chat)                    | `ModelSelect` (`components/model-select.tsx`, over `ModelPicker` of `packages/ui/src/components/model-picker.tsx`): the one list, in a Popover + Command, grouped by who pays (see below). Never a `Select` of models, never a flat list. The groups are `groupModelsForPicker` (`packages/ui/src/components/model-picker-groups.ts`), the chat's composer draws the same `ModelPickerList` |
@@ -387,19 +438,17 @@ zero is not inheritance. Reasoning offers the model's supported levels. An inher
 value removes the override rather than writing a client sentinel.
 
 **The model picker** shows only what the PERSON can use, grouped by who pays, in this
-order: « <key> · Clé org » (the organization's keys, named after the key or, for someone who
-cannot read it, its provider: « Mistral · Clé org »), « <credential> · Clé perso » or
-« … · Abonnement perso » (the models their own credential serves), « Système » (the instance's
-own models). The first row is « Hériter (<model>) » where the usage has an inheritance. The default
-model wears a `Par défaut` badge; a search field appears from eight models. A model the person
-cannot use stays in the list, greyed, with its reason underneath (« Clé org indisponible »,
-« Désactivé », « Clé perso requise », « Clé perso à reconnecter », « Clés perso désactivées par
-l'organisation »), and when the fix is theirs, one link under its group (« Ajouter votre clé
-Anthropic → », to Préférences › Mes clés). In a schedule every model a personal key or
-subscription serves is greyed with « Une planification ne peut pas encore utiliser une clé perso »
-(the server refuses it: `model_scheduled`). The groups come from what `GET /api/models` already
-says for the caller (`binding`, `billed_to`, `credentialId`, `needs_reconnection`) plus their own
-credentials (`lib/model-picker.ts`); a new surface that picks a model uses this component.
+order: one group per configuration the organization serves, named after the configuration
+(« Anthropic », « Mistral »), then the caller's own connections (« Ma connexion · <label> »),
+then « Système » (the instance's own models); a group the caller cannot use at all comes last.
+The first row is « Hériter (<model>) » where the usage has an inheritance. The default model wears
+a `Par défaut` badge; a search field appears from eight models. A model the person cannot use stays
+in the list, greyed, with its reason underneath, and when the fix is theirs, one link under its
+group to Préférences › Modèles. In a schedule a model served only by a personal connection is greyed
+(the server refuses it: `model_credential_required`). The groups come from what `GET /api/models`
+already says for the caller (`billed_to`, `config_id`, `needs_reconnection`) plus their own
+connections (`packages/ui/src/components/model-picker-groups.ts`, `lib/model-picker.ts`); a new
+surface that picks a model uses this component.
 
 ## 6. Forms
 
@@ -482,108 +531,36 @@ credentials (`lib/model-picker.ts`); a new surface that picks a model uses this 
 - **Runs** (`components/run-columns.tsx`): identity and timing columns only; the outcome (error,
   output, files) lives on the run's own page. Déclencheur names who or what launched it, and a
   dash when nothing is recorded: no column is left blank.
-- **The keys tables** (Settings › Models, two tabs; Preferences › Mes clés). The rule that reads
-  the whole page: **a connected key makes its provider's models available.** A row is a key or a
-  provider, never a model. **Vocabulary, everywhere (`apps/web`, `packages/ui`,
-  `packages/module-chat`, fr and en):** a **Fournisseur** (Provider) is the company that runs the
-  model (Anthropic, Mistral, OpenAI); never « Service », and never a key. A **Clé** (Key) is a
-  caller's connection to a provider: **Clé org** (org key, an API key or a subscription paired
-  for the organization), **Clé perso** (personal key), **Abonnement perso** (personal
-  subscription); « fournisseur » never names a key. Plus
-  **Système** (the instance). Say « Mes clés », « Ajouter une clé org », « Autoriser des modèles
-  avec une clé perso », never « Mes fournisseurs », « Ajouter un fournisseur », « identifiant ».
-  Keep « fournisseur » where it means the company (« Ce fournisseur ne propose pas ce modèle »). The tabs are `CollectionTabs`, kept in the URL
-  (`?tab=personal`, the first leaves it out), and both are read by a member with no write right
-  (no Actions menu, no click on a row). Each tab places its own deed in the page's Actions menu.
-  - **« Clés org »** (`components/providers-table.tsx`, columns in
-    `components/provider-columns.tsx`, rows from `lib/model-providers.ts`): one row per
-    organization key (an organization subscription included), then the instance's row, named « Système » (its Fournisseur says « Livrés avec
-    l'instance »). Columns: Nom (no badge beside it), Fournisseur, Modèles (the models
-    this key makes usable, a short list, the default one marked with a small star, « Aucun »
-    otherwise), État, « … ». An organization key serves the models bound to it (`credentialId`);
-    the instance row serves the built-in ones. A key the caller cannot read stays a row, named by
-    its provider, with no menu. Menu: Renommer, Choisir les modèles, Changer la clé, Tester,
-    Supprimer (a key no model uses: see « Delete a key » below); the
-    instance, Choisir le modèle par défaut and Tester (a submenu of its models, aliases left out:
-    a test would describe the backing they hide), for a caller with `models:write`. A click on
-    the row (name included) chooses its models. Actions menu: « Ajouter une clé org ». Setting
-    the default from the instance's row says so in a toast (« « X » est maintenant le modèle par
-    défaut. »).
-  - **« Clés perso »** (`components/personal-services-table.tsx`, columns in
-    `components/personal-service-columns.tsx`): first the organization's
-    `personal_model_credentials` switch (`components/settings/personal-credentials-setting.tsx`,
-    the same write as in General), then one row per PROVIDER open to personal keys
-    (`personalServiceRows`: a provider with a model left to personal keys, or one somebody
-    connected a key for). Columns: Fournisseur, Modèles (the ones usable with a personal key of that
-    provider, `binding: "user"`), Clés connectées (who plugged a personal key or subscription in,
-    « Alice Martin (vous), Bob » or « Aucune », read off the credentials the server shows the
-    caller), État, « … ». The providers listed are `personalModelServices`
-    (`allowsMemberModels`: open to personal keys, `personal_allowed`, and with a listing that needs
-    no key to ask with), subscriptions included (Codex, Claude Code). A click on the row, or
-    « Choisir les modèles » in its menu, opens the provider's checklist
-    (`?personalModels=<providerId>`). Actions menu: « Autoriser des modèles avec une clé perso »
-    (the same checklist, with a choice of provider, titled « Modèles utilisables avec une clé
-    perso »). Switched off, the table stays, greyed and inert, under « Les clés perso sont
-    désactivées pour l'organisation ». Under it, for a caller with
-    `model-provider-credentials:read`, **« Clés perso connectées »**: the first table over every
-    personal key and subscription of the organization, with its type, and its holder's name under
-    the name of another person's key. Its menu is the row's `allowed_actions` (an administrator
-    gets Tester and Supprimer on a member's key; Renommer, Changer la clé and Reconnecter stay the
-    holder's). It sits outside the greyed area: a key already held is deleted whatever the
-    setting says. Each member still manages their own keys in Mes clés, linked under the tables.
-  - **One State column** (`components/row-state-cell.tsx`, decided by `rowStates`), in both tables,
-    in this order, and nothing when all is well: `Indisponible` (a key or subscription to
-    reconnect, a key refused; for a provider, every key connected is), `Par défaut` (the row
-    carries the organization's default model), `Désactivé` (it carries models and every one is
-    switched off), `Aucune clé connectée` (a personal provider nobody connected a key for). No
-    badge ever sits beside a name. It is a read column: below 36rem it waits for room like any other.
-  - **Preferences › Mes clés** shows the first table narrowed to the caller's own
-    personal keys and subscriptions, with a Type column (Clé perso or Abonnement perso); its action
-    is « Ajouter une clé perso ou un abonnement ». The
-    menu: Renommer, Changer la clé (or Reconnecter), Tester, Supprimer; another person's, Tester.
-  - **Choose the models** (`?models=<credentialId>`, `components/model-choice-dialog.tsx`,
-    state in `hooks/use-model-choice.ts`, the writes in `hooks/use-apply-model-choice.ts`, the plan
-    in `lib/model-choice.ts`): **the list speaks of ACCESS, never of deleting a model.** A model exists at its provider; the
-    organization gives or withdraws its access. Ticked is access, unticked is none, a star on the
-    default. « Enregistrer » creates the ticked models that have no row yet, switches back on the
-    ones that were switched off (`PATCH enabled: true`, their settings intact), switches OFF the
-    unticked ones (`PATCH enabled: false`, never a `DELETE`; the footer says « Accès retiré pour N
-    modèles »), then sets the default, in that order, so a default that moves can leave the one
-    it replaces. A model switched off is listed UNTICKED, and the tables' Modèles column names only
-    the models with access. **The default model's box is locked** (disabled, tooltip « Choisissez
-    d'abord un autre modèle par défaut »: the server refuses `model_disabled`) until another model
-    is starred. The words « Supprimer » and « Désactiver » do not appear for a model in this
-    list: unticking withdraws access. A refusal the server names (`model_disabled`,
-    `model_scheduled`, said by `refusalMessage`) is shown under the list or in the form. A saved
-    model's finer settings (name, capabilities, prices, the key it is bound to) are the
-    « Réglages avancés » link on its line: the model form, which replaces the
-    list (it is a state of the page, not an address), and opens only on a model a list offers (never one the instance ships). A model's own
-    deeds sit at the start of that form's footer (`components/model-form/saved-model-actions.tsx`):
-    « Supprimer » for a caller with `models:delete`, behind a `ConfirmModal` (« Supprimer le
-    modèle ? »), and « Tester » for a model bound to an organization key (a model left to each
-    member has none to test: `model_credential_required`), its result beside the button.
-    « Ajouter une clé org » is the same list as its second step (provider and key first, every
-    model ticked, nothing written until the last button, « Retour » keeps what was typed). The
-    personal keys' models are the same list per provider (`?personalModels=<providerId>`), with
-    the star and « Réglages avancés » like an organization key's.
-    **A service that does not publish every id it serves** (an endpoint without `/models`, a live
-    search; never a catalog, which binds only its own ids) ends its list with a line,
-    « Ajouter un identifiant de modèle » (`components/model-form/manual-model-entry.tsx`, the
-    model form's own `ManualModelFields`: id, name, « Définir moi-même les limites et capacités »).
-    The id typed joins the list, ticked, and ships with the rest on the footer's button (the row is
-    `manualRow`, `lib/model-form-payload.ts`): there is no second save. Detection
-    (`useModelDiscovery`, its outcome said by `DiscoveryResult`) and the manual fields are the
-    model form's own, shared with this list. A retry after a partly
-    refused batch asks only for what failed: the dialog keeps the models its own submission created
-    (`knownModels`, `lib/model-choice.ts`).
-  - **Delete a key** (`components/delete-key-confirm.tsx`, its copy in
-    `lib/key-deletion.ts`): the server refuses an organization key that model rows still
-    reference (`credential_in_use`, `ON DELETE RESTRICT`), so the confirmation names every model
-    using it, switched off ones included, and where they go (« La clé « Prod » est utilisée par
-    2 modèles : A, B. Supprimez ces modèles ou liez-les à une autre clé (« Choisir les modèles »,
-    puis « Réglages avancés ») avant de supprimer la clé. ») and offers only Annuler. Only a key
-    no model uses is deleted. A member's personal key serves no model of its own: its
-    confirmation says the member will have to add a new one.
+- **Model configurations** (Settings › Models; Preferences › Mes clés de modèles; code in
+  `components/model-configs/`). The rule that reads the whole page: **a configuration is a service
+  the organization set up; its connections serve its models.** A row is a configuration, never a
+  key nor a model. **Vocabulary, everywhere (`apps/web`, `packages/ui`, `packages/module-chat`, fr
+  and en):** a **Configuration** is the service as the organization set it up (its label, a
+  gateway's endpoint, its models, and who provides its connection, the organization or each
+  member: `lib/model-configs.ts`). A **Connexion** is what serves it: an API key or a
+  subscription, owned by the organization (« Connexion de l'organisation ») or by a member
+  (« Ma connexion »). A **Fournisseur** (Provider) stays the company that runs the model. Plus
+  **Système** (the instance's own models).
+  - **One row per configuration**, collapsed to its state (`ConfigStateBadge`) and the repair it
+    needs, open to its connections and models. The organization's default model sits above the
+    list, not in a row. A narrow row (`row-layout.ts`, shared with Preferences and the skeleton)
+    moves badge, repair and menus under the label.
+  - **Who pays before the secret.** Every connect deed says whose connection it is before asking
+    for the key (`modelConfigs.payer.*`), and offers only the configuration's side. « Qui fournit
+    la connexion » is two choice cards, each saying what it entails; the server's refusal stays
+    inline under them (`provided-by-options.tsx`).
+  - **Preferences** shows each configuration in one of three states (`personalServing`): provided
+    by the organization, the member's own connection, or « À connecter ». A personal connection
+    left on an organization-provided configuration is « Inutilisée », deletable from the row.
+  - **The model list speaks of ACCESS, never of deleting a model** (`model-choice-dialog.tsx`).
+    Ticked is access, unticked is none: « Enregistrer » sends one `POST /api/models/apply`, which
+    switches models on or OFF and never `DELETE`s (the footer says « Accès retiré pour N
+    modèles »). The default model's box is locked; the default is set in « Modèle par défaut ».
+    A service that does not publish every id it serves ends its list with
+    « Ajouter un identifiant de modèle »: the id typed joins the list, ticked, and ships with the
+    rest: there is no second save.
+  - **Deleting a connection** is a plain `ConfirmModal`: the configuration and its models stay,
+    and a model nobody serves any more reads « À connecter ».
 - **Packages** (agents, skills, integrations, the organisation catalogue) are one
   list: `components/package-collection.tsx`, with `PackageCard` and
   `packages-table.tsx`. Do not build another.
@@ -685,7 +662,8 @@ credentials (`lib/model-picker.ts`); a new surface that picks a model uses this 
   `OverviewCardAction` as its quiet footer action; a label and value fact grid is
   not a collection. Entity cards in lists: `PackageCard` (every package
   type, the dashboard's agents included), a run as
-  a dense list row is `RunRow` (the dashboard, the chat's context panel).
+  a dense list row is `RunRow` (the dashboard); the chat's context panel draws its
+  runs with `RunLine` (section 13).
 - Cards are `bg-card` with a `border` on the canvas; a clickable card is one
   stretched link (`absolute inset-0`), never a link around a button.
 
@@ -717,7 +695,7 @@ credentials (`lib/model-picker.ts`); a new surface that picks a model uses this 
     reached from another modal's button (`editModel`, `editEndUser`) is a state of
     the page instead.
   - **Naming** of a URL param: the act and the object, camelCase (`?editProxy=<id>`,
-    `?endUser=<id>`, `?models=<credentialId>`); `1` when there is no object, the
+    `?endUser=<id>`); `1` when there is no object, the
     object's id otherwise. Export the name when several entry points open the same
     modal (`SHARE_PARAM`).
   - **An object that may not exist**: `useUrlModalTarget(name, items)` resolves the
@@ -828,12 +806,14 @@ credentials (`lib/model-picker.ts`); a new surface that picks a model uses this 
 
 ## 12. Files, editors and content
 
-- **A file shown anywhere** (run deliverable, preview modal, chat side panel)
+- **A file shown anywhere** (run deliverable, the file's page, chat side panel)
   wears `FileArtifact` (`components/file-artifact.tsx`, on
   `packages/ui/src/components/artifact.tsx`) around `FileViewer`
   (`components/file-viewer.tsx`, by the server's `preview_kind`; its HTML sandbox
   is `allow-scripts` only, never loosen it). A file list is `DocumentListPanel`
-  (table, cards or compact list), a preview is addressable as `?preview=<id>`.
+  (table, cards or compact list); every row opens the file's one page, the reader
+  (`pages/file-reader.tsx`, `/files/:fileId?org=…&space=…`, built by `fileReaderPath`),
+  never a modal, from every list and every space.
 - **A package's files** are one explorer in Paramètres › Explorer
   (`components/package-files/`: `FileTree` is a virtualised WAI-ARIA tree,
   `PackageFilesView` the editor). Edits stay in the package draft until the save
@@ -854,12 +834,97 @@ credentials (`lib/model-picker.ts`); a new surface that picks a model uses this 
 The chat is `@appstrate/module-chat` (UI in `packages/module-chat/src/ui/`, built
 on assistant-ui). Its lightweight `@appstrate/module-chat/conversation-skeleton`
 is shared by the route fallback and the history wait. The chat sits inside the
-shared shell (its list: `modules/chat/chat-sidebar.tsx`). It
+shared shell (its list: `modules/chat/chat-sidebar.tsx`). On desktop the shell's sidebar, the
+chat's and Studio's alike, resizes from 224 to 480 px, capped at 30% of the window and never below
+16rem, starts at 16rem (256 px) and keeps one width per browser for both products
+(`appstrate-sidebar-width`); the handle shows only under a fine pointer (a phone, a touch screen
+and a collapsed sidebar have no handle). The list's date groups fold from their heading, a button with
+`aria-expanded` whose chevron turns when folded and which fills on hover under a fine pointer; its
+text is 14 px on touch and 11 px under a fine pointer. A folded group holding the open
+conversation still shows that one row under its heading, the others hidden (as Slack does); folded groups are remembered per browser (`appstrate-chat-collapsed-groups`). Search results are
+never grouped, so never folded. The chat
 uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it cannot
-import from `apps/web`. A tool call is a `ToolCallCard` (`tool-uis.tsx`),
-reasoning a collapsible group (`reasoning.tsx`), a run started from the chat a
-`ChatRunProgressCard`, the model picker `model-select.tsx`, whose list is the shared `ModelPickerList` (section 5). The thread sits on the
+import from `apps/web`. What the assistant does between two texts is ONE line (`activity-group.tsx`, drawn with the
+primitives of `activity-line.tsx`): its reasoning and its tool calls are a group from the first
+step on, so a second call changes nothing but the label. The line has no box: a 16px lead slot on
+the text column's edge, a label, a chevron. While it ends the running turn it is the turn's status:
+the spark (`ThinkingStatus`, `reasoning.tsx`: four coral balls swapping diagonals, pure CSS,
+`.spark` in `styles.css`, still under reduced motion), the step in progress in shimmering text
+(`.shimmer-text`, plain under reduced motion) and the turn's clock from 1 s. Settled, it names its
+one call or counts them (« 3 consultations · 1 action »), failures apart; reasoning alone reads its
+first line. A running turn holds one spark: on that line, or on the loading line
+(« Réflexion en cours… ») of the same shape before any step exists. The thread names, the context
+panel details: a reasoning reads in place, a call never unfolds in the thread. Opened, the group is
+a rail of steps of the same height: a reasoning (`ReasoningStep`) opens its text under its line, a
+call (`ToolStep`, drawn by `ThreadCallLine` in `tool-uis.tsx`) is a button, darkening under the
+pointer like the group's trigger, that opens it on its line of the panel's Tools tab, its raw
+input / output there. A group of one reasoning draws no second line: its header names it, and
+opening it shows its text directly under the header's label. A settled group of one call is that
+call's line, nothing to unfold: no chevron, a click opens the call in the panel, and its count, space
+and duration and its cross end the line; while the turn runs it stays the group's disclosure. A settled reasoning that
+says nothing past its first line is a plain line: the same lead and label, no chevron, nothing to
+open. A failed call is softened, never hidden: no red border or lead icon, its message stays under
+its line in muted text, and a small red cross (`FailedGlyph`, named « Échec · HTTP 404 » for
+assistive tech) ends the line; the same cross, decorative, precedes the muted failed count on a
+group's line; only what ends the turn stays red. The HTTP status is no badge: the cross names it,
+and the call's detail in the panel holds it. The panel locates a call or a run back in the thread
+(« Voir dans le fil », `revealThreadItem`): a call's group opens and its line is ringed. What needs
+the reader stays in view under the line whatever the fold: a connect card, a launched run, a
+created package's link, a read skill's chip. A run started from the chat is a
+line like every other activity of the thread, so the thread reads as one rhythm (`ThreadRunLine`,
+`thread-run-line.tsx`, drawn with the call's own `CallLine`): no border, no background, no tint.
+The agent's 16px identity tile leads (a neutral bot tile for an inline run or an unknown agent);
+the agent's name is the line's control, shimmering while the run goes, a button that opens its run
+in the context panel (`ChatHost.openThreadItem`, the one way the thread opens a call or a run
+there), on its line of Runs; a launch that failed before any run existed, or a run the reader
+cannot read, names it in plain text. After it, muted: the run's state (its status icon, then the
+paced live log, truncated in the room left, or the outcome's short label), its duration, the
+agent's integration logos, its space and the run page's link; the line's height is fixed, so
+nothing that arrives moves it. What the short state cannot say goes under the line in full, muted,
+aligned on the name, as a failed call's message does: a failed or timed-out run's own error, a
+launch failure's message, the notice that the reader's role cannot read the run; the run's files
+follow on the same indent. The model picker is `model-select.tsx`, whose list is the shared `ModelPickerList` (section 5). The thread sits on the
 canvas, surfaces on it are white cards, and heights hold across states (no jump).
+The context panel (`modules/chat/conversation-sidebar.tsx`) is transparent on that
+canvas and floats beside the thread: its cards and its previewed file are `Card` /
+`FileArtifact` with `FLOATING_FRAME` (`rounded-2xl shadow-xs`), the one place a card
+takes a shadow outside what floats over the page. It opens on the Summary, which reads
+without scrolling: the title and its gist, then the activity in one view (its runs, its
+files and its integration calls, lookups included, the latest of each on one line, a
+failure on its own line, each group leading to its tab; a run line leads with its agent's tile and
+opens the run on its line of Runs, as a call opens on its line of Tools); with nothing yet, an `EmptyState`
+saying what will show there, and an unsaved conversation's `EmptyState` as on the other tabs.
+Beside it, Runs, Files, Tools and Info. Each tab is an icon, named by its accessible name and a
+tooltip, so the tabs fit any width of the panel. Each group of the
+Summary stands on its own read (waiting in its shape, or saying its failure in its place);
+the calls, held by the conversation, show at once. Info (`conversation-info.tsx`) shows the
+models and tokens, the reader's access and the details as titled sections, always open; for an
+unsaved conversation, the access alone. Tools lists the
+calls as the open chat holds them, the turn in flight included, else as stored
+(`@appstrate/module-chat/conversation-tools`, `live-conversation`), named as their cards
+name them (`tool-presentation.ts`), lookups behind a switch the panel keeps. Each call is
+drawn with the thread's own step line (`CallLine`, `@appstrate/module-chat/call-step`, which
+the thread's `ThreadCallLine` draws too), here a disclosure (`CallStep`): the bare 16px icon in
+the line's muted tone, label, id, chevron, a failure said by the small red cross named by its
+outcome and its muted message under the line, and the call's detail (`tool-call-detail`) opening
+inline under it, led by « Voir dans le fil ». Each turn's heading counts its calls with the group
+line's own words (`activityCounts`); a call opened from the thread or the Summary opens on its line
+of Tools, in view, listed even when it is a lookup the switch hides. Runs draws each run on two
+lines with `RunLine` (`@appstrate/module-chat/run-line`, `modules/chat/conversation-runs-tab.tsx`): the agent's tile and state badge, name
+and number, integrations, its space when the list spans several, its duration, then its start
+and outcome. The line is a disclosure, one item open at a time, a call or a run (`selectedItem` in the panel's
+reducer): open, it follows the run live over its own stream and shows, each only when it has
+something to say, « Voir dans le fil », « Ouvrir la page » and « Annuler » (40px on touch),
+its error, its result (the run page's `StructuredOutputBody`), its files (the Files tab's row,
+opening the file over Files), its journal (height capped, following its last line), then its
+model and cost. A file opened from the Summary leads
+back to it. Its height follows its content (the conversation's whole height for a previewed file); its
+width is one for every tab (400 px by default, from 300 px to 60% of the chat area), remembered
+per browser (`appstrate-chat-context-width`), so switching tabs never changes it. Both widths, the sidebar's
+and this one, are a `createPanelWidthStore` (`stores/panel-width-store.ts`). `PanelResizeHandle` (`components/panel-resize.tsx`) is the one resize
+handle for a panel's edge: `edge="left"` for a panel that grows leftward (this context panel),
+`edge="right"` for one that grows rightward (the shell's sidebar). The arrow pointing past the edge
+widens the panel, Home and End go to the bounds, a double-click restores the default.
 
 ## 14. Modules and feature gating
 
@@ -893,7 +958,7 @@ Duration and easing tokens live in `styles.css`: `duration-fast` (150 ms) for
 every exit, tooltip and hover, `duration-base` (250 ms) for a surface opening,
 `duration-slow` (400 ms) for a sheet, `ease-surface` for anything that moves. A
 surface opens on `base` and closes on `fast`; an anchored one grows from its
-trigger (`origin-(--radix-…-content-transform-origin)`). Reduced motion is
+trigger (`origin-(--transform-origin)`). Reduced motion is
 handled once in `@layer base`: do not add per-component handling, and a looping
 movement uses `motion-reduce:animate-pulse`. No animation library.
 
@@ -902,10 +967,15 @@ movement uses `motion-reduce:animate-pulse`. No animation library.
 Every screen at 390 px: no horizontal page scroll, a grid has a single-column
 variant (`max-md:grid-cols-1`, `lg:grid-cols-…`; a card grid is `CardGrid`),
 header actions wrap (`PageHeader wrapActions`: the group of badges and buttons
-wraps under the title as a whole), the sidebar becomes a sheet, a panel's rail
-becomes a menu sheet (`PhoneNavigation`), and a panel overlay covers the page
-(`OverlayFrame` goes full screen below `sm`). Tabs tighten to `px-2`
-below `sm` (`DetailTabsTrigger`) so four of them fit 390 px.
+wraps under the title as a whole), the sidebar becomes a sheet, a panel overlay
+covers the page (`OverlayFrame` goes full screen below `sm`), and below `md` its
+rail is not drawn: settings shows the list of sections as a scope's index, each
+page leading back to it from the band (« ‹ Paramètres »), and the catalogue puts
+its kinds in a row of chips in the band, beside the close control (`PanelLayout`'s
+`contentHeader`), so they stay in reach while the list scrolls.
+A rail split inside a page (`AgentDetailSplit`) folds its rail into a menu sheet
+(`PhoneNavigation`). Tabs tighten to `px-2`
+below `sm` (`UnderlineTabList`) so four of them fit 390 px.
 
 Chat controls have a 40 px minimum touch target. Drawer rows and menu entries use 44 px.
 Give neighboring controls their own space, including a chip’s open and remove buttons.
@@ -913,9 +983,11 @@ Keep actions visible or reachable from a visible menu on touchscreens in either 
 The `desktop-pointer` variant allows denser controls on a wide screen with a fine pointer and
 hover. Actions revealed on hover must also appear on keyboard focus.
 
-- Keep the chat composer and conversation search at 1rem in both orientations. A landscape
-  phone can cross `md`, and iOS can zoom when focusing a smaller field. Message bodies use
-  `text-base md:text-sm`. Fenced code inherits its block's size (14 px below `md`, 12 px above).
+- Conversation text (composer, user bubble, assistant body and its code) is 16 px on touch and
+  14 px under a fine pointer (`text-base desktop-pointer:text-sm`; code one step smaller: 14 px
+  then 12 px), so a message keeps its size when sent: the pointer decides, never the width.
+  Editable fields stay 1rem on touch (iOS can zoom when focusing a smaller field). Conversation
+  search stays 1rem everywhere.
 - Use `dvh` when a surface should follow the browser toolbars, or `svh` for a stable height.
   The chat shell and sidebar share `KEYBOARD_VIEWPORT_CLASS`, including the portalled search
   sheet. `interactive-widget=resizes-content` lets supporting browsers resize the layout.

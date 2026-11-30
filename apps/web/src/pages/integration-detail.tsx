@@ -9,11 +9,14 @@
  * ownership gates. The sections live in `components/integration-detail/`.
  */
 
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
+import { useUrlModal } from "../hooks/use-url-modal";
+import { EDIT_OAUTH_CLIENT_PARAM, integrationClientModalRef } from "../lib/integration-clients";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { IntegrationOverview } from "../components/package-detail/integration-overview";
 import { IntegrationFunctioning } from "../components/package-detail/integration-structure";
 import { IntegrationToolsSection } from "../components/integration-editor/integration-tools-section";
+import type { ToolPolicyAccess } from "../components/integration-editor/integration-tool-policy-section";
 
 const INTEGRATION_TABS = ["overview", "connections", "settings"] as const;
 import { useTranslation } from "react-i18next";
@@ -33,6 +36,7 @@ import {
   Settings2,
 } from "lucide-react";
 import { authMethodLabel } from "../lib/integration-presentation";
+import { AvailabilityBadge } from "../components/package-detail/availability-card";
 import { Button } from "@appstrate/ui/components/button";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { needsWizardFinish, wizardResumePath } from "../lib/integration-wizard";
@@ -49,7 +53,8 @@ import {
   type SettingsRailGroup,
 } from "../components/settings/settings-rail-view";
 import { PackageDetailBar } from "../components/package-detail/package-detail-bar";
-import { PackageDetailSkeleton } from "../components/loading-skeletons";
+import { ErrorState } from "../components/page-states";
+import { ListTabSkeleton, PackageDetailSkeleton } from "../components/loading-skeletons";
 import { PackageActionsDropdown } from "../components/package-detail/package-actions-dropdown";
 import { SetupGuideSteps } from "../components/package-detail/setup-guide-steps";
 import { PackageCommonSection } from "../components/package-detail/package-common-section";
@@ -58,20 +63,22 @@ import { PackageOwnershipNotice } from "../components/package-detail/package-own
 import { ConfigAuthBlock } from "../components/integration-detail/config-auth-block";
 import { AccessRulesSection } from "../components/integration-detail/access-rules-section";
 import { ConnectionsTable } from "../components/integration-detail/connections-table";
+import { DefaultConnectionLine } from "../components/integration-detail/default-connection-section";
 import { IntegrationActivateButton } from "../components/integration-detail/integration-activate-button";
 import { ConfigurationSpace } from "../components/configuration-space";
-import { spaceLabel } from "../lib/space-label";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { usePermissions, useHomeSpaceName } from "../hooks/use-permissions";
+import { toolSnapshot } from "../lib/integration-tool-snapshot";
 import { readIntegrationSource } from "../lib/package-manifest";
+import { serverReadAvailability } from "../lib/integration-server-sync";
+import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
 import {
   INTEGRATION_DEFINITION_SECTIONS,
+  isIntegrationSpaceSection,
   resolveIntegrationSettingsSection,
 } from "../lib/integration-settings-sections";
-import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
-import { isVariableTemplate } from "@appstrate/afps-shared/connection-variables";
 import { usePackageDetail, usePackageDownload, type Versioned } from "../hooks/use-packages";
-import { useIntegrationDetail, type IntegrationDetailWire } from "../hooks/use-integrations";
+import { useIntegrationDetail, useIntegrationDetailsIn } from "../hooks/use-integrations";
 import { useCanReach } from "../hooks/use-can-reach";
 import { useIntegrationSpaceAction } from "../components/integration-detail/use-integration-space";
 import { useSpacesFor } from "../hooks/use-space-action";
@@ -93,16 +100,24 @@ const IntegrationDefinitionEditor = lazy(() =>
 
 /** Rail id → editor section. Contenu (`bundle`) is not one: it reads the bundle. */
 type DefinitionRailEntry = [IntegrationSettingsSection, IntegrationDefinitionSection];
+/** The heading of each section set in one space (`isIntegrationSpaceSection`). */
+const SPACE_SECTION_HEADINGS = {
+  authentication: {
+    title: "integration.presentation.authentication",
+    description: "integration.presentation.authenticationDescription",
+  },
+  access: {
+    title: "integration.admin.access.title",
+    description: "integration.config.accessDescription",
+  },
+} as const;
+
 const DEFINITION_RAIL: readonly DefinitionRailEntry[] = [
   ["identity", "general"],
   ["source", "source"],
   ["auth-methods", "auths"],
   ["tools", "tools"],
 ];
-
-function IntegrationGeneral({ detail }: { detail: IntegrationDetailWire }) {
-  return <IntegrationFunctioning detail={detail} />;
-}
 
 export function IntegrationSettings({
   packageId,
@@ -112,6 +127,7 @@ export function IntegrationSettings({
   configureIn,
   definition,
   isOwned,
+  published,
   versionGrants,
 }: {
   packageId: string;
@@ -128,6 +144,8 @@ export function IntegrationSettings({
   definition?: Versioned<OrgPackageItemDetail>;
   /** A system integration has no version history of its own. */
   isOwned: boolean;
+  /** A version is published: the server's tools are read from the latest one. */
+  published: boolean;
   /** What the version history may do: restore needs the home space's write, delete its delete. */
   versionGrants: { canRestore: boolean; canDelete: boolean };
 }) {
@@ -138,18 +156,72 @@ export function IntegrationSettings({
   const workingSpace = useSpaceLabelOf()(workingSpaceId);
   const fromWorkingSpace = shownFromWorkingSpace(overview, workingSpaceId, spaceIds);
   const canConfigure = configureIn.offered;
-  // The sync calls the server of the DRAFT, published or not: the copy this editor writes.
-  const draftSource = definition
-    ? readIntegrationSource((definition.manifest as Record<string, unknown>).source)
-    : null;
-  const syncable =
-    draftSource?.kind === "remote" &&
-    draftSource.transport !== "sse" &&
-    !isVariableTemplate(draftSource.url) &&
-    // A draft declaring no auths (AFPS §7.2) is read without the credential proxy nor a connection.
-    (isUnauthenticatedIntegration(definition?.manifest ?? {}) ||
-      (can("credential-proxy:call-own") &&
-        detail.auths.some((auth) => auth.connections.length > 0)));
+  const { value: clientTarget, close: closeClient } = useUrlModal(EDIT_OAUTH_CLIENT_PARAM);
+  const hasClientTable =
+    detail.active &&
+    detail.auths.some(
+      (auth) =>
+        auth.type === "oauth2" &&
+        !!detail.manifest.auths?.[auth.auth_key] &&
+        integrationClientModalRef(auth.auth_key, clientTarget) !== null,
+    );
+  useEffect(() => {
+    if (clientTarget !== null && !hasClientTable) closeClient();
+  }, [clientTarget, hasClientTable, closeClient]);
+
+  // The identity read calls the server of the DRAFT, published or not: the copy this editor writes.
+  // A reader without the draft reads the saved one. The tool listing is read from the latest
+  // PUBLISHED version: its availability follows the published manifest.
+  const readAvailability = (
+    manifest: NonNullable<NonNullable<typeof definition>["manifest"] | typeof detail.manifest>,
+  ) =>
+    serverReadAvailability(readIntegrationSource(manifest.source), {
+      unauthenticated: isUnauthenticatedIntegration(manifest),
+      mayProxy: can("credential-proxy:call-own"),
+      hasConnection: detail.auths.some((auth) => auth.connections.length > 0),
+    });
+  const serverRead = readAvailability(definition?.manifest ?? detail.manifest);
+  const snapshot = toolSnapshot(detail, readAvailability(detail.manifest), published);
+  // The space this configuration is set in, and why its decisions may be out of reach.
+  const spaceBanner = (showSpace: boolean, spaceLine: boolean) => (
+    <>
+      {showSpace && (
+        <ConfigurationSpace
+          label={t("detail.configuration.spaceLabel", { ns: "agents" })}
+          choiceLabel={t("detail.configuration.spaceChoice", { ns: "agents" })}
+          spaceIds={spaceIds}
+          enter={configureIn}
+        />
+      )}
+      {spaceLine &&
+        (!detail.active ? (
+          <ActivationHint />
+        ) : (
+          overview &&
+          !can("integrations:configure") &&
+          workingSpace && (
+            <RoleLimitNotice>
+              {t("integration.config.roleLimitIn", { space: workingSpace })}
+            </RoleLimitNotice>
+          )
+        ))}
+    </>
+  );
+  // Only a remote integration lists tools a space can review. The review is one space's: it
+  // follows the sections set in a space (`isIntegrationSpaceSection`) in « Tous les espaces ».
+  // An author of the draft reads it too, to declare the listed tools.
+  // The decisions are the working space's; declaring is the integration's, whatever the space.
+  const spaceLine = canConfigure && fromWorkingSpace;
+  const toolPolicy: ToolPolicyAccess | undefined =
+    snapshot && (canConfigure || !!definition)
+      ? {
+          packageId,
+          review: spaceLine && detail.active && can("integrations:configure"),
+          // The organization's decisions hold in every space, whichever one the page is read in.
+          organization: spaceLine && can("org-integrations:configure"),
+          banner: spaceBanner(canConfigure && overview, spaceLine),
+        }
+      : undefined;
   const resolve = (requested: string | null): IntegrationSettingsSection =>
     resolveIntegrationSettingsSection(requested, {
       canConfigure,
@@ -159,8 +231,8 @@ export function IntegrationSettings({
   const steps = detail.manifest.setup_guide?.steps ?? [];
   // Same order as an agent's: Explorer (see it: files, versions), then
   // what is set here, then the AFPS package, what the integration IS for every
-  // space, edited in place when the reader may. The tool catalogue belongs to
-  // the package: nothing about it is set per organization or per space.
+  // space, edited in place when the reader may. The tool catalogue is the package's; what a
+  // server exposes is read per connection and kept as a snapshot.
   const item = (
     id: IntegrationSettingsSection,
     icon: SectionRailItem["icon"],
@@ -182,7 +254,7 @@ export function IntegrationSettings({
             title: t("detail.settings.configurationGroup", { ns: "agents" }),
             items: [
               item("authentication", KeyRound, t("integration.presentation.authentication")),
-              item("access", ShieldCheck, t("integration.admin.accessRules.title")),
+              item("access", ShieldCheck, t("integration.admin.access.title")),
             ],
           },
         ]
@@ -224,7 +296,9 @@ export function IntegrationSettings({
               detail={definition}
               section={definitionSection}
               toolCatalog={detail.tool_catalog ?? []}
-              canSync={syncable}
+              snapshot={snapshot}
+              serverRead={serverRead}
+              toolPolicy={toolPolicy}
             />
           </Suspense>
         ) : isPackageCommonSection(active) ? (
@@ -240,7 +314,7 @@ export function IntegrationSettings({
         ) : active === "functioning" ? (
           <div className="p-6">
             <SettingsHeading title={t("orgSettings.tabGeneral")} description={null} />
-            <IntegrationGeneral detail={detail} />
+            <IntegrationFunctioning detail={detail} />
           </div>
         ) : active === "tools" ? (
           <div className="p-6">
@@ -249,43 +323,23 @@ export function IntegrationSettings({
               description={t("integrationEditor.description.tools", { ns: "agents" })}
             />
             <IntegrationToolsSection
+              packageId={packageId}
               tools={detail.tool_catalog ?? []}
               allowUndeclaredTools={detail.allow_undeclared_tools}
+              snapshot={snapshot}
+              spacePolicy={toolPolicy}
             />
           </div>
-        ) : (
+        ) : isIntegrationSpaceSection(active) ? (
           // In « Tous les espaces » the space it is set in comes first.
           <div className="p-6">
-            {overview && (
-              <ConfigurationSpace
-                label={t("detail.configuration.spaceLabel", { ns: "agents" })}
-                choiceLabel={t("detail.configuration.spaceChoice", { ns: "agents" })}
-                spaceIds={spaceIds}
-                enter={configureIn}
-              />
-            )}
+            {spaceBanner(overview, fromWorkingSpace)}
             {/* In the mode, the section is the working space's only when the line names it. */}
-            {!fromWorkingSpace ? null : !detail.active ? (
-              <ActivationHint />
-            ) : overview && !can("integrations:configure") ? (
-              workingSpace && (
-                <RoleLimitNotice>
-                  {t("integration.config.roleLimitIn", { space: workingSpace })}
-                </RoleLimitNotice>
-              )
-            ) : (
+            {fromWorkingSpace && detail.active && !(overview && !can("integrations:configure")) && (
               <>
                 <SettingsHeading
-                  title={t(
-                    active === "access"
-                      ? "integration.admin.accessRules.title"
-                      : "integration.presentation.authentication",
-                  )}
-                  description={t(
-                    active === "access"
-                      ? "integration.config.accessDescription"
-                      : "integration.presentation.authenticationDescription",
-                  )}
+                  title={t(SPACE_SECTION_HEADINGS[active].title)}
+                  description={t(SPACE_SECTION_HEADINGS[active].description)}
                 />
                 {active === "authentication" && (
                   <div className="flex flex-col gap-4">
@@ -334,12 +388,13 @@ export function IntegrationSettings({
                   <AccessRulesSection
                     packageId={packageId}
                     blockUserConnections={blockUserConnections}
+                    existingOnly={detail.auths.length === 0}
                   />
                 )}
               </>
             )}
           </div>
-        );
+        ) : null;
       }}
     </SettingsRailView>
   );
@@ -400,7 +455,8 @@ export function IntegrationDetailPage() {
   // The working space's verdict, for what acts in it.
   const canConfigure = can("integrations:configure");
   const configureIn = useIntegrationSpaceAction(packageId, "integrations:configure", spaceIds);
-  const connectionsIn = useIntegrationSpaceAction(packageId, "integrations:read", spaceIds);
+  // In « Tous les espaces », the integration as each space it is active in reads it.
+  const across = useIntegrationDetailsIn(packageId || undefined, overview ? spaceIds : []);
   const workingSpaceId = useCurrentSpaceId();
   const connectionsFromWorkingSpace = shownFromWorkingSpace(overview, workingSpaceId, spaceIds);
   // Hash-driven like the agent page, so the tab can be LINKED to. Needed
@@ -436,10 +492,8 @@ export function IntegrationDetailPage() {
         hint={t("integration.notInSpace.hint")}
       >
         {canBrowseIntegrations && (
-          <Button variant="outline" asChild>
-            <Link to="/integrations">
-              {overview ? t("integration.notInSpace.backAcross") : t("integration.notInSpace.back")}
-            </Link>
+          <Button variant="outline" render={<Link to="/integrations" />}>
+            {overview ? t("integration.notInSpace.backAcross") : t("integration.notInSpace.back")}
           </Button>
         )}
       </UnreadableDetail>
@@ -447,6 +501,11 @@ export function IntegrationDetailPage() {
   }
 
   const active = detail.active;
+  const connectionSources = overview
+    ? across.sources
+    : active && workingSpaceId
+      ? [{ spaceId: workingSpaceId, detail }]
+      : [];
   const m = detail.manifest;
   // Only the package detail knows the source.
   const source = pkg?.source;
@@ -480,9 +539,7 @@ export function IntegrationDetailPage() {
             {pkgLoading && <Skeleton className="h-5 w-16" />}
             {/* The working space's switch: in « Tous les espaces » the spaces it is active in say it. */}
             {!overview && (
-              <Badge variant={active ? "success" : "warning"}>
-                {active ? t("integrations.badge.active") : t("integrations.badge.inactive")}
-              </Badge>
+              <AvailabilityBadge type="integration" availability={detail.availability} />
             )}
           </>
         }
@@ -516,6 +573,8 @@ export function IntegrationDetailPage() {
 
       {needsWizardFinish({
         manifest: m,
+        // Unread, a package is not yet known to be unpublished.
+        published: pkgLoading || (pkg?.version_count ?? 0) > 0,
         homeWritable: !!homeWritable,
         canOpenWizard: canReach("/integrations/new/mcp"),
       }) && (
@@ -524,10 +583,8 @@ export function IntegrationDetailPage() {
           className="mb-4"
           data-testid="integration-wizard-finish"
           action={
-            <Button variant="outline" size="sm" asChild>
-              <Link to={wizardResumePath(packageId)}>
-                {t("integrationWizard.finish.action", { ns: "agents" })}
-              </Link>
+            <Button variant="outline" size="sm" render={<Link to={wizardResumePath(packageId)} />}>
+              {t("integrationWizard.finish.action", { ns: "agents" })}
             </Button>
           }
         >
@@ -540,33 +597,33 @@ export function IntegrationDetailPage() {
 
       {/* One connected-accounts table, with each row retaining its auth context. */}
       <DetailTabPanel value="connections">
-        {/* Connections are a space's: in « Tous les espaces » the tab names the one it lists, and
-            changes it. */}
-        {overview && !pkgLoading && (connectionsIn.offered || connectionsFromWorkingSpace) && (
-          <ConfigurationSpace
-            label={t("integration.connections.spaceLabel")}
-            choiceLabel={t("integration.connections.spaceChoice")}
-            targetLabel={(space) =>
-              t("integration.connections.spaceChoiceIn", { space: spaceLabel(space, t) })
-            }
-            spaceIds={spaceIds}
-            enter={connectionsIn}
-          />
-        )}
-        {/* In the mode, the table is the working space's only when the line names it; active
-            nowhere the reader reaches, the hint. */}
-        {!connectionsFromWorkingSpace ? (
-          !pkgLoading && spaceIds.length === 0 && <ActivationHint />
-        ) : !active ? (
+        {/* The working space's list, or in « Tous les espaces » one list spanning every space the
+            integration is active in where the reader reads it; active nowhere, the hint. */}
+        {overview && (pkgLoading || across.isLoading) ? (
+          <ListTabSkeleton />
+        ) : across.error ? (
+          <ErrorState error={across.error} />
+        ) : connectionSources.length === 0 ? (
           <ActivationHint />
-        ) : detail.auths.length === 0 ? (
+        ) : connectionSources.every((source) => source.detail.auths.length === 0) ? (
           <p className="text-muted-foreground text-sm">{t("integration.auth.none")}</p>
         ) : (
           <ConnectionsTable
             packageId={packageId}
-            detail={detail}
-            canConfigure={canConfigure}
+            sources={connectionSources}
+            spanning={overview}
+            addIn={connectionsFromWorkingSpace && active ? { detail, canConfigure } : undefined}
             onConfigure={openAuthentication}
+          />
+        )}
+        {/* With one space selected, the account a call naming none uses there; its default and
+            exceptions are set in Paramètres › Gestion des connexions. */}
+        {!overview && active && detail.auths.length > 0 && (
+          <DefaultConnectionLine
+            detail={detail}
+            editHref={
+              canConfigure ? integrationSettingsHref(location.pathname, "access") : undefined
+            }
           />
         )}
       </DetailTabPanel>
@@ -586,6 +643,7 @@ export function IntegrationDetailPage() {
             // Write authority is the package's HOME space, never the space being browsed.
             definition={homeWritable && pkg ? pkg : undefined}
             isOwned={isOwned}
+            published={(pkg?.version_count ?? 0) > 0}
             versionGrants={{
               canRestore: isOwned && !!homeWritable,
               canDelete: isOwned && !!homeDeletable,

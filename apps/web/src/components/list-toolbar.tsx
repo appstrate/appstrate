@@ -27,6 +27,7 @@ import { useTranslation } from "react-i18next";
 import { Check, Filter, PlusCircle, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 import { toggleValue } from "../lib/toggle-value";
+import { filterRowOpen, readerFiltered } from "../lib/list-filters";
 import { TOOLBAR_UTILITY } from "../lib/toolbar-button";
 import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
@@ -55,6 +56,8 @@ import {
 export interface FilterOption {
   value: string;
   label: string;
+  /** Drawn before the label, in the menu and on the button's badges (a space's tile). */
+  icon?: ReactNode;
 }
 
 /** What the "Colonnes" menu needs: what there is, what is hidden, how to flip one. */
@@ -78,6 +81,12 @@ export interface FilterSpec {
   values: string[];
   options: FilterOption[];
   onChange: (values: string[]) => void;
+  /**
+   * The values the screen starts on; its presence means the dimension carries a default (ticked
+   * or not). While it is offered the row stays open, so the list's narrowing is explained and can
+   * be undone, and the values it holds (or none) never count as a filter the reader set.
+   */
+  defaultValues?: readonly string[];
 }
 
 /** Beyond this many, the button counts instead of naming. */
@@ -90,42 +99,45 @@ function FacetedFilter({ filter }: { filter: FilterSpec }) {
 
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          className={cn(
-            // shadcn's own `size="sm"` resolves to `px-2.5 gap-1.5` for a button carrying an
-            // icon; ours is a flat `px-3 gap-2`, which would add width inside every filter.
-            "h-8 gap-1.5 bg-transparent px-2.5 shadow-none",
-            // Dashed and `+` both mean "an empty slot you can fill"; a filled button is a
-            // statement, so the border closes and the plus leaves with it.
-            selected.length === 0 && "border-dashed",
-          )}
-        >
-          {selected.length === 0 && <PlusCircle />}
-          {filter.label}
-          {selected.length > 0 && (
-            <>
-              <Separator orientation="vertical" className="mx-1.5 h-4" />
-              {selected.length > NAMED_VALUES ? (
-                <Badge variant="secondary" className="rounded-sm px-1 font-normal">
-                  {t("toolbar.selected", { count: selected.length })}
+      <PopoverTrigger
+        render={
+          <Button
+            variant="outline"
+            size="sm"
+            className={cn(
+              // shadcn's own `size="sm"` resolves to `px-2.5 gap-1.5` for a button carrying an
+              // icon; ours is a flat `px-3 gap-2`, which would add width inside every filter.
+              "h-8 gap-1.5 bg-transparent px-2.5 shadow-none",
+              // Dashed and `+` both mean "an empty slot you can fill"; a filled button is a
+              // statement, so the border closes and the plus leaves with it.
+              selected.length === 0 && "border-dashed",
+            )}
+          />
+        }
+      >
+        {selected.length === 0 && <PlusCircle />}
+        {filter.label}
+        {selected.length > 0 && (
+          <>
+            <Separator orientation="vertical" className="mx-1.5 h-4" />
+            {selected.length > NAMED_VALUES ? (
+              <Badge variant="secondary" className="rounded-sm px-1 font-normal">
+                {t("toolbar.selected", { count: selected.length })}
+              </Badge>
+            ) : (
+              selected.map((option) => (
+                <Badge
+                  key={option.value}
+                  variant="secondary"
+                  className="gap-1 rounded-sm px-1 font-normal"
+                >
+                  {option.icon}
+                  {option.label}
                 </Badge>
-              ) : (
-                selected.map((option) => (
-                  <Badge
-                    key={option.value}
-                    variant="secondary"
-                    className="rounded-sm px-1 font-normal"
-                  >
-                    {option.label}
-                  </Badge>
-                ))
-              )}
-            </>
-          )}
-        </Button>
+              ))
+            )}
+          </>
+        )}
       </PopoverTrigger>
       <PopoverContent className="w-52 p-0" align="start">
         <Command>
@@ -150,7 +162,8 @@ function FacetedFilter({ filter }: { filter: FilterSpec }) {
                     >
                       <Check className="text-primary-foreground size-3.5" />
                     </div>
-                    <span>{option.label}</span>
+                    {option.icon}
+                    <span className="truncate">{option.label}</span>
                   </CommandItem>
                 );
               })}
@@ -188,17 +201,19 @@ function ColumnsMenu({ columns }: { columns: ColumnMenuSpec }) {
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          className={TOOLBAR_UTILITY}
-          title={label}
-          aria-label={label}
-        >
-          <SlidersHorizontal />
-          <span className="hidden @xl/bar:inline">{label}</span>
-        </Button>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="outline"
+            size="sm"
+            className={TOOLBAR_UTILITY}
+            title={label}
+            aria-label={label}
+          />
+        }
+      >
+        <SlidersHorizontal />
+        <span className="hidden @xl/bar:inline">{label}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-48">
         <DropdownMenuLabel>{t("toolbar.columnsLabel")}</DropdownMenuLabel>
@@ -210,9 +225,8 @@ function ColumnsMenu({ columns }: { columns: ColumnMenuSpec }) {
               key={option.id}
               checked={isVisible}
               disabled={option.required || (isVisible && visibleCount === 1)}
+              // Stays open (a checkbox item's default): several columns are usually toggled in a row.
               onCheckedChange={() => columns.onToggle(option.id)}
-              // Stay open: several columns are usually toggled in a row.
-              onSelect={(event) => event.preventDefault()}
             >
               {option.label}
             </DropdownMenuCheckboxItem>
@@ -251,11 +265,13 @@ export function ListToolbar({
   actions?: ReactNode;
 }) {
   const { t } = useTranslation("common");
+  // Defaults count too: the badge and the open row are what explain a short list.
   const activeCount = filters.reduce((total, filter) => total + filter.values.length, 0);
 
-  // Only the FIRST render decides: closing the row afterwards is the reader's call and is not
-  // undone by the next keystroke.
-  const [open, setOpen] = useState(() => activeCount > 0);
+  // Once the reader toggles the row their choice stands: the next keystroke does not undo it.
+  const [startedActive] = useState(activeCount > 0);
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const open = filterRowOpen(choice, startedActive, filters);
 
   return (
     <div className="@container/bar mb-3 flex flex-col gap-2">
@@ -276,7 +292,7 @@ export function ListToolbar({
             aria-label={t("toolbar.filters")}
             title={t("toolbar.filters")}
             className={cn(TOOLBAR_UTILITY, "aria-expanded:bg-accent")}
-            onClick={() => setOpen((wasOpen) => !wasOpen)}
+            onClick={() => setChoice(!open)}
           >
             <Filter />
             <span className="hidden @xl/bar:inline">{t("toolbar.filters")}</span>
@@ -296,7 +312,7 @@ export function ListToolbar({
           {filters.map((filter) => (
             <FacetedFilter key={filter.id} filter={filter} />
           ))}
-          {activeCount > 0 && onReset && (
+          {readerFiltered(filters) && onReset && (
             <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2.5" onClick={onReset}>
               <X />
               {t("toolbar.reset")}

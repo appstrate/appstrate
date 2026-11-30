@@ -54,7 +54,12 @@ import {
   personaFor,
   personaMemberships,
 } from "../lib/view-as.ts";
-import { resolveSpaceRole, toSpaceRoleWire, type SpaceRoleRef } from "../lib/space-role.ts";
+import {
+  resolveSpaceRole,
+  spaceShowsStudio,
+  toSpaceRoleReference,
+  type SpaceRoleRef,
+} from "../lib/space-role.ts";
 import { enterSpaceById } from "../middleware/space-context.ts";
 import { isUserPrincipal } from "../lib/principal.ts";
 import {
@@ -85,6 +90,7 @@ import {
   spaceRoleAssignmentShape,
   toAssignment,
 } from "../lib/space-role-assignment.ts";
+import { spaceRoleReferenceSchema } from "@appstrate/core/permissions";
 import type { PackageType } from "@appstrate/core/validation";
 import type { SpaceSweepResult } from "@appstrate/shared-types";
 import { auditDiff, recordAuditFromContext } from "../services/audit.ts";
@@ -135,8 +141,9 @@ function spaceWireForCaller(
     personal: space.ownerUserId !== null,
     ...(administers ? { orphaned_at: toISO(space.orphanedAt) } : {}),
     access: role ? ("member" as const) : ("none" as const),
-    role: toSpaceRoleWire(role),
+    role: role && toSpaceRoleReference(role),
     permissions: [...effectiveInSpace(c, role)].sort(),
+    shows_studio: spaceShowsStudio(role),
   };
 }
 
@@ -226,8 +233,6 @@ export const addSpaceMemberSchema = exactlyOneRole(
   message: "Provide exactly one of userId or email",
 });
 
-export const updateSpaceMemberSchema = exactlyOneRole(z.object({ ...spaceRoleAssignmentShape }));
-
 // Neither body carries the agent's stored input values: `PUT
 // /api/agents/{scope}/{name}/input-settings` is their single write path,
 // because it is the only one that validates them against
@@ -257,12 +262,12 @@ export const updatePackageSchema = z
  * space being current. The per-space routes therefore resolve their space here
  * instead, through the same helper the middleware uses (spec §4.3).
  */
-function requireSpaceFromParam(param: "id") {
+function requireSpaceFromParam() {
   // Marked: every guard mounted behind this one reads the caller's set in the
   // space the PATH names, not in the space the request entered — a reader of
   // the route table cannot see that from the mounts alone.
-  return markSpaceRescope(async (c: Context<AppEnv>, next: Next) => {
-    await enterSpaceById(c, c.req.param(param)!, c.get("orgId"));
+  return markSpaceRescope("id", async (c: Context<AppEnv>, next: Next) => {
+    await enterSpaceById(c, c.req.param("id")!, c.get("orgId"));
     return next();
   });
 }
@@ -386,7 +391,7 @@ export function createSpacesRouter() {
 
   router.get(
     "/:id/library",
-    requireSpaceFromParam("id"),
+    requireSpaceFromParam(),
     requirePermission("spaces", "read"),
     async (c) => {
       return c.json(await getPackageLibrary(c, c.req.param("id")));
@@ -447,7 +452,8 @@ export function createSpacesRouter() {
       // The creator holds org-level `spaces:write`, i.e. owner or admin, so
       // the resolver answers preset `admin` without any row — and no row is
       // written, per RBAC spec §6.3.
-      const role = resolveSpaceRole(callerOrgRole(c), space, null, callerPersonalOwnerId(c));
+      // A new team space is never personal: no personal-space default.
+      const role = resolveSpaceRole(callerOrgRole(c), space, null, callerPersonalOwnerId(c), null);
       return c.json(spaceWireForCaller(c, space, role), 201);
     } catch (err) {
       if (err instanceof ApiError) throw err;
@@ -472,7 +478,13 @@ export function createSpacesRouter() {
       // full row in the response, so the body shows the state that was judged.
       const access = await callerSpaceAccess(c, space);
       if (!access) throw notFound(`Space '${spaceId}' not found in this organization`);
-      const role = resolveSpaceRole(orgRole, access.space, access.member, callerPersonalOwnerId(c));
+      const role = resolveSpaceRole(
+        orgRole,
+        access.space,
+        access.member,
+        callerPersonalOwnerId(c),
+        access.personalDefault,
+      );
       if (!isSpaceVisibleTo(orgRole, access.space, role)) {
         throw notFound(`Space '${spaceId}' not found in this organization`);
       }
@@ -491,7 +503,7 @@ export function createSpacesRouter() {
   // resolved from the PATH space, not from `X-Space-Id`.
   router.patch(
     "/:id",
-    requireSpaceFromParam("id"),
+    requireSpaceFromParam(),
     requirePermission("space-settings", "write"),
     async (c) => {
       const orgId = c.get("orgId");
@@ -608,8 +620,8 @@ export function createSpacesRouter() {
       resourceId: space.id,
     });
     // The caller now holds `admin` here through their org role, so the
-    // projection is the ordinary one.
-    const role = resolveSpaceRole(callerOrgRole(c), space, null, callerPersonalOwnerId(c));
+    // projection is the ordinary one. A converted space is a team space: no personal default.
+    const role = resolveSpaceRole(callerOrgRole(c), space, null, callerPersonalOwnerId(c), null);
     return c.json(spaceWireForCaller(c, space, role));
   });
 
@@ -638,11 +650,11 @@ export function createSpacesRouter() {
   // Every member route resolves the PATH space first, so `space-members:*`
   // (preset `admin`) is read from the caller's set in THAT space. Hono runs a
   // `/x/*` middleware on bare `/x` too, so one mount covers the collection.
-  router.use("/:id/members/*", requireSpaceFromParam("id"));
+  router.use("/:id/members/*", requireSpaceFromParam());
 
   router.get(
     "/:id/roles",
-    requireSpaceFromParam("id"),
+    requireSpaceFromParam(),
     requireAnyPermission([
       "space-members:invite",
       "space-members:change-role",
@@ -666,7 +678,7 @@ export function createSpacesRouter() {
                 })
               : canGrantSpaceRole(permissions, {
                   kind: "custom",
-                  role: { ...role, id: role.id! },
+                  role: { ...role, id: role.id!, showsStudio: role.shows_studio },
                 }),
           ),
         ),
@@ -719,7 +731,7 @@ export function createSpacesRouter() {
       const orgId = c.get("orgId");
       const spaceId = c.req.param("id")!;
       const userId = c.req.param("userId")!;
-      const data = await readJsonBody(c, updateSpaceMemberSchema);
+      const data = await readJsonBody(c, spaceRoleReferenceSchema);
       const assignment = toAssignment(data);
 
       await saveSpaceMember({
@@ -780,7 +792,7 @@ export function createSpacesRouter() {
   // /:id/packages/* routes. These are space-scoped by their path, not by
   // `X-Space-Id`, so they resolve their own space — `run-config` gates on
   // `agents:read`, a space-level string that org context alone never carries.
-  router.use("/:id/packages/*", requireSpaceFromParam("id"));
+  router.use("/:id/packages/*", requireSpaceFromParam());
 
   // GET /api/spaces/:id/packages — list this space's placements.
   // The `router.use` guard above only proves the space belongs to the org;
@@ -802,9 +814,11 @@ export function createSpacesRouter() {
   // there is no per-type activation route beside it.
   //
   // Idempotent upsert: 201 when this call put the package on, 200 when it
-  // already was. If not placed here it can place it, but only with
-  // `<type>:share` in the home (`assertPackageShareAccessForPlacement`), so activation is no
-  // way around `share`; an API key never carries it.
+  // already was. In a team space, a package not placed here is placed by this
+  // call, but only with `<type>:share` in the home
+  // (`assertPackageShareAccessForPlacement`), so activation is no way around
+  // `share`; an API key never carries it. A personal space only switches on
+  // what the organization offers, what it creates and what the deployment ships.
   //
   // No permission guard is mounted: the gate below reads the package's own rows
   // (`gateSpacePackageWrite`, `assertPackageShareAccessForPlacement`).
@@ -819,13 +833,18 @@ export function createSpacesRouter() {
     await gateSpacePackageWrite(c, orgId, data.packageId, "activate", { ownSpace });
 
     // Decides whether `<type>:share` is also needed; `activatePackage` re-checks under lock.
-    const placed = await isPackageReadableInSpace(spaceId, data.packageId);
+    // A personal space is never a placement target: `activatePackage` switches on what is
+    // placed there and answers 409 `personal_space_takes_offers_only` for the rest.
+    const placed =
+      c.get("space")?.ownerUserId != null ||
+      (await isPackageReadableInSpace(spaceId, data.packageId));
     const activation = placed
       ? await activatePackage(scope, data.packageId)
       : await activatePackage(scope, data.packageId, {
           placeAs: await callerPlacementAuthority(
             c,
-            (await assertPackageShareAccessForPlacement(c, data.packageId)).type,
+            await assertPackageShareAccessForPlacement(c, data.packageId),
+            { visibleSpaceId: spaceId },
           ),
         });
     // True only if this call turned the package on (a default-on package was already active).
@@ -836,7 +855,7 @@ export function createSpacesRouter() {
         action: "package.shared",
         resourceType: "package",
         resourceId: data.packageId,
-        after: { spaceId, targetKind: "space" },
+        after: { spaceId },
       });
     }
     // A repeat is not audited.

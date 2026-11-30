@@ -35,7 +35,10 @@ import {
 import { toISORequired } from "../../lib/date-helpers.ts";
 import { buildUpdateSet, scopedWhere } from "../../lib/db-helpers.ts";
 import type { SpaceScope, OrgScope } from "../../lib/scope.ts";
-import type { RunStatusChangeParams } from "@appstrate/core/module";
+import type {
+  CredentialNeedsReconnectionParams,
+  RunStatusChangeParams,
+} from "@appstrate/core/module";
 import { createQueue, PermanentJobError } from "../../infra/queue/index.ts";
 import type { JobQueue, QueueJob } from "../../infra/queue/index.ts";
 import { isDevEnvironment, LOCALHOST_HOSTS } from "../../services/redirect-validation.ts";
@@ -55,6 +58,8 @@ export const webhookEventSchema = z.enum([
   // the actor is missing or under-scoped on one or more integration
   // connections. No run row exists when this fires.
   "run.connection_missing",
+  // Fired by `onCredentialNeedsReconnection` when a stored credential dies. No run row.
+  "credential.needs_reconnection",
 ]);
 
 type WebhookEventType = z.infer<typeof webhookEventSchema>;
@@ -542,16 +547,14 @@ export async function listDeliveries(
 
 export function buildEventEnvelope(params: {
   eventType: string;
-  run: Record<string, unknown>;
+  subject: Record<string, unknown>;
   payloadMode: "full" | "summary";
 }): { eventId: string; payload: Record<string, unknown> } {
   const eventId = prefixedId("evt");
 
-  // Default the inner `object` discriminator to "run" so run-lifecycle
-  // callers don't have to set it; callers for non-run events (e.g.
-  // `dispatchRunConnectionMissingWebhook`) put their own discriminator
-  // on the `run` payload before calling.
-  const execObj: Record<string, unknown> = { object: "run", ...params.run };
+  // The inner `object` discriminator defaults to "run"; callers for non-run events (e.g.
+  // `dispatchRunConnectionMissingWebhook`) set their own on `params.subject`.
+  const execObj: Record<string, unknown> = { object: "run", ...params.subject };
 
   // Summary mode: strip result and input
   if (params.payloadMode === "summary") {
@@ -604,16 +607,19 @@ async function getDeliveryQueue(): Promise<JobQueue<DeliveryJobData>> {
 }
 
 /**
- * Dispatch webhook events for a run status change.
- * Called from the run pipeline after status transitions.
+ * Queue a delivery of `eventType` to every matching webhook. `subject` is the event's `data.object`
+ * (a run, a run attempt, a credential…): the caller sets its `object` discriminator, which defaults
+ * to `run`.
  *
  * Fires both **org-level** webhooks (pinned to the org, `space_id IS NULL`)
- * and **space-level** webhooks pinned to the run's space.
+ * and **space-level** webhooks pinned to the event's space. A `null` `spaceId` (an event with no
+ * space) reaches org-level webhooks only. A webhook's package filter is matched against
+ * `subject.packageId`; absent, only webhooks without a filter receive the event.
  */
 export async function dispatchWebhookEvents(
-  scope: SpaceScope,
+  scope: { orgId: string; spaceId: string | null },
   eventType: WebhookEventType,
-  run: Record<string, unknown>,
+  subject: Record<string, unknown>,
 ): Promise<void> {
   const rows = await db
     .select({
@@ -628,7 +634,9 @@ export async function dispatchWebhookEvents(
         orgId: scope.orgId,
         extra: [
           eq(webhooks.enabled, true),
-          or(isNull(webhooks.spaceId), eq(webhooks.spaceId, scope.spaceId)),
+          scope.spaceId === null
+            ? isNull(webhooks.spaceId)
+            : or(isNull(webhooks.spaceId), eq(webhooks.spaceId, scope.spaceId)),
         ],
       }),
     );
@@ -637,11 +645,11 @@ export async function dispatchWebhookEvents(
 
   for (const wh of rows) {
     if (!wh.events?.includes(eventType)) continue;
-    if (wh.packageId && wh.packageId !== run.packageId) continue;
+    if (wh.packageId && wh.packageId !== subject.packageId) continue;
 
     const { eventId, payload } = buildEventEnvelope({
       eventType,
-      run,
+      subject,
       payloadMode: wh.payloadMode as "full" | "summary",
     });
 
@@ -661,7 +669,7 @@ export async function sendTestPing(
   const eventType = "test.ping";
   const envelope = buildEventEnvelope({
     eventType,
-    run: { id: "run_test", packageId: "test", status: "success" },
+    subject: { id: "run_test", packageId: "test", status: "success" },
     payloadMode: webhook.payloadMode,
   });
   const queue = await getDeliveryQueue();
@@ -941,6 +949,30 @@ export function dispatchRunConnectionMissingWebhook(
   }).catch((err) => {
     logger.warn("run.connection_missing webhook dispatch failed", {
       packageId,
+      error: getErrorMessage(err),
+    });
+  });
+}
+
+/** A credential's death as the `credential.needs_reconnection` delivery's inner object. */
+export function credentialWebhookObject(
+  params: CredentialNeedsReconnectionParams,
+): Record<string, unknown> {
+  const { orgId: _orgId, ...rest } = params;
+  return { object: "credential", ...rest };
+}
+
+/** Fire-and-forget; routing and payload: `docs/site/features/webhooks.mdx`. */
+export function dispatchCredentialNeedsReconnectionWebhook(
+  params: CredentialNeedsReconnectionParams,
+): void {
+  dispatchWebhookEvents(
+    { orgId: params.orgId, spaceId: "spaceId" in params ? params.spaceId : null },
+    "credential.needs_reconnection",
+    credentialWebhookObject(params),
+  ).catch((err) => {
+    logger.warn("credential.needs_reconnection webhook dispatch failed", {
+      kind: params.kind,
       error: getErrorMessage(err),
     });
   });

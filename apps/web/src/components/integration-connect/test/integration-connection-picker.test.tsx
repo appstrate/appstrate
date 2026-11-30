@@ -61,7 +61,7 @@ const MANIFEST = {
   auths: { primary: { type: "custom" } },
 } as unknown as IntegrationManifestView;
 
-const t = (key: string, opts?: Record<string, unknown>) =>
+const t = (key: string, opts: Record<string, unknown> = {}) =>
   i18n.t(`agents:detail.integrationMemberPicker.${key}`, opts);
 
 function candidate(id: string, label: string): Candidate {
@@ -83,6 +83,7 @@ function candidate(id: string, label: string): Candidate {
     missing_scopes: [],
     scope_fit: "unjudged",
     is_own: true,
+    allowed_actions: [],
   };
 }
 
@@ -302,7 +303,7 @@ function box(html: string, id: string): { checked: boolean; disabled: boolean } 
   const tag = html.match(new RegExp(`<button[^>]*data-testid="member-pick-option-${id}"[^>]*>`));
   if (!tag) throw new Error(`no box for ${id}`);
   return {
-    checked: tag[0].includes('data-state="checked"'),
+    checked: tag[0].includes('data-checked=""'),
     disabled: / disabled=""/.test(tag[0]),
   };
 }
@@ -466,6 +467,21 @@ describe("IntegrationConnectionPicker — the verdict's precise cause", () => {
     expect(html).toContain(LOCKED);
     expect(html).not.toContain(EDIT);
     expect(html).toContain(t("lockedByAdminPin", { count: 1 }));
+  });
+
+  it("asks an administrator to replace an expired unidentified connection under a closed lock", () => {
+    const dead = { ...candidate(WEB, "expired"), needs_reconnection: true, account_id: "default" };
+    const html = renderPicker(
+      resolution({
+        source: "admin_pin",
+        error_code: "needs_reconnection",
+        admin_pinned_connection_ids: [WEB],
+        candidates: [dead],
+      }),
+      true,
+    );
+    expect(html).toContain(t("askAdminToRebind"));
+    expect(html).not.toContain(EDIT);
   });
 
   it("names a locked member that is no candidate as unavailable, and warns while runs are blocked", () => {
@@ -694,10 +710,8 @@ describe("IntegrationConnectionPicker — what the modal writes", () => {
 describe("IntegrationConnectionPicker — 'no connection'", () => {
   it("surfaces the agent's `required` flag, which withholds 'no connection'", () => {
     const unbound = resolution({ source: null, resolved_connection_ids: [] });
-    expect(pickerFor(unbound).required).toBe(false);
     expect(pickerFor(unbound).offersNone).toBe(true);
     const required = pickerFor(unbound, { required: true });
-    expect(required.required).toBe(true);
     expect(required.offersNone).toBe(false);
     expect(
       propsOf(modalFor(required).props.secondaryActions, `member-pick-none-${INTEGRATION}`),
@@ -721,7 +735,7 @@ describe("IntegrationConnectionPicker — 'no connection'", () => {
       },
     ).queryKey;
     qc.setQueryData(publishedKey, readiness(unbound, false, true));
-    const required = (version?: string) => {
+    const offersNone = (version?: string) => {
       const pickers: Array<ConnectionPicker | null> = [];
       render(
         <PickerProbe
@@ -731,10 +745,10 @@ describe("IntegrationConnectionPicker — 'no connection'", () => {
         />,
         { queryClient: qc },
       );
-      return pickers[0]?.required;
+      return pickers[0]?.offersNone;
     };
-    expect(required("published")).toBe(true);
-    expect(required()).toBe(false);
+    expect(offersNone("published")).toBe(false);
+    expect(offersNone()).toBe(true);
   });
 
   it("offers to connect only the agent's auth when the actor's connections are on another", () => {
@@ -782,7 +796,6 @@ describe("IntegrationConnectionPicker — 'no connection'", () => {
       resolved_connection_ids: [],
     });
     const picker = pickerFor(res);
-    expect(picker.pickedNone).toBe(true);
     expect(picker.initialTicks).toEqual([]);
     // Already the choice: not offered again.
     expect(picker.offersNone).toBe(false);
@@ -1507,7 +1520,7 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
     },
   ];
   const LABELS = "44444444-4444-4444-8444-444444444444";
-  /** A candidate as the server judged it: its grant, what it misses and its fit. */
+  /** A candidate as the server judged it: its grant, what it misses, its fit, and an owner's renewal. */
   const scoped = (
     id: string,
     granted: string[],
@@ -1518,6 +1531,7 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
     scopes_granted: granted,
     missing_scopes: missing,
     scope_fit: missing.length > 0 ? "missing" : "exact",
+    allowed_actions: ["reconnect"],
     ...verdict,
   });
   type OpenPopup = NonNullable<ConnectionPickerDeps["openPopup"]>;
@@ -1567,7 +1581,6 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
   const withConnect = (picker: ConnectionPicker): ConnectionPicker => ({
     ...picker,
     canConnect: true,
-    canFixInPlace: (c) => c.is_own && picker.auths[c.auth_key]?.type === "oauth2",
   });
 
   /** The way out of a problem, as an element tree (its confirmation is a portal). */
@@ -1651,7 +1664,11 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
   });
 
   it("names creating a connection as a way out only when the actor may create one", () => {
-    const conn = { ...scoped(WEB, ["read"], ["send"]), is_own: false };
+    const conn: Candidate = {
+      ...scoped(WEB, ["read"], ["send"]),
+      is_own: false,
+      allowed_actions: [],
+    };
     const allowed = actionsOf(underScoped(conn), withConnect(pickerOver([conn])));
     expect(propsOf(allowed, `member-pick-new-for-agent-${WEB}`)).toBeDefined();
     // A colleague's connection is theirs to upgrade.
@@ -1693,19 +1710,77 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
     expect(confirmModalProps(other)?.open).toBe(false);
   });
 
-  it("offers to renew a dead connection to its owner only", () => {
+  it("offers to renew a dead connection where the server allows it, ahead of its replacement", () => {
     const dead = { ...scoped(WEB, ["read"]), needs_reconnection: true };
     const problem: PickerProblem = { kind: "dead", conn: dead };
-    expect(
-      propsOf(actionsOf(problem, withConnect(pickerOver([dead]))), `member-pick-renew-${WEB}`),
-    ).toBeDefined();
-    const foreign = { ...dead, is_own: false };
-    expect(
-      actionsOf({ kind: "dead", conn: foreign }, withConnect(pickerOver([foreign]))),
-    ).toBeNull();
-    // Without `integrations:connect` nobody renews.
-    expect(actionsOf(problem, pickerOver([dead]))).toBeNull();
+    const renewable = actionsOf(problem, withConnect(pickerOver([dead])));
+    expect(propsOf(renewable, `member-pick-renew-${WEB}`)).toBeDefined();
+    const html = render(<>{renewable}</>);
+    expect(html.indexOf(`member-pick-renew-${WEB}`)).toBeLessThan(
+      html.indexOf(`member-pick-new-for-agent-${WEB}`),
+    );
+    expect(html).toContain(i18n.t("btn.reconnect", { ns: "common" }));
+    const replacements: unknown[][] = [];
+    const owner = actionsOf(problem, withConnect(pickerOver([dead])), {
+      onConnect: (...args) => replacements.push(args),
+    });
+    click(propsOf(owner, `member-pick-new-for-agent-${WEB}`));
+    expect(replacements).toEqual([["primary", WEB]]);
+    // The server withholds `reconnect` from a colleague's connection.
+    const foreign: Candidate = { ...dead, is_own: false, allowed_actions: [] };
+    const foreignActions = actionsOf(
+      { kind: "dead", conn: foreign },
+      withConnect(pickerOver([foreign])),
+    );
+    expect(propsOf(foreignActions, `member-pick-renew-${WEB}`)).toBeUndefined();
+    expect(propsOf(foreignActions, `member-pick-new-for-agent-${WEB}`)).toBeDefined();
+    // Without `integrations:connect` the server allows no action, and nobody can create one.
+    const unconnectable: PickerProblem = { kind: "dead", conn: { ...dead, allowed_actions: [] } };
+    expect(actionsOf(unconnectable, pickerOver([dead], { canAdd: false }))).toBeNull();
   });
+
+  it("offers « Reconnecter » on a healthy connection the server lets the caller renew", () => {
+    const healthy = scoped(WEB, ["read"]);
+    const other: Candidate = { ...scoped(DB, ["read"]), allowed_actions: [] };
+    const html = fieldsHtml(pickerOver([healthy, other]), []);
+    expect(html).toContain(`member-pick-renew-${WEB}`);
+    expect(html).not.toContain(`member-pick-renew-${DB}`);
+  });
+
+  it("offers a dead ticked connection's « Reconnecter » once, on its problem line", () => {
+    const dead = { ...scoped(WEB, ["read"]), needs_reconnection: true };
+    const html = fieldsHtml(withConnect(pickerOver([dead])), [WEB]);
+    // The problem line is drawn: its replacement is there.
+    expect(html).toContain(`member-pick-new-for-agent-${WEB}`);
+    expect(html.split(`member-pick-renew-${WEB}`).length - 1).toBe(1);
+  });
+
+  it.each(["oauth2", "api_key"] as const)(
+    "offers only a replacement for an unidentified %s account, subject to creation rights",
+    (type) => {
+      const conn: Candidate = {
+        ...scoped(WEB, ["read"]),
+        account_id: "default",
+        needs_reconnection: true,
+        allowed_actions: [],
+      };
+      const problem: PickerProblem = { kind: "dead", conn };
+      const manifest = {
+        ...OAUTH,
+        auths: { primary: { ...OAUTH.auths?.primary, type } },
+      } as IntegrationManifestView;
+      const pick = (canAdd: boolean) =>
+        actionsOf(problem, withConnect(pickerOver([conn], { canAdd, manifest })));
+      const allowed = pick(true);
+      expect(propsOf(allowed, `member-pick-new-for-agent-${WEB}`)).toBeDefined();
+      expect(propsOf(allowed, `member-pick-renew-${WEB}`)).toBeUndefined();
+      const blocked = pick(false);
+      expect(propsOf(blocked, `member-pick-new-for-agent-${WEB}`)).toBeUndefined();
+      expect(render(<>{blocked}</>)).toContain(
+        i18n.t("detail.integrationMemberPicker.askForReplacement", { ns: "agents" }),
+      );
+    },
+  );
 
   it("a renew sends no scopes, an upgrade only the missing ones, a new connection the agent's", async () => {
     const conn = scoped(WEB, ["read", "labels"], ["send"]);

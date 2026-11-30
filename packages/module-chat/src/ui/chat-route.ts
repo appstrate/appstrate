@@ -36,9 +36,9 @@ export interface ConversationCreation {
 }
 
 /**
- * The body of a turn: the messages, the generation settings, the authoring switch, the skills the
- * user changed (nothing changed = nothing sent) and, on the turn that creates the conversation,
- * its origin space and limit (`creation`; the server ignores them for an existing conversation).
+ * The body of a turn: the messages, the generation settings, the authoring switch and, on the
+ * turn that creates the conversation, its origin space, limit and skills (`creation`, `skills`;
+ * the server ignores them for an existing conversation, whose skills change by PATCH).
  */
 export function turnBody(args: {
   body: object | undefined;
@@ -47,6 +47,8 @@ export function turnBody(args: {
   generation: ModelGenerationSettings;
   packageAuthoring: boolean;
   inlineRunsUseChatModel: boolean;
+  /** Details every space of the turn in its context; sent only when on. */
+  contextAllSpaces: boolean;
   skills: ChatSkillSelection | undefined;
   creation: ConversationCreation | undefined;
 }) {
@@ -57,6 +59,7 @@ export function turnBody(args: {
     generation,
     packageAuthoring,
     inlineRunsUseChatModel,
+    contextAllSpaces,
     skills,
     creation,
   } = args;
@@ -67,8 +70,13 @@ export function turnBody(args: {
     generation,
     package_authoring: packageAuthoring,
     inline_runs_use_chat_model: inlineRunsUseChatModel,
+    ...(contextAllSpaces && { context_all_spaces: true }),
     ...creation,
-    ...(skills && { skill_mode: skills.skillMode, pinned_skills: skills.pinnedSkills }),
+    ...(creation &&
+      skills && {
+        skill_discovery: skills.skillDiscovery,
+        ...(skills.pinnedSkills.length > 0 && { pins: skills.pinnedSkills }),
+      }),
   };
 }
 

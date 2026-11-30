@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
+import { turnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import { deriveToolPhase, extractErrorMessage, httpStatusOf } from "../src/ui/tool-result.ts";
 
 describe("unwrapMcpResult through deriveToolPhase", () => {
@@ -9,7 +10,7 @@ describe("unwrapMcpResult through deriveToolPhase", () => {
     const enveloped = {
       content: [
         { type: "text", text: JSON.stringify({ status: 502, error: "upstream unavailable" }) },
-        { type: "text", text: budgetNote },
+        turnBudgetNoteBlock(budgetNote),
       ],
     };
     expect(deriveToolPhase({ status: { type: "complete" }, result: enveloped })).toBe("error");
@@ -88,6 +89,21 @@ describe("extractErrorMessage", () => {
   it("synthesizes from HTTP status when the body carries no message", () => {
     expect(extractErrorMessage({ status: 503 })).toBe("HTTP 503");
     expect(extractErrorMessage({ status: 403, body: {} })).toBe("HTTP 403");
+  });
+
+  it("reads a refusal's JSON error text for its message, never its JSON", () => {
+    const refusal = JSON.stringify({ code: "missing_argument", error: "method is required." });
+    expect(extractErrorMessage(refusal)).toBe("method is required.");
+    expect(extractErrorMessage({ error: refusal })).toBe("method is required.");
+  });
+
+  it("reads a nested error or refusal object", () => {
+    expect(extractErrorMessage({ error: { code: "forbidden", detail: "Refusé" } })).toBe("Refusé");
+    expect(extractErrorMessage({ refusal: { message: "not listed" } })).toBe("not listed");
+  });
+
+  it("says what a batch's first failed request says", () => {
+    expect(extractErrorMessage({ results: [{ status: 200 }, { status: 404 }] })).toBe("HTTP 404");
   });
 });
 

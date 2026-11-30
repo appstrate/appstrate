@@ -12,7 +12,7 @@
 
 import {
   ComposerSkeleton,
-  ConversationRowSkeleton,
+  ConversationListSkeleton,
   ConversationSkeleton,
 } from "@appstrate/module-chat/conversation-skeleton";
 import { Card } from "@appstrate/ui/components/card";
@@ -24,30 +24,25 @@ import { IntegrationOverviewSkeleton } from "./package-detail/integration-overvi
 import { ScheduleOverviewSkeleton } from "./schedule-overview-skeleton";
 import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
 import { SkeletonBadge, SkeletonLine } from "./skeleton-line";
+import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useParams } from "react-router-dom";
+import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
-import { canReadRuns } from "@appstrate/core/permissions";
-import { Plus } from "lucide-react";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import {
-  SidebarGroup,
-  SidebarGroupLabel,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-} from "@appstrate/ui/components/sidebar";
 import { cn } from "@appstrate/ui/cn";
+import { PANEL_BAR_HEIGHT } from "./settings/rail-shell";
+import { CATALOGUE_KINDS } from "../lib/catalogue-link";
 import { usePageBreadcrumb } from "../hooks/use-overlay-breadcrumb";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
+import { isSettingsIndex } from "../lib/route-access";
 import { useCurrentOrgId } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
 import { useListView } from "../stores/list-view-store";
-import { useAdmittingSpaces, useOverviewMode } from "../hooks/use-overview-mode";
+import { useAdmittingSpaces, useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
 import {
   agentSectionVisible,
   isSpaceSetting,
@@ -158,10 +153,13 @@ export function DetailPageSkeleton({
   panel,
   meta,
   spaces,
+  actions,
 }: {
   title?: string;
   trail?: readonly BreadcrumbEntry[];
   tabCount: number;
+  /** Whether the page draws an action at the bar's end (`DetailBarSkeleton`). */
+  actions?: boolean;
   /** Whether the page draws a line under its title (`DetailBarSkeleton`). */
   meta?: boolean;
   /** Whether that line opens with the resource's spaces (`DetailBarSkeleton`). */
@@ -177,6 +175,7 @@ export function DetailPageSkeleton({
         tabCount={tabCount}
         meta={meta}
         spaces={spaces}
+        actions={actions}
       />
       {/* The first tab lays its blocks on the page, like `DetailTabPanel`: no frame around them. */}
       {panel ?? <CardBlocks count={3} />}
@@ -199,13 +198,30 @@ function SpaceLineBlocks() {
   );
 }
 
+/** {@link ListTabBlocks} on its own, while a tab's rows load inside the page. */
+export function ListTabSkeleton() {
+  return (
+    <Waiting>
+      <ListTabBlocks />
+    </Waiting>
+  );
+}
+
 /** A list tab (runs, connections, usage): its toolbar over the table's own card. */
-function ListTabBlocks({ spaceLine = false }: { spaceLine?: boolean }) {
+function ListTabBlocks({
+  spaceLine = false,
+  footerLine = false,
+}: {
+  spaceLine?: boolean;
+  /** The one line under the table: an integration's default account (`DefaultConnectionLine`). */
+  footerLine?: boolean;
+}) {
   return (
     <>
       {spaceLine && <SpaceLineBlocks />}
       <ToolbarBlocks columns />
       <TableBlocks framed />
+      {footerLine && <SkeletonLine className="mt-4 w-72 text-sm" />}
     </>
   );
 }
@@ -249,7 +265,6 @@ function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
     );
   }
   if (type !== "integration") return false;
-  if (tab === "connections") return true;
   if (tab !== "settings") return false;
   // A section named in the address exists: the rail offers it.
   const section = resolveIntegrationSettingsSection(search.get("integrationSettings"), {
@@ -371,6 +386,7 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
   const title = useCachedPackageName(type, packageId);
   const tab = useOpenTab();
   const spaceLine = useOpensWithSpaceLine(type, tab);
+  const { on: overview } = useOverviewMode();
   return (
     <DetailPageSkeleton
       title={title}
@@ -386,7 +402,10 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
         ) : tab === "memory" ? (
           <MemoryTabBlocks />
         ) : tab === "runs" || tab === "connections" || tab === "usedBy" ? (
-          <ListTabBlocks spaceLine={spaceLine} />
+          <ListTabBlocks
+            spaceLine={spaceLine}
+            footerLine={type === "integration" && tab === "connections" && !overview}
+          />
         ) : type === "agent" ? (
           <AgentOverviewSkeleton />
         ) : type === "integration" ? (
@@ -447,6 +466,39 @@ export function NotificationDetailSkeleton() {
           <div className="bg-card rounded-t-lg border-t p-4">
             <Lines lines={3} />
           </div>
+        </div>
+      }
+    />
+  );
+}
+
+/** The height of a file's frame on its page (the reader), shared with its skeleton. */
+export const FILE_READER_FRAME = "h-[max(28rem,calc(100svh-16rem))]";
+
+/**
+ * A file's page (the reader), under the files list: the bar, then the file's frame. The address
+ * names the file's space, so the space and « Ouvrir dans l'espace » are drawn exactly when the
+ * page will draw them: while the switcher does not name that space.
+ */
+export function FileReaderSkeleton() {
+  const { t } = useTranslation("common");
+  const elsewhere = useSearchParams()[0].get("space") !== useHereSpaceId();
+  return (
+    <DetailPageSkeleton
+      trail={[{ label: t("nav.files"), href: "/files" }]}
+      tabCount={0}
+      meta={false}
+      spaces={elsewhere}
+      actions={elsewhere}
+      panel={
+        <div
+          className={`${FILE_READER_FRAME} flex min-w-0 flex-col overflow-hidden rounded-lg border`}
+        >
+          <div className="flex min-h-12 items-center gap-2.5 border-b px-4 py-2">
+            <Skeleton className="size-4 shrink-0" />
+            <SkeletonLine className="w-32 text-xs leading-5" />
+          </div>
+          <Skeleton className="min-h-0 flex-1 rounded-none" />
         </div>
       }
     />
@@ -646,6 +698,69 @@ export function SettingsSkeleton({ rows = 3, className }: { rows?: number; class
           <Skeleton className="mt-3 h-10 w-full max-w-md" />
         </div>
       ))}
+    </Waiting>
+  );
+}
+
+/**
+ * The space's tool review while the policy loads: what `ToolPolicyView` draws under its heading
+ * and hint (the heading stays, the policy is not needed to draw it) in the common case, a card.
+ */
+export function ToolPolicySkeleton() {
+  return (
+    <Waiting>
+      <div className="flex flex-col gap-3 rounded-lg border p-4">
+        <SkeletonLine className="w-40 text-sm" />
+        <SkeletonLine className="w-2/3 text-sm" />
+        <Skeleton className="h-8 w-44" />
+      </div>
+    </Waiting>
+  );
+}
+
+/**
+ * Settings › Models (the default model, the heading, collapsed rows with their badges, menu and
+ * chevron) and Preferences › Models (`withDefault={false}`: intro, then label over description,
+ * the state most rows are in). Rows share `row-layout.ts` with the pages.
+ */
+export function ModelsPageSkeleton({ withDefault = true }: { withDefault?: boolean }) {
+  return (
+    <Waiting>
+      {withDefault ? (
+        <>
+          <SettingsSkeleton rows={1} className="mb-8" />
+          <div className="mb-4 flex h-6 items-center">
+            <Skeleton className="h-4 w-32" />
+          </div>
+        </>
+      ) : (
+        <SkeletonLine className="mb-4 w-3/4 max-w-full text-sm leading-normal" />
+      )}
+      <div className="flex flex-col gap-2">
+        {Array.from({ length: 3 }, (_, i) => (
+          <div key={i} className="@container/row rounded-md border">
+            <div className={cn("flex items-center gap-2.5 px-4 py-3", MODEL_ROW_ITEM)}>
+              <Skeleton className="size-8 shrink-0 rounded-sm" />
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <div className="flex min-w-0 items-center gap-2">
+                  <SkeletonLine className="w-40 max-w-full text-sm leading-snug" />
+                  {withDefault && <SkeletonBadge className="shrink-0" />}
+                </div>
+                <SkeletonLine className="w-64 max-w-full text-sm leading-normal" />
+              </div>
+              {withDefault && (
+                <div className={cn("flex items-center gap-2", MODEL_ROW_ACTIONS)}>
+                  <SkeletonBadge />
+                  <div className={MODEL_ROW_MENUS}>
+                    <Skeleton className="size-7" />
+                    <Skeleton className="size-7" />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
     </Waiting>
   );
 }
@@ -872,9 +987,26 @@ export function PanelTitleBlock() {
  * yet: `PanelLayout`'s rail and page as blocks. Content only — the dialog around
  * it is `OverlayFrame`'s and is already open, so the page replaces this inside
  * the same box instead of opening a second one. Reached only on a cold address,
- * since the shell preloads the overlays on intent.
+ * since the shell preloads the overlays on intent. `children` is the page's own skeleton when
+ * the address names it (a settings page), so its first paint already has the page's shape.
  */
-export function OverlayPanelSkeleton({ list }: { list?: boolean }) {
+export function OverlayPanelSkeleton({ list, children }: { list?: boolean; children?: ReactNode }) {
+  const { pathname } = useLocation();
+  // A settings scope's index is, on a phone, the list of sections; from `md` up it lands on a page.
+  const sectionList = !list && isSettingsIndex(pathname);
+  const page = (
+    <>
+      <PanelTitleBlock />
+      {children ??
+        (list ? (
+          <Waiting>
+            <CollectionBlocks frameless columns />
+          </Waiting>
+        ) : (
+          <SettingsSkeleton />
+        ))}
+    </>
+  );
   return (
     <>
       <aside className="bg-sidebar border-sidebar-border flex w-56 shrink-0 flex-col gap-2 border-r p-3 max-md:hidden">
@@ -882,16 +1014,45 @@ export function OverlayPanelSkeleton({ list }: { list?: boolean }) {
           <Skeleton key={i} className="h-7 w-full" />
         ))}
       </aside>
-      {/* `PanelLayout`'s pane: its band (`py-3` around a `min-h-8` line) leaves 57px above the
-          page, whose title row is `mb-6 min-h-9`. */}
-      <div className="min-w-0 flex-1 p-6 pt-[57px]">
-        <PanelTitleBlock />
-        {list ? (
-          <Waiting>
-            <CollectionBlocks frameless columns />
-          </Waiting>
+      <div className="min-w-0 flex-1 px-6 pb-6">
+        {/* `PanelLayout`'s band, clear of the close control's corner. On a phone it carries the
+            catalogue's kinds as chips, or the settings surface's name (the list's title, a page's
+            way back to it). */}
+        <div
+          className={cn(
+            "-mx-6 flex items-center gap-1.5 overflow-hidden px-6 pr-14",
+            PANEL_BAR_HEIGHT,
+          )}
+          aria-hidden
+        >
+          {list ? (
+            CATALOGUE_KINDS.map((kind) => (
+              <Skeleton key={kind} className="h-8 w-24 shrink-0 rounded-full md:hidden" />
+            ))
+          ) : (
+            <Skeleton className="h-5 w-28 md:hidden" />
+          )}
+        </div>
+        {sectionList ? (
+          <>
+            {/* The settings layout's list of sections: each group's rows. */}
+            <div className="-mt-3 md:hidden" aria-hidden>
+              {Array.from({ length: 2 }, (_, group) => (
+                <div key={group} className="py-3">
+                  <Skeleton className="mb-2 h-3 w-24" />
+                  {Array.from({ length: 5 }, (_, i) => (
+                    <div key={i} className="flex h-11 items-center gap-3 px-2">
+                      <Skeleton className="size-4 shrink-0 rounded-sm" />
+                      <Skeleton className="h-3.5 w-3/5" />
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <div className="max-md:hidden">{page}</div>
+          </>
         ) : (
-          <SettingsSkeleton />
+          page
         )}
       </div>
     </>
@@ -899,16 +1060,14 @@ export function OverlayPanelSkeleton({ list }: { list?: boolean }) {
 }
 
 /**
- * The chat's header actions (`ChatModulePage`): the context tabs (one `size-7` tab per readable
- * pane in a `p-1` list), and for a stored conversation the writer's settings button.
+ * The chat's header actions (`ChatModulePage`), icon buttons 44 px on touch and 32 px under a
+ * mouse: for a stored conversation its « … » (a reader's too), then the context toggle.
  */
 function ChatHeaderActionsBlocks({ conversation }: { conversation: boolean }) {
-  const { can } = usePermissions();
-  const tabs = 1 + Number(canReadRuns(can)) + Number(can("files:read"));
   return (
     <ShellHeaderActions>
-      {conversation && can("chat:write") && <Skeleton className="size-8 rounded-md" />}
-      <Skeleton className="h-8 rounded-md" style={{ width: tabs * 28 + 8 }} />
+      {conversation && <Skeleton className="desktop-pointer:size-8 size-11 rounded-md" />}
+      <Skeleton className="desktop-pointer:size-8 size-11 rounded-md" />
     </ShellHeaderActions>
   );
 }
@@ -972,36 +1131,8 @@ export function ChatConversationSkeleton() {
   );
 }
 
-/**
- * The conversation list's shape, drawn while its permissions and chunk load:
- * the "new conversation" row (the chat's primary action, so it is real, not
- * grey) above a group of row skeletons — what `ChatConversationList` draws: a title line and the
- * space line under it, drawn by the module's own `ConversationRowSkeleton`.
- */
+/** The conversation list's shape while its permissions and chunk load: the module's own. */
 export function ChatSidebarSkeleton() {
   const { t } = useTranslation("chat");
-  return (
-    <>
-      <SidebarGroup className="pb-0">
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton disabled tooltip={t("threads.new")}>
-              <Plus />
-              <span>{t("threads.new")}</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarGroup>
-      <SidebarGroup className="min-h-0 flex-1 group-data-[collapsible=icon]:hidden">
-        <SidebarGroupLabel className="text-sm md:text-xs">{t("threads.title")}</SidebarGroupLabel>
-        <SidebarMenu>
-          {Array.from({ length: 5 }, (_, i) => (
-            <SidebarMenuItem key={i}>
-              <ConversationRowSkeleton />
-            </SidebarMenuItem>
-          ))}
-        </SidebarMenu>
-      </SidebarGroup>
-    </>
-  );
+  return <ConversationListSkeleton newConversation={t("threads.new")} />;
 }

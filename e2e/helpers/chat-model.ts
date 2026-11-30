@@ -8,6 +8,7 @@
 import { createServer } from "node:http";
 import { expect, type Page } from "@playwright/test";
 import type { ApiClient } from "./api-client.ts";
+import { seedGateway } from "./models.ts";
 
 interface ChatCompletionBody {
   model: string;
@@ -77,15 +78,14 @@ export async function withLocalChatModel<T>(
   try {
     const address = provider.address();
     if (!address || typeof address === "string") throw new Error("Expected local provider port");
-    const credential = await apiClient.post("/model-provider-credentials", {
-      providerId: "openai-compatible",
-      api_key: key,
-      base_url_override: `http://127.0.0.1:${address.port}/v1`,
+    // A gateway's endpoint belongs to its configuration; the key joins it.
+    const { configId } = await seedGateway(apiClient, {
+      baseUrl: `http://127.0.0.1:${address.port}/v1`,
+      apiKey: key,
     });
-    expect(credential.status()).toBe(201);
     const model = await apiClient.post("/models", {
       modelId,
-      credentialId: (await credential.json()).id,
+      config_id: configId,
       input,
       cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
     });
@@ -98,10 +98,17 @@ export async function withLocalChatModel<T>(
   }
 }
 
-/** Selects the model in the composer's picker. */
+/** Selects the model from the composer's tools panel (desktop width), which names it after. */
 export async function pickModel(page: Page, modelId: string): Promise<void> {
-  await page.getByTitle("Modèle et génération").click();
-  await page.getByRole("option", { name: new RegExp(modelId) }).click();
+  const trigger = page.getByTestId("composer-settings-trigger");
+  const panel = page.getByTestId("composer-panel");
+  await trigger.click();
+  await panel.getByTestId("composer-panel-model").click();
+  await panel.getByRole("option", { name: new RegExp(modelId) }).click();
+  // A pick closes the panel.
+  await expect(panel).toBeHidden();
+  await trigger.click();
+  await expect(panel.getByTestId("composer-panel-model")).toContainText(modelId);
   await page.keyboard.press("Escape");
-  await expect(page.getByTitle("Modèle et génération")).toHaveText(modelId);
+  await expect(panel).toBeHidden();
 }

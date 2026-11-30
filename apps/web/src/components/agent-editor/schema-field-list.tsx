@@ -240,8 +240,8 @@ function FieldRow({
         <Button
           type="button"
           variant="ghost"
-          size="icon"
-          className="text-muted-foreground size-7 cursor-grab active:cursor-grabbing"
+          size="icon-sm"
+          className="text-muted-foreground desktop-pointer:size-7 cursor-grab active:cursor-grabbing"
           aria-label={t("editor.fieldReorder", { name: field.key })}
           {...attributes}
           {...listeners}
@@ -400,7 +400,7 @@ function FieldModal({
               type="button"
               className="group text-muted-foreground hover:text-foreground flex items-center gap-1 text-sm"
             >
-              <ChevronDown className="size-4 group-data-[state=open]:rotate-180" />
+              <ChevronDown className="size-4 group-data-panel-open:rotate-180" />
               {t("editor.fieldAdvanced")}
             </CollapsibleTrigger>
             <CollapsibleContent className="mt-3 grid gap-4 sm:grid-cols-2">

@@ -55,6 +55,7 @@ import { JsonPathSyntaxError, parseJsonPath } from "@appstrate/afps-shared/jsonp
 import { variableRefs } from "@appstrate/afps-shared/connection-variables";
 import { loginBlockIssues, type LoginBlockView } from "@appstrate/afps-shared/runtime-expression";
 import { z } from "zod";
+import { SCOPE_TOKEN_RE } from "./www-authenticate.ts";
 import { isToolsWildcard, TOOLS_WILDCARD, type ManifestIntegrationEntry } from "./dependencies.ts";
 import {
   getMcpServerWorkspaceMount,
@@ -84,6 +85,38 @@ const TEMPLATE_SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
  * (the raw key when short, otherwise a stable bounded alias).
  */
 export const API_META_KEY = "dev.appstrate/api";
+
+export const OAUTH_META_KEY = "dev.appstrate/oauth";
+export const AUTH_META_KEY = "dev.appstrate/auth";
+export const CONNECT_META_KEY = "dev.appstrate/connect";
+const authMetaSchema = z.object({ required: z.boolean().optional() });
+const oauthMetaSchema = z.object({
+  scope_separator: z.string().optional(),
+  refresh_token_issuance: z.string().optional(),
+});
+const connectMetaSchema = z.object({
+  tool: z.string().optional(),
+  run_at: z.enum(["link", "run-start"]).optional(),
+  reauth_on: z.array(z.int()).optional(),
+  produces: z.array(z.string()).optional(),
+  persist_login_secret: z.boolean().optional(),
+});
+
+function metaValue(owner: unknown, key: string): unknown {
+  return isPlainObject(owner) && isPlainObject(owner._meta) ? owner._meta[key] : undefined;
+}
+
+export function appstrateAuthRequired(auth: unknown): boolean {
+  return authMetaSchema.safeParse(metaValue(auth, AUTH_META_KEY)).data?.required === true;
+}
+
+export function getAppstrateOAuthMeta(auth: unknown) {
+  return oauthMetaSchema.safeParse(metaValue(auth, OAUTH_META_KEY)).data;
+}
+
+export function getAppstrateConnectMeta(connect: unknown) {
+  return connectMetaSchema.safeParse(metaValue(connect, CONNECT_META_KEY)).data;
+}
 
 const APPSTRATE_META_NAMESPACE = API_META_KEY.slice(0, API_META_KEY.indexOf("/") + 1);
 
@@ -303,8 +336,8 @@ export interface AuthManifestIssue {
   message: string;
 }
 
-/** One OAuth scope, an RFC 6749 §3.3 `scope-token`: space-joined, one holding a space reads as several. */
-export const SCOPE_TOKEN_RE = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
+export { SCOPE_TOKEN_RE };
+/** One OAuth scope token (RFC 6749 §3.3). */
 export const scopeTokenSchema = z
   .string()
   .regex(SCOPE_TOKEN_RE, "must be one OAuth scope token (RFC 6749 §3.3)");
@@ -470,6 +503,24 @@ export const integrationManifestSchema = afpsIntegrationManifestSchema.superRefi
   }
 
   for (const [authKey, auth] of Object.entries(auths)) {
+    for (const [owner, key, schema, path] of [
+      [auth, AUTH_META_KEY, authMetaSchema, []],
+      [auth, OAUTH_META_KEY, oauthMetaSchema, []],
+      [auth.connect, CONNECT_META_KEY, connectMetaSchema, ["connect"]],
+    ] as const) {
+      const value = metaValue(owner, key);
+      if (value === undefined) continue;
+      const parsed = schema.safeParse(value);
+      if (!parsed.success) {
+        for (const issue of parsed.error.issues) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["auths", authKey, ...path, "_meta", key, ...issue.path],
+            message: issue.message,
+          });
+        }
+      }
+    }
     // (1) authorized_uris non-empty unless allow_all_uris.
     const authorizedUris = auth.authorized_uris ?? [];
     if (authorizedUris.length === 0 && auth.allow_all_uris !== true) {
@@ -1079,7 +1130,9 @@ export function apiUploadToolNameFor(apiCallToolName: string): string {
  * For any other source these names are the base of the catalog
  * {@link resolveIntegrationToolCatalog} resolves.
  */
-export function getDeclaredToolNames(manifest: IntegrationManifest): string[] {
+export function getDeclaredToolNames(
+  manifest: Pick<IntegrationManifest, "tools_policy">,
+): string[] {
   return manifest.tools_policy ? Object.keys(manifest.tools_policy) : [];
 }
 
@@ -1142,19 +1195,7 @@ export function manifestAuthKeySet(
  * the parsed manifest (AFPS allows open `_meta` on auth objects).
  */
 export function manifestHasRequiredAuth(manifest: IntegrationManifest | null | undefined): boolean {
-  const auths = manifest?.auths ?? {};
-  for (const auth of Object.values(auths)) {
-    const meta =
-      auth && typeof auth === "object" ? (auth as Record<string, unknown>)._meta : undefined;
-    const block =
-      meta && typeof meta === "object"
-        ? (meta as Record<string, unknown>)["dev.appstrate/auth"]
-        : undefined;
-    const required =
-      block && typeof block === "object" ? (block as Record<string, unknown>).required : undefined;
-    if (required === true) return true;
-  }
-  return false;
+  return Object.values(manifest?.auths ?? {}).some(appstrateAuthRequired);
 }
 
 /**
@@ -1301,9 +1342,10 @@ export function resolveIntegrationToolCatalog(
   return out;
 }
 
-function hiddenToolNames(
+/** Names the platform withholds from every surface: `hidden_tools`, connect primitives, hidden uploads. */
+export function hiddenToolNames(
   integration: IntegrationManifest,
-  apiCallConfigs: readonly ApiCallConfig[],
+  apiCallConfigs: readonly ApiCallConfig[] = getApiCallConfigs(integration),
 ): Set<string> {
   const hidden = new Set<string>([
     ...(integration.hidden_tools ?? []),
@@ -1446,7 +1488,7 @@ function unexposedDefaultTools(manifest: IntegrationManifest): {
   const catalog = new Set(
     resolveIntegrationToolCatalog({ integration: manifest }).map((e) => e.name),
   );
-  const hidden = hiddenToolNames(manifest, getApiCallConfigs(manifest));
+  const hidden = hiddenToolNames(manifest);
   return [...new Set(defaults)]
     .filter((name) => hidden.has(name) || (catalogIsKnown && !catalog.has(name)))
     .map((name) => ({
@@ -1750,7 +1792,12 @@ export interface AgentIntegrationScopeError {
   /** Dotted JSON path into the agent manifest (`integrations.<id>.<field>`). */
   field: string;
   /** Stable machine-readable code consumed by route layer / UI. */
-  code: "unknown_tool" | "scope_not_in_catalog" | "wildcard_not_authorized" | "invalid_format";
+  code:
+    | "unknown_tool"
+    | "tool_definition_changed"
+    | "scope_not_in_catalog"
+    | "wildcard_not_authorized"
+    | "invalid_format";
   /** Human-readable detail for surfaces that don't translate `code`. */
   message: string;
 }
@@ -1765,14 +1812,21 @@ export interface AgentIntegrationScopeError {
  * the sparse `tools_policy` table (the resolver falls back to its keys).
  *
  * Default semantics:
- *   - Empty resolved catalog → no tool validation (caller is responsible
- *     for surfacing "no exposable tools").
+ *   - A catalog that allows undeclared tools (`allow_undeclared_tools`) → no
+ *     tool-name validation: the server's own listing is the authority. A
+ *     closed catalog refuses any name it neither declares nor has approved,
+ *     including every name when it declares nothing.
+ *   - `options.approvedTools`: names the space or the organization approved; they count as known, except a hidden
+ *     name ({@link hiddenToolNames}). `options.withheldTools`: names approved only at a definition
+ *     the server moved past; refused as `tool_definition_changed` on an open or a closed catalog,
+ *     declared or not.
  *   - No `scope_catalog` on any auth → any scope accepted (the IdP is the
  *     ultimate authority at consent time).
  */
 export function validateAgentIntegrationScopes(
   selection: Pick<ManifestIntegrationEntry, "id" | "tools" | "scopes">,
   integrationManifest: IntegrationManifest,
+  options?: { approvedTools?: readonly string[]; withheldTools?: readonly string[] },
 ): AgentIntegrationScopeError[] {
   const errors: AgentIntegrationScopeError[] = [];
 
@@ -1790,13 +1844,29 @@ export function validateAgentIntegrationScopes(
       });
     }
   } else if (selection.tools && selection.tools.length > 0) {
-    const catalog = resolveIntegrationToolCatalog({
-      integration: integrationManifest,
-    });
-    if (catalog.length > 0) {
-      const allowed = new Set(catalog.map((e) => e.name));
-      for (const tool of selection.tools) {
-        if (allowed.has(tool)) continue;
+    // AFPS §7.1: a `local` or `none` source declaring no tools has no catalog to check against;
+    // a remote source, or one of unknown kind, declaring none is a closed empty catalog.
+    const catalog = resolveIntegrationToolCatalog({ integration: integrationManifest });
+    const sourceKind = getIntegrationSourceKind(integrationManifest);
+    const catalogIsEmptyAdvisory =
+      (sourceKind === "local" || sourceKind === "none") && catalog.length === 0;
+    const hidden = hiddenToolNames(integrationManifest);
+    const allowed =
+      !allowsUndeclaredTools(integrationManifest) && !catalogIsEmptyAdvisory
+        ? new Set([
+            ...catalog.map((e) => e.name),
+            ...(options?.approvedTools ?? []).filter((name) => !hidden.has(name)),
+          ])
+        : null;
+    const withheld = new Set(options?.withheldTools ?? []);
+    for (const tool of selection.tools) {
+      if (withheld.has(tool)) {
+        errors.push({
+          field: `integrations_configuration.${selection.id}.tools`,
+          code: "tool_definition_changed",
+          message: `The definition of tool "${tool}" of integration ${selection.id} changed since it was approved: it must be approved again before it can be selected`,
+        });
+      } else if (allowed && !allowed.has(tool)) {
         errors.push({
           field: `integrations_configuration.${selection.id}.tools`,
           code: "unknown_tool",
@@ -1844,6 +1914,13 @@ export function validateAgentIntegrationScopes(
 /** Cap on the connections one declared integration binds in a run, enforced at every write. */
 export const MAX_CONNECTIONS_PER_INTEGRATION = 20;
 
+/** `account_id` of an identity-less connection (`extractIdentity` found no claim). */
+export const PLACEHOLDER_ACCOUNT_ID = "default";
+
+export function displayAccountId(accountId: string | null | undefined): string | null {
+  return accountId && accountId !== PLACEHOLDER_ACCOUNT_ID ? accountId : null;
+}
+
 /**
  * Per-integration connection picks on `runs.connection_overrides` and
  * `package_schedules.connection_overrides` — the resolver's launch-override layer.
@@ -1865,7 +1942,7 @@ export const CONNECTION_RESOLUTION_SOURCES = [
 /** The cascade layer that bound a set — drives the audit + UI badge. */
 export type ConnectionResolutionSource = (typeof CONNECTION_RESOLUTION_SOURCES)[number];
 
-/** How an `insufficient_scopes` item clears (`ResolutionFieldError.remedy`). */
+/** How to resolve insufficient scopes or replace a connection with no comparable account identity. */
 export const INSUFFICIENT_SCOPES_REMEDIES = [
   "new_connection",
   "upgrade_or_new",
@@ -2001,6 +2078,8 @@ export interface ConnectionCandidate {
 
 /** One unresolved integration plus structured detail. */
 export interface ConnectionResolutionError {
+  /** The binding to change when an in-place renewal cannot identify the existing account. */
+  remedy?: InsufficientScopesRemedy;
   integrationId: string;
   code: ConnectionResolutionErrorCode;
   /** Pickable on `must_choose_connection`. */

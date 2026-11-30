@@ -99,10 +99,10 @@ export function auditDiff(
 }
 
 /**
- * In-flight audit inserts. A caller that must not wait for the insert on its
- * response path (the MCP router — every chat tool call goes through it) hands
- * the promise to `trackAudit` instead of awaiting it; graceful shutdown then
- * `drainAudits` so a process recycle still flushes the trail. Same shape as
+ * In-flight audit inserts and other work a response does not wait for (tool-review notifications).
+ * A caller that must not wait for the insert on its response path (the MCP router, through which
+ * every chat tool call goes) hands the promise to `trackAudit` instead of awaiting it; graceful
+ * shutdown then `drainAudits` so a process recycle still flushes the trail. Same shape as
  * `packages/module-chat/src/inflight.ts` for chat turns.
  */
 const inFlightAudits = createInFlightRegistry();
@@ -144,14 +144,15 @@ export function drainAudits(timeoutMs: number): Promise<{ pending: number; drain
  * writes, so the space read here is already the resource's. A module route
  * enters through `enterSpaceContext`, which sets `space` but leaves `spaceId`
  * (the credential's) alone — hence `space` first. `spaceIdOverride` is for an
- * event about a space the request never entered (a connection shared into it).
+ * event about a space the request never entered (a connection shared into it),
+ * or null when the event belongs to the organization.
  *
  * Under a role preview the persona goes into `after.viewAs`; the actor stays
  * the administrator, which is who they were.
  */
 export async function recordAuditFromContext(
   c: Context<AppEnv>,
-  input: ContextAuditInput & { orgIdOverride?: string; spaceIdOverride?: string },
+  input: ContextAuditInput & { orgIdOverride?: string; spaceIdOverride?: string | null },
 ): Promise<void> {
   const { orgIdOverride, spaceIdOverride, ...auditInput } = input;
   await recordAuditsFromContext(c, [auditInput], { orgIdOverride, spaceIdOverride });
@@ -161,7 +162,7 @@ export async function recordAuditFromContext(
 export async function recordAuditsFromContext(
   c: Context<AppEnv>,
   inputs: ContextAuditInput[],
-  overrides: { orgIdOverride?: string; spaceIdOverride?: string } = {},
+  overrides: { orgIdOverride?: string; spaceIdOverride?: string | null } = {},
 ): Promise<void> {
   const orgId = overrides.orgIdOverride ?? c.get("orgId");
   if (!orgId || inputs.length === 0) return;
@@ -184,7 +185,10 @@ export async function recordAuditsFromContext(
   }
 
   const persona = c.get("viewAs");
-  const spaceId = overrides.spaceIdOverride ?? c.get("space")?.id ?? c.get("spaceId") ?? null;
+  const spaceId =
+    overrides.spaceIdOverride === undefined
+      ? (c.get("space")?.id ?? c.get("spaceId") ?? null)
+      : overrides.spaceIdOverride;
   const meta = requestAuditMeta(c);
   await recordAudit(
     inputs.map((input) => ({

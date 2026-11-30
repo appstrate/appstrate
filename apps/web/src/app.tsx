@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, Suspense, type ReactNode } from "react";
+import { useEffect, Suspense, type CSSProperties, type ReactNode } from "react";
+import { cn } from "@appstrate/ui/cn";
 import { Routes, Route, Outlet, useLocation, useSearchParams, Navigate } from "react-router-dom";
 import { PackageIndexPage } from "./pages/package-index";
-import { DashboardPage } from "./pages/dashboard";
+import { DashboardRoute, HomePage, HomeSkeleton } from "./pages/home-page";
 import { InviteAcceptPage } from "./pages/invite-accept";
 import { LoginPage } from "./pages/login";
 import { RegisterPage } from "./pages/register";
@@ -34,10 +35,12 @@ import {
   DashboardSkeleton,
   FormPageSkeleton,
   ListPageSkeleton,
+  FileReaderSkeleton,
   NotificationDetailSkeleton,
   OverlayPanelSkeleton,
   PackageDetailSkeleton,
   RunDetailSkeleton,
+  ModelsPageSkeleton,
   ScheduleDetailSkeleton,
   SettingsSkeleton,
   SettingsTableSkeleton,
@@ -53,8 +56,15 @@ import { useOrg } from "./hooks/use-org";
 import { useGlobalRunSync } from "./hooks/use-global-run-sync";
 import { useSpaceResolver } from "./hooks/use-current-space";
 import { useOverviewRules } from "./hooks/use-overview-mode";
+import { useHome, useStudioReach } from "./hooks/use-can-reach";
 import { NotFoundPage, RouteGate } from "./components/route-gate";
-import { useChatSidebarStore, useSidebarStore } from "./stores/sidebar-store";
+import { routeOf } from "./lib/route-match";
+import {
+  sidebarWidthCss,
+  useChatSidebarStore,
+  useSidebarStore,
+  useSidebarWidthStore,
+} from "./stores/sidebar-store";
 import { Spinner } from "@appstrate/ui/components/spinner";
 import { HostedConnectPage } from "./pages/hosted-connect";
 import { SidebarInset, SidebarProvider } from "@appstrate/ui/components/sidebar";
@@ -104,7 +114,6 @@ const NotificationDetailPage = lazyPage(
   () => import("./pages/notification-detail"),
   "NotificationDetailPage",
 );
-const SkillsPage = lazyPage(() => import("./pages/skills-page"), "SkillsPage");
 const IntegrationsPage = lazyPage(() => import("./pages/integrations-page"), "IntegrationsPage");
 const IntegrationDetailPage = lazyPage(
   () => import("./pages/integration-detail"),
@@ -270,7 +279,8 @@ const authCallbackRoute = (
  * (`lib/route-access.ts`): a route without one, or one without a page, fails to compile.
  */
 const PAGES: Record<RoutePath, ReactNode> = {
-  "/": <DashboardPage />,
+  "/": <HomePage />,
+  "/dashboard": <DashboardRoute />,
   "/agents": <PackageIndexPage type="agent" />,
   "/agents/:scope/:name": <UnifiedPackageDetailPage type="agent" />,
   "/agents/:scope/:name/:version": <UnifiedPackageDetailPage type="agent" />,
@@ -281,7 +291,7 @@ const PAGES: Record<RoutePath, ReactNode> = {
   "/schedules": <SchedulesListPage />,
   "/schedules/:id": <ScheduleDetailPage />,
   "/notifications/:id": <NotificationDetailPage />,
-  "/skills": <SkillsPage />,
+  "/skills": <PackageIndexPage type="skill" />,
   "/skills/:scope/:name": <UnifiedPackageDetailPage type="skill" />,
   "/skills/:scope/:name/:version": <UnifiedPackageDetailPage type="skill" />,
   "/integrations": <IntegrationsPage />,
@@ -385,7 +395,10 @@ const SETTINGS_TABLES: Partial<
 function skeletonOf(path: RoutePath): ReactNode {
   const table = SETTINGS_TABLES[path];
   if (table !== undefined) return <SettingsTableSkeleton {...table} />;
-  if (path === "/") return <DashboardSkeleton />;
+  if (path === "/") return <HomeSkeleton />;
+  if (path === "/dashboard") return <DashboardSkeleton />;
+  if (path === "/org-settings/models") return <ModelsPageSkeleton />;
+  if (path === "/preferences/models") return <ModelsPageSkeleton withDefault={false} />;
   if (inLayout(path)) return <SettingsSkeleton />;
   if (isOverlayPath(path)) return <OverlayPanelSkeleton list />;
   if (path === "/chat/:conversationId") return <ChatConversationSkeleton />;
@@ -394,6 +407,7 @@ function skeletonOf(path: RoutePath): ReactNode {
   if (path === "/agents/:scope/:name/runs/:runId") return <RunDetailSkeleton />;
   if (path === "/schedules/:id") return <ScheduleDetailSkeleton />;
   if (path === "/notifications/:id") return <NotificationDetailSkeleton />;
+  if (path === "/files/:fileId") return <FileReaderSkeleton />;
   const packageType = DETAIL_PACKAGE_TYPE.find(([prefix]) => path.startsWith(prefix))?.[1];
   if (packageType && path.includes("/:")) return <PackageDetailSkeleton type={packageType} />;
   const page = LIST_PAGE[path];
@@ -405,6 +419,15 @@ function skeletonOf(path: RoutePath): ReactNode {
       views={page?.views}
     />
   );
+}
+
+/** A settings layout's wait drawn as the page the address opens on (its index: fields). */
+function SettingsLandingSkeleton() {
+  const landing = routeOf(useLocation().pathname);
+  if (!landing || !inLayout(landing) || (LAYOUTS as readonly RoutePath[]).includes(landing)) {
+    return <SettingsSkeleton />;
+  }
+  return <>{skeletonOf(landing)}</>;
 }
 
 function pageRoute(path: RoutePath) {
@@ -428,7 +451,7 @@ function layoutRoute(layout: LayoutPath) {
       key={layout}
       path={layout}
       element={
-        <RouteGate path={layout} pending={<SettingsSkeleton />}>
+        <RouteGate path={layout} pending={<SettingsLandingSkeleton />}>
           {PAGES[layout]}
         </RouteGate>
       }
@@ -458,8 +481,23 @@ function MainLayout({ search }: { search: string }) {
   const studioSidebar = useSidebarStore();
   const chatSidebar = useChatSidebarStore();
   const { pathname } = useLocation();
-  const product = isUnder(pathname, "/chat") ? "chat" : "studio";
-  const sidebar = product === "chat" ? chatSidebar : studioSidebar;
+  const { features } = useAppConfig();
+  const home = useHome();
+  const studio = useStudioReach();
+  // `/` only sends the reader home: it is framed as the chat while it leads there or may still.
+  const product =
+    isUnder(pathname, "/chat") ||
+    (pathname === "/" && features.chat && (home === "chat" || home === "pending"))
+      ? "chat"
+      : "studio";
+  // Without the Studio, a page outside the chat (a file, a notification, a refusal) keeps the
+  // chat's navigation, the only one the reader has.
+  const navProduct = product === "chat" || (home === "chat" && !studio) ? "chat" : "studio";
+  const sidebar = navProduct === "chat" ? chatSidebar : studioSidebar;
+  // The sidebar is resizable on desktop in both products (`SidebarResizeHandle`); a phone's drawer
+  // sets its own width over this one.
+  const sidebarWidth = useSidebarWidthStore((state) => state.width);
+  const resizing = useSidebarWidthStore((state) => state.dragging);
   useSpaceResolver(search);
   useOverviewRules();
   useGlobalRunSync();
@@ -470,13 +508,15 @@ function MainLayout({ search }: { search: string }) {
       <SidebarProvider
         open={sidebar.open}
         onOpenChange={sidebar.setOpen}
-        className={
-          product === "chat"
-            ? `relative min-h-0 overflow-hidden ${KEYBOARD_VIEWPORT_CLASS}`
-            : undefined
-        }
+        style={{ "--sidebar-width": sidebarWidthCss(sidebarWidth) } as CSSProperties}
+        className={cn(
+          product === "chat" && `relative min-h-0 overflow-hidden ${KEYBOARD_VIEWPORT_CLASS}`,
+          // While dragged, the sidebar's gap and frame (both `[data-side] > div`) follow the
+          // pointer instead of easing toward it.
+          resizing && "[&>[data-side]>div]:transition-none",
+        )}
       >
-        <AppSidebar product={product} />
+        <AppSidebar product={navProduct} />
         {/* Studio: the scroll lives HERE, not on an inner div (which would narrow the content
             by the scrollbar width and misalign it with the header). Chat owns its height. */}
         <SidebarInset
@@ -489,12 +529,11 @@ function MainLayout({ search }: { search: string }) {
           <ShellHeader />
           {/* Must stay visible on every route, permission-denied pages included. */}
           <ViewAsBanner />
-          {/* Full-bleed surfaces opt out with `data-full-bleed` on their root. */}
           <div
             className={
               product === "chat"
                 ? "flex min-h-0 min-w-0 flex-1 *:flex-1"
-                : "max-w-page px-gutter mx-auto w-full pt-8 pb-18 has-[[data-full-bleed]]:max-w-none has-[[data-full-bleed]]:p-0"
+                : "max-w-page px-gutter mx-auto w-full pt-8 pb-18"
             }
           >
             <ErrorBoundary resetKey={pathname}>
@@ -712,7 +751,13 @@ export function App() {
                     {flatPaths(true).map(pageRoute)}
                     <Route
                       element={
-                        <Suspense fallback={<OverlayPanelSkeleton />}>
+                        <Suspense
+                          fallback={
+                            <OverlayPanelSkeleton>
+                              <SettingsLandingSkeleton />
+                            </OverlayPanelSkeleton>
+                          }
+                        >
                           <UnifiedSettingsLayout />
                         </Suspense>
                       }

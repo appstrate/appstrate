@@ -18,29 +18,13 @@
   }
 }
 
-/* One field stays mounted as the tools expand. In short landscape viewports Send
-   shares the editable line that Safari pans into view above its accessory bar. */
-@utility chat-composer-grid {
-  @apply grid items-center gap-x-2 gap-y-1;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-areas: "input input input" "tools model send";
-
-  @media (width < 48rem) {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    &:has([data-composer-chip]) {
-      grid-template-areas: "input input input" "tools tools tools" ". model send";
-    }
-  }
-  @media (pointer: coarse) and (orientation: landscape) and (max-height: 32rem) {
-    &,
-    &:has([data-composer-chip]) {
-      grid-template-areas: "input input send" "tools model model";
-    }
-  }
-  @media (width < 48rem) {
-    &[data-rest] {
-      grid-template-areas: "tools input send";
-    }
+/* A wide but short touch screen (a phone turned sideways, a tablet with its keyboard up): from `md`
+   the composer gives the field a line of its own, which Safari pans into view above its accessory
+   bar while Send stays on the line below, so Send joins the field's line. Width and height, never
+   `orientation`: that one compares the viewport's sides, and an upright phone's keyboard flips it. */
+@custom-variant md-short {
+  @media (width >= 48rem) and (height <= 32rem) and (pointer: coarse) {
+    @slot;
   }
 }
 
@@ -224,9 +208,11 @@
   --border: oklch(0.28 0.005 286);
   --input: oklch(0.28 0.005 286);
   --ring: oklch(0.68 0.17 262);
+  --destructive: oklch(0.75 0.15 29.7);
+  --destructive-foreground: oklch(0.145 0.004 286);
   --success: oklch(0.7 0.14 153);
   --warning: oklch(0.78 0.13 77);
-  --canvas: oklch(0.145 0.004 286);
+  --canvas: oklch(0.125 0.004 286);
   --spark: oklch(0.72 0.16 38);
   --spark-foreground: oklch(0.145 0.004 286);
   --identity-blue: oklch(0.707 0.165 255);
@@ -367,23 +353,14 @@
   border-radius: 0.5rem;
 }
 
-/* Dialogs and sheets stack: settings and the catalogue are overlays, and their
-   pages open dialogs of their own. Each portal is a child of `body`, so a later
-   overlay is a sibling of the first one. A nested overlay still dims, so the
-   dialog underneath reads as behind, but lighter: a second `bg-black/80` would
-   turn the margin nearly black. Unlayered on purpose: it must beat the
-   overlay's `bg-black/80` utility. */
-[data-slot="dialog-overlay"] ~ [data-slot="dialog-overlay"] {
-  background-color: rgb(0 0 0 / 0.5);
-}
-
 /* Without scroll-driven animations (Firefox stable), shadcn's `scroll-fade-*`
    falls back to a static fade on both edges, whatever the scroll position,
-   marking edges that hide nothing. No fade there instead: the row just
-   scrolls. Unlayered on purpose, to beat the utility. Matched on the class
+   marking edges that hide nothing. No fade there instead: the row or the
+   list just scrolls. Unlayered on purpose, to beat the utility. Matched on the class
    substring so a variant (`max-md:scroll-fade-x`) is covered too. */
 @supports not (animation-timeline: scroll()) {
-  [class*="scroll-fade-x"] {
+  [class*="scroll-fade-x"],
+  [class*="scroll-fade-y"] {
     --scroll-fade-mask: none;
   }
 }
@@ -480,4 +457,101 @@
 }
 .skeleton-form :is(button, [role="radio"], [role="checkbox"], [role="switch"]) * {
   visibility: hidden;
+}
+
+/* The chat's working indicator (`ThinkingStatus`), the Appstrate spark: four
+   coral balls in a square. The two balls of one diagonal swap places, then
+   the two of the other diagonal, and so on: one pair moves while the other
+   rests, each swap surging and easing out, so the motion never stops, except
+   under reduced motion, where the balls hold still. The shading makes each
+   ball read as a sphere; the motion stays flat. The loop
+   (2.4s) is two swaps of each pair; the second diagonal runs a quarter loop
+   later. `--spark-phase` (a negative delay) keeps the phase across remounts. */
+.spark {
+  position: relative;
+  width: 0.75rem;
+  height: 0.75rem;
+}
+.spark > i {
+  /* Drawn at 12px and scaled to 3px so the shading stays crisp. */
+  position: absolute;
+  top: calc(50% - 6px);
+  left: calc(50% - 6px);
+  width: 12px;
+  height: 12px;
+  scale: 0.25;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 35% 30%,
+    color-mix(in oklab, var(--spark) 45%, white),
+    var(--spark) 55%,
+    color-mix(in oklab, var(--spark) 70%, black)
+  );
+  translate: var(--x) var(--y);
+  animation: spark-swap 2.4s cubic-bezier(0.65, 0, 0.35, 1) var(--spark-phase, 0s) infinite;
+}
+.spark > i:nth-child(1) {
+  --x: -4px;
+  --y: -4px;
+}
+.spark > i:nth-child(2) {
+  --x: 4px;
+  --y: 4px;
+}
+.spark > i:nth-child(3) {
+  --x: 4px;
+  --y: -4px;
+  animation-delay: calc(var(--spark-phase, 0s) - 1.8s);
+}
+.spark > i:nth-child(4) {
+  --x: -4px;
+  --y: 4px;
+  animation-delay: calc(var(--spark-phase, 0s) - 1.8s);
+}
+@keyframes spark-swap {
+  0%,
+  75%,
+  100% {
+    translate: var(--x) var(--y);
+  }
+  25%,
+  50% {
+    translate: calc(var(--x) * -1) calc(var(--y) * -1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spark > i {
+    animation: none;
+  }
+}
+
+/* A chat activity label while what it names is in progress (`ActivityLabel`): a band of the
+   foreground colour sweeps the muted text. Under reduced motion the text is plain. */
+.shimmer-text {
+  background: linear-gradient(
+      90deg,
+      var(--muted-foreground) 35%,
+      var(--foreground) 50%,
+      var(--muted-foreground) 65%
+    )
+    0 0 / 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: shimmer-text 1.6s linear infinite;
+}
+@keyframes shimmer-text {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shimmer-text {
+    background: none;
+    -webkit-text-fill-color: currentColor;
+    animation: none;
+  }
 }

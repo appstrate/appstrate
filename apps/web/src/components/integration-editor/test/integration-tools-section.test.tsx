@@ -6,10 +6,16 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { ApiError } from "../../../api/errors.ts";
-import { i18nReady } from "../../../i18n.ts";
-import { render } from "../../../test/render.tsx";
-import { IntegrationToolsSection } from "../integration-tools-section.tsx";
+import { installThemeEnv } from "../../../test/theme-env.ts";
+
+installThemeEnv();
+
+const { i18nReady } = await import("../../../i18n.ts");
+const { render } = await import("../../../test/render.tsx");
+const { memberSpaceClient, renderInSpace, testSpace } =
+  await import("../../../test/space-context.ts");
+const { $api } = await import("../../../api/client.ts");
+const { IntegrationToolsSection } = await import("../integration-tools-section.tsx");
 
 await i18nReady;
 
@@ -22,7 +28,11 @@ const manifest = {
 describe("IntegrationToolsSection without a saved catalog", () => {
   it("lists the tools the draft declares a policy for, with their scopes", () => {
     const html = render(
-      <IntegrationToolsSection tools={[]} edit={{ manifest, onChange: () => {} }} />,
+      <IntegrationToolsSection
+        packageId="@acme/crm"
+        tools={[]}
+        edit={{ manifest, onChange: () => {} }}
+      />,
     );
     expect(html).toContain("list_issues");
     expect(html).toContain("issues:read");
@@ -30,62 +40,41 @@ describe("IntegrationToolsSection without a saved catalog", () => {
 
   it("offers the wildcard toggle", () => {
     const html = render(
-      <IntegrationToolsSection tools={[]} edit={{ manifest, onChange: () => {} }} />,
+      <IntegrationToolsSection
+        packageId="@acme/crm"
+        tools={[]}
+        edit={{ manifest, onChange: () => {} }}
+      />,
     );
     expect(html).toContain('data-testid="integration-editor-allow-undeclared-tools"');
   });
 });
 
-describe("IntegrationToolsSection sync", () => {
-  const button = 'data-testid="integration-editor-sync-button"';
-  const sync = {
-    run: () => {},
-    isPending: false,
-    error: null,
-    result: {
-      count: 3,
-      warnings: [{ code: "tools_truncated" as const, message: "en" }],
-      docProposed: true,
-    },
-  };
-
-  it("offers the sync, its confirmation and warnings when given", () => {
-    const html = render(
-      <IntegrationToolsSection tools={[]} edit={{ manifest, onChange: () => {} }} sync={sync} />,
+describe("IntegrationToolsSection for a reader who decides for the organization alone", () => {
+  const packageId = "@acme/crm";
+  function renderSection(): string {
+    const queryClient = memberSpaceClient([testSpace("spc_a", ["integrations:read"])]);
+    queryClient.setQueryData(
+      $api.queryOptions("get", "/api/integrations/{packageId}/tool-policy", {
+        params: { path: { packageId }, header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_a" } },
+      }).queryKey,
+      { listed: [{ name: "search", fingerprint: "s", definition: {} }], approvals: [], blocks: [] },
     );
-    expect(html).toContain(button);
-    expect(html).toContain("Synchroniser depuis le serveur");
-    expect(html).toContain("3 outils synchronisés");
-    expect(html).toContain("INTEGRATION.md");
-  });
-
-  it("offers the refusal's candidates when the sync must choose a connection", () => {
-    const candidate = {
-      id: "conn_b",
-      label: "Notion",
-      account_id: "b@acme.test",
-      owned_by_actor: true,
-      needs_reconnection: false,
-      scopes_granted: [],
-      missing_scopes: [],
-    };
-    const error = new ApiError("must_choose_connection", "en", 409, [
-      { field: "integrations.@acme/notion", candidate_connections: [candidate] },
-    ]);
-    const html = render(
+    return renderInSpace(
       <IntegrationToolsSection
-        tools={[]}
-        edit={{ manifest, onChange: () => {} }}
-        sync={{ ...sync, result: null, error }}
+        packageId={packageId}
+        tools={[{ name: "search", status: "pending", origin: "listed", modified: false }]}
+        spacePolicy={{ packageId, review: false, organization: true }}
       />,
+      { queryClient, overview: false },
     );
-    expect(html).toContain('aria-label="Choisir la connexion à utiliser"');
-  });
+  }
 
-  it("offers nothing without it", () => {
-    const html = render(
-      <IntegrationToolsSection tools={[]} edit={{ manifest, onChange: () => {} }} />,
-    );
-    expect(html).not.toContain(button);
+  it("draws the row menu and the organization's approval on the review card, not the space's", () => {
+    const html = renderSection();
+    expect(html).toContain('aria-label="Actions pour search"');
+    expect(html).toContain('aria-label="Approuver search pour l’organisation"');
+    expect(html).not.toContain('aria-label="Approuver search"');
+    expect(html).not.toContain('aria-label="Bloquer search"');
   });
 });

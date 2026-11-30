@@ -209,7 +209,7 @@ Logout also cleans the skill installations recorded as belonging to that profile
 
 This immediately changes the generated source directory, not an already loaded Claude session. Run `claude plugin update appstrate@appstrate`, then start a fresh session to apply the installed copy. The next marketplace sync follows the active profile: deleting the default profile may select another configured profile and install its skills; without a configured profile, the setup plugin remains.
 
-The dashboard's **Devices and apps** preferences page (backed by `GET /api/auth/access-grants`) lets you revoke individual sessions. Org admins can revoke a member's CLI sessions via `GET/DELETE /api/orgs/:orgId/access-grants[/:grantId]` (requires the `access-grants:read|delete` RBAC grant — owners + admins by default), unless the member also belongs to another organization.
+The dashboard's **Apps** preferences page (backed by `GET /api/auth/access-grants`) lets you revoke individual sessions. Org admins can revoke a member's CLI sessions via `GET/DELETE /api/orgs/:orgId/access-grants[/:grantId]` (requires the `access-grants:read|delete` RBAC grant — owners + admins by default), unless the member also belongs to another organization.
 
 ---
 
@@ -378,6 +378,8 @@ All four subcommands respect the global `--profile <name>` flag and talk to `GET
 ---
 
 ### `appstrate code sync`
+
+The first sync from a ledger that identifies an older ZIP or draft ETag backs up the managed directories it is about to replace or remove. The CLI prints their private backup path under its data directory in `skills-sync/backups/`. Retrying the same placement reuses an intact copy. If files change before the retry, both versions are kept.
 
 Materialize the union of skills placed in the spaces you reach in the pinned organization as [Agent Skills](https://agentskills.io/specification) directories on this machine — one Claude Code plugin, and/or the shared skill directories Claude Code and Codex scan directly. The connected Claude Code plugin also configures the organization's Appstrate MCP server, which offers every agent you can run as a prompt (see [Agents](#agents)).
 

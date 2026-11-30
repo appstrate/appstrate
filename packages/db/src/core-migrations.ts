@@ -10,6 +10,7 @@ import { resolve } from "node:path";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
+import { withSessionAdvisoryLock } from "./advisory-lock.ts";
 
 /** Absolute path of the core migration folder (SQL files + `meta/_journal.json`). */
 export const CORE_MIGRATIONS_FOLDER = resolve(import.meta.dir, "../drizzle");
@@ -34,16 +35,11 @@ const MAX_TAGS_LISTED = 10;
 export async function applyCoreMigrations(databaseUrl: string): Promise<void> {
   const client = postgres(databaseUrl, { max: 1, onnotice: () => {} });
   try {
-    await client`SELECT pg_advisory_lock(${String(CORE_MIGRATION_LOCK_KEY)}::bigint)`;
-    try {
-      await migrate(drizzle(client), { migrationsFolder: CORE_MIGRATIONS_FOLDER });
-    } finally {
-      await client`SELECT pg_advisory_unlock(${String(CORE_MIGRATION_LOCK_KEY)}::bigint)`.catch(
-        () => {},
-      );
-    }
+    await withSessionAdvisoryLock(client, CORE_MIGRATION_LOCK_KEY, () =>
+      migrate(drizzle(client), { migrationsFolder: CORE_MIGRATIONS_FOLDER }),
+    );
   } finally {
-    // Also releases the lock if the unlock above failed.
+    // Also releases the lock if its unlock failed.
     await client.end();
   }
 }

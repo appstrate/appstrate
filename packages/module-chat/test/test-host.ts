@@ -9,21 +9,28 @@ import type { ChatHost } from "../src/ui/runtime-context.ts";
 export function testHost(overrides: Partial<ChatHost> = {}): ChatHost {
   return {
     openFile: () => {},
-    downloadFile: () => {},
+    openThreadItem: () => {},
     useFileImageSrc: () => null,
     t: (key) => key,
     can: () => true,
     canIn: () => true,
     actingSpaceIds: [],
     attachTarget: { unavailable: "loading" },
-    personalModelCredentials: true,
+    modelConfigs: [
+      {
+        id: "cfg_test",
+        label: "Anthropic",
+        provided_by: "organization",
+        org_connection: "active",
+      },
+    ],
     modelCredentials: [],
     formatBytes: String,
+    lang: "en",
     onPackagesChanged: () => {},
     renderSpaces: (spaceIds) => spaceIds.join(", "),
     linkInSpace: (path) => path,
     useSpaceLabelOf: () => () => undefined,
-    SpaceChoiceMenu: () => null,
     ...overrides,
   };
 }

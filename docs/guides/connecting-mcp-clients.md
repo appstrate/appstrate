@@ -41,8 +41,9 @@ The `<orgId>` in the URL must be the key's own organization (the dashboard gives
 you the matching command).
 
 - `mcp:read` — connect, `search`, `describe`, and the
-  read-only helpers `read`, `validate_package_file`,
-  `get_runtime_capabilities` and `get_me`.
+  read-only helpers `read` and `get_me`. The package-file helpers
+  `validate_package_file` and `get_runtime_capabilities` come with the grants
+  that use them: importing a package, or composing an inline run.
 - `mcp:invoke` — `invoke_operation` (call an operation). Defence in depth: the
   dispatched operation still enforces its own permission, so an MCP call can
   never exceed what the key could do over REST.
@@ -109,12 +110,14 @@ What happens under the hood:
 > writes alike: there is no default space. `search` alone may omit it: it then
 > searches every space you reach and each item's `granted_in` names the spaces
 > where it is usable, the `space_id` to act with; the result's top-level
-> `searched_spaces` lists the spaces whose agents, skills or integration tools it
-> read (absent when it read none, when `space_id` is named, and on a
+> `searched_spaces` lists the spaces that supplied at least one entry to the
+> result (absent when none did, when `space_id` is named, and on a
 > space-pinned endpoint), and a space whose read was refused, such as a skill
-> archive unavailable there, is named in its section's `unsearched`. The argument's schema lists your
+> archive unavailable there, is named in its section's `unsearched`. When the
+> request names a space or its context designates one, `search` takes its `space_id` too. The argument's schema lists your
 > spaces (name, `spc_…` id, your role there), since clients may truncate the
-> server instructions. Space names are not unique, so every machine field names
+> server instructions; above 12 reachable spaces it gives their count instead and
+> points to `get_me`, a refusal's `accepted` still holding every id. Space names are not unique, so every machine field names
 > a space by its id: `granted_in` in results, and the bracketed ids in the
 > operation index (`createAgent [spc_…]`). Names appear in prose only, such as
 > `Available in: …` on a tool. A `resources/read` of an `appfile://` link needs
@@ -310,19 +313,19 @@ operation each tool dispatches to (for `import_package_file`, the
 guards require today. The package `:write` permissions are `agents:write`,
 `skills:write` and `integrations:write` — any one will do.
 
-| Tool                       | Permission                                                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| -------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_me`                   | `mcp:read`                                                            | Caller identity, org role, and already-connected integrations. **Call this first** — it grounds everything below. Dropped for a client that injects its own caller context.                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `search`                   | `mcp:read`                                                            | Keyword search over every kind you may act on: `operation`, `integration_tool`, `agent`, `skill` (a kind is declared only where its listing is granted). One section per kind, each `{ total, items }`, every item carrying the `id` `describe` takes. The `integration_tool` kind needs the grants of `call_integration_tool` (see below). A kind a search names and may not read in the space is refused; one it does not name is left out. `tag` filters operations and `integration` filters integration tools: alone, each narrows an omitted `kinds` to its kind, and beside `kinds` that exclude it they are `invalid_argument`. |
-| `describe`                 | `mcp:read`                                                            | Definition of one item, by `kind` and `id`: an operation's input schema, an integration tool's schemas and usage, an agent's launch contract at the definition a launch with `version` omitted runs, a skill's frontmatter and files, in the space the call enters.                                                                                                                                                                                                                                                                                                                                                                     |
-| `read`                     | `mcp:read`                                                            | Read one `appfile://` file (its own ACL decides on the row) or one `skill://` skill file, the bytes `resources/read` serves.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `validate_package_file`    | `mcp:read`                                                            | Check an `.afps`/ZIP archive before importing it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `get_runtime_capabilities` | `mcp:read`                                                            | The local MCP server runtimes and manifest templates package authoring works from.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `invoke_operation`         | `mcp:invoke`                                                          | Execute one operation (validated + authorized exactly as the equivalent REST call).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `run_and_wait`             | `mcp:invoke` + `agents:run` + `runs:read` or `runs:read-all`          | **Launch and wait.** Starts an agent run (`kind:"agent"`) or an inline run (`kind:"inline"`) and waits for its outcome (see below).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `list_files`               | `files:read`                                                          | List files visible to the caller (uploads + agent outputs), each with an `appfile://` URI.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `import_package_file`      | `mcp:invoke` + a package `:write` permission; not end-users           | Import a validated archive as a package.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `call_integration_tool`    | `mcp:invoke` + `credential-proxy:call-own` or `credential-proxy:call` | Call an integration tool by its `id`, found with `search`: `{ns}__api_call` (a third-party API, credential injected) or a remote MCP server's `{ns}__{tool}` (see below). Absent in a space that closes direct connection access.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Tool                       | Permission                                                                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| -------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_me`                   | `mcp:read`                                                                | Caller identity, org role, and already-connected integrations. **Call this first** — it grounds everything below. The dashboard chat, whose prompt already states the caller, calls it for a space's connections and agents.                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `search`                   | `mcp:read`                                                                | Keyword search over every kind you may act on: `operation`, `integration_tool`, `agent`, `skill` (a kind is declared only where its listing is granted). One section per kind, each `{ total, items }`, every item carrying the `id` `describe` takes. The `integration_tool` kind needs the grants of `call_integration_tool` (see below). A kind a search names and may not read in the space is refused; one it does not name is left out. `tag` filters operations and `integration` filters integration tools: alone, each narrows an omitted `kinds` to its kind, and beside `kinds` that exclude it they are `invalid_argument`. |
+| `describe`                 | `mcp:read`                                                                | Definition of one item, by `kind` and `id`, or of up to 10 items of one kind, by `ids` (`{ kind, usage?, items }`, a refused item marked `isError` without failing the others): an operation's input schema, an integration tool's schemas and usage, an agent's launch contract at the definition a launch with `version` omitted runs, a skill's frontmatter and files, in the space the call enters.                                                                                                                                                                                                                                 |
+| `read`                     | `mcp:read`                                                                | Read one `appfile://` file (its own ACL decides on the row) or one `skill://` skill file, the bytes `resources/read` serves.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `validate_package_file`    | `mcp:invoke` plus `import_package_file`'s grants, or an inline run's      | Check an `.afps`/ZIP archive before importing it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `get_runtime_capabilities` | `run_and_wait` with `kind:"inline"` (`agents:write` on top of its grants) | The local MCP server runtimes and manifest templates package authoring works from.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `invoke_operation`         | `mcp:invoke`                                                              | Execute one operation (validated + authorized exactly as the equivalent REST call).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `run_and_wait`             | `mcp:invoke` + `agents:run` + `runs:read` or `runs:read-all`              | **Launch and wait.** Starts an agent run (`kind:"agent"`) or an inline run (`kind:"inline"`) and waits for its outcome (see below).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `list_files`               | `files:read`                                                              | List files visible to the caller (uploads + agent outputs), each with an `appfile://` URI.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `import_package_file`      | `mcp:invoke` + a package `:write` permission; not end-users               | Import a validated archive as a package.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `call_integration_tool`    | `mcp:invoke` + `credential-proxy:call-own` or `credential-proxy:call`     | Call an integration tool by its `id`, found with `search`: `{ns}__api_call` (a third-party API, credential injected) or a remote MCP server's `{ns}__{tool}` (see below). Absent in a space that closes direct connection access.                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 `run_and_wait` needs both halves because it launches AND polls the run back
 under your own credentials: `agents:run` without a run-read permission would
@@ -409,11 +412,12 @@ role. Runs keep their connections there:
   can call, under `integration_tools`. A search whose `kinds` does not list that
   kind (an `integration` alone included) reads remote servers' catalogs from the cache only: no
   server is contacted, no credential sent, no call journaled; a catalog not yet
-  cached lists its tools by declared name (`catalog_unreadable: true`) and the
-  integration is named in `uncached`. Listing the kind in `kinds` reads
-  cold catalogs from their servers, as described below. The REST route takes
-  the same choice as `catalogs=live|cached` (default `live`) and answers
-  `uncached` too. `describe` with `kind: "integration_tool"` and a tool's `id`
+  cached lists its tools by declared name (`catalog_unreadable: true`).
+  Without query keywords, `uncached` names all integrations whose catalogs were missing.
+  With keywords, it names those whose package ID matches or whose tools appear in the
+  results. The `note` counts the remaining integrations. Listing the kind in `kinds`
+  reads cold catalogs from their servers. The REST route takes `catalogs=live|cached`
+  (default `live`) and lists all cache misses in `uncached` for a cache-only request. `describe` with `kind: "integration_tool"` and a tool's `id`
   returns its `input_schema`, `output_schema`, `usage` and reached `connections`. A tool is named
   `{ns}__api_call`, or `{ns}__api_call__{auth}` when several auths of the
   integration expose it, `{ns}` being the package id in snake case, cut at 20
@@ -436,8 +440,9 @@ role. Runs keep their connections there:
   its own `granted_in`. `note` says when more tools match than `limit`
   shows, and when a remote server's catalog was read incomplete (it lists more
   than 500 tools over 20 pages, or more than 512 KiB of descriptors): the
-  listing's `truncated_catalogs` gives the tools read, `listed_tools`, and a
-  tool the server lists after those is not offered.
+  REST listing's `truncated_catalogs` gives the number of tools read in that space
+  (`listed_tools`). For an integration with truncated catalogs in several spaces,
+  the MCP note includes the count if they agree. Otherwise it says the count varies by space.
   `not_ready`, apart from the tools and present when not empty, lists the
   integrations active in the space you have no usable connection of and that
   offer a tool outside a run (an `api_call` tool, or a remote server's: an
@@ -457,7 +462,11 @@ role. Runs keep their connections there:
   `authorized_uris` or egress refusal, or the server refusing the connection's
   credential: `upstream_credential_rejected`), each with that `refusal`: their typed tools are
   missing until it is cleared, and calling one returns that refusal. Tools,
-  `not_ready` and `unlisted` all come from `GET /api/credential-proxy/tools`.
+  `not_ready` and `unlisted` all come from `GET /api/credential-proxy/tools`,
+  which also lists the tools' integrations once each (`integrations`:
+  `integration_package_id`, `display_name`, and `icon` when the manifest
+  declares one) and a remote tool's sanitised `title`; its full shape is in
+  `docs/architecture/INTEGRATIONS_RUNTIME.md`.
   `connections` lists what a call would accept: per connection, the
   `connection_id` to pass, `label`, `auth_key`, `scopes_granted`, `owned_by_actor`
   (`false` for another member's), the `authorized_uris` a target must match,
@@ -574,11 +583,15 @@ role. Runs keep their connections there:
   within 45 s `upstream_timeout` (the tool may have run), the server refusing
   the connection's credential `upstream_credential_rejected` (`upstream_status`,
   and `credential.status` `needs_reconnection` when the connection is now
-  flagged for its owner to reconnect), any other server fault `bad_gateway`. The
-  server's tool annotations are not relayed: `call_integration_tool` stays
-  annotated destructive and open-world; `search` and `describe` are annotated
-  open-world and not read-only wherever they declare the `integration_tool`
-  kind, read-only otherwise.
+  flagged for its owner to reconnect), any other server fault `bad_gateway`. Of
+  the server's descriptor, only its display name is relayed: `title`, else
+  `annotations.title`, with hidden Unicode and control characters stripped and
+  cut at 512 bytes, as the listing's `title` and a call's presentation `title`
+  (see "Showing a call" below). Its behaviour hints (`readOnlyHint`,
+  `destructiveHint`, …) are not: `call_integration_tool` stays annotated
+  destructive and open-world; `search` and `describe` are annotated open-world
+  and not read-only wherever they declare the `integration_tool` kind,
+  read-only otherwise.
 - **Rate limit.** Each route has its own bucket, at the proxy's per-minute
   rate: a search counts one request against `GET /api/credential-proxy/tools`;
   a call counts one there too (it resolves the tool by name), then each request
@@ -678,3 +691,49 @@ declares a non-empty `output.schema`.
 Streaming/SSE operations (live logs, realtime) cannot be called through
 `invoke_operation` — use `run_and_wait`, fetch logs, or poll instead. Nor can
 the credential proxy: use `call_integration_tool`.
+
+### Showing a call
+
+Display data for a client that draws tool calls. None of it changes a
+result's `content`; the schema is `toolPresentationSchema` in
+`@appstrate/core/mcp-presentation`, read with `readToolPresentation`.
+
+- **Icons.** Every tool in `tools/list` carries `icons` (MCP `Tool.icons`): two
+  inline `data:image/svg+xml` icons, `theme: "light"` and `theme: "dark"`.
+  Nothing is fetched.
+- **Lookups.** A tool whose calls only look things up declares the standard
+  `readOnlyHint: true`; `search` and `describe` declaring the `integration_tool`
+  kind add `openWorldHint: true` (they may read a third-party catalog).
+  `isLookupTool` reads `readOnlyHint` alone.
+- **Presentation.** A result carries `_meta["dev.appstrate/presentation"]`
+  when the server knows more of the call than its tool's descriptor, a failed
+  call's included (a tool that fails unexpectedly answers `isError` with the
+  error's message, not a JSON-RPC error). It always has a `call` field naming
+  the kind of call, and carries only that kind's fields; a client switches on
+  `call`, never on a tool's name. A result from another server has no such
+  entry, and one without `call` is malformed (`readToolPresentation` answers
+  `undefined`):
+  - `operation` (`invoke_operation`): `method`, its HTTP method; `tag`, its
+    first OpenAPI tag; `subject`, the package its path names by its `agents`,
+    `skills` or `integrations` segment (so a run or schedule operation under
+    `/api/agents/{scope}/{name}` names that agent), whether the operation
+    succeeds or fails: it is what the call aimed at;
+  - `proxied_request` (`call_integration_tool` of an `{ns}__api_call`):
+    `subject`, the integration it reached, its refusal of the arguments
+    included; `method`, that of its one request (none for a batch of several);
+    `requests`, the number of requests its arguments hold (absent when they
+    carry no readable `requests` array);
+  - `remote_tool` (`call_integration_tool` of a remote server's tool): `title`,
+    the server's title for it, else its name there, never the call's
+    arguments; `subject`, the integration;
+  - `search`: `count`, the sum of its sections' `total`, what each kind matched
+    before `limit` (an agent or an integration tool once, an operation you may
+    invoke once, a skill once per space it is listed in); `items`, the distinct
+    agents, skills and integrations its shown items name, at most 8;
+  - `caller` (`get_me`): `subject`, the caller it answered for.
+
+  A `subject` is `{ kind, id, display_name?, icons? }`, `kind` one of `agent`,
+  `skill`, `integration`, `user`. An integration's `icons` are MCP `Icon`s
+  (`{ src, mimeType?, sizes?, theme? }`) a client draws from `src` alone: its
+  manifest image URL or data URI as it is, an Iconify id as its SVG on
+  `api.iconify.design`, an emoji as an inline SVG.

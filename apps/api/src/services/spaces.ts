@@ -39,6 +39,9 @@ import {
   MEMBERSHIP_COLUMNS,
   memberFromJoin,
   membershipOn,
+  PERSONAL_SPACE_DEFAULT_COLUMNS,
+  personalSpaceDefaultOn,
+  psr,
   resolveSpaceRole,
   type SpaceMemberRow,
   type SpaceRoleRef,
@@ -82,9 +85,10 @@ export async function listSpacesForPrincipal(
     overlay ? null : userId,
   );
   const out: Array<{ space: SpaceRow; role: SpaceRoleRef | null }> = [];
-  for (const { space, ...membership } of rows) {
-    const member = overlay ? (overlay.get(space.id) ?? null) : memberFromJoin(membership);
-    const role = resolveSpaceRole(orgRole, space, member, personalOwnerId);
+  for (const row of rows) {
+    const { space } = row;
+    const member = overlay ? (overlay.get(space.id) ?? null) : memberFromJoin(row);
+    const role = resolveSpaceRole(orgRole, space, member, personalOwnerId, row);
     if (!isSpaceVisibleTo(orgRole, space, role)) continue;
     out.push({ space, role });
   }
@@ -188,8 +192,14 @@ async function listVisibleSpaces(
   userId: string | null,
 ) {
   return db
-    .select({ space: spaces, ...MEMBERSHIP_COLUMNS })
+    .select({
+      space: spaces,
+      ...MEMBERSHIP_COLUMNS,
+      ...PERSONAL_SPACE_DEFAULT_COLUMNS,
+    })
     .from(spaces)
+    .innerJoin(organizations, eq(organizations.id, spaces.orgId))
+    .leftJoin(psr, personalSpaceDefaultOn)
     .leftJoin(spaceMembers, membershipOn(userId))
     .leftJoin(spaceRoles, customRoleOn)
     .where(
@@ -648,7 +658,7 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
  * The personal space `userId` owns in `orgId`, or `null` — a pure READ, and the
  * counterpart {@link ensurePersonalSpaceFor} must not be used for.
  *
- * `DELETE …/shares/{target}` is the caller: revoking a share that was never
+ * `DELETE …/shares/{spaceId}` is the caller: revoking a share that was never
  * made must not be the act that brings the recipient's space into existence,
  * and provisioning one there wrote a row on the way to a 404.
  */

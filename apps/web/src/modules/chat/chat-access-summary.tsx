@@ -2,7 +2,7 @@
 
 /**
  * "What can this assistant do for me": the caller's role and a verdict per chat
- * act, as a section of the conversation's Info tab. Lives in the SHELL
+ * act, as a section of the conversation's Info tab, which names it. Lives in the SHELL
  * (everything it reads is host state). A role preview (`X-View-As`) needs no
  * logic here: `/api/orgs` and `/api/spaces` already answer AS the persona; the
  * summary only marks it. The verdicts judge the spaces the conversation acts in, not the working
@@ -32,7 +32,7 @@ import { useViewAs } from "../../stores/view-as-store";
 import {
   accessStanding,
   resolveChatCapabilities,
-  type ActingSpaceGrant,
+  limitedGrants,
   type ResolvedChatCapability,
 } from "./chat-access";
 
@@ -74,18 +74,17 @@ export function ChatAccessSummary({
     workingRole: roleIn(spaceId),
     origin: originSpace ? { name: originSpace.name, role: roleIn(originSpace.id) } : null,
   });
-  const acting = actingSpaces(spaces, orgPermissions);
+  const acting = actingSpaces(spaces);
   const capabilities = resolveChatCapabilities({
-    ...(conversation?.restricted
-      ? limitedGrants(acting, conversation.spaceId)
-      : { spaces: acting, orgPermissions: orgPermissions ?? [] }),
+    spaces: conversation?.restricted
+      ? limitedGrants(acting, conversation.spaceId, orgPermissions ?? [])
+      : acting,
     authoring,
   });
   const RoleIcon = persona ? EyeIcon : ShieldIcon;
 
   return (
     <section className={cn("flex flex-col gap-2", persona && "text-foreground")}>
-      <h3 className="text-sm font-medium">{t("chat:context.info.access")}</h3>
       <p className="text-muted-foreground text-xs">{t("chat:access.subtitle")}</p>
       <div className="flex items-center gap-2 text-sm">
         <RoleIcon aria-hidden="true" className="text-muted-foreground size-4 shrink-0" />
@@ -102,16 +101,6 @@ export function ChatAccessSummary({
   );
 }
 
-/**
- * A limited conversation acts in its origin space alone, and in none once the caller cannot act
- * there. Of the org-level half the turn keeps only a few reads (`limitedConversationPermissions`,
- * module-chat), none of which a row reads: the origin space's own grants decide every row.
- */
-function limitedGrants(acting: readonly ActingSpaceGrant[], originId: string | null) {
-  const origin = acting.find((space) => space.id === originId);
-  return { spaces: origin ? [origin] : [], orgPermissions: [] };
-}
-
 /** The tiles of the spaces granting a row, stacked, their names in a tooltip. */
 function GrantingSpaces({ spaceIds }: { spaceIds: readonly string[] }) {
   const { t } = useTranslation();
@@ -120,10 +109,10 @@ function GrantingSpaces({ spaceIds }: { spaceIds: readonly string[] }) {
   const names = spaceLabels(spaces, t);
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <span tabIndex={0} role="img" aria-label={names} className="ml-auto shrink-0">
-          <SpaceTileStack spaces={spaces} />
-        </span>
+      <TooltipTrigger
+        render={<span tabIndex={0} role="img" aria-label={names} className="ml-auto shrink-0" />}
+      >
+        <SpaceTileStack spaces={spaces} />
       </TooltipTrigger>
       <TooltipContent>{names}</TooltipContent>
     </Tooltip>

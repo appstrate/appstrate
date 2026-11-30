@@ -34,21 +34,31 @@ import { dirname, join, normalize } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 
-import { assertHttpFieldValue } from "@appstrate/afps-shared/delivery-http";
-import { guardedFetchChain } from "@appstrate/afps-shared/guarded-fetch";
+import {
+  assertHttpFieldValue,
+  InvalidHeaderValueError,
+} from "@appstrate/afps-shared/delivery-http";
+import { guardedFetchChain, SsrfBlockedError } from "@appstrate/afps-shared/guarded-fetch";
 import { compileRunnerEgressPolicy, isOperatorTrustedEgressHost } from "./ssrf.ts";
 import { unzipBounded } from "@appstrate/core/zip";
+import { getErrorMessage } from "@appstrate/core/errors";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
+import { findCause } from "@appstrate/core/error-cause";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
-import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { ErrorCode, ListRootsRequestSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
 import {
   createInProcessPair,
+  boundResourceResponse,
   createMcpHttpClient,
   httpStatusOf,
+  isMcpOperationExchange,
+  isMcpProtocolError,
+  isRequestTimeout,
   mcpFetch,
   wrapClient,
+  isMcpToolName,
   type AppstrateMcpClient,
   type AppstrateToolDefinition,
 } from "@appstrate/mcp-transport";
@@ -58,7 +68,14 @@ import {
   unresolvedPlaceholders,
 } from "@appstrate/afps-runtime/resolvers";
 import { matchesAuthorizedUriSpec } from "@appstrate/afps-shared/authorized-uris";
-import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import {
+  integrationSpawnSpecSchema,
+  integrationSpawnSpecsSchema,
+  OBSERVED_TOOLS_MAX_COUNT,
+  type IntegrationSpawnSpec,
+  type UnavailableTool,
+} from "@appstrate/core/sidecar-types";
+import { SidecarEnvError } from "./env.ts";
 
 import type { CredentialBundle } from "@appstrate/connect/connect";
 
@@ -76,11 +93,19 @@ import { createIntegrationEgressListener } from "./integration-egress-listener.t
 import {
   createIntegrationCredentialsSource,
   fetchInitialIntegrationCredentials,
+  capObservedTools,
   isCredentialRejectedResult,
   postIntegrationCredentialsRefresh,
+  postIntegrationToolsObserved,
   type IntegrationCredentialsSource,
 } from "./integration-credentials-source.ts";
 import { createApiCallCredentialAdapter } from "./api-call-credentials.ts";
+import {
+  connectionCallJournal,
+  type CallJournal,
+  type CallReporter,
+  type DispatchedCall,
+} from "./call-reporter.ts";
 import { runConnectLogin } from "./connect-login.ts";
 import {
   createApiCallToolDefs,
@@ -89,6 +114,7 @@ import {
   type ApiCallToolDeps,
 } from "./mcp.ts";
 import {
+  makeBundleEntryExecutable,
   selectIntegrationRuntimeAdapter,
   type IntegrationRuntimeAdapter,
   type RuntimeAdapterRunContext,
@@ -173,6 +199,7 @@ function decodeWorkspaceHandle(): WorkspaceHandle | null {
  * Bearer-token auth (same run-token as the credentials endpoint).
  */
 interface BundleFetchOptions {
+  runId?: string;
   platformApiUrl: string;
   runToken: string;
   /** Override for tests. Defaults to `globalThis.fetch`. */
@@ -183,6 +210,8 @@ interface BundleFetchOptions {
    * Defaults to the system resolver.
    */
   resolveHostFn?: HostResolver;
+  /** Override for tests: pause before a tools-observed retry (default: exponential backoff). */
+  retryDelayMs?: (attempt: number) => number;
 }
 
 interface BootIntegrationsResult {
@@ -215,6 +244,36 @@ function connectionLabelOf(spec: IntegrationSpawnSpec): { connectionLabel?: stri
   return spec.connection ? { connectionLabel: spec.connection.label } : {};
 }
 
+export class IntegrationSpecsError extends SidecarEnvError {
+  constructor(
+    issues: string[],
+    readonly declaredConnections: number,
+  ) {
+    super(issues);
+  }
+}
+
+function readSpawnJson(raw: string, variable: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new IntegrationSpecsError([variable + ": invalid JSON"], 0);
+  }
+}
+
+/** The connect-mode sentinel may name a contract field, never input values or dynamic map keys. */
+export function readConnectSpec(raw: string): IntegrationSpawnSpec {
+  const result = integrationSpawnSpecSchema.safeParse(readSpawnJson(raw, "CONNECT_LOGIN_JSON"));
+  if (!result.success) {
+    const fields = result.error.issues.map(
+      ({ path }) =>
+        `CONNECT_LOGIN_JSON: invalid ${typeof path[0] === "string" ? path[0] : "entry"}`,
+    );
+    throw new IntegrationSpecsError([...new Set(fields)], 1);
+  }
+  return result.data;
+}
+
 /**
  * Parse the `INTEGRATIONS_TO_SPAWN_JSON` env var. Returns `null` when the
  * env var is missing or empty — the caller proceeds without integrations.
@@ -222,28 +281,22 @@ function connectionLabelOf(spec: IntegrationSpawnSpec): { connectionLabel?: stri
 export function readIntegrationSpecsFromEnv(env = process.env): IntegrationSpawnSpec[] | null {
   const raw = env.INTEGRATIONS_TO_SPAWN_JSON;
   if (!raw) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (err) {
-    logger.warn("INTEGRATIONS_TO_SPAWN_JSON is not valid JSON; skipping integrations", {
-      error: err instanceof Error ? err.message : String(err),
+  const parsed = readSpawnJson(raw, "INTEGRATIONS_TO_SPAWN_JSON");
+  const result = integrationSpawnSpecsSchema.safeParse(parsed);
+  if (!result.success) {
+    // Values and map keys may carry credentials. Only the entry and its contract field are public.
+    const issues = result.error.issues.map(({ path }) => {
+      const [index, field] = path;
+      return typeof index === "number"
+        ? `INTEGRATIONS_TO_SPAWN_JSON[${index}]: invalid ${typeof field === "string" ? field : "entry"}`
+        : "INTEGRATIONS_TO_SPAWN_JSON: expected an array";
     });
-    return null;
-  }
-  if (!Array.isArray(parsed)) {
-    logger.warn("INTEGRATIONS_TO_SPAWN_JSON must be an array; skipping integrations");
-    return null;
-  }
-  return parsed.filter((s): s is IntegrationSpawnSpec => {
-    return (
-      typeof s === "object" &&
-      s !== null &&
-      typeof (s as IntegrationSpawnSpec).integrationId === "string" &&
-      typeof (s as IntegrationSpawnSpec).namespace === "string" &&
-      typeof (s as IntegrationSpawnSpec).manifest === "object"
+    throw new IntegrationSpecsError(
+      [...new Set(issues)],
+      Array.isArray(parsed) ? parsed.length : 0,
     );
-  });
+  }
+  return result.data;
 }
 
 /**
@@ -371,6 +424,7 @@ export interface ConnectRemoteHttpDeps {
     opts: {
       fetch: typeof fetch;
       clientInfo: { name: string; version: string };
+      signal: AbortSignal;
     },
   ) => Promise<AppstrateMcpClient>;
   /**
@@ -402,20 +456,22 @@ async function defaultCreateSseClient(
   opts: {
     fetch: typeof fetch;
     clientInfo: { name: string; version: string };
+    signal: AbortSignal;
   },
 ): Promise<AppstrateMcpClient> {
   const targetUrl = new URL(url);
   const transport = new SSEClientTransport(targetUrl, {
-    // The SDK's SSEClientTransport accepts a `fetch` override applied to
-    // both the initial GET (stream open) and the outbound POSTs (client→
-    // server JSON-RPC messages). Routing through customFetch attaches the
-    // Bearer header per-request and triggers the 401-refresh-and-retry
-    // closure consistently across both directions.
-    fetch: opts.fetch as never,
+    // All results share the GET. A failed POST can also carry a body which this SDK reads as text.
+    fetch: mcpFetch(async (input, init) =>
+      boundResourceResponse(
+        await opts.fetch(input, init),
+        (init?.method ?? "GET") === "GET" ? "shared-stream" : "request",
+      ),
+    ) as never,
   });
   const client = new Client(opts.clientInfo);
   try {
-    await client.connect(transport);
+    await client.connect(transport, { signal: opts.signal });
   } catch (err) {
     await transport.close().catch(() => {});
     throw err;
@@ -423,9 +479,39 @@ async function defaultCreateSseClient(
   return wrapClient(client, transport, toolTimeoutMsFromEnv());
 }
 
+// Provisioning waits for a newly scheduled remote workload. The interactive CLI uses a
+// shorter 10 s budget and spends it on a single connection plus listing.
+const REMOTE_PROVISION_TIMEOUT_MS = 30_000;
+
 /** A refusal the credential closure of a remote MCP server authored itself: safe to relay. */
 class RemoteCredentialRefusal extends Error {
   override readonly name = "RemoteCredentialRefusal";
+  constructor(
+    message: string,
+    /** Refused on a redirect hop: the request before it reached the server. */
+    readonly afterDispatch = false,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * The journal outcome of a remote MCP exchange that threw, or `null` when no request can have
+ * reached the server (a refusal of the initial target, a value refused before it was set): the
+ * platform's own classification of a direct MCP exchange (`mcp-over-proxy.ts`).
+ */
+function remoteExchangeFailureOutcome(err: unknown): string | null {
+  if (err instanceof RemoteCredentialRefusal) {
+    return err.afterDispatch ? "unauthorized_target" : null;
+  }
+  if (err instanceof InvalidHeaderValueError) return null;
+  if (err instanceof SsrfBlockedError && err.reason !== "too-many-redirects") {
+    if (err.hop === 0) return null;
+    return err.reason === "resolution-failed" ? "upstream_unresolvable" : "blocked_target";
+  }
+  return findCause(err, (e) => e.name === "TimeoutError") !== undefined
+    ? "upstream_timeout"
+    : "upstream_unreachable";
 }
 
 /** Why a remote MCP exchange failed, named without any text the server or the transport wrote. */
@@ -446,22 +532,8 @@ export class RemoteMcpError extends Error {
 }
 
 /**
- * Names of the errors relayed as they are: the sidecar's own refusals (they name a host or an
- * origin, a header name), and the JSON-RPC answers of the exchange (`McpError` legacy,
- * `ProtocolError` modern), which are the server's protocol content like a tool result is.
- */
-const RELAYED_REMOTE_ERRORS = new Set([
-  "RemoteCredentialRefusal",
-  "RemoteMcpError",
-  "SsrfBlockedError",
-  "InvalidHeaderValueError",
-  "McpError",
-  "ProtocolError",
-]);
-
-/**
  * The error a remote MCP failure is reported as, everywhere it goes (boot report, run error,
- * logs, a tool call's result). Anything but a {@link RELAYED_REMOTE_ERRORS} one is rebuilt from
+ * logs, a tool call's result). Anything except a known local refusal or a JSON-RPC error is rebuilt from
  * safe fields only, never its message: an HTTP error body or a transport message can quote the
  * endpoint's path, which may itself be a capability. The `cause` chain is searched first so a
  * relayed refusal wrapped by a retry deadline keeps its own text.
@@ -473,15 +545,19 @@ function remoteMcpFailure(err: unknown, origin: string): Error {
     e = e instanceof Error ? e.cause : undefined;
   }
   const relayed = chain.find(
-    (e): e is Error => e instanceof Error && RELAYED_REMOTE_ERRORS.has(e.name),
+    (e): e is Error =>
+      e instanceof RemoteCredentialRefusal ||
+      e instanceof RemoteMcpError ||
+      e instanceof SsrfBlockedError ||
+      e instanceof InvalidHeaderValueError ||
+      (isMcpProtocolError(e) && !isRequestTimeout(e)),
   );
   if (relayed) return relayed;
   const status = chain.map(httpStatusOf).find((s) => s !== undefined);
   const names = chain.map((e) => (e instanceof Error ? e.name : ""));
-  const text = chain.map((e) => (e instanceof Error ? e.message : String(e))).join(" ");
   let failure: RemoteFailureCause;
   if (names.includes("AbortError")) failure = "aborted";
-  else if (names.includes("TimeoutError") || /deadline exceeded|timed? ?out/i.test(text)) {
+  else if (names.includes("TimeoutError") || chain.some(isRequestTimeout)) {
     failure = "timeout";
   } else if (status !== undefined) failure = "http_error";
   else if (
@@ -510,6 +586,8 @@ function withRemoteFailures(client: AppstrateMcpClient, origin: string): Appstra
     callTool: (args, options) => guard(client.callTool(args, options)),
     readResource: (args, options) => guard(client.readResource(args, options)),
     listSkills: (options) => guard(client.listSkills(options)),
+    listPrompts: (options) => guard(client.listPrompts(options)),
+    getPrompt: (args, options) => guard(client.getPrompt(args, options)),
     close: () => guard(client.close()),
   };
 }
@@ -536,7 +614,7 @@ async function connectStreamableHttp(
       era,
       onWarning: (message, data) =>
         logger.warn(message, { integrationId: spec.integrationId, ...data }),
-      retry: { deadlineMs: deps.connectDeadlineMs ?? 30_000 },
+      retry: { deadlineMs: deps.connectDeadlineMs ?? REMOTE_PROVISION_TIMEOUT_MS },
       ...(toolTimeoutMs !== undefined ? { defaultTimeoutMs: toolTimeoutMs } : {}),
     }),
     originForLog(endpoint) ?? "<unparseable>",
@@ -557,6 +635,7 @@ async function settleRemoteClient(
 export async function connectRemoteHttpIntegration(
   spec: IntegrationSpawnSpec,
   source: IntegrationCredentialsSource | null,
+  journal: CallJournal,
   deps: ConnectRemoteHttpDeps = {},
 ): Promise<{ client: AppstrateMcpClient; authKey: string | null }> {
   const createSseClient = deps.createSseClient ?? defaultCreateSseClient;
@@ -633,6 +712,7 @@ export async function connectRemoteHttpIntegration(
   // on it is reported as such, and the platform flags an unrefreshable credential at once. A
   // connect.tool auth acquires its session after the handshake and keeps the call path.
   let connected = false;
+  let unconnectedExchange: DispatchedCall | null = null;
   const handshakeRejectable =
     credential !== null && spec.connectLogin?.authKey !== credential.authKey;
 
@@ -648,17 +728,18 @@ export async function connectRemoteHttpIntegration(
       const injection = planInjection(snapshot, [...headers.keys()]);
       // AFPS §8.6: the credential goes only to the URIs rendered for its connection, on every
       // hop that still carries it (same origin as the first; another origin strips it).
-      let validateHop: ((url: URL) => void) | undefined;
+      let validateHop: ((url: URL, hop: number) => void) | undefined;
       if (injection.kind === "inject") {
         const authorizedUris =
           snapshot?.auths.find((a) => a.authKey === credential?.authKey)?.authorizedUris ?? [];
         const origin = new URL(String(target)).origin;
-        validateHop = (url) => {
+        validateHop = (url, hop) => {
           if (url.origin !== origin) return;
           if (!authorizedUris.some((pattern) => matchesAuthorizedUriSpec(pattern, url.href))) {
             throw new RemoteCredentialRefusal(
               // The origin only: the endpoint's path may itself be a capability.
               `integration ${spec.integrationId}: ${url.origin} is outside the authorized URIs of its connection; the credential is not sent`,
+              hop > 0,
             );
           }
         };
@@ -700,7 +781,38 @@ export async function connectRemoteHttpIntegration(
         credentialRevision,
       };
     };
-    let attempt = await send();
+    // One row per operation exchange (`tools/call`, a `tools/list` page): its final attempt, a
+    // refresh replay included. A handshake exchange is kept aside until the client connects, and
+    // journaled only when it never does (the last one that reached the server).
+    const started = performance.now();
+    const startedAtMs = Date.now();
+    const operation = isMcpOperationExchange(init?.body);
+    type Sent = Awaited<ReturnType<typeof send>>;
+    const record = (outcome: string, answered: Sent | null) => {
+      const call: DispatchedCall = {
+        method: init?.method ?? "GET",
+        host: new URL(String(target)).hostname,
+        outcome,
+        durationMs: performance.now() - started,
+        startedAtMs,
+        credential: answered?.credentialAnswered ? { revision: answered.credentialRevision } : null,
+        challenge: answered?.response.headers.get("www-authenticate") ?? null,
+      };
+      if (operation) journal(call);
+      else if (!connected) unconnectedExchange = call;
+    };
+    // `earlier`: the 401 a replay follows. A replay that fails before dispatch leaves it as the record.
+    const sendRecorded = async (earlier?: Sent) => {
+      try {
+        return await send();
+      } catch (err) {
+        const outcome = remoteExchangeFailureOutcome(err);
+        if (outcome !== null) record(outcome, null);
+        else if (earlier) record(String(earlier.response.status), earlier);
+        throw err;
+      }
+    };
+    let attempt = await sendRecorded();
     if (credential && attempt.response.status === 401 && attempt.credentialAnswered) {
       const handshake = handshakeRejectable && !connected;
       const refreshed = await credential.source
@@ -710,8 +822,9 @@ export async function connectRemoteHttpIntegration(
           handshake ? "handshake" : undefined,
         )
         .catch(() => false);
-      if (refreshed) attempt = await send();
+      if (refreshed) attempt = await sendRecorded(attempt);
       else if (handshake && credential.source.needsReconnection()) {
+        record(String(attempt.response.status), attempt);
         // The connection's name and the reconnect step, rather than the server's 401 body.
         throw new RemoteCredentialRefusal(
           `integration ${spec.integrationId}: ${origin} rejected the connection's credential ` +
@@ -720,9 +833,7 @@ export async function connectRemoteHttpIntegration(
         );
       }
     }
-    if (credential && attempt.response.ok && attempt.credentialAnswered) {
-      credential.source.reportUpstreamSuccess(attempt.credentialRevision);
-    }
+    record(String(attempt.response.status), attempt);
     return attempt.response;
   });
 
@@ -734,13 +845,24 @@ export async function connectRemoteHttpIntegration(
   // branches share the same per-request credential + 401-retry closure
   // (`customFetch` above), so credential injection + refresh semantics
   // are identical across Streamable HTTP and SSE.
-  const client =
-    transport === "sse"
-      ? await settleRemoteClient(
-          createSseClient(serverUrl, { fetch: customFetch, clientInfo }),
-          origin,
-        )
-      : await connectStreamableHttp(spec, serverUrl, customFetch, clientInfo, deps);
+  let client: AppstrateMcpClient;
+  try {
+    client =
+      transport === "sse"
+        ? await settleRemoteClient(
+            createSseClient(serverUrl, {
+              fetch: customFetch,
+              clientInfo,
+              signal: AbortSignal.timeout(deps.connectDeadlineMs ?? REMOTE_PROVISION_TIMEOUT_MS),
+            }),
+            origin,
+          )
+        : await connectStreamableHttp(spec, serverUrl, customFetch, clientInfo, deps);
+  } catch (err) {
+    // A connection that never opened is one operation: its last exchange that reached the server.
+    if (unconnectedExchange) journal(unconnectedExchange);
+    throw err;
+  }
   connected = true;
   return { client, authKey: credential?.authKey ?? null };
 }
@@ -991,6 +1113,8 @@ async function startLocalIntegration(params: {
   logLabel: string;
   /** Credential-rejected signal hook; agent-run only (a connect-run has no run to attribute it to). */
   onCredentialRejected?: () => void;
+  /** The runner's call journal; `null` in a connect run, which has no run row. */
+  journal: CallJournal | null;
   /** Caller-owned teardown collectors — appended to as resources are built. */
   clients: AppstrateMcpClient[];
   mitmListeners: MitmListenerHandle[];
@@ -1036,6 +1160,7 @@ async function startLocalIntegration(params: {
       resolveHostFn: bundleFetchOpts.resolveHostFn,
       egressPolicy: policy,
       isPeerAllowed,
+      journal: params.journal,
       onEvent: (event) => {
         // Surface enough to debug auth-injection bugs without leaking
         // signed query params. URL is reduced to `host + path` (no
@@ -1105,6 +1230,10 @@ async function startLocalIntegration(params: {
     bundleFetchOpts,
   );
   const root = await extractBundle(bytes, spec.namespace);
+  const server = spec.manifest.server;
+  if (server?.type === "binary" && server.entry_point) {
+    await makeBundleEntryExecutable(root, server.entry_point);
+  }
 
   const spawnStart = performance.now();
   const spawnedIntegration = await adapter.spawn({
@@ -1191,9 +1320,12 @@ async function startLocalIntegration(params: {
   }
   const connectMs = performance.now() - connectStart;
   const base = wrapClient(client, spawnedIntegration.transport, toolTimeoutMsFromEnv());
+  // A MITM-delivered runner's upstream requests are journaled by the listener, one row each; any
+  // other runner's are invisible to the sidecar, so each `tools/call` it answers is one row.
+  const journaled = params.journal && !mitmMounted ? journalToolCalls(base, params.journal) : base;
   const wrapped = params.onCredentialRejected
-    ? reportCredentialRejections(base, params.onCredentialRejected)
-    : base;
+    ? reportCredentialRejections(journaled, params.onCredentialRejected)
+    : journaled;
   params.clients.push(wrapped);
 
   return {
@@ -1229,18 +1361,21 @@ async function registerLocalIntegration(
      * no extra filtering.
      */
     hiddenTools?: readonly string[];
+    /** `IntegrationSpawnSpec.blockedTools`: names the space blocks. */
+    blockedTools?: readonly string[];
   },
-): Promise<{ allocatedNs: string; toolCount: number }> {
+): Promise<{ allocatedNs: string; toolCount: number; unavailable: UnavailableTool[] }> {
   const sizeBefore = host.routeCount();
-  const allocatedNs = await host.register({
+  const { namespace: allocatedNs, unavailable } = await host.register({
     integrationId: spec.integrationId,
     namespace: spec.namespace,
     client: wrapped,
     connection: spec.connection,
     ...(filters.allowedTools !== undefined ? { allowedTools: filters.allowedTools } : {}),
     ...((filters.hiddenTools?.length ?? 0) > 0 ? { hiddenTools: filters.hiddenTools } : {}),
+    blockedTools: filters.blockedTools,
   });
-  return { allocatedNs, toolCount: host.routeCount() - sizeBefore };
+  return { allocatedNs, toolCount: host.routeCount() - sizeBefore, unavailable };
 }
 
 /** Every string of a JSON value, property names included, as the tool receives them. */
@@ -1290,6 +1425,52 @@ export function refuseLoginPlaceholders(
 }
 
 /**
+ * One journal row per `tools/call` of a local MCP server whose upstream requests the sidecar does
+ * not see: `host` NULL, method `POST`, and `200` for any answer of the server (a tool or JSON-RPC
+ * error included), as the platform's MCP operation rows record the exchange (`mcp-over-proxy.ts`).
+ */
+export function journalToolCalls(
+  client: AppstrateMcpClient,
+  journal: CallJournal,
+): AppstrateMcpClient {
+  return {
+    ...client,
+    async callTool(args, options) {
+      const started = performance.now();
+      const startedAtMs = Date.now();
+      const record = (outcome: string) =>
+        journal({
+          method: "POST",
+          host: null,
+          outcome,
+          durationMs: performance.now() - started,
+          startedAtMs,
+          credential: null,
+        });
+      try {
+        const result = await client.callTool(args, options);
+        record("200");
+        return result;
+      } catch (err) {
+        record(localToolCallFailureOutcome(err));
+        throw err;
+      }
+    },
+  };
+}
+
+function localToolCallFailureOutcome(err: unknown): string {
+  if (err instanceof McpError) {
+    if (err.code === ErrorCode.RequestTimeout) return "upstream_timeout";
+    if (err.code === ErrorCode.ConnectionClosed) return "upstream_unreachable";
+    return "200";
+  }
+  return findCause(err, (e) => e.name === "TimeoutError") !== undefined
+    ? "upstream_timeout"
+    : "upstream_unreachable";
+}
+
+/**
  * Fire `onRejected` on a credential-rejected tool result: servers whose
  * credential never crosses the MITM (SSH, env keys) have no 401 to observe.
  * The result is returned untouched.
@@ -1336,9 +1517,9 @@ function reportRejectedCredential(
  * No-silent-degradation guard: the agent author selected `spec.toolAllowlist`
  * tools, but only `added` of the server's native tools survived registration
  * (a selected tool can vanish if the server doesn't advertise it under the
- * declared name, or if the poisoning sanitiser drops its descriptor for being
- * too large). `added` counts ONLY the spawned/remote server's tools — never the
- * in-process `api_call`/`api_upload` tools, which are registered separately.
+ * declared name, or if no free exposed name is left for it). `added` counts
+ * ONLY the spawned/remote server's tools — never the in-process
+ * `api_call`/`api_upload` tools, which are registered separately.
  * Those synthetic names ARE part of `spec.toolAllowlist` (the agent selects
  * them like any other tool), so they must be discounted from the requested set
  * before comparing — otherwise every agent that selects `api_call` alongside a
@@ -1350,23 +1531,78 @@ function reportRejectedCredential(
  */
 export function pushUnavailableToolBreadcrumb(
   spec: IntegrationSpawnSpec,
-  added: number,
+  unavailable: readonly UnavailableTool[],
   breadcrumbs: IntegrationBootBreadcrumb[],
 ): void {
-  const requested = (spec.toolAllowlist ?? []).filter((t) => !isSyntheticApiToolName(t));
-  if (requested.length === 0 || added >= requested.length) return;
-  const missing = requested.length - added;
+  if (unavailable.length === 0) return;
+  // The selection, plus any gated tool outside it: the denominator never falls below the shortfall.
+  const requested = new Set([
+    ...(nativeToolAllowlist(spec) ?? []),
+    ...unavailable.map(({ name }) => name),
+  ]).size;
+  // Server-controlled names reach the run log: only plain tokens are quoted.
+  const quotable = unavailable.filter(({ name }) => isMcpToolName(name));
+  const shown = quotable.slice(0, UNAVAILABLE_TOOLS_NAMED_MAX);
+  const named = shown.map(({ name, reason }) => `${name} (${reason})`).join(", ");
+  // Unquotable names are counted in the rest.
+  const rest = unavailable.length - shown.length;
   breadcrumbs.push({
-    message: `${specTag(spec)}: ${missing}/${requested.length} selected tool(s) unavailable`,
+    message:
+      `${specTag(spec)}: ${unavailable.length}/${requested} selected tool(s) unavailable` +
+      (named ? `: ${named}${rest > 0 ? ` +${rest} more` : ""}` : ""),
     level: "warn",
     data: {
       integrationId: spec.integrationId,
       ...connectionLabelOf(spec),
-      requested: requested.length,
-      surviving: added,
-      missing,
+      requested,
+      missing: unavailable.length,
     },
   });
+}
+
+/** Tools named in one breadcrumb; the rest are counted. */
+const UNAVAILABLE_TOOLS_NAMED_MAX = 20;
+
+/**
+ * The allowlist the integration's own server is asked for: the synthetic `api_call`/`api_upload`
+ * names sit in the selection but are registered by the in-process api_call server, never listed
+ * by the upstream, so they would only read as unavailable.
+ */
+function nativeToolAllowlist(spec: IntegrationSpawnSpec): readonly string[] | undefined {
+  return spec.toolAllowlist?.filter((name) => !isSyntheticApiToolName(name));
+}
+
+/**
+ * Tell the platform what a run's upstream could not expose, plus (remote only) what it listed so
+ * the platform can snapshot the definitions. Never throws: a refused or failed report costs the
+ * run nothing but its degraded marking, and the boot awaits it so a short run cannot end first.
+ */
+async function reportToolsObserved(
+  spec: IntegrationSpawnSpec,
+  listed: readonly unknown[] | undefined,
+  unavailable: readonly UnavailableTool[],
+  opts: BundleFetchOptions,
+): Promise<void> {
+  const observed = {
+    ...(listed && capObservedTools(listed)),
+    unavailable: unavailable.slice(0, OBSERVED_TOOLS_MAX_COUNT),
+  };
+  const ctx = { integrationId: spec.integrationId, connectionId: spec.connection?.id };
+  try {
+    const res = await postIntegrationToolsObserved(
+      spec.integrationId,
+      spec.connection?.id,
+      observed,
+      opts,
+    );
+    if (!res.ok)
+      logger.warn("integration tools-observed report refused", { ...ctx, status: res.status });
+  } catch (err) {
+    logger.warn("integration tools-observed report failed", {
+      ...ctx,
+      error: getErrorMessage(err),
+    });
+  }
 }
 
 /**
@@ -1426,9 +1662,17 @@ function zeroToolReason(spec: IntegrationSpawnSpec): string {
  * Throwing routes the spec through the per-spec catch in
  * {@link bootIntegrations}, which records it in `failed[]` — the SAME abort
  * path a spawn/connect failure takes. No second failure mechanism.
+ *
+ * `unavailable` is the exception: a surface emptied because each selected tool is unavailable
+ * (blocked or unapproved in the space, no longer listed) is a degraded run, reported as such,
+ * not a misconfigured one — the run goes on without this integration's tools.
  */
-export function assertIntegrationExposesTools(spec: IntegrationSpawnSpec, toolCount: number): void {
-  if (toolCount > 0) return;
+export function assertIntegrationExposesTools(
+  spec: IntegrationSpawnSpec,
+  toolCount: number,
+  unavailable: readonly UnavailableTool[] = [],
+): void {
+  if (toolCount > 0 || unavailable.length > 0) return;
   throw new Error(zeroToolReason(spec));
 }
 
@@ -1484,7 +1728,12 @@ type PreparedConnection = {
       source: IntegrationCredentialsSource | null;
       upstream:
         | { kind: "serverless" }
-        | { kind: "remote"; client: AppstrateMcpClient; authKey: string | null }
+        | {
+            kind: "remote";
+            client: AppstrateMcpClient;
+            authKey: string | null;
+            listBudgetMs: number;
+          }
         | { kind: "local"; started: StartedLocalIntegration };
     }
 );
@@ -1498,7 +1747,10 @@ type PreparedConnection = {
  */
 export async function bootIntegrations(
   specs: IntegrationSpawnSpec[],
-  bundleFetchOpts: BundleFetchOptions,
+  bundleFetchOpts: BundleFetchOptions & {
+    /** The run's call reporter: every upstream call of every connection is journaled there. */
+    callReporter: CallReporter;
+  },
   /**
    * Credential-proxy core deps for the generic `api_call` tool. Built once
    * per run by `server.ts` and shared with `createApp` (same blob store).
@@ -1525,10 +1777,21 @@ export async function bootIntegrations(
   const breadcrumbs: IntegrationBootBreadcrumb[] = [];
   const clients: AppstrateMcpClient[] = [];
   const mitmListeners: MitmListenerHandle[] = [];
+  const reports: Promise<void>[] = [];
+  // One journal per connection (or none: an unauthenticated integration), over the run's reporter.
+  const journalOf = (
+    spec: IntegrationSpawnSpec,
+    source: IntegrationCredentialsSource | null,
+  ): CallJournal =>
+    connectionCallJournal(bundleFetchOpts.callReporter, {
+      integrationId: spec.integrationId,
+      connectionId: spec.connection?.id ?? null,
+      source,
+    });
 
   // RUN_ID labels docker runner containers for the orphan reaper; a process-mode sidecar lacks
   // it. NEVER derive it from RUN_TOKEN: labels are readable by anyone who can reach the daemon.
-  const runId = process.env.RUN_ID ?? `nosrunid-${randomUUID().slice(0, 8)}`;
+  const runId = bundleFetchOpts.runId ?? `nosrunid-${randomUUID().slice(0, 8)}`;
 
   // Pick the runtime backend from `INTEGRATION_RUNTIME_ADAPTER`, pinned by the
   // launching orchestrator — no probing. The selection logic is in
@@ -1705,9 +1968,10 @@ export async function bootIntegrations(
       // no per-tool upstream URL can be enforced through a hosted MCP —
       // the upstream decides.
       if (spec.sourceKind === "remote") {
+        const connectStart = performance.now();
         const { client, authKey } = spec.manifest.server?.platformEndpoint
           ? { client: await connectPlatformIntegration(spec, bundleFetchOpts), authKey: null }
-          : await connectRemoteHttpIntegration(spec, source);
+          : await connectRemoteHttpIntegration(spec, source, journalOf(spec, source));
         // On the caller-owned teardown collector as soon as it is open, so a
         // failed registration still closes the Streamable HTTP client.
         clients.push(client);
@@ -1715,7 +1979,15 @@ export async function bootIntegrations(
           ok: true as const,
           connection,
           source,
-          upstream: { kind: "remote", client, authKey },
+          upstream: {
+            kind: "remote",
+            client,
+            authKey,
+            listBudgetMs: Math.max(
+              0,
+              Math.floor(REMOTE_PROVISION_TIMEOUT_MS - (performance.now() - connectStart)),
+            ),
+          },
         });
       }
 
@@ -1741,6 +2013,7 @@ export async function bootIntegrations(
         logLabel: "integration",
         onCredentialRejected: () =>
           reportRejectedCredential(spec, bundleFetchOpts, source?.snapshot().credentialRevision),
+        journal: journalOf(spec, source),
         clients,
         mitmListeners,
         stderrTail,
@@ -1786,13 +2059,9 @@ export async function bootIntegrations(
       return 0;
     }
     if (!source || !connection) {
-      // Unreachable: `hasApiCall` forces `needsSource` and a bound connection, so both always
-      // exist when there are api_calls. Guard narrows the type + fails loud if that invariant
-      // ever breaks.
-      logger.warn("integration declares api_call but no credentials source was hoisted", {
-        integrationId: spec.integrationId,
-      });
-      return 0;
+      throw new Error(
+        `Integration ${spec.integrationId} declares api_call without a bound credentials source`,
+      );
     }
     // The SHARED source serves every auth; each api_call entry binds its own
     // auth via a per-auth adapter reading from that same source.
@@ -1828,7 +2097,7 @@ export async function bootIntegrations(
           : {}),
         fetchCredentials: credAdapter.fetchCredentials,
         refreshCredentials: credAdapter.refreshCredentials,
-        reportUpstreamSuccess: credAdapter.reportUpstreamSuccess,
+        journal: journalOf(spec, source),
         // Resumable-upload protocols the manifest declared (plumbed via
         // the spawn resolver). When non-empty the factory also emits an
         // `api_upload` tool; the agent-side resolver drives it.
@@ -1854,7 +2123,7 @@ export async function bootIntegrations(
       const wrapped = wrapClient(pair.client, { close: () => pair.close() });
       const sizeBefore = host.routeCount();
       const merging = sharedNamespace !== undefined;
-      const allocatedNamespace = await host.register({
+      const { namespace: allocatedNamespace } = await host.register({
         integrationId: spec.integrationId,
         namespace: spec.namespace,
         client: wrapped,
@@ -1918,29 +2187,40 @@ export async function bootIntegrations(
       if (upstream.kind === "remote") {
         const { client, authKey } = upstream;
         const sizeBefore = host.routeCount();
-        const allocatedNs = await host.register({
+        const {
+          namespace: allocatedNs,
+          unavailable: unavailableTools,
+          listed,
+        } = await host.register({
           integrationId: spec.integrationId,
           namespace: spec.namespace,
           client,
+          listSignal: AbortSignal.timeout(upstream.listBudgetMs),
           connection,
           // The tool allowlist applies here too — McpHost filters
           // tools/list before exposing them to the agent.
-          allowedTools: spec.toolAllowlist,
+          allowedTools: nativeToolAllowlist(spec),
           // R8a defensive — `manifest.hidden_tools` is enforced at
           // runtime as well as at install-time, so a manifest-hidden
           // tool can never reach the agent via the remote MCP path.
           ...(nativeHiddenTools ? { hiddenTools: nativeHiddenTools } : {}),
+          blockedTools: spec.blockedTools,
+          approvedToolFingerprints: spec.approvedToolFingerprints,
         });
         const added = host.routeCount() - sizeBefore;
-        pushUnavailableToolBreadcrumb(spec, added, breadcrumbs);
+        pushUnavailableToolBreadcrumb(spec, unavailableTools, breadcrumbs);
+        // Always reported, the platform's own endpoint included: the unavailable tools are the
+        // only channel to the run's degraded marking (the platform records no snapshot for it).
+        reports.push(reportToolsObserved(spec, listed, unavailableTools, bundleFetchOpts));
         // Attach the in-process api_call tool alongside the remote MCP's tools.
         const apiCallAdded = await attachApiCall(spec, connection, source, allocatedNs);
-        assertIntegrationExposesTools(spec, added + apiCallAdded);
+        assertIntegrationExposesTools(spec, added + apiCallAdded, unavailableTools);
         spawned.push({
           integrationId: spec.integrationId,
-          namespace: spec.namespace,
+          namespace: allocatedNs,
           ...connectionLabelOf(spec),
           toolCount: added + apiCallAdded,
+          ...(unavailableTools.length > 0 ? { unavailableTools } : {}),
         });
         logger.info("integration registered (remote http)", {
           integrationId: spec.integrationId,
@@ -1976,7 +2256,11 @@ export async function bootIntegrations(
         spawnMs,
         connectMs,
       } = upstream.started;
-      const { allocatedNs, toolCount: added } = await registerLocalIntegration(
+      const {
+        allocatedNs,
+        toolCount: added,
+        unavailable,
+      } = await registerLocalIntegration(
         host,
         spec,
         // The login itself (below) keeps the unwrapped client: it passes no arguments.
@@ -1984,13 +2268,19 @@ export async function bootIntegrations(
           ? refuseLoginPlaceholders(runnerClient, Object.keys(spec.connectLogin.inputs))
           : runnerClient,
         {
-          allowedTools: spec.toolAllowlist,
+          allowedTools: nativeToolAllowlist(spec),
           // R8a — propagate `hidden_tools` so the host filters them out at
           // runtime, regardless of whether install-time validation removed them.
           ...(nativeHiddenTools ? { hiddenTools: nativeHiddenTools } : {}),
+          blockedTools: spec.blockedTools,
         },
       );
-      pushUnavailableToolBreadcrumb(spec, added, breadcrumbs);
+      pushUnavailableToolBreadcrumb(spec, unavailable, breadcrumbs);
+      // Local sources have no snapshot: the report carries only `unavailable` (no `tools`), the
+      // channel by which a run losing a selected tool is marked degraded.
+      if (unavailable.length > 0) {
+        reports.push(reportToolsObserved(spec, undefined, unavailable, bundleFetchOpts));
+      }
 
       // ─── P2 — connect.tool `runAt: "run-start"` session acquisition ───
       // Only the login secret was stored at dashboard connect; mint the
@@ -2010,12 +2300,13 @@ export async function bootIntegrations(
       // native tools, under the same (allocated) namespace.
       const apiCallAdded = await attachApiCall(spec, connection, source, allocatedNs);
 
-      assertIntegrationExposesTools(spec, added + apiCallAdded);
+      assertIntegrationExposesTools(spec, added + apiCallAdded, unavailable);
       spawned.push({
         integrationId: spec.integrationId,
-        namespace: spec.namespace,
+        namespace: allocatedNs,
         ...connectionLabelOf(spec),
         toolCount: added + apiCallAdded,
+        ...(unavailable.length > 0 ? { unavailableTools: unavailable } : {}),
       });
       logger.info("integration registered", {
         integrationId: spec.integrationId,
@@ -2086,6 +2377,10 @@ export async function bootIntegrations(
       });
     }
   }
+
+  // Each report is bounded by its own deadline and never rejects; the boot report is only
+  // served once they landed, so the platform has them before a short run can end.
+  await Promise.all(reports);
 
   const tools = host.buildTools();
   // Every spec exits the loop via exactly one path: success (→ spawned) or the
@@ -2189,11 +2484,11 @@ export async function runConnectOnce(
   if (!server) {
     throw new Error("runConnectOnce: spec has no manifest.server to spawn");
   }
-  if (spec.sourceKind === "remote") {
-    throw new Error("runConnectOnce: remote http MCP integrations cannot run connect-login");
+  if (spec.sourceKind !== "local") {
+    throw new Error("runConnectOnce: only local MCP integrations can run connect-login");
   }
 
-  const runId = process.env.RUN_ID ?? `nosrunid-${randomUUID().slice(0, 8)}`;
+  const runId = bundleFetchOpts.runId ?? `nosrunid-${randomUUID().slice(0, 8)}`;
 
   const adapter = selectIntegrationRuntimeAdapter();
   const adapterCtx = await adapter.prepare(runId);
@@ -2261,6 +2556,7 @@ export async function runConnectOnce(
       // so the plain-egress fallback never applies here.
       wantsMitm: true,
       logLabel: "connect-run",
+      journal: null,
       clients,
       mitmListeners,
     });

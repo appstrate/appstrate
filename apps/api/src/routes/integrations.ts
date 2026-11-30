@@ -14,7 +14,13 @@
  * spells it — `POST /api/spaces/{id}/packages` and
  * `DELETE /api/spaces/{id}/packages/{scope}/{name}` (RBAC spec §6.10).
  *   - `GET    /:packageId`                           — manifest + per-auth status for caller
- *   - `POST   /:packageId/discover`                  — a manifest proposal from the connected server
+ *   - `POST   /:packageId/discover`                  — the connected server's identity, as a manifest proposal
+ *   - `POST   /:packageId/tool-snapshot/refresh`     — list the server's tools again, now, into the snapshot
+ *   - `GET    /:packageId/tool-policy`               — the tools listed, and what the space and the org approved and blocked
+ *   - `POST   /:packageId/tool-policy/approvals`     — admin, dashboard session: approve (pin) tool definitions, declared or not
+ *   - `DELETE /:packageId/tool-policy/approvals/:toolName` — admin, dashboard session: withdraw a tool's approvals
+ *   - `POST   /:packageId/tool-policy/blocks`        — admin, dashboard session: block tools in the space
+ *   - `DELETE /:packageId/tool-policy/blocks/:toolName`    — admin, dashboard session: lift a block
  *   - `GET    /:packageId/auths/:authKey/clients`    — admin: list available OAuth clients
  *   - `PUT    /:packageId/auths/:authKey/default-client` — admin: choose the default client
  *   - `POST   /:packageId/auths/:authKey/oauth-clients`  — admin: register a custom OAuth client
@@ -60,21 +66,27 @@ import type { IntegrationOAuthClient } from "@appstrate/shared-types";
 import { logger } from "../lib/logger.ts";
 import {
   ApiError,
+  badGateway,
   invalidRequest,
   internalError,
   notFound,
-  parseBody,
   validationFailed,
 } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { listResponse } from "@appstrate/core/list-query";
 import { parseListPagination } from "@appstrate/core/list-query";
-import { parseFieldSelection, paginate, projectFields } from "../lib/list-query.ts";
+import {
+  parseStrictQuery,
+  parseFieldSelection,
+  paginate,
+  projectFields,
+} from "../lib/list-query.ts";
 import { setOffsetLinkHeader } from "../lib/pagination-link.ts";
 import { popupHtmlClose, popupHtmlError } from "../lib/oauth-popup-html.ts";
 import { serveSpaceConnectionCalls } from "./connection-calls-handler.ts";
 import { normalizeOAuthErrorCode, oauthDiagnosticSuffix } from "../lib/oauth-error-diagnostic.ts";
 import { assertPermission, requirePermission } from "../middleware/require-permission.ts";
+import { requireDashboardSession } from "../middleware/require-dashboard-session.ts";
 import { rateLimit, rateLimitByIp } from "../middleware/rate-limit.ts";
 import { db } from "@appstrate/db/client";
 import { connectionPrincipal, writesDelegated } from "../lib/connection-principal.ts";
@@ -96,24 +108,47 @@ import { listSpacesForPrincipal } from "../services/spaces.ts";
 import { withRunToolDescriptions } from "../services/run-tools-mcp.ts";
 import { getSpaceScope, type OrgScope, type SpaceScope } from "../lib/scope.ts";
 import type { AuditPayload } from "@appstrate/core/module";
-import { auditDiff, recordAuditAs, recordAuditFromContext } from "./../services/audit.ts";
+import {
+  auditDiff,
+  recordAuditAs,
+  recordAuditFromContext,
+  recordAuditsFromContext,
+} from "./../services/audit.ts";
 import { listIntegrations, listIntegrationsAtRemoteUrl } from "../services/integration-service.ts";
 import { discoverRemoteIntegration } from "../services/integration-discovery.ts";
 import { syncIntegrationFromServer } from "../services/integration-server-sync.ts";
+import { levelName } from "../services/integration-tool-catalog.ts";
+import { readToolSnapshots } from "../services/integration-tool-snapshot-reads.ts";
+import {
+  approveTools,
+  blockTools,
+  getToolPolicy,
+  revokeToolApproval,
+  unblockTool,
+  type ToolPolicyTarget,
+} from "../services/integration-tool-policy.ts";
+import { observedToolNameSchema, toolFingerprintSchema } from "@appstrate/core/sidecar-types";
+import {
+  listRemoteTools,
+  loadStreamableRemote,
+} from "../services/credential-proxy/remote-tools.ts";
+import { remoteToolsCaller } from "../lib/remote-tools-caller.ts";
+import { proxyCaller } from "../services/credential-proxy/call-journal.ts";
 import {
   reachOutsideRun,
   reachOutsideRunIfPermitted,
 } from "../services/credential-proxy/access.ts";
-import { assertPackageMutationAccess } from "../lib/package-access.ts";
+import { assertPackageMutationAccess, packageAccessSpaces } from "../lib/package-access.ts";
+import { packageAvailabilityIn } from "../services/package-library.ts";
 import { getActor } from "../lib/actor.ts";
 import {
-  assertConnectionBelongsToActor,
   assertIsIntegration,
+  connectTarget,
   createIntegrationOAuthClient,
   deleteIntegrationOAuthClient,
   getIntegrationAuthStatuses,
   getIntegrationConnectionCredentialFields,
-  getIntegrationConnectionVariables,
+  getReconnectedConnection,
   listIntegrationClients,
   listIntegrationConnections,
   loadConnectionShares,
@@ -144,7 +179,6 @@ import {
 } from "../services/connect/provisioning.ts";
 import { createConnectRunExecutor } from "../services/connect/connect-run-launcher.ts";
 import { readReconnectTarget } from "../services/integration-scope-resolver.ts";
-import { isUserConnectionCreationBlocked } from "../services/integration-connection-resolver.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import {
   CLIENT_SECRET_REQUIRED_MESSAGE,
@@ -154,6 +188,7 @@ import {
 } from "../services/integration-manifest-helpers.ts";
 import {
   acquiresByConnectLogin,
+  displayAccountId,
   partitionScopesByAuthCatalog,
   scopesNotCovered,
   scopeTokenSchema,
@@ -219,7 +254,7 @@ export const importConnectionSchema = z
     credentials: z.record(z.string(), z.unknown()).refine((c) => Object.keys(c).length > 0, {
       message: "credentials must contain at least one field",
     }),
-    // Renew an existing connection in place (api_key/PAT/custom): the OAuth
+    // Renew an identifiable account in place (api_key/PAT/custom): the OAuth
     // flow smuggles this on `needs_reconnection`; the fields flow takes the same
     // id so the write UPDATEs the dead row instead of INSERTing a duplicate
     // (single-writer contract, integration-connections.ts:persistCredentialBundle).
@@ -314,7 +349,22 @@ export const discoverIntegrationSchema = z
   })
   .strict();
 
-export const syncFromServerSchema = z.object({ connection_id: z.uuid().optional() }).strict();
+export const approveToolsSchema = z
+  .object({
+    tools: z
+      .array(
+        z.object({ name: observedToolNameSchema, fingerprint: toolFingerprintSchema }).strict(),
+      )
+      .min(1)
+      .max(100),
+  })
+  .strict();
+
+export const blockToolsSchema = z
+  .object({ tools: z.array(observedToolNameSchema).min(1).max(100) })
+  .strict();
+
+export const connectionIdBodySchema = z.object({ connection_id: z.uuid().optional() }).strict();
 
 export const updateConnectionSchema = z
   .object({
@@ -567,38 +617,13 @@ export function oauthClientHandlers(
 // Guards
 // ─────────────────────────────────────────────
 
-/**
- * Refuse a connection-creation attempt when the (space, integration)
- * has `block_user_connections=true` and the caller is not allowed to
- * govern this integration.
- *
- * Workflow this enables: an admin toggles the gate → connects → shares the
- * connection into the space → members are funnelled onto the shared
- * connection via the resolver's fallback path. Members trying to bypass
- * with their own connection get a clean 403 instead of a silent override.
- *
- * The exemption is `integrations:configure` — the very permission that sets
- * the gate. Whoever can turn it on can connect while it is on, which is the
- * whole point (otherwise nobody could create the shared connection).
- *
- * `configure` is session-only, so no API key can hold it — however privileged
- * its creator. A key hitting this path gets the 403 the gate exists to produce.
- */
-async function assertConnectionCreationAllowed(
-  c: import("hono").Context<AppEnv>,
-  spaceId: string,
-  integrationId: string,
-): Promise<void> {
-  if (canConfigureIntegrations(c)) return;
-  const blocked = await isUserConnectionCreationBlocked(spaceId, integrationId);
-  if (blocked) {
-    throw new ApiError({
-      status: 403,
-      code: "connection_blocked_by_admin",
-      title: "Connection Blocked by Admin",
-      detail: `Creation of personal connections to '${integrationId}' is disabled by an admin of this space. Use the shared connection instead.`,
-    });
-  }
+function connectWriter(c: Context<AppEnv>) {
+  const principal = connectionPrincipal(c);
+  return {
+    actor: principal.actor,
+    delegated: writesDelegated(principal),
+    canConfigure: canConfigureIntegrations(c),
+  };
 }
 
 /** The audited view of an org default. */
@@ -714,7 +739,7 @@ const resolveCallbackClient: OAuthClientResolver = async (ref) => {
   );
   return resolveIntegrationClientById(
     ref.clientRef,
-    ref.spaceId,
+    { orgId: ref.orgId, spaceId: ref.spaceId },
     ref.packageId,
     ref.authKey,
     auth.token_endpoint_auth_method,
@@ -818,6 +843,99 @@ async function beginHostedOAuth(
 // Router
 // ─────────────────────────────────────────────
 
+async function integrationDetail(
+  c: Context<AppEnv>,
+  scope: SpaceScope,
+  packageId: string,
+  permission: "read" | "configure",
+) {
+  const [status, availability] = await Promise.all([
+    getIntegrationAuthStatuses(
+      scope,
+      packageId,
+      ...spaceListCaller(c),
+      reachOutsideRunIfPermitted(callerPermissions(c), c.get("space")!),
+    ),
+    packageAvailabilityIn(c, packageId, scope.spaceId, `integrations:${permission}`),
+  ]);
+  return {
+    ...withRunToolDescriptions(status),
+    active: availability.state === "active",
+    availability,
+  };
+}
+
+/** What every tool-policy write mounts: the rate limit, the level's permission, a dashboard session. */
+export const toolPolicyWriteGuards = (permission: ReturnType<typeof requirePermission>) =>
+  [rateLimit(30), permission, requireDashboardSession] as const;
+
+/**
+ * The tool-policy handlers of one level, registered by this router (a space) and
+ * `routes/org-integrations.ts` (the organization) with the level's target; the audit row's `level`
+ * tells them apart. Each router registers them itself so the `verify:openapi` route scan sees
+ * every path.
+ */
+export function toolPolicyHandlers(targetOf: (c: Context<AppEnv>) => Promise<ToolPolicyTarget>) {
+  const audit = (
+    c: Context<AppEnv>,
+    target: ToolPolicyTarget,
+    action: string,
+    entries: readonly { toolName: string; fingerprint?: string }[],
+  ) =>
+    recordAuditsFromContext(
+      c,
+      entries.map((entry) => ({
+        action,
+        resourceType: "integration",
+        resourceId: target.packageId,
+        after: { ...entry, level: levelName(target.level.spaceId) },
+      })),
+    );
+  const toolNameParam = (c: Context<AppEnv>) => {
+    const parsed = observedToolNameSchema.safeParse(c.req.param("toolName")!);
+    if (!parsed.success) throw invalidRequest("toolName is not a tool name", "toolName");
+    return parsed.data;
+  };
+  return {
+    async read(c: Context<AppEnv>) {
+      return c.json(await getToolPolicy(await targetOf(c)));
+    },
+    async approve(c: Context<AppEnv>) {
+      const target = await targetOf(c);
+      const body = await readJsonBody(c, approveToolsSchema);
+      const approved = await approveTools(target, body.tools, c.get("user")!.id);
+      await audit(c, target, "integration.tool.approved", approved);
+      return c.body(null, 204);
+    },
+    async revoke(c: Context<AppEnv>) {
+      const target = await targetOf(c);
+      const revoked = await revokeToolApproval(target, toolNameParam(c));
+      await audit(c, target, "integration.tool.approval_revoked", revoked);
+      return c.body(null, 204);
+    },
+    async block(c: Context<AppEnv>) {
+      const target = await targetOf(c);
+      const body = await readJsonBody(c, blockToolsSchema);
+      const blocked = await blockTools(target, body.tools, c.get("user")!.id);
+      await audit(
+        c,
+        target,
+        "integration.tool.blocked",
+        blocked.map((toolName) => ({ toolName })),
+      );
+      return c.body(null, 204);
+    },
+    async unblock(c: Context<AppEnv>) {
+      const target = await targetOf(c);
+      const toolName = toolNameParam(c);
+      if (await unblockTool(target, toolName)) {
+        await audit(c, target, "integration.tool.unblocked", [{ toolName }]);
+      }
+      return c.body(null, 204);
+    },
+  };
+}
+
 export function createIntegrationsRouter() {
   const router = new Hono<AppEnv>();
 
@@ -828,10 +946,12 @@ export function createIntegrationsRouter() {
   // only needs "which integrations exist" fetch a fraction of the payload.
   /**
    * `id` is a form array (`id=@a/x,@b/y`, OpenAPI `style: form, explode: false`),
-   * bounded like a page so one request answers it. Not `.strict()`: the
-   * pagination and `fields` params are read by their own parsers.
+   * bounded like a page so one request answers it.
    */
-  const listIntegrationsQuerySchema = z.object({
+  const listIntegrationsQuerySchema = z.strictObject({
+    limit: z.string().optional(),
+    offset: z.string().optional(),
+    fields: z.string().optional(),
     q: z.string().max(200).trim().optional(),
     id: z
       .string()
@@ -857,7 +977,7 @@ export function createIntegrationsRouter() {
     const scope = getSpaceScope(c);
     const fields = parseFieldSelection(c, INTEGRATION_FIELDS);
     const pagination = parseListPagination(c, { defaultLimit: 100 });
-    const query = parseBody(listIntegrationsQuerySchema, c.req.query());
+    const query = parseStrictQuery(c, listIntegrationsQuerySchema);
     const summaries = await listIntegrations(scope, {
       ...(query.id ? { ids: query.id } : {}),
       ...(query.q ? { search: query.q } : {}),
@@ -937,6 +1057,8 @@ export function createIntegrationsRouter() {
             "The OAuth client this connection was started with is no longer available. Ask an administrator to check the integration's OAuth clients, then connect again.",
           client_rejected:
             "The provider rejected this integration's OAuth client. Ask an administrator to check the client's registration, then connect again.",
+          misconfigured:
+            "The provider refused this integration's OAuth request (grant type, fields or scopes). Ask an administrator to check the integration's configuration, then connect again.",
           transient: "Could not complete the connection. Please try again in a moment.",
           issuer_mismatch:
             "The authorization response did not come from the authorization server this connection was started with. Please retry the connection.",
@@ -1069,8 +1191,9 @@ export function createIntegrationsRouter() {
     });
   });
 
-  // What the connected server says about this integration (tools, serverInfo, instructions), for
-  // its editor; editing the result needs write authority on the package's home. An authenticated
+  // What the connected server says about this integration (serverInfo, instructions), for its
+  // editor; its tools are read only by the tool snapshot. Editing the result needs write
+  // authority on the package's home. An authenticated
   // draft's MCP exchange rides the credential proxy, under the proxy's own permission outside a
   // run; an unauthenticated one (AFPS §7.2) reaches its server directly and asks no proxy right.
   router.post("/:packageId{@[^/]+/[^/]+}/discover", rateLimit(10), async (c) => {
@@ -1078,7 +1201,7 @@ export function createIntegrationsRouter() {
     await assertPackageMutationAccess(c, packageId, "write");
     const scope = getSpaceScope(c);
     await assertIsIntegration(scope, packageId);
-    const body = await readJsonBody(c, syncFromServerSchema, { allowEmpty: true });
+    const body = await readJsonBody(c, connectionIdBodySchema, { allowEmpty: true });
     const proposal = await syncIntegrationFromServer({
       scope,
       actor: getActor(c),
@@ -1088,33 +1211,84 @@ export function createIntegrationsRouter() {
         assertPermission(c, "credential-proxy", "call-own");
         return reachOutsideRun(callerPermissions(c), c.get("space")!);
       },
-      caller: {
-        apiKeyId: c.get("apiKeyId") || null,
-        authMethod: c.get("authMethod"),
-        requestId: c.get("requestId"),
-      },
+      caller: proxyCaller(c, null),
       signal: c.req.raw.signal,
     });
     return c.json({
       manifest: proposal.manifest,
       icon_source: proposal.iconSource,
       instructions: proposal.instructions,
-      tools: proposal.tools.map(({ readOnly, ...tool }) => ({ ...tool, read_only: readOnly })),
       warnings: proposal.warnings,
     });
   });
+
+  // The server's tools, listed again now, into the snapshot: what the editor and a space's policy
+  // read. Read access to the integration plus the right to call outside a run, whether or not the
+  // server is authenticated: the listing is a call of the caller's, written to a snapshot others read.
+  router.post(
+    "/:packageId{@[^/]+/[^/]+}/tool-snapshot/refresh",
+    rateLimit(10),
+    requirePermission("integrations", "read"),
+    requirePermission("credential-proxy", "call-own"),
+    async (c) => {
+      const packageId = c.req.param("packageId")!;
+      const scope = getSpaceScope(c);
+      await assertIsIntegration(scope, packageId);
+      const body = await readJsonBody(c, connectionIdBodySchema, { allowEmpty: true });
+      const manifest = await loadStreamableRemote(scope, packageId);
+      const catalog = await listRemoteTools({
+        ...remoteToolsCaller(c),
+        integrationId: packageId,
+        manifest,
+        ...(body.connection_id ? { connectionId: body.connection_id } : {}),
+        fresh: true,
+      });
+      if (!catalog.listed) {
+        const detail = `The server of integration '${packageId}' could not be listed${catalog.listingFailure ? ` (${catalog.listingFailure})` : ""}.`;
+        // RFC 9110 §15.6.5: the server did not answer in time.
+        if (catalog.listingFailure === "timeout") {
+          throw new ApiError({ status: 504, code: "timeout", title: "Gateway Timeout", detail });
+        }
+        throw badGateway(detail);
+      }
+      const [snapshot] = await readToolSnapshots({
+        orgId: scope.orgId,
+        packageId,
+        connectionIds: [catalog.connectionId],
+      });
+      if (!snapshot) throw internalError();
+      return c.json({
+        tool_snapshot: {
+          connection_id: snapshot.connectionId,
+          listed_at: snapshot.listedAt.toISOString(),
+          truncated: snapshot.truncated,
+          tool_count: snapshot.tools.length,
+        },
+      });
+    },
+  );
+
+  // ─── Space tool policy ─────────────────────
+
+  const toolPolicy = toolPolicyHandlers(async (c) => {
+    const scope = getSpaceScope(c);
+    const packageId = c.req.param("packageId")!;
+    await assertIsIntegration(scope, packageId);
+    return { level: scope, packageId, actor: connectionPrincipal(c).actor };
+  });
+  const toolPolicyWrite = toolPolicyWriteGuards(requirePermission("integrations", "configure"));
+  const toolPolicyPath = "/:packageId{@[^/]+/[^/]+}/tool-policy";
+  router.get(toolPolicyPath, requirePermission("integrations", "read"), toolPolicy.read);
+  router.post(`${toolPolicyPath}/approvals`, ...toolPolicyWrite, toolPolicy.approve);
+  router.delete(`${toolPolicyPath}/approvals/:toolName`, ...toolPolicyWrite, toolPolicy.revoke);
+  router.post(`${toolPolicyPath}/blocks`, ...toolPolicyWrite, toolPolicy.block);
+  router.delete(`${toolPolicyPath}/blocks/:toolName`, ...toolPolicyWrite, toolPolicy.unblock);
 
   router.get("/:packageId{@[^/]+/[^/]+}", requirePermission("integrations", "read"), async (c) => {
     const packageId = c.req.param("packageId")!;
     const scope = getSpaceScope(c);
     await assertIsIntegration(scope, packageId);
-    const status = await getIntegrationAuthStatuses(
-      scope,
-      packageId,
-      ...spaceListCaller(c),
-      reachOutsideRunIfPermitted(callerPermissions(c), c.get("space")!),
-    );
-    return c.json(withRunToolDescriptions(status));
+    return c.json(await integrationDetail(c, scope, packageId, "read"));
   });
 
   // ─── OAuth client registration (admin) ─────
@@ -1186,20 +1360,17 @@ export function createIntegrationsRouter() {
       const packageId = c.req.param("packageId")!;
       const authKey = c.req.param("authKey")!;
       const scope = getSpaceScope(c);
-      const principal = connectionPrincipal(c);
-      const actor = principal.actor;
-      await assertConnectionCreationAllowed(c, scope.spaceId, packageId);
+      const writer = connectWriter(c);
       const body = await readJsonBody(c, importConnectionSchema);
-      // A reconnect target must be the caller's own connection in this space —
-      // otherwise the credential write below would overwrite an arbitrary
-      // (possibly another actor's) connection (IDOR).
-      const target = body.connection_id
-        ? await assertConnectionBelongsToActor(
-            body.connection_id,
-            { spaceId: scope.spaceId, integrationId: packageId, authKey },
-            principal,
-          )
-        : null;
+      const target = await connectTarget(
+        {
+          spaceId: scope.spaceId,
+          integrationId: packageId,
+          authKey,
+          connectionId: body.connection_id,
+        },
+        writer,
+      );
       try {
         const { auth } = await readIntegrationAuth(scope, packageId, authKey);
         if (auth.type === "oauth2" && !acquiresByConnectLogin(auth)) {
@@ -1222,11 +1393,11 @@ export function createIntegrationsRouter() {
         // paste-the-bag / declarative paths don't construct an executor.
         const ctx: ConnectContext = {
           scope,
-          actor,
+          actor: writer.actor,
           integrationId: packageId,
           authKey,
           ...(target ? { target } : {}),
-          delegated: writesDelegated(principal),
+          delegated: writer.delegated,
           ...(body.variables ? { variables: body.variables } : {}),
         };
         const strategy = resolveStrategy(auth, { connectToolExecutor: createConnectRunExecutor() });
@@ -1253,19 +1424,18 @@ export function createIntegrationsRouter() {
       const packageId = c.req.param("packageId")!;
       const authKey = c.req.param("authKey")!;
       const scope = getSpaceScope(c);
-      const principal = connectionPrincipal(c);
-      const actor = principal.actor;
-      await assertConnectionCreationAllowed(c, scope.spaceId, packageId);
+      const writer = connectWriter(c);
       const body = await readJsonBody(c, connectOAuthSchema, { allowEmpty: true });
-      // Same reconnect-target IDOR guard as connect/fields: the connection_id is
-      // carried into the OAuth state and honored at callback-time write.
-      const target = body.connection_id
-        ? await assertConnectionBelongsToActor(
-            body.connection_id,
-            { spaceId: scope.spaceId, integrationId: packageId, authKey },
-            principal,
-          )
-        : null;
+      // The connection_id is carried into the OAuth state and honored at callback-time write.
+      const target = await connectTarget(
+        {
+          spaceId: scope.spaceId,
+          integrationId: packageId,
+          authKey,
+          connectionId: body.connection_id,
+        },
+        writer,
+      );
 
       const { auth } = await readIntegrationAuth(scope, packageId, authKey);
       if (auth.type !== "oauth2" || acquiresByConnectLogin(auth)) {
@@ -1286,11 +1456,11 @@ export function createIntegrationsRouter() {
       const result = await strategy.begin(
         {
           scope,
-          actor,
+          actor: writer.actor,
           integrationId: packageId,
           authKey,
           ...(target ? { target } : {}),
-          delegated: writesDelegated(principal),
+          delegated: writer.delegated,
           ...(body.variables ? { variables: body.variables } : {}),
         },
         {
@@ -1316,19 +1486,18 @@ export function createIntegrationsRouter() {
       const packageId = c.req.param("packageId")!;
       const authKey = c.req.param("authKey")!;
       const scope = getSpaceScope(c);
-      const principal = connectionPrincipal(c);
-      const actor = principal.actor;
-      await assertConnectionCreationAllowed(c, scope.spaceId, packageId);
+      const writer = connectWriter(c);
       const body = await readJsonBody(c, connectSessionSchema, { allowEmpty: true });
-      // Same reconnect-target IDOR guard as connect/fields: the connection_id is
-      // minted into the hosted-connect capability token and honored at write.
-      if (body.connection_id) {
-        await assertConnectionBelongsToActor(
-          body.connection_id,
-          { spaceId: scope.spaceId, integrationId: packageId, authKey },
-          principal,
-        );
-      }
+      // The connection_id is minted into the hosted-connect capability token and honored at write.
+      await connectTarget(
+        {
+          spaceId: scope.spaceId,
+          integrationId: packageId,
+          authKey,
+          connectionId: body.connection_id,
+        },
+        writer,
+      );
       // Validate the auth exists (404/409 surfaced now, not after the redirect).
       const { auth } = await readIntegrationAuth(scope, packageId, authKey);
       // `scopes` are checked HERE, at the mint: `/connect/start` replays our own
@@ -1337,11 +1506,11 @@ export function createIntegrationsRouter() {
       const { connectUrl, expiresAt } = buildConnectUrl(
         connectClaimsFor({
           scope,
-          actor,
+          actor: writer.actor,
           packageId,
           authKey,
           ...(body.connection_id ? { connectionId: body.connection_id } : {}),
-          delegated: writesDelegated(principal),
+          delegated: writer.delegated,
           ...(body.scopes ? { scopes: body.scopes } : {}),
           ...(body.force_account_select ? { forceAccountSelect: true } : {}),
         }),
@@ -1450,12 +1619,11 @@ export function createIntegrationsRouter() {
     const scope = scopeFromClaims(claims);
     const { manifest, auth } = await readIntegrationAuth(scope, claims.package_id, claims.auth_key);
     const variablesSchema = getVariablesSchema(manifest);
-    // A reconnect shows the values the connection was made with; `connection_id` rides signed
-    // claims minted after `assertConnectionBelongsToActor`.
-    const values =
-      variablesSchema && claims.connection_id
-        ? await getIntegrationConnectionVariables(claims.connection_id)
-        : null;
+    // A reconnect names the connection it renews and shows the values it was made with;
+    // `connection_id` rides signed claims minted after `connectTarget`.
+    const renewed = claims.connection_id
+      ? await getReconnectedConnection(claims.connection_id)
+      : null;
     return c.json({
       packageId: claims.package_id,
       auth_key: claims.auth_key,
@@ -1463,8 +1631,13 @@ export function createIntegrationsRouter() {
       icon: manifest.icon ?? null,
       auth: authWithoutMintedCredentials(claims.package_id, claims.auth_key, auth),
       connection_id: claims.connection_id ?? null,
+      reconnecting: renewed
+        ? { label: renewed.label, account_id: displayAccountId(renewed.accountId) }
+        : null,
       csrf: claims.csrf ?? null,
-      variables: variablesSchema ? { schema: variablesSchema, values: values ?? {} } : null,
+      variables: variablesSchema
+        ? { schema: variablesSchema, values: renewed?.variables ?? {} }
+        : null,
     });
   });
 
@@ -1566,7 +1739,7 @@ export function createIntegrationsRouter() {
       // On a reconnect, the stored bundle, so the provisioner can reuse the key
       // already installed on the target. Decrypted only for a provisioning
       // auth; safe because `connection_id` rides SIGNED claims minted after
-      // `assertConnectionBelongsToActor` (`connect/session` above).
+      // `connectTarget` (`connect/session` above).
       const existing =
         provisioning && claims.connection_id
           ? await getIntegrationConnectionCredentialFields(claims.connection_id)
@@ -1665,16 +1838,7 @@ export function createIntegrationsRouter() {
         resourceId: packageId,
         after: { blocked: result.blocked },
       });
-      // 200 + the bare integration resource — same serializer as
-      // GET /integrations/:packageId; the toggled gate is part of the
-      // resource (`block_user_connections`), not an operation scrap.
-      const detail = await getIntegrationAuthStatuses(
-        scope,
-        packageId,
-        ...spaceListCaller(c),
-        reachOutsideRunIfPermitted(callerPermissions(c), c.get("space")!),
-      );
-      return c.json(withRunToolDescriptions(detail));
+      return c.json(await integrationDetail(c, scope, packageId, "configure"));
     },
   );
 
@@ -1900,10 +2064,21 @@ function canConfigureIntegrations(c: import("hono").Context<AppEnv>): boolean {
 async function callerSpacesSeen(
   c: Context<AppEnv>,
   orgId: string,
-  orgRole: OrgRole,
+  orgRole: OrgRole | undefined,
 ): Promise<SpaceSeen[]> {
+  if (c.get("principalKind") === "end_user") {
+    if (orgId !== c.get("orgId")) return [];
+    const [space] = await packageAccessSpaces(c);
+    if (!space || space.ownerUserId !== null || !credentialAdmitsSpace(c, space.id)) return [];
+    // An impersonating key also needs its creator's live grants in the pinned space.
+    // An end-user token's fixed grants are already the whole set there.
+    const permissions = c.get("orgRole")
+      ? await callerPermissionsInSpace(c, space.id, orgId)
+      : space.permissions;
+    return [{ id: space.id, name: space.name, permissions }];
+  }
   const userId = c.get("user")?.id;
-  if (!userId) return [];
+  if (!orgRole || !userId) return [];
   const persona = personaFor(c, orgId);
   const listed = await listSpacesForPrincipal(
     orgId,
@@ -1943,7 +2118,7 @@ export function connectionCaller(c: Context<AppEnv>, spaceId: string | null): Co
 }
 
 /** A space list's caller and its real org role there (`null`: none, an end-user token). */
-function spaceListCaller(c: Context<AppEnv>): [ConnectionCaller, OrgRole | null] {
+export function spaceListCaller(c: Context<AppEnv>): [ConnectionCaller, OrgRole | null] {
   return [connectionCaller(c, getSpaceScope(c).spaceId), c.get("orgRole") ?? null];
 }
 

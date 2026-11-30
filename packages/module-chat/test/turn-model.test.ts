@@ -11,7 +11,12 @@
 import { describe, expect, it } from "bun:test";
 import type { UIMessage } from "ai";
 import { mergeTurnMetadata } from "@appstrate/core/chat-turn-metadata";
-import { latestTurnModelId, turnModelLabel, turnModelSentenceKey } from "../src/ui/turn-model.ts";
+import {
+  latestTurnModelId,
+  turnConnectionLabel,
+  turnModelLabel,
+  turnModelSentenceKey,
+} from "../src/ui/turn-model.ts";
 
 /** An assistant message carrying the metadata `closePiTurn` stamps. */
 function assistant(
@@ -42,6 +47,13 @@ describe("reading a turn's model", () => {
     const message = assistant("a", OPUS);
     expect(latestTurnModelId([message])).toBe("mdl_opus");
     expect(turnModelLabel(message)).toBe("Claude Opus 5");
+  });
+
+  it("returns the connection that served the turn, null when it names none", () => {
+    expect(turnConnectionLabel(assistant("a", OPUS, { connectionLabel: "Team key" }))).toBe(
+      "Team key",
+    );
+    expect(turnConnectionLabel(assistant("a", OPUS))).toBeNull();
   });
 
   it("returns null for a turn that carries no model", () => {

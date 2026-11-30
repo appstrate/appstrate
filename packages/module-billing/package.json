@@ -21,10 +21,10 @@
     "@appstrate/core": "workspace:*",
     "@appstrate/emails": "workspace:*",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.18",
-    "ioredis": "^6.0.0",
-    "postgres": "^3.4.9",
-    "stripe": "^23.1.0",
+    "hono": "^4.13.22",
+    "ioredis": "^6.1.0",
+    "postgres": "^4.1.1",
+    "stripe": "^23.2.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { connectionPrincipal } from "../lib/connection-principal.ts";
+import { spaceListCaller } from "./integrations.ts";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AppEnv } from "../types/index.ts";
@@ -35,6 +35,7 @@ import { ApiError, forbidden, invalidRequest, notFound, validationFailed } from 
 import { readJsonBody } from "@appstrate/core/request-body";
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { getSpaceScope } from "../lib/scope.ts";
+import { selectedApprovedTools } from "../services/integration-tool-policy.ts";
 import { callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { loadSchedule } from "../services/scheduler.ts";
 import { resolveAgentConnectionReadiness } from "../services/integration-pins-service.ts";
@@ -437,16 +438,15 @@ export function createAgentsRouter() {
       // the same question of the same package, and each one resolving the
       // caller's spaces for itself is two full space walks per badge.
       await assertDraftSelectorAllowed(c, agent.id, c.req.query("version"));
+      // The connection lists' own caller, so the picker cannot promise what they refuse.
+      const [caller, orgRole] = spaceListCaller(c);
       return c.json(
         await resolveAgentConnectionReadiness({
           scope,
           dependencyOverrides,
           agentPackageId: agent.id,
-          principal: connectionPrincipal(c),
-          // Drive `can_add_connection` with the connect routes' own guard and
-          // exemption, so the badge cannot promise what the mutation refuses.
-          canConnect: c.get("permissions")?.has("integrations:connect") ?? false,
-          canConfigureIntegrations: c.get("permissions")?.has("integrations:configure") ?? false,
+          caller,
+          orgRole,
           // The ROUTER decides which definition readiness judges, and it is
           // EXACTLY the one the detail page rendered: an explicit selector (a
           // `draft` one only for a caller who may write the agent), else
@@ -754,6 +754,7 @@ export function createAgentsRouter() {
       // between bundle download and run creation).
       let versionLabel: string;
       let bytes: Uint8Array;
+      let approvedTools: string[];
       try {
         let bundle;
         if (useDraft) {
@@ -793,6 +794,10 @@ export function createAgentsRouter() {
         // serialised, so this route is not a looser door to the same content
         // the package file explorer and `download` guard.
         await requireBundleDependencyReadPermissions(c, bundle, { orgId, accessible });
+        approvedTools = await selectedApprovedTools(
+          scope,
+          bundle.packages.get(bundle.root)!.manifest,
+        );
         // Serialization stays inside the try: `writeBundleToBuffer` re-validates
         // the assembled map and raises the same `BundleError` family, so leaving
         // it outside would keep that throw on the untyped path.
@@ -843,6 +848,16 @@ export function createAgentsRouter() {
           "Content-Disposition": `attachment; filename="${safeName}.afps-bundle.zip"`,
           "X-Bundle-Integrity": wireIntegrity,
           "X-Bundle-Version": versionLabel,
+          // Tools that run here only because this space approved them: the archive does not carry
+          // that approval, so the importer is told which ones to review. Each element is
+          // percent-encoded: a tool name may carry the "," that separates them.
+          ...(approvedTools.length > 0
+            ? {
+                "Appstrate-Space-Approved-Tools": approvedTools
+                  .map((tool) => encodeURIComponent(tool))
+                  .join(","),
+              }
+            : {}),
         },
       });
     },

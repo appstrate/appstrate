@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { markHandler } from "./handler-marker.ts";
 import type { Context, Next } from "hono";
 import type { AppEnv } from "../types/index.ts";
 import { ApiError, forbidden, invalidRequest, notFound } from "../lib/errors.ts";
-import {
-  validateSpaceInOrg,
-  type SpaceAccessSnapshot,
-  type SpaceContextRow,
-} from "../lib/space-lookup.ts";
+import { validateSpaceInOrg, type SpaceContextRow } from "../lib/space-lookup.ts";
 import { setSpaceContextApplier } from "@appstrate/core/permissions";
 import {
   callerOrgRole,
@@ -15,6 +12,7 @@ import {
   callerSpaceAccess,
   callerSpaceAccessById,
   effectiveInSpace,
+  type CallerSpaceAccess,
 } from "../lib/view-as.ts";
 import { resolveSpaceRole } from "../lib/space-role.ts";
 
@@ -53,7 +51,7 @@ const SPACE_SCOPED_PREFIXES = [
 
 /** True when `path` belongs to a core space-scoped route family. */
 export function isSpaceScopedPath(path: string): boolean {
-  return SPACE_SCOPED_PREFIXES.some((prefix) => path.startsWith(prefix));
+  return SPACE_SCOPED_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 }
 
 /**
@@ -112,7 +110,7 @@ function spaceNotFound(spaceId: string): ApiError {
 async function admitSpace(
   c: Context<AppEnv>,
   space: SpaceContextRow,
-  preloaded?: Pick<SpaceAccessSnapshot, "space" | "member">,
+  preloaded?: CallerSpaceAccess,
 ): Promise<SpaceContextRow> {
   // An end-user belongs to a space, never to a person (RBAC spec §3.6): a
   // personal space is a 404 for it whatever else it carries.
@@ -142,6 +140,7 @@ async function admitSpace(
     access.space,
     access.member,
     callerPersonalOwnerId(c, space.orgId),
+    access.personalDefault,
   );
   if (!ref) {
     if (access.space.visibility === "private") throw spaceNotFound(space.id);
@@ -157,6 +156,8 @@ async function admitSpace(
   c.set("permissions", effectiveInSpace(c, ref));
   return access.space;
 }
+
+export const REQUEST_SPACE_CONTEXT = Symbol.for("appstrate.requestSpaceContext");
 
 /**
  * Middleware: resolve space context for space-scoped routes.
@@ -179,7 +180,7 @@ async function admitSpace(
  * c.set("spaceId"), and the admission sets c.set("space"), on success.
  */
 export function requireSpaceContext() {
-  return async (c: Context<AppEnv>, next: Next) => {
+  return markHandler(async (c: Context<AppEnv>, next: Next) => {
     const pinned = c.get("spaceId");
     const headerSpace = c.req.header("X-Space-Id");
 
@@ -197,7 +198,21 @@ export function requireSpaceContext() {
     await enterSpaceById(c, explicitSpace, c.get("orgId"));
     c.set("spaceId", explicitSpace);
     return next();
-  };
+  }, REQUEST_SPACE_CONTEXT);
+}
+
+/**
+ * Middleware: {@link requireSpaceContext} when the request names a space (a credential pin or
+ * `X-Space-Id`), nothing otherwise — for a route whose answer has an organization-level form.
+ * It carries the same marker: a space the caller names is admitted by the same rule.
+ */
+export function optionalSpaceContext() {
+  const required = requireSpaceContext();
+  return markHandler(
+    (c: Context<AppEnv>, next: Next) =>
+      c.get("spaceId") || c.req.header("X-Space-Id") ? required(c, next) : next(),
+    REQUEST_SPACE_CONTEXT,
+  );
 }
 
 /**

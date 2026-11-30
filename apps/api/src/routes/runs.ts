@@ -36,7 +36,7 @@ import {
   assertConnectionOverridesAllowed,
   connectionOverridesSchema,
 } from "../lib/launch-schemas.ts";
-import { requireActiveAgent, requireAgent } from "../middleware/guards.ts";
+import { requireActiveAgent, requireAgent, requireInlineCompose } from "../middleware/guards.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { stopWorkloadAndWait } from "../services/stop-workload.ts";
 import { logger } from "../lib/logger.ts";
@@ -224,16 +224,24 @@ async function replayRun(c: Context<AppEnv>, response: Response): Promise<Respon
   return c.json({ ...cached, ...run }, 201, { "Idempotent-Replayed": "true" });
 }
 
+const scopedRunListQuery = z.strictObject({
+  limit: z.string().optional(),
+  startingAfter: z.string().optional(),
+  status: z.string().optional(),
+  q: z.string().optional(),
+});
+
 /** Agent and schedule histories read the same visible runs and expose the same pagination. */
 export async function respondScopedRunList(
   c: Context<AppEnv>,
   id: string,
   list: typeof listPackageRuns,
 ) {
+  const query = parseStrictQuery(c, scopedRunListQuery);
   const result = await list(getSpaceScope(c), id, {
     limit: parseListLimit(c, { defaultLimit: 20 }),
-    ...parseRunListFilters({ status: c.req.query("status"), q: c.req.query("q") }),
-    startingAfter: c.req.query("startingAfter") || undefined,
+    ...parseRunListFilters(query),
+    startingAfter: query.startingAfter || undefined,
     actor: getActor(c),
     visibility: runVisibilityFilter(c),
     canReadAgentInput: !agentReadIsSummary(c),
@@ -707,6 +715,7 @@ export function createRunsRouter() {
     rateLimit(getInlineRunLimits().rate_per_min),
     // Composing: mirror of `canComposeInline` (@appstrate/core/permissions),
     // one guard per grant so a refusal names the one missing.
+    requireInlineCompose(),
     requirePermission("agents", "write"),
     requirePermission("agents", "run"),
     // The two guards say the caller may compose; every package the posted
@@ -842,6 +851,7 @@ export function createRunsRouter() {
     rateLimit(getInlineRunLimits().rate_per_min),
     // Same guard as the run surface it validates for (`canComposeInline`), and
     // the same per-dependency authority behind it.
+    requireInlineCompose(),
     requirePermission("agents", "write"),
     requirePermission("agents", "run"),
     async (c) => {

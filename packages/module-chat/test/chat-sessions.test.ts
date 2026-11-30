@@ -25,7 +25,7 @@ import {
 } from "../../../apps/api/test/helpers/auth.ts";
 import { seedApiKey, seedSpace, seedSpaceMember } from "../../../apps/api/test/helpers/seed.ts";
 import { deleteOrganization } from "../../../apps/api/src/services/organizations.ts";
-import { ensureSession, touchSessionSpace, writingOriginSpace } from "../src/persistence.ts";
+import { ensureSession, touchSessionSpaces, writingOriginSpace } from "../src/persistence.ts";
 import { mintMcpLoopbackToken } from "../src/loopback-auth.ts";
 import { orgPermissions } from "../../../apps/api/src/lib/permissions.ts";
 import { installPermissionAuditLogger } from "../../../apps/api/src/lib/permission-audit.ts";
@@ -885,10 +885,7 @@ describe("ensureSession", () => {
       ctx.user.id,
       readable,
       undefined,
-      () => ({
-        spaceId: other,
-        restricted: true,
-      }),
+      () => ({ spaceId: other, restricted: true }),
     );
     expect(created).toMatchObject({ spaceId: other, restricted: true });
     // An existing conversation keeps its own, whatever a later turn carries.
@@ -898,10 +895,7 @@ describe("ensureSession", () => {
       ctx.user.id,
       readable,
       undefined,
-      () => ({
-        spaceId: ctx.defaultSpaceId,
-        restricted: false,
-      }),
+      () => ({ spaceId: ctx.defaultSpaceId, restricted: false }),
     );
     expect(again).toMatchObject({ spaceId: other, restricted: true });
     // The overview has none.
@@ -912,9 +906,29 @@ describe("ensureSession", () => {
     // Nothing is recorded as touched by an origin space.
     expect(await touchedBy("chs_origin")).toEqual([]);
   });
+
+  it("writes the skill selection only when it creates the row", async () => {
+    await truncateAll();
+    const ctx = await createTestContext({ orgSlug: "ensureskills" });
+    const created = await ensureSession("chs_skills", ctx.orgId, ctx.user.id, [], {
+      pinnedSkills: ["@acme/a"],
+      skillDiscovery: false,
+    });
+    expect(created).toMatchObject({
+      selection: { pinnedSkills: ["@acme/a"], skillDiscovery: false },
+    });
+    // An existing conversation keeps its own: the skills PATCH alone changes it.
+    const again = await ensureSession("chs_skills", ctx.orgId, ctx.user.id, [], {
+      pinnedSkills: ["@acme/b"],
+      skillDiscovery: true,
+    });
+    expect(again).toMatchObject({
+      selection: { pinnedSkills: ["@acme/a"], skillDiscovery: false },
+    });
+  });
 });
 
-describe("touchSessionSpace", () => {
+describe("touchSessionSpaces", () => {
   it("records a space once, and never the origin space", async () => {
     await truncateAll();
     const ctx = await createTestContext({ orgSlug: "touchorigin" });
@@ -925,10 +939,7 @@ describe("touchSessionSpace", () => {
       ctx.user.id,
       [ctx.defaultSpaceId, other],
       undefined,
-      () => ({
-        spaceId: ctx.defaultSpaceId,
-        restricted: false,
-      }),
+      () => ({ spaceId: ctx.defaultSpaceId, restricted: false }),
     );
     const session = {
       id: "chs_touch",
@@ -936,10 +947,10 @@ describe("touchSessionSpace", () => {
       userId: ctx.user.id,
       originSpaceId: ctx.defaultSpaceId,
     };
-    await touchSessionSpace(session, ctx.defaultSpaceId);
+    await touchSessionSpaces(session, [ctx.defaultSpaceId]);
     expect(await touchedBy("chs_touch")).toEqual([]);
-    await touchSessionSpace(session, other);
-    await touchSessionSpace(session, other);
+    await touchSessionSpaces(session, [other]);
+    await touchSessionSpaces(session, [other]);
     expect(await touchedBy("chs_touch")).toEqual([other]);
     const dto = (await (await orgCallAs(ctx, "chs_touch")).json()) as SessionDto;
     expect(dto.space_ids).toEqual([ctx.defaultSpaceId, other]);

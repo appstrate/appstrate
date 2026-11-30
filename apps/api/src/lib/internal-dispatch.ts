@@ -27,11 +27,14 @@
  * - The comparison is constant-time, so the marker cannot be brute-forced via
  *   response-timing analysis.
  * - The marker grants exactly ONE thing: an exemption from outbound resource
- *   confinement. It does not authenticate, elevate, or alter identity — the
- *   dispatched request still runs the full auth pipeline + RBAC.
+ *   confinement. It does not authenticate or elevate — the dispatched request
+ *   still runs the full auth pipeline + RBAC, under the caller's own identity.
+ *   It can only narrow: `requireDashboardSession` refuses a marked request, so
+ *   a decision reserved to a person on screen cannot be made through the MCP.
  */
 
 import type { Context } from "hono";
+import { setRowTargetChecker } from "@appstrate/core/permissions";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
 /** Lower-case so it round-trips through `Headers` (which lower-cases names). */
@@ -84,4 +87,41 @@ export function dispatchPinEnv(pin: DispatchPin): Record<symbol, DispatchPin> {
 export function dispatchPin(c: Context): DispatchPin | undefined {
   const env = c.env as Record<symbol, DispatchPin | undefined> | undefined;
   return env?.[DISPATCH_PIN];
+}
+
+/** A row-addressed route can determine its target only after authorizing the row.
+ * Associate the platform's per-call check with the in-process Request itself. */
+type TargetCheck = (
+  spaceId: string | null,
+  permissions: ReadonlySet<string> | undefined,
+) => Promise<void>;
+const targetChecks = new WeakMap<Request, TargetCheck>();
+
+export function onDispatchTarget(request: Request, check: TargetCheck): void {
+  targetChecks.set(request, check);
+}
+
+// Core owns the public module guard. The platform supplies its request-bound MCP check.
+setRowTargetChecker(async (context, spaceId) => {
+  const c = context as Context;
+  await targetChecks.get(c.req.raw)?.(spaceId, c.get("permissions"));
+});
+
+/** Routes can report additional spaces after proving their own authority, before a mutation. */
+type SpaceRecorder = (spaceIds: readonly string[]) => Promise<unknown>;
+const spaceRecorders = new WeakMap<Request, SpaceRecorder>();
+
+export function onDispatchSpaces(request: Request, record: SpaceRecorder): void {
+  spaceRecorders.set(request, record);
+}
+
+/** True only when the in-process caller asked the route to record its actual spaces. */
+export async function recordDispatchSpaces(
+  c: Context,
+  spaceIds: readonly string[],
+): Promise<boolean> {
+  const record = spaceRecorders.get(c.req.raw);
+  if (!record) return false;
+  await record(spaceIds);
+  return true;
 }

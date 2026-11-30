@@ -51,6 +51,12 @@ import {
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import type { ValidationFieldError } from "@appstrate/core/api-errors";
 import { db } from "@appstrate/db/client";
+import {
+  approvedToolStanding,
+  isClosedRemoteCatalog,
+  loadToolSpacePolicy,
+  undeclaredToolNames,
+} from "./integration-tool-catalog.ts";
 import { packageDistTags, packageVersions, packages } from "@appstrate/db/schema";
 import { and, eq, isNull, or } from "drizzle-orm";
 
@@ -165,6 +171,11 @@ interface ValidateAgentIntegrationSelectionsInput {
   /** Org owning the agent — bounds the integration visibility lookup. */
   orgId: string;
   /**
+   * The space whose approved tools count as selectable. `null` when no space is in play (a
+   * whole-organization audit): only the manifest's own catalog is.
+   */
+  toolPolicySpaceId: string | null;
+  /**
    * Also refuse a DECLARED integration whose effective tool selection is
    * empty (AFPS §4.4) — the state `assertIntegrationExposesTools` turns into
    * a failed run — and an `auth_key` serving none of the selected tools.
@@ -175,6 +186,12 @@ interface ValidateAgentIntegrationSelectionsInput {
    * — publishing a version, and ZIP/GitHub/`.afps-bundle` import.
    */
   requireCallableTools?: boolean;
+  /**
+   * Count every name the space COULD approve as approved: a bundle import carries an agent into a
+   * space whose approvals do not exist yet (they cannot, before the integration is there to read).
+   * Until they are given, its runs go without those tools (`definition_not_approved`).
+   */
+  approvalsFollow?: boolean;
   /** Per-run integration pins, used by the pre-deploy schedule audit. */
   dependencyOverrides?: Record<string, string>;
   /**
@@ -214,6 +231,15 @@ interface ValidateAgentIntegrationSelectionsInput {
   manifestCache?: IntegrationManifestCache;
 }
 
+/** The names of `tools` a space could approve on `manifest`: undeclared and not hidden, on a closed remote catalog. */
+function approvableSelection(
+  tools: ManifestIntegrationEntry["tools"],
+  manifest: IntegrationManifest,
+): string[] {
+  if (!Array.isArray(tools) || !isClosedRemoteCatalog(manifest)) return [];
+  return undeclaredToolNames(manifest, tools);
+}
+
 /**
  * True when the agent would end up with no callable tool from this integration.
  *
@@ -232,6 +258,7 @@ function selectsNoCallableTool(
   entry: ManifestIntegrationEntry,
   integrationManifest: IntegrationManifest,
   catalog: ReadonlyArray<{ name: string }>,
+  approvals: { approvedTools: readonly string[]; withheldTools: readonly string[] },
   surfaceIsKnown: boolean,
 ): boolean {
   const effective = resolveEffectiveToolSelection(entry.tools, integrationManifest);
@@ -240,15 +267,19 @@ function selectsNoCallableTool(
   // Intersect only when the catalog is KNOWABLE here. A remote integration that
   // enumerates nothing in its manifest discovers its tools at connect time, so
   // an empty catalog means "unknown", not "none" — intersecting would refuse a
-  // perfectly good publish. Same reason `validateAgentIntegrationScopes` skips
-  // its own subset check on an empty catalog.
+  // perfectly good publish.
   //
   // A DECLARED surface that `hidden_tools` empties is the opposite case and must
   // refuse: the integration told us its tools and then hid all of them, so the
   // selection provably registers nothing.
+  // A withheld tool (approved only at a definition the server moved past) is callable nowhere,
+  // whatever the surface: judged before it, like the validator's `tool_definition_changed`.
+  const withheld = new Set(approvals.withheldTools);
+  const selectable = effective.filter((t) => !withheld.has(t));
+  if (selectable.length === 0) return true;
   if (!surfaceIsKnown) return false;
-  const callable = new Set(catalog.map((e) => e.name));
-  return !effective.some((t) => callable.has(t));
+  const callable = new Set([...catalog.map((e) => e.name), ...approvals.approvedTools]);
+  return !selectable.some((t) => callable.has(t));
 }
 
 /**
@@ -329,7 +360,9 @@ export async function validateAgentIntegrationSelections(
   const {
     manifest,
     orgId,
+    toolPolicySpaceId,
     requireCallableTools = false,
+    approvalsFollow = false,
     dependencyOverrides,
     extraManifests,
     manifestCache,
@@ -429,9 +462,29 @@ export async function validateAgentIntegrationSelections(
     // ONE catalog, both checks. `resolveIntegrationToolCatalog` already
     // subtracts `hidden_tools` and appends the synthetic api_call/api_upload
     // entries, so this is the set the sidecar will actually register.
-    const catalog = resolveIntegrationToolCatalog({
-      integration: judgedManifest,
-    });
+    // Undeclared tools the space approved: callable and nameable like declared ones.
+    // An approval the server's current definition moved past is withheld, declared tool or not:
+    // the picker shows that tool as pending, and the run would go without it.
+    const { standing, moved } = toolPolicySpaceId
+      ? await approvedToolStanding({
+          orgId,
+          packageId: entry.id,
+          manifest: judgedManifest,
+          policy: await loadToolSpacePolicy(
+            { orgId, spaceId: toolPolicySpaceId },
+            entry.id,
+            judgedManifest,
+          ),
+        })
+      : { standing: new Set<string>(), moved: new Set<string>() };
+    const catalog = resolveIntegrationToolCatalog({ integration: judgedManifest });
+    // Approvals still to come may re-approve what moved: nothing is withheld then.
+    const approvals = approvalsFollow
+      ? {
+          approvedTools: [...standing, ...approvableSelection(entry.tools, judgedManifest)],
+          withheldTools: [],
+        }
+      : { approvedTools: [...standing], withheldTools: [...moved] };
 
     // The integration told us its tool surface when it declares `tools_policy`,
     // or when its local server enumerates `tools`. Absent both, the surface is
@@ -441,7 +494,10 @@ export async function validateAgentIntegrationSelections(
       Object.keys((judgedManifest as { tools_policy?: Record<string, unknown> }).tools_policy ?? {})
         .length > 0;
 
-    if (pinnedManifest && selectsNoCallableTool(entry, pinnedManifest, catalog, surfaceIsKnown)) {
+    if (
+      pinnedManifest &&
+      selectsNoCallableTool(entry, pinnedManifest, catalog, approvals, surfaceIsKnown)
+    ) {
       errors.push({
         field: `integrations_configuration.${entry.id}.tools`,
         code: "no_tools_selected",
@@ -473,6 +529,7 @@ export async function validateAgentIntegrationSelections(
     const issues = validateAgentIntegrationScopes(
       { id: entry.id, tools: entry.tools, scopes: entry.scopes },
       judgedManifest,
+      approvals,
     );
     for (const issue of issues) {
       errors.push({
@@ -481,11 +538,13 @@ export async function validateAgentIntegrationSelections(
         title:
           issue.code === "unknown_tool"
             ? "Unknown integration tool"
-            : issue.code === "wildcard_not_authorized"
-              ? "Wildcard tools not permitted by integration"
-              : issue.code === "invalid_format"
-                ? "Scope is not one OAuth scope token"
-                : "Scope outside integration catalog",
+            : issue.code === "tool_definition_changed"
+              ? "Tool definition changed since approved"
+              : issue.code === "wildcard_not_authorized"
+                ? "Wildcard tools not permitted by integration"
+                : issue.code === "invalid_format"
+                  ? "Scope is not one OAuth scope token"
+                  : "Scope outside integration catalog",
         message: issue.message,
       });
     }

@@ -13,7 +13,7 @@ What you need first: an instance and the [CLI](/using-appstrate/cli), signed in 
 
 ## Claude Code
 
-Install the plugin once. Claude Code then re-runs the sync in the background every session, and reloads the plugin when something changed.
+Install the plugin once, and Claude Code refreshes it in the background every session:
 
 ```bash
 appstrate login
@@ -21,31 +21,7 @@ claude plugin marketplace add appstrate/claude-plugins
 claude plugin install appstrate@appstrate
 ```
 
-What you get in Claude Code:
-
-| What                                      | How it appears                                                                       |
-| ----------------------------------------- | ------------------------------------------------------------------------------------ |
-| Skills of every space you are a member of | `/appstrate:<skill>`                                                                 |
-| Agents you can run, from the MCP server   | `/mcp__plugin_appstrate_appstrate__run-<agent>`                                      |
-| The organization's MCP server             | A server named `plugin:appstrate:appstrate`, reaching every space you hold a role in |
-
-The plugin carries no token. Open `/mcp`, select `plugin:appstrate:appstrate` and complete the browser login once. That login is separate from `appstrate login`.
-
-Agent commands take your request in plain words, for example `/mcp__plugin_appstrate_appstrate__run-invoice-extractor extract the totals from ~/Downloads/march-invoice.pdf`. They are prompts of the MCP server, not synced files: the server renders each one when you choose it, so it always launches the agent's latest published version. Claude builds the input from the agent's launch form and launches it with the MCP tool `run_and_wait`. Only you can choose a command; Claude cannot trigger it on its own, and Claude Code still asks before the metered run starts and shows the exact input. You need the permissions to run agents and read runs in the agent's space, which the `runner` space role includes. The same agent active in two spaces gives two commands, `run-<agent>` and `run-<space>-<agent>`, each launching in its own space. To pass a file, keep it in the session's working directory or start Claude Code with `--add-dir`.
-
-Installing the plugin on a fresh machine is the only step that has to come first. Without a signed-in profile it installs a setup skill that tells you what is missing.
-
-The plugin has one `SessionStart` hook, which prints a notice at the start of a session when the last sync could not complete: a lost login, a missing profile, no pinned organization or space, or a revoked organization. The notice gives the time of the failed sync and the command that fixes it, which you can ask Claude to run; then `claude plugin update appstrate@appstrate` and a new session load the result. A sync without such a problem removes the notice, and one that fails on a network or server error leaves it as it is.
-
-### After switching organization
-
-The plugin follows your profile's organization. After `appstrate org switch`, refresh it and start a new Claude Code session, because a running session can keep the old endpoint. `appstrate space switch` changes the default space of the CLI's REST commands only, not the plugin:
-
-```bash
-claude plugin update appstrate@appstrate
-```
-
-Then check the endpoint in `/mcp` and authenticate again if asked.
+Your skills appear as `/appstrate:<skill>`, your agents as `/mcp__plugin_appstrate_appstrate__run-<agent>`, and the organization's MCP server as `plugin:appstrate:appstrate`. Setup on a fresh machine, the MCP login, agent commands, organization switches, troubleshooting and removal are on the [Claude Code plugin](/using-appstrate/claude-code-plugin) page.
 
 ## Codex
 
@@ -70,7 +46,7 @@ appstrate code sync --target codex --space spc_prod         # only these spaces,
 - `--target` is required and repeatable: `claude-plugin`, `codex` or `claude-user`.
 - By default a sync takes the active skills of **every space you are a member of** and can read skills in. Being added to a space puts its skills on your machine at the next sync, and being removed takes them off. `--space`, or `syncSpaces` in your profile, narrows that set and never widens it.
 - It installs the organization's latest published version of each skill. `--source draft` syncs working copies instead, for authors: the drafts of the skills you may write, published or not.
-- The MCP connection is the organization's: it reaches every space you hold a role in, and a free-form request names its space (`space_id`) or Claude asks you which one. Agent commands come from every space where you may run agents; `--space` and `syncSpaces` do not narrow them.
+- The MCP connection is the organization's: it reaches every space you hold a role in, and asks for a space when the operation needs one and the request leaves the destination open. Agent commands come from every space where you may run agents; `--space` and `syncSpaces` do not narrow them.
 - A sync never deletes or overwrites a directory it did not create. A name already taken by your own skill is reported and skipped.
 - Installed skills are generated copies. Editing them does not change anything in Appstrate.
 
@@ -97,6 +73,7 @@ A separate open-source repository, [`appstrate/skills`](https://github.com/appst
 
 ## Reference
 
+- [Claude Code plugin](/using-appstrate/claude-code-plugin): install, use and troubleshoot the plugin.
 - [CLI](/using-appstrate/cli): the commands a coding agent drives.
 - [MCP clients](/using-appstrate/mcp-clients): connect any MCP client to an organization.
 - [CLI README, `code sync`](https://github.com/appstrate/appstrate/blob/main/apps/cli/README.md#appstrate-code-sync): the full behaviour.

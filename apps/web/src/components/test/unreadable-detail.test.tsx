@@ -111,8 +111,12 @@ describe("UnreadableDetail", () => {
           }).queryKey,
           {
             data: [
-              { ...SPACES[0], permissions: ["agents:run"] },
-              { ...SPACES[1], permissions: [readable ? "agents:read" : "agents:run"] },
+              { ...SPACES[0], permissions: ["agents:run"], shows_studio: true },
+              {
+                ...SPACES[1],
+                permissions: [readable ? "agents:read" : "agents:run"],
+                shows_studio: true,
+              },
             ],
           },
         );

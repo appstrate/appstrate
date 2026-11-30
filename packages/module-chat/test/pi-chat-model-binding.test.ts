@@ -156,7 +156,7 @@ describe("Pi chat model binding", () => {
       id: "preset_chat",
       provider: "opencode-go",
       reasoning: true,
-      compat: { thinkingFormat: "deepseek", supportsDeveloperRole: false },
+      compat: { thinkingFormat: "deepseek", requiresReasoningContentOnAssistantMessages: true },
     });
     expect(JSON.stringify(bind({ pi_dialect }))).not.toContain("deepseek-v4.1-flash");
     // The chat reads no registry: a recorded id listed without a dialect gets none.
@@ -254,6 +254,16 @@ describe("Pi chat model binding", () => {
     ).model;
     expect(model.provider).toBe("openai-codex");
     expect(model.compat).toEqual({ ...record.compat, ...PLATFORM_MODEL_COMPAT });
+  });
+
+  it("flags a model that declares no window, on both credential modes", () => {
+    expect(proxyBinding(orgModel(), "openai")?.windowAssumed).toBeUndefined();
+    expect(proxyBinding(orgModel({ contextWindow: null }), "openai")?.windowAssumed).toBe(true);
+    const anthropic = listed("anthropic");
+    expect(createPiOAuthModelBinding(oauthModel(), anthropic).windowAssumed).toBeUndefined();
+    expect(
+      createPiOAuthModelBinding(oauthModel({ contextWindow: null }), anthropic).windowAssumed,
+    ).toBe(true);
   });
 
   it("resolves auth mode before the engine branch", () => {

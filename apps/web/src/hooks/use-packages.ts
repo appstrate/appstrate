@@ -10,6 +10,7 @@ import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { $api, client, type components } from "../api/client";
 import { downloadOrToast } from "../lib/blob-download";
+import { APPROVED_TOOLS_HEADER, warnApprovedTools } from "../lib/export-approved-tools";
 import { splitPackageRef } from "../lib/package-paths";
 import { spaceHeader } from "../lib/scoping-headers";
 import { generatedKeyPackage, keepPreviousWithin } from "../lib/query-state";
@@ -265,7 +266,7 @@ function useDeletePackage(type: PackageType) {
       if (type === "agent") qc.invalidateQueries({ queryKey: agentsKeys.all });
       if (type === "integration") void invalidateIntegrationQueries(qc);
       toast.success(t("packages.deleted"));
-      navigate("/");
+      navigate("/dashboard");
     },
   });
 }
@@ -349,8 +350,7 @@ export async function fetchAgents(acrossOrgId: string | null): Promise<AgentList
   const { data } = acrossOrgId
     ? await client.GET("/api/orgs/{orgId}/agents", { params: { path: { orgId: acrossOrgId } } })
     : await client.GET("/api/agents");
-  // The spec marks most item fields optional — normalize to the asserted
-  // list shape. `forked_from` is not returned by the list endpoint.
+  // Manifest-derived text can be absent. Fork provenance is detail-only.
   return data!.data.map((a) => ({
     ...a,
     // Fall back to the package id when display_name is empty.
@@ -358,12 +358,7 @@ export async function fetchAgents(acrossOrgId: string | null): Promise<AgentList
     description: a.description ?? "",
     schema_version: a.schema_version ?? "",
     author: a.author ?? "",
-    keywords: a.keywords ?? [],
-    scope: a.scope ?? null,
-    version: a.version ?? null,
     forked_from: null,
-    running_runs: a.running_runs ?? 0,
-    dependencies: a.dependencies,
   }));
 }
 
@@ -397,15 +392,20 @@ export function useAgentBundleExport(scope: string | undefined, name: string | u
   return useCallback(
     async (version?: string, spaceId?: string) => {
       if (!scope || !name) return;
+      let approvedTools: string | null = null;
       await downloadOrToast(
-        () =>
-          client.GET("/api/agents/{scope}/{name}/bundle", {
+        async () => {
+          const result = await client.GET("/api/agents/{scope}/{name}/bundle", {
             params: { path: { scope, name }, query: { version } },
             ...spaceHeader(spaceId),
             parseAs: "blob",
-          }),
+          });
+          approvedTools = result.response.headers.get(APPROVED_TOOLS_HEADER);
+          return result;
+        },
         `${stripScope(scope)}-${name}.afps-bundle`,
       );
+      warnApprovedTools(approvedTools);
     },
     [scope, name],
   );
@@ -485,6 +485,8 @@ export function useCreateVersion(type: PackageType, packageId: string) {
     },
     onSuccess: () => {
       invalidateVersionCaches(qc);
+      // An integration's tool catalog and approvals are judged on its published version.
+      if (type === "integration") void invalidateIntegrationQueries(qc);
     },
     // A refusal that moved or settled the draft (`precondition_failed`: someone
     // wrote it; `no_changes`: the server cleared its dirty marker) leaves the page stale.

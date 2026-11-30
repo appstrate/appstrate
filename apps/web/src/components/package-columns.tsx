@@ -23,7 +23,7 @@ import { usePackageSpaceColumn } from "./space-column";
 import { CellEmpty, CellPlaceholder, CellText } from "./table-cells";
 import { useOrg } from "../hooks/use-org";
 import type { CardItem } from "../lib/package-card-item";
-import { IntegrationLogoStack } from "./integration-logo-stack";
+import { IntegrationLogoStack } from "@appstrate/ui/components/integration-logo-stack";
 
 /** The package identity shared by the index, usage and catalogue tables. */
 export function usePackageNameColumn(holds?: PackageType): DataColumn<CardItem> {
@@ -155,8 +155,8 @@ export function usePackageColumns(holds: PackageType, spanning = false): DataCol
             packageId={item.id}
             spaceIds={item.spaceIds}
             variant="ghost"
-            size="icon"
-            className="text-muted-foreground hover:text-primary size-7"
+            size="icon-sm"
+            className="text-muted-foreground hover:text-primary desktop-pointer:size-7"
           />
         </span>
       ) : null,

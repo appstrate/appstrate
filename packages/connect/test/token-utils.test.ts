@@ -99,10 +99,16 @@ describe("parseTokenErrorResponse", () => {
     expect(result.error).toBe("invalid_client");
   });
 
-  it("classifies HTTP 400 + other OAuth error codes as 'transient'", () => {
+  it("classifies HTTP 400 + invalid_scope as 'misconfigured'", () => {
     const result = parseTokenErrorResponse(400, JSON.stringify({ error: "invalid_scope" }));
-    expect(result.kind).toBe("transient");
+    expect(result.kind).toBe("misconfigured");
     expect(result.error).toBe("invalid_scope");
+  });
+
+  it("classifies HTTP 400 + unknown OAuth error codes as 'transient'", () => {
+    const result = parseTokenErrorResponse(400, JSON.stringify({ error: "weird_code" }));
+    expect(result.kind).toBe("transient");
+    expect(result.error).toBe("weird_code");
   });
 
   it("classifies HTTP 400 + non-JSON body as 'transient'", () => {
@@ -167,6 +173,9 @@ describe("classifyTokenErrorBody", () => {
     ["invalid_client", "client_rejected"],
     ["unauthorized_client", "client_rejected"],
     ["invalid_request", "transient"],
+    ["invalid_scope", "misconfigured"],
+    ["unsupported_grant_type", "misconfigured"],
+    ["unsupported_response_type", "transient"],
     ["temporarily_unavailable", "transient"],
   ])("classifies %s as '%s'", (error, kind) => {
     expect(classifyTokenErrorBody({ error })).toEqual({ kind, error, errorDescription: undefined });
@@ -198,6 +207,28 @@ describe("readTokenResponse", () => {
       headers: { "Content-Type": "application/json" },
     });
   }
+
+  it("validates the token delivery type and supports an omitted type only on compatible flows", async () => {
+    for (const requireTokenType of [false, true]) {
+      expect(
+        await readTokenResponse(
+          json({ access_token: "tok", token_type: "bEaReR" }, 200),
+          requireTokenType,
+        ),
+      ).toMatchObject({ ok: true });
+      expect(
+        await readTokenResponse(
+          json({ access_token: "tok", token_type: "MAC" }, 200),
+          requireTokenType,
+        ),
+      ).toMatchObject({ ok: false, error: "unsupported_token_type" });
+    }
+    expect(await readTokenResponse(json({ access_token: "tok" }, 200), true)).toMatchObject({
+      ok: false,
+      error: "unsupported_token_type",
+    });
+    expect(await readTokenResponse(json({ access_token: "tok" }, 200))).toMatchObject({ ok: true });
+  });
 
   it("returns the body of a 2xx that carries an access_token", async () => {
     const read = await readTokenResponse(json({ access_token: "tok", scope: "a" }, 200));

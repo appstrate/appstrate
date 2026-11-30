@@ -19,19 +19,24 @@
  */
 
 import type { Context } from "hono";
-import { safeValidateUIMessages, type UIMessage, type UIMessageChunk } from "ai";
+import { safeValidateUIMessages, type FileUIPart, type UIMessage, type UIMessageChunk } from "ai";
 import { z } from "zod";
 import { invalidRequest, conflict, forbidden } from "@appstrate/core/api-errors";
 import { readJsonBody } from "@appstrate/core/request-body";
-import { withByteCap } from "@appstrate/core/safe-json";
-import { isAttachmentUri, parseFileUri } from "@appstrate/core/file-uri";
+import { parseFileUri } from "@appstrate/core/file-uri";
 import { logger } from "./logger.ts";
+import { orderDetailSpaces } from "./space-details.ts";
+import { chatThreadMessagesSchema } from "@appstrate/core/chat-message";
+import { resolveAgentPrompt, withStoredAgentPromptTexts } from "./agent-launch.ts";
+import { notifySessionUpdate } from "./realtime.ts";
+import { citedSkills, uiMessageTitleText } from "./message-text.ts";
+import { trackTurn } from "./inflight.ts";
 import { listModels, pickModel } from "./llm.ts";
-import { platformMcpUrl } from "./platform-mcp.ts";
+import { actingOrgRole, callerMcpOpener, dispatchFetch, platformMcpUrl } from "./platform-mcp.ts";
 import { platformMcpSurfaceKey } from "./pi-chat/mcp-surface-cache.ts";
-import { connectPlatformMcp } from "./pi-chat/mcp-tools.ts";
 import { selfOrigin } from "./self.ts";
-import type { InjectedSkills } from "@appstrate/core/chat-contract";
+import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
+import type { ChatSkillStatusEntry } from "@appstrate/db/schema";
 import { mintLoopbackToken, mintMcpLoopbackToken } from "./loopback-auth.ts";
 import {
   materializeUserAttachments,
@@ -41,24 +46,25 @@ import {
 import { runPiChat, type PiChatInput } from "./pi-chat/engine.ts";
 import { resolvePiChatModelBinding } from "./pi-chat/model-binding.ts";
 import { acquirePiChatSlot, chatCapacityError } from "./pi-chat/concurrency.ts";
-import { limitedConversationPermissions, turnPermissions } from "./turn-permissions.ts";
+import { callerGrants, turnPermissions, turnUsesDrafts } from "./turn-permissions.ts";
 import { buildSystemPrompt, buildCallerContextBlock, type ChatEnv } from "./prompt.ts";
-import { chatSkillModeValues } from "@appstrate/db/schema";
 import { scopedNameRegex } from "@appstrate/core/validation";
-import { DEFAULT_SKILL_SELECTION, MAX_PINNED_SKILLS, type ChatSkillSelection } from "./skills.ts";
+import { DEFAULT_SKILL_SELECTION, normalizePins, type ChatSkillSelection } from "./skills.ts";
 export type { ChatEnv } from "./prompt.ts";
 import { finalizeChatStream } from "./finalize-stream.ts";
+import { titleFirstTurn } from "./session-title.ts";
 import {
   ensureSession,
   fileSpaceId,
   type TurnConversation,
   persistUserMessage,
   persistAssistantMessage,
-  storedFileParts,
-  touchSessionSpace,
+  storedHistory,
+  titleCandidate,
+  touchSessionSpaces,
 } from "./persistence.ts";
 import { registerStopController, unregisterStopController } from "./stop-registry.ts";
-import { setActiveStream, clearActiveStream } from "./resumable.ts";
+import { setActiveStream, clearActiveStream, type TurnScope } from "./resumable.ts";
 import {
   actingSpaces,
   conversationOrigin,
@@ -116,58 +122,32 @@ export type ChatEngine = (input: PiChatInput) => Response;
  * other role silently, so anything else must be refused at the door rather than
  * accepted and discarded.
  */
-const CHAT_MESSAGE_ROLES = new Set(["user", "assistant"]);
 
-/** Ceiling on the turn's last (persisted) message; attachments ride as references. */
-export const CHAT_MESSAGE_MAX_BYTES = 256 * 1024;
+export { CHAT_MESSAGE_MAX_BYTES } from "@appstrate/core/chat-message";
 
 // The client (assistant-ui / useChat) posts the full thread plus optional
 // session/model/context extras. The last message's UIMessage shape is checked by
 // `safeValidateUIMessages` in the handler; this schema adds:
-//   - `role` MUST be one of {@link CHAT_MESSAGE_ROLES}. Nothing legitimate
+//   - `role` must be user or assistant. Nothing legitimate
 //     sends another: the composer only produces user turns, and a reload
 //     replays what the server persisted — user or assistant, a server-authored
 //     notice included (persistence.ts stores it as `assistant`).
 //   - any `file` part MUST reference an `upload://` or `appfile://` URI. That
 //     rejects inline `data:` bytes and arbitrary URLs in the chat channel
 //     (attachments flow only through the file store, never inline).
-//   - `skill_mode` and `pinned_skills` come together or not at all: the
-//     picker's selection, written onto the session row by this turn.
+//   - an `agent-prompt` part (`agent-prompt.ts`) is a user message's, at most one, and its data
+//     parses: `{ name, title }` on the new message, the stored shape on a replayed one (whose
+//     `text` the turn replaces); `handleChatStream` resolves it.
 //   - `.strict()`: an unknown field is a 400, never silently dropped.
+/** A set of pinned skills, as the turn and the skills PATCH take it: stored deduplicated and sorted. */
+export const pinnedSkillIdsSchema = z
+  .array(z.string().regex(scopedNameRegex, { error: "Must be a package id in @scope/name form" }))
+  .overwrite(normalizePins);
+
 export const chatStreamSchema = z
   .object({
     id: z.string().optional(),
-    messages: z
-      .array(z.unknown())
-      .min(1, "messages must not be empty")
-      .superRefine((messages, ctx) => {
-        messages.forEach((message, i) => {
-          const role = (message as { role?: unknown }).role;
-          if (typeof role !== "string" || !CHAT_MESSAGE_ROLES.has(role)) {
-            ctx.addIssue({
-              code: "custom",
-              message: "Message role must be 'user' or 'assistant'.",
-              path: [i, "role"],
-            });
-          }
-          const parts = (message as { parts?: unknown }).parts;
-          if (!Array.isArray(parts)) return;
-          parts.forEach((part, j) => {
-            if (!part || typeof part !== "object" || (part as { type?: unknown }).type !== "file") {
-              return;
-            }
-            const url = (part as { url?: unknown }).url;
-            if (!isAttachmentUri(url)) {
-              ctx.addIssue({
-                code: "custom",
-                message: "File attachment URI must be an 'upload://' or 'appfile://' URI.",
-                path: [i, "parts", j, "url"],
-              });
-            }
-          });
-        });
-        withByteCap(CHAT_MESSAGE_MAX_BYTES)(messages.at(-1), ctx);
-      }),
+    messages: chatThreadMessagesSchema,
     modelId: z.string().optional(),
     /**
      * The origin space and limit of the conversation, read ONLY when this turn creates its
@@ -180,20 +160,16 @@ export const chatStreamSchema = z
     package_authoring: z.boolean().optional(),
     /** Runs the inline runs this turn launches on its model and generation; absent = off. */
     inline_runs_use_chat_model: z.boolean().optional(),
-    /** The conversation's skill selection; absent = the one stored on the session. */
-    skill_mode: z.enum(chatSkillModeValues).optional(),
-    pinned_skills: z
-      .array(
-        z.string().regex(scopedNameRegex, { error: "Must be a package id in @scope/name form" }),
-      )
-      .max(MAX_PINNED_SKILLS, { error: `At most ${MAX_PINNED_SKILLS} chosen skills` })
-      .optional(),
+    /** Details every space of the turn, recording each that shows an entry; absent = off. */
+    context_all_spaces: z.boolean().optional(),
+    /**
+     * The skill settings of a conversation this turn creates (or of an ephemeral turn): ignored
+     * for an existing one, whose settings the skills PATCH changes.
+     */
+    pins: pinnedSkillIdsSchema.optional(),
+    skill_discovery: z.boolean().optional(),
   })
-  .strict()
-  .refine((body) => (body.skill_mode === undefined) === (body.pinned_skills === undefined), {
-    error: "skill_mode and pinned_skills are sent together",
-    path: ["pinned_skills"],
-  });
+  .strict();
 
 function logAndMarkStreamError(error: unknown, requestId: string): string {
   const shown = classifyClientTurnError(error, requestId);
@@ -233,9 +209,10 @@ function logAndMarkStreamError(error: unknown, requestId: string): string {
 export async function claimTurn(
   sessionId: string,
   streamId: string,
-  scope: { spaceId: string | null; restricted: boolean },
+  scope: TurnScope,
+  skillStatus: Readonly<Record<string, ChatSkillStatusEntry>>,
 ): Promise<void> {
-  const claim = await setActiveStream(sessionId, streamId, scope);
+  const claim = await setActiveStream(sessionId, streamId, scope, skillStatus);
   if (claim === "scope_changed") {
     throw conflict(
       "chat_turn_scope_changed",
@@ -270,10 +247,34 @@ export async function persistClaimedUserMessage(
   }
 }
 
+/**
+ * Write a turn's usage row without holding the stream, then signal its conversation: the row
+ * lands after the turn's own persistence signal, and the detail reads the ledger. Never throws:
+ * the engine calls it from its `finally`, ahead of the MCP close, so a write that throws
+ * synchronously is logged like a rejected one.
+ */
+export function recordTurnUsage(
+  record: ChatUsageRecord,
+  write: (record: ChatUsageRecord) => Promise<void>,
+  notify: typeof notifySessionUpdate = notifySessionUpdate,
+): void {
+  void Promise.resolve()
+    .then(() => write(record))
+    .then(
+      () => {
+        if (record.chatSessionId) notify(record.chatSessionId, record.orgId, record.userId);
+      },
+      (err: unknown) => {
+        logger.warn("chat usage metering failed", { err: String(err) });
+      },
+    );
+}
+
 export async function handleChatStream(
   c: Context<ChatEnv>,
   deps: ChatPlatformDeps,
   runEngine: ChatEngine = runPiChat,
+  generateTitle: typeof titleFirstTurn = titleFirstTurn,
 ): Promise<Response> {
   // The loopback strategy declares `principalKind: "user"` for whatever it verifies, so a token
   // may only ever be minted from one — `chat:*` is neither key- nor end-user-grantable today, and
@@ -294,7 +295,7 @@ export async function handleChatStream(
   // While a preview is on, the turn is answered as the persona; the real role
   // stays on the context for identity and audit.
   const persona = c.get("viewAs");
-  const orgRole = persona?.orgRole ?? c.get("orgRole") ?? "member";
+  const orgRole = actingOrgRole(c);
   const body = await readJsonBody(c, chatStreamSchema);
   // The client sends its selected history branch along with the new message.
   const validated = await safeValidateUIMessages({ messages: body.messages.slice(-1) });
@@ -335,19 +336,21 @@ export async function handleChatStream(
   // materialized into the session, and attaching the join in the same tick is
   // what keeps a rejection from ever going unhandled.
   //
-  // The picker's selection rides the turn and is written in the same upsert, so
-  // nothing is stored before the first message; without one the row's stands.
-  const bodySkills: ChatSkillSelection | undefined =
-    body.skill_mode && body.pinned_skills
-      ? { skillMode: body.skill_mode, pinnedSkills: [...new Set(body.pinned_skills)].sort() }
-      : undefined;
-  // An ephemeral turn writes no row: it creates, so its origin is validated here.
+  // The composer's buffered skill settings, for a conversation this turn creates: the insert
+  // writes them; an existing conversation keeps its own, like its origin space and limit.
+  const bodySkills: Partial<ChatSkillSelection> = {
+    ...(body.pins !== undefined && { pinnedSkills: body.pins }),
+    ...(body.skill_discovery !== undefined && { skillDiscovery: body.skill_discovery }),
+  };
+  // An ephemeral turn writes no row: it creates, so its origin is validated here, and its
+  // skill settings apply to the defaults.
   const ephemeralConversation = (): TurnConversation => {
     const created = originRequest?.();
     return {
-      selection: bodySkills ?? DEFAULT_SKILL_SELECTION,
+      selection: { ...DEFAULT_SKILL_SELECTION, ...bodySkills },
       spaceId: created?.spaceId ?? null,
       restricted: created?.restricted ?? false,
+      touched: [],
     };
   };
   const conversation: Promise<TurnConversation> =
@@ -363,15 +366,13 @@ export async function handleChatStream(
       : Promise.resolve(ephemeralConversation());
   // The earlier turns' files, read once the row is known to be the caller's. An ephemeral
   // turn has no stored row, so its history carries no file.
-  const historyFiles = conversation.then(() =>
+  const historyIds = messages
+    .slice(0, -1)
+    .flatMap((message) => (typeof message.id === "string" ? [message.id] : []));
+  const historyStored = conversation.then(() =>
     sessionId && lastMessage?.id
-      ? storedFileParts(
-          sessionId,
-          messages
-            .slice(0, -1)
-            .flatMap((message) => (typeof message.id === "string" ? [message.id] : [])),
-        )
-      : new Map(),
+      ? storedHistory(sessionId, historyIds)
+      : { files: new Map<string, FileUIPart[]>(), launches: new Map<string, string>() },
   );
 
   const origin = selfOrigin();
@@ -385,8 +386,7 @@ export async function handleChatStream(
   // loopback socket to it. That is why `CHAT_SELF_ORIGIN` must actually resolve
   // on this host, and why the binding needs a bearer *minter* (see below) rather
   // than a header captured once.
-  const platformFetch: typeof fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
-    deps.dispatch(new Request(input, init))) as typeof fetch;
+  const platformFetch = dispatchFetch(deps);
 
   // The proxy surfaces are bearer-only (cookies refused — CSRF model):
   // inference loopback calls carry a short-lived token only this process
@@ -419,7 +419,7 @@ export async function handleChatStream(
   const modelId = c.req.header("X-Model-Id") ?? body.modelId;
 
   // Flipping a switch changes the system prompt and, through the narrowed token, the
-  // MCP tool descriptors on the same turn: one prompt-cache miss. The skill mode, the
+  // MCP tool descriptors on the same turn: one prompt-cache miss. The skill selection, the
   // origin space and the limit live on the session row, so the turn's scope follows its upsert.
   const turn = conversation.then((conv) => {
     // The origin space, while the caller can still act there.
@@ -431,35 +431,31 @@ export async function handleChatStream(
       );
     }
     const spaces = conv.restricted && originSpace ? [originSpace] : acting;
-    // The caller's grants this turn starts from: the union over the turn's spaces. It is a
-    // CEILING on the bearer (each space entry recomputes `(org ∪ role) ∩ ceiling`,
-    // `lib/auth-pipeline.ts`), so no space's grants reach another. A limited conversation keeps
-    // of the org-level half only the reads it needs: it changes nothing serving every space.
-    const union = spaces.flatMap((space) => space.permissions);
-    const callerPermissions: ReadonlySet<string> = new Set(
-      conv.restricted ? limitedConversationPermissions(union, c.get("reachableOrgHalf")) : union,
-    );
+    const callerPermissions = callerGrants(spaces, conv.restricted, c.get("reachableOrgHalf"));
     const permissions = turnPermissions(callerPermissions, {
       authoring: body.package_authoring !== false,
-      skillMode: conv.selection.skillMode,
+      skillDiscovery: conv.selection.skillDiscovery,
     });
     const capabilities = turnCapabilities((permission) => permissions.includes(permission), spaces);
-    // `auto` shows the whole catalogue in the context and `strict` lists nothing:
-    // only a `manual` turn lists the spaces' skills on the user's request.
-    const listsSkills = capabilities.readsSkills && conv.selection.skillMode === "manual";
     // A conversation acts in the spaces of its turn alone and records each one it acts in
-    // (see `touchSessionSpace`; the origin space is touched by definition): a space a call names,
+    // (see `touchSessionSpaces`; the origin space is touched by definition): a space a call names,
     // or the space of a file `read_resource` reads, before the call, refused outside the set;
-    // search records the spaces it read (`searched_spaces`), and a launch refusal records
-    // the spaces whose activation state it discloses, before any result or card is shown.
+    // search records the spaces that contributed an entry to its result (`searched_spaces`), and
+    // a launch refusal records the spaces whose activation state it discloses, before any result
+    // or card is shown.
     // Skills are procedures, not data: injecting one touches no space.
+    const ceiling = new Set(permissions);
     const organization: TurnSpaces = {
-      spaces,
+      spaces: spaces.map((space) => ({
+        ...space,
+        permissions: space.permissions.filter((permission) => ceiling.has(permission)),
+      })),
+      originSpaceId: originSpace?.id,
       touch: async (touchedSpaceId) => {
         if (!chatSessionId) return;
-        await touchSessionSpace(
+        await touchSessionSpaces(
           { id: chatSessionId, orgId, userId: user.id, originSpaceId: conv.spaceId },
-          touchedSpaceId,
+          [touchedSpaceId],
         );
       },
       fileSpace: async (uri) => {
@@ -467,18 +463,37 @@ export async function handleChatStream(
         return fileId ? fileSpaceId(orgId, fileId, { chatSessionId, personalSpaceId }) : undefined;
       },
     };
+    // Detailed without recording: the origin and touched spaces are recorded already, and the
+    // personal space holds the caller's own data, which they cannot lose access to. Every other
+    // space is detailed only when the user asked for them all, and recorded before inference.
+    const priority = [conv.spaceId, personalSpaceId, ...conv.touched];
+    const engaged = new Set(priority.filter((id) => id !== null));
+    // Priority order, which the read is capped on: origin, personal, touched, then the rest.
+    const detailSpaces = orderDetailSpaces(
+      body.context_all_spaces === true ? spaces : spaces.filter((space) => engaged.has(space.id)),
+      priority,
+    );
     return {
       skills: conv.selection,
+      detailSpaces,
+      engaged,
+      // See `turnUsesDrafts`.
+      skillDrafts: turnUsesDrafts(callerPermissions, body.package_authoring !== false),
+      // The caller's own connection over the turn's spaces (see `callerMcpOpener`): the turn's
+      // skills and an agent launch's prompt are read through it.
+      openCaller: callerMcpOpener(c, platformFetch, {
+        permissions: callerPermissions,
+        spaces,
+        restricted: conv.restricted,
+      }),
       // As read: the claim compares the row against it (`claimTurn`).
       scope: { spaceId: conv.spaceId, restricted: conv.restricted },
       originSpace,
       restricted: conv.restricted,
       spaces,
-      callerPermissions,
       organization,
       permissions,
       capabilities,
-      listsSkills,
     };
   });
   const phaseAStart = Date.now();
@@ -506,13 +521,27 @@ export async function handleChatStream(
   // handler. The error is rethrown where the block is consumed.
   const phaseBStart = Date.now();
   let phaseBMs = 0;
+  // The skills the history the turn sends cites: injected like pins, without a verdict.
+  const cited = citedSkills(messages);
   const contextBlockPromise: Promise<
-    { ok: true; block: string; injectedSkills: InjectedSkills } | { ok: false; error: unknown }
+    | ({ ok: true } & Awaited<ReturnType<typeof buildCallerContextBlock>>)
+    | { ok: false; error: unknown }
   > = turn
     .then(
-      ({ skills, permissions, capabilities, spaces, originSpace, restricted, callerPermissions }) =>
+      ({
+        skills,
+        skillDrafts,
+        permissions,
+        capabilities,
+        spaces,
+        detailSpaces,
+        originSpace,
+        restricted,
+        openCaller,
+      }) =>
         buildCallerContextBlock(c, {
           spaces,
+          detailSpaces,
           origin: originSpace,
           restricted,
           user,
@@ -521,44 +550,29 @@ export async function handleChatStream(
           capabilities,
           permissions,
           skills,
-          // The turn's skills are read before the claim naming them exists, so
-          // over a connection of their own: the caller's permissions, not narrowed by
-          // `turnPermissions`, and no claim — what the caller reads.
-          // One in-process `initialize` plus the reads, only on a turn that lists
-          // (`auto` with `skills:read`) or injects skills; closed before the turn's
-          // connection opens.
-          openSkillsClient: (signal) =>
-            connectPlatformMcp({
-              signal,
-              url: platformMcpUrl(origin, orgId),
-              headers: {
-                Authorization: `Bearer ${mintMcpLoopbackToken({
-                  userId: user.id,
-                  email: user.email,
-                  name: user.name,
-                  orgId,
-                  orgRole,
-                  permissions: [...callerPermissions],
-                  viewAs: persona,
-                  spaceIds: spaces.map((space) => space.id),
-                  restricted,
-                })}`,
-                "x-org-id": orgId,
-              },
-              fetch: platformFetch,
-            }),
+          cited,
+          drafts: skillDrafts,
+          // Read before the turn's claim exists: over the caller's own connection, opened only
+          // when the turn has skills or space details to read.
+          openCaller,
         }).finally(() => {
           phaseBMs = Date.now() - phaseBStart;
         }),
     )
     .then(
-      ({ text, injected }) => ({ ok: true as const, block: text, injectedSkills: injected }),
+      (rendered) => ({ ok: true as const, ...rendered }),
       (error: unknown) => ({ ok: false as const, error }),
     );
 
-  const [models, { permissions, capabilities, listsSkills, spaces, organization, scope }, stored] =
-    await Promise.all([listModels(origin, inferenceHeaders, platformFetch), turn, historyFiles]);
-  messages = withStoredHistoryFiles(messages, stored);
+  const [
+    models,
+    { permissions, capabilities, spaces, organization, scope, openCaller, engaged },
+    stored,
+  ] = await Promise.all([listModels(origin, inferenceHeaders, platformFetch), turn, historyStored]);
+  messages = withStoredAgentPromptTexts(
+    withStoredHistoryFiles(messages, stored.files),
+    stored.launches,
+  );
   let chosen;
   try {
     chosen = pickModel(models, modelId);
@@ -632,7 +646,12 @@ export async function handleChatStream(
   // Join phase B. This is the one place its failure is allowed to surface.
   const contextResult = await contextBlockPromise;
   if (!contextResult.ok) throw contextResult.error;
-  const { block: contextBlock, injectedSkills } = contextResult;
+  const {
+    text: contextBlock,
+    injected: injectedSkills,
+    skillStatus,
+    detailedSpaceIds,
+  } = contextResult;
 
   // Assemble the system prompt: the tool-grounding prompt, with no inline MCP
   // instructions — the engine's own MCP handshake delivers them.
@@ -641,13 +660,19 @@ export async function handleChatStream(
   // prompt through the MCP server's `instructions`, which this route does not
   // fetch; the engine appends them and applies the policy itself
   // (`pi-chat/engine.ts`). Re-applying it to this prompt would match nothing — and
-  // could only misfire, since the context block below carries org-authored names
-  // (spaces, skills) and would be truncated at any that happened to spell the heading.
+  // could only misfire, since the context block below carries org-authored text
+  // (names of spaces, skills, integrations and agents, agent descriptions) and would be
+  // truncated at any that happened to spell the heading.
   // The block always opens with its own heading, so it is never empty.
   const system = `${buildSystemPrompt(capabilities)}\n\n${contextBlock}`;
 
   // Which credential the turn spends. One engine drives them both.
   const credentialMode = isSubscription ? "oauth2" : "api-key";
+
+  if (lastMessage) {
+    lastMessage = await resolveAgentPrompt(lastMessage, openCaller);
+    messages[messages.length - 1] = lastMessage;
+  }
 
   // Resolve the model binding and reserve capacity before the user message or
   // the active-stream marker is written, so a dead credential, an unsupported
@@ -674,6 +699,12 @@ export async function handleChatStream(
   const slot = acquirePiChatSlot();
   if (!slot) throw chatCapacityError();
   const modelBinding = resolution.binding;
+  // Fire-and-forget metering of what the turn spends inline — only a subscription turn does, on
+  // the subscription its engine spends. Never blocks or fails the turn.
+  const subscriptionCredentialId =
+    subscription.subscription && "model" in subscription ? subscription.model.credentialId : null;
+  const recordUsage = (record: Omit<ChatUsageRecord, "credentialId">) =>
+    recordTurnUsage({ ...record, credentialId: subscriptionCredentialId }, deps.recordChatUsage);
 
   // Per-turn resumable stream id. It is the key for both the resumable producer
   // (live reconnect) and the stop registry, and is stored on the session as
@@ -692,7 +723,7 @@ export async function handleChatStream(
   if (claimedSessionId) {
     const claimStart = Date.now();
     try {
-      await claimTurn(claimedSessionId, streamId, scope);
+      await claimTurn(claimedSessionId, streamId, scope, skillStatus);
     } catch (err) {
       // The slot is reserved but generation has not started, so neither `finalize`
       // nor `failCleanup` (below) owns it yet.
@@ -700,6 +731,32 @@ export async function handleChatStream(
       throw err;
     }
     claimTurnMs = Date.now() - claimStart;
+  }
+
+  // A refused turn leaves no half-written state: the slot and the stream marker are given back.
+  const abandonClaim = async () => {
+    slot.release();
+    if (claimedSessionId) await clearActiveStream(claimedSessionId, streamId).catch(() => {});
+  };
+
+  // The spaces the block showed an entry of beyond those engaged: recorded after the claim (a
+  // refused turn widens nothing) and before inference, like an attachment's space.
+  const recordedDetails = detailedSpaceIds.filter((id) => !engaged.has(id));
+  if (recordedDetails.length > 0 && chatSessionId) {
+    try {
+      await touchSessionSpaces(
+        {
+          id: chatSessionId,
+          orgId,
+          userId: user.id,
+          originSpaceId: organization.originSpaceId ?? null,
+        },
+        recordedDetails,
+      );
+    } catch (err) {
+      await abandonClaim();
+      throw err;
+    }
   }
 
   // Materialize the new turn's composer attachments into durable, session-scoped
@@ -735,8 +792,7 @@ export async function handleChatStream(
         });
       });
     } catch (err) {
-      slot.release();
-      if (claimedSessionId) await clearActiveStream(claimedSessionId, streamId).catch(() => {});
+      await abandonClaim();
       throw err;
     }
     messages[messages.length - 1] = lastMessage;
@@ -778,6 +834,28 @@ export async function handleChatStream(
   const generation = new AbortController();
   registerStopController(streamId, generation);
 
+  // The first turn of a conversation names it from its exchange (`session-title.ts`), on the
+  // turn's own model binding and metering. The branch the client sends is the whole history, so
+  // one user message means this is the first turn — a regeneration of it included, which the
+  // generator skips once the title is no longer the one the message gave.
+  const firstMessage = lastMessage;
+  const titleTurn =
+    sessionId && firstMessage && messages.filter((m) => m.role === "user").length === 1
+      ? (assistant: UIMessage) =>
+          generateTitle({
+            sessionId,
+            orgId,
+            userId: user.id,
+            derived: titleCandidate(firstMessage),
+            userText: uiMessageTitleText(firstMessage.parts),
+            assistant,
+            binding: modelBinding,
+            presetId: chosen.id,
+            mintBearer: mintInferenceAuth,
+            recordUsage,
+          })
+      : null;
+
   // Tee the engine stream into a resumable producer (decoupled from the client)
   // and persist the assistant turn when it finalizes — both run to completion
   // regardless of the client; the persist task is tracked for graceful shutdown.
@@ -789,7 +867,12 @@ export async function handleChatStream(
       precedingMessageId: userMessageId ?? null,
       onAssistant:
         sessionId && userMessageId
-          ? (assistant, preceding) => persistAssistantMessage(sessionId, assistant, preceding)
+          ? async (assistant, preceding) => {
+              await persistAssistantMessage(sessionId, assistant, preceding);
+              // After the reply is stored, off the turn's path: the client's stream does not
+              // wait for a title, a graceful shutdown does.
+              if (titleTurn) trackTurn(titleTurn(assistant));
+            }
           : undefined,
       onSettled: async () => {
         unregisterStopController(streamId);
@@ -839,6 +922,7 @@ export async function handleChatStream(
       // The spaces the bearer reaches: the turn's (a limited conversation's origin alone).
       spaceIds: spaces.map((space) => space.id),
       restricted: scope.restricted,
+      originSpaceId: organization.originSpaceId,
       // The conversation issuing its requests: a run it launches may take its own files.
       chatSessionId,
     },
@@ -859,6 +943,9 @@ export async function handleChatStream(
         // `label ?? modelId`), so the transcript and the composer never
         // disagree about what the model is called.
         modelLabel: chosen.label ?? chosen.modelId,
+        ...("connectionLabel" in subscription && subscription.connectionLabel
+          ? { connectionLabel: subscription.connectionLabel }
+          : {}),
         orgId,
         userId: user.id,
         chatSessionId,
@@ -888,7 +975,6 @@ export async function handleChatStream(
           // every hop, so the scoped bearer above is exactly as load-bearing.
           fetch: platformFetch,
           surfaceKey: platformMcpSurfaceKey(mcpUrl, permissions, spaces),
-          listsSkills,
           // The launch body's `modelId`, judged by the inline route like any explicit
           // one (it exists, the caller pays, admission). Never a tool argument.
           ...(body.inline_runs_use_chat_model === true
@@ -903,17 +989,7 @@ export async function handleChatStream(
         // Decoupled from the request connection (see `generation` above).
         abortSignal: generation.signal,
         onError: (error) => logAndMarkStreamError(error, requestId),
-        // Fire-and-forget metering — never blocks or fails the turn.
-        recordUsage: (record) => {
-          // Only a subscription turn meters inline, on the subscription its engine spends.
-          const credentialId =
-            subscription.subscription && "model" in subscription
-              ? subscription.model.credentialId
-              : null;
-          void deps.recordChatUsage({ ...record, credentialId }).catch((err) => {
-            logger.warn("chat usage metering failed", { err: String(err) });
-          });
-        },
+        recordUsage,
       }),
     );
     // Time to the Response object: from the parsed request to the resumable

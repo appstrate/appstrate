@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The one dialog of every panel overlay (settings, catalogue).
+ * The one dialog of every panel overlay (settings, preferences, catalogue).
  *
  * A layout route of the overlay tree: it opens once, and whatever its panes go
  * through under it — the skeleton while a chunk or the permissions load, then
@@ -14,10 +14,9 @@ import { useRef } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Dialog, DialogContent, DialogTitle } from "@appstrate/ui/components/dialog";
-import { keepOpenWhileRenaming } from "../lib/keep-open-while-renaming";
 import { useCloseOverlay } from "../lib/modal-route";
-import { isUnder } from "../lib/route-access";
 import { INTEGRATED_TABLE_SURFACE } from "../lib/table-surface";
+import { SETTINGS_SURFACES, settingsSurfaceFromPath } from "../lib/settings-surface";
 
 export function OverlayFrame() {
   const { t } = useTranslation("settings");
@@ -25,23 +24,19 @@ export function OverlayFrame() {
   const close = useCloseOverlay();
   const content = useRef<HTMLDivElement>(null);
   // Announced by assistive technology from the first frame, skeleton included.
-  const title = isUnder(pathname, "/catalogue")
-    ? t("common:nav.catalogue")
-    : t("common:nav.settings");
+  // The panel overlays are the settings dialogs and the catalogue.
+  const surface = settingsSurfaceFromPath(pathname);
+  const title = surface ? t(SETTINGS_SURFACES[surface].titleKey) : t("common:nav.catalogue");
 
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent
         ref={content}
-        onEscapeKeyDown={keepOpenWhileRenaming}
         // While the panes are skeletons the close control is the only thing to
         // focus, and it would keep the focus (and its ring) after the page
         // lands. The box itself takes it, without a ring around the whole
         // dialog: Tab then reaches the rail.
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          content.current?.focus();
-        }}
+        initialFocus={content}
         className={[
           "flex h-[min(720px,calc(100dvh-6rem))] w-[min(1080px,calc(100vw-4rem))] max-w-none gap-0 overflow-hidden p-0 focus-visible:outline-none",
           // Full screen on a phone: two panes side by side do not survive

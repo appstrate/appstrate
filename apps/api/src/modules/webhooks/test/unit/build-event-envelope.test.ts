@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { buildEventEnvelope, runStatusWebhookObject } from "../../service.ts";
+import {
+  buildEventEnvelope,
+  credentialWebhookObject,
+  runStatusWebhookObject,
+} from "../../service.ts";
 import { CURRENT_API_VERSION } from "../../../../lib/api-versions.ts";
 
 describe("buildEventEnvelope", () => {
   it("builds a valid event envelope in full mode", () => {
     const { eventId, payload } = buildEventEnvelope({
       eventType: "run.success",
-      run: {
+      subject: {
         id: "run_123",
         status: "success",
         result: "output data",
@@ -36,7 +40,7 @@ describe("buildEventEnvelope", () => {
     // to the constant means a version bump cannot leave this payload stale.
     const { payload } = buildEventEnvelope({
       eventType: "run.success",
-      run: { id: "run_123", status: "success" },
+      subject: { id: "run_123", status: "success" },
       payloadMode: "full",
     });
 
@@ -46,7 +50,7 @@ describe("buildEventEnvelope", () => {
   it("strips result and input in summary mode", () => {
     const { payload } = buildEventEnvelope({
       eventType: "run.success",
-      run: { id: "run_123", status: "success", result: "output", input: "input" },
+      subject: { id: "run_123", status: "success", result: "output", input: "input" },
       payloadMode: "summary",
     });
 
@@ -62,7 +66,7 @@ describe("buildEventEnvelope", () => {
     // must be able to branch on package.ephemeral without an extra DB call.
     const { payload } = buildEventEnvelope({
       eventType: "run.success",
-      run: {
+      subject: {
         id: "run_123",
         status: "success",
         packageId: "@inline/r-abc",
@@ -78,7 +82,7 @@ describe("buildEventEnvelope", () => {
   it("omits the package marker for classic (non-inline) runs", () => {
     const { payload } = buildEventEnvelope({
       eventType: "run.success",
-      run: { id: "run_123", status: "success", packageId: "@acme/agent" },
+      subject: { id: "run_123", status: "success", packageId: "@acme/agent" },
       payloadMode: "full",
     });
 
@@ -92,7 +96,7 @@ describe("buildEventEnvelope", () => {
     // self-describing. The envelope passes the caller's `object` through.
     const { payload } = buildEventEnvelope({
       eventType: "run.connection_missing",
-      run: {
+      subject: {
         object: "run_attempt",
         packageId: "@acme/agent",
         actor: { type: "user", id: "u1" },
@@ -109,7 +113,7 @@ describe("buildEventEnvelope", () => {
   it("defaults the inner `object` to 'run' when the caller omits it", () => {
     const { payload } = buildEventEnvelope({
       eventType: "run.success",
-      run: { id: "run_xyz", status: "success" },
+      subject: { id: "run_xyz", status: "success" },
       payloadMode: "full",
     });
 
@@ -154,5 +158,58 @@ describe("runStatusWebhookObject", () => {
       [],
     );
     expect(runStatusWebhookObject(started)).not.toHaveProperty("integrationsUnbound");
+  });
+});
+
+describe("credential.needs_reconnection body", () => {
+  const body = (params: Parameters<typeof credentialWebhookObject>[0]) =>
+    (
+      buildEventEnvelope({
+        eventType: "credential.needs_reconnection",
+        subject: credentialWebhookObject(params),
+        payloadMode: "full",
+      }).payload as { type: string; data: { object: unknown } }
+    ).data.object;
+
+  it("names an integration connection by its package, auth, space and owner", () => {
+    expect(
+      body({
+        kind: "integration_connection",
+        orgId: "org_1",
+        spaceId: "spc_1",
+        connectionId: "conn_1",
+        packageId: "@acme/gmail",
+        authKey: "primary",
+        owner: { type: "user", id: "u_1" },
+        cause: "refresh_token_revoked",
+      }),
+    ).toEqual({
+      object: "credential",
+      kind: "integration_connection",
+      spaceId: "spc_1",
+      connectionId: "conn_1",
+      packageId: "@acme/gmail",
+      authKey: "primary",
+      owner: { type: "user", id: "u_1" },
+      cause: "refresh_token_revoked",
+    });
+  });
+
+  it("names a model-provider credential by its id and provider, with no space", () => {
+    expect(
+      body({
+        kind: "model_provider_credential",
+        orgId: "org_1",
+        credentialId: "cred_1",
+        providerId: "openai",
+        cause: "unrefreshable",
+      }),
+    ).toEqual({
+      object: "credential",
+      kind: "model_provider_credential",
+      credentialId: "cred_1",
+      providerId: "openai",
+      cause: "unrefreshable",
+    });
   });
 });

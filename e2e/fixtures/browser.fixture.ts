@@ -11,6 +11,24 @@ import { test as base, expect, type Page } from "@playwright/test";
 import { registerUser, createOrg, type AuthResult, type OrgResult } from "../helpers/seed.ts";
 import { createApiClient, createOrgOnlyClient, type ApiClient } from "../helpers/api-client.ts";
 
+import type { ViewAsOrgRole } from "@appstrate/core/permissions";
+
+export const PREVIEW_STORAGE_KEY = "appstrate:web:viewAs";
+
+export async function seedRolePreview(
+  target: Page | import("@playwright/test").BrowserContext,
+  persona: {
+    orgId: string;
+    orgRole: ViewAsOrgRole;
+    space: { spaceId: string; role: string; roleLabel: string; spaceName: string } | null;
+  },
+) {
+  await target.addInitScript(([key, value]) => localStorage.setItem(key, value), [
+    PREVIEW_STORAGE_KEY,
+    JSON.stringify({ ...persona, returnSpaceId: null }),
+  ] as const);
+}
+
 interface BrowserContext {
   auth: AuthResult;
   org: OrgResult;
@@ -46,9 +64,9 @@ export async function createAuthedContext(
   }
   await context.addInitScript(
     ({ userId, orgId, spaceId }) => {
-      localStorage.setItem("appstrate_current_org", orgId);
+      localStorage.setItem("appstrate:web:currentOrg", orgId);
       localStorage.setItem(
-        "appstrate_last_space",
+        "appstrate:web:lastSpace",
         JSON.stringify({ [`${userId}:${orgId}`]: spaceId }),
       );
     },

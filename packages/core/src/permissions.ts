@@ -469,6 +469,13 @@ export const SPACE_ROLE_PRESETS = ["admin", "builder", "operator", "runner", "vi
 /** Space-role preset union — `"admin" | "builder" | "operator" | "runner" | "viewer"`. */
 export type SpaceRolePreset = (typeof SPACE_ROLE_PRESETS)[number];
 
+const SPACE_ROLE_PRESET_SET: ReadonlySet<string> = new Set<string>(SPACE_ROLE_PRESETS);
+
+/** Whether `value` is a preset key — the one test, wherever a stored role may also be a custom id. */
+export function isSpaceRolePreset(value: unknown): value is SpaceRolePreset {
+  return typeof value === "string" && SPACE_ROLE_PRESET_SET.has(value);
+}
+
 /** Org roles holding every org-level permission in every space, without a `space_members` row. */
 export const ORG_ROLES_WITH_FULL_ACCESS = ["owner", "admin"] as const;
 
@@ -532,7 +539,26 @@ export const VIEW_AS_REFUSAL_CODES: ReadonlySet<string> = new Set([
   "view_as_not_found",
 ]);
 
-/** Zod validator for the per-org `settings` JSONB shape. */
+/** A custom space role id: `srl_` followed by a canonical lowercase dashed UUID. */
+export const SPACE_ROLE_ID_REGEX =
+  /^srl_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * A reference to one space role on the wire: exactly one of a preset key or the id of an org
+ * custom space role. The one shape every read and write of a role uses.
+ */
+export const spaceRoleReferenceSchema = z.union([
+  z.object({ preset_role: z.enum(SPACE_ROLE_PRESETS) }).strict(),
+  z
+    .object({
+      custom_role_id: z.string().regex(SPACE_ROLE_ID_REGEX, {
+        message: "Malformed space role id. Expected `srl_` followed by a canonical UUID.",
+      }),
+    })
+    .strict(),
+]);
+
+/** Zod validator for the per-org `settings` JSONB shape, as stored. */
 export const orgSettingsSchema = z.object({
   api_version: z.string().optional(),
   dashboard_sso_enabled: z.boolean().optional(),
@@ -545,14 +571,18 @@ export const orgSettingsSchema = z.object({
   // would protect the link and not the content. SKILLS are exempt: the CLI's
   // `code sync` is a local copy by design and its audience is already the space.
   restrict_package_copy: z.boolean().optional(),
-  // Absent = allowed. `false` refuses new personal model credentials, and the chain ignores existing ones.
-  personal_model_credentials: z.boolean().optional(),
 });
 
-/** The org settings as served: each defaulted policy read as its effective value; other stored keys kept. */
-export const orgSettingsReadSchema = orgSettingsSchema
-  .extend({ personal_model_credentials: z.boolean().default(true) })
-  .loose();
+/** The stored settings as read: other stored keys kept. */
+export const orgSettingsReadSchema = orgSettingsSchema.loose();
+
+/**
+ * The org settings as served: `personal_space_role` (members' default role in their personal space)
+ * is a role reference projected from the `organizations` columns, not a stored key.
+ */
+export const orgSettingsWireSchema = orgSettingsReadSchema.extend({
+  personal_space_role: spaceRoleReferenceSchema,
+});
 
 // ---------------------------------------------------------------------------
 // Module permission aggregator — runtime registry shared by apps/api and
@@ -786,6 +816,41 @@ export async function enterSpaceContext(c: HonoContextLike, spaceId?: string): P
     );
   }
   await _spaceContextApplier(c, spaceId);
+}
+
+/** Platform marker for the row-checked terminal of a module route, including external modules. */
+export const AUTHORIZED_ROW_MARKER = Symbol.for("appstrate.authorizedRow");
+
+type RowTargetChecker = (c: HonoContextLike, spaceId: string | null) => Promise<void>;
+let rowTargetChecker: RowTargetChecker | null = null;
+
+/** Platform boot wiring, like setSpaceContextApplier. A missing checker refuses the action. */
+export function setRowTargetChecker(check: RowTargetChecker | null): void {
+  rowTargetChecker = check;
+}
+
+/**
+ * Wrap a by-id operation whose acting space comes from the authorized row. The loader applies
+ * the module's own ACL and returns that row with its spaceId (null for an organization row).
+ * The API checks the actual destination before the action receives the row or reads a write body.
+ */
+export function withAuthorizedRow<
+  C extends HonoContextLike,
+  Row extends { spaceId: string | null },
+>(
+  loadAndAuthorize: (c: C) => Promise<Row>,
+  act: (c: C, row: Row) => Response | Promise<Response>,
+): (c: C) => Promise<Response> {
+  const handler = async (c: C) => {
+    const check = rowTargetChecker;
+    if (!check)
+      throw new Error("withAuthorizedRow: no row target checker registered by the platform");
+    const row = await loadAndAuthorize(c);
+    await check(c, row.spaceId);
+    return act(c, row);
+  };
+  Object.defineProperty(handler, AUTHORIZED_ROW_MARKER, { value: true });
+  return handler;
 }
 
 // ---------------------------------------------------------------------------

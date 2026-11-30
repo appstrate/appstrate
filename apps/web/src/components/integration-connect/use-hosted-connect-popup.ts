@@ -38,6 +38,8 @@ export function useHostedConnectPopup() {
       scopes?: string[];
       forceAccountSelect?: boolean;
       connectionId?: string;
+      /** Where the kickoff acts when it is not the working org and space (the account surface). */
+      space?: { orgId: string; spaceId: string };
     }): Promise<boolean> => {
       try {
         // Synchronous: some browsers block popups opened in async callbacks.
@@ -49,6 +51,9 @@ export function useHostedConnectPopup() {
         try {
           const session = await initiateConnect.mutateAsync({
             params: { path: { packageId: input.packageId, authKey: input.authKey } },
+            ...(input.space
+              ? { headers: { "X-Org-Id": input.space.orgId, "X-Space-Id": input.space.spaceId } }
+              : {}),
             body: {
               scopes: input.scopes ?? [],
               ...(input.forceAccountSelect ? { force_account_select: true } : {}),
@@ -112,8 +117,12 @@ export function useHostedConnectPopup() {
           toast.error(t("integration.popup.timeout"));
           return false;
         }
-        // The space's admin gate: retrying cannot help, so the reason is the message.
-        if (err instanceof ApiError && err.code === "connection_blocked_by_admin") {
+        // The space's admin gate, or a scope the auth's catalog does not offer: retrying cannot
+        // help, so the reason is the message.
+        if (
+          err instanceof ApiError &&
+          (err.code === "connection_blocked_by_admin" || err.code === "scope_not_in_catalog")
+        ) {
           toastError(err);
           return false;
         }

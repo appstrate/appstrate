@@ -44,6 +44,7 @@ export function AgentDetailBar<T extends string>({
   hasUnarchivedChanges,
   draftVerdictPending,
   latestPublishedVersion,
+  status,
   tabs,
   actions,
 }: {
@@ -54,6 +55,8 @@ export function AgentDetailBar<T extends string>({
   /** The draft-vs-published comparison is still being read: the pill holds its place. */
   draftVerdictPending?: boolean;
   latestPublishedVersion?: string | null;
+  /** A pill after the version: the agent's availability in the working space. */
+  status?: ReactNode;
   tabs: readonly DetailTab<T>[];
   actions: ReactNode;
 }) {
@@ -72,13 +75,16 @@ export function AgentDetailBar<T extends string>({
       }
       title={title}
       badge={
-        <VersionPill
-          detail={detail}
-          isHistoricalVersion={isHistoricalVersion}
-          hasUnarchivedChanges={hasUnarchivedChanges}
-          draftVerdictPending={draftVerdictPending}
-          latestPublishedVersion={latestPublishedVersion}
-        />
+        <>
+          <VersionPill
+            detail={detail}
+            isHistoricalVersion={isHistoricalVersion}
+            hasUnarchivedChanges={hasUnarchivedChanges}
+            draftVerdictPending={draftVerdictPending}
+            latestPublishedVersion={latestPublishedVersion}
+          />
+          {status}
+        </>
       }
       trail={[listCrumb]}
       spaces={detail.spaceIds.length > 0 ? <PackageSpaces item={detail} /> : undefined}
@@ -129,10 +135,8 @@ function VersionPill({
   if (!hasUnarchivedChanges && detail.version) return published;
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <span tabIndex={0} className="shrink-0">
-          <Badge variant="secondary">{t("version.draft")}</Badge>
-        </span>
+      <TooltipTrigger render={<span tabIndex={0} className="shrink-0" />}>
+        <Badge variant="secondary">{t("version.draft")}</Badge>
       </TooltipTrigger>
       <TooltipContent className="max-w-80">
         {latestPublishedVersion

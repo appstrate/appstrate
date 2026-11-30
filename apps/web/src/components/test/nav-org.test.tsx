@@ -19,12 +19,12 @@ await i18n.changeLanguage("fr");
 
 function navFor(
   permissions: string[],
-  spaces: ReturnType<typeof testSpace>[] = [],
+  spaces: ReturnType<typeof testSpace>[] = [testSpace("spc_a", permissions)],
   overview = false,
   url = "/",
   onClient: (queryClient: QueryClient) => void = () => {},
 ): string {
-  // No space to enter: the permission set is the org's, and the navigation answers at once.
+  // The working space grants `permissions` unless the test lists its own.
   const queryClient = memberSpaceClient(spaces);
   onClient(queryClient);
   const org: components["schemas"]["Organization"] = {
@@ -35,6 +35,7 @@ function navFor(
     color: null,
     role: "owner",
     deleting_at: null,
+    // Synthetic: the set stands for a space's.
     permissions,
     createdAt: "2026-09-05T00:00:00Z",
   };
@@ -121,7 +122,10 @@ describe("the navigation in « Tous les espaces »", () => {
     // Out of the mode the working space must read runs for the Runs entry to show at all.
     const asked = (overview: boolean) => {
       let queryClient: QueryClient | undefined;
-      navFor(overview ? working : [...working, "runs:read"], spaces, overview, "/", (qc) => {
+      const listed = overview
+        ? spaces
+        : [testSpace("spc_a", [...working, "runs:read"]), spaces[1]!];
+      navFor(working, listed, overview, "/", (qc) => {
         queryClient = qc;
       });
       return queryClient!

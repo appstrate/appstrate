@@ -24,13 +24,17 @@
  * defensively so the client's tool UIs render consistently regardless.
  */
 
-import type { UIMessageChunk } from "ai";
-import type { ModelCost } from "@appstrate/core/module";
-import type { TokenUsage } from "@appstrate/core/token-usage";
-import { addRequestUsage } from "@appstrate/runner-pi/pi-model";
+import type { ProviderMetadata, UIMessageChunk } from "ai";
+import {
+  omitTurnBudgetNote,
+  type AppstrateToolPartMetadata,
+} from "@appstrate/core/chat-turn-metadata";
+import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type {
   AgentSessionEvent,
   PiAssistantMessageEvent,
+  PiCompactionEndEvent,
+  PiCompactionResult,
   PiUsage,
   PiFinishReason,
 } from "./pi-events.ts";
@@ -60,25 +64,27 @@ interface OpenBlock {
   toolName?: string;
 }
 
-/**
- * Terminal metadata accumulated across the turn.
- *
- * Deliberately carries NO dollar figure. Metering is the ledger writer's job:
- * the engine hands the platform seam the raw token counts + the model's catalog
- * rates and lets it apply the shared ledger price (Pi's `calculateCost`), so the
- * chat, proxy, and runner producers can't drift (see `ChatUsageRecord.cost` in
- * `@appstrate/core/chat-contract` and `engine.ts`'s `recordUsage` call).
- * `usage` carries the tier bands of its model calls (`TokenUsage.tiers`).
- */
+/** Session state for closing the turn. Provider usage is metered in the engine. */
 interface PiChatResultMeta {
-  usage: TokenUsage;
   finishReason: PiFinishReason;
   errorText?: string;
-  /** Usage of the turn's last settled call, which `usage` (a sum over calls) cannot give back. */
+  /** Context usage of the last settled chat call. */
   lastSettledUsage?: PiUsage;
-  /** Pi summarized the history during the turn. */
-  compacted: boolean;
+  /** The turn's last summary of the history, absent when Pi made none. */
+  compaction?: PiCompaction;
+  /**
+   * Pi's estimate of the context left by a summary no settled call followed (its threshold
+   * summary runs after the turn's last reply): the next request's size, which the last settled
+   * call, measured before the summary, overstates.
+   */
+  contextAfterCompaction?: number;
 }
+
+/** What Pi's `compaction_end` result says about the summary it appended. */
+export type PiCompaction = Pick<
+  PiCompactionResult,
+  "summary" | "firstKeptEntryId" | "tokensBefore"
+>;
 
 function mapStopReason(stop: string | undefined): PiFinishReason {
   switch (stop) {
@@ -107,8 +113,6 @@ interface PiChatUiStreamMapperOptions {
    * is not it.
    */
   onFirstModelEvent?: () => void;
-  /** Rate card whose tiers band each model call's usage; none → no bands. */
-  cost?: ModelCost | null;
   /**
    * The ids of the turn's spaces. A call naming one of them (`dispatchSpace`) is stamped with it
    * as `providerMetadata.appstrate.spaceId`, the one record every card reads where the call
@@ -124,13 +128,17 @@ interface PiChatUiStreamMapperOptions {
  */
 export class PiChatUiStreamMapper {
   private readonly onFirstModelEvent: (() => void) | undefined;
-  private readonly cost: ModelCost | null;
   private readonly turnSpaces: ReadonlySet<string>;
+  private lookupTools: ReadonlySet<string> = new Set();
 
   constructor(options: PiChatUiStreamMapperOptions = {}) {
     this.turnSpaces = options.turnSpaces ?? new Set();
     this.onFirstModelEvent = options.onFirstModelEvent;
-    this.cost = options.cost ?? null;
+  }
+
+  /** Stamped `lookup` from a call's first chunk, so the UI folds it before its result arrives. */
+  describeLookupTools(tools: ReadonlySet<string>): void {
+    this.lookupTools = tools;
   }
 
   /**
@@ -149,17 +157,12 @@ export class PiChatUiStreamMapper {
    */
   private modelCalls = 0;
   private readonly open = new Map<number, OpenBlock>();
-  private accUsage: TokenUsage = {
-    input_tokens: 0,
-    output_tokens: 0,
-    cache_read_input_tokens: 0,
-    cache_creation_input_tokens: 0,
-  };
   private finishReason: PiFinishReason = "stop";
   private lastError: string | undefined;
   private lastTool: string | undefined;
   private lastSettledUsage: PiUsage | undefined;
-  private compacted = false;
+  private compaction: PiCompaction | undefined;
+  private contextAfterCompaction: number | undefined;
 
   /** The opening `start` chunk (engine writes this before iterating). */
   startChunk(messageId: string): UIMessageChunk {
@@ -179,7 +182,7 @@ export class PiChatUiStreamMapper {
       toolCallId?: string;
       result?: unknown;
       isError?: boolean;
-      aborted?: boolean;
+      durationMs?: unknown;
     };
     switch (e.type) {
       case "message_start":
@@ -197,6 +200,7 @@ export class PiChatUiStreamMapper {
           toolCallId: String(e.toolCallId ?? ""),
           result: e.result,
           isError: e.isError === true,
+          ...(typeof e.durationMs === "number" && { durationMs: e.durationMs }),
         });
       case "message_end":
         this.captureMessageEnd(e.message);
@@ -227,9 +231,19 @@ export class PiChatUiStreamMapper {
         // only assistant entry in its list, so it is still captured.
         this.captureFailure(lastAssistantMessage(e.messages ?? []));
         return [];
-      case "compaction_end":
-        if (!e.aborted && e.result !== undefined) this.compacted = true;
+      case "compaction_end": {
+        // The catch-all member defeats narrowing; the view is pinned to Pi's (`pi-events.ts`).
+        const { result, aborted } = event as PiCompactionEndEvent;
+        if (aborted || !result) return [];
+        // A later summary in the same turn starts from the earlier one, so it replaces it.
+        const { summary, firstKeptEntryId, tokensBefore, estimatedTokensAfter } = result;
+        this.compaction = { summary, firstKeptEntryId, tokensBefore };
+        this.contextAfterCompaction =
+          estimatedTokensAfter !== undefined && estimatedTokensAfter > 0
+            ? estimatedTokensAfter
+            : undefined;
         return [];
+      }
       default:
         return [];
     }
@@ -279,7 +293,15 @@ export class PiChatUiStreamMapper {
         const toolName = stripMcpToolPrefix(call?.name ?? "");
         this.lastTool = toolName;
         this.open.set(ev.contentIndex, { kind: "tool", id: toolCallId, toolCallId, toolName });
-        return [{ type: "tool-input-start", toolCallId, toolName }];
+        const lookup = this.lookupTools.has(toolName);
+        return [
+          {
+            type: "tool-input-start",
+            toolCallId,
+            toolName,
+            ...(lookup && { providerMetadata: toolPartMetadata({ lookup }) }),
+          },
+        ];
       }
       case "toolcall_delta": {
         const block = this.open.get(ev.contentIndex);
@@ -297,13 +319,20 @@ export class PiChatUiStreamMapper {
         const input = ev.toolCall.arguments ?? {};
         const named = dispatchSpace(input);
         const spaceId = named !== undefined && this.turnSpaces.has(named) ? named : undefined;
+        const lookup = this.lookupTools.has(toolName);
+        const appstrate: AppstrateToolPartMetadata = {
+          ...(spaceId && { spaceId }),
+          ...(lookup && { lookup }),
+        };
         return [
           {
             type: "tool-input-available",
             toolCallId,
             toolName,
             input,
-            ...(spaceId && { providerMetadata: { appstrate: { spaceId } } }),
+            ...(Object.keys(appstrate).length > 0 && {
+              providerMetadata: toolPartMetadata(appstrate),
+            }),
           },
         ];
       }
@@ -312,36 +341,45 @@ export class PiChatUiStreamMapper {
     }
   }
 
+  /**
+   * What the UI reads of an outcome rides `providerMetadata.appstrate`: the AI SDK stores it
+   * (`resultProviderMetadata`) on a failure too, whose chunk carries no output.
+   */
   private mapToolExecutionEnd(ev: {
     toolCallId: string;
     result: unknown;
     isError: boolean;
+    durationMs?: number;
   }): UIMessageChunk[] {
+    const { output, presentation, actedSpaceIds } = persistedToolOutput(ev.result);
+    const appstrate: AppstrateToolPartMetadata = {
+      ...(presentation && { presentation }),
+      ...(actedSpaceIds && { actedSpaceIds }),
+      ...(ev.durationMs !== undefined && { durationMs: ev.durationMs }),
+    };
+    const meta = Object.keys(appstrate).length > 0 && {
+      providerMetadata: toolPartMetadata(appstrate),
+    };
     if (ev.isError) {
       return [
         {
           type: "tool-output-error",
           toolCallId: ev.toolCallId,
-          errorText: stringifyToolResult(persistedToolOutput(ev.result)),
+          errorText: stringifyToolResult(output),
+          ...meta,
         },
       ];
     }
-    return [
-      {
-        type: "tool-output-available",
-        toolCallId: ev.toolCallId,
-        output: persistedToolOutput(ev.result),
-      },
-    ];
+    return [{ type: "tool-output-available", toolCallId: ev.toolCallId, output, ...meta }];
   }
 
   private captureMessageEnd(message: unknown): void {
     const m = assistantView(message);
     if (!m) return;
-    if (m.usage) this.accUsage = addRequestUsage(this.accUsage, m.usage, this.cost);
     // Pi's own rule for a call that measured something (`getLastAssistantUsage`).
     if (m.usage && m.stopReason !== "aborted" && m.stopReason !== "error") {
       this.lastSettledUsage = m.usage;
+      this.contextAfterCompaction = undefined;
     }
     this.finishReason = mapStopReason(m.stopReason);
     // A model call that SETTLED retires the previous failure. Pi retries inside
@@ -394,11 +432,13 @@ export class PiChatUiStreamMapper {
   /** Terminal metadata accumulated over the turn. */
   result(): PiChatResultMeta {
     return {
-      usage: this.accUsage,
       finishReason: this.finishReason,
       ...(this.lastError ? { errorText: this.lastError } : {}),
       ...(this.lastSettledUsage ? { lastSettledUsage: this.lastSettledUsage } : {}),
-      compacted: this.compacted,
+      ...(this.compaction ? { compaction: this.compaction } : {}),
+      ...(this.contextAfterCompaction !== undefined
+        ? { contextAfterCompaction: this.contextAfterCompaction }
+        : {}),
     };
   }
 }
@@ -449,8 +489,9 @@ function toolCallAt(partial: unknown, index: number): PiToolCallBlock | undefine
 }
 
 /**
- * The tool output that crosses the wire and gets persisted: the Pi result
- * WITHOUT `details`.
+ * The tool output that crosses the wire and gets persisted: the Pi result without `details`,
+ * `persistedContent` (which replaces `content` when present), `presentation` and `actedSpaceIds`
+ * (the last two returned beside the output, for the call's metadata stamp).
  *
  * A Pi `AgentToolResult` carries its payload twice — `content[0].text` is the
  * JSON string the MODEL reads, `details` the same object for Pi's own in-memory
@@ -459,15 +500,37 @@ function toolCallAt(partial: unknown, index: number): PiToolCallBlock | undefine
  * and every tool output is persisted, served by the history GET and re-uploaded
  * by the client on every later turn — so the wire/persisted shape is the model
  * channel plus the typed offers: `content`, `connectOffers`, `isError` and
- * whatever else the result carries, minus `details`. The in-memory Pi result
- * itself is untouched (`mcp-tools.ts` builds it with `details`).
+ * whatever else the result carries. The in-memory Pi result itself is untouched
+ * (`mcp-tools.ts` builds it with `details`).
  */
-function persistedToolOutput(result: unknown): unknown {
-  if (result == null) return null;
-  if (typeof result !== "object" || Array.isArray(result)) return result;
-  if (!("details" in result)) return result;
-  const { details: _details, persistedContent, ...rest } = result as Record<string, unknown>;
-  return Array.isArray(persistedContent) ? { ...rest, content: persistedContent } : rest;
+function persistedToolOutput(result: unknown): {
+  output: unknown;
+  presentation?: ToolPresentation;
+  actedSpaceIds?: string[];
+} {
+  if (result == null) return { output: null };
+  if (typeof result !== "object" || Array.isArray(result)) return { output: result };
+  const {
+    details: _details,
+    persistedContent,
+    presentation,
+    actedSpaceIds,
+    ...rest
+  } = result as Record<string, unknown> & { presentation?: ToolPresentation };
+  return {
+    output: Array.isArray(persistedContent) ? { ...rest, content: persistedContent } : rest,
+    ...(presentation && { presentation }),
+    ...(isStringArray(actedSpaceIds) && { actedSpaceIds }),
+  };
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === "string");
+}
+
+/** The AI SDK's provider metadata for a tool part: ours under `appstrate`. */
+function toolPartMetadata(appstrate: AppstrateToolPartMetadata): ProviderMetadata {
+  return { appstrate } as ProviderMetadata;
 }
 
 /** Flatten a Pi tool result (`AgentToolResult` content blocks) to text for error output. */
@@ -476,11 +539,11 @@ function stringifyToolResult(result: unknown): string {
   if (result && typeof result === "object") {
     const content = (result as { content?: unknown }).content;
     if (Array.isArray(content)) {
-      return content
-        .map((c) =>
-          c && typeof c === "object" && "text" in c ? String((c as { text: unknown }).text) : "",
-        )
-        .join("");
+      // The model's turn-budget note is marked: it is not the reader's.
+      const texts = omitTurnBudgetNote(content).map((c) =>
+        c && typeof c === "object" && "text" in c ? String((c as { text: unknown }).text) : "",
+      );
+      return texts.join("");
     }
     return JSON.stringify(result);
   }

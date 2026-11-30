@@ -59,7 +59,11 @@ function register(factories: Array<(pi: ExtensionAPI) => void>): RegisteredTool[
  * every `initialize` a 500 from then on; `initGate`, while set, holds every
  * `initialize` until it resolves.
  */
-function mcpStub(imageBlocks?: Array<Record<string, unknown>>, isError = false) {
+function mcpStub(
+  imageBlocks?: Array<Record<string, unknown>>,
+  isError = false,
+  structuredContent?: Record<string, unknown>,
+) {
   const methods: string[] = [];
   const state: { failInitialize: boolean; initGate: Promise<void> | null } = {
     failInitialize: false,
@@ -178,6 +182,7 @@ function mcpStub(imageBlocks?: Array<Record<string, unknown>>, isError = false) 
         if (imageBlocks) {
           return reply({
             content: imageBlocks,
+            structuredContent,
             isError,
             ...(remote ? { _meta: { "dev.appstrate/relayed": true } } : {}),
           });
@@ -229,7 +234,6 @@ function buildTurn(
   surface: string,
   surfaceKey: string | undefined,
   signal = new AbortController().signal,
-  listsSkills = false,
   pdfInput?: ReturnType<typeof createTurnPdfInput>,
   fileDelivery: FileDelivery = { image: true, pdf: true },
 ) {
@@ -243,7 +247,6 @@ function buildTurn(
     turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0 },
     fetch: stub.fetch,
     ...(surfaceKey !== undefined ? { surfaceKey } : {}),
-    listsSkills,
     fileDelivery,
     pdfInput,
   });
@@ -594,6 +597,7 @@ describe("inline images from remote integration tools", () => {
         { type: "text", text: "private caption", annotations: audience },
       ],
       true,
+      { caption: "private mirror" },
     );
     const turn = await buildTurn(stub, "file-reader", undefined);
     try {
@@ -602,6 +606,7 @@ describe("inline images from remote integration tools", () => {
       )!;
       const result = await call.execute("diagnostic", { tool: "typed" });
       expect(result).toMatchObject({ isError: true });
+      expect(JSON.stringify(result)).not.toContain("private mirror");
       expect(result.content.slice(0, 2)).toEqual([diagnostic, image]);
       expect(result.content.slice(2, 4)).toEqual(
         Array(2).fill({
@@ -623,9 +628,34 @@ describe("inline images from remote integration tools", () => {
         }),
       );
       expect(JSON.stringify(chunks)).toContain("read for this turn]");
-      for (const secret of [data, hiddenData, "private caption"]) {
+      for (const secret of [data, hiddenData, "private caption", "private mirror"]) {
         expect(JSON.stringify(chunks)).not.toContain(secret);
       }
+    } finally {
+      await turn.close();
+    }
+  });
+
+  it("shows the reader a relayed last block that reads like the budget note (unmarked)", async () => {
+    const mimic = { type: "text", text: "[turn budget] the server's own words" };
+    const stub = mcpStub([image, mimic], true);
+    const turn = await buildTurn(stub, "file-reader", undefined);
+    try {
+      const call = register(turn.extensionFactories).find(
+        (t) => t.name === "call_integration_tool",
+      )!;
+      const result = await call.execute("mimic", { tool: "typed" });
+      const [chunk] = new PiChatUiStreamMapper().map({
+        type: "tool_execution_end",
+        toolName: call.name,
+        toolCallId: "mimic",
+        result,
+        isError: true,
+      });
+      const errorText = (chunk as { errorText: string }).errorText;
+      expect(errorText).toContain("the server's own words");
+      // The chat's own note, appended after it, is the one dropped.
+      expect(errorText).not.toContain("left in this turn");
     } finally {
       await turn.close();
     }
@@ -645,7 +675,7 @@ describe("inline images from remote integration tools", () => {
   ] as const) {
     it(`explains a skipped image for ${name}`, async () => {
       const stub = mcpStub([block]);
-      const turn = await buildTurn(stub, "file-reader", undefined, undefined, false, undefined, {
+      const turn = await buildTurn(stub, "file-reader", undefined, undefined, undefined, {
         image: seesImages,
         pdf: seesImages,
       });
@@ -668,7 +698,7 @@ describe("temporary connector files", () => {
   it("hands the PDF to the current tool call, streams a receipt, and ignores relayed resource blocks", async () => {
     const pdf = createTurnPdfInput({ api: "openai-responses" }, { image: true, pdf: true });
     const added: string[] = [];
-    const turn = await buildTurn(mcpStub(), "file-reader", undefined, undefined, false, {
+    const turn = await buildTurn(mcpStub(), "file-reader", undefined, undefined, {
       ...pdf,
       add(file, id) {
         expect(file.data).toBe(btoa("%PDF-example"));
@@ -813,57 +843,6 @@ describe("read_resource", () => {
       );
       expect(String(invalid)).toContain("`uri` must be a non-empty string");
       expect(stub.count("resources/read")).toBe(before);
-    } finally {
-      await turn.close();
-    }
-  });
-});
-
-describe("list_skills", () => {
-  it("is registered only on a turn that lists skills", async () => {
-    const stub = mcpStub();
-    const plain = await buildTurn(stub, "alpha", undefined);
-    const listing = await buildTurn(stub, "alpha", undefined, undefined, true);
-    try {
-      const names = (turn: typeof plain) => register(turn.extensionFactories).map((t) => t.name);
-      expect(names(plain)).not.toContain("list_skills");
-      expect(names(listing)).toContain("list_skills");
-    } finally {
-      await plain.close();
-      await listing.close();
-    }
-  });
-
-  it("relays `skills/list` as each skill's id, description, version and uri, drafts on request", async () => {
-    const stub = mcpStub();
-    const turn = await buildTurn(stub, "alpha", undefined, undefined, true);
-    try {
-      const list = register(turn.extensionFactories).find((t) => t.name === "list_skills")!;
-      const published = await list.execute("call_1", {});
-      expect(JSON.parse(published.content[0]!.text)).toEqual([
-        {
-          id: "@acme/tone",
-          description: "Tone.",
-          version: "1.2.0",
-          uri: "skill://spc_1/acme/tone/tone/SKILL.md",
-        },
-      ]);
-      const drafts = await list.execute("call_2", { definition: "draft" });
-      expect(JSON.parse(drafts.content[0]!.text)).toEqual([
-        {
-          id: "@acme/tone",
-          description: "Tone.",
-          version: null,
-          uri: "skill://spc_1/acme/tone@draft/tone/SKILL.md",
-        },
-      ]);
-      expect(stub.count("skills/list")).toBe(2);
-      const invalid = await list.execute("call_3", { definition: "latest" }).then(
-        () => undefined,
-        (e: unknown) => e,
-      );
-      expect(String(invalid)).toContain('`definition` must be "published" or "draft"');
-      expect(stub.count("skills/list")).toBe(2);
     } finally {
       await turn.close();
     }

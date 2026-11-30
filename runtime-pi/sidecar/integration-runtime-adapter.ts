@@ -16,6 +16,7 @@
  * call; nothing in `integrations-boot.ts` needs to change.
  */
 
+import { chmod, lstat } from "node:fs/promises";
 import { normalize, join, posix } from "node:path";
 
 import type { SubprocessTransport } from "@appstrate/mcp-transport";
@@ -211,6 +212,26 @@ export function resolveBundleEntry(bundleRoot: string, entryPoint: string): stri
 }
 
 /**
+ * Make a `binary` entry point executable: archive modes are never trusted, and the adapters
+ * exec the entry directly as a non-owner uid, so it needs o+rx. Only that regular file.
+ */
+export async function makeBundleEntryExecutable(
+  bundleRoot: string,
+  entryPoint: string,
+): Promise<void> {
+  const abs = resolveBundleEntry(bundleRoot, entryPoint);
+  const st = await lstat(abs).catch((err: unknown) => {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw err;
+  });
+  if (!st?.isFile()) {
+    throw new Error(`integration entryPoint "${entryPoint}" is not a regular file in the bundle`);
+  }
+  await chmod(abs, 0o755);
+}
+
+/**
  * Canonical spelling of a `delivery.files` mount path — the ONE form both the
  * floor below and the adapters' writers operate on.
  *
@@ -381,11 +402,8 @@ const AUTO_CONSUMED_BASENAMES = [
  *
  * Adapters extend the floor via `extraForbidden*`. Only the docker adapter
  * uses that now, for `/.docker/` (prefix) and `/.dockerenv` (file), which are
- * Docker-private and meaningless on a host filesystem. `/usr/` and
- * `/workspace/` used to be extras that BOTH adapters passed and are shared
- * floor now: PATH is not one adapter's business, and `/workspace/` is the
- * per-run tree shared with the agent container, where a credential mount
- * collides with run artifacts on every backend.
+ * Docker-private. The shared floor protects PATH directories on every backend and the
+ * workspace where credential files would collide with run artifacts.
  *
  * Matching semantics: a prefix matches when the path equals the prefix without
  * its trailing slash OR starts with the prefix; a file matches on exact

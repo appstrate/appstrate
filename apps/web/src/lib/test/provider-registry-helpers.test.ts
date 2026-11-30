@@ -3,7 +3,7 @@
 /**
  * What the provider picker offers.
  *
- * The rows are asserted here rather than in the rendered markup: a Radix
+ * The rows are asserted here rather than in the rendered markup: a
  * `SelectContent` is a portal and renders nothing without a DOM, so the picker
  * shows up in a static render as its trigger alone.
  *
@@ -91,7 +91,6 @@ describe("resolveProviderEntry", () => {
     apiShape,
     defaultBaseUrl,
     baseUrlOverridable: providerId.endsWith("-compatible"),
-    personal_allowed: !providerId.endsWith("-compatible"),
     authMode: "api_key",
     featured: false,
     live_model_search: false,

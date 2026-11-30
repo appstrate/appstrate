@@ -13,13 +13,9 @@ import { expect, type Locator, type Page } from "@playwright/test";
 export class Sidebar {
   constructor(private page: Page) {}
 
-  /**
-   * The shell mounts the switcher twice (the sidebar's `brand` row and the
-   * header's `mobile` chip, one of them hidden by the breakpoint), so only the
-   * one on screen counts.
-   */
+  /** The switcher's trigger, at the head of the sidebar. */
   get switcherButton() {
-    return this.page.getByTestId("org-switcher-button").locator("visible=true");
+    return this.page.getByTestId("org-switcher-button");
   }
 
   /** The switcher popover (for scoped locators). */
@@ -45,8 +41,8 @@ export class Sidebar {
       .filter({ has: this.page.getByText(spaceName, { exact: true }) })
       .click();
     await expect(this.dropdownMenu).toHaveCount(0);
-    // Organization changes always return to the dashboard.
-    await expect(this.page).toHaveURL("/");
+    // An organization change from the Studio lands on its dashboard.
+    await expect(this.page).toHaveURL("/dashboard");
   }
 
   /**

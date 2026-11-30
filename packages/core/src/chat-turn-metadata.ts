@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { z } from "zod";
+import { toolPresentationSchema } from "./mcp-presentation.ts";
 import type { ModelErrorCategory, ModelErrorReason } from "./model-error.ts";
 
 /**
@@ -21,7 +23,13 @@ export type ChatTurnErrorCategory = ModelErrorCategory;
 export type ChatTurnFinishReason =
   "stop" | "length" | "content-filter" | "tool-calls" | "error" | "other" | "deadline" | "unknown";
 
-export const CHAT_MAX_STEPS = 16;
+/**
+ * Model calls one chat turn may make, the last one tool-less. A step is a model call, so a read
+ * (search, describe) costs one as an action does: room for a chain of integration tools with
+ * their reads and a few retries. It bounds loops and cost; the wall-clock bound is
+ * {@link CHAT_TURN_DEADLINE_MS}.
+ */
+export const CHAT_MAX_STEPS = 30;
 export const CHAT_TOOL_STEP_BUDGET = CHAT_MAX_STEPS - 1;
 export const CHAT_FINAL_STEP_SYSTEM_PROMPT =
   "You are on the final step budget for this turn. Do not call tools. Give the user a concise final answer from the evidence already gathered, explicitly mark any remaining checks as untested, and ask them to continue if more tool work is needed.";
@@ -95,6 +103,37 @@ export function formatBudgetDuration(ms: number): string {
   return minutes > 0 ? `${minutes}m${String(seconds).padStart(2, "0")}s` : `${seconds}s`;
 }
 
+/** `_meta` key marking the text block that carries the chat's budget note. */
+const TURN_BUDGET_NOTE_META_KEY = "dev.appstrate/turn-budget";
+
+/** The note's text block: marked structurally, and for the model alone (MCP `audience`). */
+export function turnBudgetNoteBlock(text: string) {
+  return {
+    type: "text" as const,
+    text,
+    annotations: { audience: ["assistant" as const] },
+    _meta: { [TURN_BUDGET_NOTE_META_KEY]: true as const },
+  };
+}
+
+/** Whether a content block is the budget note, which is the model's, not the reader's. */
+export function isTurnBudgetNoteBlock(block: unknown): boolean {
+  const meta = (block as { _meta?: Record<string, unknown> } | null | undefined)?._meta;
+  return meta?.[TURN_BUDGET_NOTE_META_KEY] === true;
+}
+
+/** A tool result (or its bare content array) without the budget note block. */
+export function omitTurnBudgetNote(blocks: unknown[]): unknown[];
+export function omitTurnBudgetNote(value: unknown): unknown;
+export function omitTurnBudgetNote(value: unknown): unknown {
+  if (Array.isArray(value)) return value.filter((b) => !isTurnBudgetNoteBlock(b));
+  const content = (value as { content?: unknown } | null | undefined)?.content;
+  if (Array.isArray(content) && content.some(isTurnBudgetNoteBlock)) {
+    return { ...(value as object), content: omitTurnBudgetNote(content) };
+  }
+  return value;
+}
+
 /**
  * The budget line shown to the MODEL on every step (A5). A model that cannot
  * see its budget cannot manage it — the audited turn launched a ~2-minute
@@ -163,8 +202,18 @@ export interface AppstrateTurnMetadata {
    */
   modelId?: string;
   modelLabel?: string;
+  /**
+   * Name, frozen at write time, of the model connection that served the turn; absent when
+   * none did and for a built-in or aliased model.
+   */
+  connectionLabel?: string;
   /** The context of the turn's last settled model call; absent when no call settled. */
   context?: AppstrateTurnContext;
+  /**
+   * The summary the engine made during this turn, absent when it made none. Beside `context`, not
+   * in it: a turn that summarized and then failed before any call settled still carries it.
+   */
+  summary?: AppstrateTurnSummary;
 }
 
 /** The context a turn's last settled model call carried, never summed over the turn's calls. */
@@ -175,11 +224,23 @@ export interface AppstrateTurnContext {
   window: number;
   /** Size past which the engine summarizes the history (`window - reserveTokens`). */
   compactAt: number;
+  /** The model declares no window: `window` is the engine's fallback, not a known size. */
+  windowAssumed?: true;
+}
+
+/**
+ * A summary of the history and where the history kept beside it starts. Later turns on the same
+ * branch replay the summary, then the history from `keptFrom`, instead of the whole history.
+ */
+export interface AppstrateTurnSummary {
+  text: string;
   /**
-   * The engine summarized the history during this turn. The summary is not kept: the history is
-   * past `compactAt`, and every later turn summarizes it again.
+   * The first message kept: a branch message id and the rank, within that message's projection
+   * into engine messages, of the first one kept (an assistant message projects one per step).
    */
-  compacted?: boolean;
+  keptFrom: { messageId: string; offset: number };
+  /** Context size the engine measured before summarizing. */
+  tokensBefore: number;
 }
 
 export interface ChatMessageMetadata {
@@ -187,6 +248,39 @@ export interface ChatMessageMetadata {
     turn?: AppstrateTurnMetadata;
   };
   [key: string]: unknown;
+}
+
+/**
+ * What the chat stamps on an AI SDK tool part under `providerMetadata.appstrate`, persisted in
+ * `chat_messages.content` (`callProviderMetadata` on the call, `resultProviderMetadata` on the
+ * outcome, a failure's included). One shape, each side filling its own fields; camelCase like
+ * `appstrate.turn` (CASING_CONVENTIONS 4o), but `presentation` is the MCP wire object, carried as is.
+ */
+const appstrateToolPartMetadataSchema = z.object({
+  /** Call side: the call is a lookup (a tool that only reads). */
+  lookup: z.literal(true).optional().catch(undefined),
+  /** Call side: the space the call's input named, when the turn can act in it. */
+  spaceId: z.string().min(1).optional().catch(undefined),
+  /** Result side: how a client shows the call. */
+  presentation: toolPresentationSchema.optional().catch(undefined),
+  /** Result side: how long the call ran. */
+  durationMs: z.number().optional().catch(undefined),
+  /**
+   * Result side: the spaces the platform says the call acted in, the last being the target (empty:
+   * organization-wide). The one copy: the stored output does not carry it.
+   */
+  actedSpaceIds: z.array(z.string()).optional().catch(undefined),
+});
+
+export type AppstrateToolPartMetadata = z.infer<typeof appstrateToolPartMetadataSchema>;
+
+/** The `appstrate` entry of a tool part's provider metadata; `undefined` when absent or not an object. */
+export function readAppstrateToolPartMetadata(
+  providerMetadata: unknown,
+): AppstrateToolPartMetadata | undefined {
+  if (!isRecord(providerMetadata)) return undefined;
+  const parsed = appstrateToolPartMetadataSchema.safeParse(providerMetadata.appstrate);
+  return parsed.success ? parsed.data : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

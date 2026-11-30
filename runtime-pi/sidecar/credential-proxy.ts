@@ -42,6 +42,7 @@ import {
   credentialUnusableMessage,
   credentialUrlPolicy,
   fetchApiCall,
+  mayHaveReachedUpstream,
   prepareApiCallRequest,
   redactionFields,
   redactCredentialHost,
@@ -54,8 +55,10 @@ import {
 } from "@appstrate/afps-runtime/resolvers";
 import { buildInjectedCredentialHeader } from "@appstrate/connect/proxy-primitives";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { targetsMcpEndpoint, type McpEndpoint } from "@appstrate/core/mcp-endpoint";
 import { logger } from "./logger.ts";
 import { filterSensitiveHeaders } from "./redact.ts";
+import type { CallJournal } from "./call-reporter.ts";
 
 /**
  * Body modes the proxy core accepts. The MCP handler produces "none"
@@ -97,6 +100,7 @@ export type ApiCallRequestBody =
     };
 
 interface ApiCallArgs {
+  signal?: AbortSignal;
   integrationId: string;
   connectionId: string;
   targetUrl: string;
@@ -184,8 +188,11 @@ export interface ApiCallDeps extends ApiCallBaseDeps {
     integrationId: string,
     rejected: CredentialsResponse,
   ) => Promise<CredentialsResponse | null>;
-  /** A 2xx on the injected credential — ends a pending rejection streak on the connection. */
-  reportUpstreamSuccess?: (answered: CredentialsResponse) => void;
+  /**
+   * Journals each call that may have reached the upstream, once: the final attempt's status (a
+   * 401 replay included), or the failure code of an exchange that failed after dispatch.
+   */
+  journal: CallJournal;
 }
 
 /** `value` with `render` applied to its string leaves: `JSON.stringify` then escapes each. */
@@ -207,48 +214,6 @@ function* jsonStringLeaves(value: unknown): Generator<string> {
   else if (value && typeof value === "object") {
     for (const v of Object.values(value)) yield* jsonStringLeaves(v);
   }
-}
-
-/** Lower-cased, percent-decoded path with repeated and trailing slashes collapsed. */
-function normalisedPath(url: URL): string {
-  let path = url.pathname;
-  try {
-    path = decodeURIComponent(path);
-  } catch {
-    // A malformed escape stays as written: the comparison is then on the raw path.
-  }
-  return path
-    .toLowerCase()
-    .replace(/\/{2,}/g, "/")
-    .replace(/\/+$/, "");
-}
-
-/** A remote MCP server as its integration declares it: `server.url` and `server.transport`. */
-export interface McpEndpoint {
-  url: string;
-  transport?: string;
-}
-
-/**
- * Whether `target` falls on the MCP endpoint: same origin (scheme, host without a trailing dot,
- * port), and
- *   - over SSE, any path: the server announces the endpoint its messages are POSTed to, at a path
- *     of its choosing on that origin (often outside `server.url`'s), so the whole origin is it;
- *   - otherwise, a path equal to the endpoint's or under it (`<path>/…`), compared
- *     case-insensitively after percent-decoding, with repeated and trailing slashes collapsed;
- *     query and fragment ignored. An endpoint at the origin root matches the root path only, so
- *     the other paths of that host stay reachable.
- */
-export function targetsMcpEndpoint(target: string | URL, endpoint: McpEndpoint): boolean {
-  if (!URL.canParse(String(target)) || !URL.canParse(endpoint.url)) return false;
-  const t = new URL(target);
-  const e = new URL(endpoint.url);
-  const host = (u: URL) => u.hostname.replace(/\.$/, "");
-  if (t.protocol !== e.protocol || host(t) !== host(e) || t.port !== e.port) return false;
-  if (endpoint.transport === "sse") return true;
-  const base = normalisedPath(e);
-  const path = normalisedPath(t);
-  return path === base || (base !== "" && path.startsWith(`${base}/`));
 }
 
 /** Exhaustiveness guard: a new body kind without a buildBody case fails to compile here. */
@@ -360,6 +325,31 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
   // Reassigned when a 401 retry runs with refreshed credentials.
   let redactFields = redactionFields(policy, creds.credentials);
   const targetHost = templateHost(targetUrl);
+  // Journaled on the template's host: a `{{field}}` stays as written, never its value.
+  const journalStarted = performance.now();
+  const journalStartedAtMs = Date.now();
+  const journalCall = (
+    outcome: string,
+    answeredBy: CredentialsResponse | null,
+    challenge?: string | null,
+  ) =>
+    deps.journal({
+      method,
+      host: targetHost,
+      outcome,
+      durationMs: performance.now() - journalStarted,
+      startedAtMs: journalStartedAtMs,
+      credential: answeredBy ? { revision: answeredBy.credentialRevision } : null,
+      challenge,
+    });
+  // `undispatched` runs when the failed request sent nothing: a replay's refusal then leaves the
+  // first attempt, which did reach the upstream, as the call's record.
+  const failedCall = (err: unknown, undispatched?: () => void): ApiCallFailure => {
+    const { failure, dispatched } = wrapRequestError(err, integrationId, targetHost);
+    if (dispatched) journalCall(failure.code, null);
+    else undispatched?.();
+    return failure;
+  };
 
   // 4b. This call's view of the run-wide jar (docs/architecture/SIDECAR.md), keyed by the
   //     connection's credential scope. Siblings are gated per URL, whatever gated the initial target.
@@ -441,6 +431,7 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
       method,
       headers: resolvedHeaders,
       body: buildBody(caller),
+      signal: args.signal,
       proxy: args.proxyUrl || undefined,
     };
     const sent = await fetchApiCall({
@@ -485,6 +476,9 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
   let credentialInjection: "inject" | "caller_override" | "none";
   // The credentials the terminal response answered; null when no hop carried them to it.
   let answered: CredentialsResponse | null;
+  // An abort from here on may follow a dispatched request: the call is journaled before the abort
+  // is rethrown. Before this point nothing was sent, and nothing is journaled.
+  args.signal?.throwIfAborted();
   try {
     const r = await doUpstreamRequest(creds, prepared.request);
     upstream = r.response;
@@ -494,7 +488,9 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
     credentialInjection = r.credentialInjection;
     answered = r.credentialInjection === "inject" && r.credentialsForwarded ? creds : null;
   } catch (err) {
-    return wrapRequestError(err, integrationId, targetHost);
+    const failure = failedCall(err);
+    args.signal?.throwIfAborted();
+    return failure;
   }
 
   // 5b. Retry on 401 — force a refresh and re-issue the call. The platform
@@ -502,6 +498,10 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
   //     is terminally dead (revoked / unrefreshable / a non-oauth2 auth that
   //     401'd), so a `null` result means "do not retry". A non-null result is
   //     a genuine token rotation; replay once.
+  if (args.signal?.aborted) {
+    journalCall(String(upstream.status), answered);
+    args.signal.throwIfAborted();
+  }
   if (
     upstream.status === 401 &&
     refreshCredentials &&
@@ -523,6 +523,11 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
     }
     if (fresh && again?.ok) {
       redactFields = redactionFields(policy, fresh.credentials);
+      // Aborted during the refresh: the 401 is the call's answer.
+      if (args.signal?.aborted) {
+        journalCall(String(upstream.status), answered);
+        args.signal.throwIfAborted();
+      }
       try {
         const r = await doUpstreamRequest(fresh, again.request);
         upstream = r.response;
@@ -532,7 +537,9 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
         credentialInjection = r.credentialInjection;
         answered = r.credentialInjection === "inject" && r.credentialsForwarded ? fresh : null;
       } catch (err) {
-        return wrapRequestError(err, integrationId, targetHost);
+        const failure = failedCall(err, () => journalCall(String(upstream.status), answered));
+        args.signal?.throwIfAborted();
+        return failure;
       }
     }
   }
@@ -549,7 +556,7 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
     });
   }
 
-  if (upstream.ok && answered) deps.reportUpstreamSuccess?.(answered);
+  journalCall(String(upstream.status), answered, upstream.headers.get("www-authenticate"));
 
   // 7. Success-path diagnostic envelope. One structured line per
   //    completed call — resolved auth mode, hop count, status, duration,
@@ -584,9 +591,15 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
 /**
  * Outbound refusals and faults as structured failures, under the engine's shared code. Hosts
  * only, as the target template names them: a redirect target may encode capabilities.
+ * `dispatched`: the exchange failed after a request may have reached the upstream.
  */
-function wrapRequestError(err: unknown, integrationId: string, host: string): ApiCallFailure {
+function wrapRequestError(
+  err: unknown,
+  integrationId: string,
+  host: string,
+): { failure: ApiCallFailure & { code: ApiCallFailureCode }; dispatched: boolean } {
   const failure = classifyApiCallFailure(err);
+  const dispatched = mayHaveReachedUpstream(failure);
   let error: string;
   switch (failure.code) {
     case "unauthorized_target":
@@ -608,5 +621,5 @@ function wrapRequestError(err: unknown, integrationId: string, host: string): Ap
       error = `Upstream request failed${failure.systemCode ? `: ${failure.systemCode}` : ""} (${host})`;
       break;
   }
-  return { ok: false, code: failure.code, error };
+  return { failure: { ok: false, code: failure.code, error }, dispatched };
 }

@@ -39,8 +39,9 @@ function packageRow(
     home_space_id: null,
     home_writable: false,
     home_shareable: false,
-    offered_to_org: false,
+    org_offer: null,
     org_offerable: false,
+    active_by_default: false,
     home_deletable: false,
     placements,
     activation: [],
@@ -55,6 +56,7 @@ describe("activationGate", () => {
     activation: [
       { spaceId: "spc_a", activate: "allowed", deactivate: "forbidden" },
       { spaceId: "spc_b", activate: "not_shareable", deactivate: "not_shareable" },
+      { spaceId: "spc_p", activate: "not_offered", deactivate: "allowed" },
     ],
   });
 
@@ -67,12 +69,27 @@ describe("activationGate", () => {
     expect(activationGate(pkg, "spc_b", true)).toEqual({ allowed: false, refusal: "notPlaced" });
   });
 
+  it("blames the missing organization offer in a personal space", () => {
+    expect(activationGate(pkg, "spc_p", true)).toEqual({ allowed: false, refusal: "notOffered" });
+    expect(activationGate(pkg, "spc_p", false)).toEqual(ALLOWED);
+  });
+
   it("words a missing grant by direction", () => {
     const off = packageRow("agent", [], {
       activation: [{ spaceId: "spc_c", activate: "forbidden", deactivate: "allowed" }],
     });
     expect(activationGate(off, "spc_c", true)).toEqual({ allowed: false, refusal: "activate" });
     expect(activationGate(off, "spc_c", false)).toEqual(ALLOWED);
+  });
+
+  it("names a runtime-bound integration's refusal, not a missing grant", () => {
+    const bound = packageRow("integration", [], {
+      activation: [{ spaceId: "spc_a", activate: "allowed", deactivate: "runtime_bound" }],
+    });
+    expect(activationGate(bound, "spc_a", false)).toEqual({
+      allowed: false,
+      refusal: "runtimeBound",
+    });
   });
 
   it("refuses a space the row has no verdict for, blaming nobody", () => {
@@ -93,8 +110,9 @@ describe("catalogueDeeds", () => {
           home_space_id: "spc_home",
           home_writable: true,
           home_shareable: true,
-          offered_to_org: false,
+          org_offer: null,
           org_offerable: false,
+          active_by_default: false,
         }),
         "spc_home",
       ),
@@ -124,8 +142,9 @@ describe("catalogueDeeds", () => {
   it("does not list the current space twice for a sharer who is also its recipient", () => {
     const row = packageRow("agent", placements, {
       home_shareable: true,
-      offered_to_org: false,
+      org_offer: null,
       org_offerable: false,
+      active_by_default: false,
       activation: [{ spaceId: "spc_guest", activate: "allowed", deactivate: "allowed" }],
     });
     expect(catalogueDeeds(row, "spc_guest").revokeFrom).toEqual(["spc_guest"]);

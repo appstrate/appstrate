@@ -55,12 +55,16 @@ interface ConnectionDTO {
   owner_name?: string | null;
   locked_by?: "admin_pin" | "org_default" | null;
   identity_claims: Record<string, unknown> | null;
+  requested_scopes?: string[];
   scope: "org" | "space";
   shared_here: boolean;
   /** Owner's own session only. */
   shared_space_ids?: string[];
   /** Owner's own session only. */
   origin_space_id?: string | null;
+  needs_reconnection: boolean;
+  needs_reconnection_cause: string | null;
+  needs_reconnection_at: string | null;
 }
 
 describe("GET /api/integrations/:packageId/connections — own ∪ shared into the space", () => {
@@ -82,6 +86,8 @@ describe("GET /api/integrations/:packageId/connections — own ∪ shared into t
     accountId: string;
     shared: boolean;
     needsReconnection?: boolean;
+    needsReconnectionCause?: "refresh_token_revoked";
+    needsReconnectionAt?: Date;
     originSpaceId?: string;
     sharedSpaceIds?: string[];
     createdAt?: Date;
@@ -101,8 +107,11 @@ describe("GET /api/integrations/:packageId/connections — own ∪ shared into t
         endUserId: null,
         credentialsEncrypted: encryptCredentialEnvelope({ outputs: { api_key: "secret" } }),
         scopesGranted: [],
+        requestedScopes: ["mail.send"],
         identityClaims: { email: `${opts.accountId}@example.com`, sub: `sub-${opts.accountId}` },
         needsReconnection: opts.needsReconnection ?? false,
+        needsReconnectionCause: opts.needsReconnectionCause ?? null,
+        needsReconnectionAt: opts.needsReconnectionAt ?? null,
         ...(opts.createdAt ? { createdAt: opts.createdAt } : {}),
       })
       .returning({ id: integrationConnections.id });
@@ -183,6 +192,31 @@ describe("GET /api/integrations/:packageId/connections — own ∪ shared into t
     expect(ids).not.toContain(privateId);
   });
 
+  it("serves the recorded death cause and its date, or null/null for a live row", async () => {
+    const at = new Date("2026-03-01T10:00:00.000Z");
+    const flaggedId = await seedConnection({
+      userId: ctx.user.id,
+      accountId: "flagged",
+      shared: false,
+      needsReconnection: true,
+      needsReconnectionCause: "refresh_token_revoked",
+      needsReconnectionAt: at,
+    });
+    const liveId = await seedConnection({ userId: ctx.user.id, accountId: "live", shared: false });
+
+    const rows = await listAs(authHeaders(ctx));
+    expect(rows.find((c) => c.id === flaggedId)).toMatchObject({
+      needs_reconnection: true,
+      needs_reconnection_cause: "refresh_token_revoked",
+      needs_reconnection_at: "2026-03-01T10:00:00.000Z",
+    });
+    expect(rows.find((c) => c.id === liveId)).toMatchObject({
+      needs_reconnection: false,
+      needs_reconnection_cause: null,
+      needs_reconnection_at: null,
+    });
+  });
+
   it("labels a shared row with its owner's display name", async () => {
     const sharedId = await seedConnection({
       userId: other.id,
@@ -243,6 +277,9 @@ describe("GET /api/integrations/:packageId/connections — own ∪ shared into t
     // `account_id` stays: the picker DTO already exposes it, and a connection
     // you are allowed to pick has to be identifiable.
     expect(rows.find((c) => c.id === sharedId)!.account_id).toBe("mike-shared");
+    // The step-up demand is the owner's too: shown on their own row, absent from the colleague's.
+    expect(rows.find((c) => c.id === ownId)!.requested_scopes).toEqual(["mail.send"]);
+    expect(rows.find((c) => c.id === sharedId)).not.toHaveProperty("requested_scopes");
   });
 
   it("is symmetric — the sharing member still sees only their own rows plus shares", async () => {
