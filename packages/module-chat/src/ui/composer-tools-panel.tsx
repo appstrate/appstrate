@@ -2,7 +2,7 @@
 
 /**
  * The composer's tools panel, the same on every format: its rows (the skills, the model, the space
- * limit, creation mode), and the levels they open in their place, each named, with a way back —
+ * limit, the context of every space), and the levels they open in their place, each named, with a way back —
  * the skills, the models (with the inline-run model switch and the context's detail), then one
  * model's settings, and the spaces a conversation without an origin may be limited to. The container is the caller's `Popover` (`composer-tools.tsx`), a bottom
  * sheet below `md`. Below `md` the panel also holds attaching a file and, as its last line, the

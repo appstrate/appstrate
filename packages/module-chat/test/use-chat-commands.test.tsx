@@ -60,16 +60,14 @@ describe("fetchChatCommands", () => {
   it("keeps a draft skill's null version", async () => {
     const draft = { id: "@acme/wip", name: "wip", description: "", version: null, bytes: null };
     const request = requestAnswering(() => Response.json({ skills: [draft], agents: [] }));
-    expect((await fetchChatCommands(transportOver(request), undefined, true)).skills).toEqual([
-      draft,
-    ]);
+    expect((await fetchChatCommands(transportOver(request), undefined)).skills).toEqual([draft]);
   });
 
   it("throws on a malformed answer and on a refusal", async () => {
     const malformed = requestAnswering(() => Response.json({ skills: [{ id: 1 }], agents: [] }));
-    await expect(fetchChatCommands(transportOver(malformed), undefined, true)).rejects.toThrow();
+    await expect(fetchChatCommands(transportOver(malformed), undefined)).rejects.toThrow();
     const refused = requestAnswering(() => new Response(null, { status: 403 }));
-    await expect(fetchChatCommands(transportOver(refused), undefined, true)).rejects.toMatchObject({
+    await expect(fetchChatCommands(transportOver(refused), undefined)).rejects.toMatchObject({
       status: 403,
     });
   });

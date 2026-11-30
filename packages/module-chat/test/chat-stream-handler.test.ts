@@ -2041,6 +2041,10 @@ describe("handleChatStream", () => {
       expect(system).toContain(RUN_MARKER);
       // `runs:read-all` is a superset of `runs:read`, never a literal test.
       expect(system).toContain('kind:"agent"');
+      // A launcher without `agents:write` is told to stop rather than author one: the positive
+      // case of the marker the other tests assert absent.
+      expect(system).toContain(REDUCED_MARKER);
+      expect(system).not.toContain(INLINE_MARKER);
     });
 
     it("teaches no run without `mcp:invoke` — no tool call reaches a route", async () => {

@@ -23,7 +23,7 @@ afterEach(() => setContextAllSpacesEnabled(true));
 function departures(scope: ConversationScope, acting: string[]): readonly ComposerDeparture[] {
   let seen: readonly ComposerDeparture[] = [];
   function Probe() {
-    seen = useComposerDepartures(false);
+    seen = useComposerDepartures();
     return null;
   }
   const root = createRoot(container());

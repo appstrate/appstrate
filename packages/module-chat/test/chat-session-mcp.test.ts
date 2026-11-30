@@ -256,7 +256,7 @@ describe("a chat turn's loopback bearer on the MCP endpoints", () => {
     expect(external.some((uri) => uri.startsWith(`skill://${lecture.id}/`))).toBe(true);
   });
 
-  it("is narrowed by its bearer: without `agents:write` the write is refused in Gestion too", async () => {
+  it("refuses the write in Gestion too to a bearer without `agents:write`", async () => {
     const narrowed = ceiling.filter((permission) => permission !== "agents:write");
     const refused = await invoke(bearer(caller, narrowed), gestion.id, "createAgent", {});
     expect(refused.isError).toBe(true);

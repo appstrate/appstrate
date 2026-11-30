@@ -137,7 +137,7 @@ they start with `packages/` or `e2e/`.
   there, the destructive one in red and asking before it acts; a sub-menu is a group of rows under
   its trigger's words; `sheetTitle` on a `DropdownMenuContent` names the panel in its heading. Never
   choose the container by hand (`useIsMobile` + a `Sheet`): use the primitive. The chat composer is one line for good on a phone:
-  "+" (attach, skills, model, space limit, creation mode, the disclaimer), the field, send; the model is
+  "+" (attach, skills, model, space limit, the context of every space, the disclaimer), the field, send; the model is
   named in the field's placeholder and chosen from the "+" panel's "Modèle" row, so no chip or tool
   button stays beside the field. A dot on the "+" says a setting is off its default (never the space
   limit, which is on whenever a space is selected). The model panel has no tabs: one icon at the end of
@@ -297,7 +297,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
     mode). A single text field uses `InlineTextSetting` (Save or Enter, Cancel or
     Escape). Keep API and permission boundaries explicit.
   - At once: theme, language, cards/table choice, column widths and visibility, the
-    chat's model/generation/authoring choices, an agent's proxy, a space's visibility
+    chat's model/generation choices and composer switches, an agent's proxy, a space's visibility
     and default role, the icon and colour of an organization or a space, activating a
     package in a space, a space member's role, sharing a connection, an organization
     policy switch, and the deeds (Send, Run, Delete, Connect, Set as default). One whose effect reaches others asks first with a

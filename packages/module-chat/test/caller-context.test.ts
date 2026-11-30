@@ -59,7 +59,7 @@ const BUILDER = [
 /** The same caller without any `skills:*`. */
 const WITHOUT_SKILLS = BUILDER.filter((permission) => !permission.startsWith("skills:"));
 /** The same caller without `agents:write` (a persona that does not author agents). */
-const NO_AUTHORING = BUILDER.filter((permission) => permission !== "agents:write");
+const WITHOUT_AGENT_WRITE = BUILDER.filter((permission) => permission !== "agents:write");
 
 /** The one space the builder reaches, with the grants that make it part of the acting set. */
 const REACH = [
@@ -110,9 +110,9 @@ const skillOf = (name: string, content: string) => ({
 const mine = (content = "Mine body.") => skillOf("mine", content);
 
 describe("formatCallerContext", () => {
-  it("lists skills whatever the turn's authoring grant — the chat loads them itself", () => {
+  it("lists skills whatever the `agents:write` grant — the chat loads them itself", () => {
     const raw = { user: { name: "Ada" }, org: { role: "member" } };
-    for (const permissions of [BUILDER, NO_AUTHORING]) {
+    for (const permissions of [BUILDER, WITHOUT_AGENT_WRITE]) {
       const out = contextText(raw, {
         ...BASE_OPTS,
         capabilities: caps(permissions),
@@ -694,8 +694,8 @@ describe("buildCallerContextBlock", () => {
         detailSpaces: [],
         user,
         capabilities: caps(BUILDER),
-        // The turn's set bounds every space: authoring off removes package creation everywhere.
-        permissions: [...NO_AUTHORING, "credential-proxy:call-own"],
+        // The turn's set bounds every space: without `agents:write` no space creates an agent.
+        permissions: [...WITHOUT_AGENT_WRITE, "credential-proxy:call-own"],
         skills: { skillDiscovery: true, pinnedSkills: [] },
         cited: [],
         drafts: false,
@@ -1039,7 +1039,7 @@ describe("buildCallerContextBlock", () => {
           texts: { [A]: "a published", [A_DRAFT]: "a draft" },
         }).open,
       });
-    // Authoring off: the published version everywhere.
+    // Without `skills:write`: the published version everywhere.
     const published = await build(false);
     expect(published.text).toContain("a published");
     expect(published.text).not.toContain("a draft");
@@ -1103,7 +1103,7 @@ describe("buildCallerContextBlock", () => {
     expect(out).not.toContain("<skill");
     expect(injected).toEqual({ skills: {} });
 
-    // Without `skills:write` (authoring off), the turn's `read_resource` refuses a
+    // Without `skills:write`, the turn's `read_resource` refuses a
     // draft URI: the catalogue lists the published entry, and no unpublished draft.
     const readOnly = fakeSkillsClient({
       published: [skillEntry("skill://spc_1/acme/a/a/SKILL.md", "1.0.0")],

@@ -8,7 +8,7 @@ import type { OrgLevelPermission } from "@appstrate/core/permissions";
  * set, so with discovery off the platform's existing guards refuse any skill
  * act: listing, loading, declaring — and writing, whose response echoes the
  * `SKILL.md`. The pinned skills reach the model injected, read with the caller's
- * own authority. The switch only narrows the caller's grants, never widens them.
+ * own authority. The discovery switch only narrows the caller's grants, never widens them.
  */
 export function turnPermissions(
   permissions: Iterable<string>,

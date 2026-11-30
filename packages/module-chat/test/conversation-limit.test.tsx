@@ -415,7 +415,7 @@ describe("the composer's limit chip", () => {
           <ConversationScopeProvider value={scope}>
             <Runtime>
               <TooltipProvider>
-                <ComposerTools transport={transportOf(() => ({ "X-Space-Id": "spc_a" }))} />
+                <ComposerTools />
               </TooltipProvider>
             </Runtime>
           </ConversationScopeProvider>
