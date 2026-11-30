@@ -70,10 +70,10 @@ describe("IntegrationToolsSection for a reader who decides for the organization 
     );
   }
 
-  it("draws the row menu and the organization's approval on the review card, not the space's", () => {
+  it("draws the row menu and the review notice, and no space deed beside the table", () => {
     const html = renderSection();
     expect(html).toContain('aria-label="Actions pour search"');
-    expect(html).toContain('aria-label="Approuver search pour l’organisation"');
+    expect(html).toContain('data-testid="tool-review-notice"');
     expect(html).not.toContain('aria-label="Approuver search"');
     expect(html).not.toContain('aria-label="Bloquer search"');
   });

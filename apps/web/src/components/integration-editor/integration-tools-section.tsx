@@ -10,7 +10,7 @@
  * `tools_policy` keys), plus, for a remote server, the tools it lists and each
  * space's verdict on them (`status`): what a space approves or blocks is set
  * from the row menus (`IntegrationToolPolicySection`), and which tools an agent
- * calls is chosen in the agent.
+ * calls is chosen in the agent. A tool that waits for a review opens it from its row.
  *
  * The catalog is the server's reading of the SAVED package (empty while the
  * package is being created); the scopes follow the draft, so an applied change
@@ -142,6 +142,8 @@ export function IntegrationToolsSection({
           <PackageToolCatalog
             tools={[...entries, ...controls.extraRows]}
             listedAt={snapshot?.summary?.listed_at}
+            rowAction={(tool) => controls.openReview(tool.name)}
+            rowActionable={(tool) => controls.reviewable(tool.name)}
             actions={
               <PageActionsMenu
                 actions={[

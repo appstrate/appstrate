@@ -3,9 +3,10 @@
 /**
  * The verdict on a remote integration's tools, set where the tools are listed: each row of the
  * tools table carries its own pin / withdraw / block / unblock deeds (and the author's
- * « declare in the integration »), and the tools that wait for a review (undeclared, or pinned at a
- * definition the server changed) get a card with the definition to read before approving. What the agents may call follows from it
- * (`tool_catalog` statuses). The working space's decisions are for a reader who may configure the
+ * « declare in the integration »), and a tool that waits for a review (undeclared, or pinned at a
+ * definition the server changed) opens, from its row, a dialog with the definition to read before
+ * approving; a notice above the table counts them and opens the first. What the agents may call
+ * follows from it (`tool_catalog` statuses). The working space's decisions are for a reader who may configure the
  * integration in the space; the organization's, which hold in every space and which no space
  * lifts, for a holder of `org-integrations:configure`; a tool the organization approved is the
  * organization's alone to approve again (only its approvals count for it). An author editing the draft also declares
@@ -13,14 +14,21 @@
  */
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Ban, ChevronRight, ListPlus, Pin, Undo2, Unlock, FilePlus2 } from "lucide-react";
+import {
+  Ban,
+  CheckCheck,
+  ChevronLeft,
+  ChevronRight,
+  FilePlus2,
+  ListPlus,
+  Pin,
+  ScanSearch,
+  Undo2,
+  Unlock,
+} from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { Badge } from "@appstrate/ui/components/badge";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@appstrate/ui/components/collapsible";
 import { Spinner } from "@appstrate/ui/components/spinner";
 import {
   useIntegrationToolPolicy,
@@ -39,10 +47,9 @@ import { stableJson } from "../../lib/stable-json";
 import { ConfirmModal } from "../confirm-modal";
 import { DraftDiffView } from "../draft-diff-view";
 import { JsonView } from "../json-view";
-import { ToolPolicySkeleton } from "../loading-skeletons";
+import { Modal } from "../modal";
 import { ErrorState } from "../page-states";
 import type { PackageTool } from "../package-detail/package-tool-catalog";
-import { SettingsHeading } from "../settings/settings-heading";
 
 /** What the draft editor lends: the declared names and the way to declare more. */
 export interface ToolDeclaration {
@@ -73,6 +80,10 @@ export interface ToolPolicyControls {
   listActions: MenuAction[];
   /** Blocked tools the catalog no longer carries, as rows, so they can still be unblocked. */
   extraRows: PackageTool[];
+  /** Whether the tool waits for a review the reader may open: its row opens it. */
+  reviewable: (name: string) => boolean;
+  /** Opens the review dialog on the tool. */
+  openReview: (name: string) => void;
 }
 
 const NO_CONTROLS: ToolPolicyControls = {
@@ -80,6 +91,8 @@ const NO_CONTROLS: ToolPolicyControls = {
   isBusy: () => false,
   listActions: [],
   extraRows: [],
+  reviewable: () => false,
+  openReview: () => {},
 };
 
 type Approval = { name: string; fingerprint: string };
@@ -208,7 +221,10 @@ export function IntegrationToolPolicySection({
   );
 }
 
-/** The section's structure; `ToolPolicySkeleton` stands for its review while the policy loads. */
+/**
+ * The section's structure: the banner, the notice counting the tools that wait (with the way into
+ * their review), the table `children` draws with the controls, then the review dialog.
+ */
 export function ToolPolicyView({
   policy,
   error = null,
@@ -238,10 +254,12 @@ export function ToolPolicyView({
   // Blocking, withdrawing an approval and approving many at once change what every agent of the
   // space may call, like deactivating a package there (which asks): they ask too, and so does any
   // decision for the whole organization but unblocking. Approving one tool for the space from its
-  // review card, whose definition sits beside the button, and unblocking do not.
+  // review, whose definition sits beside the button, and unblocking do not.
   // The target outlives the dialog's close, so its title keeps the name while it fades out.
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  // The review dialog's place in the queue of waiting definitions; `null` while it is closed.
+  const [reviewAt, setReviewAt] = useState<number | null>(null);
   const ask = (next: Confirm) => {
     setConfirm(next);
     setConfirmOpen(true);
@@ -271,7 +289,7 @@ export function ToolPolicyView({
     tools.filter((tool) => tool.status === "available").map((tool) => tool.name),
   );
   // Pinning a usable tool that holds no approval at that level approves the definitions listed
-  // now: it grants nothing more, so it lives on the row (approving one to grant it sits on its card).
+  // now: it grants nothing more, so it lives on the row (approving one to grant it sits in its review).
   const pinnable = (name: string, held: ReadonlySet<string>): Approval[] =>
     usable.has(name) && !held.has(name)
       ? (decided?.listed ?? [])
@@ -280,6 +298,11 @@ export function ToolPolicyView({
       : [];
   const declarable = new Set(declaration ? declarableTools(tools) : []);
   const toDeclare = [...declarable].filter((name) => !declaration?.declared.has(name));
+  const reviewable = (name: string) => items.some((item) => item.name === name);
+  const openReview = (name: string) => {
+    const index = items.findIndex((item) => item.name === name);
+    if (index >= 0) setReviewAt(index);
+  };
 
   const confirmPending = (target: Confirm): boolean => {
     const writes = writesAt[target.level];
@@ -324,6 +347,15 @@ export function ToolPolicyView({
   };
 
   const rowActions = ({ name }: { name: string }): MenuAction[] => [
+    // The row's click opens the same review: the menu names it, as every deed of a row.
+    {
+      id: "review",
+      label: t("integrationTools.policy.review.open"),
+      icon: ScanSearch,
+      hidden: !reviewable(name),
+      onSelect: () => openReview(name),
+      testId: `tool-review-open-${name}`,
+    },
     {
       id: "declare",
       label: t("integrationTools.policy.declare.button"),
@@ -332,7 +364,7 @@ export function ToolPolicyView({
       onSelect: () => declaration?.declare([name]),
       testId: `tool-declare-${name}`,
     },
-    // Approving to grant lives on the review card only, beside the definition it makes callable.
+    // Approving to grant lives in the review only, beside the definition it makes callable.
     ...(decided && review
       ? levelActions("space", space, name, {
           unblock: spaceBlocked.has(name),
@@ -353,8 +385,21 @@ export function ToolPolicyView({
   const controls: ToolPolicyControls = {
     rowActions,
     isBusy: busy,
-    listActions:
-      declaration && toDeclare.length > 0
+    listActions: [
+      ...(review && approvable.length > 1
+        ? [
+            {
+              id: "approve-all",
+              label: t("integrationTools.policy.approveAll"),
+              icon: CheckCheck,
+              disabled: approvable.some((item) => busy(item.name)),
+              onSelect: () =>
+                ask({ level: "space", action: "approve", name: "", items: approvable }),
+              testId: "tool-approve-all",
+            },
+          ]
+        : []),
+      ...(declaration && toDeclare.length > 0
         ? [
             {
               id: "declare-all",
@@ -364,7 +409,8 @@ export function ToolPolicyView({
               testId: "tool-declare-all",
             },
           ]
-        : [],
+        : []),
+    ],
     extraRows: [...blocked]
       .filter((name) => !inCatalog.has(name))
       .map((name) => ({
@@ -372,166 +418,88 @@ export function ToolPolicyView({
         status: "blocked" as const,
         block_level: orgBlocked.has(name) ? ("organization" as const) : ("space" as const),
       })),
+    reviewable,
+    openReview,
   };
   const keys = confirmKeys(confirm ?? { level: "space", action: "block", name: "" });
+  // The queue shrinks as decisions land: the dialog stays on the same place, or the last one.
+  const current =
+    reviewAt === null || items.length === 0 ? null : items[Math.min(reviewAt, items.length - 1)];
+  const currentAt = current ? items.indexOf(current) : -1;
+  // The last definition decided closes the dialog; another one waiting keeps it on the queue.
+  const afterDecision = () => {
+    if (items.length <= 1) setReviewAt(null);
+  };
 
   return (
     <div className="flex flex-col gap-4" data-testid="integration-tool-policy">
       {banner}
+      {decides && !policy && error ? <ErrorState error={error} /> : null}
+      {items.length > 0 && (
+        <Alert
+          variant="warning"
+          data-testid="tool-review-notice"
+          action={
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setReviewAt(0)}
+              data-testid="tool-review-start"
+            >
+              {t("integrationTools.policy.review.start")}
+            </Button>
+          }
+        >
+          <AlertTitle>
+            {t("integrationTools.policy.review.notice", { count: items.length })}
+          </AlertTitle>
+          <AlertDescription>{t("integrationTools.policy.review.description")}</AlertDescription>
+        </Alert>
+      )}
       {children(controls)}
-      {decides && (
-        <section data-testid="tool-review">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <SettingsHeading
-              level="group"
-              title={t("integrationTools.policy.review.title")}
-              description={t("integrationTools.policy.review.description")}
-              className="mb-3"
+
+      {current && (
+        <Modal
+          onClose={() => setReviewAt(null)}
+          title={t("integrationTools.policy.review.dialogTitle", { name: current.name })}
+          description={
+            items.length > 1
+              ? t("integrationTools.policy.review.position", {
+                  index: currentAt + 1,
+                  count: items.length,
+                })
+              : undefined
+          }
+          className="sm:max-w-3xl"
+          actions={
+            <ToolReviewActions
+              item={current}
+              governed={orgApproved.has(current.name)}
+              review={review}
+              organization={organization}
+              space={space}
+              busy={busy(current.name)}
+              onApprove={(item) => space.approve([item], afterDecision)}
+              onAsk={ask}
+              nav={
+                items.length > 1
+                  ? {
+                      previous: currentAt > 0 ? () => setReviewAt(currentAt - 1) : undefined,
+                      next:
+                        currentAt < items.length - 1 ? () => setReviewAt(currentAt + 1) : undefined,
+                    }
+                  : undefined
+              }
             />
-            {review && approvable.length > 1 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={approvable.some((item) => busy(item.name))}
-                onClick={() =>
-                  ask({ level: "space", action: "approve", name: "", items: approvable })
-                }
-                data-testid="tool-approve-all"
-              >
-                {t("integrationTools.policy.approveAll")}
-              </Button>
-            )}
-          </div>
-          {!policy ? (
-            error ? (
-              <ErrorState error={error} />
-            ) : (
-              <ToolPolicySkeleton />
-            )
-          ) : items.length === 0 ? (
-            <p className="text-muted-foreground text-sm">
-              {t("integrationTools.policy.review.none")}
-            </p>
-          ) : (
-            <>
-              <p className="text-muted-foreground mb-3 text-sm" data-testid="tool-review-scope">
-                {t("integrationTools.policy.review.scope")}
-              </p>
-              <ul className="flex flex-col gap-3">
-                {items.map((item) => {
-                  const { fingerprint } = item;
-                  const governed = orgApproved.has(item.name);
-                  return (
-                    <li
-                      key={`${item.name}:${item.fingerprint}`}
-                      className="flex flex-col gap-3 rounded-lg border p-4"
-                      data-testid={`tool-review-${item.name}`}
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="flex min-w-0 flex-col gap-1">
-                          <span className="text-sm font-medium break-words">{item.name}</span>
-                          {item.description && (
-                            // The whole description is in the definition below.
-                            <span className="text-muted-foreground line-clamp-3 text-sm break-words">
-                              {item.description}
-                            </span>
-                          )}
-                          <div className="flex flex-wrap items-center gap-2 empty:hidden">
-                            {item.approved && (
-                              <Badge variant="outline" className="w-fit">
-                                {t("integrationTools.policy.review.changed")}
-                              </Badge>
-                            )}
-                            {/* The server's own claims about itself: labelled as such, never a verdict. */}
-                            {item.hints.readOnly && (
-                              <Badge variant="secondary" className="w-fit font-normal">
-                                {t("integrationTools.policy.review.hint.readOnly")}
-                              </Badge>
-                            )}
-                            {item.hints.destructive && (
-                              <Badge variant="destructive" className="w-fit font-normal">
-                                {t("integrationTools.policy.review.hint.destructive")}
-                              </Badge>
-                            )}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 flex-wrap gap-2">
-                          {review && fingerprint !== null && !governed && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={busy(item.name)}
-                              aria-label={t("integrationTools.policy.aria.approve", {
-                                name: item.name,
-                              })}
-                              onClick={() => space.approve([{ name: item.name, fingerprint }])}
-                            >
-                              {space.isPending("approve", item.name) && <Spinner />}
-                              {t("integrationTools.policy.approve")}
-                            </Button>
-                          )}
-                          {organization && fingerprint !== null && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant={governed ? "default" : "outline"}
-                              disabled={busy(item.name)}
-                              aria-label={t("integrationTools.policy.aria.orgApprove", {
-                                name: item.name,
-                              })}
-                              onClick={() =>
-                                ask({
-                                  level: "organization",
-                                  action: "approve",
-                                  name: item.name,
-                                  items: [{ name: item.name, fingerprint }],
-                                })
-                              }
-                            >
-                              {organization.isPending("approve", item.name) && <Spinner />}
-                              {t("integrationTools.policy.organization.approve")}
-                            </Button>
-                          )}
-                          {review && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={busy(item.name)}
-                              aria-label={t("integrationTools.policy.aria.block", {
-                                name: item.name,
-                              })}
-                              onClick={() =>
-                                ask({ level: "space", action: "block", name: item.name })
-                              }
-                            >
-                              {space.isPending("block", item.name) && <Spinner />}
-                              {t("integrationTools.policy.block")}
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                      {governed && !organization && (
-                        <p
-                          className="text-muted-foreground text-sm"
-                          data-testid={`tool-review-organization-${item.name}`}
-                        >
-                          {t("integrationTools.policy.review.organizationDecides")}
-                        </p>
-                      )}
-                      {/* Many cards: only a changed definition, the one worth a diff, opens by itself. */}
-                      <DefinitionCompare
-                        item={item}
-                        defaultOpen={items.length <= 3 || item.approved !== null}
-                      />
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          )}
-        </section>
+          }
+        >
+          <ToolReviewBody
+            item={current}
+            governed={orgApproved.has(current.name)}
+            organization={!!organization}
+          />
+        </Modal>
       )}
 
       <ConfirmModal
@@ -547,7 +515,12 @@ export function ToolPolicyView({
         onConfirm={() => {
           if (!confirm) return;
           const writes = writesAt[confirm.level];
-          const close = () => setConfirmOpen(false);
+          const close = () => {
+            setConfirmOpen(false);
+            // A decision on the tool under review moves the queue on, as an approval does.
+            if (confirm.name === "") setReviewAt(null);
+            else if (current?.name === confirm.name) afterDecision();
+          };
           if (confirm.action === "approve") return writes?.approve(confirm.items, close);
           if (confirm.action === "block") return writes?.block(confirm.name, close);
           return writes?.revoke(confirm.name, close);
@@ -557,14 +530,166 @@ export function ToolPolicyView({
   );
 }
 
-/** The listed definition: as a diff against the approved one when this replaces it, as is otherwise. */
-function DefinitionCompare({
+/**
+ * The review's decisions, in the dialog's footer: moving through the queue on the left, blocking
+ * and approving (for the space, for the organization) on the right.
+ */
+export function ToolReviewActions({
   item,
-  defaultOpen = true,
+  governed,
+  review,
+  organization,
+  space,
+  busy,
+  onApprove,
+  onAsk,
+  nav,
 }: {
   item: ReviewItem;
-  defaultOpen?: boolean;
+  /** The organization approved the tool: only it approves the new definition. */
+  governed: boolean;
+  review: boolean;
+  organization?: ToolPolicyWrites;
+  space: ToolPolicyWrites;
+  busy: boolean;
+  onApprove: (item: Approval) => void;
+  onAsk: (confirm: Confirm) => void;
+  nav?: { previous?: () => void; next?: () => void };
 }) {
+  const { t } = useTranslation("agents");
+  const { fingerprint } = item;
+  return (
+    <div className="flex w-full flex-wrap items-center justify-end gap-2">
+      {nav && (
+        <div className="mr-auto flex gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={!nav.previous}
+            onClick={nav.previous}
+            aria-label={t("integrationTools.policy.review.previous")}
+          >
+            <ChevronLeft />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={!nav.next}
+            onClick={nav.next}
+            aria-label={t("integrationTools.policy.review.next")}
+          >
+            <ChevronRight />
+          </Button>
+        </div>
+      )}
+      {review && (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy}
+          aria-label={t("integrationTools.policy.aria.block", { name: item.name })}
+          onClick={() => onAsk({ level: "space", action: "block", name: item.name })}
+        >
+          {space.isPending("block", item.name) && <Spinner />}
+          {t("integrationTools.policy.block")}
+        </Button>
+      )}
+      {organization && fingerprint !== null && (
+        <Button
+          type="button"
+          variant={governed || !review ? "default" : "outline"}
+          disabled={busy}
+          aria-label={t("integrationTools.policy.aria.orgApprove", { name: item.name })}
+          onClick={() =>
+            onAsk({
+              level: "organization",
+              action: "approve",
+              name: item.name,
+              items: [{ name: item.name, fingerprint }],
+            })
+          }
+        >
+          {organization.isPending("approve", item.name) && <Spinner />}
+          {t("integrationTools.policy.organization.approve")}
+        </Button>
+      )}
+      {review && fingerprint !== null && !governed && (
+        <Button
+          type="button"
+          disabled={busy}
+          aria-label={t("integrationTools.policy.aria.approve", { name: item.name })}
+          onClick={() => onApprove({ name: item.name, fingerprint })}
+        >
+          {space.isPending("approve", item.name) && <Spinner />}
+          {t("integrationTools.policy.approve")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * What a review shows: why the tool waits, what the server says of it, what an approval covers,
+ * and the definition (as a diff against the approved one when it replaces it).
+ */
+export function ToolReviewBody({
+  item,
+  governed,
+  organization,
+}: {
+  item: ReviewItem;
+  governed: boolean;
+  /** The reader decides for the organization. */
+  organization: boolean;
+}) {
+  const { t } = useTranslation("agents");
+  return (
+    <div className="flex min-w-0 flex-col gap-4" data-testid={`tool-review-${item.name}`}>
+      <div className="flex flex-wrap items-center gap-2 empty:hidden">
+        <Badge variant="warning" className="font-normal">
+          {item.approved
+            ? t("integrationTools.policy.review.changed")
+            : t("integrationTools.policy.review.new")}
+        </Badge>
+        {/* The server's own claims about itself: labelled as such, never a verdict. */}
+        {item.hints.readOnly && (
+          <Badge variant="secondary" className="font-normal">
+            {t("integrationTools.policy.review.hint.readOnly")}
+          </Badge>
+        )}
+        {item.hints.destructive && (
+          <Badge variant="failed" className="font-normal">
+            {t("integrationTools.policy.review.hint.destructive")}
+          </Badge>
+        )}
+      </div>
+      {item.description && (
+        <p className="text-muted-foreground text-sm break-words whitespace-pre-line">
+          {item.description}
+        </p>
+      )}
+      {governed && !organization && (
+        <p
+          className="text-muted-foreground text-sm"
+          data-testid={`tool-review-organization-${item.name}`}
+        >
+          {t("integrationTools.policy.review.organizationDecides")}
+        </p>
+      )}
+      {item.fingerprint !== null && (
+        <Alert variant="info" size="sm" role="note" data-testid="tool-review-scope">
+          <AlertDescription>{t("integrationTools.policy.review.scope")}</AlertDescription>
+        </Alert>
+      )}
+      <DefinitionView item={item} />
+    </div>
+  );
+}
+
+/** The listed definition: as a diff against the approved one when this replaces it, as is otherwise. */
+function DefinitionView({ item }: { item: ReviewItem }) {
   const { t } = useTranslation("agents");
   if (item.fingerprint === null) {
     return (
@@ -573,32 +698,30 @@ function DefinitionCompare({
       </p>
     );
   }
-  // Approving makes the tool callable by every agent of the space: what it grants sits next to Approve.
   const current = item.definition;
   const previous = item.approved?.definition ?? null;
   return (
-    <Collapsible defaultOpen={defaultOpen}>
-      <CollapsibleTrigger className="group text-muted-foreground hover:text-foreground flex items-center gap-1 text-sm">
-        <ChevronRight className="size-4 transition-transform group-data-panel-open:rotate-90" />
-        {t("integrationTools.policy.review.definition")}
-      </CollapsibleTrigger>
-      <CollapsibleContent className="mt-2" data-testid={`tool-definition-${item.name}`}>
-        {current === null ? (
-          <p className="text-muted-foreground text-sm">
-            {t("integrationTools.policy.review.definitionTooLarge")}
-          </p>
-        ) : previous !== null ? (
-          <DraftDiffView
-            language="json"
-            original={stableJson(previous, 2) ?? ""}
-            modified={stableJson(current, 2) ?? ""}
-            originalLabel={t("integrationTools.policy.review.approvedDefinition")}
-            modifiedLabel={t("integrationTools.policy.review.currentDefinition")}
-          />
-        ) : (
-          <JsonView data={current} />
-        )}
-      </CollapsibleContent>
-    </Collapsible>
+    <section className="flex min-w-0 flex-col gap-2" data-testid={`tool-definition-${item.name}`}>
+      <h3 className="text-muted-foreground text-xs font-medium">
+        {previous !== null && current !== null
+          ? t("integrationTools.policy.review.compareTitle")
+          : t("integrationTools.policy.review.definition")}
+      </h3>
+      {current === null ? (
+        <p className="text-muted-foreground text-sm">
+          {t("integrationTools.policy.review.definitionTooLarge")}
+        </p>
+      ) : previous !== null ? (
+        <DraftDiffView
+          language="json"
+          original={stableJson(previous, 2) ?? ""}
+          modified={stableJson(current, 2) ?? ""}
+          originalLabel={t("integrationTools.policy.review.approvedDefinition")}
+          modifiedLabel={t("integrationTools.policy.review.currentDefinition")}
+        />
+      ) : (
+        <JsonView data={current} />
+      )}
+    </section>
   );
 }
