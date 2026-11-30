@@ -76,23 +76,23 @@ describe("DropdownMenu", () => {
     expect(out).toContain('aria-checked="true"');
   });
 
-  it("lists a sub-menu's rows under its trigger's words below md", () => {
+  it("opens a sub-menu as a level below md: its trigger is a row, its rows wait for it", () => {
     viewport(375);
     const out = renderToStaticMarkup(
       <DropdownMenu>
         <DropdownMenuLabel>Account</DropdownMenuLabel>
         <DropdownMenuSub>
-          <DropdownMenuSubTrigger>Theme</DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger data-testid="theme">Theme</DropdownMenuSubTrigger>
           <DropdownMenuSubContent>
             <DropdownMenuItem>Dark</DropdownMenuItem>
           </DropdownMenuSubContent>
         </DropdownMenuSub>
       </DropdownMenu>,
     );
-    const heading = out.match(/<div id="([^"]+)"[^>]*>Theme<\/div>/);
-    expect(heading).not.toBeNull();
-    expect(out).toContain(`role="group" aria-labelledby="${heading?.[1]}"`);
-    expect(out).toMatch(/role="group"[^>]*><button[^>]*>Dark<\/button>/);
+    expect(out).toMatch(
+      /<button[^>]*data-testid="theme"[^>]*data-sheet-level="[^"]+"[^>]*>Theme<svg/,
+    );
+    expect(out).not.toContain("Dark");
   });
 });
 

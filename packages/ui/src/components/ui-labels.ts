@@ -17,6 +17,8 @@ export interface Translate<Values> {
  */
 interface UiLabels {
   close: string;
+  /** The way back from a menu's level to the one above it. */
+  back: string;
   sidebar: string;
   sidebarDescription: string;
   toggleSidebar: string;
@@ -36,6 +38,7 @@ interface UiLabels {
 
 export const UiLabelsContext = createContext<UiLabels>({
   close: "Close",
+  back: "Back",
   sidebar: "Sidebar",
   sidebarDescription: "Displays the mobile sidebar.",
   toggleSidebar: "Toggle Sidebar",

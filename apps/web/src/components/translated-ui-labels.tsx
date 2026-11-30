@@ -10,6 +10,7 @@ export function TranslatedUiLabels({ children }: { children: ReactNode }) {
   const labels = useMemo(
     () => ({
       close: t("btn.close"),
+      back: t("btn.back"),
       sidebar: t("nav.sidebar"),
       sidebarDescription: t("nav.sidebarDescription"),
       toggleSidebar: t("nav.toggleSidebar"),

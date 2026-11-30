@@ -13,7 +13,6 @@ import { useEffect, useId, useRef } from "react";
 import { ComposerPrimitive } from "@assistant-ui/react";
 import {
   BookOpenIcon,
-  ChevronRightIcon,
   CpuIcon,
   LayersIcon,
   MapPinIcon,
@@ -46,7 +45,11 @@ import {
   usePackageAuthoringEnabled,
 } from "./package-authoring-store.ts";
 import { useChatHost } from "./runtime-context.ts";
-import { SheetMenuRow, SheetMenuSwitchRow } from "@appstrate/ui/components/sheet-menu";
+import {
+  SheetMenuLevelRow,
+  SheetMenuRow,
+  SheetMenuSwitchRow,
+} from "@appstrate/ui/components/sheet-menu";
 import { SkillsPickerPanel } from "./skills-picker.tsx";
 import { useConversationSkillsContext, useDraftSkills } from "./use-conversation-skills.ts";
 
@@ -89,12 +92,10 @@ function LimitRows({ onChoose }: { onChoose: () => void }) {
   if (limit.kind === "choose") {
     // One space per acting space would crowd the rows: they get a level of their own.
     return (
-      <LevelRow
-        icon={<MapPinIcon />}
-        label={t("composer.limit.generic")}
-        onClick={onChoose}
-        testId="composer-limit-item"
-      />
+      <SheetMenuLevelRow onClick={onChoose} data-testid="composer-limit-item">
+        <MapPinIcon />
+        {t("composer.limit.generic")}
+      </SheetMenuLevelRow>
     );
   }
   // A turn generating, no space to act in, an origin the chat no longer acts in, or the acting set
@@ -180,38 +181,6 @@ function AttachRows({ onDone }: { onDone: () => void }) {
   );
 }
 
-/** A row that opens a level: its name, what is chosen there, and the chevron that says it goes on. */
-function LevelRow({
-  icon,
-  label,
-  value,
-  disabled,
-  onClick,
-  testId,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value?: string;
-  disabled?: boolean;
-  onClick: () => void;
-  testId: string;
-}) {
-  return (
-    <SheetMenuRow onClick={onClick} disabled={disabled} data-testid={testId}>
-      {icon}
-      <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
-        <span className="shrink-0">{label}</span>
-        {value && (
-          <span className="text-muted-foreground desktop-pointer:text-xs truncate text-sm font-normal">
-            {value}
-          </span>
-        )}
-      </span>
-      <ChevronRightIcon className="text-muted-foreground" aria-hidden />
-    </SheetMenuRow>
-  );
-}
-
 const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
 
@@ -289,17 +258,13 @@ export function ComposerToolsPanel({ authorsPackages }: { authorsPackages: boole
           <AttachRows onDone={close} />
         </div>
         {conversation && (
-          <LevelRow
-            icon={<BookOpenIcon />}
-            label={t("composer.skills")}
-            onClick={() => setLevel("skills")}
-            testId="composer-panel-skills"
-          />
+          <SheetMenuLevelRow onClick={() => setLevel("skills")} data-testid="composer-panel-skills">
+            <BookOpenIcon />
+            {t("composer.skills")}
+          </SheetMenuLevelRow>
         )}
         {picker && (
-          <LevelRow
-            icon={<SparklesIcon />}
-            label={t("composer.model")}
+          <SheetMenuLevelRow
             value={
               modelLabel ??
               (picker.failed
@@ -310,8 +275,11 @@ export function ComposerToolsPanel({ authorsPackages }: { authorsPackages: boole
             }
             disabled={modelsEmpty}
             onClick={() => setLevel("models")}
-            testId="composer-panel-model"
-          />
+            data-testid="composer-panel-model"
+          >
+            <SparklesIcon />
+            {t("composer.model")}
+          </SheetMenuLevelRow>
         )}
         <LimitRows onChoose={() => setLevel("limit")} />
         {offersContextAllSpaces && (
