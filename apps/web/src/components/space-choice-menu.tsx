@@ -3,7 +3,8 @@
 /**
  * The space an action naming no space acts in, chosen where the action is (`useSpaceAction`'s
  * `choose`): its own trigger opens a menu of the spaces it may act in, under a label naming the
- * deed (« Créer dans… »). The catalogue's « Ajouter à… » (`CatalogueAddButton`) is the same menu
+ * deed (« Créer dans… »); an entry of a menu opens them as its sub-menu, which its own words name
+ * (a level of the sheet on a phone). The catalogue's « Ajouter à… » (`CatalogueAddButton`) is the same menu
  * as a menu of checkboxes: each entry says whether the deed is done there, and a click undoes it
  * where it may be undone. One click on a space acts; nothing else is asked.
  */
@@ -13,7 +14,6 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -34,13 +34,10 @@ interface SpaceEntryState {
 
 type EntryStates = (spaceId: string) => SpaceEntryState;
 
-/** The menu's body: its label, then one entry per space. */
+/** One entry per space. */
 function SpaceChoiceItems({ choice, states }: { choice: SpaceChoiceMenu; states?: EntryStates }) {
   return (
     <>
-      <DropdownMenuLabel className="text-muted-foreground text-xs font-medium">
-        {choice.label}
-      </DropdownMenuLabel>
       {choice.spaces.map((space) => {
         if (!states) {
           return (
@@ -90,6 +87,7 @@ export function SpaceChoiceDropdown({
       <DropdownMenuContent
         align="end"
         className="min-w-56"
+        title={choice.label}
         onClick={(event) => event.stopPropagation()}
       >
         <SpaceChoiceItems choice={choice} states={states} />
@@ -98,7 +96,7 @@ export function SpaceChoiceDropdown({
   );
 }
 
-/** A menu entry whose deed asks for the space first: a sub-menu of them, opened from the entry. */
+/** A menu entry whose deed asks for the space first: a sub-menu of them, named by the entry. */
 export function SpaceChoiceSubmenu({
   choice,
   trigger,

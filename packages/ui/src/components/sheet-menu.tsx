@@ -10,7 +10,7 @@
  */
 
 import * as React from "react";
-import { ChevronLeftIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 
 import { cn } from "../cn.ts";
 import { InfoTip } from "./info-tip.tsx";
@@ -118,6 +118,29 @@ export const SheetMenuRow = React.forwardRef<HTMLButtonElement, React.ComponentP
   ),
 );
 SheetMenuRow.displayName = "SheetMenuRow";
+
+/**
+ * A row that opens a level of the panel in its place: its words, what is chosen there (`value`),
+ * and the chevron that says it goes on. A dropdown's sub-menu is one on a phone.
+ */
+export function SheetMenuLevelRow({
+  value,
+  className,
+  children,
+  ...props
+}: React.ComponentProps<"button"> & { value?: React.ReactNode }) {
+  return (
+    <SheetMenuRow className={className} {...props}>
+      {children}
+      {value && (
+        <span className="text-muted-foreground desktop-pointer:text-xs ml-auto min-w-0 truncate text-sm font-normal">
+          {value}
+        </span>
+      )}
+      <ChevronRightIcon className={cn("text-muted-foreground", !value && "ml-auto")} aria-hidden />
+    </SheetMenuRow>
+  );
+}
 
 /**
  * A setting that is on or off: the label, then the switch, the whole row toggles. Its hint sits

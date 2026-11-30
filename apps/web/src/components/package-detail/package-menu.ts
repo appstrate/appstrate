@@ -6,10 +6,9 @@ import type { MenuAction } from "../../lib/menu-action";
 const MENU_GROUPS = ["build", "execution", "export", "administration"] as const;
 export type PackageMenuGroup = (typeof MENU_GROUPS)[number];
 
-/** A deed of the package menu; `reason` greys it out and says why. */
+/** A deed of the package menu, in its group. */
 export interface PackageMenuEntry extends MenuAction {
   group: PackageMenuGroup;
-  reason?: string;
 }
 
 /** The visible entries by group, in menu order; a group with no visible entry is not drawn, and neither is its separator. */

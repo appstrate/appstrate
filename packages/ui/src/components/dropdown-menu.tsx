@@ -3,11 +3,13 @@
 /**
  * A dropdown menu from `md` up; below, the same items as rows of a panel from the bottom
  * (`SheetMenuContent`): 48 px tall, the same open state, the same `onClick` (the menu closes after
- * it unless the item says `closeOnClick={false}`). A sub-menu is a group of rows there, under its
- * trigger's words. The width picks the container here, once, so no call site does.
+ * it unless the item says `closeOnClick={false}`). A sub-menu is a level there: its trigger is a
+ * row with a chevron, and its rows replace the menu's under its words, with a way back. The width
+ * picks the container here, once, so no call site does.
  */
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { useRender } from "@base-ui/react/use-render";
 import { Check, ChevronRight } from "lucide-react";
@@ -16,19 +18,40 @@ import { cn } from "../cn.ts";
 import { splitAnchoring, type WithClassName } from "./primitive-props.ts";
 import { useIsMobile } from "../use-mobile.ts";
 import { Sheet, SheetTrigger } from "./sheet.tsx";
-import { SHEET_LABEL_CLASS, SHEET_ROW_CLASS, SheetMenuContent } from "./sheet-menu.tsx";
+import {
+  MENU_TITLE_CLASS,
+  MenuHeading,
+  SHEET_LABEL_CLASS,
+  SHEET_ROW_CLASS,
+  SheetMenuContent,
+  SheetMenuLevelRow,
+} from "./sheet-menu.tsx";
+import { useUiLabels } from "./ui-labels.ts";
 import { triggerName, withoutAnchoring } from "./sheet-menu-props.ts";
 
-/** Below `md`: the menu is a sheet, named after its trigger, closed by a selected row. */
+/** A sub-menu open as the sheet's level: which one, and its trigger's words. */
+interface SheetLevel {
+  id: string;
+  title: string;
+}
+
+/**
+ * Below `md`: the menu is a sheet, named after its trigger, closed by a selected row. `level` is
+ * the sub-menu open in the menu's place, its rows drawn into `slot`.
+ */
 interface MenuSheet {
   name: string;
   setName: (name: string) => void;
   close: () => void;
+  level: SheetLevel | null;
+  setLevel: (level: SheetLevel | null) => void;
+  slot: HTMLElement | null;
+  setSlot: (slot: HTMLElement | null) => void;
 }
 
 const MenuSheetContext = React.createContext<MenuSheet | null>(null);
 
-/** On a sheet, the id of the sub-menu's heading: its rows are a group named by it. */
+/** On a sheet, the id of the sub-menu: the level its trigger opens. */
 const SubSheetContext = React.createContext<string | undefined>(undefined);
 
 interface DropdownMenuProps {
@@ -43,6 +66,8 @@ function DropdownMenu({ open, defaultOpen, onOpenChange, modal, children }: Drop
   const mobile = useIsMobile();
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false);
   const [name, setName] = React.useState("");
+  const [level, setLevel] = React.useState<SheetLevel | null>(null);
+  const [slot, setSlot] = React.useState<HTMLElement | null>(null);
   if (!mobile) {
     return (
       <MenuPrimitive.Root
@@ -56,12 +81,22 @@ function DropdownMenu({ open, defaultOpen, onOpenChange, modal, children }: Drop
     );
   }
   const setOpen = (next: boolean) => {
+    // A closed menu opens again on its rows.
+    if (!next) setLevel(null);
     if (open === undefined) setUncontrolledOpen(next);
     onOpenChange?.(next);
   };
   return (
-    <MenuSheetContext.Provider value={{ name, setName, close: () => setOpen(false) }}>
-      <Sheet open={open ?? uncontrolledOpen} onOpenChange={setOpen}>
+    <MenuSheetContext.Provider
+      value={{ name, setName, close: () => setOpen(false), level, setLevel, slot, setSlot }}
+    >
+      <Sheet
+        open={open ?? uncontrolledOpen}
+        // Escape goes up from a level, as the way back does; from the rows it closes.
+        onOpenChange={(next, details) =>
+          !next && level && details.reason === "escape-key" ? setLevel(null) : setOpen(next)
+        }
+      >
         {children}
       </Sheet>
     </MenuSheetContext.Provider>
@@ -84,9 +119,9 @@ function DropdownMenuTrigger({ onClick, ...props }: MenuPrimitive.Trigger.Props)
 
 function DropdownMenuSub(props: MenuPrimitive.SubmenuRoot.Props) {
   const sheet = React.useContext(MenuSheetContext);
-  const headingId = React.useId();
+  const id = React.useId();
   if (!sheet) return <MenuPrimitive.SubmenuRoot {...props} />;
-  return <SubSheetContext.Provider value={headingId}>{props.children}</SubSheetContext.Provider>;
+  return <SubSheetContext.Provider value={id}>{props.children}</SubSheetContext.Provider>;
 }
 
 /** A highlighted menu item, or a sheet row with the keyboard focus. */
@@ -104,16 +139,21 @@ function DropdownMenuSubTrigger({
   variant?: "default" | "destructive";
 }) {
   const sheet = React.useContext(MenuSheetContext);
-  const headingId = React.useContext(SubSheetContext);
-  if (sheet) {
-    // The sub-menu's rows follow, under its words: no level to open.
+  const id = React.useContext(SubSheetContext);
+  if (sheet && id) {
+    const marks = Object.fromEntries(
+      Object.entries(props).filter(([key]) => key.startsWith("data-")),
+    );
     return (
-      <div
-        id={headingId}
-        className={cn(SHEET_LABEL_CLASS, variant === "destructive" && DESTRUCTIVE_ITEM, className)}
+      <SheetMenuLevelRow
+        {...marks}
+        data-sheet-level={id}
+        disabled={props.disabled}
+        className={cn(variant === "destructive" && DESTRUCTIVE_ITEM, className)}
+        onClick={(event) => sheet.setLevel({ id, title: triggerName(event.currentTarget) })}
       >
         {children}
-      </div>
+      </SheetMenuLevelRow>
     );
   }
   return (
@@ -140,12 +180,13 @@ type MenuContentProps = WithClassName<MenuPrimitive.Popup.Props> &
 
 function DropdownMenuSubContent({ className, ...props }: MenuContentProps) {
   const sheet = React.useContext(MenuSheetContext);
-  const headingId = React.useContext(SubSheetContext);
+  const id = React.useContext(SubSheetContext);
   if (sheet) {
-    return (
-      <div role="group" aria-labelledby={headingId} className={cn("flex flex-col", className)}>
-        {props.children as React.ReactNode}
-      </div>
+    // Drawn only as the open level, in its place in the sheet.
+    if (sheet.level?.id !== id || !sheet.slot) return null;
+    return createPortal(
+      <div className={cn("flex flex-col", className)}>{props.children as React.ReactNode}</div>,
+      sheet.slot,
     );
   }
   const [positioning, popup] = splitAnchoring(props);
@@ -164,29 +205,42 @@ function DropdownMenuSubContent({ className, ...props }: MenuContentProps) {
 function DropdownMenuContent({
   className,
   sideOffset = 4,
+  title,
   sheetTitle,
   children,
   ...props
 }: MenuContentProps & {
   /**
-   * The menu's name, drawn as the sheet's heading below `md` (the dropdown has none). Without
-   * it the sheet is named after its trigger, for a screen reader only.
+   * The menu's name, said on every format: the sheet's heading below `md` (as a level's is), a
+   * label atop the items from `md` up (« Activer dans… » over the spaces).
+   */
+  title?: string;
+  /**
+   * The menu's name below `md` only, where nothing beside the sheet says what it is about (the
+   * dropdown, next to its trigger, needs none). Without either the sheet is named after its
+   * trigger, for a screen reader only.
    */
   sheetTitle?: string;
 }) {
   const sheet = React.useContext(MenuSheetContext);
   if (sheet) {
+    const heading = title ?? sheetTitle;
     return (
       <SheetMenuContent
-        title={sheetTitle ?? sheet.name}
-        showTitle={sheetTitle !== undefined}
+        title={heading ?? sheet.name}
+        showTitle={heading !== undefined && !sheet.level}
         className={className}
         {...(withoutAnchoring(props) as Omit<
           React.ComponentProps<typeof SheetMenuContent>,
           "title" | "children"
         >)}
       >
-        <div className="flex flex-col py-2">{children as React.ReactNode}</div>
+        <SheetLevelHeading sheet={sheet} />
+        {/* The rows stay mounted under a level: its own rows are drawn from them, into the slot. */}
+        <div className="flex flex-col py-2" hidden={sheet.level !== null}>
+          {children as React.ReactNode}
+        </div>
+        <SheetLevelSlot open={sheet.level !== null} />
       </SheetMenuContent>
     );
   }
@@ -202,11 +256,52 @@ function DropdownMenuContent({
           )}
           {...popup}
         >
+          {title !== undefined && (
+            <DropdownMenuLabel className="text-muted-foreground text-xs font-medium">
+              {title}
+            </DropdownMenuLabel>
+          )}
           {children}
         </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
     </MenuPrimitive.Portal>
   );
+}
+
+/**
+ * An open level's heading: the way back to the menu's rows, then the sub-menu's words. Each level
+ * starts on its first row, the way back aside; the menu's rows start on the trigger they left.
+ */
+function SheetLevelHeading({ sheet }: { sheet: MenuSheet }) {
+  const { back } = useUiLabels();
+  const heading = React.useRef<HTMLDivElement>(null);
+  const left = React.useRef<string | null>(null);
+  const levelId = sheet.level?.id ?? null;
+  React.useEffect(() => {
+    const panel = heading.current?.parentElement;
+    if (levelId) {
+      left.current = levelId;
+      sheet.slot?.querySelector<HTMLElement>("button:not([disabled]), [href]")?.focus();
+    } else if (left.current && panel) {
+      panel.querySelector<HTMLElement>(`[data-sheet-level="${CSS.escape(left.current)}"]`)?.focus();
+      left.current = null;
+    }
+  }, [levelId, sheet.slot]);
+  return (
+    <div ref={heading} hidden={!sheet.level}>
+      {sheet.level && (
+        <MenuHeading back={{ label: back, onClick: () => sheet.setLevel(null) }}>
+          <p className={MENU_TITLE_CLASS}>{sheet.level.title}</p>
+        </MenuHeading>
+      )}
+    </div>
+  );
+}
+
+/** Where an open level's rows are drawn (`DropdownMenuSubContent`). */
+function SheetLevelSlot({ open }: { open: boolean }) {
+  const setSlot = React.useContext(MenuSheetContext)?.setSlot;
+  return <div ref={setSlot} className="flex flex-col pb-2" hidden={!open} />;
 }
 
 interface SheetRowProps {
