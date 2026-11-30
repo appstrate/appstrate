@@ -63,3 +63,61 @@ describe("PackageToolCatalog, blocked tools", () => {
     expect(html).not.toContain("Bloqué par l’organisation");
   });
 });
+
+describe("PackageToolCatalog, one status per tool", () => {
+  const badge = (html: string, name: string) =>
+    new RegExp(`data-testid="tool-status-${name}"[^>]*>([^<]*)<`).exec(html)?.[1];
+
+  it("labels a waiting tool « À examiner », and a changed definition as such", () => {
+    expect(badge(renderTool({ status: "pending" }), "export_notes")).toBe("À examiner");
+    expect(badge(renderTool({ status: "pending", modified: true }), "export_notes")).toBe(
+      "Définition modifiée",
+    );
+  });
+
+  it("labels a declared tool without approval « Disponible », a missing one « Absent du serveur »", () => {
+    const tool = { origin: "declared" as const, approval_level: undefined };
+    expect(badge(renderTool({ ...tool, status: "available" }), "export_notes")).toBe("Disponible");
+    expect(badge(renderTool({ ...tool, status: "missing" }), "export_notes")).toBe(
+      "Absent du serveur",
+    );
+  });
+
+  it("draws no status for a catalog without a verdict", () => {
+    const html = render(<PackageToolCatalog tools={[{ name: "draft_tool" }]} />);
+    expect(html).not.toContain("tool-status-");
+  });
+
+  it("shows the description under the name, not in a column of its own", () => {
+    const html = render(
+      <PackageToolCatalog tools={[{ name: "search", description: "Cherche des courriels" }]} />,
+    );
+    expect(html).toContain("Cherche des courriels");
+    expect(html).not.toContain(">Description<");
+  });
+});
+
+describe("PackageToolCatalog, permissions", () => {
+  it("names the auth on each scope only when the catalog holds more than one", () => {
+    const one = render(
+      <PackageToolCatalog tools={[{ name: "a", permissions: { oauth: ["mail.read"] } }]} />,
+    );
+    expect(one).toContain("mail.read");
+    expect(one).not.toContain(">oauth<");
+    const two = render(
+      <PackageToolCatalog
+        tools={[
+          { name: "a", permissions: { oauth: ["mail.read"] } },
+          { name: "b", permissions: { key: ["admin"] } },
+        ]}
+      />,
+    );
+    expect(two).toContain(">oauth<");
+    expect(two).toContain(">key<");
+  });
+
+  it("flags a tool without a declared permission in the permissions column", () => {
+    const html = render(<PackageToolCatalog tools={[{ name: "a", scopesUnknown: true }]} />);
+    expect(html).toContain("sans permission déclarée");
+  });
+});
