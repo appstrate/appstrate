@@ -4,7 +4,7 @@ import type { TFunction } from "i18next";
 import { formatDateField } from "./format-date";
 import type { ToolCatalogEntry } from "./integration-tool-policy";
 
-/** Why a tool is not usable here, as the line under its name; `null` for a usable tool. */
+/** Why a tool is not usable here, drawn under its status or its name; `null` for a usable tool. */
 export function unavailableReason(
   tool: Partial<Pick<ToolCatalogEntry, "status" | "block_level">>,
   listedAt: string | null | undefined,

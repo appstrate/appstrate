@@ -632,7 +632,8 @@ surface that picks a model uses this component.
   `Badge` variant, icon and translated label; `compact` is a bare icon on a phone,
   `unread` adds the dot. Other statuses have their own small component, same
   `packages/ui` `Badge`: `ScheduleStatusBadge`, `ModelUnavailableBadge`,
-  `HealthIssueBadge`. The status tones (`success`, `warning`, `running`, `pending`, `failed`…) are variants
+  `HealthIssueBadge`; an integration's tool wears one badge from `toolStatusBadge`
+  (`lib/tool-status.ts`), what the label leaves out (the space, the date) drawn under it. The status tones (`success`, `warning`, `running`, `pending`, `failed`…) are variants
   of the `packages/ui` `Badge`, and `info` / `warning` / `success` of `Alert`: no wrapper.
 - **Notice**: every inline notice is the `packages/ui` `Alert` — never a hand-built
   tinted `div`. One anatomy: the tone's icon (drawn by `Alert`; `icon` swaps it,
@@ -718,6 +719,11 @@ surface that picks a model uses this component.
 { replace: true })` from a URL modal. A state modal belongs to its component: when
     the destination keeps that component mounted (a detail page reused for another id),
     key the page on the id (`PackageDetailBody`, `RunDetailBody`) or close the modal first.
+- **A queue to decide one by one** (the tools waiting for a review) is one state `Modal`, opened
+  from a row (`rowAction`) or from the warning notice that counts the queue, never a stack of
+  cards under the table. It follows its item by identity, not by position, keys its body on it
+  and moves the focus there on each change; a decision moves on to the next item, the last one
+  closes it; ‹ › walk the queue at the footer's start (`ToolPolicyView`).
 - **Closing a form modal abandons its input**, whichever way (Annuler, a click outside,
   Escape, Back): the form is mounted only while the modal is open (`{open && <Form />}`), so it reopens empty on a creation and on the stored values on an
   edition. Never keep a draft in a component that stays mounted while the modal is closed.

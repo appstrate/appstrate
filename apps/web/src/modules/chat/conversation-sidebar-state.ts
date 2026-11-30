@@ -2,7 +2,30 @@
 
 import type { ThreadItem } from "@appstrate/module-chat/ui";
 
-export type ConversationSidebarTab = "summary" | "runs" | "files" | "tools" | "info";
+const CONVERSATION_SIDEBAR_TABS = ["summary", "runs", "files", "tools", "info"] as const;
+
+export type ConversationSidebarTab = (typeof CONVERSATION_SIDEBAR_TABS)[number];
+
+export function isConversationSidebarTab(value: unknown): value is ConversationSidebarTab {
+  return CONVERSATION_SIDEBAR_TABS.includes(value as ConversationSidebarTab);
+}
+
+/**
+ * The navigation state that opens a conversation with its context panel on a tab: a conversation's
+ * « … » in the shell's list, which sits above the page holding the panel, hands it over this way.
+ */
+export function contextTabState(tab: ConversationSidebarTab): {
+  contextTab: ConversationSidebarTab;
+} {
+  return { contextTab: tab };
+}
+
+/** The tab a navigation asks the context panel to open on ({@link contextTabState}), if any. */
+export function readContextTab(state: unknown): ConversationSidebarTab | undefined {
+  if (!state || typeof state !== "object" || !("contextTab" in state)) return undefined;
+  const tab = (state as { contextTab?: unknown }).contextTab;
+  return isConversationSidebarTab(tab) ? tab : undefined;
+}
 
 export interface StoredSidebarFile {
   id: string;

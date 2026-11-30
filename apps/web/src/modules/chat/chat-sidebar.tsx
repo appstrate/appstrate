@@ -14,6 +14,8 @@ import {
 } from "@appstrate/module-chat/ui";
 import { ChatSidebarSkeleton } from "../../components/loading-skeletons";
 import { renderSpaces } from "./render-spaces";
+import { contextTabState, type ConversationSidebarTab } from "./conversation-sidebar-state";
+import { useConversationContextViews } from "./use-conversation-tabs";
 import { useChatCan, useChatFilter, useChatTransport, useChatTranslate } from "./use-chat-runtime";
 
 export function ChatSidebar() {
@@ -30,6 +32,14 @@ export function ChatSidebar() {
     (id: string | null) => navigate(id ? `/chat/${id}` : "/chat", { replace: true }),
     [navigate],
   );
+  // A row's « … » opens its conversation with the context panel on a tab: the panel belongs to the
+  // page below this list, so the tab rides the navigation.
+  const openContext = useCallback(
+    (id: string, tab: ConversationSidebarTab) =>
+      navigate(`/chat/${id}`, { replace: true, state: contextTabState(tab) }),
+    [navigate],
+  );
+  const contextViews = useConversationContextViews(openContext);
 
   // The list waits for the mode like the page: its shape holds meanwhile.
   if (!known) return <ChatSidebarSkeleton />;
@@ -41,6 +51,7 @@ export function ChatSidebar() {
           t={t}
           can={can}
           renderSpaces={renderSpaces}
+          contextViews={contextViews}
         />
       </SelectConversationProvider>
     </ChatTransportProvider>

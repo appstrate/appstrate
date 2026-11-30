@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { installThemeEnv } from "../../../test/theme-env.ts";
-import type { ToolPolicy } from "../../../lib/integration-tool-policy.ts";
+import { reviewItems, type ToolPolicy } from "../../../lib/integration-tool-policy.ts";
 import type {
   ToolDeclaration,
   ToolPolicyControls,
@@ -13,7 +13,7 @@ installThemeEnv();
 
 const { i18nReady } = await import("../../../i18n.ts");
 const { render } = await import("../../../test/render.tsx");
-const { IntegrationToolPolicySection, ToolPolicyView } =
+const { IntegrationToolPolicySection, ToolPolicyView, ToolReviewActions, ToolReviewBody } =
   await import("../integration-tool-policy-section.tsx");
 
 await i18nReady;
@@ -86,17 +86,52 @@ function view(
   return { html, controls, ids, visible };
 }
 
+/**
+ * The review dialog's body and footer for one waiting tool (the dialog is a portal, which a static
+ * render draws nothing of): what a reader reads, and the decisions offered beside it.
+ */
+function review(
+  policy: ToolPolicy,
+  tools: Row[],
+  name: string,
+  options: { review?: boolean; space?: ToolPolicyWrites; organization?: ToolPolicyWrites } = {},
+) {
+  const item = reviewItems(tools, policy).find((candidate) => candidate.name === name)!;
+  const governed = policy.approvals.some(
+    (row) => row.tool_name === name && row.level === "organization",
+  );
+  const space = options.space ?? writes();
+  const busy = space.isBusy(name) || (options.organization?.isBusy(name) ?? false);
+  return render(
+    <>
+      <ToolReviewBody item={item} governed={governed} organization={!!options.organization} />
+      <ToolReviewActions
+        item={item}
+        governed={governed}
+        review={options.review ?? true}
+        organization={options.organization}
+        space={space}
+        busy={busy}
+        onApprove={() => {}}
+        onAsk={() => {}}
+      />
+    </>,
+  );
+}
+
 describe("ToolPolicyView review", () => {
   it("shows a pending tool with its definition, as a diff against the approval it replaces, and the way to act", () => {
-    const { html } = view(
+    const html = review(
       {
         listed: [{ name: "search", fingerprint: "b", definition: { description: "Search v2" } }],
         approvals: [approval("search", "a", { description: "Search v1" })],
         blocks: [],
       },
       [{ name: "search", status: "pending" }],
+      "search",
     );
     expect(html).toContain('data-testid="tool-review-search"');
+    expect(html).toContain("Définition modifiée depuis l’approbation");
     expect(html).toContain('aria-label="Approuver search"');
     expect(html).toContain('aria-label="Bloquer search"');
     // The diff's header names both sides; its Monaco body renders client-side only.
@@ -105,33 +140,38 @@ describe("ToolPolicyView review", () => {
   });
 
   it("says that an approval covers the listed definition, not what the server does", () => {
-    const { html } = view(
+    const html = review(
       { listed: [{ name: "search", fingerprint: "b", definition: {} }], approvals: [], blocks: [] },
       [{ name: "search", status: "pending" }],
+      "search",
     );
     expect(html).toContain("Cela ne garantit pas ce que fait le serveur");
-    expect(view(empty, []).html).not.toContain("Cela ne garantit pas ce que fait le serveur");
   });
 
   it("shows a first definition as a JSON tree, with no diff", () => {
-    const item = {
-      name: "search",
-      fingerprint: "a",
-      definition: { description: "Search v1", marker: "UniqueField" },
-      description: "Search v1",
-      hints: { readOnly: false, destructive: false },
-      approved: null,
-    };
-    const { html } = view({ listed: [item], approvals: [], blocks: [] }, [
-      { name: "search", status: "pending" },
-    ]);
-    expect(html).toContain("Voir la définition");
+    const html = review(
+      {
+        listed: [
+          {
+            name: "search",
+            fingerprint: "a",
+            definition: { description: "Search v1", marker: "UniqueField" },
+          },
+        ],
+        approvals: [],
+        blocks: [],
+      },
+      [{ name: "search", status: "pending" }],
+      "search",
+    );
+    expect(html).toContain("Non déclaré par l’intégration");
+    expect(html).toContain("Définition listée par le serveur");
     expect(html).toContain("UniqueField");
     expect(html).not.toContain("Définition approuvée");
   });
 
   it("labels a hint a server declares about a tool as its own, and shows none it did not", () => {
-    const { html } = view(
+    const html = review(
       {
         listed: [
           { name: "read", fingerprint: "r", definition: { annotations: { readOnlyHint: true } } },
@@ -140,35 +180,29 @@ describe("ToolPolicyView review", () => {
         blocks: [],
       },
       [{ name: "read", status: "pending" }],
+      "read",
     );
     expect(html).toContain("Lecture seule selon le serveur");
     expect(html).not.toContain("Destructif selon le serveur");
   });
 
-  it("lists a pending tool no listing carries, with the way to read the server and nothing to approve", () => {
-    const { html, ids } = view(empty, [{ name: "ghost", status: "pending" }]);
+  it("reviews a pending tool no listing carries, with the way to read the server and nothing to approve", () => {
+    const tools: Row[] = [{ name: "ghost", status: "pending" }];
+    const html = review(empty, tools, "ghost");
     expect(html).toContain('data-testid="tool-review-ghost"');
     expect(html).toContain("Relire le serveur");
     expect(html).not.toContain('aria-label="Approuver ghost"');
     expect(html).toContain('aria-label="Bloquer ghost"');
-    expect(ids("ghost")).not.toContain("approve");
+    expect(view(empty, tools).ids("ghost")).toEqual(["review", "block"]);
   });
 
   it("explains a definition too large to keep", () => {
-    const { html } = view(
+    const html = review(
       { listed: [{ name: "big", fingerprint: "x", definition: null }], approvals: [], blocks: [] },
       [{ name: "big", status: "pending" }],
+      "big",
     );
     expect(html).toContain("Définition trop volumineuse, non conservée");
-  });
-
-  it("says when nothing waits, and keeps the review loading until the policy is read", () => {
-    expect(view(empty, [{ name: "export", status: "blocked" }]).html).toContain(
-      "Aucun outil à examiner",
-    );
-    const loading = view(null, [{ name: "export", status: "pending" }]).html;
-    expect(loading).not.toContain("Aucun outil à examiner");
-    expect(loading).not.toContain('data-testid="tool-review-export"');
   });
 
   const waiting = (count: number) => ({
@@ -186,44 +220,67 @@ describe("ToolPolicyView review", () => {
       status: "pending" as const,
     })),
   });
-  const closed = (html: string) => html.match(/aria-expanded="false"/g)?.length ?? 0;
 
-  it("opens every definition up to three cards, none beyond unless it is a changed one", () => {
-    const few = waiting(3);
-    expect(closed(view(few.policy, few.tools).html)).toBe(0);
-    const many = waiting(4);
-    expect(closed(view(many.policy, many.tools).html)).toBe(4);
-    const changed = {
-      ...many.policy,
-      approvals: [approval("tool_0", "old", { description: "Before" })],
-    };
-    expect(closed(view(changed, many.tools).html)).toBe(3);
-  });
-
-  it("offers « Approuver tout » from two approvable tools, with one confirmed body", () => {
-    const two = waiting(2);
-    expect(view(two.policy, two.tools).html).toContain('data-testid="tool-approve-all"');
+  it("counts the waiting definitions above the table, with the way into their review", () => {
+    const three = waiting(3);
+    const html = view(three.policy, three.tools).html;
+    expect(html).toContain('data-testid="tool-review-notice"');
+    expect(html).toContain("3 outils attendent une décision");
+    expect(html).toContain('data-testid="tool-review-start"');
     const one = waiting(1);
-    expect(view(one.policy, one.tools).html).not.toContain('data-testid="tool-approve-all"');
-    expect(view(two.policy, two.tools, { review: false }).html).not.toContain("tool-approve-all");
+    expect(view(one.policy, one.tools).html).toContain("1 outil attend une décision");
   });
 
-  it("spins and locks only the clicked tool, its card buttons and its row", () => {
+  it("draws no notice when nothing waits, nor before the policy is read, nor for a reader who cannot decide", () => {
+    expect(view(empty, [{ name: "export", status: "blocked" }]).html).not.toContain(
+      "tool-review-notice",
+    );
+    expect(view(null, [{ name: "export", status: "pending" }]).html).not.toContain(
+      "tool-review-notice",
+    );
     const two = waiting(2);
-    const { html, controls } = view(two.policy, two.tools, {
-      space: writes([], (action, name) => action === "approve" && name === "tool_0"),
-    });
-    const button = (label: string) =>
+    expect(view(two.policy, two.tools, { review: false }).html).not.toContain("tool-review-notice");
+  });
+
+  it("opens a waiting tool's review from its row, and only a waiting tool's", () => {
+    const two = waiting(2);
+    const { controls, ids } = view(two.policy, [
+      ...two.tools,
+      { name: "plain", status: "available", origin: "declared" },
+    ]);
+    expect(controls.reviewable("tool_0")).toBe(true);
+    expect(controls.reviewable("plain")).toBe(false);
+    expect(ids("tool_0")[0]).toBe("review");
+    expect(ids("plain")).not.toContain("review");
+  });
+
+  it("offers « Approuver tout » in the list menu from two approvable tools", () => {
+    const listIds = (policy: ToolPolicy, tools: Row[], options = {}) =>
+      view(policy, tools, options).controls.listActions.map((action) => action.id);
+    const two = waiting(2);
+    expect(listIds(two.policy, two.tools)).toEqual(["approve-all"]);
+    const one = waiting(1);
+    expect(listIds(one.policy, one.tools)).toEqual([]);
+    expect(listIds(two.policy, two.tools, { review: false })).toEqual([]);
+  });
+
+  it("spins and locks only the clicked tool, its buttons and its row", () => {
+    const two = waiting(2);
+    const space = writes([], (action, name) => action === "approve" && name === "tool_0");
+    const button = (html: string, label: string) =>
       new RegExp(`<button[^>]*aria-label="${label}"[^>]*>(?:(?!</button>).)*</button>`, "s").exec(
         html,
       )?.[0] ?? "";
-    expect(button("Approuver tool_0")).toContain("animate-spin");
-    expect(button("Approuver tool_0")).toContain('disabled=""');
-    expect(button("Bloquer tool_0")).not.toContain("animate-spin");
-    expect(button("Bloquer tool_0")).toContain('disabled=""');
+    const first = review(two.policy, two.tools, "tool_0", { space });
+    expect(button(first, "Approuver tool_0")).toContain("animate-spin");
+    expect(button(first, "Approuver tool_0")).toContain('disabled=""');
+    expect(button(first, "Bloquer tool_0")).not.toContain("animate-spin");
+    expect(button(first, "Bloquer tool_0")).toContain('disabled=""');
+    const second = review(two.policy, two.tools, "tool_1", { space });
     for (const label of ["Approuver tool_1", "Bloquer tool_1"]) {
-      expect(button(label)).not.toContain('disabled=""');
+      expect(button(second, label)).not.toContain('disabled=""');
     }
+    const { controls } = view(two.policy, two.tools, { space });
     expect(controls.isBusy("tool_0")).toBe(true);
     expect(controls.isBusy("tool_1")).toBe(false);
   });
@@ -249,9 +306,9 @@ describe("ToolPolicyView row actions", () => {
 
   it("offers each tool the deeds its state allows", () => {
     const { ids } = view(policy, tools);
-    // Approving is the review card's, beside the definition: never a blind row deed.
-    expect(ids("waiting")).toEqual(["block"]);
-    expect(ids("twice")).toEqual(["block"]);
+    // Approving is the review's, beside the definition: never a blind row deed.
+    expect(ids("waiting")).toEqual(["review", "block"]);
+    expect(ids("twice")).toEqual(["review", "block"]);
     expect(ids("approved")).toEqual(["revoke", "block"]);
     expect(ids("shut")).toEqual(["unblock"]);
     expect(ids("plain")).toEqual(["block"]);
@@ -284,7 +341,11 @@ describe("ToolPolicyView row actions", () => {
 
   it("locks a busy row's deeds", () => {
     const { visible } = view(policy, tools, { space: writes([], (_, name) => name === "waiting") });
-    expect(visible("waiting").every((action) => action.disabled)).toBe(true);
+    const deeds = visible("waiting").filter((action) => action.id !== "review");
+    expect(deeds.length).toBeGreaterThan(0);
+    expect(deeds.every((action) => action.disabled)).toBe(true);
+    // Reading the definition is no deed: it stays open while the write runs.
+    expect(visible("waiting").find((action) => action.id === "review")?.disabled).toBeFalsy();
     expect(visible("plain").some((action) => action.disabled)).toBe(false);
   });
 
@@ -306,7 +367,7 @@ describe("ToolPolicyView row actions", () => {
     expect(ids("plain")).toEqual(["pin", "block"]);
     // Already pinned, or waiting for a review: no row pin.
     expect(ids("approved")).toEqual(["revoke", "block"]);
-    expect(ids("waiting")).toEqual(["block"]);
+    expect(ids("waiting")).toEqual(["review", "block"]);
     controls
       .rowActions({ name: "plain" })
       .find((action) => action.id === "pin")
@@ -357,7 +418,7 @@ describe("ToolPolicyView organization level", () => {
     expect(ids("org_shut")).toEqual(["orgUnblock"]);
     expect(ids("org_ok")).toEqual(["block", "orgRevoke", "orgBlock"]);
     expect(ids("space_shut")).toEqual(["unblock", "orgBlock"]);
-    expect(ids("waiting")).toEqual(["block", "orgBlock"]);
+    expect(ids("waiting")).toEqual(["review", "block", "orgBlock"]);
   });
 
   it("offers the organization's pin beside the space's, on a tool the organization has not approved", () => {
@@ -376,9 +437,10 @@ describe("ToolPolicyView organization level", () => {
   });
 
   it("offers the organization's deeds alone to a reader who cannot decide for the space", () => {
-    const { ids, html } = view(policy, tools, { review: false, organization: writes() });
-    expect(ids("waiting")).toEqual(["orgBlock"]);
+    const { ids } = view(policy, tools, { review: false, organization: writes() });
+    expect(ids("waiting")).toEqual(["review", "orgBlock"]);
     expect(ids("org_shut")).toEqual(["orgUnblock"]);
+    const html = review(policy, tools, "waiting", { review: false, organization: writes() });
     expect(html).toContain('data-testid="tool-review-waiting"');
     expect(html).toContain('aria-label="Approuver waiting pour l’organisation"');
     expect(html).not.toContain('aria-label="Approuver waiting"');
@@ -398,8 +460,8 @@ describe("ToolPolicyView organization level", () => {
       { name: "a", status: "pending" },
       { name: "b", status: "pending" },
     ];
-    expect(view(two, rows, { review: false, organization: writes() }).html).not.toContain(
-      "tool-approve-all",
+    expect(view(two, rows, { review: false, organization: writes() }).controls.listActions).toEqual(
+      [],
     );
   });
 
@@ -420,10 +482,10 @@ describe("ToolPolicyView organization level", () => {
     expect(ids("org_gone")).toEqual(["orgUnblock"]);
   });
 
-  it("puts « Approuver pour l'organisation » on a review card, for the organization's holder only", () => {
+  it("puts « Approuver pour l'organisation » in a review, for the organization's holder only", () => {
     const aria = 'aria-label="Approuver waiting pour l’organisation"';
-    expect(view(policy, tools, { organization: writes() }).html).toContain(aria);
-    expect(view(policy, tools).html).not.toContain(aria);
+    expect(review(policy, tools, "waiting", { organization: writes() })).toContain(aria);
+    expect(review(policy, tools, "waiting")).not.toContain(aria);
   });
 
   describe("a tool the organization approved, whose definition moved", () => {
@@ -446,23 +508,26 @@ describe("ToolPolicyView organization level", () => {
     ];
 
     it("offers no space approve, pin or withdrawal", () => {
-      const { ids, html } = view(moved, rows);
-      expect(ids("moved")).toEqual(["block"]);
+      const { ids, controls } = view(moved, rows);
+      expect(ids("moved")).toEqual(["review", "block"]);
+      const html = review(moved, rows, "moved");
       expect(html).toContain('data-testid="tool-review-moved"');
       expect(html).not.toContain('aria-label="Approuver moved"');
-      // « Approuver tout » counts only what the space may approve: one tool, so no button.
-      expect(html).not.toContain('data-testid="tool-approve-all"');
+      // « Approuver tout » counts only what the space may approve: one tool, so no entry.
+      expect(controls.listActions).toEqual([]);
     });
 
     it("tells a space holder that the organization must review it", () => {
-      const { html } = view(moved, rows);
+      const html = review(moved, rows, "moved");
       expect(html).toContain('data-testid="tool-review-organization-moved"');
       expect(html).toContain("seule l’organisation peut approuver sa nouvelle définition");
-      expect(html).not.toContain('data-testid="tool-review-organization-waiting"');
+      expect(review(moved, rows, "waiting")).not.toContain(
+        'data-testid="tool-review-organization-waiting"',
+      );
     });
 
     it("offers the organization's approval to its holder instead", () => {
-      const { html } = view(moved, rows, { organization: writes() });
+      const html = review(moved, rows, "moved", { organization: writes() });
       expect(html).toContain('aria-label="Approuver moved pour l’organisation"');
       expect(html).not.toContain('aria-label="Approuver moved"');
       expect(html).not.toContain('data-testid="tool-review-organization-moved"');
@@ -474,7 +539,8 @@ describe("ToolPolicyView organization level", () => {
       organization: { ...writes(), isBusy: (name) => name === "waiting" },
     });
     expect(controls.isBusy("waiting")).toBe(true);
-    expect(visible("waiting").every((action) => action.disabled)).toBe(true);
+    const deeds = visible("waiting").filter((action) => action.id !== "review");
+    expect(deeds.every((action) => action.disabled)).toBe(true);
     expect(controls.isBusy("org_ok")).toBe(false);
   });
 });
@@ -529,10 +595,13 @@ describe("ToolPolicyView declaration", () => {
   });
 
   it("keeps the declarations and drops the decisions for a reader who cannot configure", () => {
-    const { html, ids } = view(empty, catalog, { review: false, declaration: declaration().value });
+    const { html, ids, controls } = view(empty, catalog, {
+      review: false,
+      declaration: declaration().value,
+    });
     expect(ids("search")).toEqual(["declare"]);
-    expect(html).not.toContain('data-testid="tool-review-search"');
-    expect(html).not.toContain('aria-label="Approuver ');
+    expect(controls.reviewable("search")).toBe(false);
+    expect(html).not.toContain("tool-review-notice");
   });
 });
 
@@ -550,7 +619,7 @@ describe("IntegrationToolPolicySection", () => {
     expect(html).not.toContain("integration-tool-policy");
   });
 
-  it("frames the table with the banner, and loads the review of a reader who may configure", () => {
+  it("frames the table with the banner, and draws no notice while the policy loads", () => {
     const html = render(
       <IntegrationToolPolicySection
         access={{ packageId: "@acme/crm", review: true, banner: <i data-testid="banner" /> }}
@@ -560,6 +629,6 @@ describe("IntegrationToolPolicySection", () => {
       </IntegrationToolPolicySection>,
     );
     expect(html.indexOf('data-testid="banner"')).toBeLessThan(html.indexOf('data-testid="table"'));
-    expect(html).toContain("Outils à examiner");
+    expect(html).not.toContain("tool-review-notice");
   });
 });

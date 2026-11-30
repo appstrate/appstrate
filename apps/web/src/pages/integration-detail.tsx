@@ -328,6 +328,7 @@ export function IntegrationSettings({
               allowUndeclaredTools={detail.allow_undeclared_tools}
               snapshot={snapshot}
               spacePolicy={toolPolicy}
+              forkable={!isOwned}
             />
           </div>
         ) : isIntegrationSpaceSection(active) ? (

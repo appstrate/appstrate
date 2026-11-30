@@ -2,7 +2,8 @@
 
 /**
  * The open conversation's « … » trigger in the host's header: its name, its size (32 px under a
- * mouse, 44 px on touch), and which popup it opens by role (a writer's menu, a reader's popover).
+ * mouse, 44 px on touch), and which popup it opens (a menu when it holds actions — a writer's, or
+ * the host's context views —, else a popover naming the spaces).
  * The popup's items are portalled and not rendered here. A conversation not in the cache gets no
  * trigger.
  */
@@ -13,7 +14,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 import { ChatConversationMenu } from "../src/ui/thread-list.tsx";
-import { ChatTransportProvider } from "../src/ui/runtime-context.ts";
+import { ChatTransportProvider, type ConversationContextViews } from "../src/ui/runtime-context.ts";
 import { sessionsQueryKey, type SessionsCache, type SessionSummary } from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
 
@@ -50,13 +51,19 @@ const writer = (permission: string) => permission === "chat:read" || permission 
 const reader = (permission: string) => permission === "chat:read";
 const renderSpaces = (ids: readonly string[]) => ids.join(", ");
 
-const header = (activeId: string | null, can = writer) =>
+const contextViews: ConversationContextViews = {
+  views: [{ id: "summary", label: "Résumé", Icon: () => null }],
+  open: () => {},
+};
+
+const header = (activeId: string | null, can = writer, views?: ConversationContextViews) =>
   render(
     <ChatConversationMenu
       activeId={activeId}
       t={(key) => key}
       can={can}
       renderSpaces={renderSpaces}
+      contextViews={views}
     />,
   );
 
@@ -84,6 +91,22 @@ describe("the open conversation's « … » in the header", () => {
     const button = trigger(html, "threads\\.actions\\.spaces");
     expect(button).toContain('aria-haspopup="dialog"');
     expect(button).toContain('data-testid="chat-conversation-menu"');
+  });
+
+  it("is a menu for a reader too once the host lists context views: they are actions", () => {
+    const button = trigger(
+      header("chs_1", reader, contextViews),
+      "threads\\.actions\\.conversation",
+    );
+    expect(button).toContain('aria-haspopup="menu"');
+  });
+
+  it("stays a popover when the host lists no context view", () => {
+    const button = trigger(
+      header("chs_1", reader, { views: [], open: () => {} }),
+      "threads\\.actions\\.spaces",
+    );
+    expect(button).toContain('aria-haspopup="dialog"');
   });
 
   it("renders no trigger on a new conversation, nor for an id absent from the cache", () => {
