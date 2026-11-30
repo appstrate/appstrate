@@ -119,7 +119,7 @@ describe("end-users settings", () => {
     const html = renderAs(<EndUsersPage />, { permissions: ["end-users:read"] });
     expect(html).toContain("Rechercher");
     expect(html).not.toContain(ACTIONS_TRIGGER);
-    expect(html).not.toContain("Nouvel end-user");
+    expect(html).not.toContain("Nouvel utilisateur final");
   });
 
   it("offers creation to whoever may write them", () => {

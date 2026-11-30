@@ -2,6 +2,7 @@
 
 import type { LucideIcon } from "lucide-react";
 import {
+  AppWindow,
   Blocks,
   BrainCircuit,
   Building,
@@ -10,12 +11,14 @@ import {
   KeyRound,
   Laptop,
   LayoutGrid,
+  LogIn,
   Palette,
   Plug,
   Settings,
   Shield,
   ShieldCheck,
   User,
+  UserRound,
   Users,
   Webhook,
 } from "lucide-react";
@@ -26,6 +29,7 @@ import {
   type RoutePath,
   type SettingsScope,
 } from "../../lib/route-access";
+import { SCOPE_LABEL_KEYS } from "../../lib/settings-surface";
 
 export interface UnifiedSettingsNavItem {
   to: RoutePath;
@@ -58,7 +62,7 @@ export function visibleSettingsSections(
   }[] = [
     {
       scope: "organization",
-      labelKey: "source.org",
+      labelKey: SCOPE_LABEL_KEYS.organization,
       items: [
         entry("/org-settings/general", Building, "orgSettings.tabGeneral"),
         entry("/org-settings/members", Users, "orgSettings.tabMembers"),
@@ -73,20 +77,29 @@ export function visibleSettingsSections(
     },
     {
       scope: "workspace",
-      labelKey: "workspaceSettings.sectionGeneral",
+      labelKey: SCOPE_LABEL_KEYS.workspace,
       items: [
         entry("/workspace-settings/general", Settings, "orgSettings.tabGeneral"),
         entry("/workspace-settings/members", Users, "spaceMembers.tabTitle"),
-        entry("/workspace-settings/auth", Shield, "integration.presentation.authentication"),
         entry("/workspace-settings/api-keys", KeyRound, "orgSettings.tabApiKeys"),
-        entry("/workspace-settings/oauth", KeyRound, "spaceSettings.tabOauth"),
-        entry("/workspace-settings/end-users", Users, "endUsers.pageTitle"),
         entry("/workspace-settings/webhooks", Webhook, "webhooks.pageTitle"),
+      ],
+    },
+    // The people who sign in to the space's applications without being members
+    // of the organization: kept apart from the team so no entry reads as the
+    // organization's own sign-in.
+    {
+      scope: "workspace",
+      labelKey: "workspaceSettings.sectionEndUsers",
+      items: [
+        entry("/workspace-settings/end-users", UserRound, "endUsers.pageTitle"),
+        entry("/workspace-settings/oauth", AppWindow, "spaceSettings.tabOauth"),
+        entry("/workspace-settings/auth", LogIn, "spaceAuth.navTitle"),
       ],
     },
     {
       scope: "account",
-      labelKey: "preferences.sectionAccount",
+      labelKey: SCOPE_LABEL_KEYS.account,
       items: [
         entry("/preferences/general", User, "orgSettings.tabGeneral"),
         entry("/preferences/appearance", Palette, "preferences.tabAppearance"),
@@ -101,6 +114,29 @@ export function visibleSettingsSections(
   return sections
     .map((section) => ({ ...section, items: section.items.filter((item) => item !== null) }))
     .filter((section) => section.items.length > 0);
+}
+
+/**
+ * Where a scope's context selector goes for the group at `index`: `"group"`
+ * when the group opens its scope under the scope's own name, `"heading"` when
+ * it opens the scope under another name (the scope's named group is empty for
+ * this caller) so the selector needs the scope's name above it, else `null`.
+ */
+export function scopeSelectorPlacement(
+  groups: readonly { scope: SettingsScope; labelKey: string }[],
+  index: number,
+): "group" | "heading" | null {
+  const group = groups[index]!;
+  if (groups.findIndex((other) => other.scope === group.scope) !== index) return null;
+  return group.labelKey === SCOPE_LABEL_KEYS[group.scope] ? "group" : "heading";
+}
+
+/** The rail's section holding a settings URL; `undefined` when the rail lists none. */
+export function activeSettingsSection(
+  sections: UnifiedSettingsSection[],
+  pathname: string,
+): UnifiedSettingsSection | undefined {
+  return sections.find((section) => section.items.some((item) => isUnder(pathname, item.to)));
 }
 
 /**
@@ -122,7 +158,9 @@ export function activeSettingsItem(
   sections: UnifiedSettingsSection[],
   pathname: string,
 ): UnifiedSettingsNavItem | undefined {
-  return sections.flatMap((section) => section.items).find((item) => isUnder(pathname, item.to));
+  return activeSettingsSection(sections, pathname)?.items.find((item) =>
+    isUnder(pathname, item.to),
+  );
 }
 
 /** Keys the content outlet: a context switch remounts the page instead of flashing the previous scope's data. */

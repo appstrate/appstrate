@@ -232,7 +232,7 @@
   "apiError.not_granted": "Vos droits ne permettent pas cette action.",
   "apiError.not_a_space_member": "Vous n'avez pas accès à cet espace.",
   "apiError.personal_space_takes_no_keys": "Un espace personnel n'accepte pas de clé API. Créez la clé dans un espace d'équipe.",
-  "apiError.personal_space_takes_no_end_users": "Un espace personnel n'accepte pas d'end-user. Créez-le dans un espace d'équipe.",
+  "apiError.personal_space_takes_no_end_users": "Un espace personnel n'accepte pas d'utilisateur final. Créez-le dans un espace d'équipe.",
   "apiError.personal_space_takes_no_oauth_clients": "Un espace personnel n'accepte pas de client OAuth. Enregistrez-le dans un espace d'équipe.",
   "apiError.personal_space_has_no_members": "Un espace personnel appartient à un seul membre. Convertissez-le d'abord en espace d'équipe.",
   "apiError.personal_space_immutable": "Un espace personnel est toujours privé : seul son nom peut être modifié.",

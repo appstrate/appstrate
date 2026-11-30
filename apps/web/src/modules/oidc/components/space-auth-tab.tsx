@@ -55,9 +55,15 @@ export function SpaceAuthTab() {
 
   return (
     <div className="flex max-w-2xl flex-col gap-10">
-      {personal && (
-        <p className="text-muted-foreground text-sm">{t("settings:spaceAuth.personalSpace")}</p>
-      )}
+      {/* Read as the organization's own sign-in otherwise: say whose sign-in this is. */}
+      <div className="flex flex-col gap-2">
+        <p className="text-muted-foreground max-w-xl text-sm">{t("settings:spaceAuth.intro")}</p>
+        {personal && (
+          <p className="text-muted-foreground max-w-xl text-sm">
+            {t("settings:spaceAuth.personalSpace")}
+          </p>
+        )}
+      </div>
       <SmtpSection personal={personal} />
       <SocialSection
         provider="google"

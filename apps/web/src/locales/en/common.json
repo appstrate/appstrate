@@ -232,7 +232,7 @@
   "apiError.not_granted": "Your permissions do not allow this action.",
   "apiError.not_a_space_member": "You do not have access to this space.",
   "apiError.personal_space_takes_no_keys": "A personal space takes no API key. Create the key in a team space.",
-  "apiError.personal_space_takes_no_end_users": "A personal space takes no end-user. Create it in a team space.",
+  "apiError.personal_space_takes_no_end_users": "A personal space takes no end user. Create it in a team space.",
   "apiError.personal_space_takes_no_oauth_clients": "A personal space takes no OAuth client. Register it in a team space.",
   "apiError.personal_space_has_no_members": "A personal space belongs to one member. Convert it to a team space first.",
   "apiError.personal_space_immutable": "A personal space is always private: only its name can be changed.",

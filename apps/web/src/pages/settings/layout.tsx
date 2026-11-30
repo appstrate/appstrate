@@ -16,7 +16,7 @@ import { requestScopeChange } from "../../hooks/use-unsaved-changes";
  * scope's index lists the sections (the list-detail pattern iOS and Material
  * collapse a split view into), and every page leads back to it from the band.
  */
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
 import { ChevronLeft } from "lucide-react";
@@ -47,25 +47,26 @@ import {
   settingsScopeFromPath,
   type SettingsScope,
 } from "../../lib/route-access";
-import { inSurface, SETTINGS_SURFACES, surfaceOfScope } from "../../lib/settings-surface";
+import {
+  inSurface,
+  SCOPE_LABEL_KEYS,
+  SETTINGS_RAIL_PLACEHOLDER,
+  SETTINGS_SURFACES,
+  surfaceOfScope,
+} from "../../lib/settings-surface";
 import { useOverlayBreadcrumb } from "../../hooks/use-overlay-breadcrumb";
 import { MD_AND_UP, useMediaQuery } from "../../hooks/use-media-query";
 import { breadcrumbStore } from "../../stores/breadcrumb-store";
 import {
   activeSettingsItem,
+  activeSettingsSection,
   firstSettingsPath,
+  scopeSelectorPlacement,
   settingsContentKey,
   type UnifiedSettingsNavItem,
   type UnifiedSettingsSection,
 } from "./navigation";
 import { useSettingsSections } from "./use-settings-sections";
-
-/** The rails' groups, as they stand before the caller's permissions say which entries exist. */
-const RAIL_PLACEHOLDER: { scope: SettingsScope; labelKey: string; rows: number }[] = [
-  { scope: "organization", labelKey: "source.org", rows: 6 },
-  { scope: "workspace", labelKey: "workspaceSettings.sectionGeneral", rows: 5 },
-  { scope: "account", labelKey: "preferences.sectionAccount", rows: 5 },
-];
 
 interface ScopeNavigationProps {
   section: UnifiedSettingsSection;
@@ -127,24 +128,24 @@ export function UnifiedSettingsLayout() {
   const sections = inSurface(useSettingsSections(), surface);
   const { ready } = usePermissions();
 
+  const activeSection = activeSettingsSection(sections, location.pathname);
   const activeItem = activeSettingsItem(sections, location.pathname);
   // A scope's index on a phone: the list of sections is the page (`SettingsIndexRedirect` stays put).
   const showsList = useSectionListIsPage() && isSettingsIndex(location.pathname);
   const indexHref = SETTINGS_INDEX[activeScope];
-  const activeSection = sections.find((section) => section.scope === activeScope);
   const contentKey = settingsContentKey(location.pathname, currentOrg?.id ?? null, spaceId);
   const label = (key: string) => t(key, { ns: "settings" });
   const { titleKey, icon: surfaceIcon } = SETTINGS_SURFACES[surface];
   const title = label(titleKey);
-  const activeSectionLabel = activeSection ? label(activeSection.labelKey) : null;
-  const activeSectionHref = activeSection?.items[0]?.to ?? activeItem?.to;
 
   useOverlayBreadcrumb(
-    activeSectionLabel && activeItem && activeSectionHref
+    activeSection && activeItem
       ? [
           { label: title, href: indexHref },
           // A dialog of one section (Preferences) has no section to tell apart.
-          ...(sections.length > 1 ? [{ label: activeSectionLabel, href: activeSectionHref }] : []),
+          ...(sections.length > 1
+            ? [{ label: label(activeSection.labelKey), href: activeSection.items[0]!.to }]
+            : []),
           // A link once a page under the item (a webhook) extends the trail.
           {
             label: label(activeItem.labelKey),
@@ -178,21 +179,31 @@ export function UnifiedSettingsLayout() {
       {/* One run of groups, no rule between them: a group's title marks its scope. */}
       <div className="flex-1 [&>section+section]:pt-0">
         {ready
-          ? sections.map((section) => (
-              <ScopeNavigation
-                key={section.scope}
-                section={section}
-                activeItem={activeItem}
-                contextSelector={selectors[section.scope]}
-                label={label}
-                asList={asList}
-              />
-            ))
+          ? sections.map((section, index) => {
+              // A scope spans several groups: its context selector heads the first one,
+              // under the scope's own name even when that group is not drawn.
+              const placement = scopeSelectorPlacement(sections, index);
+              const selector = placement ? selectors[section.scope] : null;
+              return (
+                <Fragment key={section.labelKey}>
+                  {placement === "heading" && selector && (
+                    <RailGroup title={label(SCOPE_LABEL_KEYS[section.scope])}>{selector}</RailGroup>
+                  )}
+                  <ScopeNavigation
+                    section={section}
+                    activeItem={activeItem}
+                    contextSelector={placement === "group" ? selector : null}
+                    label={label}
+                    asList={asList}
+                  />
+                </Fragment>
+              );
+            })
           : // Entries are gated per space, so none exists until the permissions
             // land: hold each group's place rather than insert rows later.
-            inSurface(RAIL_PLACEHOLDER, surface).map((group) => (
-              <RailGroup key={group.scope} title={label(group.labelKey)}>
-                {selectors[group.scope]}
+            inSurface(SETTINGS_RAIL_PLACEHOLDER, surface).map((group, index, groups) => (
+              <RailGroup key={group.labelKey} title={label(group.labelKey)}>
+                {scopeSelectorPlacement(groups, index) && selectors[group.scope]}
                 <div className="mt-1.5 flex flex-col gap-0.5" aria-hidden>
                   {Array.from({ length: group.rows }, (_, i) => (
                     <div

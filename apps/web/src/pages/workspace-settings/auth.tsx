@@ -25,13 +25,21 @@ export function WorkspaceSettingsAuthPage() {
 }
 
 /**
- * `SpaceAuthTab` while its code loads: its three sections (SMTP, Google, GitHub) in their
- * `max-w-2xl` column, each a heading and hint over its rows — the shape each section then waits
- * in on its own read.
+ * `SpaceAuthTab` while its code loads: its two-line intro, then its three sections (SMTP,
+ * Google, GitHub) in their `max-w-2xl` column, each a heading and hint over its rows — the shape
+ * each section then waits in on its own read.
  */
 function SpaceAuthSkeleton() {
   return (
     <div className="flex max-w-2xl flex-col gap-10">
+      <div className="flex max-w-xl flex-col" aria-hidden>
+        <div className="flex h-5 items-center">
+          <Skeleton className="h-3.5 w-full" />
+        </div>
+        <div className="flex h-5 items-center">
+          <Skeleton className="h-3.5 w-3/5" />
+        </div>
+      </div>
       {[0, 1, 2].map((i) => (
         <div key={i} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1" aria-hidden>
