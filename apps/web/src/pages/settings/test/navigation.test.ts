@@ -16,6 +16,7 @@ import {
   activeSettingsItem,
   activeSettingsSection,
   firstSettingsPath,
+  scopeSelectorPlacement,
   settingsContentKey,
   visibleSettingsSections,
 } from "../navigation";
@@ -198,6 +199,27 @@ describe("end-user section", () => {
       "workspaceSettings.sectionGeneral",
     );
     expect(activeSettingsSection(sections, "/workspace-settings/unknown")).toBeUndefined();
+  });
+
+  it("heads the space selector with the space's name, even when only end-user screens show", () => {
+    const placements = (granted: string[]) => {
+      const sections = sectionsFor(ALL_FEATURES, granted);
+      return sections.map((section, index) => [
+        section.labelKey,
+        scopeSelectorPlacement(sections, index),
+      ]);
+    };
+    expect(placements(ADMIN)).toEqual([
+      ["source.org", "group"],
+      ["workspaceSettings.sectionGeneral", "group"],
+      ["workspaceSettings.sectionEndUsers", null],
+      ["preferences.sectionAccount", "group"],
+    ]);
+    // A reader of end users alone: the selector must not read as a pick among end users.
+    expect(placements(["end-users:read"])).toEqual([
+      ["workspaceSettings.sectionEndUsers", "heading"],
+      ["preferences.sectionAccount", "group"],
+    ]);
   });
 });
 

@@ -16,7 +16,7 @@ import { requestScopeChange } from "../../hooks/use-unsaved-changes";
  * scope's index lists the sections (the list-detail pattern iOS and Material
  * collapse a split view into), and every page leads back to it from the band.
  */
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
 import { ChevronLeft } from "lucide-react";
@@ -55,6 +55,8 @@ import {
   activeSettingsItem,
   activeSettingsSection,
   firstSettingsPath,
+  SCOPE_LABEL_KEYS,
+  scopeSelectorPlacement,
   settingsContentKey,
   type UnifiedSettingsNavItem,
   type UnifiedSettingsSection,
@@ -63,15 +65,11 @@ import { useSettingsSections } from "./use-settings-sections";
 
 /** The rails' groups, as they stand before the caller's permissions say which entries exist. */
 const RAIL_PLACEHOLDER: { scope: SettingsScope; labelKey: string; rows: number }[] = [
-  { scope: "organization", labelKey: "source.org", rows: 6 },
-  { scope: "workspace", labelKey: "workspaceSettings.sectionGeneral", rows: 4 },
+  { scope: "organization", labelKey: SCOPE_LABEL_KEYS.organization, rows: 6 },
+  { scope: "workspace", labelKey: SCOPE_LABEL_KEYS.workspace, rows: 4 },
   { scope: "workspace", labelKey: "workspaceSettings.sectionEndUsers", rows: 3 },
-  { scope: "account", labelKey: "preferences.sectionAccount", rows: 5 },
+  { scope: "account", labelKey: SCOPE_LABEL_KEYS.account, rows: 5 },
 ];
-
-/** A scope may span several groups: its context selector heads the first one only. */
-const opensScope = (groups: readonly { scope: SettingsScope }[], index: number) =>
-  groups.findIndex((group) => group.scope === groups[index]!.scope) === index;
 
 interface ScopeNavigationProps {
   section: UnifiedSettingsSection;
@@ -186,21 +184,31 @@ export function UnifiedSettingsLayout() {
       {/* One run of groups, no rule between them: a group's title marks its scope. */}
       <div className="flex-1 [&>section+section]:pt-0">
         {ready
-          ? sections.map((section, index) => (
-              <ScopeNavigation
-                key={section.labelKey}
-                section={section}
-                activeItem={activeItem}
-                contextSelector={opensScope(sections, index) ? selectors[section.scope] : null}
-                label={label}
-                asList={asList}
-              />
-            ))
+          ? sections.map((section, index) => {
+              // A scope spans several groups: its context selector heads the first one,
+              // under the scope's own name even when that group is not drawn.
+              const placement = scopeSelectorPlacement(sections, index);
+              const selector = placement ? selectors[section.scope] : null;
+              return (
+                <Fragment key={section.labelKey}>
+                  {placement === "heading" && selector && (
+                    <RailGroup title={label(SCOPE_LABEL_KEYS[section.scope])}>{selector}</RailGroup>
+                  )}
+                  <ScopeNavigation
+                    section={section}
+                    activeItem={activeItem}
+                    contextSelector={placement === "group" ? selector : null}
+                    label={label}
+                    asList={asList}
+                  />
+                </Fragment>
+              );
+            })
           : // Entries are gated per space, so none exists until the permissions
             // land: hold each group's place rather than insert rows later.
             inSurface(RAIL_PLACEHOLDER, surface).map((group, index, groups) => (
               <RailGroup key={group.labelKey} title={label(group.labelKey)}>
-                {opensScope(groups, index) && selectors[group.scope]}
+                {scopeSelectorPlacement(groups, index) && selectors[group.scope]}
                 <div className="mt-1.5 flex flex-col gap-0.5" aria-hidden>
                   {Array.from({ length: group.rows }, (_, i) => (
                     <div

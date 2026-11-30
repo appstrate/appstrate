@@ -42,6 +42,13 @@ export interface UnifiedSettingsSection {
   items: UnifiedSettingsNavItem[];
 }
 
+/** Each scope's own name: the title of the group that holds its context selector. */
+export const SCOPE_LABEL_KEYS: Record<SettingsScope, string> = {
+  organization: "source.org",
+  workspace: "workspaceSettings.sectionGeneral",
+  account: "preferences.sectionAccount",
+};
+
 /**
  * The rail as drawn: entries whose route `RouteGate` refuses (feature, team
  * space, permission) are gone, empty sections too.
@@ -61,7 +68,7 @@ export function visibleSettingsSections(
   }[] = [
     {
       scope: "organization",
-      labelKey: "source.org",
+      labelKey: SCOPE_LABEL_KEYS.organization,
       items: [
         entry("/org-settings/general", Building, "orgSettings.tabGeneral"),
         entry("/org-settings/members", Users, "orgSettings.tabMembers"),
@@ -76,7 +83,7 @@ export function visibleSettingsSections(
     },
     {
       scope: "workspace",
-      labelKey: "workspaceSettings.sectionGeneral",
+      labelKey: SCOPE_LABEL_KEYS.workspace,
       items: [
         entry("/workspace-settings/general", Settings, "orgSettings.tabGeneral"),
         entry("/workspace-settings/members", Users, "spaceMembers.tabTitle"),
@@ -98,7 +105,7 @@ export function visibleSettingsSections(
     },
     {
       scope: "account",
-      labelKey: "preferences.sectionAccount",
+      labelKey: SCOPE_LABEL_KEYS.account,
       items: [
         entry("/preferences/general", User, "orgSettings.tabGeneral"),
         entry("/preferences/appearance", Palette, "preferences.tabAppearance"),
@@ -113,6 +120,21 @@ export function visibleSettingsSections(
   return sections
     .map((section) => ({ ...section, items: section.items.filter((item) => item !== null) }))
     .filter((section) => section.items.length > 0);
+}
+
+/**
+ * Where a scope's context selector goes for the group at `index`: `"group"`
+ * when the group opens its scope under the scope's own name, `"heading"` when
+ * it opens the scope under another name (the scope's named group is empty for
+ * this caller) so the selector needs the scope's name above it, else `null`.
+ */
+export function scopeSelectorPlacement(
+  groups: readonly { scope: SettingsScope; labelKey: string }[],
+  index: number,
+): "group" | "heading" | null {
+  const group = groups[index]!;
+  if (groups.findIndex((other) => other.scope === group.scope) !== index) return null;
+  return group.labelKey === SCOPE_LABEL_KEYS[group.scope] ? "group" : "heading";
 }
 
 /** The rail's section holding a settings URL; `undefined` when the rail lists none. */
