@@ -21,11 +21,11 @@ describe("ActivityLine entry", () => {
     );
     expect(html).toContain("one");
     expect(html).toContain("extra");
-    expect(html).not.toContain("animate-in");
+    expect(html).not.toContain("starting:");
   });
 
   it("never animates a line outside a rail", () => {
     const html = renderToStaticMarkup(<ActivityLine lead={null}>header</ActivityLine>);
-    expect(html).not.toContain("animate-in");
+    expect(html).not.toContain("starting:");
   });
 });

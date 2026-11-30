@@ -44,9 +44,9 @@ export function ActivityLead({
   );
 }
 
-/** The entry of a line arriving under a rail already on screen. */
+/** The entry of a line arriving under a rail already on screen: it grows from no height and fades in, so what follows slides down. */
 const LINE_ENTRY_CLASS =
-  "duration-base ease-surface motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1";
+  "duration-slow ease-surface motion-safe:transition-[height,opacity] motion-safe:starting:h-0 motion-safe:starting:desktop-pointer:h-0 motion-safe:starting:opacity-0";
 
 /** `true` once the enclosing rail has committed: the rail is on screen. `null` outside any rail. */
 const RailOnScreenContext = React.createContext<React.RefObject<boolean> | null>(null);
