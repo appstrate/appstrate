@@ -46,13 +46,21 @@ const tools = ["search", "send"].map((name) => ({
   modified: false,
 }));
 
-function view(info: ToolSnapshot | undefined, { edit = false } = {}): string {
-  const queryClient = memberSpaceClient([testSpace("spc_a", ["credential-proxy:call-own"])]);
+function view(
+  info: ToolSnapshot | undefined,
+  {
+    edit = false,
+    forkable = false,
+    permissions = ["credential-proxy:call-own"],
+  }: { edit?: boolean; forkable?: boolean; permissions?: string[] } = {},
+): string {
+  const queryClient = memberSpaceClient([testSpace("spc_a", permissions)]);
   return renderInSpace(
     <IntegrationToolsSection
       packageId="@acme/crm"
       tools={tools}
       snapshot={info}
+      forkable={forkable}
       edit={
         edit
           ? {
@@ -122,5 +130,32 @@ describe("the tool snapshot summary", () => {
     expect(html).toContain(REFRESH);
     // `search` declares a scope in the draft: only `send` is left without one.
     expect(html).toContain("1 outil sans permission déclarée");
+  });
+
+  const EDIT = 'data-testid="integration-tools-without-permission-edit-';
+  const FORK = 'data-testid="integration-tools-without-permission-fork"';
+
+  it("lets the draft's author open the scopes of each tool without one", () => {
+    const html = view(snapshot(), { edit: true });
+    expect(html).toContain(`${EDIT}send"`);
+    expect(html).not.toContain(`${EDIT}search"`);
+    expect(html).toContain("Déclarez les scopes de chacun");
+    expect(html).not.toContain(FORK);
+  });
+
+  it("names who declares the scopes in the read view, with nothing to edit", () => {
+    const html = view(snapshot());
+    expect(html).toContain("par qui peut le modifier");
+    expect(html).toContain("<code");
+    expect(html).not.toContain(EDIT);
+    expect(html).not.toContain(FORK);
+  });
+
+  it("offers to duplicate someone else's package to a reader who may write one", () => {
+    expect(view(snapshot(), { forkable: true, permissions: ["integrations:write"] })).toContain(
+      FORK,
+    );
+    expect(view(snapshot(), { forkable: true })).not.toContain(FORK);
+    expect(view(snapshot(), { permissions: ["integrations:write"] })).not.toContain(FORK);
   });
 });

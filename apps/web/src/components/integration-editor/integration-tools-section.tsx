@@ -45,6 +45,7 @@ import {
   type ToolPolicyAccess,
 } from "./integration-tool-policy-section";
 import { RequiredScopesField } from "./required-scopes-field";
+import { ToolsWithoutPermissionNotice } from "./tools-without-permission-notice";
 import {
   getAllowUndeclaredTools,
   getAuths,
@@ -62,6 +63,7 @@ export function IntegrationToolsSection({
   snapshot,
   spacePolicy,
   edit,
+  forkable,
 }: {
   packageId: string;
   /** The saved package's effective tool catalog (`tool_catalog`). */
@@ -74,6 +76,8 @@ export function IntegrationToolsSection({
   allowUndeclaredTools?: boolean;
   /** The draft manifest, when the reader may change the package. */
   edit?: { manifest: Record<string, unknown>; onChange: (next: Record<string, unknown>) => void };
+  /** Someone else's package: a copy is where its tools' scopes can be declared. */
+  forkable?: boolean;
 }) {
   const { t } = useTranslation(["agents", "settings", "common"]);
   // The tool being edited, or "new" for a tool added by name.
@@ -121,7 +125,13 @@ export function IntegrationToolsSection({
   return (
     <div className="flex flex-col gap-4">
       {snapshot && (
-        <ToolSnapshotSummary packageId={packageId} snapshot={snapshot} tools={entries} />
+        <ToolSnapshotSummary
+          packageId={packageId}
+          snapshot={snapshot}
+          tools={entries}
+          onEditScopes={edit ? setPolicyTarget : undefined}
+          forkOf={forkable && !edit ? packageId : undefined}
+        />
       )}
       {edit ? (
         <AllowUndeclaredToggle manifest={edit.manifest} onChange={edit.onChange} />
@@ -230,20 +240,25 @@ export function IntegrationToolsSection({
 /**
  * The last listing of the server (when, with which connection, what moved) beside the button that
  * lists again, then what the reader should know of it as notices: a truncated listing, tools
- * without a declared permission. `tools` is what the table shows: in the editor, the draft's policy.
+ * without a declared permission and the way to declare it. `tools` is what the table shows: in the editor, the draft's policy.
  */
 function ToolSnapshotSummary({
   packageId,
   snapshot,
   tools,
+  onEditScopes,
+  forkOf,
 }: {
   packageId: string;
   snapshot: ToolSnapshot;
   tools: PackageTool[];
+  /** Opens a tool's scopes, when the reader edits the draft. */
+  onEditScopes?: (name: string) => void;
+  /** The package to duplicate to declare them, when the reader does not own it. */
+  forkOf?: string;
 }) {
   const { t } = useTranslation("agents");
   const refresh = useToolSnapshotRefresh(packageId);
-  const withoutScopes = snapshot.oauth ? tools.filter(isToolWithoutPermission).length : 0;
   const { summary, refreshBlock } = snapshot;
   return (
     <div className="flex flex-col gap-3" data-testid="integration-tool-snapshot">
@@ -290,12 +305,12 @@ function ToolSnapshotSummary({
           <AlertDescription>{t("integrationTools.snapshot.truncated")}</AlertDescription>
         </Alert>
       )}
-      {withoutScopes > 0 && (
-        <Alert variant="warning" size="sm">
-          <AlertDescription>
-            {t("integrationTools.withoutScopes", { count: withoutScopes })}
-          </AlertDescription>
-        </Alert>
+      {snapshot.oauth && (
+        <ToolsWithoutPermissionNotice
+          names={tools.filter(isToolWithoutPermission).map((tool) => tool.name)}
+          onEdit={onEditScopes}
+          forkOf={forkOf}
+        />
       )}
     </div>
   );
