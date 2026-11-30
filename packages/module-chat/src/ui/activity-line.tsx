@@ -3,8 +3,10 @@
 /**
  * The one line the thread draws for what the assistant does besides writing: the loading line, an
  * activity group's header, and each step under it (a reasoning, a tool call). No box: a 16px lead
- * slot on the text column's edge, a label, what follows it, a chevron when it opens something.
- * Every line has the same height, so one replacing another moves nothing.
+ * slot on the text column's edge when the line has something to lead with (the spark, a step's
+ * icon), a label, what follows it, a chevron when it opens something. A settled group's line has
+ * none: its label starts on the column's edge, like the text around it. Every line has the same
+ * height.
  */
 
 import * as React from "react";
@@ -47,10 +49,13 @@ export function ActivityLine({
   className,
   children,
   ...rest
-}: React.HTMLAttributes<HTMLDivElement> & { lead: React.ReactNode }) {
+}: React.HTMLAttributes<HTMLDivElement> & {
+  /** `null`: no slot, the label on the column's edge. */
+  lead: React.ReactNode;
+}) {
   return (
     <div {...rest} className={cn(LINE_CLASS, className)}>
-      <ActivityLead>{lead}</ActivityLead>
+      {lead == null ? null : <ActivityLead>{lead}</ActivityLead>}
       {children}
     </div>
   );

@@ -17,9 +17,9 @@ import { Collapsible } from "@appstrate/ui/components/collapsible";
 
 import { ChatHostProvider } from "../src/ui/runtime-context.ts";
 import { ActivityGroup } from "../src/ui/activity-group.tsx";
+import { setActivityAutoOpenEnabled } from "../src/ui/activity-auto-open-store.ts";
 import { ActivityModeContext, type ActivityMode } from "../src/ui/activity-mode.ts";
 import { ThinkingStatus } from "../src/ui/reasoning.tsx";
-import { ThreadCallLine } from "../src/ui/tool-uis.tsx";
 import { testHost } from "./test-host.ts";
 
 type ChatHelpers = Parameters<typeof useAISDKRuntime>[0];
@@ -126,20 +126,62 @@ describe("an activity group's tree over a turn", () => {
     }
   });
 
-  it("draws a lone call as its own line for its whole life, the spark leading while it runs", () => {
+  const html = (line: ReactNode) =>
+    renderToStaticMarkup(<ChatHostProvider value={testHost()}>{line}</ChatHostProvider>);
+
+  it("makes a lone call a disclosure for its whole life, the spark leading while it runs", () => {
     const live = slots(running).line;
     const done = slots(settled).line;
-    expect(live.type).toBe(ThreadCallLine);
-    expect(done.type).toBe(ThreadCallLine);
-    expect(isValidElement(live.props.lead) && live.props.lead.type).toBe(ThinkingStatus);
-    expect(isValidElement(done.props.lead) && done.props.lead.type).not.toBe(ThinkingStatus);
+    expect(live.type).toBe(Collapsible);
+    expect(done.type).toBe(Collapsible);
+    const liveLine = (live.props.children as ReactNode[])[0] as ReactElement<{ lead?: ReactNode }>;
+    const doneLine = (done.props.children as ReactNode[])[0] as ReactElement<{ lead?: ReactNode }>;
+    expect(isValidElement(liveLine.props.lead) && liveLine.props.lead.type).toBe(ThinkingStatus);
+    expect(doneLine.props.lead).toBeNull();
+    // Followed by default: open while it runs, folded once the turn moves past it.
+    expect(html(live)).toContain('aria-expanded="true"');
+    expect(html(done)).toContain('aria-expanded="false"');
   });
 
-  it("becomes the disclosure when a second step joins, the breakout still in its place", () => {
+  it("stays folded while it runs when the reader does not follow the turn's activity", () => {
+    setActivityAutoOpenEnabled(false);
+    try {
+      const live = slots(groupTree([lookup("s1", false)], "streaming", [0])).line;
+      expect(live.type).toBe(Collapsible);
+      expect(html(live)).toContain('aria-expanded="false"');
+    } finally {
+      setActivityAutoOpenEnabled(true);
+    }
+  });
+
+  it("opens a running group of reasoning alone that will say more, and folds it once settled", () => {
+    const thinking = {
+      type: "reasoning",
+      text: "Je cherche.\nPuis je lis.",
+      state: "streaming",
+    } as const;
+    const live = slots(groupTree([thinking], "streaming", [0])).line;
+    expect(live.type).toBe(Collapsible);
+    expect(html(live)).toContain('aria-expanded="true"');
+    const done = slots(groupTree([{ ...thinking, state: "done" }, answer], "ready", [0])).line;
+    expect(html(done)).toContain('aria-expanded="false"');
+  });
+
+  it("counts a settled lone call in its header (the count word, not the call), with no lead icon", () => {
+    const markup = html(slots(settled).line);
+    expect(markup).toContain("tool.actions.done");
+    // No lead slot once settled: the label starts on the column's edge, no brain, eye or list icon.
+    expect(markup).not.toContain("size-4 shrink-0");
+    expect(markup).not.toContain("lucide-brain");
+    expect(markup).not.toContain("lucide-eye");
+    expect(markup).not.toContain("lucide-list-tree");
+  });
+
+  it("stays a disclosure when a second step joins, the breakout still in its place", () => {
     expect(slots(joined).line.type).toBe(Collapsible);
   });
 
-  it("keeps a failed lone call its own line: the cross and the message, no disclosure", () => {
+  it("says a failed lone call by its failure count alone, no cross or message in its line", () => {
     const failed = groupTree(
       [
         {
@@ -156,32 +198,31 @@ describe("an activity group's tree over a turn", () => {
       [0],
     );
     const { line } = slots(failed);
-    expect(line.type).toBe(ThreadCallLine);
-    const html = renderToStaticMarkup(
-      <ChatHostProvider value={testHost()}>{line}</ChatHostProvider>,
-    );
-    expect(html).toContain('role="img"');
-    expect(html).toContain(">Recherche impossible<");
-    expect(html).not.toContain("aria-expanded");
+    expect(line.type).toBe(Collapsible);
+    const markup = html(line);
+    // In words on the group's line: the cross is for the failed step inside.
+    expect(markup).not.toContain("lucide-x");
+    expect(markup).toContain("tool.reads.failed");
+    expect(markup).not.toContain("Recherche impossible");
+    expect(markup).toContain('aria-expanded="false"');
   });
 
-  it("keeps the spark and the turn's clock on a lone call whose result came in mid-turn", () => {
+  it("keeps the spark and the turn's clock, aria-hidden, on a lone call whose result came in mid-turn", () => {
     const { line } = slots(groupTree([lookup("s1", true)], "streaming", [0], { elapsedMs: 5000 }));
-    expect(line.type).toBe(ThreadCallLine);
-    const props = line.props as React.ComponentProps<typeof ThreadCallLine>;
-    expect(isValidElement(props.lead) && props.lead.type).toBe(ThinkingStatus);
-    // The call is done: its label no longer shimmers.
-    expect(props.running).toBe(false);
-    const clock = props.trailing as ReactElement<{ "aria-hidden"?: boolean; children: ReactNode }>;
-    expect(isValidElement(clock)).toBe(true);
-    expect(clock.props["aria-hidden"]).toBe(true);
-    expect(String(clock.props.children)).toMatch(/^5\s?s/);
+    expect(line.type).toBe(Collapsible);
+    const head = (line.props.children as ReactNode[])[0] as ReactElement<{ lead?: ReactNode }>;
+    expect(isValidElement(head.props.lead) && head.props.lead.type).toBe(ThinkingStatus);
+    const markup = html(line);
+    expect(markup).toMatch(/<span aria-hidden="true"[^>]*>5\s?s/);
+    expect(markup).toContain("shimmer-text");
   });
 
-  it("draws no clock on the lone call of a settled turn", () => {
+  it("draws no clock on a settled group", () => {
     const { line } = slots(
       groupTree([lookup("s1", true), answer], "ready", [0], { elapsedMs: 5000 }),
     );
-    expect((line.props as React.ComponentProps<typeof ThreadCallLine>).trailing).toBeNull();
+    const markup = html(line);
+    expect(markup).not.toContain('aria-hidden="true" class="shrink-0 tabular-nums"');
+    expect(markup).not.toMatch(/>5\s?s</);
   });
 });

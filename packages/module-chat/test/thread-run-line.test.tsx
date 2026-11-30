@@ -175,22 +175,42 @@ describe("a run's line in the thread", () => {
     expect(opened).toEqual([{ kind: "run", id: "run_1" }]);
   });
 
-  it("is no button without a run id, its launch failure's message under the line in full", () => {
-    const message = "Agent introuvable dans cet espace : vérifiez son identifiant puis relancez.";
-    const html = render({ phase: "error", errorText: message });
+  it("is plain text without a run id nor a call to open, its failure's message drawn nowhere", () => {
+    const html = render({ phase: "error" });
     expect(html).not.toContain("<button");
+    expect(html).not.toMatch(/<p[\s>]/);
     expect(html).toContain("run.launchFailed");
-    expect(html).toContain(`>${message}</p>`);
   });
 
-  it("keeps the launch call's error under the line when the call errored with a run id", () => {
-    const html = render({
-      runId: "run_1",
-      initialStatus: "running",
-      phase: "error",
-      errorText: "Délai d'attente dépassé",
-    });
-    expect(html).toContain(">Délai d&#x27;attente dépassé</p>");
+  it("makes a failed launch with its call a button opening that call in the panel", () => {
+    const html = render({ phase: "error", toolCallId: "call_1" });
+    expect(html).toMatch(/<button[^>]*><span class="[^"]*">Agent amont<\/span><\/button>/);
+
+    const opened: ThreadItem[] = [];
+    function Probe() {
+      clickable(
+        ThreadRunLine({
+          toolCallId: "call_1",
+          runId: undefined,
+          agentLabel: "@acme/agent-amont",
+          phase: "error",
+        }),
+      )?.props.onClick();
+      return null;
+    }
+    renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChatHostProvider value={testHost({ openThreadItem: (item) => opened.push(item) })}>
+          <Probe />
+        </ChatHostProvider>
+      </QueryClientProvider>,
+    );
+    expect(opened).toEqual([{ kind: "call", id: "call_1" }]);
+  });
+
+  it("draws no message under the line when the call errored with a run id", () => {
+    const html = render({ runId: "run_1", initialStatus: "running", phase: "error" });
+    expect(html).not.toMatch(/<p[\s>]/);
   });
 
   it("states a failed run's short outcome on the line, with one cross only", () => {
@@ -230,7 +250,7 @@ describe("what a run's line announces", () => {
     expect(announced(render({ runId: "run_1", initialStatus: "success", phase: "success" }))).toBe(
       "run.status.success",
     );
-    expect(announced(render({ phase: "error", errorText: "refusé" }))).toBe("run.launchFailed");
+    expect(announced(render({ phase: "error" }))).toBe("run.launchFailed");
     expect(
       announced(
         render(

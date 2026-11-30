@@ -11,7 +11,7 @@
  * an agent the `/chat/commands` data does not hold in the run's space). The control is the agent's
  * name (its title in that data, else the launch's label), shimmering while the run is in flight: a button opening the
  * run in the host's context panel (`openThreadItem`), where its result, files and log follow it;
- * plain text when there is no run to open (a launch that failed, a run the reader cannot read).
+ * a launch that failed opens its call there instead, and a run the reader cannot read is plain text.
  * After it, muted: the run's state, a status icon and its text, which is the run's own log-tool
  * output while it goes (the `event='log'` rows the platform writes for the agent's explicit `log`
  * tool of `@appstrate/platform`, NOT runtime lifecycle or tool-call breadcrumbs), streamed over the
@@ -22,12 +22,11 @@
  * the `/chat/commands` data holds them for the run's space; none when the line does not know that
  * space, another space's install would answer), the run's space and the run page's link.
  *
- * What a short state cannot say goes under the line, in full and muted, aligned on the name, as a
- * failed call's message does: a failed or timed-out run's own error, else the launch call's error
- * message when the call errored, the notice that the reader's role cannot read the run. The run's
- * file chips and the notice of a truncated file list follow it, on the same indent. A visually
- * hidden status region announces the settled outcome, never the streaming log. The launch call's
- * raw input and output stay in the panel's Tools tab.
+ * A failure's message is detail: the run's own error is in its panel, the launch call's in the
+ * panel's Tools tab, never under the line. Under it, aligned on the name: the notice that the
+ * reader's role cannot read the run (no panel to open then), the run's file chips and the notice of
+ * a truncated file list. A visually hidden status region announces the settled outcome, never the
+ * streaming log.
  */
 
 import * as React from "react";
@@ -49,7 +48,6 @@ import {
   isTerminalStatus,
   mergeRunFiles,
   publishedFilesFromLogs,
-  runFailureMessage,
   runOutcomeText,
   runStatusLineKey,
   visibleLogEntries,
@@ -117,7 +115,6 @@ export function ThreadRunLine({
   spaceId,
   initialFiles,
   phase,
-  errorText,
 }: {
   /** The call the line stands for, when the context panel reveals it by this line. */
   toolCallId?: string | undefined;
@@ -139,8 +136,6 @@ export function ThreadRunLine({
    */
   initialFiles?: ChatRunFile[];
   phase: ToolPhase;
-  /** The launch call's error message, shown under the line whenever the call errored. */
-  errorText?: string;
 }) {
   const anchor = useRevealAnchor(toolCallId, runId);
   const canIn = useCanIn();
@@ -237,11 +232,6 @@ export function ThreadRunLine({
         : current
           ? { id: current.id, text: current.text, log: true }
           : { id: -1, text: runOutcomeText(effectiveStatus, error, t), log: false };
-  // What the short state cannot say, under the line, in full: the run's own failure before the
-  // call's error.
-  const underText = denied
-    ? t("run.noAccess")
-    : (runFailureMessage(effectiveStatus, error) ?? (phase === "error" ? errorText : undefined));
   // The settled outcome, announced once: never the streaming log.
   const outcome = terminal
     ? t(runStatusLineKey(effectiveStatus))
@@ -265,6 +255,11 @@ export function ThreadRunLine({
         control={
           runId && !runDenied ? (
             <ActivityTrigger onClick={() => openThreadItem({ kind: "run", id: runId })}>
+              {name}
+            </ActivityTrigger>
+          ) : launchFailed && toolCallId ? (
+            // No run to open: the call that failed to launch one, and why, in the Tools tab.
+            <ActivityTrigger onClick={() => openThreadItem({ kind: "call", id: toolCallId })}>
               {name}
             </ActivityTrigger>
           ) : (
@@ -306,8 +301,10 @@ export function ThreadRunLine({
             ) : null}
           </>
         }
-        errorText={underText}
       />
+      {denied ? (
+        <p className={`text-muted-foreground text-xs ${UNDER_LINE_CLASS}`}>{t("run.noAccess")}</p>
+      ) : null}
       <span role="status" className="sr-only">
         {outcome}
       </span>

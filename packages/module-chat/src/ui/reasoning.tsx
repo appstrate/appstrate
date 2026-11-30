@@ -13,8 +13,8 @@
  */
 
 import * as React from "react";
-import { useAuiState } from "@assistant-ui/react";
 import { BrainIcon } from "lucide-react";
+import { useAuiState } from "@assistant-ui/react";
 import {
   Collapsible,
   CollapsibleContent,
@@ -124,9 +124,12 @@ export function ReasoningStep({
   );
   const [readerOpen, setReaderOpen] = React.useState<boolean | null>(null);
 
-  if (solo) return <div className={ACTIVITY_DETAIL_CLASS}>{children}</div>;
+  // A group's one reasoning reads under the group's line, aligned on its label: after the spark
+  // while it streams, on the column's edge once settled (the line then has no lead slot).
+  if (solo) return <div className={streaming ? ACTIVITY_DETAIL_CLASS : "pb-2"}>{children}</div>;
   return (
     <Collapsible open={readerOpen ?? streaming} onOpenChange={setReaderOpen}>
+      {/* A step under its group's line: led by its icon, like the calls beside it. */}
       <ActivityLine lead={<BrainIcon aria-hidden />}>
         <CollapsibleTrigger render={<ActivityTrigger />}>
           <ActivityLabel active={streaming}>

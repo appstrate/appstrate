@@ -27,10 +27,11 @@
  *
  * Layout invariant: the card is mounted from the FIRST frame of the initiate
  * tool call (before the auth url exists) and keeps the SAME two-row geometry
- * across every state — preparing (no `authUrl` yet), idle, pending, error
- * (including `errorText` when the initiate call itself failed), expired (the
- * link lapsed unused: no button), and connected.
- * No state may change the card's height: the transcript must never jump.
+ * across every state — preparing (no `authUrl` yet), idle, pending, error,
+ * expired (the link lapsed unused: no button), and connected.
+ * No state may change the card's height: the transcript must never jump. An
+ * initiate call that fails draws no card: its step's cross says so, and the
+ * context panel says why.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -124,7 +125,6 @@ export function OAuthConnectCard({
   packageId,
   toolCallId,
   anchorsCall = false,
-  errorText,
   runStarted = false,
   expiresAt,
   spaceId: callSpaceId,
@@ -141,8 +141,6 @@ export function OAuthConnectCard({
   toolCallId?: string;
   /** The call's own card, revealed by the context panel; not one drawn under its run's. */
   anchorsCall?: boolean;
-  /** Set when the initiate call itself failed (no auth url will ever arrive). */
-  errorText?: string;
   /** The offer came from a run that started without the integration. */
   runStarted?: boolean;
   /** RFC 3339 expiry of the connect session behind `authUrl`. */
@@ -324,8 +322,7 @@ export function OAuthConnectCard({
   };
 
   const connected = phase === "done" || phase === "connected";
-  const initiateFailed = !authUrl && !!errorText;
-  const preparing = !authUrl && !initiateFailed;
+  const preparing = !authUrl;
   // A flow already opened has consumed the link; only an unused one can lapse.
   // Completion listeners stay mounted, so connecting elsewhere still resumes.
   const showExpired = expired && !connected && phase !== "pending";
@@ -341,15 +338,7 @@ export function OAuthConnectCard({
       <div className="flex h-5 items-center gap-2">
         <IntegrationIcon src={meta?.icon} className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate">
-          {sentenceWithName(
-            t,
-            connected
-              ? "connect.connected"
-              : initiateFailed
-                ? "connect.initiateFailed"
-                : "connect.prompt",
-            label,
-          )}
+          {sentenceWithName(t, connected ? "connect.connected" : "connect.prompt", label)}
         </span>
       </div>
       <div className="flex h-9 items-center gap-2">
@@ -358,10 +347,10 @@ export function OAuthConnectCard({
             <CheckIcon className="size-3.5 shrink-0" />
             {t("connect.active")}
           </span>
-        ) : initiateFailed || showExpired ? (
+        ) : showExpired ? (
           <span className="text-destructive flex min-w-0 items-center gap-1 text-xs">
             <AlertTriangleIcon className="size-3.5 shrink-0" />
-            <span className="truncate">{initiateFailed ? errorText : t("connect.expired")}</span>
+            <span className="truncate">{t("connect.expired")}</span>
           </span>
         ) : (
           <>

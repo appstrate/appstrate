@@ -5,12 +5,11 @@
  * that opens it in the context panel (`ThreadCallLine`, `tool-uis.tsx`), the panel's Tools tab
  * holds its detail under the same line (`CallStep`). Presentational: everything comes by props, so
  * it reads no chat host and no assistant-ui state. The line holds the lead, the line's control
- * (label, id), what follows it, and the failure's cross; the failure's message stays under it,
- * muted.
+ * (label, id), what follows it, and the failure's cross. What the failure says is detail: the
+ * context panel holds it, never the line.
  */
 
 import * as React from "react";
-import { cn } from "@appstrate/ui/cn";
 import {
   Collapsible,
   CollapsibleContent,
@@ -37,8 +36,6 @@ interface CallLineFacts {
   trailing?: React.ReactNode;
   /** The call failed: a cross, an image named by `label`, ends the line. */
   failure?: { label: string } | undefined;
-  /** What the failure says, under the line. */
-  errorText?: string | undefined;
 }
 
 /** A call's name in its line's control: its label, shimmering while it runs, then its target. */
@@ -68,21 +65,13 @@ export function CallLine({
   lead,
   trailing,
   failure,
-  errorText,
 }: CallLineFacts & { control: React.ReactNode }) {
   return (
-    <>
-      <ActivityLine lead={lead}>
-        {control}
-        {trailing}
-        {failure ? <FailedGlyph label={failure.label} /> : null}
-      </ActivityLine>
-      {errorText ? (
-        <p className={cn("text-muted-foreground text-xs break-words", UNDER_LINE_CLASS)}>
-          {errorText}
-        </p>
-      ) : null}
-    </>
+    <ActivityLine lead={lead}>
+      {control}
+      {trailing}
+      {failure ? <FailedGlyph label={failure.label} /> : null}
+    </ActivityLine>
   );
 }
 
@@ -104,7 +93,6 @@ export function CallStep({
   running,
   trailing,
   failure,
-  errorText,
   open,
   onOpenChange,
   children,
@@ -116,7 +104,6 @@ export function CallStep({
         lead={lead}
         trailing={trailing}
         failure={failure}
-        errorText={errorText}
         control={
           <CollapsibleTrigger render={<ActivityTrigger />}>
             <CallName label={label} idText={idText} running={running} />

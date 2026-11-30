@@ -2,8 +2,8 @@
 
 /**
  * Bring a tool call's line, or a run's line, into view in the thread, from the context panel: a
- * call's activity group opens (a folded one does not mount its steps; a lone call is the group's
- * line) and the anchored element is ringed while it holds the focus. A run's line is drawn
+ * call's activity group opens (a folded one does not mount its steps) and the anchored element is
+ * ringed while it holds the focus. A run's line is drawn
  * whatever its group's fold, so no group opens for it.
  */
 
