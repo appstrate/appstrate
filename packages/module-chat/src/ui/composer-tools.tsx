@@ -5,8 +5,8 @@
  * tools panel (`ComposerToolsPanel`), and a chip for each setting off its default
  * (`useComposerDepartures`): a chip opens the panel at the level that changes it, its X restores
  * the default. Below `md` ONE "+" at the left of the field opens the same panel, as the chats people
- * already use do: nothing else stays beside the field, a dot on the "+" says a setting is off its
- * default and the panel names it (`ComposerPlusButton`). The panel is one `Popover`: a sheet from
+ * already use do: nothing else stays beside the field, and the panel names each setting off its
+ * default (`ComposerPlusButton`). The panel is one `Popover`: a sheet from
  * the bottom below `md`, by the design system's own rule.
  */
 
@@ -14,6 +14,7 @@ import { useId, useRef, type ReactNode, type Ref } from "react";
 import { ComposerPrimitive } from "@assistant-ui/react";
 import {
   CpuIcon,
+  LayersIcon,
   MapPinIcon,
   PackageIcon,
   PaperclipIcon,
@@ -43,6 +44,7 @@ import { useConversationSkillsContext } from "./use-conversation-skills.ts";
 import { useConversationScope, useSpaceName } from "./conversation-scope.ts";
 import { setPackageAuthoringEnabled } from "./package-authoring-store.ts";
 import { setInlineRunModelEnabled } from "./inline-run-model-store.ts";
+import { setContextAllSpacesEnabled } from "./context-all-spaces-store.ts";
 import { useChatHost } from "./runtime-context.ts";
 import { RemovableChip } from "./removable-chip.tsx";
 import { sentenceWithNode } from "./sentence-with-name.tsx";
@@ -66,35 +68,48 @@ export function ComposerTools({ authorsPackages }: ComposerToolsProps) {
   return (
     <Popover
       open={panel.open}
-      onOpenChange={(open) => (open ? panel.openAt("tools") : panel.close())}
+      onOpenChange={(open, details) => {
+        if (open) return panel.openAt("tools");
+        // A level goes up one level on Escape; the top level closes.
+        if (details.reason === "escape-key" && heading.back) {
+          details.cancel();
+          heading.back.onClick();
+          return;
+        }
+        panel.close();
+      }}
     >
       {/* From `md` up; a phone has the "+". The popover anchors to the whole row. */}
-      <PopoverAnchor asChild>
-        <div className="flex min-w-0 items-center gap-1.5 max-md:hidden">
-          <AttachButton />
-          <PopoverTrigger asChild>
+      {/* A chip's X hands the focus on within this row (`chip-focus.ts`). */}
+      <PopoverAnchor
+        render={
+          <div className="flex min-w-0 items-center gap-1.5 max-md:hidden" data-chip-row="" />
+        }
+      >
+        <AttachButton />
+        <PopoverTrigger
+          render={
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
-              className={cn(COMPOSER_TOOL_CLASS, "relative")}
+              className={COMPOSER_TOOL_CLASS}
               aria-label={t("composer.tools")}
               data-testid="composer-settings-trigger"
-            >
-              <SettingsIcon />
-              {departures.length > 0 && <DepartureDot testId="composer-settings-dot" />}
-            </Button>
-          </PopoverTrigger>
-          {departures.map((departure) => (
-            <DepartureChip
-              key={departure}
-              departure={departure}
-              onOpen={() => panel.openAt(DEPARTURE_LEVEL[departure])}
             />
-          ))}
-        </div>
+          }
+        >
+          <SettingsIcon />
+        </PopoverTrigger>
+        {departures.map((departure) => (
+          <DepartureChip
+            key={departure}
+            departure={departure}
+            onOpen={() => panel.openAt(DEPARTURE_LEVEL[departure])}
+          />
+        ))}
       </PopoverAnchor>
-      <ComposerPlusButton ref={plus} authorsPackages={authorsPackages} />
+      <ComposerPlusButton ref={plus} />
       <PopoverContent
         side="top"
         align="start"
@@ -102,20 +117,10 @@ export function ComposerTools({ authorsPackages }: ComposerToolsProps) {
         collisionPadding={12}
         aria-labelledby={titleId}
         data-testid="composer-panel"
-        // A level goes up one level on Escape; the top level closes.
-        onEscapeKeyDown={(event) => {
-          if (!heading.back) return;
-          event.preventDefault();
-          heading.back.onClick();
-        }}
         // Closing returns focus to the opener on screen: the "+" below `md`, where the
         // registered trigger (the settings button) is hidden.
-        onCloseAutoFocus={(event) => {
-          if (!plus.current?.offsetParent) return;
-          event.preventDefault();
-          plus.current.focus();
-        }}
-        className="flex max-h-[min(32rem,var(--radix-popover-content-available-height))] w-[min(22rem,calc(100vw-1.5rem))] flex-col overflow-hidden p-0"
+        finalFocus={() => (plus.current?.offsetParent ? plus.current : true)}
+        className="flex max-h-[min(32rem,var(--available-height))] w-[min(22rem,calc(100vw-1.5rem))] flex-col overflow-hidden p-0"
       >
         <MenuHeading back={heading.back}>
           <p id={titleId} className={MENU_TITLE_CLASS}>
@@ -172,6 +177,21 @@ function DepartureChip({
         {t("composer.inlineRunModelChip")}
       </RemovableChip>
     );
+  if (departure === "contextAllSpacesOff")
+    return (
+      <RemovableChip
+        icon={<LayersIcon />}
+        open={{
+          onClick: onOpen,
+          label: t("composer.contextAllSpacesOff"),
+          testId: "composer-context-all-spaces-off-chip",
+        }}
+        removeLabel={t("composer.contextAllSpacesOff.undo")}
+        onRemove={() => setContextAllSpacesEnabled(true)}
+      >
+        {t("composer.contextAllSpacesOff")}
+      </RemovableChip>
+    );
   if (departure === "limit")
     return (
       <RemovableChip
@@ -221,9 +241,11 @@ function AttachButton() {
   if ("spaceId" in attachTarget) {
     return (
       <Tooltip>
-        <TooltipTrigger asChild>
-          <ComposerPrimitive.AddAttachment asChild>{button}</ComposerPrimitive.AddAttachment>
-        </TooltipTrigger>
+        <TooltipTrigger
+          render={
+            <ComposerPrimitive.AddAttachment asChild>{button}</ComposerPrimitive.AddAttachment>
+          }
+        />
         <TooltipContent side="top" className="max-w-64 text-xs">
           {t("composer.attachHint")}
         </TooltipContent>
@@ -233,11 +255,9 @@ function AttachButton() {
   const reason = t(attachUnavailableKey(attachTarget.unavailable));
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <span tabIndex={0} className="inline-flex shrink-0">
-          {button}
-          <span className="sr-only">{reason}</span>
-        </span>
+      <TooltipTrigger render={<span tabIndex={0} className="inline-flex shrink-0" />}>
+        {button}
+        <span className="sr-only">{reason}</span>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-64 text-xs">
         {reason}
@@ -246,35 +266,17 @@ function AttachButton() {
   );
 }
 
-/** The dot on the panel's opener while a setting departs from its default. */
-function DepartureDot({ testId }: { testId: string }) {
-  return (
-    <span
-      aria-hidden
-      data-testid={testId}
-      className="bg-primary ring-card desktop-pointer:top-1 desktop-pointer:right-1 absolute top-1.5 right-1.5 size-2 rounded-full ring-2"
-    />
-  );
-}
-
 /** The phone's opener of the panel, at the left of the field. */
-function ComposerPlusButton({
-  ref,
-  authorsPackages,
-}: {
-  ref: Ref<HTMLButtonElement>;
-  authorsPackages: boolean;
-}) {
+function ComposerPlusButton({ ref }: { ref: Ref<HTMLButtonElement> }) {
   const { t } = useChatHost();
   const panel = useComposerPanel();
-  const departed = useComposerDepartures(authorsPackages).length > 0;
   return (
     <Button
       ref={ref}
       type="button"
       variant="ghost"
       size="icon-sm"
-      className={cn(COMPOSER_TOOL_CLASS, "relative md:hidden")}
+      className={cn(COMPOSER_TOOL_CLASS, "md:hidden")}
       aria-label={t("composer.tools")}
       aria-haspopup="dialog"
       aria-expanded={panel.open}
@@ -282,7 +284,6 @@ function ComposerPlusButton({
       onClick={() => panel.openAt("tools")}
     >
       <PlusIcon />
-      {departed && <DepartureDot testId="composer-plus-dot" />}
     </Button>
   );
 }

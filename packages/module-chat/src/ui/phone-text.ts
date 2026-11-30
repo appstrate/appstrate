@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// A landscape phone can cross md. Keep both editable fields at 1rem at every width.
+// A landscape phone can cross md. Editable fields stay at 1rem on touch (iOS zooms into smaller
+// ones): their font size follows the pointer, never the width. The composer and the user's bubble
+// share one size.
 
 /** The composer's Lexical editor, styled through the library's `aui-lexical-*` classes. */
 export const COMPOSER_INPUT_CLASS =
-  "relative max-h-40 w-full overflow-y-auto px-0 text-base [&_.aui-lexical-input]:min-h-11 desktop-pointer:[&_.aui-lexical-input]:min-h-9 [&_.aui-lexical-input]:py-2.5 md:[&_.aui-lexical-input]:py-1 [&_.aui-lexical-input]:break-words [&_.aui-lexical-input]:whitespace-pre-wrap [&_.aui-lexical-input]:outline-none";
+  "relative max-h-40 w-full overflow-y-auto px-0 text-base desktop-pointer:text-sm [&_.aui-lexical-input]:min-h-11 desktop-pointer:[&_.aui-lexical-input]:min-h-9 [&_.aui-lexical-input]:py-2.5 md:[&_.aui-lexical-input]:py-1 [&_.aui-lexical-input]:break-words [&_.aui-lexical-input]:whitespace-pre-wrap [&_.aui-lexical-input]:outline-none";
 
 /** The field's placeholder, laid over the editor's first line (`ComposerPlaceholder`). */
 export const COMPOSER_PLACEHOLDER_CLASS =
-  "text-muted-foreground pointer-events-none absolute inset-x-0 top-2.5 truncate text-base md:top-1";
+  "text-muted-foreground pointer-events-none absolute inset-x-0 top-2.5 truncate text-base desktop-pointer:text-sm md:top-1";
 
 /** Running text a phone reads (a hint, a state, a message): 16 px, the dense size from `md`. */
 export const READING_TEXT_CLASS = "text-base md:text-sm";
@@ -41,26 +43,51 @@ export const COMPOSER_SEND_CLASS = "flex shrink-0 items-center gap-2 md-short:or
 export const COMPOSER_TOOLS_CLASS = "min-w-0 flex-1 max-md:flex-none md-short:basis-full";
 
 /** "New conversation" in the sidebar: a row aligned left like the conversations below it on a phone. */
-export const NEW_CONVERSATION_CLASS = "max-md:justify-start max-md:gap-3 max-md:font-medium";
+export const NEW_CONVERSATION_CLASS =
+  "max-md:justify-start max-md:gap-3 max-md:font-medium desktop-pointer:pr-9 pr-12";
 
-/** The conversation search field of the sidebar (a filled field below `md`, 44 px tall there). */
+/** The phone's « new conversation » icon, in a round tile as the rows below it have theirs. */
+export const NEW_CONVERSATION_ICON_CLASS =
+  "max-md:bg-sidebar-accent max-md:flex max-md:size-8 max-md:items-center max-md:justify-center max-md:rounded-full md:contents";
+
+/** The search toggle, beside « new conversation »: the row's height, hidden on the icon rail. */
+export const SEARCH_TOGGLE_CLASS =
+  "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent desktop-pointer:size-8 flex size-11 items-center justify-center rounded-md group-data-[collapsible=icon]:hidden [&>svg]:size-5 desktop-pointer:[&>svg]:size-4";
+
+/** The conversation search field of the sidebar: a filled field, the rows' height. */
 export const SEARCH_INPUT_CLASS =
-  "pr-9 pl-7 text-base max-md:h-11 max-md:rounded-xl max-md:border-0 max-md:bg-muted max-md:focus-visible:ring-0 max-md:focus-visible:ring-offset-0 max-md:pl-10 max-md:shadow-none md:h-8 md:pr-7 md:py-0 md:text-base [&::-webkit-search-cancel-button]:hidden";
+  "bg-muted desktop-pointer:h-8 desktop-pointer:pl-7 desktop-pointer:pr-7 h-11 rounded-xl border-0 pr-12 pl-10 text-base shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 md:text-base [&::-webkit-search-cancel-button]:hidden";
 
-/** The user's bubble. */
+/** The user's bubble: the composer's size, so a message keeps its size when sent. */
 export const USER_MESSAGE_CLASS =
-  "bg-card text-foreground max-w-[80%] rounded-2xl border px-4 py-2 text-base whitespace-pre-wrap shadow-sm md:text-sm";
+  "bg-card text-foreground max-w-[80%] rounded-2xl border px-4 py-2 text-base desktop-pointer:text-sm whitespace-pre-wrap shadow-sm";
 
-/** The assistant's turn (the markdown renderer sizes its own prose: `MARKDOWN_PROSE_CLASS`). */
-export const ASSISTANT_MESSAGE_CLASS = "text-foreground text-base leading-relaxed md:text-sm";
+/**
+ * The assistant's turn, sized like the user's bubble: by pointer (the markdown sizes its own
+ * prose: `MARKDOWN_PROSE_CLASS`).
+ */
+export const ASSISTANT_MESSAGE_CLASS =
+  "text-foreground text-base desktop-pointer:text-sm leading-relaxed";
 
-/** Rendered markdown: the body, inline code and code blocks follow the message size. */
+/** Rendered markdown: the body, inline code and code blocks follow the message size, by pointer. */
 export const MARKDOWN_PROSE_CLASS =
-  "prose prose-base md:prose-sm dark:prose-invert max-w-none break-words [&_code]:text-[0.85em] [&_pre>code]:text-[1em] [&_pre]:rounded-md [&_pre]:p-3 [&_pre]:text-sm md:[&_pre]:text-xs";
+  "prose prose-base desktop-pointer:prose-sm dark:prose-invert max-w-none break-words [&_code]:text-[0.85em] [&_pre>code]:text-[1em] [&_pre]:rounded-md [&_pre]:p-3 [&_pre]:text-sm desktop-pointer:[&_pre]:text-xs";
 
-/** The transcript scroller: it keeps its scroll to itself (no rubber-band or pull-to-refresh of the page). */
-export const THREAD_VIEWPORT_CLASS =
-  "relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto overscroll-contain px-4 pt-6";
+/**
+ * The conversation's side padding. The host's context panel floats over the thread's right side and
+ * publishes the width it takes as `--chat-context-inset` (unset while it is closed): the thread keeps
+ * its full width, so its scrollbar stays at the window's right edge, and reserves that width on its
+ * right, so the column stays centered in what the panel leaves.
+ */
+export const THREAD_SIDE_PADDING_CLASS =
+  "pl-4 pr-[calc(1rem+var(--chat-context-inset,0px))] duration-base ease-surface transition-[padding]";
+
+/**
+ * The transcript scroller: it keeps its scroll to itself (no rubber-band or pull-to-refresh of the
+ * page). Its content box is the room the messages' column has: the `thread` container its lines
+ * size against.
+ */
+export const THREAD_VIEWPORT_CLASS = `@container/thread relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto overscroll-contain pt-6 ${THREAD_SIDE_PADDING_CLASS}`;
 
 /** The sticky footer holding the composer; `group/footer` lets the disclaimer react to the focus. */
 export const THREAD_FOOTER_CLASS =

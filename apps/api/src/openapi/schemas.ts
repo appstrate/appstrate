@@ -2,19 +2,26 @@
 
 import { MODEL_ERROR_CATEGORIES, MODEL_ERROR_REASONS } from "@appstrate/core/model-error";
 import {
+  MODEL_CONFIG_PROVIDED_BY,
+  orgOfferModeValues,
   orgRoleEnum,
   packageSourceValues,
   packageTypeValues,
   runOriginValues,
   scheduleDisabledReasonValues,
 } from "@appstrate/db/schema";
-import { MODEL_BINDINGS, MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-payer";
+import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-payer";
 import { runStatusValues } from "@appstrate/core/run-status";
+import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
 import {
   RUN_AND_WAIT_RESUME_INSTRUCTION,
   RUN_RESULT_INLINE_MAX_BYTES,
 } from "@appstrate/core/run-and-wait-client";
-import { SPACE_ROLE_PRESETS, SPACE_VISIBILITIES } from "@appstrate/core/permissions";
+import {
+  SPACE_ROLE_ID_REGEX,
+  SPACE_ROLE_PRESETS,
+  SPACE_VISIBILITIES,
+} from "@appstrate/core/permissions";
 import { MODEL_INPUT_MODALITIES } from "@appstrate/core/module";
 import {
   MODEL_REASONING_LEVELS,
@@ -43,6 +50,7 @@ import {
   OVERRIDE_REFUSAL_CODES,
 } from "@appstrate/core/integration";
 import {
+  connectionActionsSchema,
   connectionIdSetJsonSchema,
   connectionScopeSchema,
   originSpaceIdSchema,
@@ -53,13 +61,38 @@ import {
 } from "./paths/integrations.ts";
 
 const ORG_ROLES = [...orgRoleEnum.enumValues];
+const MODEL_CONFIG_CONNECTION_STATES = [
+  "active",
+  "needs_reconnection",
+  "suspended",
+  "none",
+] as const;
 
-/**
- * Prefix a custom space-role id carries. Only the prefix is published: the
- * server's full `srl_`+UUID rule is stricter, and a spec that pinned it would
- * turn a server-side id-shape change into a client-side break.
- */
-export const SPACE_ROLE_ID_PATTERN = "^srl_";
+/** Custom space-role id pattern, the server's own `srl_`+UUID rule. */
+export const SPACE_ROLE_ID_PATTERN = SPACE_ROLE_ID_REGEX.source;
+
+/** The wire reference to one space role: exactly one of `preset_role` / `custom_role_id`, never a bare string. */
+export const SPACE_ROLE_REFERENCE_ONE_OF = [
+  {
+    type: "object",
+    required: ["preset_role"],
+    properties: { preset_role: { type: "string", enum: [...SPACE_ROLE_PRESETS] } },
+    additionalProperties: false,
+  },
+  {
+    type: "object",
+    required: ["custom_role_id"],
+    properties: { custom_role_id: { type: "string", pattern: SPACE_ROLE_ID_PATTERN } },
+    additionalProperties: false,
+  },
+];
+
+/** A role as responses serve it: the reference plus the role's display `name` (a preset's is its key). */
+const SPACE_ROLE_NAMED_REFERENCE_ONE_OF = SPACE_ROLE_REFERENCE_ONE_OF.map((ref) => ({
+  ...ref,
+  required: [...ref.required, "name"],
+  properties: { ...ref.properties, name: { type: "string" } },
+}));
 
 const TOKEN_USAGE_COUNTER_PROPERTIES = Object.fromEntries(
   TOKEN_USAGE_COUNTERS.map((counter) => [counter, { type: "integer", minimum: 0 }]),
@@ -77,8 +110,7 @@ const TOKEN_USAGE_COUNTER_PROPERTIES = Object.fromEntries(
  * Closing the shared component would publish that read as a promise the server
  * does not keep. Sharing the PROPERTIES instead is what keeps the two halves
  * from drifting on the descriptions. The READ is parsed through
- * `orgSettingsReadSchema`, so the read-side defaults (`personal_model_credentials`)
- * are present on every read.
+ * `orgSettingsReadSchema`.
  */
 /**
  * The `via` / `state` / `shared_by` group of a placement, on `PackagePlacement`
@@ -96,7 +128,7 @@ const PACKAGE_PLACEMENT_STATE_PROPERTIES = {
     type: "string",
     enum: ["active", "inactive", "none"],
     description:
-      "Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model, proxy and input settings are kept. `none`: no row here, the deployment's default is off and the package is not offered to the organization. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration membership of this deployment's offered set (`SYSTEM_INTEGRATIONS`), so a system integration the deployment does not offer reads `none` — unless the package is offered to the organization, which activates it.",
+      "Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model, proxy and input settings are kept. `none`: no row here and the deployment's default is off — the package is not offered to the organization, or offered as `available` and not yet switched on here. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration membership of this deployment's offered set (`SYSTEM_INTEGRATIONS`), so a system integration the deployment does not offer reads `none` — unless the package is offered to the organization as `on_by_default`, which activates it.",
   },
   shared_by: {
     type: ["object", "null"],
@@ -137,7 +169,7 @@ const PACKAGE_HOME_PROPERTIES = {
   home_shareable: {
     type: "boolean",
     description:
-      "Whether THIS caller holds the package type's `share` in its home space — the exact predicate every act that widens the audience enforces: the share and the audience listing (`/shares`), plus the activation that has to create the placement first (`POST /api/spaces/{id}/packages` on a package this space does not yet hold). A withdrawal (`DELETE …/shares/{target}`) accepts it too, or the target space's `deactivate` grant. Activating an ALREADY-placed package asks for no `share`. `share` decides who runs the package with whose credentials, so it is granted by the `admin` and `builder` presets and carried by no API key; a custom role may hold it without `write`, or `write` without it.",
+      "Whether THIS caller holds the package type's `share` in its home space — the exact predicate every act that widens the audience enforces: the share and the audience listing (`/shares`), plus the activation that has to create the placement first (`POST /api/spaces/{id}/packages` on a package this space does not yet hold). A withdrawal (`DELETE …/shares/{spaceId}`) accepts it too, or the target space's `deactivate` grant. Activating an ALREADY-placed package asks for no `share`. `share` decides who runs the package with whose credentials, so it is granted by the `admin` and `builder` presets and carried by no API key; a custom role may hold it without `write`, or `write` without it.",
   },
 } as const;
 
@@ -201,16 +233,10 @@ export const ORG_SETTINGS_PROPERTIES = {
     description:
       "When true, org-level (dashboard) OAuth clients can be created and the SSO tab is exposed in the org settings UI. Defaults to false — most orgs only need space-level SSO for their end-users.",
   },
-  personal_model_credentials: {
-    type: "boolean",
-    description:
-      "Whether members may bring personal model credentials. Defaults to true. When false, adding one (`owner_type: user` on `POST /api/model-provider-credentials` or on `POST /api/model-providers-oauth/pairing`) answers `403 personal_model_credentials_disabled`, and the personal credentials that already exist serve nothing: a model the organization leaves unbound is refused (`409 model_credential_required`), and a run on one is refused at its next call. Always present on read; optional on PATCH.",
-  },
   personal_space_role: {
-    type: "string",
-    enum: ["admin", "operator"],
+    oneOf: SPACE_ROLE_REFERENCE_ONE_OF,
     description:
-      "The role an organization MEMBER holds in their own personal space. Defaults to `admin`. `operator` caps it: the member runs published, active agents (a plain launch without a published version returns `404 no_published_version`). An explicit draft launch requires write access in the package’s home space (`403 draft_not_writable` otherwise). Existing schedules keep their previously authorized draft selectors. The member activates and deactivates packages, connects integrations, and can still delete the agents, skills, integrations and schedules they already have there (`agents:delete`, `skills:delete`, `integrations:delete`, `schedules:delete`), but can no longer create, edit, publish, share, configure or compose an inline run, nor rename the space. Owners and admins keep `admin` in their own personal space and a guest stays `operator`. Computed on every request: switching it back restores `admin` with no other write. Always present on read; optional on PATCH.",
+      "The role an organization member or guest holds by default in their own personal space, as a role reference: `{ preset_role }` (`admin`, `builder`, `operator`, `runner`, `viewer`) or `{ custom_role_id }` (the id of one of this organization's custom space roles, `srl_…`). Defaults to `{ preset_role: \"admin\" }`. On write, a custom id that is not a role of this organization answers `404 not_found`; while a custom role is named here it cannot be deleted (`409 role_in_use` with `org_default: true`). A member holds the role chosen (this default, or their own override) plus `agents:delete`, `skills:delete`, `integrations:delete` and `schedules:delete` short of `admin`, so the member can still remove what they already have. Below `admin` the member loses what the role withholds — e.g. without `agents:write` no create, edit or inline run (`403 inline_run_not_allowed_in_space`); a plain launch runs the published version (`404 no_published_version` without one) and an explicit draft launch requires write access in the package's home space (`403 draft_not_writable`). Existing schedules keep their previously authorized draft selectors. Owners and admins always hold `admin` in their own personal space. A guest takes this default too, always capped to `operator`: the permissions of the chosen role that `operator` also grants, plus the deletes above. A default broader than `operator` (`admin`, `builder`) gives a guest `operator`; a narrower one (`viewer`, `runner`) gives the guest that role as it is; a custom role gives the guest that role restricted to what `operator` grants. Restricting the default never gives a guest more. A member's or guest's own override (`PUT /api/orgs/{orgId}/members/{userId}/personal-space-role`) wins over this default. Computed on every request: changing it takes effect with no other write. Always present on read; optional on PATCH.",
   },
 };
 
@@ -552,24 +578,6 @@ export const schemas = {
       },
     ],
   },
-  ScheduleIdsProblem: {
-    description:
-      "A problem that may name schedules. On `model_scheduled` — the write would leave enabled schedules running a model served only by each member's own credential, which a schedule has none of — `schedule_ids` lists them. A schedule's effective model is its `model_id_override`, else its agent's model in its space, else the organization default. Change those schedules' model, or bind the model to an organization credential.",
-    allOf: [
-      { $ref: "#/components/schemas/ProblemDetail" },
-      {
-        type: "object",
-        properties: {
-          schedule_ids: {
-            type: "array",
-            items: { type: "string" },
-            description:
-              "On `model_scheduled`: the enabled schedules the write would leave on that model.",
-          },
-        },
-      },
-    ],
-  },
   MissingIntegrationConnectionProblem: {
     description:
       "`missing_integration_connection`: one `errors[]` item per integration that blocks the launch (`field: integrations.<id>`).",
@@ -678,21 +686,21 @@ export const schemas = {
       warnings: {
         type: "array",
         description:
-          "Always present. When the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it.",
+          "Always present. On an organization offer of an AGENT (`PUT …/org-offer`): one item per integration it declares that is neither offered to the organization nor active by default (`code: integration_not_offered`), `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it.",
         items: { $ref: "#/components/schemas/ActivationWarning" },
       },
     },
   },
   ActivationWarning: {
     description:
-      "A declared integration of the agent that is not active in the space, in the launch `warnings[]` vocabulary (`field: integrations.<id>`, `code: integration_not_active`). `required: true` — a launch of the agent in this space is refused (`409`, `errors[].code: integration_not_active`) until the integration is activated there; `false` — runs start without it (the launch `warnings[]` item).",
+      "A declared integration of the agent that is not active in the space (`code: integration_not_active`) or, on an organization offer, not offered to the organization (`code: integration_not_offered`), in the launch `warnings[]` vocabulary (`field: integrations.<id>`). `required: true` — a launch of the agent in this space is refused (`409`, `errors[].code: integration_not_active`) until the integration is activated there; `false` — runs start without it (the launch `warnings[]` item).",
     allOf: [
       { $ref: "#/components/schemas/ResolutionFieldError" },
       {
         type: "object",
         required: ["required"],
         properties: {
-          code: { type: "string", enum: ["integration_not_active"] },
+          code: { type: "string", enum: ["integration_not_active", "integration_not_offered"] },
           required: {
             type: "boolean",
             description: "Whether the agent declares the integration `required`.",
@@ -874,7 +882,7 @@ export const schemas = {
   SpacePackage: {
     type: "object",
     description:
-      "A package PLACED in a space, with `enabled` and its model/proxy overrides. The row survives deactivation — every setting on it is kept — and goes away only when the placement behind it is withdrawn: the share is revoked (`DELETE /api/packages/{scope}/{name}/shares/{target}`), or the package's home moves out of the space with `keep_in_previous_home: false`. It carries no version: outside its home space a package runs its latest published version, and its draft runs for whoever can write it.",
+      "A package PLACED in a space, with `enabled` and its model/proxy overrides. The row survives deactivation — every setting on it is kept — and goes away only when the placement behind it is withdrawn: the share is revoked (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`), or the package's home moves out of the space with `keep_in_previous_home: false`. It carries no version: outside its home space a package runs its latest published version, and its draft runs for whoever can write it.",
     // The spacePackageSelect projection emits every field unconditionally
     // (package_type/package_source come from the join). `object` is spec-only
     // (not on the SpacePackage shared type). Stored input values and their locks
@@ -926,7 +934,7 @@ export const schemas = {
   OrgSettings: {
     type: "object",
     description: "Organization settings (extensible)",
-    required: ["personal_model_credentials", "personal_space_role"],
+    required: ["personal_space_role"],
     properties: ORG_SETTINGS_PROPERTIES,
   },
   ProfileBatchItem: {
@@ -1009,6 +1017,16 @@ export const schemas = {
           "The spaces this member reaches, among those whose member list the caller may read (`GET /api/spaces/{id}/members`'s own rule, per space: `space-members:read` there for explicit members, plus `members:read` for implicit ones). A credential pinned to a space reads that space only. Ordered as `GET /api/spaces` lists them.",
         items: { $ref: "#/components/schemas/OrgMemberSpace" },
       },
+      personal_space_role: {
+        description:
+          "The member's own role in their personal space, overriding the organization's `personal_space_role` (set with `PUT /api/orgs/{orgId}/members/{userId}/personal-space-role`). `null` means only \"no override\": the member follows the organization default (`personal_space_default_role`). An owner or admin cannot have one (`null`): they hold `admin` there. Omitted when the caller lacks `members:change-role`: only a caller who may change it reads it.",
+        oneOf: [{ type: "null" }, ...SPACE_ROLE_REFERENCE_ONE_OF],
+      },
+      personal_space_default_role: {
+        description:
+          "The role this member would hold in their own personal space by the organization's `personal_space_role` default alone, without any override of their own and with the guest cap applied: `admin` for an owner or admin, `operator` for a guest under a default broader than `operator`. A role reference (`preset_role` or `custom_role_id`) plus its display `name`. Omitted when the caller lacks `members:change-role`, alongside `personal_space_role`. The platform's delete permissions held on top of the role are not part of it.",
+        oneOf: SPACE_ROLE_NAMED_REFERENCE_ONE_OF,
+      },
     },
   },
   OrgMemberSpace: {
@@ -1024,13 +1042,7 @@ export const schemas = {
           "How the member reaches the space: an explicit row, their org role (owner/admin), or the open space's default.",
       },
       role: {
-        type: ["object", "null"],
-        required: ["kind", "key", "name"],
-        properties: {
-          kind: { type: "string", enum: ["preset", "custom"] },
-          key: { type: "string" },
-          name: { type: "string" },
-        },
+        oneOf: [{ type: "null" }, ...SPACE_ROLE_NAMED_REFERENCE_ONE_OF],
       },
     },
   },
@@ -1677,6 +1689,7 @@ export const schemas = {
       "end_user_name",
       "api_key_name",
       "schedule_name",
+      "model_connection_label",
       "connections_used",
       "integrations_unbound",
       "package_ephemeral",
@@ -1856,6 +1869,11 @@ export const schemas = {
       schedule_name: {
         type: ["string", "null"],
         description: "Name of the schedule that triggered the run",
+      },
+      model_connection_label: {
+        type: ["string", "null"],
+        description:
+          "Name of the model connection the run was launched on (`modelCredentialId`). `null` for a built-in or aliased model, and once that connection is deleted. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended.",
       },
       runner_name: {
         type: ["string", "null"],
@@ -2077,7 +2095,7 @@ export const schemas = {
         type: ["string", "null"],
         enum: [...scheduleDisabledReasonValues, null],
         description:
-          "The system act that disabled the schedule; `null` while `enabled` is true and when a write switched it off (`PATCH` with `enabled: false`). `actor_invalid`: a fire found its actor can no longer run agents in this space. `actor_left_org`: its member actor left or was removed from the organization. `connection_deleted`: a connection its `connection_overrides` named was deleted. On the schedule of the connection's owner, that emptied the integration's set, whose key is dropped — re-enabling resolves that integration through the rest of the cascade, so re-check `connection_overrides` first. On another actor's schedule the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. It also marks a schedule of the connection's owner whose member pin, emptied by the delete and removed, alone named an integration's set. `connection_unshared`: a connection another actor owns, which its `connection_overrides` named, stopped being shared; the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. `connection_set_unnamed`: a pin or an org default was removed, and nothing names an integration's set for its fire any more — or an imposed set (an admin pin, an enforced org default, or that enforcement) was removed while the schedule's own `connection_overrides` set strictly narrowed it (only connections of it, fewer than it holds, `[]` included), which added nothing under it and would bind fewer connections as written without it; re-enabling goes through the schedule write rule (the `POST`/`PATCH` of a schedule). `connection_choice_invalid`: a fire was refused over the schedule's own connection choice, one the schedule write refuses too — a set left to choose (`must_choose_connection`), or a `connection_overrides` set naming a connection its actor cannot reach (`override_connection_unavailable`), falling outside an admin pin closed to additions or an enforced org default (`override_outranked`), binding a floor plus additions above the per-integration cap (`connection_set_too_large`), binding a connection on an auth that serves none of the selected tools (`auth_serves_no_selected_tool`) or empty for an integration the agent requires (`required_integration_unbound`). The schedule stays disabled even when the cause is reverted elsewhere; re-enabling goes through that write rule, which judges the choice again. `package_removed`: the agent's placement in the space was withdrawn (`DELETE /api/packages/{scope}/{name}/shares/{target}`, or a home move leaving the space); re-enabling it fails every fire until the agent is placed there again. Cleared by re-enabling.",
+          "The system act that disabled the schedule; `null` while `enabled` is true and when a write switched it off (`PATCH` with `enabled: false`). `actor_invalid`: a fire found its actor can no longer run agents in this space. `actor_left_org`: its member actor left or was removed from the organization. `connection_deleted`: a connection its `connection_overrides` named was deleted. On the schedule of the connection's owner, that emptied the integration's set, whose key is dropped — re-enabling resolves that integration through the rest of the cascade, so re-check `connection_overrides` first. On another actor's schedule the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. It also marks a schedule of the connection's owner whose member pin, emptied by the delete and removed, alone named an integration's set. `connection_unshared`: a connection another actor owns, which its `connection_overrides` named, stopped being shared; the overrides keep the id: while the connection stays unreachable, re-enabling requires a new choice. `connection_set_unnamed`: a pin or an org default was removed, and nothing names an integration's set for its fire any more — or an imposed set (an admin pin, an enforced org default, or that enforcement) was removed while the schedule's own `connection_overrides` set strictly narrowed it (only connections of it, fewer than it holds, `[]` included), which added nothing under it and would bind fewer connections as written without it; re-enabling goes through the schedule write rule (the `POST`/`PATCH` of a schedule). `connection_choice_invalid`: a fire was refused over the schedule's own connection choice, one the schedule write refuses too — a set left to choose (`must_choose_connection`), or a `connection_overrides` set naming a connection its actor cannot reach (`override_connection_unavailable`), falling outside an admin pin closed to additions or an enforced org default (`override_outranked`), binding a floor plus additions above the per-integration cap (`connection_set_too_large`), binding a connection on an auth that serves none of the selected tools (`auth_serves_no_selected_tool`) or empty for an integration the agent requires (`required_integration_unbound`). The schedule stays disabled even when the cause is reverted elsewhere; re-enabling goes through that write rule, which judges the choice again. `package_removed`: the agent's placement in the space was withdrawn (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`, or a home move leaving the space); re-enabling it fails every fire until the agent is placed there again. Cleared by re-enabling.",
       },
       cron_expression: { type: "string" },
       timezone: { type: "string" },
@@ -2301,8 +2319,8 @@ export const schemas = {
       "owner_id",
       "owner_name",
       "allowed_actions",
-      "bindable",
-      "referencing_model_count",
+      "config_id",
+      "suspended",
       "serves_model_ids",
       "created_by",
       "createdAt",
@@ -2330,6 +2348,13 @@ export const schemas = {
       },
       oauth_email: { type: ["string", "null"] },
       needs_reconnection: { type: "boolean" },
+      ...NEEDS_RECONNECTION_RECORD_PROPERTIES,
+      needs_reconnection_cause: {
+        ...NEEDS_RECONNECTION_RECORD_PROPERTIES.needs_reconnection_cause,
+        description:
+          NEEDS_RECONNECTION_RECORD_PROPERTIES.needs_reconnection_cause.description +
+          " A credential whose stored secret cannot be decrypted reads `credentials_undecryptable`, derived rather than stored, with `needs_reconnection_at` `null`.",
+      },
       owner_type: {
         type: "string",
         enum: [...MODEL_CREDENTIAL_OWNERS],
@@ -2348,26 +2373,112 @@ export const schemas = {
         type: "array",
         items: { type: "string", enum: ["edit", "delete", "test", "reconnect"] },
         description:
-          "The actions the caller may take on this credential, computed for the caller. A built-in credential allows only `test`, to a caller holding `model-provider-credentials:read`. An organization credential allows `edit` to a `model-provider-credentials:write` holder, `delete` to a `model-provider-credentials:delete` holder, and `test` to a `model-provider-credentials:read` holder. A personal credential allows `edit` to its owner holding `model-provider-credentials:connect` or `model-provider-credentials:write`; `delete` to its owner holding `model-provider-credentials:connect`, or to any `model-provider-credentials:delete` holder; and, while the organization allows personal model credentials, `test` to its owner holding `model-provider-credentials:connect` or `model-provider-credentials:read`. An OAuth credential also allows `reconnect` (re-pairing it in place, `POST /api/model-providers-oauth/pairing` with `credentialId`) to whoever it allows `edit`, a personal one only while the organization allows personal model credentials, whether or not it needs reconnection (`needs_reconnection`).",
+          "The actions the caller may take on this credential, computed for the caller. A built-in credential allows only `test`, to a caller holding `model-provider-credentials:read`. An organization credential allows `edit` to a `model-provider-credentials:write` holder, `delete` to a `model-provider-credentials:delete` holder, and `test` to a `model-provider-credentials:read` holder. A personal credential allows `edit` to its owner holding `model-provider-credentials:connect` or `model-provider-credentials:write`; `delete` to its owner holding `model-provider-credentials:connect`, or to any `model-provider-credentials:delete` holder; and `test` to its owner holding `model-provider-credentials:connect` or `model-provider-credentials:read`. An OAuth credential also allows `reconnect` (re-pairing it in place, `POST /api/model-providers-oauth/pairing` with `credentialId`) to whoever it allows `edit`, whether or not it needs reconnection (`needs_reconnection`). One side serves a model configuration (`provided_by`): a credential of the other side (an organization credential of a `members` configuration, a personal one of an `organization` configuration) serves nothing, and allows at most `edit` and `delete`, never `test` or `reconnect`.",
       },
-      bindable: {
+      config_id: {
+        type: ["string", "null"],
+        format: "uuid",
+        description:
+          "The model configuration this connection serves (`GET /api/model-configs`); `null` for a built-in credential.",
+      },
+      suspended: {
         type: "boolean",
         description:
-          "Whether an organization model may be bound to this credential: `true` for an organization credential (API key or subscription), `false` for a personal or a built-in one.",
-      },
-      referencing_model_count: {
-        type: "integer",
-        minimum: 0,
-        description:
-          "Number of organization model rows bound to this credential, including disabled models. A positive count prevents deletion (409 credential_in_use). Personal and built-in credentials have no such bindings.",
+          "Set aside by whoever may `edit` it (`PATCH` with `suspended`): it serves no call and the next connection of its configuration does, until it is resumed. Its secret stays stored and refreshed, and `test` still reaches it. Always `false` on a built-in credential.",
       },
       serves_model_ids: {
         type: "array",
         items: { type: "string" },
         description:
-          "On a personal credential, the ids of the organization models left to members' own credentials (`binding: user`) that it pays for — the same service, or a subscription offering the model on its API. `[]` on an organization or built-in credential: its models name it in `credentialId`.",
+          "The ids of its configuration's models this connection can serve (its offer: a gateway serves any id, a subscription its catalog's). `[]` on a built-in credential and on a suspended one.",
       },
       created_by: { type: ["string", "null"] },
+      createdAt: { type: "string", format: "date-time" },
+      updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  ModelConfig: {
+    type: "object",
+    required: [
+      "id",
+      "provider_id",
+      "provider_name",
+      "label",
+      "base_url",
+      "provided_by",
+      "accepts",
+      "org_connection",
+      "own_connection",
+      "personal_connection_count",
+      "pinned_agent_count",
+      "pinned_schedule_count",
+      "model_count",
+      "createdAt",
+      "updatedAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      provider_id: {
+        type: "string",
+        description:
+          "The family's representative provider (`anthropic` serves Anthropic keys and Claude Code subscriptions), or the gateway provider.",
+      },
+      provider_name: { type: ["string", "null"] },
+      label: { type: "string" },
+      base_url: {
+        type: ["string", "null"],
+        description: "The endpoint of a gateway configuration; `null` for a catalog provider.",
+      },
+      provided_by: {
+        type: "string",
+        enum: [...MODEL_CONFIG_PROVIDED_BY],
+        description:
+          "Whose connections serve its models. `organization` — the organization's connections, for every caller; `members` — each member's own connection, for that member only: schedules, API keys and end users cannot use its models, which never back an alias (one may be the organization default, refused to those callers). A connection of the other side serves nothing (`serves_model_ids: []`).",
+      },
+      accepts: {
+        type: "array",
+        description: "The providers whose connections fit this configuration, API keys first.",
+        items: {
+          type: "object",
+          required: ["provider_id", "display_name", "auth_mode"],
+          properties: {
+            provider_id: { type: "string" },
+            display_name: { type: "string" },
+            auth_mode: { type: "string", enum: ["api_key", "oauth2"] },
+          },
+        },
+      },
+      org_connection: {
+        type: "string",
+        enum: [...MODEL_CONFIG_CONNECTION_STATES],
+        description:
+          "`active` — a live organization connection in service; `needs_reconnection` — the ones in service are all dead; `suspended` — every one is suspended; `none` — no organization connection.",
+      },
+      own_connection: {
+        type: "string",
+        enum: [...MODEL_CONFIG_CONNECTION_STATES],
+        description:
+          "The caller's own personal connections, read as `org_connection` reads the organization's, on a configuration provided by members only: `none` on one provided by the organization (a personal connection serves nothing there), and for a caller who pays with no personal connection (an API key, an end user).",
+      },
+      personal_connection_count: {
+        type: ["integer", "null"],
+        minimum: 0,
+        description:
+          "The number of distinct members holding at least one personal connection of this configuration, whatever its `provided_by` (on one provided by the organization they serve nothing); `null` unless the caller holds `model-provider-credentials:read`.",
+      },
+      pinned_agent_count: {
+        type: ["integer", "null"],
+        minimum: 0,
+        description:
+          "The number of distinct agents a switched-on space placement pins on a model of this configuration (the agent's model in that space; a switched-off placement is excluded); `null` unless the caller holds `model-provider-credentials:read`.",
+      },
+      pinned_schedule_count: {
+        type: ["integer", "null"],
+        minimum: 0,
+        description:
+          "The number of enabled schedules of an agent active in their space whose effective model — their own model override, else the agent's model in that space, else the organization default — is a model of this configuration (a schedule of an agent switched off in its space is excluded); `null` unless the caller holds `model-provider-credentials:read`.",
+      },
+      model_count: { type: "integer", minimum: 0 },
       createdAt: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },
     },
@@ -2391,8 +2502,7 @@ export const schemas = {
       "aliased",
       "iconUrl",
       "source",
-      "credentialId",
-      "binding",
+      "config_id",
       "billed_to",
       "created_by",
       "createdAt",
@@ -2409,7 +2519,7 @@ export const schemas = {
       providerId: {
         type: ["string", "null"],
         description:
-          "The credential's provider id (e.g. `anthropic`, `claude-code`, `codex`). Distinguishes subscription providers that share an `apiShape` with an API-key provider so clients route them to the right proxy path. Also set on an unbound model (`credentialId: null`), where it names the provider each member's own credential must come from. `null` for managed models — binding not exposed.",
+          "The credential's provider id (e.g. `anthropic`, `claude-code`, `codex`). Distinguishes subscription providers that share an `apiShape` with an API-key provider so clients route them to the right proxy path. The configuration's provider when no connection serves the model for the caller, so a client knows which provider a connection must come from. `null` for managed models — binding not exposed.",
       },
       provider_name: {
         type: ["string", "null"],
@@ -2452,12 +2562,12 @@ export const schemas = {
       needs_reconnection: {
         type: "boolean",
         description:
-          "True when the model's stored credential can no longer be used for inference — an OAuth credential flagged as needing reconnection, or (either auth mode) a stored secret that no longer decrypts. The model is listed so it can be inspected, detached or deleted, but it is not usable for inference and cannot be made the organization default. Always false for built-in models, which read their key from the environment. On an unbound model (`credentialId: null`) it is read for the caller, like `billed_to`: true when nothing of the caller's serves it and one of their own credentials for it must be reconnected.",
+          "True when nothing serves the model for the caller and a connection of its configuration that would is dead — a subscription flagged as needing reconnection, or (either auth mode) a stored secret that no longer decrypts. Read for the caller, like `billed_to`. The model is listed so it can be inspected or deleted, but it is not usable for inference until that connection is reconnected, and it cannot be made the organization default. Always false for built-in models, which read their key from the environment.",
       },
       aliased: {
         type: "boolean",
         description:
-          "Managed-model flag. When true, the binding (`modelId`, `apiShape`, `base_url`, `credentialId`, capabilities/cost) is not exposed in this projection — these fields are `null`; render a managed badge.",
+          "Managed-model flag. When true, the binding (`modelId`, `apiShape`, `base_url`, `config_id`, capabilities/cost) is not exposed in this projection — these fields are `null`; render a managed badge.",
       },
       iconUrl: {
         type: ["string", "null"],
@@ -2465,22 +2575,17 @@ export const schemas = {
           "Display-icon key for the UI (a client provider-icon key, e.g. `anthropic`, `openai`). A deliberate public choice on the model — decoupled from the provider, so a managed model can show an icon without exposing its binding. `null` means resolve the icon from the (visible) `apiShape`/`base_url`, or fall back to a generic icon.",
       },
       source: { type: "string", enum: ["built-in", "custom"] },
-      credentialId: {
+      config_id: {
         type: ["string", "null"],
+        format: "uuid",
         description:
-          "The credential serving the model: the organization credential when `binding` is `org`, the platform's key when it is `system`. `null` when `binding` is `user`, and for managed models — binding not exposed.",
-      },
-      binding: {
-        type: "string",
-        enum: [...MODEL_BINDINGS],
-        description:
-          "Whose credential serves the model, in the vocabulary of `billed_to`. `system` — a built-in model, served by the platform's key. `org` — bound to an organization credential. `user` — unbound: each member serves it with their own credential for `providerId`. `managed` — an alias; its binding is not exposed.",
+          "The model configuration the model belongs to (`GET /api/model-configs`): its connections serve it. `null` for a built-in model, and for managed models — the configuration names the provider.",
       },
       billed_to: {
         type: ["string", "null"],
         enum: [...MODEL_PAYERS, null],
         description:
-          "Who pays for a call to this model, for the caller. `system` — a built-in model, paid by the platform. `org` — bound to an organization credential: the organization pays whoever calls (a dead credential is `needs_reconnection`). `user` — unbound, and served by one of the caller's own credentials. `null` — unbound and nothing of the caller's serves it: a spend is refused (`409 model_credential_required`). Read for runs and chat: the public LLM proxy (`/api/llm-proxy`, used by remote runs) never serves a subscription, so a caller whose only applicable credential is a subscription has none there.",
+          "Who pays for a call to this model, for the caller: whose connection of its configuration would serve the caller now. `system` — a built-in model, paid by the platform. `user` — one of the caller's own connections, for a model of a configuration provided by each member (`provided_by: members`; a managed model never is). `org` — an organization connection, for a model of a configuration provided by the organization. `null` — no connection serves it for the caller: a spend is refused (`409 model_credential_required`), or, when one that would is dead, `needs_reconnection` is true. Read for runs and chat: the public LLM proxy (`/api/llm-proxy`, used by remote runs) never serves a subscription.",
       },
       cost: {
         type: ["object", "null"],
@@ -2582,12 +2687,12 @@ export const schemas = {
         type: "integer",
         minimum: 1,
         description:
-          "Consecutive upstream rejections counted against this non-OAuth2 connection; omitted when none. The sidecar reports its next successful call to `POST .../upstream-success`, which ends the streak.",
+          "Consecutive upstream rejections counted against this non-OAuth2 connection; omitted when none. The sidecar journals its next successful call on the credential with that credential's revision (`POST /internal/integration-calls`), which ends the streak.",
       },
       credential_revision: {
         type: "string",
         description:
-          "Opaque revision of the stored credential this payload carries (a short digest of its ciphertext; every credential write changes it). The sidecar sends it back as `credential_revision` on `/refresh` and `/upstream-success`, so a rejection or a success is applied to this credential only. Omitted on a connect run's empty payload.",
+          "Opaque revision of the stored credential this payload carries (a short digest of its ciphertext; every credential write changes it). The sidecar sends it back as `credential_revision` on `/refresh` and on a streak-ending record of `/internal/integration-calls`, so a rejection or a success is applied to this credential only. Omitted on a connect run's empty payload.",
       },
     },
   },
@@ -2694,6 +2799,7 @@ export const schemas = {
             "missing_scopes",
             "scope_fit",
             "is_own",
+            "allowed_actions",
           ],
           properties: {
             id: { type: "string", format: "uuid" },
@@ -2723,6 +2829,7 @@ export const schemas = {
                 "The granted scopes against the agent's selection. `exact` — covers it and grants nothing beyond it and the auth's `default_scopes`. `unjudged` — covers it on an auth that is not `oauth2` or declares no `scope_catalog`, so breadth is unknown. `broader` — covers it and grants more. `missing` — does not cover it (`missing_scopes`).",
             },
             is_own: { type: "boolean" },
+            allowed_actions: connectionActionsSchema,
           },
         },
       },
@@ -2948,6 +3055,7 @@ export const schemas = {
       "access",
       "role",
       "permissions",
+      "shows_studio",
       "created_by",
       "createdAt",
       "updatedAt",
@@ -3001,19 +3109,18 @@ export const schemas = {
         description: "Whether the caller may enter this space",
       },
       role: {
-        type: ["object", "null"],
-        required: ["kind", "key", "name"],
-        properties: {
-          kind: { type: "string", enum: ["preset", "custom"] },
-          key: { type: "string" },
-          name: { type: "string" },
-        },
+        oneOf: [{ type: "null" }, ...SPACE_ROLE_NAMED_REFERENCE_ONE_OF],
         description: "The caller's role in this space, or null when they have none",
       },
       permissions: {
         type: "array",
         items: { type: "string" },
         description: "The caller's effective permission set in this space, ceiling applied",
+      },
+      shows_studio: {
+        type: "boolean",
+        description:
+          "Whether the caller's role in this space shows the Studio's screens in the interface (`false` when they have no role). A display attribute of the role, not a permission and not a boundary: the REST API and an MCP client answer the role's permissions either way.",
       },
       created_by: {
         type: ["string", "null"],
@@ -3040,13 +3147,7 @@ export const schemas = {
           "How the principal reaches the space: an explicit row, their org role (owner/admin), or the open space's default.",
       },
       role: {
-        type: ["object", "null"],
-        required: ["kind", "key", "name"],
-        properties: {
-          kind: { type: "string", enum: ["preset", "custom"] },
-          key: { type: "string" },
-          name: { type: "string" },
-        },
+        oneOf: [{ type: "null" }, ...SPACE_ROLE_NAMED_REFERENCE_ONE_OF],
       },
       createdAt: {
         type: ["string", "null"],
@@ -3077,12 +3178,13 @@ export const schemas = {
       "name",
       "description",
       "permissions",
+      "shows_studio",
       "unavailable_permissions",
       "createdAt",
       "updatedAt",
     ],
     description:
-      "A space role: one of the four platform presets (read-only, `id: null`) or an organization-defined bundle.",
+      "A space role: one of the platform presets (read-only, `id: null`) or an organization-defined bundle.",
     properties: {
       object: { type: "string", enum: ["role"] },
       kind: { type: "string", enum: ["preset", "custom"] },
@@ -3100,6 +3202,13 @@ export const schemas = {
           "Space-level permission strings the role grants on this deployment, sorted. " +
           "A custom bundle is projected through the same vocabulary enforcement uses, so " +
           "this array is always one a `PATCH` accepts back.",
+      },
+      shows_studio: {
+        type: "boolean",
+        description:
+          "Whether holders of the role see the Studio's screens in the interface. A display " +
+          "attribute, not a permission and not a boundary: the REST API and an MCP client answer " +
+          "the role's permissions either way. Always `true` for a preset.",
       },
       unavailable_permissions: {
         type: "array",
@@ -3250,7 +3359,7 @@ export const schemas = {
         "home_writable",
         "home_deletable",
         "home_shareable",
-        "offered_to_org",
+        "org_offer",
         "org_offerable",
         "active_by_default",
         "placements",
@@ -3275,10 +3384,11 @@ export const schemas = {
             "Description from the package draft manifest; empty string when not provided.",
         },
         ...PACKAGE_HOME_PROPERTIES,
-        offered_to_org: {
-          type: "boolean",
+        org_offer: {
+          type: ["string", "null"],
+          enum: [...orgOfferModeValues, null],
           description:
-            "Offered to the organization: placed and active in every space of it that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off).",
+            "The offer to the organization, or `null` when there is none. An offer in either mode PLACES the package in every space of it that holds no `space_packages` row of its own. `on_by_default`: it is also ACTIVE there (a row always wins; `enabled = false` keeps it off). `available`: it is placed and listed but off until the space switches it on (`POST /api/spaces/{id}/packages`).",
         },
         org_offerable: {
           type: "boolean",
@@ -3293,13 +3403,16 @@ export const schemas = {
         activation: {
           type: "array",
           description:
-            "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
+            "What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_offered` — `activate` only, in a personal space: the package is not the space's own, is not offered to the organization and is not on by the deployment's default, so a personal space cannot switch it on (an organization owner or admin can offer it); `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance.",
           items: {
             type: "object",
             required: ["spaceId", "activate", "deactivate"],
             properties: {
               spaceId: { type: "string" },
-              activate: { type: "string", enum: ["allowed", "not_shareable", "forbidden"] },
+              activate: {
+                type: "string",
+                enum: ["allowed", "not_offered", "not_shareable", "forbidden"],
+              },
               deactivate: {
                 type: "string",
                 enum: ["allowed", "not_shareable", "forbidden", "runtime_bound"],
@@ -3322,12 +3435,13 @@ export const schemas = {
     type: "object",
     description:
       "What the library says about one package in the current space: the placement of that space (`PackagePlacement` without `space_id`) and the package's offer fields. A projection of `GET /api/spaces/{id}/library`, never a second computation, carried by the detail of every package type (`getIntegration`, `getAgentPackage`, `getSkill`, `getIntegrationPackage`).",
-    required: ["via", "state", "shared_by", "offered_to_org", "org_offerable", "active_by_default"],
+    required: ["via", "state", "shared_by", "org_offer", "org_offerable", "active_by_default"],
     properties: {
       ...PACKAGE_PLACEMENT_STATE_PROPERTIES,
-      offered_to_org: {
-        type: "boolean",
-        description: "Offered to the organization (`offered_to_org` of the library entry).",
+      org_offer: {
+        type: ["string", "null"],
+        enum: [...orgOfferModeValues, null],
+        description: "The offer to the organization (`org_offer` of the library entry).",
       },
       org_offerable: {
         type: "boolean",
@@ -3354,55 +3468,18 @@ export const schemas = {
       ...PACKAGE_PLACEMENT_STATE_PROPERTIES,
     },
   },
-  ShareTarget: {
-    type: "object",
-    description:
-      "Where a package is placed outside its home. A PERSON is not a space: a `user` target is resolved server-side to that member's personal space, so the sharer never handles the id of a space they cannot see. A `space` target must be one the caller can already reach — which is also why another member's personal space is not targetable by id.",
-    required: ["kind"],
-    oneOf: [
-      {
-        type: "object",
-        required: ["kind", "userId"],
-        properties: {
-          kind: { type: "string", enum: ["user"] },
-          userId: { type: "string", description: "Organization member's user id." },
-        },
-        additionalProperties: false,
-      },
-      {
-        type: "object",
-        required: ["kind", "spaceId"],
-        properties: {
-          kind: { type: "string", enum: ["space"] },
-          spaceId: { type: "string", description: "Space id (`spc_…`) the caller can reach." },
-        },
-        additionalProperties: false,
-      },
-    ],
-  },
-  ShareTargetView: {
-    type: "object",
-    description:
-      "A share's subject as the server renders it back. A personal-space target comes back as its OWNER — never as a space id, which is the one fact a personal space withholds.",
-    required: ["kind", "name"],
-    properties: {
-      kind: { type: "string", enum: ["user", "space"] },
-      userId: { type: "string", description: "Present when `kind` is `user`." },
-      spaceId: { type: "string", description: "Present when `kind` is `space`." },
-      name: {
-        type: "string",
-        description: "The member's display name, or the space's name.",
-      },
-    },
-  },
   PackageShare: {
     type: "object",
     description:
       "One entry of a package's AUDIENCE: a space the package is placed in outside its home — its `space_packages` row there. The placement grants READ; whether the space RUNS the package is the row's `enabled`.",
-    required: ["object", "target", "shared_by", "enabled", "createdAt"],
+    required: ["object", "spaceId", "space_name", "shared_by", "enabled", "createdAt"],
     properties: {
       object: { type: "string", enum: ["package_share"] },
-      target: { $ref: "#/components/schemas/ShareTargetView" },
+      spaceId: {
+        type: "string",
+        description: "The team space (`spc_…`) the package is placed in.",
+      },
+      space_name: { type: "string", description: "That space's name." },
       shared_by: {
         type: ["object", "null"],
         description:
@@ -3429,11 +3506,15 @@ export const schemas = {
     type: "object",
     description:
       "The offer of a package to its organization, as it stands after `PUT …/org-offer`.",
-    required: ["object", "packageId", "offered_to_org"],
+    required: ["object", "packageId", "org_offer"],
     properties: {
       object: { type: "string", enum: ["package_org_offer"] },
       packageId: { type: "string", description: "Package id (`@scope/name`)." },
-      offered_to_org: { type: "boolean", enum: [true] },
+      org_offer: {
+        type: "string",
+        enum: [...orgOfferModeValues],
+        description: "The mode the offer now has.",
+      },
     },
   },
   PackageHome: {

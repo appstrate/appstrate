@@ -39,17 +39,19 @@ import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
 import { MarkdownText, ReasoningText } from "./markdown-text.tsx";
-import { ReasoningGroup, ThinkingStatus } from "./reasoning.tsx";
-import { TurnSpaceChoice } from "./space-choice.tsx";
-import { ToolFallback } from "./tool-fallback.tsx";
+import { LoadingLine, ReasoningStep } from "./reasoning.tsx";
+import { useActivityMode } from "./activity-mode.ts";
+import { ActivityGroup } from "./activity-group.tsx";
+import { activityGroupOf } from "./conversation-tools.ts";
+import { useStoredResults } from "./use-call-presentation.ts";
 import {
-  InvokeOperationToolUI,
-  SearchToolUI,
-  DescribeToolUI,
-  ImportPackageFileToolUI,
-  RunAndWaitToolUI,
+  ImportPackageBreakout,
+  InvokeOperationBreakout,
+  RunAndWaitTool,
+  ToolStep,
+  type ToolPartProps,
 } from "./tool-uis.tsx";
-import { ReadResourceToolUI, ReadToolUI } from "./skill-load.tsx";
+import { SkillReadBreakout } from "./skill-load.tsx";
 import { parseResume, INTEGRATION_RESUME_MARKER } from "./auth-offer.ts";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
 import {
@@ -66,12 +68,18 @@ import {
 import { actsIn, useChatHost, useChatTransport } from "./runtime-context.ts";
 import { useConversationScope, useConversationTurnCan } from "./conversation-scope.ts";
 import { sentenceWithName } from "./sentence-with-name.tsx";
-import { sourceMessage, turnErrorState } from "./turn-error-state.ts";
+import { providedByMembers, sourceMessage, turnErrorState } from "./turn-error-state.ts";
 import { ContextIndicator } from "./context-gauge.tsx";
 import { ComposerPanelProvider } from "./composer-panel.ts";
 import { draftCrossesThreshold, estimateDraftTokens } from "./model-fit.ts";
 import { ConversationContextProvider, useConversationContext } from "./use-conversation-context.ts";
-import { turnModelLabel, turnModelSentenceKey } from "./turn-model.ts";
+import { useModelPicker } from "./model-picker.ts";
+import {
+  turnModelId,
+  turnConnectionLabel,
+  turnModelLabel,
+  turnModelSentenceKey,
+} from "./turn-model.ts";
 import {
   AttachmentChip,
   AttachmentThumbnail,
@@ -99,6 +107,7 @@ import {
   NOTE_TEXT_CLASS,
   READING_TEXT_CLASS,
   THREAD_FOOTER_CLASS,
+  THREAD_SIDE_PADDING_CLASS,
   THREAD_VIEWPORT_CLASS,
   USER_MESSAGE_CLASS,
 } from "./phone-text.ts";
@@ -162,17 +171,9 @@ export function Thread({
           // Lets a control inside find this thread's own composer (`ScrollToBottom`).
           data-chat-thread=""
         >
-          {/* Register the rich tool cards (these render nothing themselves). */}
           {initialComposerDraft && canWrite && (
             <InitialComposerDraft draft={initialComposerDraft} seededRef={seededDraft} />
           )}
-          <InvokeOperationToolUI />
-          <RunAndWaitToolUI />
-          <SearchToolUI />
-          <DescribeToolUI />
-          <ImportPackageFileToolUI />
-          <ReadResourceToolUI />
-          <ReadToolUI />
 
           {/* Empty: composer centered mid-screen for a strong first impression.
           Non-empty: classic scrollable transcript with a sticky footer. */}
@@ -264,7 +265,12 @@ function ThreadWelcome({
   const outsideActingSet =
     canWrite && !!spaceId && actingSpaceIds !== null && !actsIn(actingSpaceIds, spaceId);
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 md:justify-center-safe">
+    <div
+      className={cn(
+        "flex min-h-0 flex-1 flex-col items-center overflow-y-auto md:justify-center-safe",
+        THREAD_SIDE_PADDING_CLASS,
+      )}
+    >
       <div className="duration-base ease-surface motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 flex w-full max-w-(--thread-max-width) flex-1 flex-col items-stretch gap-6 max-md:pb-4 md:flex-none">
         {/* A phone keeps the composer at the bottom, where the thumb is, as every messenger does;
             the greeting takes the room above. From `md` up both sit mid-screen. */}
@@ -856,25 +862,22 @@ export function UserMessage() {
 // branches that aren't persisted — corrupting history on reload — so they're
 // intentionally absent.
 
-/** Gated on running: a dead message with no visible parts must not animate "thinking" forever. */
-function ThinkingIndicator() {
-  const running = useAuiState((s) => s.message.status?.type === "running");
-  return running ? <ThinkingStatus /> : null;
-}
-
 /** Always shown, not on hover, so a mid-conversation model switch is visible. */
 function TurnModelBadge() {
   const { t } = useChatHost();
   // A plain string selector — never a derived object. See `turn-error-state.ts`.
   const label = useAuiState((s) => turnModelLabel(s.message));
   const sentenceKey = useAuiState((s) => turnModelSentenceKey(s.message));
+  const connection = useAuiState((s) => turnConnectionLabel(s.message));
   if (label === null) return null;
-  const sentence = t(sentenceKey, { model: label });
+  const sentence =
+    t(sentenceKey, { model: label }) +
+    (connection === null ? "" : ` · ${t("model.servedBy", { connection })}`);
   return (
     // `min-w-0` lets `truncate` shrink inside the flex row. Assistive tech reads
     // the full sentence: a bare model name says nothing out of context.
-    <span className="text-muted-foreground max-w-[14rem] min-w-0 truncate text-xs" title={sentence}>
-      <span aria-hidden="true">{label}</span>
+    <span className="text-muted-foreground max-w-[20rem] min-w-0 truncate text-xs" title={sentence}>
+      <span aria-hidden="true">{connection === null ? label : `${label} · ${connection}`}</span>
       <span className="sr-only">{sentence}</span>
     </span>
   );
@@ -899,14 +902,18 @@ function TurnLimitNotice() {
  * not reached a finish chunk yet.
  */
 export function MessageError() {
-  const { t, can, personalModelCredentials } = useChatHost();
+  const { t, can, modelConfigs, modelId: selectedId } = useChatHost();
+  const models = useModelPicker()?.models;
   // Select a plain field, never a derived object: this selector IS
   // `useSyncExternalStore`'s getSnapshot. See `turn-error-state.ts`.
   const message = useAuiState((s) => s.message);
-  const errorState = React.useMemo(
-    () => turnErrorState(message, t, can, personalModelCredentials),
-    [message, t, can, personalModelCredentials],
-  );
+  const errorState = React.useMemo(() => {
+    // The failed turn's own model; a refusal that never reached a finish chunk names none, and
+    // the request went out under the selected one.
+    const failedId = turnModelId(message) ?? selectedId;
+    const model = models?.find((candidate) => candidate.id === failedId);
+    return turnErrorState(message, t, can, providedByMembers(modelConfigs, model));
+  }, [message, t, can, modelConfigs, models, selectedId]);
   const aui = useAui();
   if (!errorState) return null;
   return (
@@ -918,8 +925,8 @@ export function MessageError() {
         errorState.action || errorState.retryable ? (
           <div className="flex gap-2">
             {errorState.action ? (
-              <Button asChild variant="outline" size="sm">
-                <a href={errorState.action.href}>{errorState.action.label}</a>
+              <Button variant="outline" size="sm" render={<a href={errorState.action.href} />}>
+                {errorState.action.label}
               </Button>
             ) : null}
             {errorState.retryable ? (
@@ -963,21 +970,80 @@ export function MessageError() {
   );
 }
 
-/** Module-level: assistant-ui memoizes each part on these members' identity. */
-const ASSISTANT_PART_COMPONENTS = {
-  Text: MarkdownText,
-  Reasoning: ReasoningText,
-  ReasoningGroup,
-  tools: { Fallback: ToolFallback },
-  Empty: ThinkingIndicator,
-} satisfies React.ComponentProps<typeof MessagePrimitive.Parts>["components"];
+/**
+ * Memoized: GroupedParts renders every part on each chunk, while a settled part's state, and so
+ * its props, keep their identity.
+ */
+const Step = React.memo(ToolStep);
+const RunAndWaitLine = React.memo(RunAndWaitTool);
+const SkillBreakout = React.memo(SkillReadBreakout);
+/** What a call keeps in view under its group's line, by tool name; most calls keep nothing. */
+const BREAKOUTS: Partial<Record<string, React.ComponentType<ToolPartProps>>> = {
+  invoke_operation: React.memo(InvokeOperationBreakout),
+  import_package_file: React.memo(ImportPackageBreakout),
+  read_resource: SkillBreakout,
+  read: SkillBreakout,
+};
+
+/** A tool call: a step of its activity group and what it keeps in view, or a block of its own. */
+function ToolPart(props: ToolPartProps) {
+  const activity = useActivityMode();
+  if (activity?.mode === "breakout") {
+    const Breakout = BREAKOUTS[props.toolName];
+    return Breakout ? <Breakout {...props} /> : null;
+  }
+  if (activity === null && props.toolName === "run_and_wait") return <RunAndWaitLine {...props} />;
+  return <Step {...props} />;
+}
+
+/** A run of reasoning: a step of its activity group. */
+function ReasoningPart({
+  indices,
+  children,
+}: {
+  indices: readonly number[];
+  children: React.ReactNode;
+}) {
+  if (useActivityMode()?.mode === "breakout") return null;
+  return <ReasoningStep indices={indices}>{children}</ReasoningStep>;
+}
+
+function AssistantParts() {
+  const stored = useStoredResults();
+  return (
+    <MessagePrimitive.GroupedParts groupBy={activityGroupOf}>
+      {({ part, children }) => {
+        switch (part.type) {
+          case "group-activity":
+            return (
+              <ActivityGroup indices={part.indices} stored={stored}>
+                {children}
+              </ActivityGroup>
+            );
+          case "group-reasoning":
+            return <ReasoningPart indices={part.indices}>{children}</ReasoningPart>;
+          case "text":
+            return <MarkdownText />;
+          case "reasoning":
+            return <ReasoningText />;
+          case "tool-call":
+            return <ToolPart {...part} stored={stored.get(part.toolCallId)} />;
+          // While the message runs and its last part is neither text nor reasoning.
+          case "indicator":
+            return <LoadingLine />;
+          default:
+            return null;
+        }
+      }}
+    </MessagePrimitive.GroupedParts>
+  );
+}
 
 function AssistantMessage() {
   return (
     <MessagePrimitive.Root className="group flex w-full max-w-(--thread-max-width) flex-col py-2">
       <div className={ASSISTANT_MESSAGE_CLASS}>
-        <MessagePrimitive.Parts components={ASSISTANT_PART_COMPONENTS} />
-        <TurnSpaceChoice />
+        <AssistantParts />
         <TurnLimitNotice />
         <MessageError />
       </div>

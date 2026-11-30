@@ -22,6 +22,7 @@
  * connection from `platformMcp.url`; the handler only mints the bearer.
  */
 
+import { fullAgent, meBody } from "./me-context-body.ts";
 import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { Hono } from "hono";
 import { and, asc, eq } from "drizzle-orm";
@@ -78,6 +79,7 @@ import { reachableSpace } from "./reachable-space.ts";
 import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "../src/skills.ts";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
 import { PiChatUiStreamMapper } from "../src/pi-chat/ui-stream-mapper.ts";
+import type { FirstTurnTitleInput } from "../src/session-title.ts";
 import { spaceIdRefusal } from "@appstrate/core/mcp-spaces";
 import { fakePlatformMcp, fakeSkillUri, type FakeSkill } from "./fake-platform-mcp.ts";
 
@@ -255,10 +257,13 @@ describe("handleChatStream", () => {
   let ctx: TestContext;
   /** What `app.onError` saw, so a thrown invariant can be asserted on its message. */
   let handlerError: Error | null = null;
+  /** What the handler asked the title generator; no turn here reaches a model for a title. */
+  let titleCalls: FirstTurnTitleInput[] = [];
 
   beforeEach(async () => {
     await truncateAll();
     handlerError = null;
+    titleCalls = [];
     ctx = await createTestContext({ orgSlug: "chat-handler-org" });
   });
 
@@ -300,7 +305,10 @@ describe("handleChatStream", () => {
       c.set("orgRole", "owner");
       c.set("orgName", CONTEXT_ORG_MARKER);
       c.set("orgSlug", ctx.org.slug);
-      return handleChatStream(c, deps, engine);
+      return handleChatStream(c, deps, engine, async (input) => {
+        titleCalls.push(input);
+        return "skipped";
+      });
     });
     return app;
   }
@@ -1814,6 +1822,38 @@ describe("handleChatStream", () => {
     expect(session?.activeStreamId).toBeNull();
   }, 20_000);
 
+  it("names the conversation after its first turn only, from that exchange and the turn's binding", async () => {
+    const sessionId = mintSessionId();
+    const first = scriptedEngine();
+    await collectUiChunks(await postChat(sessionId, undefined, first.engine));
+    await waitForAssistantPersist(sessionId);
+
+    expect(titleCalls).toHaveLength(1);
+    const call = titleCalls[0]!;
+    expect(call.sessionId).toBe(sessionId);
+    expect(call.derived).toBe("Dis bonjour");
+    expect(call.userText).toBe("dis bonjour");
+    expect(call.assistant.role).toBe("assistant");
+    expect(call.binding).toBe(first.calls[0]!.modelBinding);
+    expect(call.presetId).toBe(MODEL_PRESET_ID);
+
+    // The second turn carries the first exchange in its branch: no title call.
+    const second = scriptedEngine("Encore");
+    await collectUiChunks(
+      await postChat(sessionId, undefined, second.engine, {
+        messageId: "u2",
+        history: [
+          { id: "u1", role: "user", parts: [{ type: "text", text: "dis bonjour" }] },
+          { id: "a1", role: "assistant", parts: [{ type: "text", text: "Bonjour le monde" }] },
+        ],
+      }),
+    );
+    // The turn ran and settled; the title decision is taken before it starts.
+    expect(second.calls).toHaveLength(1);
+    await waitForAssistantPersist(sessionId);
+    expect(titleCalls).toHaveLength(1);
+  }, 20_000);
+
   describe("the usage the engine reports", () => {
     /** One turn whose engine reports usage once; what the platform's usage writer received. */
     async function reportedUsage(overrides: {
@@ -2195,6 +2235,204 @@ describe("handleChatStream", () => {
       expect(granted).toContain("agents:run");
     });
 
+    describe("what the spaces hold", () => {
+      const touched = async (sessionId: string) =>
+        (
+          await db
+            .select({ spaceId: chatSessionSpaces.spaceId })
+            .from(chatSessionSpaces)
+            .where(eq(chatSessionSpaces.sessionId, sessionId))
+        ).map((row) => row.spaceId);
+      /** The reach with `agents:run` in Beta too, so its agents are read there. */
+      const runningInBoth = () =>
+        reach.map((space) =>
+          space.id === spaceB
+            ? { ...space, permissions: [...space.permissions, "agents:run"] }
+            : space,
+        );
+      /** get_me per space: one agent in each space `agentIn` names, nothing elsewhere. */
+      const holding = (agentIn: Record<string, string>, asked: string[]) =>
+        fakePlatformMcp(
+          {
+            getMe: (spaceId) => {
+              asked.push(spaceId);
+              const agent = agentIn[spaceId];
+              return meBody({
+                space: { id: spaceId },
+                agents: {
+                  data: agent ? [fullAgent(agent, agent)] : [],
+                  truncated: false,
+                  total: agent ? 1 : 0,
+                },
+              });
+            },
+          },
+          scriptedDispatch(),
+        );
+
+      it("details the origin space alone and records nothing", async () => {
+        const sessionId = mintSessionId();
+        const asked: string[] = [];
+        const { res, calls } = await turn(
+          sessionId,
+          {
+            dispatch: holding(
+              { [ctx.defaultSpaceId]: "@acme/alpha", [spaceB]: "@acme/beta" },
+              asked,
+            ),
+            body: { spaceId: ctx.defaultSpaceId },
+          },
+          runningInBoth(),
+        );
+        expect(res.status).toBe(200);
+        await collectUiChunks(res);
+        await waitForAssistantPersist(sessionId);
+        expect(asked).toEqual([ctx.defaultSpaceId]);
+        expect(calls[0]!.system).toContain("- `@acme/alpha` — in Alpha");
+        expect(calls[0]!.system).not.toContain("@acme/beta");
+        expect(await touched(sessionId)).toEqual([]);
+      });
+
+      it("details every space when the turn asks, recording each that showed an entry before the model reads it", async () => {
+        const sessionId = mintSessionId();
+        const asked: string[] = [];
+        const { engine: scripted, calls } = scriptedEngine();
+        // Queued when inference starts: a touch written later would land after this read.
+        let touchedAtInference: Promise<string[]> | undefined;
+        const engine: ChatEngine = (input) => {
+          touchedAtInference = touched(sessionId);
+          return scripted(input);
+        };
+        const res = await postChat(sessionId, undefined, engine, {
+          dispatch: holding({ [spaceB]: "@acme/beta" }, asked),
+          body: { spaceId: ctx.defaultSpaceId, context_all_spaces: true },
+          reachable: runningInBoth(),
+        });
+        expect(res.status).toBe(200);
+        await collectUiChunks(res);
+        await waitForAssistantPersist(sessionId);
+        // Gamma is outside the acting set: never read.
+        expect(asked.sort()).toEqual([ctx.defaultSpaceId, spaceB].sort());
+        expect(calls[0]!.system).toContain("- `@acme/beta` — in Beta");
+        // Beta put an agent into the conversation, recorded before inference; Alpha is its origin.
+        expect(await touchedAtInference).toEqual([spaceB]);
+      });
+
+      describe("with the caller's personal space in reach", () => {
+        let personalId: string;
+        let withPersonal: ReachableSpaceGrant[];
+        beforeEach(async () => {
+          personalId = (
+            await seedSpace({
+              orgId: ctx.orgId,
+              name: "Mon espace",
+              ownerUserId: ctx.user.id,
+              visibility: "private",
+            })
+          ).id;
+          withPersonal = [
+            ...runningInBoth(),
+            reachableSpace({
+              id: personalId,
+              name: "Mon espace",
+              role: "admin",
+              personal: true,
+              permissions: ["chat:read", "chat:write", "mcp:read", "mcp:invoke", "agents:run"],
+            }),
+          ];
+        });
+
+        it("details it without being asked, and records nothing", async () => {
+          const sessionId = mintSessionId();
+          const asked: string[] = [];
+          const { res, calls } = await turn(
+            sessionId,
+            {
+              dispatch: holding({ [personalId]: "@acme/mine", [spaceB]: "@acme/beta" }, asked),
+              body: { spaceId: ctx.defaultSpaceId },
+            },
+            withPersonal,
+          );
+          expect(res.status).toBe(200);
+          await collectUiChunks(res);
+          await waitForAssistantPersist(sessionId);
+          expect(asked.sort()).toEqual([ctx.defaultSpaceId, personalId].sort());
+          expect(calls[0]!.system).toContain("- `@acme/mine` — in Mon espace");
+          expect(calls[0]!.system).not.toContain("@acme/beta");
+          expect(await touched(sessionId)).toEqual([]);
+        });
+
+        it("is read with every space but, unlike them, never recorded", async () => {
+          const sessionId = mintSessionId();
+          const asked: string[] = [];
+          const res = await postChat(sessionId, undefined, scriptedEngine().engine, {
+            dispatch: holding({ [personalId]: "@acme/mine", [spaceB]: "@acme/beta" }, asked),
+            body: { spaceId: ctx.defaultSpaceId, context_all_spaces: true },
+            reachable: withPersonal,
+          });
+          expect(res.status).toBe(200);
+          await collectUiChunks(res);
+          await waitForAssistantPersist(sessionId);
+          expect(asked.sort()).toEqual([ctx.defaultSpaceId, spaceB, personalId].sort());
+          expect(await touched(sessionId)).toEqual([spaceB]);
+        });
+      });
+
+      it("records nothing for every space when its claim refuses the turn", async () => {
+        const sessionId = mintSessionId();
+        await ensureSession(sessionId, ctx.orgId, ctx.user.id, [ctx.defaultSpaceId, spaceB]);
+        const { engine, calls } = scriptedEngine();
+        const res = await postChat(sessionId, undefined, engine, {
+          dispatch: holding({ [spaceB]: "@acme/beta" }, []),
+          body: { context_all_spaces: true },
+          reachable: runningInBoth(),
+          resolveChatModel: async () => {
+            await db
+              .update(chatSessions)
+              .set({ activeStreamId: "strm_live" })
+              .where(eq(chatSessions.id, sessionId));
+            return { subscription: false };
+          },
+        });
+        expect(res.status).toBe(409);
+        expect(calls).toEqual([]);
+        expect(await touched(sessionId)).toEqual([]);
+      });
+
+      it("details a space the conversation touched earlier without being asked", async () => {
+        const sessionId = mintSessionId();
+        await ensureSession(sessionId, ctx.orgId, ctx.user.id, [ctx.defaultSpaceId, spaceB]);
+        await db.insert(chatSessionSpaces).values({ sessionId, spaceId: spaceB, orgId: ctx.orgId });
+        const asked: string[] = [];
+        const { res, calls } = await turn(
+          sessionId,
+          { dispatch: holding({ [spaceB]: "@acme/beta" }, asked) },
+          runningInBoth(),
+        );
+        expect(res.status).toBe(200);
+        await collectUiChunks(res);
+        await waitForAssistantPersist(sessionId);
+        expect(asked).toEqual([spaceB]);
+        expect(calls[0]!.system).toContain("- `@acme/beta` — in Beta");
+      });
+
+      it("records no space whose details showed no entry", async () => {
+        const sessionId = mintSessionId();
+        const { res } = await turn(
+          sessionId,
+          {
+            dispatch: holding({}, []),
+            body: { spaceId: ctx.defaultSpaceId, context_all_spaces: true },
+          },
+          runningInBoth(),
+        );
+        expect(res.status).toBe(200);
+        await collectUiChunks(res);
+        await waitForAssistantPersist(sessionId);
+        expect(await touched(sessionId)).toEqual([]);
+      });
+    });
+
     describe("the origin space (`spaceId`)", () => {
       const touchedBy = async (sessionId: string) =>
         (
@@ -2512,31 +2750,21 @@ describe("handleChatStream", () => {
         return input.platformMcp.organization;
       }
 
-      it("signs the current user choice separately from the origin and records only the space the platform enters", async () => {
+      it("signs the origin and records only the space the platform enters", async () => {
         const sessionId = mintSessionId();
-        const choice = { tool: "invoke_operation", operationId: "listAgents", spaceId: spaceB };
         const { res, calls } = await turn(sessionId, {
           body: { spaceId: ctx.defaultSpaceId },
-          parts: [
-            { type: "text", text: "Beta" },
-            { type: "data-space-choice", data: choice },
-          ],
+          parts: [{ type: "text", text: "Beta" }],
         });
         expect(res.status).toBe(200);
         await collectUiChunks(res);
         await waitForAssistantPersist(sessionId);
         const mcp = calls[0]!.platformMcp;
-        expect(mcp.organization).toMatchObject({
-          originSpaceId: ctx.defaultSpaceId,
-          spaceChoice: choice,
-        });
+        expect(mcp.organization).toMatchObject({ originSpaceId: ctx.defaultSpaceId });
         const resolved = await chatLoopbackStrategy.authenticate({
           headers: new Headers(mcp.headers),
         } as never);
-        expect(resolved?.extra).toMatchObject({
-          originSpaceId: ctx.defaultSpaceId,
-          spaceChoice: choice,
-        });
+        expect(resolved?.extra).toMatchObject({ originSpaceId: ctx.defaultSpaceId });
         const record = resolved?.extra?.beforeMcpSpaceAct;
         expect(typeof record).toBe("function");
         if (typeof record !== "function") throw new Error("missing recorder");
@@ -2545,35 +2773,6 @@ describe("handleChatStream", () => {
         expect(await touched(sessionId)).toEqual([]);
         await record(spaceB);
         expect(await touched(sessionId)).toEqual([spaceB]);
-
-        const next = await turn(sessionId, {
-          messageId: "next",
-          history: [
-            { id: "original", role: "user", parts: [{ type: "data-space-choice", data: choice }] },
-          ],
-        });
-        expect(next.res.status).toBe(200);
-        await collectUiChunks(next.res);
-        expect(next.calls[0]!.platformMcp.organization.spaceChoice).toBeUndefined();
-      });
-
-      it("refuses a repeated, malformed or no-longer-eligible choice before starting the engine", async () => {
-        const choice = {
-          type: "data-space-choice",
-          data: { tool: "run_and_wait", spaceId: spaceB },
-        };
-        for (const [parts, status] of [
-          [[choice, choice], 400],
-          [[{ ...choice, data: { spaceId: spaceB } }], 400],
-          [[{ ...choice, data: { tool: "invoke_operation", spaceId: spaceB } }], 400],
-          [[{ ...choice, data: { ...choice.data, spaceId: spaceC } }], 403],
-        ] as const) {
-          const { res, calls } = await turn(mintSessionId(), {
-            parts: [{ type: "text", text: "Beta" }, ...parts],
-          });
-          expect(res.status).toBe(status);
-          expect(calls).toEqual([]);
-        }
       });
 
       it("records a named space once, notifies on growth only, and reads the space of a URI", async () => {

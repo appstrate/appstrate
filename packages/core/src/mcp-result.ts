@@ -70,15 +70,14 @@ function isTextPart(value: unknown): value is { type: "text"; text: string } {
  * payload (parsed when it arrives as a JSON string). Depth-bounded so a
  * pathological structure can't loop.
  *
- * A content array may carry text parts that are NOT part of the payload: the Pi
- * engine appends a model-facing `[turn budget] …` line to every tool result, so
- * the payload is no longer the only text part and the concatenation
- * `{"id":"run_…"}[turn budget] …` is not JSON. Hence the rule for an array: the
- * first text part that parses on its own wins — producers put the payload in
- * one block, anything after it is prose. When no part parses, the joined text
- * is returned, so a plain-text result still reads verbatim. Without this the
- * payload reads as a string, and every consumer reading a record out of it (run
- * id/status, error shapes) silently degrades — a failed call would read as a success.
+ * A content array may carry text parts that are NOT part of the payload (a
+ * prose line after it), so the concatenation need not be JSON. Hence the rule
+ * for an array: the first text part that parses on its own wins — producers put
+ * the payload in one block, anything after it is prose. When no part parses, the
+ * joined text is returned, so a plain-text result still reads verbatim. Without
+ * this the payload reads as a string, and every consumer reading a record out of
+ * it (run id/status, error shapes) silently degrades: a failed call would read as
+ * a success.
  */
 export function unwrapMcpResult(value: unknown, depth = 0): unknown {
   if (depth > 8 || value == null) return value;

@@ -6,6 +6,7 @@ import { FormModal } from "./form-modal";
 import { AgentInputForm, type AgentInputFormHandle } from "./agent-input-form";
 import { initialInputValues } from "../lib/agent-input";
 import { useModels, useAgentModel } from "../hooks/use-models";
+import { useModelConfigs } from "../hooks/use-model-configs";
 import { isModelSelectable } from "@appstrate/core/model-selectable";
 import { isModelPinUnavailable } from "../lib/model-selectability";
 import { ModelBillingHint } from "./model-billing-hint";
@@ -79,6 +80,7 @@ function ResolvedModelHint({ packageId }: { packageId: string }) {
   const { t } = useTranslation(["agents"]);
   const { data: orgModels } = useModels();
   const { data: agentModel } = useAgentModel(packageId);
+  const { data: configs } = useModelConfigs();
 
   if (!orgModels || orgModels.length === 0) return null;
 
@@ -114,7 +116,12 @@ function ResolvedModelHint({ packageId }: { packageId: string }) {
     <div className="flex flex-col gap-1">
       <p className="text-muted-foreground text-xs" data-testid="run-resolved-model">
         {t("input.modelResolved", { name: resolved.label, source })}{" "}
-        <ModelBillingHint billedTo={resolved.billed_to} />
+        <ModelBillingHint
+          billedTo={resolved.billed_to}
+          membersProvide={
+            configs?.find((c) => c.id === resolved.config_id)?.provided_by === "members"
+          }
+        />
       </p>
       {isModelPinUnavailable(orgModels, agentModel?.modelId) && (
         <p className="text-warning text-xs" data-testid="run-model-pin-unavailable">

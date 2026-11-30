@@ -10,10 +10,26 @@
  */
 
 import { and, eq, sql } from "drizzle-orm";
+import type { DbOrTx } from "./db-helpers.ts";
+import { ApiError } from "./errors.ts";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
-import { organizations, spaceMembers, spaceRoles, spaces } from "@appstrate/db/schema";
+import {
+  organizationMembers,
+  organizations,
+  spaceMembers,
+  spaceRoles,
+  spaces,
+} from "@appstrate/db/schema";
 import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
-import { partitionSpacePermissions, presetPermissions, type Permission } from "./permissions.ts";
+import {
+  orgPermissions,
+  partitionSpacePermissions,
+  presetPermissions,
+  type Action,
+  type Permission,
+  type Resource,
+} from "./permissions.ts";
 
 export interface SpaceAccessRow {
   id: string;
@@ -28,19 +44,26 @@ export interface CustomSpaceRole {
   key: string;
   name: string;
   permissions: readonly string[];
+  /** Whether holders see the Studio (RBAC spec §3.3): a display attribute, not a permission. */
+  showsStudio: boolean;
 }
 
 /** Two shapes, not one string: the DB stores presets under a CHECK and customs under an FK. */
-export type SpaceRoleRef =
-  | { kind: "preset"; preset: SpaceRolePreset; plus?: readonly Permission[] }
-  | { kind: "custom"; role: CustomSpaceRole };
+export type SpaceRoleRef = (
+  { kind: "preset"; preset: SpaceRolePreset } | { kind: "custom"; role: CustomSpaceRole }
+) & { within?: readonly Permission[]; plus?: readonly Permission[] };
 
-/** The org's `personal_space_role` setting: what an org member may hold in their own personal space. */
-export type PersonalSpaceRole = "admin" | "operator";
+/** The preset an org default resolves to while none is stored. */
+export const ADMIN_PRESET = "admin" as const satisfies SpaceRolePreset;
+
+export const ADMIN_ROLE_REF: Readonly<SpaceRoleRef> = Object.freeze({
+  kind: "preset",
+  preset: ADMIN_PRESET,
+});
 
 /**
- * Granted on top of `operator` to a member under the `operator` cap, so nothing they already
- * own in their personal space becomes impossible to stop or remove.
+ * Granted on top of the role an owner holds in their own personal space short of `admin`, so
+ * nothing they already own there becomes impossible to stop or remove (RBAC spec §3.6).
  */
 export const PERSONAL_CAP_DELETE_PERMISSIONS: readonly Permission[] = [
   "agents:delete",
@@ -49,17 +72,76 @@ export const PERSONAL_CAP_DELETE_PERMISSIONS: readonly Permission[] = [
   "schedules:delete",
 ];
 
-/**
- * The setting's key read from the SAME statement as the space (RBAC spec §4.4): joined on
- * `organizations`, never cached. Selected as text so a stray stored value cannot be typed.
- */
-export const PERSONAL_SPACE_ROLE_COLUMN = sql<
-  string | null
->`${organizations.orgSettings}->>'personal_space_role'`;
+/** `ref` with the personal-space floor added; `admin` already holds it. */
+function withPersonalSpaceFloor(ref: SpaceRoleRef): SpaceRoleRef {
+  if (ref.kind === "preset" && ref.preset === "admin") return ref;
+  return { ...ref, plus: PERSONAL_CAP_DELETE_PERMISSIONS };
+}
 
-/** `operator` only when stored exactly so, else `admin`. */
-export function toPersonalSpaceRole(stored: string | null | undefined): PersonalSpaceRole {
-  return stored === "operator" ? "operator" : "admin";
+/**
+ * A guest's share of `chosen`: within `operator` (a guest USES, never authors), then the floor. A
+ * preset reaching all of `operator` is `operator` itself; a custom role stays itself (restricted
+ * by `within`) so its `showsStudio` flag survives the cap.
+ */
+function guestPersonalRole(chosen: SpaceRoleRef): SpaceRoleRef {
+  const operator = presetPermissions("operator");
+  const granted = spacePermissions(chosen);
+  const within = [...granted].filter((permission) => operator.has(permission));
+  if (chosen.kind === "preset" && within.length === operator.size) {
+    return withPersonalSpaceFloor({ kind: "preset", preset: "operator" });
+  }
+  if (within.length === granted.size) return withPersonalSpaceFloor(chosen);
+  return withPersonalSpaceFloor({ ...chosen, within });
+}
+
+/** The org's custom personal-space default, aliased apart from an outer `space_roles` join. */
+export const psr = alias(spaceRoles, "psr");
+
+export const PERSONAL_SPACE_DEFAULT_COLUMNS = {
+  storedPersonalSpaceRole: organizations.personalSpacePresetRole,
+  personalDefaultRoleId: psr.id,
+  personalDefaultKey: psr.key,
+  personalDefaultName: psr.name,
+  personalDefaultPermissions: psr.permissions,
+  personalDefaultShowsStudio: psr.showsStudio,
+} as const;
+
+export const personalSpaceDefaultOn = eq(psr.id, organizations.personalSpaceRoleId);
+
+export interface PersonalSpaceDefaultColumns {
+  storedPersonalSpaceRole: SpaceRolePreset | null;
+  personalDefaultRoleId: string | null;
+  personalDefaultKey: string | null;
+  personalDefaultName: string | null;
+  personalDefaultPermissions: string[] | null;
+  personalDefaultShowsStudio: boolean | null;
+}
+
+/** The org default, before the floor: the custom role, else the preset, else `admin`. */
+export function personalSpaceDefaultRef(row: PersonalSpaceDefaultColumns): SpaceRoleRef {
+  if (row.personalDefaultRoleId !== null) {
+    return toRef({
+      presetRole: null,
+      customRoleId: row.personalDefaultRoleId,
+      customKey: row.personalDefaultKey,
+      customName: row.personalDefaultName,
+      customPermissions: row.personalDefaultPermissions,
+      customShowsStudio: row.personalDefaultShowsStudio,
+    });
+  }
+  const stored = row.storedPersonalSpaceRole;
+  return stored === null ? ADMIN_ROLE_REF : { kind: "preset", preset: stored };
+}
+
+/** What an owner holds in their own personal space once the role is chosen (override or default). */
+function personalSpaceRoleOf(orgRole: "member" | "guest", chosen: SpaceRoleRef): SpaceRoleRef {
+  return orgRole === "guest" ? guestPersonalRole(chosen) : withPersonalSpaceFloor(chosen);
+}
+
+/** What a member holds in their own personal space by the org default alone (RBAC spec §3.6). */
+export function defaultPersonalSpaceRole(orgRole: OrgRole, orgDefault: SpaceRoleRef): SpaceRoleRef {
+  if (orgRole === "owner" || orgRole === "admin") return ADMIN_ROLE_REF;
+  return personalSpaceRoleOf(orgRole, orgDefault);
 }
 
 export interface SpaceMemberRow {
@@ -77,14 +159,14 @@ export interface SpaceMemberRow {
  *
  * `space` and `memberRow` MUST come from ONE statement, `orgRole` from the
  * request's admission (RBAC spec §4.4): read apart, they can pair states that
- * never coexisted and grant what neither did.
+ * never coexisted and grant what neither did. Same for `personalDefault` (`null`: a team space).
  */
 export function resolveSpaceRole(
   orgRole: OrgRole,
   space: SpaceAccessRow,
   memberRow: SpaceMemberRow | null,
   callerId: string | null,
-  personalSpaceRole: PersonalSpaceRole,
+  personalDefault: PersonalSpaceDefaultColumns | null,
 ): SpaceRoleRef | null {
   // FIRST LINE, before the org role: a personal space belongs to one member and
   // to nobody else (RBAC spec §3.6). An organization owner or admin gets
@@ -92,21 +174,22 @@ export function resolveSpaceRole(
   // space (`POST /api/spaces/{id}/convert-to-team`) is the one way in, and it is
   // audited.
   //
-  // The owner holds `admin` there, with two reductions. A GUEST holds `operator`:
-  // an external identity invited to USE one thing, not to author agents on the
-  // organization's LLM budget. A MEMBER under the org's `personal_space_role:
-  // operator` holds `operator` plus the delete permissions, so they can still
-  // stop and remove what they own. Owners and admins always keep `admin`.
+  // The owner: `admin` for an org owner or admin, else their override or the org default.
   if (space.ownerUserId !== null) {
     if (space.ownerUserId !== callerId) return null;
-    if (orgRole === "guest") return { kind: "preset", preset: "operator" };
-    if (orgRole === "member" && personalSpaceRole === "operator") {
-      return { kind: "preset", preset: "operator", plus: PERSONAL_CAP_DELETE_PERMISSIONS };
+    if (orgRole === "owner" || orgRole === "admin") return ADMIN_ROLE_REF;
+    if (!personalDefault) {
+      throw new Error(
+        `resolveSpaceRole: personal space '${space.id}' resolved without the org's personal-space default`,
+      );
     }
-    return { kind: "preset", preset: "admin" };
+    return personalSpaceRoleOf(
+      orgRole,
+      memberRow ? memberRow.ref : personalSpaceDefaultRef(personalDefault),
+    );
   }
   // By org role, which is why an explicit row for them is refused at write.
-  if (orgRole === "owner" || orgRole === "admin") return { kind: "preset", preset: "admin" };
+  if (orgRole === "owner" || orgRole === "admin") return ADMIN_ROLE_REF;
   // Explicit beats implicit: a `viewer` row in a `builder`-default open space
   // yields `viewer`.
   if (memberRow) return memberRow.ref;
@@ -129,12 +212,59 @@ export function resolveSpaceRole(
  */
 export function spacePermissions(ref: SpaceRoleRef | null): Set<Permission> {
   if (!ref) return new Set<Permission>();
+  // (base ∩ within) ∪ plus.
+  let granted: Set<Permission>;
   if (ref.kind === "preset") {
-    const granted = presetPermissions(ref.preset);
-    for (const permission of ref.plus ?? []) granted.add(permission);
-    return granted;
+    granted = presetPermissions(ref.preset);
+  } else {
+    granted = partitionSpacePermissions(ref.role.permissions).granted;
   }
-  return partitionSpacePermissions(ref.role.permissions).granted;
+  if (ref.within) {
+    const within = new Set(ref.within);
+    granted = new Set([...granted].filter((permission) => within.has(permission)));
+  }
+  for (const permission of ref.plus ?? []) granted.add(permission);
+  return granted;
+}
+
+/**
+ * Whether the holder of `ref` sees the Studio in that space: every preset does, a custom role says
+ * (`space_roles.shows_studio`, a display attribute, never a permission); no role, no Studio.
+ */
+export function spaceShowsStudio(ref: SpaceRoleRef | null): boolean {
+  if (!ref) return false;
+  return ref.kind === "preset" || ref.role.showsStudio;
+}
+
+/** One org custom role, share-locked until commit against `deleteSpaceRole`; 404 when none. */
+export async function lockOrgSpaceRole(
+  tx: DbOrTx,
+  orgId: string,
+  roleId: string,
+  param?: string,
+): Promise<CustomSpaceRole> {
+  const [role] = await tx
+    .select({
+      id: spaceRoles.id,
+      key: spaceRoles.key,
+      name: spaceRoles.name,
+      permissions: spaceRoles.permissions,
+      showsStudio: spaceRoles.showsStudio,
+    })
+    .from(spaceRoles)
+    .where(and(eq(spaceRoles.id, roleId), eq(spaceRoles.orgId, orgId)))
+    .limit(1)
+    .for("key share");
+  if (!role) {
+    throw new ApiError({
+      status: 404,
+      code: "not_found",
+      title: "Not Found",
+      detail: `Space role '${roleId}' not found in this organization`,
+      ...(param ? { param } : {}),
+    });
+  }
+  return role;
 }
 
 /** Explicit-membership projection; joined onto `spaces` via {@link membershipOn} (RBAC spec §4.4). */
@@ -144,6 +274,7 @@ export const MEMBERSHIP_COLUMNS = {
   customKey: spaceRoles.key,
   customName: spaceRoles.name,
   customPermissions: spaceRoles.permissions,
+  customShowsStudio: spaceRoles.showsStudio,
 } as const;
 
 /** `spaces LEFT JOIN space_members ON` this — `null` joins nothing (a principal with no rows). */
@@ -177,6 +308,64 @@ export async function loadSpaceMember(
   return row ? { ref: toRef(row) } : null;
 }
 
+/**
+ * The org members who hold `resource:action` in the space, each resolved exactly as their own
+ * request would be ({@link resolveSpaceRole}): a personal space yields its owner alone, a
+ * private or closed one only its members.
+ */
+export async function listSpacePermissionHolders<R extends Resource>(
+  spaceId: string,
+  resource: R,
+  action: Action<R>,
+): Promise<string[]> {
+  const wanted = `${resource}:${action}` as Permission;
+  const rows = await db
+    .select({
+      space: {
+        id: spaces.id,
+        visibility: spaces.visibility,
+        defaultRole: spaces.defaultRole,
+        ownerUserId: spaces.ownerUserId,
+      },
+      userId: organizationMembers.userId,
+      orgRole: organizationMembers.role,
+      ...PERSONAL_SPACE_DEFAULT_COLUMNS,
+      ...MEMBERSHIP_COLUMNS,
+    })
+    .from(spaces)
+    .innerJoin(organizations, eq(organizations.id, spaces.orgId))
+    .leftJoin(psr, personalSpaceDefaultOn)
+    .innerJoin(organizationMembers, eq(organizationMembers.orgId, spaces.orgId))
+    .leftJoin(
+      spaceMembers,
+      and(eq(spaceMembers.spaceId, spaces.id), eq(spaceMembers.userId, organizationMembers.userId)),
+    )
+    .leftJoin(spaceRoles, customRoleOn)
+    .where(eq(spaces.id, spaceId));
+
+  return rows
+    .filter((row) =>
+      spacePermissions(
+        resolveSpaceRole(row.orgRole, row.space, memberFromJoin(row), row.userId, row),
+      ).has(wanted),
+    )
+    .map((row) => row.userId);
+}
+
+/** The members of the organization whose org role grants `resource:action` (an org-level permission). */
+export async function listOrgPermissionHolders<R extends Resource>(
+  orgId: string,
+  resource: R,
+  action: Action<R>,
+): Promise<string[]> {
+  const wanted = `${resource}:${action}` as Permission;
+  const rows = await db
+    .select({ userId: organizationMembers.userId, role: organizationMembers.role })
+    .from(organizationMembers)
+    .where(eq(organizationMembers.orgId, orgId));
+  return rows.filter((row) => orgPermissions(row.role).has(wanted)).map((row) => row.userId);
+}
+
 /** Shape every explicit-membership query shares. */
 export interface MembershipColumns {
   presetRole: SpaceRolePreset | null;
@@ -184,6 +373,7 @@ export interface MembershipColumns {
   customKey: string | null;
   customName: string | null;
   customPermissions: string[] | null;
+  customShowsStudio: boolean | null;
 }
 
 /** The `num_nonnulls` CHECK and the FK are what the assertions rest on. */
@@ -196,6 +386,7 @@ function toRef(row: MembershipColumns): SpaceRoleRef {
       key: row.customKey!,
       name: row.customName!,
       permissions: row.customPermissions!,
+      showsStudio: row.customShowsStudio!,
     },
   };
 }
@@ -205,10 +396,11 @@ export function memberFromJoin(row: MembershipColumns): SpaceMemberRow | null {
   return row.presetRole !== null || row.customRoleId !== null ? { ref: toRef(row) } : null;
 }
 
-export function toSpaceRoleWire(
-  ref: SpaceRoleRef | null,
-): { kind: "preset" | "custom"; key: string; name: string } | null {
-  if (!ref) return null;
-  if (ref.kind === "preset") return { kind: "preset", key: ref.preset, name: ref.preset };
-  return { kind: "custom", key: ref.role.key, name: ref.role.name };
+/** A role as every response serves it: the reference (`{ preset_role }` | `{ custom_role_id }`) plus its display `name`. */
+export function toSpaceRoleReference(
+  ref: SpaceRoleRef,
+): ({ preset_role: SpaceRolePreset } | { custom_role_id: string }) & { name: string } {
+  return ref.kind === "preset"
+    ? { preset_role: ref.preset, name: ref.preset }
+    : { custom_role_id: ref.role.id, name: ref.role.name };
 }

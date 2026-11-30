@@ -46,7 +46,7 @@ import { db } from "@appstrate/db/client";
 /**
  * Resolve the chosen chat model preset to its real upstream binding for one
  * chat turn, for the session user `userId` (their own subscription serves a model
- * the organization leaves unbound). Only oauth-subscription (authMode `oauth2`)
+ * of a configuration provided by its members). Only oauth-subscription (authMode `oauth2`)
  * models take the Pi chat-engine path; everything else returns
  * `{ subscription: false }` so the chat module binds the same engine to the
  * llm-proxy instead.
@@ -72,9 +72,24 @@ export async function resolveChatModel(
     return { subscription: false };
   }
 
+  // Nothing serves the user and one of their subscriptions is dead: a reconnect would serve.
+  // Read off the resolution, before the provider: with no serving connection, `providerId` is
+  // the configuration's, whose auth mode says nothing of the dead subscription. A dead API key
+  // is no subscription: the turn goes to the gateway, which names it.
+  if (resolved.credentialSource === null && resolved.deadSubscription) {
+    return { subscription: true, needsReconnection: true };
+  }
+
+  // The connection that serves the turn, named for the transcript; an alias hides its backing.
+  const connectionLabel =
+    resolved.credentialId && !resolved.aliased
+      ? (await loadCredentialBinding(orgId, resolved.credentialId))?.label
+      : undefined;
+  const named = connectionLabel ? { connectionLabel } : {};
+
   const provider = getModelProvider(resolved.providerId);
   if (!provider || provider.authMode !== "oauth2") {
-    return { subscription: false };
+    return { subscription: false, ...named };
   }
 
   // Fail-closed on an aliased oauth-subscription row. Such a row
@@ -93,14 +108,6 @@ export async function resolveChatModel(
     return { subscription: false };
   }
 
-  // An unbound subscription model names no credential the user can spend: a dead
-  // one of theirs asks for a reconnect, none at all for a credential to add.
-  if (
-    resolved.credentialSource === null &&
-    (await modelNeedsReconnection(orgId, presetId, userId))
-  ) {
-    return { subscription: true, needsReconnection: true };
-  }
   const { credentialId } = requireBoundModel(resolved, userId);
   if (!credentialId) {
     return { subscription: true, needsReconnection: true };
@@ -131,6 +138,7 @@ export async function resolveChatModel(
       credentialId,
       accessToken: token.accessToken,
     },
+    ...named,
   };
 }
 

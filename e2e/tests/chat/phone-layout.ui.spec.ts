@@ -37,9 +37,11 @@ test("chat fields stay legible in both orientations and the search sheet fits th
   const composer = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
   const search = page.getByRole("searchbox");
   const code = page.locator("pre > code");
+  await page.getByTestId("chat-search-toggle").click();
   await expect(composer).toHaveCSS("font-size", "16px");
   await expect(search).toHaveCSS("font-size", "16px");
-  await expect(code).toHaveCSS("font-size", "12px");
+  // Text size follows the pointer, not the width: on touch a code block is 14 px in both orientations.
+  await expect(code).toHaveCSS("font-size", "14px");
   const send = page.getByRole("button", { name: "Envoyer", exact: true });
   const fieldBox = await composer.boundingBox();
   const sendBox = await send.boundingBox();
@@ -51,7 +53,6 @@ test("chat fields stay legible in both orientations and the search sheet fits th
   await expect(code).toHaveCSS("font-size", "14px");
   await page.getByTestId("sidebar-opener").click();
   const sheet = page.getByRole("dialog");
-  // Below md the search is a magnifier that unfolds the field.
   await page.getByTestId("chat-search-toggle").click();
   await search.fill("Search destination");
   // Desktop Chromium has no on-screen keyboard. Feed a resize through the mounted hook.

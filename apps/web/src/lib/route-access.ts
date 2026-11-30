@@ -45,7 +45,10 @@ const WEBHOOKS_READ = ["webhooks:read", "org-webhooks:read"] as const;
 const AGENT_SIGHT = packageSightPermissions("agent");
 
 export const ROUTE_ACCESS = {
-  "/": { open: "the fallback route: renders for any principal, its sections gate themselves" },
+  "/": { open: "the reader's home: sends to the chat, the Studio's dashboard or a refusal" },
+  "/dashboard": {
+    open: "the Studio's dashboard: renders where the Studio opens, its sections gate themselves",
+  },
 
   "/agents": { anyOf: AGENT_SIGHT, operations: ["listAgents"] },
   "/agents/:scope/:name": { anyOf: AGENT_SIGHT, operations: ["getAgentPackage"] },
@@ -194,6 +197,9 @@ export const SETTINGS_INDEX = {
 
 const SETTINGS_PREFIXES = Object.values(SETTINGS_INDEX);
 
+/** A scope's index itself, not one of its pages: on a phone, the list of sections. */
+export const isSettingsIndex = (path: string) => SETTINGS_PREFIXES.some((index) => index === path);
+
 export const isSettingsPath = (path: string) =>
   SETTINGS_PREFIXES.some((prefix) => isUnder(path, prefix));
 
@@ -212,12 +218,33 @@ export const isOverlayPath = (path: string) =>
 /** The overlay tree's not-found routes: an unmatched address under an overlay is answered there, not by the dashboard. */
 export const OVERLAY_NOT_FOUND_PATHS = OVERLAY_PREFIXES.map((prefix) => `${prefix}/*`);
 
+/** The Studio's screens: every gated route outside the chat and the overlays. */
+function requiresStudio(path: RoutePath): boolean {
+  return "anyOf" in ROUTE_ACCESS[path] && !isUnder(path, "/chat") && !isOverlayPath(path);
+}
+
+/**
+ * Whether a set of grants opens a gated route: its own permissions, and for the Studio's screens
+ * a role that shows the Studio (`showsStudio`, a display attribute of the role in that space; a
+ * role that hides it keeps the chat and every other product).
+ */
+export function grantsRoute(
+  path: RoutePath,
+  can: (permission: Permission) => boolean,
+  showsStudio: boolean,
+): boolean {
+  const access: RouteAccess = ROUTE_ACCESS[path];
+  if (!("anyOf" in access)) return false;
+  return access.anyOf.some(can) && (!requiresStudio(path) || showsStudio);
+}
+
 /** `absent`: the route does not exist here (module not loaded, or team-space route in a personal space). */
 type RouteVerdict = "absent" | "granted" | "denied";
 
 export function routeVerdict(
   path: RoutePath,
   can: (permission: Permission) => boolean,
+  showsStudio: boolean,
   features: Readonly<Record<string, boolean | undefined>>,
   inPersonalSpace: boolean,
 ): RouteVerdict {
@@ -225,5 +252,5 @@ export function routeVerdict(
   if (access.feature && !features[access.feature]) return "absent";
   if (access.teamSpaceOnly && inPersonalSpace) return "absent";
   if ("open" in access) return "granted";
-  return access.anyOf.some(can) ? "granted" : "denied";
+  return grantsRoute(path, can, showsStudio) ? "granted" : "denied";
 }

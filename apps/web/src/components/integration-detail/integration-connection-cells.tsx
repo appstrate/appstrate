@@ -15,11 +15,15 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Bot, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { DropdownMenuItem, DropdownMenuLabel } from "@appstrate/ui/components/dropdown-menu";
+import { DropdownMenuLinkItem, DropdownMenuLabel } from "@appstrate/ui/components/dropdown-menu";
 import { InlineEditableLabel } from "../inline-editable-label";
-import { ConnectionStatusBadge } from "../integration-connect/connection-status-badge";
+import {
+  ConnectionRequestedScopesBadge,
+  ConnectionStatusBadge,
+} from "../integration-connect/connection-status-badge";
 import { ConnectionShareEditor } from "../integration-connect/connection-share-editor";
 import { ConnectionVariablesLine } from "../integration-connect/connection-variables-line";
+import { reconnectWithScopesAction } from "../integration-connect/reconnect-with-scopes";
 import { useHostedConnectPopup } from "../integration-connect/use-hosted-connect-popup";
 import { ConnectionDeleteConfirm } from "../integration-connect/connection-delete-confirm";
 import { connectionLockHintKey } from "../integration-connect/connection-ownership";
@@ -148,8 +152,9 @@ export function AccountCell({
 /** Connected, or needing a reconnection its owner alone can perform. */
 export function StatusCell({ connection }: { connection: ConnectionRow }) {
   return (
-    <div className="flex min-w-0 items-center gap-2">
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
       <ConnectionStatusBadge needsReconnection={connection.needs_reconnection} />
+      <ConnectionRequestedScopesBadge scopes={connection.requested_scopes ?? []} />
     </div>
   );
 }
@@ -281,9 +286,20 @@ export function ConnectionActionsCell({
             hidden: !canRenew,
             testId: `connection-reconnect-${connection.id}`,
           },
+          reconnectWithScopesAction({
+            label: t("integration.connection.reconnectWithScopes"),
+            openPopup,
+            enabled: canRenew,
+            packageId,
+            authKey,
+            connectionId: connection.id,
+            scopes: connection.requested_scopes,
+            space,
+            testId: `connection-reconnect-scopes-${connection.id}`,
+          }),
           {
             id: "replacement",
-            label: t("detail.integrationMemberPicker.addConnection", { ns: "agents" }),
+            label: t("integration.connection.replace"),
             icon: Plus,
             onSelect: () => void openPopup({ packageId, authKey, forceAccountSelect: true, space }),
             hidden: !(needsRepair && canCreate && !canRenew),
@@ -322,12 +338,13 @@ export function ConnectionActionsCell({
         {(isOwn ? pinningAgents : [])
           .filter((agent) => canReach(packageDetailPath("agent", agent.id)))
           .map((agent) => (
-            <DropdownMenuItem key={agent.id} asChild>
-              <Link to={packageDetailPath("agent", agent.id)}>
-                <Bot />
-                {agent.name}
-              </Link>
-            </DropdownMenuItem>
+            <DropdownMenuLinkItem
+              key={agent.id}
+              render={<Link to={packageDetailPath("agent", agent.id)} />}
+            >
+              <Bot />
+              {agent.name}
+            </DropdownMenuLinkItem>
           ))}
       </TableRowActions>
       <ConnectionDeleteConfirm

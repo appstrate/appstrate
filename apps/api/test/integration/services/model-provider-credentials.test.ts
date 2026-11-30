@@ -9,8 +9,8 @@
  *   - cross-org reads/updates/deletes are scoped — org A cannot touch org B
  *   - `loadInferenceCredentials` overlays the registry config
  *     (apiShape, defaultBaseUrl, forceStream, rewriteUrlPath)
- *   - `loadInferenceCredentials` honors `baseUrlOverride` only for
- *     providers whose registry entry has `baseUrlOverridable: true`
+ *   - `loadInferenceCredentials` takes the endpoint from the configuration's
+ *     `base_url`, for a gateway only (`baseUrlOverridable: true`)
  *   - rotating an api_key re-encrypts and the old blob stops decrypting
  *   - rotating apiKey on an oauth row throws — the OAuth refresh path is
  *     a separate API surface
@@ -24,7 +24,11 @@
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { db } from "@appstrate/db/client";
-import { modelProviderCredentials } from "@appstrate/db/schema";
+import {
+  modelConfigs,
+  modelProviderCredentials,
+  type ModelConfigProvidedBy,
+} from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import { getEnv } from "@appstrate/env";
 import { truncateAll } from "../../helpers/db.ts";
@@ -37,7 +41,8 @@ import {
 } from "../../helpers/auth.ts";
 import type { ModelProviderCredentialAction } from "@appstrate/shared-types";
 import { ApiError } from "../../../src/lib/errors.ts";
-import { updateOrgSettings } from "../../../src/services/organizations.ts";
+import { configProviderOf } from "../../../src/services/model-providers/credential-chain.ts";
+import { forceModelConfigSide, seedModelConfigFor } from "../../helpers/seed.ts";
 import {
   assertCredentialEditable,
   credentialActions,
@@ -50,18 +55,20 @@ import {
   listOrgModelProviderCredentials,
   loadInferenceCredentials,
   markCredentialNeedsReconnection,
+  reconnectOAuthCredential,
   clearModelCredentialRejections,
   recordModelCredentialRejection,
   updateModelProviderCredential,
   updateOAuthCredentialTokens,
 } from "../../../src/services/model-providers/credentials.ts";
 import { importOAuthModelProviderConnection } from "../../../src/services/model-providers/oauth-flow.ts";
+import { updateModelConfig } from "../../../src/services/model-configs.ts";
 import {
   registerModelProvider,
   resetModelProviders,
 } from "../../../src/services/model-providers/registry.ts";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
-import { corruptCredentialBlob } from "../../helpers/seed.ts";
+import { corruptCredentialBlob, seedOrgModelProviderOAuth } from "../../helpers/seed.ts";
 import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
 
 /** An organization administrator of `orgId`: manages its organization credentials. */
@@ -72,6 +79,7 @@ const orgAdmin = (orgId: string) => ({
   writesOrg: true,
   deletesOrg: true,
   connects: true,
+  createsConfigs: true,
 });
 
 getTestApp(); // boots the model and provider registries
@@ -86,6 +94,7 @@ const adminCaller = (orgId: string): ModelCredentialCaller => ({
   writesOrg: true,
   deletesOrg: true,
   connects: true,
+  createsConfigs: true,
 });
 
 describe("model-provider-credentials service — api_key path", () => {
@@ -95,7 +104,8 @@ describe("model-provider-credentials service — api_key path", () => {
 
   it("stores an opaque envelope, never the plaintext", async () => {
     const ctx = await createTestContext({ orgSlug: "mpc-svc-apikey" });
-    const id = await createApiKeyCredential({
+    const { id } = await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
       ownerUserId: null,
@@ -115,7 +125,8 @@ describe("model-provider-credentials service — api_key path", () => {
 
   it("loadInferenceCredentials overlays the registry config", async () => {
     const ctx = await createTestContext({ orgSlug: "mpc-svc-load-apikey" });
-    const id = await createApiKeyCredential({
+    const { id } = await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
       ownerUserId: null,
@@ -131,13 +142,13 @@ describe("model-provider-credentials service — api_key path", () => {
     expect(creds!.baseUrl).toBe("https://api.anthropic.com");
     expect(creds!.apiKey).toBe(PLAINTEXT);
     expect(creds!.accountId).toBeUndefined();
-    expect(creds!.needsReconnection).toBeUndefined();
   });
 
   it("rejects an unknown providerId at create time", async () => {
     const ctx = await createTestContext({ orgSlug: "mpc-svc-unknown" });
     await expect(
       createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: ctx.orgId,
         userId: ctx.user.id,
         ownerUserId: null,
@@ -152,6 +163,7 @@ describe("model-provider-credentials service — api_key path", () => {
     const ctx = await createTestContext({ orgSlug: "mpc-svc-mismatch" });
     await expect(
       createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: ctx.orgId,
         userId: ctx.user.id,
         ownerUserId: null,
@@ -162,12 +174,9 @@ describe("model-provider-credentials service — api_key path", () => {
     ).rejects.toThrow(/requires OAuth/);
   });
 
-  it("honors baseUrlOverride only for openai-compatible", async () => {
-    // This test pins the prod-strict semantics: only providers declaring
-    // `baseUrlOverridable: true` accept a baseUrlOverride. The shared test
-    // fixture flips that flag globally for harness convenience, so we
-    // restore prod registration just for this case and reseed the baseline
-    // afterwards.
+  it("serves a gateway connection at its configuration's endpoint, a fixed one at the provider's", async () => {
+    // The endpoint is the configuration's (`model_configs.base_url`), never the
+    // connection's: the retired `base_url_override` column is left unwritten.
     resetModelProviders();
     registerModelProvider({
       providerId: "openai",
@@ -195,28 +204,32 @@ describe("model-provider-credentials service — api_key path", () => {
     });
     try {
       const ctx = await createTestContext({ orgSlug: "mpc-svc-override" });
-      // openai-compatible: override is honored.
-      const compatId = await createApiKeyCredential({
+      const gatewayConfig = await seedModelConfigFor(
+        ctx.orgId,
+        "openai-compatible",
+        "http://localhost:11435",
+      );
+      const { id: compatId } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: ctx.orgId,
         userId: ctx.user.id,
         ownerUserId: null,
         label: "Local Ollama",
         providerId: "openai-compatible",
         apiKey: "ollama-fake-key",
-        baseUrlOverride: "http://localhost:11434",
+        configId: gatewayConfig,
       });
       const compatLoad = await loadInferenceCredentials(ctx.orgId, compatId);
-      expect(compatLoad!.baseUrl).toBe("http://localhost:11434");
+      expect(compatLoad!.baseUrl).toBe("http://localhost:11435");
 
-      // openai: override is silently ignored (not overridable).
-      const openaiId = await createApiKeyCredential({
+      const { id: openaiId } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: ctx.orgId,
         userId: ctx.user.id,
         ownerUserId: null,
         label: "OpenAI",
         providerId: "openai",
         apiKey: "sk-foo",
-        baseUrlOverride: "http://attacker.example/openai",
       });
       const openaiLoad = await loadInferenceCredentials(ctx.orgId, openaiId);
       expect(openaiLoad!.baseUrl).toBe("https://api.openai.com/v1");
@@ -233,6 +246,7 @@ describe("model-provider-credentials service — api_key path", () => {
   it("listModelProviderCredentials never exposes plaintext", async () => {
     const ctx = await createTestContext({ orgSlug: "mpc-svc-list" });
     await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
       ownerUserId: null,
@@ -253,7 +267,8 @@ describe("model-provider-credentials service — api_key path", () => {
 
   it("rotation: updating apiKey re-encrypts; old plaintext stops decrypting", async () => {
     const ctx = await createTestContext({ orgSlug: "mpc-svc-rotate" });
-    const id = await createApiKeyCredential({
+    const { id } = await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
       ownerUserId: null,
@@ -279,7 +294,8 @@ describe("model-provider-credentials service — api_key path", () => {
 
   it("metadata-only update leaves the encrypted blob untouched", async () => {
     const ctx = await createTestContext({ orgSlug: "mpc-svc-meta" });
-    const id = await createApiKeyCredential({
+    const { id } = await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
       ownerUserId: null,
@@ -308,7 +324,8 @@ describe("model-provider-credentials service — api_key path", () => {
   it("cross-org isolation — load returns null, update and delete are refused", async () => {
     const ctxA = await createTestContext({ orgSlug: "mpc-svc-iso-a" });
     const ctxB = await createTestContext({ orgSlug: "mpc-svc-iso-b" });
-    const id = await createApiKeyCredential({
+    const { id } = await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: ctxA.orgId,
       userId: ctxA.user.id,
       ownerUserId: null,
@@ -358,7 +375,6 @@ describe("model-provider-credentials service — oauth path", () => {
     expect(creds!.baseUrl).toBe("https://example.test/v1");
     expect(creds!.apiKey).toBe("access-1");
     expect(creds!.accountId).toBe("acct-abc");
-    expect(creds!.needsReconnection).toBe(false);
     expect(creds!.expiresAt).toBe(1_700_000_000_000);
   });
 
@@ -445,7 +461,7 @@ describe("model-provider-credentials service — oauth path", () => {
       expiresAt: null,
     });
 
-    await markCredentialNeedsReconnection(ctx.orgId, id);
+    await markCredentialNeedsReconnection(ctx.orgId, id, "refresh_token_revoked");
     // loadInferenceCredentials gates dead OAuth rows — null is the signal.
     expect(await loadInferenceCredentials(ctx.orgId, id)).toBeNull();
     // The list view surfaces the raw flag for UI affordances.
@@ -456,6 +472,88 @@ describe("model-provider-credentials service — oauth path", () => {
   });
 });
 
+describe("model-provider-credentials service — the columns the refresh sweep reads", () => {
+  beforeEach(async () => {
+    await truncateAll();
+  });
+
+  const columnsOf = async (id: string) =>
+    (
+      await db
+        .select({
+          flagged: modelProviderCredentials.needsReconnection,
+          expiresAt: modelProviderCredentials.expiresAt,
+          visitedAt: modelProviderCredentials.refreshCheckedAt,
+        })
+        .from(modelProviderCredentials)
+        .where(eq(modelProviderCredentials.id, id))
+    )[0]!;
+
+  it("mirrors the flag on flip and clears it on reconnect", async () => {
+    const ctx = await createTestContext({ orgSlug: "mpc-mirror" });
+    const id = await seedOrgModelProviderOAuth({ orgId: ctx.orgId }).then((c) => c.id);
+    expect((await columnsOf(id)).flagged).toBe(false);
+
+    await markCredentialNeedsReconnection(ctx.orgId, id, "refresh_token_revoked");
+    expect((await columnsOf(id)).flagged).toBe(true);
+
+    const reconnected = await reconnectOAuthCredential({
+      id,
+      providerId: "test-oauth",
+      orgId: ctx.orgId,
+      userId: ctx.user.id,
+      accessToken: "a2",
+      refreshToken: "r2",
+      expiresAt: Date.now() + 3_600_000,
+    });
+    expect(reconnected).toBe(true);
+    expect((await columnsOf(id)).flagged).toBe(false);
+  });
+
+  it("create, token update and reconnect each stamp refresh_checked_at, and keep expires_at in step", async () => {
+    const ctx = await createTestContext({ orgSlug: "mpc-stamp" });
+    const clearVisit = () =>
+      db
+        .update(modelProviderCredentials)
+        .set({ refreshCheckedAt: null })
+        .where(eq(modelProviderCredentials.id, id));
+    const id = await createOAuthCredential({
+      orgId: ctx.orgId,
+      userId: ctx.user.id,
+      ownerUserId: ctx.user.id,
+      label: "stamped",
+      providerId: "test-oauth",
+      accessToken: "a",
+      refreshToken: "r",
+      expiresAt: 1_000_000,
+    });
+    expect(await columnsOf(id)).toMatchObject({ expiresAt: new Date(1_000_000) });
+    expect((await columnsOf(id)).visitedAt).not.toBeNull();
+
+    await clearVisit();
+    await updateOAuthCredentialTokens(ctx.orgId, id, {
+      accessToken: "a2",
+      refreshToken: "r2",
+      expiresAt: 2_000_000,
+    });
+    expect(await columnsOf(id)).toMatchObject({ expiresAt: new Date(2_000_000) });
+    expect((await columnsOf(id)).visitedAt).not.toBeNull();
+
+    await clearVisit();
+    await reconnectOAuthCredential({
+      id,
+      providerId: "test-oauth",
+      orgId: ctx.orgId,
+      userId: ctx.user.id,
+      accessToken: "a3",
+      refreshToken: "r3",
+      expiresAt: 3_000_000,
+    });
+    expect(await columnsOf(id)).toMatchObject({ expiresAt: new Date(3_000_000) });
+    expect((await columnsOf(id)).visitedAt).not.toBeNull();
+  });
+});
+
 describe("model-provider-credentials service — upstream rejections of an api key", () => {
   beforeEach(async () => {
     await truncateAll();
@@ -463,7 +561,8 @@ describe("model-provider-credentials service — upstream rejections of an api k
 
   async function apiKeyCredential(slug: string) {
     const ctx = await createTestContext({ orgSlug: slug });
-    const id = await createApiKeyCredential({
+    const { id } = await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
       ownerUserId: null,
@@ -591,6 +690,7 @@ describe("model-provider-credentials service — aggregator + inference loader",
     it("returns custom DB rows tagged source='custom' and never leaks plaintext", async () => {
       const ctx = await createTestContext({ orgSlug: "agg-list-custom" });
       await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: ctx.orgId,
         userId: ctx.user.id,
         ownerUserId: null,
@@ -648,7 +748,8 @@ describe("model-provider-credentials service — aggregator + inference loader",
       // blob (`blob === null`, hence `isOauth === false`) rendered as a
       // perfectly healthy credential with no Reconnect button.
       const ctx = await createTestContext({ orgSlug: "agg-list-corrupt" });
-      const apiKeyId = await createApiKeyCredential({
+      const { id: apiKeyId } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: ctx.orgId,
         userId: ctx.user.id,
         ownerUserId: null,
@@ -659,7 +760,7 @@ describe("model-provider-credentials service — aggregator + inference loader",
       const oauthId = await createOAuthCredential({
         orgId: ctx.orgId,
         userId: ctx.user.id,
-        ownerUserId: ctx.user.id,
+        ownerUserId: null,
         label: "Subscription",
         providerId: TEST_OAUTH,
         accessToken: "a",
@@ -684,7 +785,8 @@ describe("model-provider-credentials service — aggregator + inference loader",
     it("shows a credential under a missing kid as it is, 503s inference, and rotates its key", async () => {
       // A missing key is the operator's to restore: no "reconnect" badge, but no secret either.
       const ctx = await createTestContext({ orgSlug: "agg-list-missing-kid" });
-      const apiKeyId = await createApiKeyCredential({
+      const { id: apiKeyId } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: ctx.orgId,
         userId: ctx.user.id,
         ownerUserId: null,
@@ -715,7 +817,8 @@ describe("model-provider-credentials service — aggregator + inference loader",
     it("returns plaintext only for the owning org (cross-org isolation)", async () => {
       const ctxA = await createTestContext({ orgSlug: "agg-load-iso-a" });
       const ctxB = await createTestContext({ orgSlug: "agg-load-iso-b" });
-      const idA = await createApiKeyCredential({
+      const { id: idA } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: ctxA.orgId,
         userId: ctxA.user.id,
         ownerUserId: null,
@@ -772,11 +875,11 @@ describe("model-provider-credentials service — aggregator + inference loader",
         expiresAt: Date.now() + 3600 * 1000,
       });
 
-      // Simulate the refresh worker flagging the credential after a
+      // Simulate the refresh path flagging the credential after a
       // 400 invalid_grant from the upstream provider.
-      await markCredentialNeedsReconnection(org.id, imported.credentialId);
+      await markCredentialNeedsReconnection(org.id, imported.credentialId, "refresh_token_revoked");
 
-      // The loader returns null when the OAuth blob's needsReconnection flag
+      // The loader returns null when the row's `needs_reconnection` column
       // is set, so callers fall through to their own "credential unusable"
       // handling (route returns 404).
       const creds = await loadInferenceCredentials(org.id, imported.credentialId);
@@ -881,14 +984,17 @@ describe("model-provider-credentials service — visibility and the personal-cre
     const ctx = await createTestContext({ orgSlug: "mpc-svc-visible" });
     const member = await memberContext(ctx, "member");
     const reader = await memberContext(ctx, "member");
-    const orgCredentialId = await createApiKeyCredential({
+    const { id: orgCredentialId } = await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
       ownerUserId: null,
       label: "Org key",
       providerId: "test-apikey",
       apiKey: "sk-org",
+      configId: await seedModelConfigFor(ctx.orgId, "test-apikey"),
     });
+    await seedModelConfigFor(ctx.orgId, "test-oauth", null, "members");
     const personalId = await createOAuthCredential({
       orgId: ctx.orgId,
       userId: member.user.id,
@@ -905,6 +1011,7 @@ describe("model-provider-credentials service — visibility and the personal-cre
       writesOrg: false,
       deletesOrg: false,
       connects: true,
+      createsConfigs: true,
     };
     const readerCaller: ModelCredentialCaller = {
       ...memberCaller,
@@ -924,7 +1031,7 @@ describe("model-provider-credentials service — visibility and the personal-cre
     );
   });
 
-  it("mayProbeCredential refuses the owner's personal credential with 403 while the org policy is off", async () => {
+  it("mayProbeCredential refuses the owner's personal credential with 409 once its configuration is provided by the organization", async () => {
     const ctx = await createTestContext({ orgSlug: "mpc-svc-probe-policy" });
     const personalId = await createOAuthCredential({
       orgId: ctx.orgId,
@@ -935,13 +1042,15 @@ describe("model-provider-credentials service — visibility and the personal-cre
       accessToken: "at",
       refreshToken: "rt",
     });
-    const orgCredentialId = await createApiKeyCredential({
+    const { id: orgCredentialId } = await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
       ownerUserId: null,
       label: "Org key",
       providerId: "test-apikey",
       apiKey: "sk-org",
+      configId: await seedModelConfigFor(ctx.orgId, "test-apikey"),
     });
     const caller: ModelCredentialCaller = {
       orgId: ctx.orgId,
@@ -950,13 +1059,14 @@ describe("model-provider-credentials service — visibility and the personal-cre
       writesOrg: true,
       deletesOrg: true,
       connects: true,
+      createsConfigs: true,
     };
-    await updateOrgSettings(ctx.orgId, { personal_model_credentials: false });
+    await forceModelConfigSide(ctx.orgId, "test-oauth", "organization");
 
     const error = await mayProbeCredential(caller, personalId).catch((err: unknown) => err);
     expect(error).toBeInstanceOf(ApiError);
-    expect((error as ApiError).status).toBe(403);
-    expect((error as ApiError).code).toBe("personal_model_credentials_disabled");
+    expect((error as ApiError).status).toBe(409);
+    expect((error as ApiError).code).toBe("model_config_provided_by_organization");
     // The org credential stays probeable.
     expect(await mayProbeCredential(caller, orgCredentialId)).toBe(true);
   });
@@ -964,14 +1074,17 @@ describe("model-provider-credentials service — visibility and the personal-cre
   it("assertCredentialEditable: deleting takes delete, editing takes write, on org and member rows", async () => {
     const ctx = await createTestContext({ orgSlug: "mpc-svc-editable" });
     const member = await memberContext(ctx, "member");
-    const orgCredentialId = await createApiKeyCredential({
+    const { id: orgCredentialId } = await createApiKeyCredential({
+      mayCreateConfig: true,
       orgId: ctx.orgId,
       userId: ctx.user.id,
       ownerUserId: null,
       label: "Org key",
       providerId: "test-apikey",
       apiKey: "sk-org",
+      configId: await seedModelConfigFor(ctx.orgId, "test-apikey"),
     });
+    await seedModelConfigFor(ctx.orgId, "test-oauth", null, "members");
     const personalId = await createOAuthCredential({
       orgId: ctx.orgId,
       userId: member.user.id,
@@ -988,6 +1101,7 @@ describe("model-provider-credentials service — visibility and the personal-cre
       writesOrg: false,
       deletesOrg: false,
       connects: false,
+      createsConfigs: false,
     };
     const writer = { ...base, writesOrg: true };
     const deleter = { ...base, deletesOrg: true };
@@ -1007,39 +1121,106 @@ describe("model-provider-credentials service — visibility and the personal-cre
     expect(await refused(deleter, personalId, "edit")).toBe(true);
   });
 
-  it("createOAuthCredential refuses a personal subscription while the org policy is off, not an organization one", async () => {
-    const ctx = await createTestContext({ orgSlug: "mpc-svc-policy" });
-    await updateOrgSettings(ctx.orgId, { personal_model_credentials: false });
+  it("a side change and a connection admission settle in one order: never a connection of the abandoned side", async () => {
+    const ctx = await createTestContext({ orgSlug: "mpc-svc-side-race" });
+    const configId = await seedModelConfigFor(ctx.orgId, "test-apikey");
+    const sideOf = async () =>
+      (await db.select().from(modelConfigs).where(eq(modelConfigs.id, configId)))[0]!.providedBy;
+    for (let round = 0; round < 3; round++) {
+      await db.delete(modelProviderCredentials);
+      await forceModelConfigSide(ctx.orgId, "test-apikey", "organization");
+      const [created, switched] = await Promise.allSettled([
+        createApiKeyCredential({
+          mayCreateConfig: false,
+          orgId: ctx.orgId,
+          userId: ctx.user.id,
+          ownerUserId: null,
+          label: `Org key ${round}`,
+          providerId: "test-apikey",
+          apiKey: "sk-org",
+          configId,
+        }),
+        updateModelConfig(ctx.orgId, configId, { providedBy: "members" }),
+      ]);
+      const connections = await db
+        .select({ id: modelProviderCredentials.id })
+        .from(modelProviderCredentials)
+        .where(eq(modelProviderCredentials.configId, configId));
+      if ((await sideOf()) === "members") {
+        expect(connections).toHaveLength(0);
+        expect(created.status === "rejected" && (created.reason as ApiError).code).toBe(
+          "model_config_provided_by_members",
+        );
+      } else {
+        expect(connections).toHaveLength(1);
+        expect(switched.status === "rejected" && (switched.reason as ApiError).code).toBe(
+          "model_config_has_connections",
+        );
+      }
+    }
+  });
 
-    const error = await createOAuthCredential({
+  it("createOAuthCredential refuses a connection of the side its configuration is not provided by", async () => {
+    const ctx = await createTestContext({ orgSlug: "mpc-svc-policy" });
+    await seedModelConfigFor(ctx.orgId, "test-oauth");
+    const create = (ownerUserId: string | null) =>
+      createOAuthCredential({
+        orgId: ctx.orgId,
+        userId: ctx.user.id,
+        ownerUserId,
+        label: "Subscription",
+        providerId: "test-oauth",
+        accessToken: "at",
+        refreshToken: "rt",
+      });
+
+    const error = await create(ctx.user.id).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).code).toBe("model_config_provided_by_organization");
+    expect((error as ApiError).status).toBe(409);
+    expect(await db.select().from(modelProviderCredentials)).toHaveLength(0);
+
+    // An organization subscription is of the configuration's side.
+    const orgSubscriptionId = await create(null);
+    await db.delete(modelProviderCredentials);
+    await forceModelConfigSide(ctx.orgId, "test-oauth", "members");
+    expect(((await create(null).catch((err: unknown) => err)) as ApiError).code).toBe(
+      "model_config_provided_by_members",
+    );
+    expect(await create(ctx.user.id)).toEqual(expect.any(String));
+    expect(orgSubscriptionId).toEqual(expect.any(String));
+  });
+
+  it("creates a missing family configuration on the side of the connection that creates it", async () => {
+    const ctx = await createTestContext({ orgSlug: "mpc-svc-implicit-side" });
+    await createOAuthCredential({
       orgId: ctx.orgId,
       userId: ctx.user.id,
       ownerUserId: ctx.user.id,
-      label: "Refused",
-      providerId: "test-oauth",
-      accessToken: "at",
-      refreshToken: "rt",
-    }).catch((err: unknown) => err);
-    expect(error).toBeInstanceOf(ApiError);
-    expect((error as ApiError).code).toBe("personal_model_credentials_disabled");
-    expect((error as ApiError).status).toBe(403);
-    expect(await db.select().from(modelProviderCredentials)).toHaveLength(0);
-
-    // The policy is about personal credentials: an organization subscription is created.
-    const orgSubscriptionId = await createOAuthCredential({
-      orgId: ctx.orgId,
-      userId: ctx.user.id,
-      ownerUserId: null,
-      label: "Organization subscription",
+      label: "Mine",
       providerId: "test-oauth",
       accessToken: "at",
       refreshToken: "rt",
     });
-    const [row] = await db
-      .select({ ownerUserId: modelProviderCredentials.ownerUserId })
-      .from(modelProviderCredentials)
-      .where(eq(modelProviderCredentials.id, orgSubscriptionId));
-    expect(row!.ownerUserId).toBeNull();
+    await createApiKeyCredential({
+      mayCreateConfig: true,
+      orgId: ctx.orgId,
+      userId: ctx.user.id,
+      ownerUserId: null,
+      label: "Org key",
+      providerId: "anthropic",
+      apiKey: "sk-org",
+    });
+    const sides = await db
+      .select({ providerId: modelConfigs.providerId, providedBy: modelConfigs.providedBy })
+      .from(modelConfigs)
+      .where(eq(modelConfigs.orgId, ctx.orgId));
+    expect(new Map(sides.map((r) => [r.providerId, r.providedBy]))).toEqual(
+      new Map([
+        [configProviderOf("test-oauth"), "members"],
+        [configProviderOf("anthropic"), "organization"],
+      ]),
+    );
   });
 });
 
@@ -1069,6 +1250,7 @@ describe("model-provider-credentials service — membership lock on creation", (
     try {
       const createFor = (userId: string) =>
         createApiKeyCredential({
+          mayCreateConfig: true,
           orgId: ctx.orgId,
           userId,
           ownerUserId: userId,
@@ -1088,7 +1270,7 @@ describe("model-provider-credentials service — membership lock on creation", (
       ).toHaveLength(0);
 
       // Control: the same call for a member of the org succeeds.
-      expect(await createFor(member.user.id)).toEqual(expect.any(String));
+      expect((await createFor(member.user.id)).id).toEqual(expect.any(String));
     } finally {
       seedTestModelProviders();
     }
@@ -1098,6 +1280,7 @@ describe("model-provider-credentials service — membership lock on creation", (
     const ctx = await createTestContext({ orgSlug: "mpc-svc-lock-oauth" });
     const member = await memberContext(ctx, "member");
     const outsider = await createTestUser();
+    await seedModelConfigFor(ctx.orgId, "test-oauth", null, "members");
     const createFor = (userId: string) =>
       createOAuthCredential({
         orgId: ctx.orgId,
@@ -1137,10 +1320,18 @@ describe("model-provider-credentials service — credentialActions and reconnect
     writesOrg: false,
     deletesOrg: false,
     connects: false,
+    createsConfigs: false,
   } satisfies ModelCredentialCaller;
   const callers = {
-    admin: { ...none, readsOrg: true, writesOrg: true, deletesOrg: true, connects: true },
-    member: { ...none, connects: true },
+    admin: {
+      ...none,
+      readsOrg: true,
+      writesOrg: true,
+      deletesOrg: true,
+      connects: true,
+      createsConfigs: true,
+    },
+    member: { ...none, connects: true, createsConfigs: true },
     reader: { ...none, readsOrg: true },
     delegate: { ...none, userId: null, readsOrg: true, writesOrg: true, deletesOrg: true },
   } satisfies Record<string, ModelCredentialCaller>;
@@ -1151,48 +1342,47 @@ describe("model-provider-credentials service — credentialActions and reconnect
     caller: keyof typeof callers,
     owner: keyof typeof owners,
     authMode: keyof typeof providers,
-    personalAllowed: boolean,
+    providedBy: ModelConfigProvidedBy,
     expected: ModelProviderCredentialAction[],
   ];
   const rows: Row[] = [
-    // An organization credential: the policy never applies.
-    ["admin", "org", "api_key", true, ["edit", "delete", "test"]],
-    ["admin", "org", "oauth2", true, ["edit", "delete", "test", "reconnect"]],
-    ["admin", "org", "oauth2", false, ["edit", "delete", "test", "reconnect"]],
-    ["delegate", "org", "oauth2", true, ["edit", "delete", "test", "reconnect"]],
-    ["reader", "org", "oauth2", true, ["test"]],
-    ["member", "org", "api_key", true, []],
-    ["member", "org", "oauth2", true, []],
-    // The caller's own personal credential: `test` and `reconnect` follow the policy.
-    ["member", "own", "api_key", true, ["edit", "delete", "test"]],
-    ["member", "own", "api_key", false, ["edit", "delete"]],
-    ["member", "own", "oauth2", true, ["edit", "delete", "test", "reconnect"]],
-    ["member", "own", "oauth2", false, ["edit", "delete"]],
-    ["admin", "own", "oauth2", true, ["edit", "delete", "test", "reconnect"]],
-    ["admin", "own", "oauth2", false, ["edit", "delete"]],
-    ["reader", "own", "oauth2", true, ["test"]],
+    // An organization credential: `test` and `reconnect` while its configuration is the organization's.
+    ["admin", "org", "api_key", "organization", ["edit", "delete", "test"]],
+    ["admin", "org", "oauth2", "organization", ["edit", "delete", "test", "reconnect"]],
+    ["admin", "org", "oauth2", "members", ["edit", "delete"]],
+    ["delegate", "org", "oauth2", "organization", ["edit", "delete", "test", "reconnect"]],
+    ["reader", "org", "oauth2", "organization", ["test"]],
+    ["member", "org", "api_key", "organization", []],
+    ["member", "org", "oauth2", "organization", []],
+    // The caller's own personal credential: `test` and `reconnect` while its configuration is the members'.
+    ["member", "own", "api_key", "members", ["edit", "delete", "test"]],
+    ["member", "own", "api_key", "organization", ["edit", "delete"]],
+    ["member", "own", "oauth2", "members", ["edit", "delete", "test", "reconnect"]],
+    ["member", "own", "oauth2", "organization", ["edit", "delete"]],
+    ["admin", "own", "oauth2", "members", ["edit", "delete", "test", "reconnect"]],
+    ["admin", "own", "oauth2", "organization", ["edit", "delete"]],
+    ["reader", "own", "oauth2", "members", ["test"]],
     // Another member's personal credential: break-glass delete, nothing else.
-    ["admin", "other", "api_key", true, ["delete"]],
-    ["admin", "other", "oauth2", true, ["delete"]],
-    ["delegate", "other", "oauth2", true, ["delete"]],
-    ["member", "other", "oauth2", true, []],
-    ["reader", "other", "oauth2", true, []],
+    ["admin", "other", "api_key", "members", ["delete"]],
+    ["admin", "other", "oauth2", "members", ["delete"]],
+    ["delegate", "other", "oauth2", "members", ["delete"]],
+    ["member", "other", "oauth2", "members", []],
+    ["reader", "other", "oauth2", "members", []],
   ];
 
-  for (const [caller, owner, authMode, personalAllowed, expected] of rows) {
-    const policy = personalAllowed ? "on" : "off";
-    it(`${caller} on ${owner}'s ${authMode} credential, policy ${policy}: [${expected.join(", ")}]`, () => {
+  for (const [caller, owner, authMode, providedBy, expected] of rows) {
+    it(`${caller} on ${owner}'s ${authMode} credential, provided by ${providedBy}: [${expected.join(", ")}]`, () => {
       const credential = {
         source: "custom",
         ownerUserId: owners[owner],
         authMode,
         providerId: providers[authMode],
       } as const;
-      expect(credentialActions(callers[caller], credential, personalAllowed)).toEqual(expected);
+      expect(credentialActions(callers[caller], credential, providedBy)).toEqual(expected);
     });
   }
 
-  it("reconnectVerdict: absent off the pairing's provider or on a built-in one, policy_off only where the policy alone refuses", () => {
+  it("reconnectVerdict: an OAuth credential of the pairing's provider the caller may edit, whatever its side", () => {
     const subscription = {
       source: "custom",
       ownerUserId: null,
@@ -1202,20 +1392,19 @@ describe("model-provider-credentials service — credentialActions and reconnect
     const own = { ...subscription, ownerUserId: "caller" } as const;
     const others = { ...subscription, ownerUserId: "someone-else" } as const;
 
-    expect(reconnectVerdict(callers.admin, subscription, "test-oauth", false)).toBe("ok");
-    expect(reconnectVerdict(callers.admin, subscription, "test-oauth-hooks", true)).toBe("absent");
+    expect(reconnectVerdict(callers.admin, subscription, "test-oauth")).toBe(true);
+    expect(reconnectVerdict(callers.admin, subscription, "test-oauth-hooks")).toBe(false);
     expect(
-      reconnectVerdict(callers.admin, { ...subscription, source: "built-in" }, "test-oauth", true),
-    ).toBe("absent");
-    expect(reconnectVerdict(callers.member, own, "test-oauth", true)).toBe("ok");
-    expect(reconnectVerdict(callers.member, own, "test-oauth", false)).toBe("policy_off");
-    expect(reconnectVerdict(callers.admin, others, "test-oauth", false)).toBe("absent");
-    expect(reconnectVerdict(callers.member, subscription, "test-oauth", false)).toBe("absent");
+      reconnectVerdict(callers.admin, { ...subscription, source: "built-in" }, "test-oauth"),
+    ).toBe(false);
+    expect(reconnectVerdict(callers.member, own, "test-oauth")).toBe(true);
+    expect(reconnectVerdict(callers.admin, others, "test-oauth")).toBe(false);
+    expect(reconnectVerdict(callers.member, subscription, "test-oauth")).toBe(false);
   });
 
   it("a reader gets only test on a built-in credential, a member nothing", () => {
     const builtIn = { source: "built-in", ownerUserId: null, authMode: "api_key" } as const;
-    expect(credentialActions(callers.reader, builtIn, true)).toEqual(["test"]);
-    expect(credentialActions(callers.member, builtIn, true)).toEqual([]);
+    expect(credentialActions(callers.reader, builtIn, "organization")).toEqual(["test"]);
+    expect(credentialActions(callers.member, builtIn, "organization")).toEqual([]);
   });
 });

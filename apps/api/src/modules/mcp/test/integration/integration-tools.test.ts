@@ -36,6 +36,7 @@ import { files, integrationConnections, oauthResource, runs, spaces } from "@app
 import { getTestApp } from "../../../../../test/helpers/app.ts";
 import { db, truncateAll } from "../../../../../test/helpers/db.ts";
 import { flushRedis } from "../../../../../test/helpers/redis.ts";
+import { isLookupTool, readToolPresentation } from "@appstrate/core/mcp-presentation";
 import {
   createTestContext,
   memberContext,
@@ -74,6 +75,7 @@ import { isValidSessionId } from "../../../../services/credential-proxy/session.
 import { resetOidcGuardsLimiters } from "../../../oidc/auth/guards.ts";
 import { authorizationCodeFlow } from "../../../oidc/test/helpers/authorization-code-flow.ts";
 import mcpModule from "../../index.ts";
+import { MAX_DESCRIBE_IDS } from "../../tools.ts";
 // By path, as `test/integration/modules/mcp-read-skill.test.ts` does: the minting secret is
 // process-local to the module instance whose auth strategy the app registered.
 import { mintMcpLoopbackToken } from "../../../../../../../packages/module-chat/src/loopback-auth.ts";
@@ -205,7 +207,8 @@ async function mcp(
 interface ListedTool {
   name: string;
   description: string;
-  annotations?: Record<string, unknown>;
+  annotations?: { readOnlyHint?: boolean; [hint: string]: unknown };
+  _meta?: Record<string, unknown>;
   inputSchema: {
     required?: string[];
     properties?: Record<string, { items?: { enum?: string[] } }>;
@@ -508,24 +511,25 @@ describe("mcp integration tools", () => {
       expect(upstreamCalls).toHaveLength(0);
     });
 
-    it("annotates search and describe as reaching third-party servers when they declare the kind", async () => {
-      const annotations = async (caller: Caller) => {
+    it("annotates search and describe as reaching third-party servers, and read-only, when they declare the kind", async () => {
+      const discovery = async (caller: Caller) => {
         const tools = await listTools(caller);
-        return ["search", "describe"].map(
-          (name) => tools.find((tool) => tool.name === name)!.annotations,
-        );
+        return ["search", "describe"].map((name) => tools.find((tool) => tool.name === name)!);
       };
-      for (const hints of await annotations(await instanceCaller(owner))) {
-        expect(hints).toMatchObject({
-          readOnlyHint: false,
-          destructiveHint: false,
-          idempotentHint: false,
+      for (const listed of await discovery(await instanceCaller(owner))) {
+        expect(listed.annotations).toMatchObject({
+          readOnlyHint: true,
+          idempotentHint: true,
           openWorldHint: true,
         });
+        expect(listed._meta).toBeUndefined();
+        expect(isLookupTool(listed)).toBe(true);
       }
       const runner = await instanceCaller(await memberContext(owner, "member", "runner"));
-      for (const hints of await annotations(runner)) {
-        expect(hints).toMatchObject({ readOnlyHint: true, openWorldHint: false });
+      for (const listed of await discovery(runner)) {
+        expect(listed.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false });
+        expect(listed._meta).toBeUndefined();
+        expect(isLookupTool(listed)).toBe(true);
       }
     });
 
@@ -1028,7 +1032,14 @@ describe("mcp integration tools", () => {
     beforeAll(() => {
       restoreEgress = allowLoopbackOAuthEgress();
       server = startFakeMcpServer({
-        tools: [{ name: "search", description: "Full-text search." }],
+        tools: [
+          {
+            name: "search",
+            title: "Search documents",
+            description: "Full-text search.",
+            annotations: { readOnlyHint: true },
+          },
+        ],
         bearer: REMOTE_TOKEN,
       });
     });
@@ -1101,6 +1112,15 @@ describe("mcp integration tools", () => {
         query: "search",
       });
       expect(searched.isError).toBe(false);
+      const searchedEnvelope = await mcp(caller, "tools/call", {
+        name: "search",
+        arguments: { ...where, kinds: ["integration_tool"], query: "search" },
+      });
+      expect(readToolPresentation(searchedEnvelope.result?._meta)).toMatchObject({
+        call: "search",
+        count: 1,
+        items: [{ kind: "integration", id: REMOTE_ID }],
+      });
       const described = await callTool(caller, "describe", {
         ...where,
         kind: "integration_tool",
@@ -1152,6 +1172,12 @@ describe("mcp integration tools", () => {
       // platform's (the chat builds no connect card from it).
       expect(result.content).toEqual([{ type: "text", text: JSON.stringify({ q: "invoices" }) }]);
       expect(result._meta?.["dev.appstrate/relayed"]).toBe(true);
+      // Its card: the integration it reached and the server's title for the tool.
+      expect(readToolPresentation(result._meta)).toEqual({
+        call: "remote_tool",
+        title: "Search documents",
+        subject: { kind: "integration", id: REMOTE_ID, display_name: expect.any(String) },
+      });
       // The platform's own answer is never marked.
       const refused = await mcp(caller, "tools/call", {
         name: "call_integration_tool",
@@ -1198,6 +1224,94 @@ describe("mcp integration tools", () => {
         path: spacePath(owner),
         headers: { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId },
       });
+    });
+
+    it("describes several tools in one call with `ids`, sharing their usage and refusing per item", async () => {
+      const kit = startFakeMcpServer({
+        tools: [
+          { name: "open", description: "Open a page." },
+          { name: "click", description: "Click an element." },
+        ],
+        bearer: REMOTE_TOKEN,
+      });
+      try {
+        const KIT_ID = "@cporg/kit";
+        await seedProxyIntegration(
+          owner,
+          remoteIntegrationManifest({
+            name: KIT_ID,
+            url: kit.url,
+            tools_policy: { open: {}, click: {} },
+            auths: {
+              api_key: {
+                type: "api_key" as const,
+                authorizedUris: [`${kit.origin}/**`],
+                credentialFields: ["token"],
+                requiredCredentialFields: ["token"],
+                delivery: {
+                  http: {
+                    in: "header" as const,
+                    name: "Authorization",
+                    prefix: "Bearer ",
+                    value: "{$credential.token}",
+                  },
+                },
+              },
+            },
+          }),
+        );
+        await seedProxyConnection(owner, KIT_ID, "api_key", { token: REMOTE_TOKEN });
+        const caller = await instanceCaller(owner);
+
+        const described = await callTool(caller, "describe", {
+          kind: "integration_tool",
+          ids: ["cporg_kit__open", "cporg_kit__click", "cporg_kit__open", "nobody__nothing"],
+        });
+        // One unknown id does not fail the others; a repeated id is described once.
+        expect(described.isError).toBe(false);
+        expect(described.data.kind).toBe("integration_tool");
+        expect(typeof described.data.usage).toBe("string");
+        const items = described.data.items as Array<Record<string, unknown>>;
+        expect(items.map((item) => item.id)).toEqual([
+          "cporg_kit__open",
+          "cporg_kit__click",
+          "nobody__nothing",
+        ]);
+        for (const item of items.slice(0, 2)) {
+          expect(item).toMatchObject({
+            kind: "integration_tool",
+            integration_package_id: KIT_ID,
+            input_schema: { type: "object", properties: {} },
+          });
+          // Given once, at the top: every described tool shares it.
+          expect(item.usage).toBeUndefined();
+        }
+        expect(items[2]).toMatchObject({ isError: true, code: "unknown_tool" });
+
+        // Only refusals: the call itself is an error.
+        const none = await callTool(caller, "describe", {
+          kind: "integration_tool",
+          ids: ["nobody__nothing"],
+        });
+        expect(none.isError).toBe(true);
+
+        const tooMany = await callTool(caller, "describe", {
+          kind: "integration_tool",
+          ids: Array.from({ length: MAX_DESCRIBE_IDS + 1 }, (_, i) => `cporg_kit__t${i}`),
+        });
+        expect(tooMany).toMatchObject({
+          isError: true,
+          data: { code: "invalid_argument", arguments: ["ids"] },
+        });
+        const both = await callTool(caller, "describe", {
+          kind: "integration_tool",
+          id: "cporg_kit__open",
+          ids: ["cporg_kit__click"],
+        });
+        expect(both).toMatchObject({ isError: true, data: { code: "invalid_argument" } });
+      } finally {
+        kit.stop();
+      }
     });
 
     it("reads a cold remote catalog only for a search naming the kind, never for a default one", async () => {

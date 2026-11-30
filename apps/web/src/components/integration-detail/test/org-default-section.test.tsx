@@ -16,7 +16,7 @@ import type { IntegrationConnection } from "../../../hooks/use-integrations.ts";
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { OrgDefaultSection } = await import("../org-default-section.tsx");
-const { DefaultConnectionSettings } = await import("../default-connection-section.tsx");
+const { AccessRulesSection } = await import("../access-rules-section.tsx");
 const { orgStore } = await import("../../../stores/org-store.ts");
 const { spaceStore } = await import("../../../stores/space-store.ts");
 const { render } = await import("../../../test/render.tsx");
@@ -150,14 +150,7 @@ function section(
   try {
     return render(
       retiredAuth ? (
-        <DefaultConnectionSettings
-          packageId={INTEGRATION}
-          detail={{
-            active: true,
-            auths: [],
-            proxy_connection: { status: "not_required", imposed: enforce },
-          }}
-        />
+        <AccessRulesSection packageId={INTEGRATION} blockUserConnections={false} existingOnly />
       ) : (
         <OrgDefaultSection packageId={INTEGRATION} />
       ),
@@ -293,7 +286,7 @@ describe("the space default's connections", () => {
 
   it("list a stored member no longer shared unticked, and never tickable again", () => {
     const html = section([SHARED, GONE]);
-    expect(html).toMatch(new RegExp(`aria-checked="false"[^>]*disabled=""[^>]*${box(GONE)}`));
+    expect(html).toMatch(new RegExp(`disabled=""[^>]*aria-checked="false"[^>]*${box(GONE)}`));
     expect(html).toContain(settingsFr["integration.admin.unavailableConnection"]);
   });
 });

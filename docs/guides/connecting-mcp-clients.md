@@ -116,7 +116,8 @@ What happens under the hood:
 > archive unavailable there, is named in its section's `unsearched`. When the
 > request names a space or its context designates one, `search` takes its `space_id` too. The argument's schema lists your
 > spaces (name, `spc_…` id, your role there), since clients may truncate the
-> server instructions. Space names are not unique, so every machine field names
+> server instructions; above 12 reachable spaces it gives their count instead and
+> points to `get_me`, a refusal's `accepted` still holding every id. Space names are not unique, so every machine field names
 > a space by its id: `granted_in` in results, and the bracketed ids in the
 > operation index (`createAgent [spc_…]`). Names appear in prose only, such as
 > `Available in: …` on a tool. A `resources/read` of an `appfile://` link needs
@@ -316,7 +317,7 @@ guards require today. The package `:write` permissions are `agents:write`,
 | -------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_me`                   | `mcp:read`                                                                | Caller identity, org role, and already-connected integrations. **Call this first** — it grounds everything below. The dashboard chat, whose prompt already states the caller, calls it for a space's connections and agents.                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `search`                   | `mcp:read`                                                                | Keyword search over every kind you may act on: `operation`, `integration_tool`, `agent`, `skill` (a kind is declared only where its listing is granted). One section per kind, each `{ total, items }`, every item carrying the `id` `describe` takes. The `integration_tool` kind needs the grants of `call_integration_tool` (see below). A kind a search names and may not read in the space is refused; one it does not name is left out. `tag` filters operations and `integration` filters integration tools: alone, each narrows an omitted `kinds` to its kind, and beside `kinds` that exclude it they are `invalid_argument`. |
-| `describe`                 | `mcp:read`                                                                | Definition of one item, by `kind` and `id`: an operation's input schema, an integration tool's schemas and usage, an agent's launch contract at the definition a launch with `version` omitted runs, a skill's frontmatter and files, in the space the call enters.                                                                                                                                                                                                                                                                                                                                                                     |
+| `describe`                 | `mcp:read`                                                                | Definition of one item, by `kind` and `id`, or of up to 10 items of one kind, by `ids` (`{ kind, usage?, items }`, a refused item marked `isError` without failing the others): an operation's input schema, an integration tool's schemas and usage, an agent's launch contract at the definition a launch with `version` omitted runs, a skill's frontmatter and files, in the space the call enters.                                                                                                                                                                                                                                 |
 | `read`                     | `mcp:read`                                                                | Read one `appfile://` file (its own ACL decides on the row) or one `skill://` skill file, the bytes `resources/read` serves.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `validate_package_file`    | `mcp:invoke` plus `import_package_file`'s grants, or an inline run's      | Check an `.afps`/ZIP archive before importing it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `get_runtime_capabilities` | `run_and_wait` with `kind:"inline"` (`agents:write` on top of its grants) | The local MCP server runtimes and manifest templates package authoring works from.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -461,7 +462,11 @@ role. Runs keep their connections there:
   `authorized_uris` or egress refusal, or the server refusing the connection's
   credential: `upstream_credential_rejected`), each with that `refusal`: their typed tools are
   missing until it is cleared, and calling one returns that refusal. Tools,
-  `not_ready` and `unlisted` all come from `GET /api/credential-proxy/tools`.
+  `not_ready` and `unlisted` all come from `GET /api/credential-proxy/tools`,
+  which also lists the tools' integrations once each (`integrations`:
+  `integration_package_id`, `display_name`, and `icon` when the manifest
+  declares one) and a remote tool's sanitised `title`; its full shape is in
+  `docs/architecture/INTEGRATIONS_RUNTIME.md`.
   `connections` lists what a call would accept: per connection, the
   `connection_id` to pass, `label`, `auth_key`, `scopes_granted`, `owned_by_actor`
   (`false` for another member's), the `authorized_uris` a target must match,
@@ -578,11 +583,15 @@ role. Runs keep their connections there:
   within 45 s `upstream_timeout` (the tool may have run), the server refusing
   the connection's credential `upstream_credential_rejected` (`upstream_status`,
   and `credential.status` `needs_reconnection` when the connection is now
-  flagged for its owner to reconnect), any other server fault `bad_gateway`. The
-  server's tool annotations are not relayed: `call_integration_tool` stays
-  annotated destructive and open-world; `search` and `describe` are annotated
-  open-world and not read-only wherever they declare the `integration_tool`
-  kind, read-only otherwise.
+  flagged for its owner to reconnect), any other server fault `bad_gateway`. Of
+  the server's descriptor, only its display name is relayed: `title`, else
+  `annotations.title`, with hidden Unicode and control characters stripped and
+  cut at 512 bytes, as the listing's `title` and a call's presentation `title`
+  (see "Showing a call" below). Its behaviour hints (`readOnlyHint`,
+  `destructiveHint`, …) are not: `call_integration_tool` stays annotated
+  destructive and open-world; `search` and `describe` are annotated open-world
+  and not read-only wherever they declare the `integration_tool` kind,
+  read-only otherwise.
 - **Rate limit.** Each route has its own bucket, at the proxy's per-minute
   rate: a search counts one request against `GET /api/credential-proxy/tools`;
   a call counts one there too (it resolves the tool by name), then each request
@@ -682,3 +691,49 @@ declares a non-empty `output.schema`.
 Streaming/SSE operations (live logs, realtime) cannot be called through
 `invoke_operation` — use `run_and_wait`, fetch logs, or poll instead. Nor can
 the credential proxy: use `call_integration_tool`.
+
+### Showing a call
+
+Display data for a client that draws tool calls. None of it changes a
+result's `content`; the schema is `toolPresentationSchema` in
+`@appstrate/core/mcp-presentation`, read with `readToolPresentation`.
+
+- **Icons.** Every tool in `tools/list` carries `icons` (MCP `Tool.icons`): two
+  inline `data:image/svg+xml` icons, `theme: "light"` and `theme: "dark"`.
+  Nothing is fetched.
+- **Lookups.** A tool whose calls only look things up declares the standard
+  `readOnlyHint: true`; `search` and `describe` declaring the `integration_tool`
+  kind add `openWorldHint: true` (they may read a third-party catalog).
+  `isLookupTool` reads `readOnlyHint` alone.
+- **Presentation.** A result carries `_meta["dev.appstrate/presentation"]`
+  when the server knows more of the call than its tool's descriptor, a failed
+  call's included (a tool that fails unexpectedly answers `isError` with the
+  error's message, not a JSON-RPC error). It always has a `call` field naming
+  the kind of call, and carries only that kind's fields; a client switches on
+  `call`, never on a tool's name. A result from another server has no such
+  entry, and one without `call` is malformed (`readToolPresentation` answers
+  `undefined`):
+  - `operation` (`invoke_operation`): `method`, its HTTP method; `tag`, its
+    first OpenAPI tag; `subject`, the package its path names by its `agents`,
+    `skills` or `integrations` segment (so a run or schedule operation under
+    `/api/agents/{scope}/{name}` names that agent), whether the operation
+    succeeds or fails: it is what the call aimed at;
+  - `proxied_request` (`call_integration_tool` of an `{ns}__api_call`):
+    `subject`, the integration it reached, its refusal of the arguments
+    included; `method`, that of its one request (none for a batch of several);
+    `requests`, the number of requests its arguments hold (absent when they
+    carry no readable `requests` array);
+  - `remote_tool` (`call_integration_tool` of a remote server's tool): `title`,
+    the server's title for it, else its name there, never the call's
+    arguments; `subject`, the integration;
+  - `search`: `count`, the sum of its sections' `total`, what each kind matched
+    before `limit` (an agent or an integration tool once, an operation you may
+    invoke once, a skill once per space it is listed in); `items`, the distinct
+    agents, skills and integrations its shown items name, at most 8;
+  - `caller` (`get_me`): `subject`, the caller it answered for.
+
+  A `subject` is `{ kind, id, display_name?, icons? }`, `kind` one of `agent`,
+  `skill`, `integration`, `user`. An integration's `icons` are MCP `Icon`s
+  (`{ src, mimeType?, sizes?, theme? }`) a client draws from `src` alone: its
+  manifest image URL or data URI as it is, an Iconify id as its SVG on
+  `api.iconify.design`, an emoji as an inline SVG.

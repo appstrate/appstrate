@@ -33,7 +33,9 @@ import { useChat } from "@ai-sdk/react";
 import type { UIMessage } from "ai";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@appstrate/ui/components/button";
+import { cn } from "@appstrate/ui/cn";
 import { ConversationSkeleton } from "./conversation-skeleton.tsx";
+import { THREAD_SIDE_PADDING_CLASS } from "./phone-text.ts";
 import { useLatest } from "./use-latest.ts";
 import { recordUploadResolutions } from "./upload.ts";
 import { Thread } from "./thread.tsx";
@@ -50,6 +52,7 @@ import type {
   ChatTranslate,
   ChatTransport,
   OpenFile,
+  OpenThreadItem,
   SelectConversation,
   UploadFile,
   UseFileImageSrc,
@@ -63,10 +66,12 @@ export type {
   GetHeaders,
   OpenFile,
   OpenFileTarget,
+  OpenThreadItem,
   RenderSpaces,
   SelectConversation,
+  ThreadItem,
 } from "./runtime-context.ts";
-export { ChatConversationList, ChatConversationRenameButton } from "./thread-list.tsx";
+export { ChatConversationList, ChatConversationMenu } from "./thread-list.tsx";
 export { ChatTransportProvider, SelectConversationProvider } from "./runtime-context.ts";
 import { ModelPickerProvider, type ModelPickerProps } from "./model-picker.ts";
 import { modelSizing } from "./model-fit.ts";
@@ -109,12 +114,15 @@ import {
   setSelectedModel,
 } from "./model-store.ts";
 import { getPackageAuthoringEnabled } from "./package-authoring-store.ts";
+import { getContextAllSpacesEnabled } from "./context-all-spaces-store.ts";
+import { useOffersContextAllSpaces } from "./composer-panel.ts";
 import { getInlineRunModelEnabled } from "./inline-run-model-store.ts";
 import { latestTurnModelId } from "./turn-model.ts";
 import { ComposerTools } from "./composer-tools.tsx";
 import { canAuthorPackages, canPinSkills } from "../capabilities.ts";
 import { createChatAttachmentAdapter } from "./attachment-adapter.ts";
 import { shouldReconcileHistory } from "./history-reconcile.ts";
+import { publishLiveConversation, withdrawLiveConversation } from "./live-conversation.ts";
 import { sendWithDirectives } from "./directive-send.ts";
 import {
   ConversationSkillsProvider,
@@ -185,6 +193,8 @@ export interface ChatPageProps {
    * to deep tool UIs via context, not props.
    */
   onOpenFile: OpenFile;
+  /** Shows a call or a run in the host's panel (see `OpenThreadItem`). Pass a stable function. */
+  onOpenThreadItem: OpenThreadItem;
   /**
    * REQUIRED host services — the chat implements none of them itself (see
    * `runtime-context.ts`): the authenticated image
@@ -201,8 +211,8 @@ export interface ChatPageProps {
   actingSpaceIds: ChatHost["actingSpaceIds"];
   /** Where an attached file goes, or why it cannot (see `ChatHost`). Pass a stable value. */
   attachTarget: ChatHost["attachTarget"];
-  /** Whether the organization allows personal model credentials, `undefined` until known (see `ChatHost`). */
-  personalModelCredentials: boolean | undefined;
+  /** The organization's model configurations, `undefined` until known (see `ChatHost`). Pass a stable array. */
+  modelConfigs: ChatHost["modelConfigs"];
   /** The credentials naming the model picker's groups (see `ChatHost`). Pass a stable array. */
   modelCredentials: ChatHost["modelCredentials"];
   /** Renders a byte count in the host's language. Pass a stable function. */
@@ -228,6 +238,7 @@ export function ChatPage({
   initialComposerDraft,
   onConversationChange,
   onOpenFile,
+  onOpenThreadItem,
   useFileImageSrc,
   uploadFile,
   t,
@@ -235,7 +246,7 @@ export function ChatPage({
   canIn,
   actingSpaceIds,
   attachTarget,
-  personalModelCredentials,
+  modelConfigs,
   modelCredentials,
   formatBytes,
   lang,
@@ -343,13 +354,14 @@ export function ChatPage({
   const host = useMemo<ChatHost>(
     () => ({
       openFile: onOpenFile,
+      openThreadItem: onOpenThreadItem,
       useFileImageSrc,
       t,
       can,
       canIn,
       actingSpaceIds,
       attachTarget,
-      personalModelCredentials,
+      modelConfigs,
       modelCredentials,
       formatBytes,
       lang,
@@ -364,13 +376,14 @@ export function ChatPage({
     }),
     [
       onOpenFile,
+      onOpenThreadItem,
       useFileImageSrc,
       t,
       can,
       canIn,
       actingSpaceIds,
       attachTarget,
-      personalModelCredentials,
+      modelConfigs,
       modelCredentials,
       formatBytes,
       lang,
@@ -418,10 +431,10 @@ export function ChatPage({
       <SelectConversationProvider value={onConversationChange ?? null}>
         <ChatHostProvider value={host}>
           <ModelPickerProvider value={modelPicker}>
-            {/* The conversation list and the conversation settings are NOT here:
+            {/* The conversation list and the conversation's « … » are NOT here:
               they are the shell's navigation and header actions, mounted by
-              the host from `ChatConversationList` /
-              `ChatConversationRenameButton`. What is left is the thread itself. */}
+              the host from `ChatConversationList` / `ChatConversationMenu`.
+              What is left is the thread itself. */}
             {/* A plain div, not a `main`: the host shell's inset already IS the
               page's `main` landmark, and two nested ones name two pages. */}
             <div className="bg-canvas flex size-full min-h-0 min-w-0 flex-col overflow-hidden">
@@ -584,7 +597,10 @@ function ConversationNotFound({
     <div
       role="status"
       data-testid="chat-conversation-not-found"
-      className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center"
+      className={cn(
+        "flex h-full flex-col items-center justify-center gap-3 text-center",
+        THREAD_SIDE_PADDING_CLASS,
+      )}
     >
       <p className="text-sm font-medium">{t("conversation.notFound.title")}</p>
       <p className="text-muted-foreground max-w-sm text-sm">{t("conversation.notFound.hint")}</p>
@@ -638,6 +654,8 @@ function ConversationInner({
   const filterSpaceId = transport?.spaceId ?? null;
   // Read when the turn starts (the row it creates), not a reason to re-run the effect below.
   const getScope = useLatest(scope);
+  // Sent only while the switch is offered: a hidden switch left on must not widen the turn.
+  const getOffersContextAllSpaces = useLatest(useOffersContextAllSpaces());
   // The transport read at request time for the same reason: `useChat` keeps the first one it saw.
   const getTransport = useLatest(transport);
   // The seed, frozen: `useChat` reads it once.
@@ -680,12 +698,13 @@ function ConversationInner({
             generation: getCompatibleGenerationSettings(),
             packageAuthoring: getPackageAuthoringEnabled(),
             inlineRunsUseChatModel: getInlineRunModelEnabled(),
+            contextAllSpaces: getOffersContextAllSpaces() && getContextAllSpacesEnabled(),
             skills: takeForTurn(),
             creation: getCreation(),
           });
         },
       }),
-    [buildHeaders, takeForTurn, getCreation, getTransport],
+    [buildHeaders, takeForTurn, getCreation, getTransport, getOffersContextAllSpaces],
   );
 
   const chat = useChat({
@@ -788,6 +807,11 @@ function ConversationInner({
   // re-armed by that very value and corrects it within seconds. External-store
   // sync in an effect (no setState) — same pattern as the mark-read effect.
   const generating = chat.status === "submitted" || chat.status === "streaming";
+  // The host's context panel reads the conversation as this runtime holds it.
+  useEffect(() => {
+    publishLiveConversation(id, { messages: chatMessages, running: generating });
+  }, [id, chatMessages, generating]);
+  useEffect(() => () => withdrawLiveConversation(id), [id]);
   const wasGenerating = useRef(false);
   useEffect(() => {
     if (generating) {

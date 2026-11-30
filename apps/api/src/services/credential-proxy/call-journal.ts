@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The writer of the credential proxy's call journal (`connection_calls`, described on the table).
- * Best-effort like `recordAudit`: a fault is logged and swallowed, so a proxied call never depends
- * on the journal; the route hands the promise to `trackAudit` (`services/audit.ts`), off its
- * response path, and graceful shutdown drains it.
+ * The writers of the call journal (`connection_calls`, described on the table).
+ * {@link recordConnectionCalls} is best-effort like `recordAudit`: a fault is logged and swallowed,
+ * so a proxied call never depends on the journal; its callers hand the promise to `trackAudit`
+ * (`services/audit.ts`), off their response path, and graceful shutdown drains it.
+ * {@link insertConnectionCalls} throws: the sidecar's journal route answers a fault with a 500, so
+ * the sidecar retries the batch.
  */
 
-import { and, eq } from "drizzle-orm";
+import type { Context } from "hono";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { connectionCalls, integrationConnections } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { templateHost } from "@appstrate/afps-runtime/resolvers";
-import { actorFromIds, type Actor } from "../../lib/actor.ts";
+import { actorFromIds, issuingChatSessionId, type Actor } from "../../lib/actor.ts";
 import { logger } from "../../lib/logger.ts";
+import type { AppEnv } from "../../types/index.ts";
 
 // Caps on the text a caller writes.
 const MAX_METHOD_LENGTH = 16;
@@ -29,63 +32,123 @@ export interface ConnectionCall {
   actor: Actor;
   apiKeyId: string | null;
   authMethod: string;
-  /** The run the call named with `X-Run-Id`, as the route authorized it. */
+  /** The run the call belongs to: named with `X-Run-Id`, or the run whose sidecar reported it. */
   runId: string | null;
+  /** The conversation whose loopback bearer issued the call; NULL when `runId` is set. */
+  chatSessionId: string | null;
   method: string;
-  /** The caller's target before substitution: its `{{field}}` placeholders as written. */
-  target: string;
+  /**
+   * The target's host as its template names it (`templateHost`): a `{{field}}` as written, never
+   * a decrypted value. NULL for an operation of a local MCP server, whose upstream is not seen.
+   */
+  host: string | null;
   /** The upstream's HTTP status as a string, or the proxy's own problem code. */
   outcome: string;
   durationMs: number;
-  requestId: string;
+  /** The platform request that made the call; NULL for a call a run's sidecar reported. */
+  requestId: string | null;
+  /** When the call started. */
+  calledAt: Date;
+  /** The call's identity: minted by the sidecar for a run's call, else by the writer. */
+  callId?: string;
 }
 
-async function connectionOwner(orgId: string, connectionId: string): Promise<Actor | null> {
-  const [connection] = await db
+/** Who called, as the journal records it: read from the request by {@link proxyCaller} alone. */
+export type ProxyCaller = Pick<ConnectionCall, "apiKeyId" | "authMethod" | "chatSessionId"> & {
+  /** A platform request always has its Request-Id: only a sidecar-reported row has none. */
+  requestId: string;
+};
+
+/**
+ * The caller of a proxied call or MCP operation, from its request. A call naming a run records
+ * the run alone, the narrower context: a row names at most one (`connection_calls_one_context`).
+ */
+export function proxyCaller(c: Context<AppEnv>, runId: string | null): ProxyCaller {
+  return {
+    apiKeyId: c.get("apiKeyId") || null,
+    authMethod: c.get("authMethod"),
+    requestId: c.get("requestId"),
+    chatSessionId: runId === null ? issuingChatSessionId(c) : null,
+  };
+}
+
+/** The owner of each connection the rows name, by id; a batch is one organization's. */
+async function connectionOwners(rows: readonly ConnectionCall[]): Promise<Map<string, Actor>> {
+  const named = rows.filter((row) => row.connectionId !== null);
+  const owners = new Map<string, Actor>();
+  if (named.length === 0) return owners;
+  const found = await db
     .select({
+      id: integrationConnections.id,
       userId: integrationConnections.userId,
       endUserId: integrationConnections.endUserId,
     })
     .from(integrationConnections)
     .where(
-      and(eq(integrationConnections.id, connectionId), eq(integrationConnections.orgId, orgId)),
-    )
-    .limit(1);
-  return connection ? actorFromIds(connection.userId, connection.endUserId) : null;
+      and(
+        inArray(integrationConnections.id, [...new Set(named.map((row) => row.connectionId!))]),
+        eq(integrationConnections.orgId, named[0]!.orgId),
+      ),
+    );
+  for (const connection of found) {
+    const owner = actorFromIds(connection.userId, connection.endUserId);
+    if (owner) owners.set(connection.id, owner);
+  }
+  return owners;
 }
 
-/** Never throws: a database fault is logged and the row is lost. */
-export async function recordConnectionCall(input: ConnectionCall): Promise<void> {
-  try {
-    const owner = input.connectionId
-      ? await connectionOwner(input.orgId, input.connectionId)
-      : null;
-    await db.insert(connectionCalls).values({
-      orgId: input.orgId,
-      spaceId: input.spaceId,
-      connectionId: input.connectionId,
-      integrationId: input.integrationId,
-      ownerType: owner?.type ?? null,
-      ownerId: owner?.id ?? null,
-      actorType: input.actor.type,
-      actorId: input.actor.id,
-      apiKeyId: input.apiKeyId,
-      authMethod: input.authMethod,
-      runId: input.runId,
-      method: input.method.slice(0, MAX_METHOD_LENGTH),
-      // Read on the template, never the substituted URL: a placeholder as written, so the row
-      // holds no decrypted credential value.
-      host: templateHost(input.target).slice(0, MAX_HOST_LENGTH),
-      outcome: input.outcome,
-      // A wall-clock difference: a clock stepped back mid-call reads negative.
-      durationMs: Math.max(input.durationMs, 0),
-      requestId: input.requestId,
+/**
+ * Writes the rows in one statement, in their order (the `id` sequence follows it). Throws on a
+ * database fault.
+ */
+export async function insertConnectionCalls(rows: readonly ConnectionCall[]): Promise<void> {
+  const owners = await connectionOwners(rows);
+  await db
+    .insert(connectionCalls)
+    .values(
+      rows.map((row) => {
+        const owner = row.connectionId ? owners.get(row.connectionId) : null;
+        return {
+          orgId: row.orgId,
+          spaceId: row.spaceId,
+          connectionId: row.connectionId,
+          integrationId: row.integrationId,
+          ownerType: owner?.type ?? null,
+          ownerId: owner?.id ?? null,
+          actorType: row.actor.type,
+          actorId: row.actor.id,
+          apiKeyId: row.apiKeyId,
+          authMethod: row.authMethod,
+          runId: row.runId,
+          chatSessionId: row.chatSessionId,
+          method: row.method.slice(0, MAX_METHOD_LENGTH),
+          host: row.host?.slice(0, MAX_HOST_LENGTH) ?? null,
+          outcome: row.outcome,
+          // A wall-clock difference: a clock stepped back mid-call reads negative.
+          durationMs: Math.max(row.durationMs, 0),
+          requestId: row.requestId,
+          calledAt: row.calledAt,
+          callId: row.callId ?? Bun.randomUUIDv7(),
+        };
+      }),
+    )
+    // A sidecar batch sent twice (its retry) is stored once: `(run_id, call_id)` is unique. The
+    // index is partial, so the conflict target repeats its predicate or Postgres matches none.
+    .onConflictDoNothing({
+      target: [connectionCalls.runId, connectionCalls.callId],
+      where: sql`${connectionCalls.callId} IS NOT NULL`,
     });
+}
+
+/** {@link insertConnectionCalls} that never throws: a database fault is logged and the rows are lost. */
+export async function recordConnectionCalls(rows: readonly ConnectionCall[]): Promise<void> {
+  try {
+    await insertConnectionCalls(rows);
   } catch (err) {
-    logger.error("recordConnectionCall failed (the proxied call is unaffected)", {
-      connectionId: input.connectionId,
-      integrationId: input.integrationId,
-      requestId: input.requestId,
+    logger.error("recordConnectionCalls failed (the calls are unaffected)", {
+      records: rows.length,
+      integrationIds: [...new Set(rows.map((row) => row.integrationId))],
+      requestIds: [...new Set(rows.map((row) => row.requestId).filter((id) => id !== null))],
       error: getErrorMessage(err),
     });
   }

@@ -26,6 +26,8 @@ export { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 // verdicts.
 export { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
 export { unsafe as unsafeSchema } from "@earendil-works/pi-schema";
+// One request, no session: what a side call such as the chat's title takes (`one-shot.ts`).
+export { completeSimple } from "@earendil-works/pi-ai/compat";
 // NOTHING TEST-ONLY BELONGS IN THIS FILE: the `no-restricted-imports` guard
 // covers `src/**` only, so tests import the vendor entrypoints directly. Pi's
 // registry (`pi-ai/providers/all`) stays in `pi-model.ts`: ~14 ms to import,

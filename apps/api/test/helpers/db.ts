@@ -13,6 +13,7 @@ import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { withDeadlockRetry } from "./deadlock-retry.ts";
 import { clearAllCachesLocally } from "@appstrate/core/cache";
+import { drainAudits } from "../../src/services/audit.ts";
 
 export { db, closeDb };
 
@@ -98,15 +99,23 @@ const CORE_TABLES = [
   "package_shares",
   "space_packages",
   "org_package_offers",
+  // Tool snapshots, approvals and blocks cascade from packages / spaces (the snapshots also from
+  // connections), so they go before all three.
+  "integration_tool_snapshots",
+  "integration_tool_approvals",
+  "integration_tool_blocks",
   "integration_connections",
   "integration_oauth_clients",
   "package_schedules",
   "org_models",
   "model_provider_credentials",
+  "model_configs",
   "org_proxies",
   "org_invitations",
   // Space membership: rows first, then the custom bundles they may reference
   // (`custom_role_id` is ON DELETE RESTRICT, so the order is load-bearing).
+  // `organizations.personal_space_role_id` also references a bundle with ON DELETE RESTRICT,
+  // and organizations are deleted after it: TRUNCATE_PREAMBLE clears that reference first.
   "space_members",
   "space_roles",
   // Mid-level tables
@@ -141,11 +150,18 @@ export function registerTruncationTables(tables: readonly string[]): void {
 /** Cached DO-block SQL — rebuilt lazily after registerTruncationTables(). */
 let cachedTruncateSql: string | null = null;
 
+/**
+ * Run before the DELETEs: an org's custom personal-space default points from `organizations`
+ * (deleted last) to `space_roles` (deleted earlier) under ON DELETE RESTRICT.
+ */
+const TRUNCATE_PREAMBLE =
+  "UPDATE organizations SET personal_space_role_id = NULL WHERE personal_space_role_id IS NOT NULL;";
+
 function buildTruncateSql(): string {
   const deletes = [...extraTables, ...CORE_TABLES]
     .map((table) => `DELETE FROM ${table};`)
     .join("\n");
-  return `DO $$ BEGIN\n${deletes}\nEND $$;`;
+  return `DO $$ BEGIN\n${TRUNCATE_PREAMBLE}\n${deletes}\nEND $$;`;
 }
 
 /**
@@ -184,6 +200,14 @@ function buildTruncateSql(): string {
  * Call this in beforeEach() for full test isolation.
  */
 export async function truncateAll(): Promise<void> {
+  // Work tracked off the response path (audits, notification fan-out) lands in the next test's
+  // database, or fails on rows already deleted, if it is not flushed first.
+  const drain = await drainAudits(5_000);
+  if (!drain.drained) {
+    throw new Error(
+      `truncateAll: ${drain.pending} tracked audit/notification write(s) still pending after 5s; truncating now would let them land in the next test's database`,
+    );
+  }
   const truncateSql = (cachedTruncateSql ??= buildTruncateSql());
   await withDeadlockRetry(() => db.execute(sql.raw(truncateSql)), {
     onRetry: (err, attempt) => {

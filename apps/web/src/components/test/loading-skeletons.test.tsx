@@ -9,6 +9,7 @@ import {
   DashboardSkeleton,
   DetailPageSkeleton,
   ListPageSkeleton,
+  ModelsPageSkeleton,
   OverlayPanelSkeleton,
   ScheduleDetailSkeleton,
   SettingsSkeleton,
@@ -98,6 +99,20 @@ describe("loading skeletons", () => {
     expect(render(<ListPageSkeleton />)).toContain("bg-card");
   });
 
+  it("draws an overlay's phone navigation where the page has it", () => {
+    // The catalogue's kind chips, in the band.
+    const catalogue = render(<OverlayPanelSkeleton list />);
+    expect(count(catalogue, "rounded-full")).toBe(3);
+    // A settings scope's index: the list's touch-sized rows on a phone, the page from `md` up.
+    const index = render(<OverlayPanelSkeleton />, { initialEntries: ["/org-settings"] });
+    expect(index).toContain("h-11");
+    expect(index).toContain('<div class="max-md:hidden">');
+    // A settings page draws its page alone.
+    const page = render(<OverlayPanelSkeleton />, { initialEntries: ["/org-settings/members"] });
+    expect(page).not.toContain("h-11");
+    expect(page).not.toContain('<div class="max-md:hidden">');
+  });
+
   it("draws the dashboard's title row with the line under it", () => {
     const html = render(<DashboardSkeleton />);
     expect(html).toContain("data-page-header");
@@ -162,5 +177,24 @@ describe("detail page skeleton", () => {
     expect(at("#runs")).toContain("sm:max-w-[280px]");
     expect(at("")).not.toContain(rail);
     expect(at("")).not.toContain("sm:max-w-[280px]");
+  });
+});
+
+describe("models page skeleton", () => {
+  it("draws the collapsed rows in their layout, with the controls each page ends a row with", () => {
+    const settings = render(<ModelsPageSkeleton />);
+    const preferences = render(<ModelsPageSkeleton withDefault={false} />);
+    for (const html of [settings, preferences]) {
+      expect(count(html, "@container/row")).toBe(3);
+      expect(html).toContain("@xl/row:flex-nowrap");
+    }
+    // Settings: a badge beside the label and the state badge, the menu and the chevron.
+    expect(count(settings, "size-7")).toBe(6);
+    expect(count(settings, "animate-pulse border-transparent")).toBe(6);
+    // Preferences: label over description alone, as a row the organization provides; its intro first.
+    expect(preferences).not.toContain("size-7");
+    expect(preferences).not.toContain("animate-pulse border-transparent");
+    expect(preferences).toContain("mb-4 w-3/4");
+    expect(settings).not.toContain("mb-4 w-3/4");
   });
 });

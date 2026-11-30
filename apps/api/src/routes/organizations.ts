@@ -5,7 +5,15 @@ import type { Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
-import { auditSpaceAssignments, spaceAssignmentSchema } from "../lib/space-role-assignment.ts";
+import {
+  auditSpaceAssignments,
+  auditSpaceRole,
+  spaceAssignmentSchema,
+  toAssignment,
+} from "../lib/space-role-assignment.ts";
+import { defaultPersonalSpaceRole, toSpaceRoleReference } from "../lib/space-role.ts";
+import { spaceRoleReferenceSchema } from "@appstrate/core/permissions";
+import type { OrgRole } from "@appstrate/core/permissions";
 import { listCallerOrganizations } from "../lib/principal-permissions.ts";
 import { callerReachableSpaces } from "../lib/reachable-spaces.ts";
 import { isUserPrincipal } from "../lib/principal.ts";
@@ -22,13 +30,17 @@ import {
   memberDepartureImpact,
   removeMember,
   updateMemberRole,
+  setPersonalSpaceRoleOverride,
+  listPersonalSpaceRoleOverrides,
+  getOrgPersonalSpaceDefault,
   getOrgSettings,
   updateOrgSettings,
   orgSettingsPatchSchema,
+  personalSpaceRoleImpact,
 } from "../services/organizations.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { toSlug, SLUG_REGEX, isReservedScope } from "@appstrate/core/naming";
-import { ApiError, forbidden, invalidRequest, notFound } from "../lib/errors.ts";
+import { ApiError, forbidden, invalidRequest, notFound, parseBody } from "../lib/errors.ts";
 import {
   CURRENT_API_VERSION,
   isVersionSupported,
@@ -233,16 +245,35 @@ async function memberSpacesForCaller(
   return listSpacesOfMembers(orgId, readable);
 }
 
+/**
+ * A member's personal-space override and default role. Both fields are omitted without
+ * `mayChange`; an owner or admin has no override (`null`) and holds `admin` by default.
+ */
+async function personalSpaceView(orgId: string, mayChange: boolean, userIds?: readonly string[]) {
+  if (!mayChange) return (_userId: string, _orgRole: OrgRole) => ({});
+  const [overrides, orgDefault] = await Promise.all([
+    listPersonalSpaceRoleOverrides(orgId, userIds),
+    getOrgPersonalSpaceDefault(orgId),
+  ]);
+  return (userId: string, orgRole: OrgRole) => ({
+    personal_space_role: overrides.get(userId) ?? null,
+    personal_space_default_role: toSpaceRoleReference(
+      defaultPersonalSpaceRole(orgRole, orgDefault),
+    ),
+  });
+}
+
 // OrgDetail serializer — shared by GET /:orgId and PATCH /:orgId so the update
 // response is the exact same resource shape as the detail read.
 async function buildOrgDetail(c: Context<AppEnv>, orgId: string) {
   const permissions = c.get("permissions");
   const readsMembers = permissions?.has("members:read") ?? false;
-  const [org, members, invitations, memberSpaces] = await Promise.all([
+  const [org, members, invitations, memberSpaces, personalSpaceOf] = await Promise.all([
     getOrgById(orgId),
     readsMembers ? getOrgMembers(orgId) : Promise.resolve([]),
     permissions?.has("members:invite") ? getOrgInvitations(orgId) : Promise.resolve([]),
     readsMembers ? memberSpacesForCaller(c, orgId) : Promise.resolve(new Map()),
+    personalSpaceView(orgId, permissions?.has("members:change-role") ?? false),
   ]);
   if (!org) {
     throw notFound("Organization not found");
@@ -278,6 +309,7 @@ async function buildOrgDetail(c: Context<AppEnv>, orgId: string) {
       displayName: m.displayName,
       email: m.email,
       spaces: memberSpaces.get(m.userId) ?? [],
+      ...personalSpaceOf(m.userId, m.role),
     })),
     invitations: invitations.map((inv) => ({
       id: inv.id,
@@ -574,12 +606,8 @@ router.put("/:orgId/members/:userId", requirePermission("members", "change-role"
 
   // Promoting to owner/admin drops the member's explicit space grants; the audit
   // is the only record of what a later demotion will NOT restore.
-  const { previousRole, revoked, unsharedShares } = await updateMemberRole(
-    orgId,
-    targetUserId,
-    data.role,
-    memberActor(c),
-  );
+  const { previousRole, revoked, unsharedShares, personalSpaceRoleCleared } =
+    await updateMemberRole(orgId, targetUserId, data.role, memberActor(c));
   await recordAuditFromContext(c, {
     action: "org.member_role_updated",
     resourceType: "member",
@@ -592,27 +620,84 @@ router.put("/:orgId/members/:userId", requirePermission("members", "change-role"
         customRoleId: row.customRoleId,
       })),
     },
-    after: { role: data.role },
+    after: { role: data.role, personalSpaceRoleCleared },
     orgIdOverride: orgId,
   });
   await recordSharesRemoved(c, orgId, unsharedShares, "access_lost");
 
-  // Bare updated resource — same serializer as the members list in
-  // GET /orgs/:orgId.
-  const updated = await getOrgMemberWithProfile(orgId, targetUserId);
-  if (!updated) {
-    throw notFound("Member not found");
-  }
-  const memberSpaces = await memberSpacesForCaller(c, orgId);
-  return c.json({
-    userId: updated.userId,
-    role: updated.role,
-    joinedAt: updated.joinedAt,
-    displayName: updated.displayName,
-    email: updated.email,
-    spaces: memberSpaces.get(targetUserId) ?? [],
-  });
+  return c.json(await memberDto(c, orgId, targetUserId));
 });
+
+/** One member as the members list in GET /orgs/:orgId serializes it — a write's bare response. */
+async function memberDto(c: Context<AppEnv>, orgId: string, userId: string) {
+  const [member, memberSpaces, personalSpaceOf] = await Promise.all([
+    getOrgMemberWithProfile(orgId, userId),
+    memberSpacesForCaller(c, orgId),
+    personalSpaceView(orgId, true, [userId]),
+  ]);
+  if (!member) throw notFound("Member not found");
+  return {
+    userId: member.userId,
+    role: member.role,
+    joinedAt: member.joinedAt,
+    displayName: member.displayName,
+    email: member.email,
+    spaces: memberSpaces.get(userId) ?? [],
+    ...personalSpaceOf(userId, member.role),
+  };
+}
+
+// PUT /api/orgs/:orgId/members/:userId/personal-space-role — override the org default (§3.6)
+router.put(
+  "/:orgId/members/:userId/personal-space-role",
+  requirePermission("members", "change-role"),
+  async (c) => {
+    const orgId = c.req.param("orgId")!;
+    const targetUserId = c.req.param("userId")!;
+    const data = await readJsonBody(c, spaceRoleReferenceSchema);
+    const { previous } = await setPersonalSpaceRoleOverride(
+      orgId,
+      targetUserId,
+      toAssignment(data),
+      c.get("user").id,
+    );
+    await recordAuditFromContext(c, {
+      action: "org.member_personal_space_role_updated",
+      resourceType: "member",
+      resourceId: targetUserId,
+      before: previous,
+      after: auditSpaceRole(data),
+      orgIdOverride: orgId,
+    });
+    return c.json(await memberDto(c, orgId, targetUserId));
+  },
+);
+
+// DELETE /api/orgs/:orgId/members/:userId/personal-space-role — back to the default, idempotent
+router.delete(
+  "/:orgId/members/:userId/personal-space-role",
+  requirePermission("members", "change-role"),
+  async (c) => {
+    const orgId = c.req.param("orgId")!;
+    const targetUserId = c.req.param("userId")!;
+    const { previous } = await setPersonalSpaceRoleOverride(
+      orgId,
+      targetUserId,
+      null,
+      c.get("user").id,
+    );
+    if (previous) {
+      await recordAuditFromContext(c, {
+        action: "org.member_personal_space_role_cleared",
+        resourceType: "member",
+        resourceId: targetUserId,
+        before: previous,
+        orgIdOverride: orgId,
+      });
+    }
+    return c.body(null, 204);
+  },
+);
 
 // POST /api/orgs/:orgId/leave — the caller leaves the organization (any member)
 // No `requirePermission`: membership is the only precondition; the service
@@ -641,6 +726,17 @@ router.post("/:orgId/leave", async (c) => {
   await recordSharesRemoved(c, orgId, unsharedShares, "access_lost");
   return c.body(null, 204);
 });
+
+// GET /api/orgs/:orgId/personal-space-role/impact?preset_role=… | ?custom_role_id=… — what the candidate default would stop
+router.get(
+  "/:orgId/personal-space-role/impact",
+  requirePermission("org", "settings"),
+  async (c) => {
+    const orgId = c.req.param("orgId")!;
+    const query = parseBody(spaceRoleReferenceSchema, c.req.query());
+    return c.json(await personalSpaceRoleImpact(orgId, toAssignment(query)));
+  },
+);
 
 // GET /api/orgs/:orgId/settings — get org settings (any member)
 router.get("/:orgId/settings", async (c) => {
@@ -700,8 +796,7 @@ router.patch("/:orgId/settings", requirePermission("org", "settings"), async (c)
       apiVersion: data.api_version,
       dashboardSsoEnabled: data.dashboard_sso_enabled,
       restrictPackageCopy: data.restrict_package_copy,
-      personalModelCredentials: data.personal_model_credentials,
-      personalSpaceRole: data.personal_space_role,
+      personalSpaceRole: data.personal_space_role && auditSpaceRole(data.personal_space_role),
     },
     orgIdOverride: orgId,
   });

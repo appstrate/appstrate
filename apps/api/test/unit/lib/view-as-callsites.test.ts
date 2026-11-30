@@ -109,6 +109,10 @@ describe("persona-sensitive call sites", () => {
       control: "apps/api/src/lib/view-as.ts",
       allowlist: [
         ["apps/api/src/lib/permissions.ts", "defines it"],
+        [
+          "apps/api/src/lib/space-role.ts",
+          "`listOrgPermissionHolders` lists OTHER members by their live role (notification recipients), never the caller",
+        ],
         ["apps/api/src/lib/view-as.ts", "`orgHalfFor`, the one site that applies a persona to it"],
         [
           "apps/api/src/modules/oidc/auth/claims.ts",

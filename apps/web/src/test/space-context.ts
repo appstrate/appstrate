@@ -55,12 +55,19 @@ export function renderInSpace(
 
 const NAMES: Record<string, string> = { spc_a: "Atelier", spc_b: "Studio", spc_c: "Coffre" };
 
-export const testSpace = (id: string, permissions: string[], name = NAMES[id] ?? id) => ({
+/** Every preset opens the Studio, so a fixture space does too unless `studio: false` (a chat-only role). */
+export const testSpace = (
+  id: string,
+  permissions: string[],
+  name = NAMES[id] ?? id,
+  { studio = true }: { studio?: boolean } = {},
+) => ({
   id,
   object: "space",
   orgId: "org_1",
   access: "member",
   permissions,
+  shows_studio: studio,
   personal: false,
   isDefault: id === "spc_a",
   name,

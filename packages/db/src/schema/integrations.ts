@@ -43,6 +43,7 @@ import {
   primaryKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import { CREDENTIAL_DEATH_CAUSES, type CredentialDeathCause } from "@appstrate/core/sidecar-types";
 import { user } from "./auth.ts";
 import { organizations } from "./organizations.ts";
 import { spaces, endUsers } from "./spaces.ts";
@@ -81,7 +82,20 @@ export const integrationConnections = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    /**
+     * Scopes a server asked for (RFC 6750 `insufficient_scope`) that `scopes_granted` does not hold:
+     * the step-up demand the dashboard offers to grant. Bounded, valid scope tokens only; cleared
+     * by the credential write that grants them (`persistCredentialBundle`).
+     */
+    requestedScopes: text("requested_scopes")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     needsReconnection: boolean("needs_reconnection").notNull().default(false),
+    // Why and when the credential died, written in the same UPDATE that flips `needs_reconnection`
+    // and nulled by every clear. NULL on a flagged row = died before they were recorded.
+    needsReconnectionCause: text("needs_reconnection_cause").$type<CredentialDeathCause>(),
+    needsReconnectionAt: timestamp("needs_reconnection_at", { withTimezone: true }),
     // Which OAuth client minted this connection — a flat client id: the env id
     // of a system client (SYSTEM_INTEGRATIONS), the `integration_oauth_clients.id`
     // of a custom (space or org) client, or the URL of this instance's Client ID
@@ -113,6 +127,10 @@ export const integrationConnections = pgTable(
     // (`clearUpstreamRejections`); an OAuth2 count is not reset by one. Reset
     // to 0 on any successful credential write (`persistCredentialBundle`).
     refreshFailureCount: integer("refresh_failure_count").notNull().default(0),
+    // When the background refresh sweep last visited the row, or a credential was last written
+    // (`persistCredentialBundle`). NULL = never visited, so due. The sweep's due predicate reads it:
+    // one visit per row per day.
+    refreshCheckedAt: timestamp("refresh_checked_at", { withTimezone: true }),
     // NOTE — there is deliberately no `last_refresh_failure_at` here, and the
     // same note sits on the `model_provider_credentials` twin. There was one,
     // written beside `refresh_failure_count` on every transient refresh failure
@@ -167,6 +185,12 @@ export const integrationConnections = pgTable(
     index("idx_integration_conn_space")
       .on(table.spaceId)
       .where(sql`${table.spaceId} IS NOT NULL`),
+    // The background refresh sweep's due scan: OAuth2 (`client_ref` set) rows still refreshable.
+    index("idx_integration_conn_refresh_due")
+      .on(table.expiresAt)
+      .where(
+        sql`${table.clientRef} IS NOT NULL AND NOT ${table.needsReconnection} AND ${table.expiresAt} IS NOT NULL`,
+      ),
     index("idx_integration_conn_origin")
       .on(table.originSpaceId)
       .where(sql`${table.originSpaceId} IS NOT NULL`),
@@ -226,6 +250,14 @@ export const integrationConnections = pgTable(
     check(
       "integration_connections_label_normalized",
       sql`label <> '' AND label !~ '^[ \\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000]|[ \\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000]$' AND label !~ '[\\u0001-\\u001F\\u007F-\\u009F\\u00AD\\u115F\\u1160\\u17B4\\u17B5\\u180E\\u200B-\\u200F\\u2028\\u2029\\u202A-\\u202E\\u2060-\\u206F\\u3164\\uFEFF\\uFFA0\\U000E0000-\\U000E007F]' AND char_length(label) + regexp_count(label, '[\\U00010000-\\U0010FFFF]') <= 80`,
+    ),
+    check(
+      "integration_connections_needs_reconnection_cause_valid",
+      sql`needs_reconnection_cause IS NULL OR needs_reconnection_cause IN (${sql.raw(CREDENTIAL_DEATH_CAUSES.map((v) => `'${v}'`).join(", "))})`,
+    ),
+    check(
+      "integration_connections_needs_reconnection_record",
+      sql`needs_reconnection OR (needs_reconnection_cause IS NULL AND needs_reconnection_at IS NULL)`,
     ),
   ],
 );

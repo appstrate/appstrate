@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import i18n, { i18nReady } from "../../../i18n.ts";
+import { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
 import type { PackageShare } from "../../../hooks/use-package-shares.ts";
 import { HomeSpaceNote, ShareList } from "../share-package-dialog.tsx";
@@ -16,7 +16,8 @@ await i18nReady;
 function share(name: string, enabled: boolean): PackageShare {
   return {
     object: "package_share",
-    target: { kind: "space", spaceId: `spc_${name}`, name },
+    spaceId: `spc_${name}`,
+    space_name: name,
     shared_by: null,
     enabled,
     createdAt: "2026-10-17T10:00:00.000Z",
@@ -42,15 +43,6 @@ describe("ShareList", () => {
     const html = render(<ShareList shares={[]} isLoading={false} onRevoke={() => {}} />);
     expect(html).toContain("n'est partagé avec personne");
     expect(html).not.toContain("Actif");
-  });
-});
-
-describe("withdrawing a share", () => {
-  it("names a person's target as their personal space in the confirmation", () => {
-    const label = i18n.t("settings:catalogue.personalSpaceOf", { name: "Alice" });
-    expect(i18n.t("settings:catalogue.revokeTitle", { space: label })).toBe(
-      "Retirer de l'espace personnel de Alice ?",
-    );
   });
 });
 

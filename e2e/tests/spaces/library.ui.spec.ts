@@ -30,6 +30,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
+import { seedModel } from "../../helpers/models.ts";
 
 /** The catalogue row for one package, whatever its provenance. */
 function rowFor(page: Page, displayName: string) {
@@ -90,9 +91,7 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
   const shares = await apiClient.get(`/packages/${scope}/${name}/shares`);
   expect(shares.status()).toBe(200);
   expect(
-    ((await shares.json()).data as Array<{ target: { spaceId?: string } }>).map(
-      (entry) => entry.target.spaceId,
-    ),
+    ((await shares.json()).data as Array<{ spaceId: string }>).map((entry) => entry.spaceId),
   ).toContain(target.id);
   expect((await packagesIn(target.id)).map((p) => p.packageId)).toContain(`${scope}/${name}`);
 
@@ -115,17 +114,7 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
   // A model chosen for the home space is what proves it: switch the package
   // off, switch it back on, and the choice is still there. Taking the
   // placement away would have taken the choice with it.
-  const credential = await apiClient.post("/model-provider-credentials", {
-    providerId: "anthropic",
-    api_key: "sk-ant-e2e",
-  });
-  expect(credential.status(), await credential.text()).toBe(201);
-  const model = await apiClient.post("/models", {
-    modelId: "claude-sonnet-4-5-20250929",
-    credentialId: (await credential.json()).id,
-  });
-  expect(model.status(), await model.text()).toBe(201);
-  const modelId = (await model.json()).id as string;
+  const { id: modelId } = await seedModel(apiClient);
   const configured = await apiClient.patch(
     `/spaces/${browserCtx.org.defaultSpaceId}/packages/${scope}/${name}`,
     { modelId },
@@ -225,16 +214,7 @@ test("a switched-off agent leaves the index, stays in the library, and is switch
 
   // A model has to EXIST for the model editor to render at all, so the agent
   // being off is the only thing left that could hide it.
-  const credential = await apiClient.post("/model-provider-credentials", {
-    providerId: "anthropic",
-    api_key: "sk-ant-e2e",
-  });
-  expect(credential.status(), await credential.text()).toBe(201);
-  const model = await apiClient.post("/models", {
-    modelId: "claude-sonnet-4-5-20250929",
-    credentialId: (await credential.json()).id,
-  });
-  expect(model.status(), await model.text()).toBe(201);
+  await seedModel(apiClient);
 
   // ── Switched off, through the one door that does it ──
   const off = await apiClient.delete(

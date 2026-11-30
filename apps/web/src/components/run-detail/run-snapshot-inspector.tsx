@@ -284,6 +284,9 @@ export function RunSnapshotInspector({
                     </Fact>
                   )}
                   {run.model_label && <Fact label={t("run.usageModel")}>{run.model_label}</Fact>}
+                  {run.model_connection_label && (
+                    <Fact label={t("run.usageConnection")}>{run.model_connection_label}</Fact>
+                  )}
                   {tokenFacts.map(
                     ({ label, count }) =>
                       count != null && (

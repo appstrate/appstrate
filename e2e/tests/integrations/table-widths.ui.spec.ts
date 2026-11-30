@@ -10,7 +10,7 @@ test("a resized column survives a language change and resets on double-click", a
 }) => {
   await createIntegration(apiClient, `@${browserCtx.org.orgSlug}`, `widths-${Date.now()}`);
   await page.goto("/integrations?source=local");
-  await page.getByRole("radio", { name: "Vue tableau", exact: true }).click();
+  await page.getByRole("button", { name: "Vue tableau", exact: true }).click();
   const table = page.getByRole("table", { name: "Intégrations de l'organisation", exact: true });
   const head = table.locator('th[data-column="name"]');
   await expect(head).toBeVisible();
@@ -22,7 +22,7 @@ test("a resized column survives a language change and resets on double-click", a
   await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2, { steps: 5 });
   await page.mouse.up();
 
-  const widthKey = "appstrate-column-widths-integrations";
+  const widthKey = "appstrate:web:columnWidths:integrations";
   const savedWidth = () =>
     page.evaluate((key) => {
       const widths = JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, number>;

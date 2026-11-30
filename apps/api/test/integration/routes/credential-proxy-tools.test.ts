@@ -21,6 +21,7 @@ import { fnv1a64Hex } from "@appstrate/afps-shared/mcp-naming";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedApiKey } from "../../helpers/seed.ts";
+import { insertToolBlocks, policyTarget } from "../../helpers/tool-policy.ts";
 import { flushRedis } from "../../helpers/redis.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import {
@@ -113,6 +114,7 @@ describe("GET /api/credential-proxy/tools", () => {
       expect(status).toBe(200);
       expect(body).toEqual({
         tools: [],
+        integrations: [],
         connections: [],
         not_ready: [
           {
@@ -298,6 +300,15 @@ describe("GET /api/credential-proxy/tools", () => {
       expect(described(closed)).toBe("Closed. Scrapes it all!");
     });
 
+    it("names an integration whose display name or icon is blank by its package name, with no icon", async () => {
+      const blank = "@acme/blank-name";
+      await seedProxyIntegration(ctx, keyManifest(blank, { display_name: "", icon: "" }));
+      await seedProxyConnection(ctx, blank, "api", { api_key: "a" });
+      const { body } = await list({ integration_package_id: blank });
+      expect(body.integrations).toEqual([{ integration_package_id: blank, display_name: blank }]);
+      expect(body.tools.map((tool) => tool.description)).toEqual([`${blank}.`]);
+    });
+
     it("omits an integration switched off in the space", async () => {
       await db
         .update(spacePackages)
@@ -327,6 +338,18 @@ describe("GET /api/credential-proxy/tools", () => {
   });
 
   describe("api_call tools", () => {
+    it("leaves out an api_call the space blocked", async () => {
+      const id = "@acme/items";
+      await seedProxyIntegration(ctx, twoAuthApiIntegrationManifest(id));
+      await seedProxyConnection(ctx, id, "primary", { api_key: "a" }, "p");
+      await seedProxyConnection(ctx, id, "backup", { api_key: "b" }, "b1");
+      await insertToolBlocks(policyTarget(ctx, id), ["api_call__primary"]);
+
+      expect((await list()).body.tools.map((tool) => tool.name)).toEqual([
+        "acme_items__api_call__backup",
+      ]);
+    });
+
     it("names one tool per auth exposing api_call, each with its own connections", async () => {
       const id = "@acme/items";
       await seedProxyIntegration(ctx, twoAuthApiIntegrationManifest(id));

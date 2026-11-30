@@ -106,6 +106,7 @@ import { buildOperationIndex, buildOrgWideOperationIndex, operationIdGranted } f
 import { buildSkillServer } from "./skills.ts";
 import { servedSkillsContext } from "../../services/served-skills.ts";
 import { SKILL_URI_PREFIX } from "@appstrate/core/skill-address";
+import { SPACE_LIST_INLINE_MAX } from "@appstrate/core/mcp-spaces";
 import {
   listReachableSpaces,
   pinnedSpaceIds,
@@ -115,7 +116,7 @@ import {
   type McpSpace,
   type OrgWideSpaces,
 } from "./spaces.ts";
-import { toSpaceRoleWire } from "../../lib/space-role.ts";
+import { toSpaceRoleReference } from "../../lib/space-role.ts";
 import { requestFileAccess } from "../../lib/file-access.ts";
 
 const MCP_SERVER_VERSION = "1.0.0";
@@ -194,10 +195,11 @@ export function buildServerInstructions(
   const connects = runs && granted("initiateIntegrationConnect");
   const runningAgents = runs ? "configuring or running" : "configuring";
   const agentUse = authors ? "building or configuring" : runningAgents;
-  // The chat states who the caller is and their role in its own prompt, so it is not sent to
-  // get_me for that; an external client learns both from get_me.
+  // The chat states who the caller is, their role and what the spaces it works in hold in its own
+  // prompt, so it is sent to get_me only for a space that section does not name; an external
+  // client learns all of it from get_me.
   const grounding = rendersCards
-    ? `Your context says who you act for and your role; get_me lists a space's connected integrations (prefer those when ${agentUse} an agent) and its agents.`
+    ? `Your context says who you act for, your role and what the spaces this conversation works in hold; for a space that section does not name, get_me lists its connected integrations (prefer those when ${agentUse} an agent) and its agents.`
     : `Start by calling get_me to learn who you are acting for, your role in this organization, and which integrations are already connected (prefer those when ${agentUse} an agent).`;
   // Both halves of the connect bullet below end the same way: the connect offer
   // is already in the tool result, and only its DELIVERY differs by client. The
@@ -295,7 +297,7 @@ export function buildServerInstructions(
 - Codes \`auth_key_serves_no_selected_tool\` and \`auth_key_on_unauthenticated_integration\` on \`integrations.<id>\` are not connection problems at all: the agent's own \`auth_key\` (its \`required_auth_key\`) names an auth that exposes none of the agent's selected tools, or one of an integration that declares no auth method, so no connection, pick or override can clear it. Do not start a connect flow. ${inline ? "For an inline run you wrote that configuration: fix `auth_key` or `tools` for that integration in your manifest and retry; for a stored agent, do not retry — tell" : "Do not retry — tell"} the user the agent's configuration must change (its \`auth_key\` for that integration, or its tool selection).
 - Code \`required_integration_unbound\` on \`integrations.<id>\` is not a connect problem: the agent requires that integration and a pin, or a stored schedule's \`connection_overrides\`, binds it to none (\`[]\`). It clears by naming a connection in that layer, or in \`connection_overrides\` (a run override outranks a member pin, not an admin pin); tell the user which. In \`connection_overrides\`, \`[]\` runs without the integration, and for a required one answers \`required_integration_unbound\` unless an admin imposes a set; connections an admin imposes on the integration (an admin pin or an enforced org default) stay bound whatever you pass, so the override only adds to them (\`[]\` adds nothing) and a connection outside a set that allows no additions answers \`override_outranked\`.`
     : "";
-  return `Appstrate runs autonomous AI agents in sandboxed Docker containers. The tools here let you ${verbs} any operation of the Appstrate REST API — their own descriptions tell you how. ${grounding} The operation index at the end of these instructions lists the operations available to your role by tag; it is your primary way to find an operation. Default to picking an operationId straight from that index, ${pickOperation}. The index covers operations only: use search to find agents, skills and integration tools, which it alone lists completely, and for an operation only when the index is genuinely ambiguous or a capability you expect isn't listed (pass \`kinds: ["operation"]\` then). Never guess an operationId or body shape: describe is the source of truth for the input schema.${runIntro}
+  return `Appstrate runs autonomous AI agents in sandboxed Docker containers. The tools here let you ${verbs} any operation of the Appstrate REST API — their own descriptions tell you how. ${grounding} The operation index at the end of these instructions lists the operations available to your role by tag; it is your primary way to find an operation. Default to picking an operationId straight from that index, ${pickOperation}. The index covers operations only: use search to find agents, skills and integration tools, which it alone lists completely, and for an operation only when the index is genuinely ambiguous or a capability you expect isn't listed (pass \`kinds: ["operation"]\` then). Never guess an operationId or body shape: describe is the source of truth for the input schema. When a task needs several items of one kind (the integration tools you are about to call, a few operations), describe them in ONE call with \`ids\`, never one describe per item: each call is a round trip.${runIntro}
 
 ## Core model
 Organization → Spaces (id \`spc_…\`, one default) → Agents → Runs. End-users (\`eu_…\`) are external identities for embedded use. Packages (agents, integrations, skills…) are identified as \`@scope/name\` (e.g. \`@appstrate/my-agent\`). Depending on the operation this is passed either as a single \`packageId\` param or split into separate \`scope\` and \`name\` params — describe shows which; always keep the \`@\`, and the \`/\` when it's a single param.
@@ -311,7 +313,7 @@ ${runBullets}${
       : ""
   }- Streaming/SSE operations (live logs, realtime) cannot be called through this server; fetch logs or poll instead.
 - Wire JSON is snake_case, except universal id/timestamp fields (id, createdAt…) which stay camelCase.
-- A refused call is a tool result with \`isError: true\` and \`{ code, error, … }\`. \`missing_argument\`, \`unknown_argument\`, \`invalid_argument\`, \`unknown_operation\`, \`unknown_space\` and \`space_mismatch\` mean fix the call (\`arguments\` names the faulty ones, \`accepted\` lists what is valid) and retry. \`not_granted\` (a permission, or a file you may see but not download) is final: report it. An operation the route answered with an HTTP error is not a refusal: it comes back as \`{ status, body }\` with \`isError: true\`; read \`body\` to decide — except a \`403\` your permissions explain, which is a \`not_granted\` refusal.
+- A refused call is a tool result with \`isError: true\` and \`{ code, error, … }\`. \`missing_argument\`, \`unknown_argument\`, \`invalid_argument\`, \`unknown_operation\`, \`unknown_space\` and \`space_mismatch\` mean fix the call (\`arguments\` names the faulty ones, \`accepted\` lists what is valid) and retry — except a missing \`space_id\`, which is the user's choice (see the space rules). \`not_granted\` (a permission, or a file you may see but not download) is final: report it. An operation the route answered with an HTTP error is not a refusal: it comes back as \`{ status, body }\` with \`isError: true\`; read \`body\` to decide — except a \`403\` your permissions explain, which is a \`not_granted\` refusal.
 ${heavyListBullet}${concurrencyBullet}${
     authors
       ? `- Integration tool selection — an agent's \`integrations_configuration[id].tools\` resolves as: omitted/undefined → inherits the integration's \`default_tools\`; \`[]\` → no tools (overrides the default); \`["a","b"]\` → exactly those tools; \`"*"\` → all upstream tools (requires \`allow_undeclared_tools\`). List only the tools the agent needs; omit \`tools\` only when it needs the whole default, which can hold write tools. A declared integration whose selection resolves to NOTHING is rejected at publish and at import (\`no_tools_selected\` on \`integrations_configuration.<id>.tools\`) and aborts the run at container boot — so never leave an integration declared with an empty effective selection: either select at least one tool, or remove it from \`dependencies.integrations\`. A declared integration is optional unless \`integrations_configuration[id].required\` is \`true\`: without a usable connection an optional one is reported in the run's \`warnings\` and the run starts anyway; a required one refuses the launch. Mark \`required\` only what the agent cannot work without.${
@@ -359,17 +361,17 @@ function orgWideSpaceContext(
       ? "Not applicable to this connection: steps 4 and 5 apply to every act."
       : `For ${personalActs.join(", ")}: your personal space (the one marked \`your personal space\`); your reply names it. Send it there first, whatever your role there and even when another space looks better suited or is the only one where it would work: a refusal or a space that cannot serve is the next rule's case, never a reason to start in another space.`;
   return `This MCP server is scoped to ONE organization — the one this endpoint serves — and reaches every space of it where you hold a role. ${ORG_BOUNDARY}
-- Use \`describe\` on an operation without choosing a space: it reports where its route acts. An organization-level operation acts in no space: omit \`space_id\` and never ask which space, whatever the steps below say. A route with a space in its path, query or body uses that destination. For other space operations send the space the user named. When no space is named, call the tool: the server uses the connection or conversation's designated destination, or returns a choice if one is needed. For a refusal asking for that choice, halt and wait for the user. These rules choose the destination:
+- Use \`describe\` on an operation without choosing a space: it reports where its route acts. An organization-level operation acts in no space: omit \`space_id\` and never ask which space, whatever the steps below say. A route with a space in its path, query or body uses that destination. For other space operations send the space the user named. When no space is named, call the tool: the server uses the connection or conversation's designated destination, or, when the destination is ambiguous, refuses with \`missing_argument\` on \`space_id\`, listing the eligible spaces in \`accepted\` and by name in \`error\` (above ${SPACE_LIST_INLINE_MAX} spaces \`error\` gives only their count: read the names from \`get_me\`). Then halt: ask the user which of those spaces to use, by name, and wait. Never pick one yourself; once the user answers, call again with that \`space_id\`. These rules choose the destination:
   1. Only one space is listed (a conversation limited to a space, a narrowed credential): that one.
   2. The user's request names a space: that one.
   3. ${personalStep}
-  4. For an act step 3 does not name (never for one it names, whatever space the conversation was opened in): the space your context designates (for the chat, the space the conversation was opened in); with none, omit the argument so the server can request a choice. A space is not designated because the request would work there.
-  5. A credential with no personal space (API key, end-user, delegated credential) uses its own space; when several are reachable and nothing designates one, call without the argument and present the choice the server returns.
+  4. For an act step 3 does not name (never for one it names, whatever space the conversation was opened in): the space your context designates (for the chat, the space the conversation was opened in); with none, omit the argument so the server can list the spaces to ask the user about. A space is not designated because the request would work there.
+  5. A credential with no personal space (API key, end-user, delegated credential) uses its own space; when several are reachable and nothing designates one, call without the argument and ask the user which of the spaces the server lists.
 - When the space this order gives cannot serve the request, STOP: make no further call that changes anything or acts elsewhere (no activation, no offer, no connect flow, no run in another space). Reply with the reason and every option below that applies, and wait: only the user's answer in a later message chooses one. Naming an integration in the request is not that answer. Offer another space only when your role there allows the act (the \`space_id\` schema gives your role in each; \`granted_in\` and \`active_in_spaces\` list them).${inlineSpaces.length ? ` For every inline-run alternative below, the ONLY spaces with launch permission are: ${inlineSpaces.map((space) => space.id).join(", ")}. A reachable connection or active integration in any other space does not authorize a run there. Check the integration and connection only in eligible spaces; pass their space_id to search or get_me.` : ""}
-  (a) The integration is off there (\`active: false\`, \`integration_not_active\`). Options: activating it there (\`activatePackage\`: path \`id\` naming that space, when your role allows); using it in a named space where it is active and the requested action is allowed; for an organization owner or admin, offering it to the organization (from chat, the organization catalog; otherwise \`offerPackageToOrg\` with an unconfined credential), which activates it in every space without a row of its own: a space's own switched-off row still wins, and no connection becomes reachable by it.
+  (a) The integration is off there (\`active: false\`, \`integration_not_active\`). Options: activating it there (\`activatePackage\`: path \`id\` naming that space, when your role allows; a personal space switches on only what is its own, offered to the organization or on by the platform's default, and refuses anything else with \`personal_space_takes_offers_only\`: then an organization owner or admin must offer it first); using it in a named space where it is active and the requested action is allowed; for an organization owner or admin, offering it to the organization (from chat, the organization catalog; otherwise \`offerPackageToOrg\` with an unconfined credential), which, offered on by default, activates it in every space without a row of its own (offered as available, it lets each space switch it on): a space's own switched-off row still wins, and no connection becomes reachable by it. Offering an agent answers \`warnings\` naming the integrations it declares that are not offered: offer those too.
   (b) The connection needed is missing or not reachable there (a colleague's connection shared with team spaces only never reaches a personal space). Options, both to state: using it in a named team space that allows the requested action (verify the connection there with \`get_me\` or \`search\`); connecting one's own.${proxySpaces.length ? ` For a direct call, when the personal search returns the integration in \`not_ready\` with \`not_connected\`, even with a link, search for its tool before replying in these team spaces allowing \`call_integration_tool\`: ${proxyTeams.map((space) => space.id).join(", ") || "none"}. Name a team whose search returns the tool alongside connecting one's own; call the tool only after the user chooses.` : ""} Never suggest sharing a member's account for a need that is only the caller's own.
   (c) Your role there does not allow the act (\`not_granted\`, 403 \`inline_run_not_allowed_in_space\`): ${NO_FALLBACK_HINT}
-  To launch an existing agent, use a space where it is active (\`agent_not_active_in_space\`, \`active_in_spaces\`). Activating an agent, or sharing it so that it lands ON, refuses nothing: the response's \`warnings[]\` names each declared integration inactive in that space, and a \`required: true\` one will refuse its launch there — offer to activate it, with the user's agreement.
+  To launch an existing agent, use a space where it is active (\`agent_not_active_in_space\`, \`active_in_spaces\`). Activating an agent, or sharing it into a team space so that it lands ON, refuses nothing: the response's \`warnings[]\` names each declared integration inactive in that space, and a \`required: true\` one will refuse its launch there — offer to activate it, with the user's agreement.
 - When the request or its context designates a space, pass that \`space_id\` to \`search\` too. For “list available agents” in a conversation opened in a space, list only that space. An empty result is the answer: report it and wait for the user to request a wider search. Omit \`space_id\` to search every space only when the space is unknown or the user explicitly requests a cross-space search. \`searched_spaces\` lists only the spaces that supplied entries shown in the result; each item’s \`granted_in\` names the spaces where you reach it.
 - A personal space takes no API key, end-user or space-level OIDC client (409 \`personal_space_takes_no_keys\`, \`personal_space_takes_no_end_users\`, \`personal_space_takes_no_oauth_clients\`); an organization-level OIDC client (dashboard SSO) has no space to pick. For the other three, the team space the request names, else the one your context designates, where your role allows it; with none, offer the team spaces where your role allows it and let the user pick.
 - Space names are not unique: every machine field — \`space_id\`, \`granted_in\`, the index's \`[…]\` — names a space by id.`;
@@ -586,7 +588,6 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       deriveMcpSurface(permissions, ceiling, actor, proxied, space),
     );
     const chat = c.get("authMethod") === CHAT_LOOPBACK_AUTH_METHOD ? c.get("authExtra") : undefined;
-    const choice = chat?.spaceChoice as OrgWideSpaces["spaceChoice"];
     const beforeAct = chat?.beforeMcpSpaceAct;
     const policy = {
       reachable,
@@ -594,7 +595,6 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       ceiling,
       orgPermissions: c.get("permissions"),
       originSpaceId: typeof chat?.originSpaceId === "string" ? chat.originSpaceId : undefined,
-      spaceChoice: choice,
       beforeAct:
         typeof beforeAct === "function"
           ? (id: string) => Promise.resolve(beforeAct(id))
@@ -620,7 +620,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     const permissions = c.get("permissions")!;
     const current = {
       ...chosen,
-      role: toSpaceRoleWire(c.get("spaceRole")!)!.name,
+      role: toSpaceRoleReference(c.get("spaceRole")!).name,
       permissions,
       surface: deriveMcpSurface(permissions, ceiling, actor, proxied, c.get("space")!),
     };

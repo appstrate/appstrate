@@ -25,6 +25,7 @@ import { z } from "zod";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { AppstrateRequestExtra, AppstrateToolDefinition } from "@appstrate/mcp-transport";
 import { renderFieldPath } from "@appstrate/core/api-errors";
+import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type { DispatchContext } from "./api-call-batch.ts";
 import { INTEGRATION_TOOLS_PATH } from "./catalog.ts";
 import { readSpaces, spacesShown, unsearched } from "./discovery.ts";
@@ -34,6 +35,8 @@ import {
   type CallableListing,
   type CallableTool,
 } from "./integration-tool-catalog.ts";
+import { withPresentation } from "./presentation.ts";
+import { manifestIcons } from "./tool-icons.ts";
 import { MAX_SEARCH_LIMIT, rankByKeywords, searchScore } from "./search.ts";
 import {
   asRecord,
@@ -166,13 +169,13 @@ function describedTool(tool: Merged<CallableTool>): Record<string, unknown> {
 }
 
 /**
- * What `search` and `describe` do when they declare the kind: they may query third-party servers
- * with a connection's credential, which journals a call and can rotate its OAuth tokens.
+ * What `search` and `describe` do when they declare the kind: they only read, but reach third-party
+ * servers with a connection's credential. Journaling the call and rotating an OAuth token are the
+ * platform's own bookkeeping, not a change to the caller's environment.
  */
 export const INTEGRATION_KIND_ANNOTATIONS = {
-  readOnlyHint: false,
-  destructiveHint: false,
-  idempotentHint: false,
+  readOnlyHint: true,
+  idempotentHint: true,
   openWorldHint: true,
 } as const;
 
@@ -220,6 +223,7 @@ async function readAcrossSpaces(
   if (answered.length === 0 && refused[0]) return { refused: refused[0].refused };
 
   const tools = new Map<string, Merged<CallableTool>>();
+  const identities = new Map<string, CallableListing["integrations"][number]>();
   const truncatedCatalogs: Merged<CallableListing["truncated_catalogs"][number]>[] = [];
   const entries = {
     connections: new Map<string, Merged<CallableListing["connections"][number]>>(),
@@ -252,6 +256,9 @@ async function readAcrossSpaces(
       }
       tools.set(key, merged);
     }
+    for (const identity of read.integrations) {
+      identities.set(identity.integration_package_id, identity);
+    }
     for (const connection of read.connections) add(entries.connections, connection, space);
     for (const entry of read.not_ready) add(entries.not_ready, entry, space);
     for (const entry of read.unlisted) add(entries.unlisted, entry, space);
@@ -263,6 +270,7 @@ async function readAcrossSpaces(
   }
   return {
     tools: [...tools.values()],
+    integrations: [...identities.values()],
     connections: [...entries.connections.values()],
     not_ready: [...entries.not_ready.values()],
     unlisted: [...entries.unlisted.values()],
@@ -292,7 +300,10 @@ export async function searchIntegrationTools(
   contextIn: (space: McpSpace | undefined) => IntegrationToolContext,
   query: { tokens: readonly string[]; integration?: string; limit: number; cachedOnly: boolean },
   signal: AbortSignal | undefined,
-): Promise<{ section: Record<string, unknown>; searched: string[] } | { refused: RouteRefusal }> {
+): Promise<
+  | { section: Record<string, unknown>; searched: string[]; subjects: PresentationSubject[] }
+  | { refused: RouteRefusal }
+> {
   const { tokens, integration, limit, cachedOnly } = query;
   const read = await readAcrossSpaces(spaces, contextIn, { integration, cachedOnly }, signal);
   if (read.refused) return { refused: read.refused };
@@ -391,6 +402,66 @@ export async function searchIntegrationTools(
       truncatedShown,
       uncachedShown,
     ),
+    subjects: integrationSubjects(
+      read.integrations,
+      shown.map((tool) => tool.integration_package_id),
+    ),
+  };
+}
+
+/** The integration `id` as a presentation names and draws it. */
+function integrationSubject(
+  identities: CallableListing["integrations"],
+  id: string,
+): PresentationSubject {
+  const identity = identities.find((entry) => entry.integration_package_id === id);
+  const icons = manifestIcons(identity?.icon);
+  return {
+    kind: "integration",
+    id,
+    ...(identity && { display_name: identity.display_name }),
+    ...(icons ? { icons } : {}),
+  };
+}
+
+/** The integrations of `ids` (in order, each once) as a presentation names and draws them. */
+function integrationSubjects(
+  identities: CallableListing["integrations"],
+  ids: readonly string[],
+): PresentationSubject[] {
+  return [...new Set(ids)].map((id) => integrationSubject(identities, id));
+}
+
+/** The requests an `api_call` holds; none read when its arguments carry no non-empty `requests` array. */
+function requestsOf(args: unknown): unknown[] | undefined {
+  const requests = asRecord(args)?.requests;
+  return Array.isArray(requests) && requests.length > 0 ? requests : undefined;
+}
+
+/** The method of an `api_call` holding one request, upper-cased; none for a batch, or none read. */
+function singleRequestMethod(requests: unknown[] | undefined): string | undefined {
+  if (requests?.length !== 1) return undefined;
+  const method = asRecord(requests[0])?.method;
+  return typeof method === "string" && method ? method.toUpperCase() : undefined;
+}
+
+/** How a call of `tool` is shown: its integration, and a typed tool's title or an `api_call`'s method. */
+function toolCallPresentation(
+  read: CallableListing,
+  tool: CallableTool,
+  args: unknown,
+): ToolPresentation {
+  const subject = integrationSubject(read.integrations, tool.integration_package_id);
+  if (tool.kind === "remote") {
+    return { call: "remote_tool", title: tool.title || tool.remote_name, subject };
+  }
+  const requests = requestsOf(args);
+  const method = singleRequestMethod(requests);
+  return {
+    call: "proxied_request",
+    ...(method ? { method } : {}),
+    ...(requests ? { requests: requests.length } : {}),
+    subject,
   };
 }
 
@@ -466,7 +537,8 @@ export function buildCallIntegrationToolTool(ctx: IntegrationToolContext): Appst
     description:
       "Call an integration tool search returned, by its `id` passed as `tool`, with `arguments` " +
       "following its `input_schema`; its `usage` (from describe) " +
-      "says how to read the result. A missing required argument is " +
+      "says how to read the result. Before calling several tools, read their schemas with ONE " +
+      "describe passing their ids in `ids`, not one describe per tool. A missing required argument is " +
       "refused before anything is sent; an `api_call` tool refuses any other argument it does " +
       "not declare the same way, and so does a typed tool whose `input_schema` closes its " +
       "properties (`additionalProperties: false`); a typed tool's server validates the rest " +
@@ -555,12 +627,14 @@ export function buildCallIntegrationToolTool(ctx: IntegrationToolContext): Appst
     }
     if ("refusal" in found) return refuse(found.refusal);
     const { tool } = found;
+    const refuseCall = (refusal: Refusal): CallToolResult =>
+      withPresentation(refuse(refusal), toolCallPresentation(read, tool, call.data.arguments));
 
     let toolArguments: unknown = call.data.arguments;
     if (tool.schema) {
       const parsed = tool.schema.safeParse(call.data.arguments);
       if (!parsed.success) {
-        return refuse(argumentsRefusal(parsed.error, call.data.arguments, ["arguments"]));
+        return refuseCall(argumentsRefusal(parsed.error, call.data.arguments, ["arguments"]));
       }
       toolArguments = parsed.data;
     } else {
@@ -579,7 +653,7 @@ export function buildCallIntegrationToolTool(ctx: IntegrationToolContext): Appst
           (key) => !Object.hasOwn(properties, key),
         );
         if (unknown.length > 0) {
-          return refuse(unknownArgumentsRefusal(unknown.map((key) => `arguments.${key}`)));
+          return refuseCall(unknownArgumentsRefusal(unknown.map((key) => `arguments.${key}`)));
         }
       }
       const required = Array.isArray(tool.input_schema.required) ? tool.input_schema.required : [];
@@ -588,22 +662,23 @@ export function buildCallIntegrationToolTool(ctx: IntegrationToolContext): Appst
           typeof name === "string" && call.data.arguments[name] === undefined,
       );
       if (missing.length > 0) {
-        return refuse({
+        return refuseCall({
           code: "missing_argument",
           error: missing.map((name) => `arguments.${name} is required.`).join(" "),
           arguments: missing.map((name) => `arguments.${name}`),
         });
       }
     }
+    const presentation = toolCallPresentation(read, tool, toolArguments);
     const outcome = await tool.execute(toolArguments, extra, call.data.connection_id);
-    if ("code" in outcome) return refuse(outcome);
+    if ("code" in outcome) return withPresentation(refuse(outcome), presentation);
     ctx.observe({
       tool: "call_integration_tool",
       durationMs: performance.now() - start,
       shownCount: outcome.shownCount,
       outcome: "invoked",
     });
-    return outcome.result;
+    return withPresentation(outcome.result, presentation);
   };
 
   return { descriptor, handler };

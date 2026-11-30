@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
+import {
+  formatTurnBudgetNote,
+  isTurnBudgetNoteBlock,
+  omitTurnBudgetNote,
+  turnBudgetNoteBlock,
+} from "../src/chat-turn-metadata.ts";
 import { unwrapMcpResult } from "../src/mcp-result.ts";
 
 describe("unwrapMcpResult — envelope peeling", () => {
@@ -30,10 +36,7 @@ describe("unwrapMcpResult — envelope peeling", () => {
 
 describe("unwrapMcpResult — payload among several text parts", () => {
   // The Pi engine appends this model-facing line to every tool result.
-  const budgetNote =
-    "[turn budget] 7m44s left in this turn, step 1/16. " +
-    "A run_and_wait launch needs at least 2m left or it is refused; " +
-    "anything not written into your reply before the turn ends is lost.";
+  const budgetNote = formatTurnBudgetNote({ remainingMs: 464_000, stepsUsed: 1 });
   const runPayload = {
     id: "run_da46b621",
     packageId: "@appstrate/inbox-triage",
@@ -45,7 +48,7 @@ describe("unwrapMcpResult — payload among several text parts", () => {
     const mcp = {
       content: [
         { type: "text", text: JSON.stringify(runPayload) },
-        { type: "text", text: budgetNote },
+        turnBudgetNoteBlock(budgetNote),
       ],
     };
     expect(unwrapMcpResult(mcp)).toEqual(runPayload);
@@ -61,12 +64,24 @@ describe("unwrapMcpResult — payload among several text parts", () => {
     expect(unwrapMcpResult(parts)).toEqual(runPayload);
   });
 
-  it("returns the joined text when no part carries a payload", () => {
+  it("returns the joined text when no part carries a payload, whatever its wording", () => {
     const parts = [
-      { type: "text", text: "all done. " },
-      { type: "text", text: budgetNote },
+      { type: "text", text: "403 Resource not accessible. " },
+      { type: "text", text: "[turn budget] Retry later." },
     ];
-    expect(unwrapMcpResult(parts)).toBe(`all done. ${budgetNote}`);
+    expect(unwrapMcpResult(parts)).toBe("403 Resource not accessible. [turn budget] Retry later.");
+  });
+
+  it("recognises the note by its marker, never by its text", () => {
+    const note = turnBudgetNoteBlock(budgetNote);
+    expect(isTurnBudgetNoteBlock(note)).toBe(true);
+    expect(isTurnBudgetNoteBlock({ type: "text", text: budgetNote })).toBe(false);
+    const parts = [{ type: "text", text: "boom" }, { type: "text", text: budgetNote }, note];
+    expect(omitTurnBudgetNote({ content: parts, details: 1 })).toEqual({
+      content: parts.slice(0, 2),
+      details: 1,
+    });
+    expect(omitTurnBudgetNote(parts)).toEqual(parts.slice(0, 2));
   });
 
   it("leaves a content array with no text parts unchanged", () => {

@@ -11,7 +11,11 @@
  */
 import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useLandAfterOrgSwitch, useOpenOverlayAfterOrgSwitch } from "../lib/modal-route";
+import {
+  orgSwitchLanding,
+  useLandAfterOrgSwitch,
+  useOpenOverlayAfterOrgSwitch,
+} from "../lib/modal-route";
 import { mayCreateSpaceIn, settingsEntry } from "../lib/switcher-context";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronRight, ChevronsUpDown, Globe, Plus, Settings, Star } from "lucide-react";
@@ -169,8 +173,11 @@ const NEW_SPACE_ADDRESS = `/org-settings/spaces?${NEW_SPACE_PARAM}=1`;
 /** A column's rows: it scrolls past eight of them, under a header that stays. */
 const LIST_BOX = "max-h-80 overflow-y-auto";
 
-/** The trigger's box, shared by the live control and its loading placeholder. */
-const TRIGGER_BOX = "h-11 w-full";
+/**
+ * The trigger's box, shared by the live control and its loading placeholder: the sidebar's width
+ * from `md` up, its own width below, where the bell and the close button share its row.
+ */
+const TRIGGER_BOX = "h-11 max-w-full md:w-full";
 
 /** The sidebar's head: the organization and the working space, and the panel that changes them. */
 export function OrgSwitcher() {
@@ -235,17 +242,17 @@ export function OrgSwitcher() {
 
   /**
    * « Tous les espaces » of the explored organization, in one pick. In the current one it keeps
-   * the working space, and a page that does not hold the mode gives way to its home, the
+   * the working space, and a page that does not hold the mode gives way to the Studio's home, the
    * dashboard. In another it switches there (the space resolver enters the space remembered
-   * there, else the default) and lands on that home.
+   * there, else the default) and lands on the home of the product it leaves.
    */
   const chooseOverview = () =>
     requestScopeChange(() => {
       overview.choose(true, exploredId ?? undefined);
       if (isExploringElsewhere && exploredId) {
         switchOrg(exploredId);
-        navigate("/");
-      } else if (!holdsOverview(routeOf(pathname))) navigate("/");
+        navigate(orgSwitchLanding(pathname));
+      } else if (!holdsOverview(routeOf(pathname))) navigate("/dashboard");
       closeSwitcherAndSidebar();
     });
   const maySpaceWrite = mayCreateSpaceIn(orgs, exploredId);
@@ -290,33 +297,35 @@ export function OrgSwitcher() {
         }
       }}
     >
-      <PopoverTrigger asChild>
-        {/* It replaces the whole context, which the coloured avatar and the up/down chevron
-            (never a right chevron) say. The workspace stays visible even when there is only
-            one: a level nobody ever sees is a level nobody learns. */}
-        <button
-          type="button"
-          data-testid="org-switcher-button"
-          aria-label={t("switcher.ariaLabel", { current: contextNames })}
-          className={cn(
-            // No hover fill: the chevron answers the pointer, a focus ring the keyboard.
-            "group/trigger focus-visible:ring-ring flex items-center gap-2 rounded-lg px-2 text-sm outline-none focus-visible:ring-2",
-            TRIGGER_BOX,
-          )}
-        >
-          {/* The organization's tile, the space's as a badge on its corner. */}
-          <OrgSpaceTile ring="ring-sidebar" className="mr-1" />
-          {/* Two lines, each truncating by itself: a long organization name never hides the space. */}
-          <span className="flex min-w-0 flex-1 flex-col text-left leading-tight">
-            <span className="truncate font-semibold" title={currentOrg.name}>
-              {currentOrg.name}
-            </span>
-            {spaceName && (
-              <span className="text-muted-foreground flex min-w-0 text-xs">{spaceName}</span>
+      {/* It replaces the whole context, which the coloured avatar and the up/down chevron
+          (never a right chevron) say. The workspace stays visible even when there is only
+          one: a level nobody ever sees is a level nobody learns. */}
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            data-testid="org-switcher-button"
+            aria-label={t("switcher.ariaLabel", { current: contextNames })}
+            className={cn(
+              // No hover fill: the chevron answers the pointer, a focus ring the keyboard.
+              "group/trigger focus-visible:ring-ring flex items-center gap-2 rounded-lg px-2 text-sm outline-none focus-visible:ring-2",
+              TRIGGER_BOX,
             )}
+          />
+        }
+      >
+        {/* The organization's tile, the space's as a badge on its corner. */}
+        <OrgSpaceTile ring="ring-sidebar" className="mr-1" />
+        {/* Two lines, each truncating by itself: a long organization name never hides the space. */}
+        <span className="flex min-w-0 flex-col text-left leading-tight md:flex-1">
+          <span className="truncate font-semibold" title={currentOrg.name}>
+            {currentOrg.name}
           </span>
-          <ChevronsUpDown className="text-muted-foreground group-hover/trigger:text-foreground group-data-[state=open]/trigger:text-foreground size-3.5 shrink-0 transition-colors" />
-        </button>
+          {spaceName && (
+            <span className="text-muted-foreground flex min-w-0 text-xs">{spaceName}</span>
+          )}
+        </span>
+        <ChevronsUpDown className="text-muted-foreground group-hover/trigger:text-foreground group-data-popup-open/trigger:text-foreground size-3.5 shrink-0 transition-colors" />
       </PopoverTrigger>
       <PopoverContent
         align="start"
@@ -324,7 +333,7 @@ export function OrgSwitcher() {
         sideOffset={6}
         // Beside the sidebar the panel takes what the viewport leaves it, never more. Below `md`
         // the primitive draws a bottom sheet, which scrolls: only the popover clips.
-        className="w-[660px] max-w-[min(calc(100vw-2rem),calc(var(--radix-popover-content-available-width)-0.5rem))] rounded-xl p-0 md:overflow-hidden"
+        className="w-[660px] max-w-[min(calc(100vw-2rem),calc(var(--available-width)-0.5rem))] rounded-xl p-0 md:overflow-hidden"
       >
         {/* The lists filter themselves (`matchesSearch`); cmdk only supplies the field. */}
         <Command shouldFilter={false} className="h-auto overflow-visible">

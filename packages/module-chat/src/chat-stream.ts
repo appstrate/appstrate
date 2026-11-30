@@ -25,17 +25,18 @@ import { invalidRequest, conflict, forbidden } from "@appstrate/core/api-errors"
 import { readJsonBody } from "@appstrate/core/request-body";
 import { parseFileUri } from "@appstrate/core/file-uri";
 import { logger } from "./logger.ts";
+import { orderDetailSpaces } from "./space-details.ts";
 import { chatThreadMessagesSchema } from "@appstrate/core/chat-message";
 import { resolveAgentPrompt, withStoredAgentPromptTexts } from "./agent-launch.ts";
 import { notifySessionUpdate } from "./realtime.ts";
-import { citedSkills } from "./message-text.ts";
+import { citedSkills, uiMessageTitleText } from "./message-text.ts";
+import { trackTurn } from "./inflight.ts";
 import { listModels, pickModel } from "./llm.ts";
 import { actingOrgRole, callerMcpOpener, dispatchFetch, platformMcpUrl } from "./platform-mcp.ts";
 import { platformMcpSurfaceKey } from "./pi-chat/mcp-surface-cache.ts";
 import { selfOrigin } from "./self.ts";
 import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
 import type { ChatSkillStatusEntry } from "@appstrate/db/schema";
-import { SPACE_CHOICE_PART, spaceChoiceSchema } from "./space-choice.ts";
 import { mintLoopbackToken, mintMcpLoopbackToken } from "./loopback-auth.ts";
 import {
   materializeUserAttachments,
@@ -51,6 +52,7 @@ import { scopedNameRegex } from "@appstrate/core/validation";
 import { DEFAULT_SKILL_SELECTION, normalizePins, type ChatSkillSelection } from "./skills.ts";
 export type { ChatEnv } from "./prompt.ts";
 import { finalizeChatStream } from "./finalize-stream.ts";
+import { titleFirstTurn } from "./session-title.ts";
 import {
   ensureSession,
   fileSpaceId,
@@ -58,7 +60,8 @@ import {
   persistUserMessage,
   persistAssistantMessage,
   storedHistory,
-  touchSessionSpace,
+  titleCandidate,
+  touchSessionSpaces,
 } from "./persistence.ts";
 import { registerStopController, unregisterStopController } from "./stop-registry.ts";
 import { setActiveStream, clearActiveStream, type TurnScope } from "./resumable.ts";
@@ -157,6 +160,8 @@ export const chatStreamSchema = z
     package_authoring: z.boolean().optional(),
     /** Runs the inline runs this turn launches on its model and generation; absent = off. */
     inline_runs_use_chat_model: z.boolean().optional(),
+    /** Details every space of the turn, recording each that shows an entry; absent = off. */
+    context_all_spaces: z.boolean().optional(),
     /**
      * The skill settings of a conversation this turn creates (or of an ephemeral turn): ignored
      * for an existing one, whose settings the skills PATCH changes.
@@ -269,6 +274,7 @@ export async function handleChatStream(
   c: Context<ChatEnv>,
   deps: ChatPlatformDeps,
   runEngine: ChatEngine = runPiChat,
+  generateTitle: typeof titleFirstTurn = titleFirstTurn,
 ): Promise<Response> {
   // The loopback strategy declares `principalKind: "user"` for whatever it verifies, so a token
   // may only ever be minted from one — `chat:*` is neither key- nor end-user-grantable today, and
@@ -310,17 +316,6 @@ export async function handleChatStream(
   // conversation's id below takes this one, so a turn reaches what it attached.
   const chatSessionId = sessionId && lastMessage?.id ? sessionId : null;
 
-  const choiceParts =
-    lastMessage?.role === "user"
-      ? lastMessage.parts.flatMap((part) =>
-          part.type === SPACE_CHOICE_PART && "data" in part ? [part.data] : [],
-        )
-      : [];
-  const chosenSpace =
-    choiceParts.length === 1 ? spaceChoiceSchema.safeParse(choiceParts[0]) : undefined;
-  if (choiceParts.length && !chosenSpace?.success) {
-    throw invalidRequest("Expected one space choice on the user message.", "messages");
-  }
   const turnStart = Date.now();
 
   // Persist the session ROW up front, BEFORE the (potentially multi-second)
@@ -355,6 +350,7 @@ export async function handleChatStream(
       selection: { ...DEFAULT_SKILL_SELECTION, ...bodySkills },
       spaceId: created?.spaceId ?? null,
       restricted: created?.restricted ?? false,
+      touched: [],
     };
   };
   const conversation: Promise<TurnConversation> =
@@ -435,9 +431,6 @@ export async function handleChatStream(
       );
     }
     const spaces = conv.restricted && originSpace ? [originSpace] : acting;
-    if (chosenSpace?.success && !spaces.some((space) => space.id === chosenSpace.data.spaceId)) {
-      throw forbidden("The selected space is outside the conversation's acting spaces.");
-    }
     const callerPermissions = callerGrants(spaces, conv.restricted, c.get("reachableOrgHalf"));
     const permissions = turnPermissions(callerPermissions, {
       authoring: body.package_authoring !== false,
@@ -445,7 +438,7 @@ export async function handleChatStream(
     });
     const capabilities = turnCapabilities((permission) => permissions.includes(permission), spaces);
     // A conversation acts in the spaces of its turn alone and records each one it acts in
-    // (see `touchSessionSpace`; the origin space is touched by definition): a space a call names,
+    // (see `touchSessionSpaces`; the origin space is touched by definition): a space a call names,
     // or the space of a file `read_resource` reads, before the call, refused outside the set;
     // search records the spaces that contributed an entry to its result (`searched_spaces`), and
     // a launch refusal records the spaces whose activation state it discloses, before any result
@@ -458,12 +451,11 @@ export async function handleChatStream(
         permissions: space.permissions.filter((permission) => ceiling.has(permission)),
       })),
       originSpaceId: originSpace?.id,
-      spaceChoice: chosenSpace?.success ? chosenSpace.data : undefined,
       touch: async (touchedSpaceId) => {
         if (!chatSessionId) return;
-        await touchSessionSpace(
+        await touchSessionSpaces(
           { id: chatSessionId, orgId, userId: user.id, originSpaceId: conv.spaceId },
-          touchedSpaceId,
+          [touchedSpaceId],
         );
       },
       fileSpace: async (uri) => {
@@ -471,8 +463,20 @@ export async function handleChatStream(
         return fileId ? fileSpaceId(orgId, fileId, { chatSessionId, personalSpaceId }) : undefined;
       },
     };
+    // Detailed without recording: the origin and touched spaces are recorded already, and the
+    // personal space holds the caller's own data, which they cannot lose access to. Every other
+    // space is detailed only when the user asked for them all, and recorded before inference.
+    const priority = [conv.spaceId, personalSpaceId, ...conv.touched];
+    const engaged = new Set(priority.filter((id) => id !== null));
+    // Priority order, which the read is capped on: origin, personal, touched, then the rest.
+    const detailSpaces = orderDetailSpaces(
+      body.context_all_spaces === true ? spaces : spaces.filter((space) => engaged.has(space.id)),
+      priority,
+    );
     return {
       skills: conv.selection,
+      detailSpaces,
+      engaged,
       // See `turnUsesDrafts`.
       skillDrafts: turnUsesDrafts(callerPermissions, body.package_authoring !== false),
       // The caller's own connection over the turn's spaces (see `callerMcpOpener`): the turn's
@@ -530,12 +534,14 @@ export async function handleChatStream(
         permissions,
         capabilities,
         spaces,
+        detailSpaces,
         originSpace,
         restricted,
         openCaller,
       }) =>
         buildCallerContextBlock(c, {
           spaces,
+          detailSpaces,
           origin: originSpace,
           restricted,
           user,
@@ -547,8 +553,8 @@ export async function handleChatStream(
           cited,
           drafts: skillDrafts,
           // Read before the turn's claim exists: over the caller's own connection, opened only
-          // when the turn lists or injects skills.
-          openSkillsClient: openCaller,
+          // when the turn has skills or space details to read.
+          openCaller,
         }).finally(() => {
           phaseBMs = Date.now() - phaseBStart;
         }),
@@ -558,8 +564,11 @@ export async function handleChatStream(
       (error: unknown) => ({ ok: false as const, error }),
     );
 
-  const [models, { permissions, capabilities, spaces, organization, scope, openCaller }, stored] =
-    await Promise.all([listModels(origin, inferenceHeaders, platformFetch), turn, historyStored]);
+  const [
+    models,
+    { permissions, capabilities, spaces, organization, scope, openCaller, engaged },
+    stored,
+  ] = await Promise.all([listModels(origin, inferenceHeaders, platformFetch), turn, historyStored]);
   messages = withStoredAgentPromptTexts(
     withStoredHistoryFiles(messages, stored.files),
     stored.launches,
@@ -637,7 +646,12 @@ export async function handleChatStream(
   // Join phase B. This is the one place its failure is allowed to surface.
   const contextResult = await contextBlockPromise;
   if (!contextResult.ok) throw contextResult.error;
-  const { text: contextBlock, injected: injectedSkills, skillStatus } = contextResult;
+  const {
+    text: contextBlock,
+    injected: injectedSkills,
+    skillStatus,
+    detailedSpaceIds,
+  } = contextResult;
 
   // Assemble the system prompt: the tool-grounding prompt, with no inline MCP
   // instructions — the engine's own MCP handshake delivers them.
@@ -646,8 +660,9 @@ export async function handleChatStream(
   // prompt through the MCP server's `instructions`, which this route does not
   // fetch; the engine appends them and applies the policy itself
   // (`pi-chat/engine.ts`). Re-applying it to this prompt would match nothing — and
-  // could only misfire, since the context block below carries org-authored names
-  // (spaces, skills) and would be truncated at any that happened to spell the heading.
+  // could only misfire, since the context block below carries org-authored text
+  // (names of spaces, skills, integrations and agents, agent descriptions) and would be
+  // truncated at any that happened to spell the heading.
   // The block always opens with its own heading, so it is never empty.
   const system = `${buildSystemPrompt(capabilities)}\n\n${contextBlock}`;
 
@@ -684,6 +699,12 @@ export async function handleChatStream(
   const slot = acquirePiChatSlot();
   if (!slot) throw chatCapacityError();
   const modelBinding = resolution.binding;
+  // Fire-and-forget metering of what the turn spends inline — only a subscription turn does, on
+  // the subscription its engine spends. Never blocks or fails the turn.
+  const subscriptionCredentialId =
+    subscription.subscription && "model" in subscription ? subscription.model.credentialId : null;
+  const recordUsage = (record: Omit<ChatUsageRecord, "credentialId">) =>
+    recordTurnUsage({ ...record, credentialId: subscriptionCredentialId }, deps.recordChatUsage);
 
   // Per-turn resumable stream id. It is the key for both the resumable producer
   // (live reconnect) and the stop registry, and is stored on the session as
@@ -710,6 +731,32 @@ export async function handleChatStream(
       throw err;
     }
     claimTurnMs = Date.now() - claimStart;
+  }
+
+  // A refused turn leaves no half-written state: the slot and the stream marker are given back.
+  const abandonClaim = async () => {
+    slot.release();
+    if (claimedSessionId) await clearActiveStream(claimedSessionId, streamId).catch(() => {});
+  };
+
+  // The spaces the block showed an entry of beyond those engaged: recorded after the claim (a
+  // refused turn widens nothing) and before inference, like an attachment's space.
+  const recordedDetails = detailedSpaceIds.filter((id) => !engaged.has(id));
+  if (recordedDetails.length > 0 && chatSessionId) {
+    try {
+      await touchSessionSpaces(
+        {
+          id: chatSessionId,
+          orgId,
+          userId: user.id,
+          originSpaceId: organization.originSpaceId ?? null,
+        },
+        recordedDetails,
+      );
+    } catch (err) {
+      await abandonClaim();
+      throw err;
+    }
   }
 
   // Materialize the new turn's composer attachments into durable, session-scoped
@@ -745,8 +792,7 @@ export async function handleChatStream(
         });
       });
     } catch (err) {
-      slot.release();
-      if (claimedSessionId) await clearActiveStream(claimedSessionId, streamId).catch(() => {});
+      await abandonClaim();
       throw err;
     }
     messages[messages.length - 1] = lastMessage;
@@ -788,6 +834,28 @@ export async function handleChatStream(
   const generation = new AbortController();
   registerStopController(streamId, generation);
 
+  // The first turn of a conversation names it from its exchange (`session-title.ts`), on the
+  // turn's own model binding and metering. The branch the client sends is the whole history, so
+  // one user message means this is the first turn — a regeneration of it included, which the
+  // generator skips once the title is no longer the one the message gave.
+  const firstMessage = lastMessage;
+  const titleTurn =
+    sessionId && firstMessage && messages.filter((m) => m.role === "user").length === 1
+      ? (assistant: UIMessage) =>
+          generateTitle({
+            sessionId,
+            orgId,
+            userId: user.id,
+            derived: titleCandidate(firstMessage),
+            userText: uiMessageTitleText(firstMessage.parts),
+            assistant,
+            binding: modelBinding,
+            presetId: chosen.id,
+            mintBearer: mintInferenceAuth,
+            recordUsage,
+          })
+      : null;
+
   // Tee the engine stream into a resumable producer (decoupled from the client)
   // and persist the assistant turn when it finalizes — both run to completion
   // regardless of the client; the persist task is tracked for graceful shutdown.
@@ -799,7 +867,12 @@ export async function handleChatStream(
       precedingMessageId: userMessageId ?? null,
       onAssistant:
         sessionId && userMessageId
-          ? (assistant, preceding) => persistAssistantMessage(sessionId, assistant, preceding)
+          ? async (assistant, preceding) => {
+              await persistAssistantMessage(sessionId, assistant, preceding);
+              // After the reply is stored, off the turn's path: the client's stream does not
+              // wait for a title, a graceful shutdown does.
+              if (titleTurn) trackTurn(titleTurn(assistant));
+            }
           : undefined,
       onSettled: async () => {
         unregisterStopController(streamId);
@@ -850,7 +923,6 @@ export async function handleChatStream(
       spaceIds: spaces.map((space) => space.id),
       restricted: scope.restricted,
       originSpaceId: organization.originSpaceId,
-      spaceChoice: organization.spaceChoice,
       // The conversation issuing its requests: a run it launches may take its own files.
       chatSessionId,
     },
@@ -871,6 +943,9 @@ export async function handleChatStream(
         // `label ?? modelId`), so the transcript and the composer never
         // disagree about what the model is called.
         modelLabel: chosen.label ?? chosen.modelId,
+        ...("connectionLabel" in subscription && subscription.connectionLabel
+          ? { connectionLabel: subscription.connectionLabel }
+          : {}),
         orgId,
         userId: user.id,
         chatSessionId,
@@ -914,15 +989,7 @@ export async function handleChatStream(
         // Decoupled from the request connection (see `generation` above).
         abortSignal: generation.signal,
         onError: (error) => logAndMarkStreamError(error, requestId),
-        // Fire-and-forget metering — never blocks or fails the turn.
-        recordUsage: (record) => {
-          // Only a subscription turn meters inline, on the subscription its engine spends.
-          const credentialId =
-            subscription.subscription && "model" in subscription
-              ? subscription.model.credentialId
-              : null;
-          recordTurnUsage({ ...record, credentialId }, deps.recordChatUsage);
-        },
+        recordUsage,
       }),
     );
     // Time to the Response object: from the parsed request to the resumable

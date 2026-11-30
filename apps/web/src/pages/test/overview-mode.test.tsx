@@ -46,6 +46,7 @@ const space = (id: string, permissions: string[]) => ({
   object: "space",
   access: "member",
   permissions,
+  shows_studio: true,
   personal: false,
   isDefault: id === "spc_a",
   name: id === "spc_a" ? "Studio" : id,

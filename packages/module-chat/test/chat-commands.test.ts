@@ -105,20 +105,50 @@ describe("GET /api/orgs/:orgId/chat/commands", () => {
       _meta: {
         "dev.appstrate/agent": {
           packageId: "@acme/summarizer",
+          spaceId: "spc_a",
           icon: "lucide:bot",
           color: "teal",
+          // A malformed entry, an empty id included, is dropped alone: the agent stays listed.
+          integrations: [
+            { id: "@acme/gmail", name: "Gmail", icon: "logos:gmail" },
+            { id: "", name: "Ghost", icon: null },
+            { id: "@acme/broken", icon: 3 },
+          ],
         },
       },
     },
     {
       name: "run-bare",
-      _meta: { "dev.appstrate/agent": { packageId: "@acme/bare", icon: null, color: null } },
+      _meta: {
+        "dev.appstrate/agent": {
+          packageId: "@acme/bare",
+          spaceId: "spc_b",
+          icon: null,
+          color: null,
+          integrations: [],
+        },
+      },
     },
     // No meta, or a malformed one: no id to seed the colour from, so left out.
     { name: "run-nometa", title: "No meta" },
     {
       name: "run-bad",
-      _meta: { "dev.appstrate/agent": { packageId: 3, icon: null, color: null } },
+      _meta: {
+        "dev.appstrate/agent": {
+          packageId: 3,
+          spaceId: "spc_a",
+          icon: null,
+          color: null,
+          integrations: [],
+        },
+      },
+    },
+    // Without the space it is installed in, the entry cannot say whose install it draws.
+    {
+      name: "run-nospace",
+      _meta: {
+        "dev.appstrate/agent": { packageId: "@acme/x", icon: null, color: null, integrations: [] },
+      },
     },
   ];
 
@@ -149,16 +179,20 @@ describe("GET /api/orgs/:orgId/chat/commands", () => {
           title: "Summarizer",
           description: "Summarize the inbox",
           packageId: "@acme/summarizer",
+          spaceId: "spc_a",
           icon: "lucide:bot",
           color: "teal",
+          integrations: [{ id: "@acme/gmail", name: "Gmail", icon: "logos:gmail" }],
         },
         {
           name: "run-bare",
           title: "run-bare",
           description: "",
           packageId: "@acme/bare",
+          spaceId: "spc_b",
           icon: null,
           color: null,
+          integrations: [],
         },
       ],
     });

@@ -66,6 +66,8 @@ import { receiveSecrets } from "@appstrate/runner-pi/secret-env";
 import { resolvePiContextWindow } from "@appstrate/runner-pi/pi-model";
 import { buildMcpDirectFactories } from "./mcp/direct.ts";
 import { fetchIntegrationBootReport } from "./mcp/integration-boot-report.ts";
+import { unavailableToolsNote } from "./mcp/unavailable-tools-note.ts";
+import { flushBeforeFinalize, flushSidecarCallJournal } from "./mcp/call-journal-flush.ts";
 import {
   agentPackagePath,
   provisionWorkspace,
@@ -163,7 +165,9 @@ for (const warning of env.warnings) {
 
 const AGENT_RUN_ID = env.runId;
 
-const sink = new HttpSink({
+// Every finalize first drains the sidecar's call journal: the platform takes it only while the run
+// is `running`, which the finalize POST ends (`mcp/call-journal-flush.ts`).
+const httpSink = new HttpSink({
   url: env.sink.url,
   finalizeUrl: env.sink.finalizeUrl,
   runSecret: env.sink.secret,
@@ -184,6 +188,9 @@ const sink = new HttpSink({
   maxAttempts: 8,
   maxBackoffMs: 2000,
 });
+const sink = flushBeforeFinalize(httpSink, () =>
+  flushSidecarCallJournal(env.sidecarUrl, env.sidecarAuthToken),
+);
 
 // --- Liveness keep-alive ---
 //
@@ -515,10 +522,12 @@ await progress("MCP connected", { mcpConnectMs: phaseTimings.mcpConnectMs });
 // `tools/list` omits every integration still booting. Listing first would
 // freeze an empty toolset into a run whose report then says all is well.
 const bootResult = await fetchIntegrationBootReport(sidecarUrl, sidecarAuthToken);
+let unavailableTools = "";
 if ("error" in bootResult) {
   await die(`Could not verify integration boot status: ${bootResult.error}`);
 } else {
   const bootReport = bootResult.report;
+  unavailableTools = unavailableToolsNote(bootReport.spawned);
   for (const crumb of bootReport.breadcrumbs) {
     await emitBootProgress(sink, AGENT_RUN_ID!, crumb.message, {
       level: crumb.level,
@@ -560,7 +569,7 @@ try {
 
 // --- 3. Model + system prompt from env ---
 
-const systemPrompt = env.agentPrompt;
+const systemPrompt = `${env.agentPrompt}${unavailableTools}`;
 
 const model: Model<Api> = buildPiModelFromEnv(env);
 

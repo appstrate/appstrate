@@ -172,7 +172,7 @@ export async function deleteOrgProxy(orgId: string, proxyId: string): Promise<vo
   await db.delete(orgProxies).where(and(eq(orgProxies.id, proxyId), eq(orgProxies.orgId, orgId)));
   // If the deleted proxy was the org default, clear the now-dangling pointer so
   // the resolver falls cleanly to the system cascade (no stale-id badge).
-  await defaultProxy.clearDanglingPointer(orgId, proxyId);
+  await defaultProxy.clearDanglingPointers(orgId, [proxyId]);
 }
 
 /**

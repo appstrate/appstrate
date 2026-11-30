@@ -60,6 +60,12 @@ test("schema rows survive menu editing, rename, keyboard/pointer reorder, discar
   await edit("renamed");
   await expect(page.getByRole("dialog").getByRole("textbox").first()).toHaveValue("renamed");
   await page.keyboard.press("Escape");
+  // Focus returns to the menu trigger once the dialog has closed: taking the drag handle
+  // before then lets the late return steal focus, and ArrowDown opens the row menu instead.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    row("renamed").getByRole("button", { name: "Actions pour renamed", exact: true }),
+  ).toBeFocused();
 
   // Stable property keys let DnD retain row identity after deriving from the manifest.
   await input.getByRole("button", { name: "Déplacer renamed", exact: true }).focus();

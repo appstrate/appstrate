@@ -14,9 +14,11 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import {
+  configIdOf,
   seedAgent,
   seedApiKey,
   seedEndUser,
+  seedModelConfigFor,
   seedOrgModelProviderOAuth,
   seedPackageShare,
   seedRun,
@@ -246,7 +248,8 @@ describe("Runs API", () => {
       // Credential with a blank secret — the service layer doesn't enforce a
       // min length (only the create-route Zod schema does), so this models a
       // stub/misconfigured key reaching resolution.
-      const credentialId = await createApiKeyCredential({
+      const { id: credentialId } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: ctx.orgId,
         userId: ctx.user.id,
         ownerUserId: null,
@@ -254,9 +257,13 @@ describe("Runs API", () => {
         providerId: "openai",
         apiKey: "",
       });
-      const modelDbId = await createOrgModel(ctx.orgId, "Blank GPT", "gpt-5.5", ctx.user.id, {
-        credentialId,
-      });
+      const modelDbId = await createOrgModel(
+        ctx.orgId,
+        "Blank GPT",
+        "gpt-5.5",
+        ctx.user.id,
+        await configIdOf(credentialId),
+      );
       // First org model auto-defaults, but pin it explicitly so the test is
       // robust to that behavior changing.
       await setDefaultModel(ctx.orgId, modelDbId);
@@ -319,8 +326,9 @@ describe("Runs API", () => {
       );
     }
 
-    async function seedOrgModel(label: string): Promise<string> {
-      const credentialId = await createApiKeyCredential({
+    async function seedOrgModel(label: string, modelId = "gpt-5.5"): Promise<string> {
+      const { id: credentialId } = await createApiKeyCredential({
+        mayCreateConfig: true,
         orgId: ctx.orgId,
         userId: ctx.user.id,
         ownerUserId: null,
@@ -328,7 +336,7 @@ describe("Runs API", () => {
         providerId: "openai",
         apiKey: "sk-test-not-a-real-key",
       });
-      return createOrgModel(ctx.orgId, label, "gpt-5.5", ctx.user.id, { credentialId });
+      return createOrgModel(ctx.orgId, label, modelId, ctx.user.id, await configIdOf(credentialId));
     }
 
     it("echoes the org default's model_label and model_source 'org'", async () => {
@@ -350,6 +358,7 @@ describe("Runs API", () => {
         agent_scope?: string | null;
         model_label?: string | null;
         model_source?: string | null;
+        model_connection_label?: string | null;
       };
       // The trigger response is the bare Run DTO (same shape as GET /runs/:id).
       // The legacy `runId` alias was removed with the strict rule (#657).
@@ -359,6 +368,8 @@ describe("Runs API", () => {
       expect(body.agent_scope).toContain("runorg");
       expect(body.model_label).toBe("Echo Default GPT");
       expect(body.model_source).toBe("org");
+      // The connection the run was launched on, by name.
+      expect(body.model_connection_label).toBe("Echo Default GPT credential");
 
       // The echo must match the persisted run-row snapshot — same source of truth.
       const [row] = await db.select().from(runs).where(eq(runs.id, body.id!));
@@ -399,7 +410,7 @@ describe("Runs API", () => {
       await seedRunnableAgent();
       const defaultId = await seedOrgModel("Echo Default GPT");
       await setDefaultModel(ctx.orgId, defaultId);
-      const pinnedId = await seedOrgModel("Echo Pinned GPT");
+      const pinnedId = await seedOrgModel("Echo Pinned GPT", "gpt-5.1");
 
       const res = await app.request("/api/agents/@runorg/echo-agent/run?version=draft", {
         method: "POST",
@@ -420,11 +431,10 @@ describe("Runs API", () => {
 
     it("leaves an OAuth subscription run's inference with its sidecar", async () => {
       await seedRunnableAgent();
-      // The subscription is the launching member's own credential; the model is unbound,
-      // so the run's payer serves it with that subscription.
+      // The default is a model of a configuration provided by the organization: its
+      // subscription serves the run.
       const credential = await seedOrgModelProviderOAuth({
         orgId: ctx.orgId,
-        ownerUserId: ctx.user.id,
         createdBy: ctx.user.id,
       });
       const modelDbId = await createOrgModel(
@@ -432,7 +442,7 @@ describe("Runs API", () => {
         "Echo Subscription",
         TEST_OAUTH_MODEL_ID,
         ctx.user.id,
-        { credentialId: null, providerId: TEST_OAUTH_PROVIDER_ID },
+        await seedModelConfigFor(ctx.orgId, TEST_OAUTH_PROVIDER_ID),
       );
       await setDefaultModel(ctx.orgId, modelDbId);
 
@@ -447,7 +457,7 @@ describe("Runs API", () => {
       const [row] = await db.select().from(runs).where(eq(runs.id, id));
       expect(row!.inferenceRoute).toBe("sidecar");
       expect(row!.modelId).toBe(modelDbId);
-      // The run froze the payer's own subscription as its credential.
+      // The run froze the organization subscription as its credential.
       expect(row!.modelCredentialId).toBe(credential.id);
 
       await waitForRunPipelineSettled();

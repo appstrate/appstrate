@@ -2,13 +2,12 @@
 
 /**
  * A skill the assistant read (its `SKILL.md`), drawn with the chip a user message draws for a
- * cited skill. The read serves the turn that made it and pins nothing; an « Épingler » action
- * pins the skill to the conversation. A failed read is a muted chip whose error is written for
- * the model, never shown. Any other read keeps the generic tool row.
+ * cited skill, in view under its activity group's line. The read serves the turn that made it and
+ * pins nothing; an « Épingler » action pins the skill to the conversation. A failed read is a muted chip whose error is written for
+ * the model, never shown.
  */
 
 import { useId } from "react";
-import { makeAssistantToolUI, type ToolCallMessagePartProps } from "@assistant-ui/react";
 import { PinIcon } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { SKILL_DIRECTIVE } from "../directives.ts";
@@ -23,7 +22,7 @@ import {
 } from "./chat-skills.ts";
 import { DirectiveChip } from "./directive-chip.tsx";
 import { useChatHost } from "./runtime-context.ts";
-import { ToolFallback } from "./tool-fallback.tsx";
+import type { ToolPartProps } from "./tool-uis.tsx";
 import { deriveToolPhase } from "./tool-result.ts";
 import { useChatCommands } from "./use-chat-commands.ts";
 import { useConversationSkillsContext } from "./use-conversation-skills.ts";
@@ -34,7 +33,7 @@ const CHIP_CLASS: Record<SkillLoadState, string | undefined> = {
   error: "text-muted-foreground border-dashed bg-transparent",
 };
 
-type ResourceReadProps = ToolCallMessagePartProps<Record<string, unknown>, unknown>;
+type ResourceReadProps = ToolPartProps;
 
 /**
  * Pins the skill read to the conversation: offered once the server holds the conversation and
@@ -90,7 +89,7 @@ function SkillLoad({
   const phase = deriveToolPhase(props);
   const state = skillLoadState(phase);
   return (
-    <div data-testid="skill-load" data-phase={phase} data-state={state} className="my-1.5 text-sm">
+    <div data-testid="skill-load" data-phase={phase} data-state={state} className="my-1 text-sm">
       <span className="flex flex-wrap items-center gap-1.5">
         <DirectiveChip
           directiveType={SKILL_DIRECTIVE}
@@ -117,18 +116,8 @@ function SkillLoad({
   );
 }
 
-/** A resource read: a skill's chip when it reads one, the generic tool row otherwise. */
-export function ResourceReadTool(props: ResourceReadProps) {
+/** The chip of the skill a read loaded, in view under its group's line; nothing for any other read. */
+export function SkillReadBreakout(props: ResourceReadProps) {
   const skill = skillLoadOf(props.args);
-  return skill ? <SkillLoad skill={skill} props={props} /> : <ToolFallback {...props} />;
+  return skill ? <SkillLoad skill={skill} props={props} /> : null;
 }
-
-export const ReadResourceToolUI = makeAssistantToolUI<Record<string, unknown>, unknown>({
-  toolName: "read_resource",
-  render: ResourceReadTool,
-});
-
-export const ReadToolUI = makeAssistantToolUI<Record<string, unknown>, unknown>({
-  toolName: "read",
-  render: ResourceReadTool,
-});

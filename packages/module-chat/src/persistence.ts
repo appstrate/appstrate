@@ -102,19 +102,20 @@ export async function touchedSpaceIds(
 }
 
 /**
- * Record that a conversation acted in `spaceId`, BEFORE the act is dispatched: it is then
- * listed and opened only while its author reaches that space too. Its origin space is touched
- * by definition and recorded nowhere else. The session list is told when the record grew, so
- * its space line refreshes.
+ * Record that a conversation acted in each of `spaceIds`, BEFORE the act is dispatched: it is then
+ * listed and opened only while its author reaches those spaces too. Its origin space is touched
+ * by definition and recorded nowhere else. One insert for all of them; the session list is told
+ * once, when the record grew, so its space line refreshes.
  */
-export async function touchSessionSpace(
+export async function touchSessionSpaces(
   session: { id: string; orgId: string; userId: string; originSpaceId: string | null },
-  spaceId: string,
+  spaceIds: readonly string[],
 ): Promise<void> {
-  if (spaceId === session.originSpaceId) return;
+  const ids = [...new Set(spaceIds)].filter((id) => id !== session.originSpaceId);
+  if (ids.length === 0) return;
   const inserted = await db
     .insert(chatSessionSpaces)
-    .values({ sessionId: session.id, spaceId, orgId: session.orgId })
+    .values(ids.map((spaceId) => ({ sessionId: session.id, spaceId, orgId: session.orgId })))
     .onConflictDoNothing()
     .returning({ spaceId: chatSessionSpaces.spaceId });
   if (inserted.length > 0) notifySessionUpdate(session.id, session.orgId, session.userId);
@@ -183,6 +184,8 @@ export interface TurnConversation {
   selection: ChatSkillSelection;
   spaceId: string | null;
   restricted: boolean;
+  /** Its touched set: origin first, then by touch time (see {@link touchedSpaceIds}). */
+  touched: string[];
 }
 
 /** The origin space and limit a conversation is created with; throws the 400 for an invalid one. */
@@ -249,6 +252,9 @@ export async function ensureSession(
         pinnedSkills: chatSessions.pinnedSkills,
         spaceId: chatSessions.spaceId,
         restricted: chatSessions.restricted,
+        // Read in the same round trip: the turn renders what these spaces hold.
+        touched: sql<string[]>`ARRAY(SELECT touched.space_id FROM ${touchedSpaces} AS touched
+          ORDER BY touched.touched_at, touched.space_id)`,
         // `xmax` is 0 on a freshly inserted tuple and set on one the conflict arm rewrote.
         created: sql<boolean>`(xmax = 0)`,
       });
@@ -271,6 +277,7 @@ export async function ensureSession(
     selection: { skillDiscovery: row.skillDiscovery, pinnedSkills: row.pinnedSkills },
     spaceId: row.spaceId,
     restricted: row.restricted,
+    touched: row.touched,
   };
 }
 
@@ -670,6 +677,39 @@ async function touchSession(
   return { orgId: session.orgId, userId: session.userId };
 }
 
+/** The session's current title; `undefined` when the row is gone. */
+export async function readSessionTitle(sessionId: string): Promise<string | null | undefined> {
+  const [row] = await db
+    .select({ title: chatSessions.title })
+    .from(chatSessions)
+    .where(eq(chatSessions.id, sessionId));
+  return row ? row.title : undefined;
+}
+
+/**
+ * Replace the title a session took from its first message with a generated one, only while it
+ * still reads `expected`: a rename made meanwhile, by the user or anyone, stays. `updatedAt` is
+ * left alone, so the conversation keeps its place in the list. Returns the owner to signal, or
+ * null when nothing was written.
+ */
+export async function applyGeneratedTitle(
+  sessionId: string,
+  expected: string | null,
+  title: string,
+): Promise<SessionOwner | null> {
+  const [row] = await db
+    .update(chatSessions)
+    .set({ title })
+    .where(
+      and(
+        eq(chatSessions.id, sessionId),
+        expected === null ? isNull(chatSessions.title) : eq(chatSessions.title, expected),
+      ),
+    )
+    .returning({ orgId: chatSessions.orgId, userId: chatSessions.userId });
+  return row ?? null;
+}
+
 /**
  * The title a message being persisted proposes for its session: a user turn's
  * text, or nothing — an assistant turn never titles a conversation. Computed
@@ -677,7 +717,7 @@ async function touchSession(
  * no scan of `chat_messages`. Same rule as `deriveTitle`, which reads the
  * stored form of the same messages.
  */
-function titleCandidate(message: UIMessage): string | null {
+export function titleCandidate(message: UIMessage): string | null {
   if (message.role !== "user") return null;
   return titleFromText(uiMessageTitleText(message.parts));
 }
@@ -685,12 +725,17 @@ function titleCandidate(message: UIMessage): string | null {
 const TITLE_HEAD = 57;
 
 /**
- * A message's text as a title; null when empty. Past 60 chars it is cut to its
- * head plus an ellipsis — on the last word boundary, unless that sits before
- * char 30 (a short word, then a long unbroken token), where the word is cut.
+ * A message's text as a title; null when empty. It opens on a capital when its first word is plain
+ * lowercase letters (an apostrophe included: "c'est"), optionally followed by one of
+ * `, ; ! ? . …` ("quel temps" → "Quel temps"); any other first word stays as typed ("iPhone",
+ * "macOS", "https://…", "node_modules", "v2"). Past 60 chars it is cut to its head plus an
+ * ellipsis — on the last word boundary, unless that sits before char 30 (a short word, then a long
+ * unbroken token), where the word is cut. `toUpperCase`, not the locale's: the server's locale
+ * must not decide a title.
  */
-export function titleFromText(text: string): string | null {
-  if (!text) return null;
+export function titleFromText(raw: string): string | null {
+  if (!raw) return null;
+  const text = raw.replace(/^\p{Ll}(?=[\p{Ll}\p{M}'’]*[,;!?.…]?(?!\S))/u, (c) => c.toUpperCase());
   if (text.length <= 60) return toPgSafe(text);
   const head = text.slice(0, TITLE_HEAD);
   const midWord = /\S/.test(text.charAt(TITLE_HEAD)) && /\S$/.test(head);

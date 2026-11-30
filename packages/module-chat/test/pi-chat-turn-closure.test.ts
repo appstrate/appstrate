@@ -9,7 +9,11 @@
 
 import { describe, expect, it } from "bun:test";
 import { readUIMessageStream, type UIMessage, type UIMessageChunk } from "ai";
-import { turnMetadataFromMessage } from "@appstrate/core/chat-turn-metadata";
+import {
+  CHAT_MAX_STEPS,
+  CHAT_TOOL_STEP_BUDGET,
+  turnMetadataFromMessage,
+} from "@appstrate/core/chat-turn-metadata";
 import { contextReading } from "../src/ui/turn-context.ts";
 import type { PiUsage } from "../src/pi-chat/pi-events.ts";
 import {
@@ -130,8 +134,8 @@ describe("closePiTurn", () => {
       errorRetryable: true,
       requestId: "req_public123",
       stepCount: 0,
-      maxSteps: 16,
-      toolStepBudget: 15,
+      maxSteps: CHAT_MAX_STEPS,
+      toolStepBudget: CHAT_TOOL_STEP_BUDGET,
       toolStepBudgetReached: false,
       maxStepsReached: false,
       lastToolName: "read",
@@ -366,6 +370,26 @@ describe("the model a turn bound to", () => {
       modelId: "mdl_opus",
       modelLabel: "Claude Opus 5",
     });
+  });
+
+  it("names the connection that served the turn, and nothing when none is named", async () => {
+    const close = (connectionLabel?: string) =>
+      closePiTurn({
+        finishReason: "stop",
+        streamStarted: true,
+        aborted: false,
+        abortReason: undefined,
+        stepCount: 1,
+        stepCapReached: false,
+        ...MODEL,
+        ...(connectionLabel ? { connectionLabel } : {}),
+        newId: () => "unused",
+      }).chunks;
+
+    expect(turnMetadataFromMessage(await assemble(close("Team subscription")))).toMatchObject({
+      connectionLabel: "Team subscription",
+    });
+    expect(turnMetadataFromMessage(await assemble(close()))).not.toHaveProperty("connectionLabel");
   });
 
   it("is stamped on a turn that FAILED — which model failed is the question asked of one", async () => {

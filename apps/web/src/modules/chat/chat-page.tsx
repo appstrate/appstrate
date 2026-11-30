@@ -8,25 +8,27 @@
 // Lazy-loaded behind `features.chat`. The shell around it is the app's layout,
 // shared with Studio and kept mounted across a product switch; the chat's own
 // part of it, the conversation list, is `chat-sidebar.tsx` (the only other
-// importer of the module's UI).
+// importer of the module's UI). The page publishes the trail (`ChatTitleCrumb`): it is
+// mounted on every format, while the list sits in a drawer unmounted on a phone.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-  ChatConversationRenameButton,
+  ChatConversationMenu,
   ChatPage,
   ChatTransportProvider,
   SelectConversationProvider,
   type AttachTarget,
   type OpenFile,
+  type OpenThreadItem,
 } from "@appstrate/module-chat/ui";
 import { bindChatPreferencesUser } from "@appstrate/module-chat/preferences";
 import { useAuth } from "../../hooks/use-auth";
 import { useFirstName } from "../../hooks/use-first-name";
 import { useFileImageSrc } from "../../hooks/use-files";
-import { useSpaceLink } from "../../hooks/use-current-space";
+import { useReachableSpaceLink } from "../../hooks/use-can-reach";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { ChatConversationSkeleton, ChatPanelSkeleton } from "../../components/loading-skeletons";
 import { formatBytes } from "../../lib/format-bytes";
@@ -39,7 +41,7 @@ import {
 } from "./conversation-sidebar-state";
 import { ConversationContextToggle, ConversationSidebar } from "./conversation-sidebar";
 import { ShellHeaderActions } from "../../components/shell-header-slots";
-import { ConversationSpaces } from "./conversation-spaces";
+import { ChatTitleCrumb } from "./chat-title-crumb";
 import { renderSpaces } from "./render-spaces";
 import {
   useChatActingSpaceIds,
@@ -50,11 +52,8 @@ import {
 } from "./use-chat-runtime";
 import { useOwnPersonalSpaceId, useSpaceLabelOf } from "../../hooks/use-spaces";
 import { readChatComposerDraft } from "../../lib/creation-handoff";
-import { useOrgSettings } from "../../hooks/use-org-settings";
-import {
-  useModelProviderCredentials,
-  useProvidersRegistry,
-} from "../../hooks/use-model-provider-credentials";
+import { useModelConfigs } from "../../hooks/use-model-configs";
+import { useModelProviderCredentials } from "../../hooks/use-model-provider-credentials";
 import { pickerCredentials } from "../../lib/model-picker";
 import { refreshPackageLists } from "../../hooks/use-mutations";
 
@@ -120,15 +119,13 @@ export function ChatModulePage() {
         : { unavailable: previewing ? "preview" : spacesFailed ? "error" : "loading" },
     [personalSpaceId, previewing, spacesFailed],
   );
-  // Absent means allowed (the setting is opt-out): the chat only drops its
-  // "add my credential" link once the organization has turned them off.
-  const { data: orgSettings } = useOrgSettings();
+  // The configurations say which models a person's own connection may serve; unknown until read.
+  const { data: modelConfigs } = useModelConfigs();
   // The credentials that name the model picker's groups, as in the dashboard's pickers.
   const { data: credentials } = useModelProviderCredentials();
-  const { data: registry } = useProvidersRegistry();
   const modelCredentials = useMemo(
-    () => pickerCredentials(credentials ?? [], registry ?? [], userId ?? undefined),
-    [credentials, registry, userId],
+    () => pickerCredentials(credentials ?? [], userId ?? undefined),
+    [credentials, userId],
   );
   // One presentation interface for both direct clicks and the automatic
   // presentation of a run's single produced file. There is intentionally no
@@ -140,6 +137,11 @@ export function ChatModulePage() {
         type: "show-file",
         file: "local" in file ? { local: file.local, url: URL.createObjectURL(file.local) } : file,
       }),
+    [],
+  );
+  // A call or a run the thread opens shows on its line of its tab: Tools or Runs.
+  const presentThreadItem = useCallback<OpenThreadItem>(
+    (item) => dispatchSidebar({ type: "show-item", item }),
     [],
   );
   // A picked file's object URL lives while the panel holds it. The panel starts empty, so
@@ -156,7 +158,7 @@ export function ChatModulePage() {
     return () => window.removeEventListener("popstate", onHistoryNavigation);
   }, []);
   // A run a conversation launched opens in its space, entering it when it is not this one.
-  const linkInSpace = useSpaceLink();
+  const linkInSpace = useReachableSpaceLink();
   // The very same uploader every SchemaForm file field uses — including its
   // refresh of the org storage gauge — into the space the chat names for each file.
   const uploadFile = useUploadInSpace();
@@ -164,58 +166,69 @@ export function ChatModulePage() {
   // The assistant creates and imports packages: the lists show them as the editor's would.
   const onPackagesChanged = useCallback(() => refreshPackageLists(queryClient), [queryClient]);
   // The mode decides which conversations the list holds: until it is known the page holds its shape.
-  if (!known) return conversationId ? <ChatConversationSkeleton /> : <ChatPanelSkeleton />;
+  // The trail's slot holds meanwhile too.
+  if (!known) {
+    return (
+      <>
+        <ChatTitleCrumb conversationId={conversationId ?? null} pending />
+        {conversationId ? <ChatConversationSkeleton /> : <ChatPanelSkeleton />}
+      </>
+    );
+  }
   // The chat's tools (run agents, inspect runs, search…) are served by the
   // `mcp` module, which is a hard peer requirement of `chat` (enforced at
   // boot) — so tools are always available when the chat is reachable.
   //
   // The shell hands the chat a definite height (its inset never scrolls), so
   // the thread scrolls internally and the composer stays pinned at the bottom.
-  // The context panel is a sibling of the thread, INSIDE the shell's content
-  // area: it belongs to the conversation, and it opens in a sheet on narrow screens.
-  // One toggle sits in the shell's header, portaled there for the page's lifetime;
-  // the tabs live in the panel's own header.
+  // The context panel opens over the thread's right side, INSIDE the shell's
+  // content area: it belongs to the conversation, and it opens in a sheet on narrow screens.
+  // The open conversation's « … » and the context toggle sit in the shell's header, portaled
+  // there for the page's lifetime; the tabs live in the panel's own header.
   return (
     <ChatTransportProvider value={transport ?? null}>
       <SelectConversationProvider value={onConversationChange}>
+        <ChatTitleCrumb conversationId={conversationId ?? null} transport={transport} />
         <ShellHeaderActions>
-          <ConversationSpaces conversationId={conversationId ?? null} transport={transport} />
-          <ChatConversationRenameButton activeId={conversationId ?? null} t={translate} can={can} />
+          <ChatConversationMenu
+            activeId={conversationId ?? null}
+            t={translate}
+            can={can}
+            renderSpaces={renderSpaces}
+          />
           <ConversationContextToggle expanded={sidebarState.expanded} dispatch={dispatchSidebar} />
         </ShellHeaderActions>
-        <div className="relative flex min-h-0 min-w-0 flex-1">
-          <div className="min-w-0 flex-1">
-            <ChatPage
-              transport={transport}
-              conversationId={conversationId ?? null}
-              newChatKey={location.key}
-              initialComposerDraft={initialComposerDraft}
-              onConversationChange={onConversationChange}
-              onOpenFile={presentFile}
-              useFileImageSrc={useFileImageSrc}
-              uploadFile={uploadFile}
-              t={translate}
-              can={can}
-              canIn={canIn}
-              actingSpaceIds={actingSpaceIds}
-              attachTarget={attachTarget}
-              personalModelCredentials={orgSettings?.personal_model_credentials}
-              modelCredentials={modelCredentials}
-              formatBytes={formatBytes}
-              lang={i18n.language}
-              onPackagesChanged={onPackagesChanged}
-              firstName={firstName || null}
-              renderSpaces={renderSpaces}
-              linkInSpace={linkInSpace}
-              useSpaceLabelOf={useSpaceLabelOf}
-            />
-          </div>
-          <ConversationSidebar
+        <ConversationSidebar
+          conversationId={conversationId ?? null}
+          state={sidebarState}
+          dispatch={dispatchSidebar}
+        >
+          <ChatPage
+            transport={transport}
             conversationId={conversationId ?? null}
-            state={sidebarState}
-            dispatch={dispatchSidebar}
+            newChatKey={location.key}
+            initialComposerDraft={initialComposerDraft}
+            onConversationChange={onConversationChange}
+            onOpenFile={presentFile}
+            onOpenThreadItem={presentThreadItem}
+            useFileImageSrc={useFileImageSrc}
+            uploadFile={uploadFile}
+            t={translate}
+            can={can}
+            canIn={canIn}
+            actingSpaceIds={actingSpaceIds}
+            attachTarget={attachTarget}
+            modelConfigs={modelConfigs}
+            modelCredentials={modelCredentials}
+            formatBytes={formatBytes}
+            lang={i18n.language}
+            onPackagesChanged={onPackagesChanged}
+            firstName={firstName || null}
+            renderSpaces={renderSpaces}
+            linkInSpace={linkInSpace}
+            useSpaceLabelOf={useSpaceLabelOf}
           />
-        </div>
+        </ConversationSidebar>
       </SelectConversationProvider>
     </ChatTransportProvider>
   );

@@ -66,7 +66,11 @@ import {
 // every runner apply one value. The streaming/buffered decision is
 // header-driven (X-Stream-Request), not threshold-driven, so only the hard cap
 // is needed here.
-import { MAX_STREAMED_BODY_SIZE, templateTarget } from "@appstrate/afps-runtime/resolvers";
+import {
+  MAX_STREAMED_BODY_SIZE,
+  templateHost,
+  templateTarget,
+} from "@appstrate/afps-runtime/resolvers";
 
 /** Wall-clock timeout for piping an upstream streaming response to the client. */
 const STREAMING_PIPE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
@@ -79,7 +83,7 @@ import { listResponse } from "@appstrate/core/list-query";
 import { getSpaceScope } from "../lib/scope.ts";
 import { logger } from "../lib/logger.ts";
 import { callerPermissions } from "../lib/permissions.ts";
-import { connectOfferPolicyFromRequest } from "../lib/connect-offer-policy.ts";
+import { remoteToolsCaller } from "../lib/remote-tools-caller.ts";
 import { assertBearerOnly, bearerCaller } from "../lib/bearer-only.ts";
 import { relayIdempotencyKey } from "../middleware/idempotency.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
@@ -95,7 +99,7 @@ import {
 } from "../lib/errors.ts";
 import { proxyProblem, proxyStatusMarker, relayedProxyStatus } from "../lib/proxy-status.ts";
 import { bodyReadError, proxyCall, ProxyCallError } from "../services/credential-proxy/core.ts";
-import { recordConnectionCall } from "../services/credential-proxy/call-journal.ts";
+import { proxyCaller, recordConnectionCalls } from "../services/credential-proxy/call-journal.ts";
 import { trackAudit } from "../services/audit.ts";
 import { PROXY_CONTROL_HEADERS } from "../services/credential-proxy/control-headers.ts";
 import { isValidSessionId, bindOrCheckSession } from "../services/credential-proxy/session.ts";
@@ -323,6 +327,7 @@ export function createCredentialProxyRouter() {
       );
 
       const jar = await getCookieJarStore();
+      const caller = proxyCaller(c, runId);
       const started = Date.now();
       // One row per call that may have sent the connection's credential, written once its outcome
       // is known: the upstream's status for a call relayed (a buffered body read to its end, a
@@ -330,21 +335,22 @@ export function createCredentialProxyRouter() {
       // Off the response path; `drainAudits` flushes it at shutdown.
       const journal = (connectionId: string, outcome: string) =>
         void trackAudit(
-          recordConnectionCall({
-            orgId,
-            spaceId,
-            connectionId,
-            integrationId,
-            actor,
-            apiKeyId,
-            authMethod,
-            runId,
-            method,
-            target,
-            outcome,
-            durationMs: Date.now() - started,
-            requestId: c.get("requestId"),
-          }),
+          recordConnectionCalls([
+            {
+              ...caller,
+              orgId,
+              spaceId,
+              connectionId,
+              integrationId,
+              actor,
+              runId,
+              method,
+              host: templateHost(target),
+              outcome,
+              durationMs: Date.now() - started,
+              calledAt: new Date(started),
+            },
+          ]),
         );
 
       try {
@@ -357,6 +363,7 @@ export function createCredentialProxyRouter() {
           spaceId,
           actor,
           ...(explicitConnectionId ? { connectionId: explicitConnectionId } : {}),
+          ...(streamRequest ? { upload: true as const } : {}),
           ...(run ? { run } : { reach: reach! }),
           integrationId,
           method,
@@ -497,20 +504,9 @@ export function createCredentialProxyRouter() {
   // `/proxy` outside a run. The limiter keys on the route pattern, so `/connections`, `/tools`,
   // `/tools/call` and `/proxy` each count in their own bucket: discovery never spends the budget
   // of calls, and each `tools/call` counts once.
-  const remoteToolsCaller = (c: Context<AppEnv>) => {
+  const proxiedToolsCaller = (c: Context<AppEnv>) => {
     assertBearerOnly(bearerCaller(c), "credential-proxy");
-    return {
-      scope: getSpaceScope(c),
-      actor: getActor(c),
-      reach: reachOutsideRun(callerPermissions(c), c.get("space")!),
-      caller: {
-        apiKeyId: c.get("apiKeyId") || null,
-        authMethod: c.get("authMethod"),
-        requestId: c.get("requestId"),
-      },
-      signal: c.req.raw.signal,
-      connectOffers: connectOfferPolicyFromRequest(c),
-    };
+    return remoteToolsCaller(c);
   };
 
   router.get(
@@ -518,7 +514,7 @@ export function createCredentialProxyRouter() {
     rateLimit(limits.rate_per_min),
     requirePermission("credential-proxy", "call-own"),
     async (c) => {
-      const caller = remoteToolsCaller(c);
+      const caller = proxiedToolsCaller(c);
       const query = parseBody(listIntegrationToolsQuerySchema, c.req.query());
       const listing = await listIntegrationTools(caller, {
         ...(query.integration_package_id ? { integrationId: query.integration_package_id } : {}),
@@ -535,7 +531,7 @@ export function createCredentialProxyRouter() {
     rateLimit(limits.rate_per_min),
     requirePermission("credential-proxy", "call-own"),
     async (c) => {
-      const caller = remoteToolsCaller(c);
+      const caller = proxiedToolsCaller(c);
       const body = await readJsonBody(c, callRemoteToolSchema);
       const result = await callRemoteTool({
         ...caller,

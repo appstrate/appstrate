@@ -15,15 +15,25 @@ export const TOOL_SPACE_RULES = {
   run_and_wait: { kind: "run", grant: "runs" },
   list_files: { kind: "request", grant: "listsFiles" },
   read: { kind: "read", grant: null },
-  validate_package_file: { kind: "request", grant: "validatesPackages" },
+  // The preflight judges conflicts in the space an import would land in: import's own.
+  validate_package_file: { kind: "personal", grant: "validatesPackages" },
   import_package_file: { kind: "personal", grant: "importsPackages" },
   call_integration_tool: { kind: "personal", grant: "proxies" },
-  get_me: { kind: "request", grant: null },
+  get_me: { kind: "optional", grant: null },
   get_runtime_capabilities: { kind: "none", grant: null },
 } as const satisfies Record<
   McpToolName,
   {
-    kind: "none" | "search" | "describe" | "operation" | "run" | "request" | "read" | "personal";
+    kind:
+      | "none"
+      | "search"
+      | "describe"
+      | "operation"
+      | "run"
+      | "request"
+      | "optional"
+      | "read"
+      | "personal";
     grant: keyof McpSurface | null;
   }
 >;
@@ -35,7 +45,7 @@ export type CallSpace =
 
 type SpacePolicy = Pick<
   OrgWideSpaces,
-  "reachable" | "bounded" | "originSpaceId" | "orgPermissions" | "spaceChoice"
+  "reachable" | "bounded" | "originSpaceId" | "orgPermissions"
 >;
 
 /** The resource a body or query addresses, before applying the caller's space policy. */
@@ -78,22 +88,12 @@ export function isInlineRunSource(rule: CatalogOperation["spaceScope"] | undefin
   );
 }
 
-export function chosenCallSpace(name: unknown, args: Record<string, unknown>, policy: SpacePolicy) {
-  const choice = policy.spaceChoice;
-  return choice &&
-    choice.tool === name &&
-    (name !== "invoke_operation" || choice.operationId === args.operation_id)
-    ? choice.spaceId
-    : undefined;
-}
-
 export function resolveCallSpace(
   name: unknown,
   args: Record<string, unknown>,
   policy: SpacePolicy,
 ): CallSpace {
-  const chosen = chosenCallSpace(name, args, policy);
-  const explicit = args.space_id === undefined ? chosen : args.space_id;
+  const explicit = args.space_id;
   const destination = (personal = false) =>
     explicit !== undefined
       ? explicit
@@ -115,6 +115,11 @@ export function resolveCallSpace(
       return explicit === undefined ? { kind: "none" } : direct();
     case "request":
       return direct();
+    case "optional": {
+      // A designated space when there is one; with none, the call acts in no space.
+      const id = destination();
+      return id === undefined ? { kind: "none" } : { kind: "space", id };
+    }
     case "personal":
       return direct(true);
     case "run":
@@ -127,16 +132,25 @@ export function resolveCallSpace(
       return explicit === undefined ? { kind: "row", id: undefined } : direct();
     }
     case "describe": {
+      // `id` or `ids`: one call is one space, so a batch resolves as its items all would.
+      const named = (Array.isArray(args.ids) ? args.ids : [args.id]).filter(
+        (id): id is string => typeof id === "string",
+      );
       if (args.kind === "operation") {
-        const op = typeof args.id === "string" ? getCatalog().operations.get(args.id) : undefined;
-        return explicit === undefined ||
-          (op && effectiveOperationScope(op, policy.orgPermissions).kind === "organization")
-          ? { kind: "none" }
-          : direct();
+        const orgLevel =
+          named.length > 0 &&
+          named.every((id) => {
+            const op = getCatalog().operations.get(id);
+            return op && effectiveOperationScope(op, policy.orgPermissions).kind === "organization";
+          });
+        return explicit === undefined || orgLevel ? { kind: "none" } : direct();
       }
-      const skill =
-        args.kind === "skill" && typeof args.id === "string" ? parseSkillUri(args.id) : null;
-      return skill ? target(skill.spaceId) : direct();
+      if (args.kind !== "skill") return direct();
+      const homes = new Set(named.map((id) => parseSkillUri(id)?.spaceId));
+      const [home] = homes;
+      // Skills of several spaces: the call's space is chosen, and each skill of another one is
+      // refused on its own.
+      return homes.size === 1 && home !== undefined ? target(home) : direct();
     }
     case "operation":
       break;

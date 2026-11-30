@@ -24,7 +24,12 @@
  * defensively so the client's tool UIs render consistently regardless.
  */
 
-import type { UIMessageChunk } from "ai";
+import type { ProviderMetadata, UIMessageChunk } from "ai";
+import {
+  omitTurnBudgetNote,
+  type AppstrateToolPartMetadata,
+} from "@appstrate/core/chat-turn-metadata";
+import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type {
   AgentSessionEvent,
   PiAssistantMessageEvent,
@@ -124,10 +129,16 @@ interface PiChatUiStreamMapperOptions {
 export class PiChatUiStreamMapper {
   private readonly onFirstModelEvent: (() => void) | undefined;
   private readonly turnSpaces: ReadonlySet<string>;
+  private lookupTools: ReadonlySet<string> = new Set();
 
   constructor(options: PiChatUiStreamMapperOptions = {}) {
     this.turnSpaces = options.turnSpaces ?? new Set();
     this.onFirstModelEvent = options.onFirstModelEvent;
+  }
+
+  /** Stamped `lookup` from a call's first chunk, so the UI folds it before its result arrives. */
+  describeLookupTools(tools: ReadonlySet<string>): void {
+    this.lookupTools = tools;
   }
 
   /**
@@ -171,6 +182,7 @@ export class PiChatUiStreamMapper {
       toolCallId?: string;
       result?: unknown;
       isError?: boolean;
+      durationMs?: unknown;
     };
     switch (e.type) {
       case "message_start":
@@ -188,6 +200,7 @@ export class PiChatUiStreamMapper {
           toolCallId: String(e.toolCallId ?? ""),
           result: e.result,
           isError: e.isError === true,
+          ...(typeof e.durationMs === "number" && { durationMs: e.durationMs }),
         });
       case "message_end":
         this.captureMessageEnd(e.message);
@@ -280,7 +293,15 @@ export class PiChatUiStreamMapper {
         const toolName = stripMcpToolPrefix(call?.name ?? "");
         this.lastTool = toolName;
         this.open.set(ev.contentIndex, { kind: "tool", id: toolCallId, toolCallId, toolName });
-        return [{ type: "tool-input-start", toolCallId, toolName }];
+        const lookup = this.lookupTools.has(toolName);
+        return [
+          {
+            type: "tool-input-start",
+            toolCallId,
+            toolName,
+            ...(lookup && { providerMetadata: toolPartMetadata({ lookup }) }),
+          },
+        ];
       }
       case "toolcall_delta": {
         const block = this.open.get(ev.contentIndex);
@@ -298,13 +319,20 @@ export class PiChatUiStreamMapper {
         const input = ev.toolCall.arguments ?? {};
         const named = dispatchSpace(input);
         const spaceId = named !== undefined && this.turnSpaces.has(named) ? named : undefined;
+        const lookup = this.lookupTools.has(toolName);
+        const appstrate: AppstrateToolPartMetadata = {
+          ...(spaceId && { spaceId }),
+          ...(lookup && { lookup }),
+        };
         return [
           {
             type: "tool-input-available",
             toolCallId,
             toolName,
             input,
-            ...(spaceId && { providerMetadata: { appstrate: { spaceId } } }),
+            ...(Object.keys(appstrate).length > 0 && {
+              providerMetadata: toolPartMetadata(appstrate),
+            }),
           },
         ];
       }
@@ -313,27 +341,36 @@ export class PiChatUiStreamMapper {
     }
   }
 
+  /**
+   * What the UI reads of an outcome rides `providerMetadata.appstrate`: the AI SDK stores it
+   * (`resultProviderMetadata`) on a failure too, whose chunk carries no output.
+   */
   private mapToolExecutionEnd(ev: {
     toolCallId: string;
     result: unknown;
     isError: boolean;
+    durationMs?: number;
   }): UIMessageChunk[] {
+    const { output, presentation, actedSpaceIds } = persistedToolOutput(ev.result);
+    const appstrate: AppstrateToolPartMetadata = {
+      ...(presentation && { presentation }),
+      ...(actedSpaceIds && { actedSpaceIds }),
+      ...(ev.durationMs !== undefined && { durationMs: ev.durationMs }),
+    };
+    const meta = Object.keys(appstrate).length > 0 && {
+      providerMetadata: toolPartMetadata(appstrate),
+    };
     if (ev.isError) {
       return [
         {
           type: "tool-output-error",
           toolCallId: ev.toolCallId,
-          errorText: stringifyToolResult(persistedToolOutput(ev.result)),
+          errorText: stringifyToolResult(output),
+          ...meta,
         },
       ];
     }
-    return [
-      {
-        type: "tool-output-available",
-        toolCallId: ev.toolCallId,
-        output: persistedToolOutput(ev.result),
-      },
-    ];
+    return [{ type: "tool-output-available", toolCallId: ev.toolCallId, output, ...meta }];
   }
 
   private captureMessageEnd(message: unknown): void {
@@ -452,8 +489,9 @@ function toolCallAt(partial: unknown, index: number): PiToolCallBlock | undefine
 }
 
 /**
- * The tool output that crosses the wire and gets persisted: the Pi result
- * WITHOUT `details`.
+ * The tool output that crosses the wire and gets persisted: the Pi result without `details`,
+ * `persistedContent` (which replaces `content` when present), `presentation` and `actedSpaceIds`
+ * (the last two returned beside the output, for the call's metadata stamp).
  *
  * A Pi `AgentToolResult` carries its payload twice — `content[0].text` is the
  * JSON string the MODEL reads, `details` the same object for Pi's own in-memory
@@ -462,15 +500,37 @@ function toolCallAt(partial: unknown, index: number): PiToolCallBlock | undefine
  * and every tool output is persisted, served by the history GET and re-uploaded
  * by the client on every later turn — so the wire/persisted shape is the model
  * channel plus the typed offers: `content`, `connectOffers`, `isError` and
- * whatever else the result carries, minus `details`. The in-memory Pi result
- * itself is untouched (`mcp-tools.ts` builds it with `details`).
+ * whatever else the result carries. The in-memory Pi result itself is untouched
+ * (`mcp-tools.ts` builds it with `details`).
  */
-function persistedToolOutput(result: unknown): unknown {
-  if (result == null) return null;
-  if (typeof result !== "object" || Array.isArray(result)) return result;
-  if (!("details" in result)) return result;
-  const { details: _details, persistedContent, ...rest } = result as Record<string, unknown>;
-  return Array.isArray(persistedContent) ? { ...rest, content: persistedContent } : rest;
+function persistedToolOutput(result: unknown): {
+  output: unknown;
+  presentation?: ToolPresentation;
+  actedSpaceIds?: string[];
+} {
+  if (result == null) return { output: null };
+  if (typeof result !== "object" || Array.isArray(result)) return { output: result };
+  const {
+    details: _details,
+    persistedContent,
+    presentation,
+    actedSpaceIds,
+    ...rest
+  } = result as Record<string, unknown> & { presentation?: ToolPresentation };
+  return {
+    output: Array.isArray(persistedContent) ? { ...rest, content: persistedContent } : rest,
+    ...(presentation && { presentation }),
+    ...(isStringArray(actedSpaceIds) && { actedSpaceIds }),
+  };
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === "string");
+}
+
+/** The AI SDK's provider metadata for a tool part: ours under `appstrate`. */
+function toolPartMetadata(appstrate: AppstrateToolPartMetadata): ProviderMetadata {
+  return { appstrate } as ProviderMetadata;
 }
 
 /** Flatten a Pi tool result (`AgentToolResult` content blocks) to text for error output. */
@@ -479,11 +539,11 @@ function stringifyToolResult(result: unknown): string {
   if (result && typeof result === "object") {
     const content = (result as { content?: unknown }).content;
     if (Array.isArray(content)) {
-      return content
-        .map((c) =>
-          c && typeof c === "object" && "text" in c ? String((c as { text: unknown }).text) : "",
-        )
-        .join("");
+      // The model's turn-budget note is marked: it is not the reader's.
+      const texts = omitTurnBudgetNote(content).map((c) =>
+        c && typeof c === "object" && "text" in c ? String((c as { text: unknown }).text) : "",
+      );
+      return texts.join("");
     }
     return JSON.stringify(result);
   }

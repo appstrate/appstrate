@@ -57,7 +57,9 @@ import type { ResolutionFieldError } from "@appstrate/core/api-errors";
 import type { RunLogEvent } from "@appstrate/shared-types";
 import { FILE_NAME_META_KEY, parseFileUri, fileUri } from "@appstrate/core/file-uri";
 import { parseScopedName } from "@appstrate/core/naming";
+import { z } from "zod";
 import { SKILL_URI_PREFIX } from "@appstrate/core/skill-address";
+import { getMeResultSchema } from "@appstrate/core/me-context";
 import {
   CONNECTION_RESOLUTION_WARNING_CODES,
   MAX_CONNECTIONS_PER_INTEGRATION,
@@ -77,6 +79,7 @@ import {
   onDispatchSpaces,
   onDispatchTarget,
 } from "../../lib/internal-dispatch.ts";
+import { DEFAULT_PACKAGE_HINT_LIMIT } from "../../services/space-packages.ts";
 import { withoutConnectOffers } from "../../services/connect/preflight-connect-offer.ts";
 import {
   credentialProxyClosedDetail,
@@ -137,11 +140,14 @@ import {
   type McpSkillReader,
 } from "./discovery.ts";
 import { buildPackageFileTools } from "./package-file-tools.ts";
+import { presentTools, withPresentation } from "./presentation.ts";
+import { MAX_PRESENTED_ITEMS, type PresentationSubject } from "@appstrate/core/mcp-presentation";
 import {
   ACTIVE_SPACES_META_KEY,
   OPERATION_SPACES_META_KEY,
-  SPACE_CHOICE_META_KEY,
+  SPACE_LIST_INLINE_MAX,
   describeSpace,
+  describeSpaceList,
   projectActiveInSpaces,
 } from "@appstrate/core/mcp-spaces";
 import {
@@ -150,7 +156,6 @@ import {
   withOperationTarget,
   isInlineRunSource,
   effectiveOperationScope,
-  chosenCallSpace,
   TOOL_SPACE_RULES,
 } from "./call-space.ts";
 import { forbidden, notFound } from "../../lib/errors.ts";
@@ -158,6 +163,7 @@ import type { DispatchContext } from "./api-call-batch.ts";
 import {
   grantedIn,
   grantedSpaces,
+  mcpSpaceActs,
   spaceIdsWhere,
   spaceArgumentRefusal,
   recordOperationSpaces,
@@ -456,10 +462,14 @@ interface SearchCall {
  * A kind's section (`denied`: operations withheld; `searched`: the spaces its shown entries name),
  * or the refusal that answers a call naming it.
  */
-type KindSearch = (
-  call: SearchCall,
-) => Promise<
-  | { section: Record<string, unknown>; denied?: number; searched?: string[] }
+type KindSearch = (call: SearchCall) => Promise<
+  | {
+      section: Record<string, unknown>;
+      denied?: number;
+      searched?: string[];
+      /** The entities its shown items name, for the call's presentation. */
+      subjects?: PresentationSubject[];
+    }
   | { refused: Refusal | RouteRefusal }
 >;
 
@@ -586,11 +596,11 @@ function invalidFilter(args: Record<string, unknown>): Refusal | undefined {
   return undefined;
 }
 
-/** Read-only, unless the kind of integration tools is declared: reading its catalog reaches third-party servers. */
-function discoveryAnnotations(title: string, kinds: readonly DiscoveryKind[]): Tool["annotations"] {
+/** Always read-only; open-world when the kind of integration tools is declared (third-party servers). */
+function discoveryHints(title: string, kinds: readonly DiscoveryKind[]): Pick<Tool, "annotations"> {
   return kinds.includes("integration_tool")
-    ? { title, ...INTEGRATION_KIND_ANNOTATIONS }
-    : { title, readOnlyHint: true, idempotentHint: true, openWorldHint: false };
+    ? { annotations: { title, ...INTEGRATION_KIND_ANNOTATIONS } }
+    : { annotations: { title, readOnlyHint: true, idempotentHint: true, openWorldHint: false } };
 }
 
 function buildSearchTool(
@@ -608,13 +618,14 @@ function buildSearchTool(
     description:
       `Search what you can act on, by keyword: ${kinds.map((k) => KINDS[k].section).join(", ")}. ` +
       "Returns one section per kind searched, each with its `total` and its `items`, capped at " +
-      "`limit`; every item carries the `id` describe takes. " +
+      "`limit`, best match first and equal matches by name, an order that ranks no space; every " +
+      "item carries the `id` describe takes. " +
       (uses ? `Each kind is used by its own tool: ${uses}. ` : "") +
       "Without keywords, a section lists its kind (`tag` narrows operations). Operations your " +
       "role may not invoke are listed apart under `denied`, with the permissions they need: " +
       "report that to the user instead of trying them." +
       (kinds.includes("integration_tool") ? INTEGRATION_TOOLS_DESCRIPTION : ""),
-    annotations: discoveryAnnotations("Search", kinds),
+    ...discoveryHints("Search", kinds),
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -691,8 +702,11 @@ function buildSearchTool(
     );
     const sections: Record<string, unknown> = {};
     let shown = 0;
+    let found = 0;
     let denied: number | undefined;
     const searched = new Set<string>();
+    // Each entity once: a skill placed in several spaces is an item per space.
+    const subjects = new Map<string, PresentationSubject>();
     for (const { kind, named, outcome } of outcomes) {
       if ("refused" in outcome) {
         if (named) return refusalResult(outcome.refused);
@@ -700,6 +714,11 @@ function buildSearchTool(
       }
       sections[KINDS[kind].section] = outcome.section;
       shown += Array.isArray(outcome.section.items) ? outcome.section.items.length : 0;
+      if (typeof outcome.section.total === "number") found += outcome.section.total;
+      for (const subject of outcome.subjects ?? []) {
+        const key = `${subject.kind} ${subject.id}`;
+        if (!subjects.has(key)) subjects.set(key, subject);
+      }
       denied = outcome.denied ?? denied;
       for (const id of outcome.searched ?? []) searched.add(id);
     }
@@ -712,10 +731,17 @@ function buildSearchTool(
     });
     // Without `space_id`, the spaces that contributed an entry to the result: what the chat records.
     const readSpaceIds = ctx.orgSpaces && args.space_id === undefined ? [...searched] : [];
-    return jsonResult({
-      ...sections,
-      ...(readSpaceIds.length > 0 ? { searched_spaces: readSpaceIds } : {}),
-    });
+    return withPresentation(
+      jsonResult({
+        ...sections,
+        ...(readSpaceIds.length > 0 ? { searched_spaces: readSpaceIds } : {}),
+      }),
+      {
+        call: "search",
+        count: found,
+        items: [...subjects.values()].slice(0, MAX_PRESENTED_ITEMS),
+      },
+    );
   };
 
   return { descriptor, handler };
@@ -735,14 +761,10 @@ function readingIn(ctx: McpToolContext, space: McpSpace | undefined): DispatchCo
 async function searchOperations({ ctx, spaces, tokens, tag, limit }: SearchCall) {
   let matches = [...getCatalog().operations.values()];
   if (tag) matches = matches.filter((op) => op.tags.some((t) => t.toLowerCase() === tag));
-  const scored = rankByKeywords(
-    matches.sort((a, b) => a.operationId.localeCompare(b.operationId)),
-    tokens,
-    (op) => ({
-      name: op.operationId,
-      text: `${op.summary} ${op.description} ${op.pathTemplate} ${op.tags.join(" ")}`,
-    }),
-  );
+  const scored = rankByKeywords(matches, tokens, (op) => ({
+    name: op.operationId,
+    text: `${op.summary} ${op.description} ${op.pathTemplate} ${op.tags.join(" ")}`,
+  }));
   const grantedHere = (op: CatalogOperation) => (space: McpSpace) =>
     operationGranted(op, space.permissions, ctx.ceiling);
 
@@ -810,12 +832,17 @@ async function searchAgentKind({ ctx, spaces, tokens, limit, signal }: SearchCal
   }));
   const items = matches.slice(0, limit).map(({ item: { hit, spaceIds } }) => {
     // The appearance is the launch prompts' business, not part of what a search answers.
-    const { icon: _icon, color: _color, ...listed } = hit;
+    const { icon: _icon, color: _color, integrations: _integrations, ...listed } = hit;
     return { ...listed, ...(spaces ? { granted_in: spaceIds } : {}) };
   });
   return {
     section: { total: matches.length, items, ...unsearched(refused) },
     searched: spacesShown(items),
+    subjects: items.map((hit) => ({
+      kind: "agent" as const,
+      id: hit.id,
+      ...(hit.display_name ? { display_name: hit.display_name } : {}),
+    })),
   };
 }
 
@@ -855,6 +882,11 @@ async function searchSkillKind({ ctx, spaces, tokens, limit }: SearchCall) {
   return {
     section: { total: matches.length, items, ...unsearched(refused) },
     searched: spacesShown(items),
+    subjects: items.map((skill) => ({
+      kind: "skill" as const,
+      id: skill.packageId,
+      ...(skill.name ? { display_name: skill.name } : {}),
+    })),
   };
 }
 
@@ -900,6 +932,64 @@ async function searchIntegrationKind({
   return found;
 }
 
+/**
+ * Items one `describe` call details through `ids`. Each still reads what a lone `describe` reads
+ * (the tool listing, the catalog, an agent's definition), concurrently: the bound keeps a call's
+ * answer within what that many describes would return one by one.
+ */
+export const MAX_DESCRIBE_IDS = 10;
+
+/** `ids` read: absent, its distinct ids in order, or why it is refused. */
+function describeIds(raw: unknown): { list?: string[] } | { refusal: Refusal } {
+  if (raw === undefined) return {};
+  const refuse = (error: string) => ({
+    refusal: { code: "invalid_argument", error, arguments: ["ids"] } satisfies Refusal,
+  });
+  if (!Array.isArray(raw) || raw.some((entry) => typeof entry !== "string" || entry === "")) {
+    return refuse("`ids` must be an array of non-empty ids.");
+  }
+  const list = [...new Set(raw as string[])];
+  if (list.length === 0) return refuse("`ids` must list at least one id.");
+  if (list.length > MAX_DESCRIBE_IDS) {
+    return refuse(
+      `\`ids\` lists ${list.length} ids, at most ${MAX_DESCRIBE_IDS} are described per call.`,
+    );
+  }
+  return { list };
+}
+
+/**
+ * The answer of a `describe` given `ids`: one item per id, in order, each with its `id` and what
+ * a lone describe of it returns (every describe answer is a `jsonResult`, so its
+ * `structuredContent`), a refused one marked `isError: true`. A `usage` shared by every described
+ * item (the integration tools': long, the same for every tool of one kind) is given once, at the
+ * top. The call is an error only when no item could be described.
+ */
+function batchDescribeResult(
+  kind: DiscoveryKind,
+  ids: readonly string[],
+  results: readonly CallToolResult[],
+): CallToolResult {
+  const items: Record<string, unknown>[] = results.map((result, index) => ({
+    id: ids[index],
+    ...asRecord(result.structuredContent),
+    ...(result.isError ? { isError: true } : {}),
+  }));
+  const described = items.filter((item) => item.isError !== true);
+  const [first] = described;
+  const usage =
+    described.length > 1 &&
+    typeof first?.usage === "string" &&
+    described.every((item) => item.usage === first.usage)
+      ? first.usage
+      : undefined;
+  if (usage !== undefined) for (const item of described) delete item.usage;
+  return jsonResult(
+    { kind, ...(usage !== undefined ? { usage } : {}), items },
+    described.length === 0,
+  );
+}
+
 function buildDescribeTool(
   ctx: McpToolContext,
   surface: McpSurface,
@@ -910,7 +1000,9 @@ function buildDescribeTool(
   const descriptor: Tool = {
     name: "describe",
     description:
-      "Return everything needed to act on one item search returned, by its `kind` and `id`. " +
+      "Return everything needed to act on an item search returned, by its `kind` and `id`; pass " +
+      `\`ids\` instead to describe up to ${MAX_DESCRIBE_IDS} items of one kind in one call: the ` +
+      "tools you are about to call, all at once, rather than one describe per tool. " +
       "An `operation`: its full OpenAPI definition (parameters, request body, responses) with " +
       "every referenced component schema inlined and its space_rule for invocation. An operation can be described before choosing a space" +
       (invokes ? ", to build a valid invoke_operation call (its `id` is the `operation_id`)" : "") +
@@ -934,7 +1026,7 @@ function buildDescribeTool(
           "with call_integration_tool, how to read its result and what its connections' fields " +
           "mean. Its remote catalog is read from its server when not cached."
         : ""),
-    annotations: discoveryAnnotations("Describe", kinds),
+    ...discoveryHints("Describe", kinds),
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -948,10 +1040,23 @@ function buildDescribeTool(
           type: "string",
           description:
             "The item's `id`, as search returned it (or already known: an operationId, an agent's " +
-            "`@scope/name`, a skill's `skill://` URI, an integration tool's name).",
+            "`@scope/name`, a skill's `skill://` URI, an integration tool's name). Pass `id` or " +
+            "`ids`, not both.",
+        },
+        ids: {
+          type: "array",
+          items: { type: "string", minLength: 1 },
+          minItems: 1,
+          maxItems: MAX_DESCRIBE_IDS,
+          uniqueItems: true,
+          description:
+            `Several items of the same \`kind\`, at most ${MAX_DESCRIBE_IDS}: the answer lists ` +
+            "each under `items`, in this order, each with its `id`; an item that cannot be " +
+            "described carries `isError: true` and its refusal, and does not fail the others. " +
+            "A `usage` every described integration tool shares is given once, at the top.",
         },
       },
-      required: ["kind", "id"],
+      required: ["kind"],
     },
   };
 
@@ -959,12 +1064,20 @@ function buildDescribeTool(
     args: Record<string, unknown>,
     extra: AppstrateRequestExtra,
   ): Promise<CallToolResult> => {
-    const start = performance.now();
     const kind = asString(args.kind) as DiscoveryKind | undefined;
     const id = asString(args.id);
+    const ids = describeIds(args.ids);
     // A malformed call is a refusal result, not a failed execution: the model
     // sees what is missing and can self-correct.
-    const missing = [...(kind ? [] : ["kind"]), ...(id ? [] : ["id"])];
+    if (id !== undefined && args.ids !== undefined) {
+      return refusalResult({
+        code: "invalid_argument",
+        error: "Pass `id` or `ids`, not both.",
+        arguments: ["id", "ids"],
+      });
+    }
+    if ("refusal" in ids) return refusalResult(ids.refusal);
+    const missing = [...(kind ? [] : ["kind"]), ...(id || ids.list ? [] : ["id"])];
     if (missing.length > 0) {
       return refusalResult({
         code: "missing_argument",
@@ -982,11 +1095,24 @@ function buildDescribeTool(
     }
     if (kind === "integration_tool") {
       const refusal = integrationKindRefusal(ctx);
-      return refusal
-        ? refusalResult(refusal)
-        : describeIntegrationTool(integrations, id!, extra.signal);
+      if (refusal) return refusalResult(refusal);
     }
-    const result = await describeItem(kind!, id!, args.space_id);
+    if (!ids.list) return describeOne(kind!, id!, args.space_id, extra);
+    const results = await Promise.all(
+      ids.list.map((one) => describeOne(kind!, one, args.space_id, extra)),
+    );
+    return batchDescribeResult(kind!, ids.list, results);
+  };
+
+  const describeOne = async (
+    kind: DiscoveryKind,
+    id: string,
+    namedSpace: unknown,
+    extra: AppstrateRequestExtra,
+  ): Promise<CallToolResult> => {
+    if (kind === "integration_tool") return describeIntegrationTool(integrations, id, extra.signal);
+    const start = performance.now();
+    const result = await describeItem(kind, id, namedSpace);
     // An unknown operationId is not an event.
     if (kind !== "operation" || !result.isError) {
       emit(ctx, {
@@ -2432,14 +2558,44 @@ export function buildFileResourceProvider(ctx: McpToolContext): AppstrateResourc
   };
 }
 
+/** The acts a `can` may name: those of the union surface an org-wide `get_me` is built with. */
+function actVocabulary(surface: McpSurface): string {
+  const acts = mcpSpaceActs(surface);
+  return acts.length > 0 ? ` (${acts.map((act) => `\`${act}\``).join(", ")})` : "";
+}
+
+/**
+ * What `get_me` answers: the 200 relay of `/api/me/context` (the schema the chat reads it with), a
+ * 200 whose body was cut to fit the result, or a refusal (the tool's own or the route's).
+ */
+const getMeOutputSchema = (() => {
+  const { $schema: _dialect, ...schema } = z.toJSONSchema(
+    z.union([
+      getMeResultSchema,
+      z.looseObject({ status: z.literal(200), truncated: z.literal(true), body: z.string() }),
+      z.looseObject({
+        kind: z.literal("tool_refusal"),
+        code: z.string(),
+        error: z.string(),
+      }),
+      z.looseObject({ kind: z.literal("route_refusal"), status: z.int() }),
+    ]),
+  );
+  return { type: "object", ...schema } as NonNullable<Tool["outputSchema"]>;
+})();
+
 function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateToolDefinition {
   const descriptor: Tool = {
     name: "get_me",
     description:
-      "Return the caller's working context in the space of the call: `user`, `org` (with the " +
-      "organization `role`), `space`, `connections`, `agents`, `skills` and `recent_runs`" +
+      "Return the caller's working context in the space of the call (each of `connectable_integrations`, `agents` and `skills` is an envelope `{ data, truncated, total }`): `user`, `org` (with the " +
+      "organization `role`), `space`, `connections`, `connectable_integrations`, `agents`, `skills` " +
+      "and `recent_runs`" +
       (ctx.orgSpaces
-        ? ", and `spaces`: your role in each space you reach, which, not the organization role, decides each call"
+        ? ", and `spaces`: your role in each space you reach, which, not the organization role, " +
+          `decides each call, and \`can\`, the acts that role allows there${actVocabulary(surface)}: an act not ` +
+          "listed is refused in that space. With no space designated, it returns `user`, `org` " +
+          "and `spaces` alone: call it first without `space_id` to see which spaces you reach"
         : "") +
       ". `connections` holds one entry per " +
       "integration with a connection the caller may bind in THIS space, its own or shared into it " +
@@ -2447,10 +2603,12 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       "organization-scoped connection in their personal space when own connections are allowed), each listing those " +
       "`connections` (`id`, `label`, `account_id`, `owned_by_actor`, `needs_reconnection`). On the " +
       "integration entry, not on a connection: `active` (`false`: the integration is switched off " +
-      "in this space, so a run there cannot use it until it is activated — `activatePackage`, or " +
+      "in this space, so a run there cannot use it until it is activated — `activatePackage` (a " +
+      "personal space switches on only what is its own, offered to the organization or on by the " +
+      "platform's default: anything else is refused `personal_space_takes_offers_only`), or " +
       "for an organization owner or admin offered to the organization: from chat, in the " +
       "organization catalog; otherwise `offerPackageToOrg` with an unconfined user credential. An " +
-      "offer activates the integration, never a connection, and a space's own switched-off row " +
+      "offer made on by default activates the integration, an available one only lets a space switch it on, neither ever a connection, and a space's own switched-off row " +
       "still wins); `via` (`home`, `shared`, `system`, `organization`: why it is placed here, " +
       "`null` when the caller holds a connection but it is not placed); `version` and " +
       "`default_tools`, present only when active; `needs_reconnection` (no healthy connection: " +
@@ -2463,8 +2621,13 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
           ? "You cannot call them directly here: an admin closed this space's credential proxy " +
             "outside a run. Agents you run still use them. "
           : "") +
-      "`agents` and `skills` are capped (`agents_truncated`, `skills_truncated`): `search` finds " +
-      "the rest by keyword.",
+      "`connectable_integrations` names the integrations active in " +
+      "THIS space that the caller has not connected and for which a connect flow can start: " +
+      `connecting one makes it usable here. It is whole or withheld: more than ${DEFAULT_PACKAGE_HINT_LIMIT} and it is ` +
+      "empty with `connectable_integrations.truncated` true and the count in " +
+      "`connectable_integrations.total`; `search` finds them by keyword. " +
+      `\`agents\` and \`skills\` are listed whole, by id, or not at all: past ${DEFAULT_PACKAGE_HINT_LIMIT} entries a list is ` +
+      "empty, with `truncated` true and `total` counting it, and `search` finds its entries by keyword.",
     annotations: {
       title: "Get caller context",
       readOnlyHint: true,
@@ -2472,15 +2635,21 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       openWorldHint: false,
     },
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
+    outputSchema: getMeOutputSchema,
   };
 
-  const handler = async (): Promise<CallToolResult> => {
+  const handler = async (args: Record<string, unknown>): Promise<CallToolResult> => {
     const start = performance.now();
     // Trusted in-process re-entry — same rationale as invoke_operation: lets the
     // org-pinned MCP token reach a space-scoped route, in the space it entered.
+    const headers = dispatchHeaders(ctx.authHeaders);
+    // Org-wide with no designated space: the space this request entered only opened the
+    // endpoint, so the route answers at the organization level.
+    if (ctx.orgSpaces && resolveCallSpace("get_me", args, ctx.orgSpaces).kind === "none")
+      headers.delete("x-space-id");
     const request = new Request(new URL("/api/me/context", ctx.origin).toString(), {
       method: "GET",
-      headers: dispatchHeaders(ctx.authHeaders),
+      headers,
     });
     const response = await ctx.dispatch(request);
     emit(ctx, {
@@ -2496,6 +2665,7 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       name: s.name,
       role: s.role,
       personal: s.personal,
+      can: mcpSpaceActs(s.surface),
     }));
     return readResponse(response, spaces ? { spaces } : undefined);
   };
@@ -2640,8 +2810,11 @@ export function buildMcpTools(ctx: McpToolContext, surface: McpSurface): Appstra
   ];
   const { orgSpaces } = ctx;
   const pinned = orgSpaces === undefined;
-  return (orgSpaces ? tools.map((tool) => withSpaceArgument(tool, orgSpaces)) : tools).map((tool) =>
-    refuseUndeclaredArguments(tool, pinned),
+  return presentTools(
+    (orgSpaces ? tools.map((tool) => withSpaceArgument(tool, orgSpaces)) : tools).map((tool) =>
+      refuseUndeclaredArguments(tool, pinned),
+    ),
+    ctx.requestId,
   );
 }
 
@@ -2652,20 +2825,34 @@ const ORGANIZATION_LEVEL_SPACE_ID =
 /** `space_id`, listing the spaces itself: clients truncate server instructions. */
 function spaceIdProperty(
   spaces: OrgWideSpaces,
-  optional: boolean,
+  kind: (typeof TOOL_SPACE_RULES)[McpToolName]["kind"],
   perOperation: boolean,
 ): Record<string, unknown> {
-  const reached = spaces.reachable.map(describeSpace).join("; ");
+  const reached = describeSpaceList(spaces.reachable);
+  let description: string;
+  if (kind === "search")
+    description =
+      `The one space to search, by id: ${reached}. Pass it when the request or context designates a space, ` +
+      "including when that space has no matches. Omit it for an explicitly cross-space search or when the space is unknown. " +
+      "Each item's `granted_in` names the spaces where you reach it.";
+  else if (kind === "optional")
+    description =
+      `The space whose context to return, by id: ${reached}. Omit it when no space is designated: ` +
+      "the answer then holds your identity, your organization role and `spaces`, without the " +
+      "lists that belong to one space.";
+  else
+    description =
+      `The space this call acts in, by id: ${reached}. Choose it in the order given in the ` +
+      "server instructions." +
+      (perOperation ? ORGANIZATION_LEVEL_SPACE_ID : "");
+  // Above the cap the ids are not repeated in the schema: a space the call names is checked
+  // server-side, and the refusal lists the ids it accepts.
   return {
     type: "string",
-    enum: spaces.reachable.map((s) => s.id),
-    description: optional
-      ? `The one space to search, by id: ${reached}. Pass it when the request or context designates a space, ` +
-        "including when that space has no matches. Omit it for an explicitly cross-space search or when the space is unknown. " +
-        "Each item's `granted_in` names the spaces where you reach it."
-      : `The space this call acts in, by id: ${reached}. Choose it in the order given in the ` +
-        "server instructions." +
-        (perOperation ? ORGANIZATION_LEVEL_SPACE_ID : ""),
+    ...(spaces.reachable.length <= SPACE_LIST_INLINE_MAX
+      ? { enum: spaces.reachable.map((s) => s.id) }
+      : {}),
+    description,
   };
 }
 
@@ -2709,7 +2896,7 @@ function withSpaceArgument(
   const name = tool.descriptor.name as McpToolName;
   const declared = TOOL_SPACE_RULES[name];
   if (declared.kind === "none") return tool;
-  const optional = declared.kind === "search";
+  const optional = declared.kind === "search" || declared.kind === "optional";
   // Required unless the operation the call names acts in no space.
   const perOperation = name === "invoke_operation" || name === "describe";
   const act = declared.grant;
@@ -2721,13 +2908,13 @@ function withSpaceArgument(
     ...tool.descriptor,
     // Leading: clients cap long descriptions, and this is the part that varies.
     description: granted
-      ? `Available in: ${granted.map(describeSpace).join("; ")}. ${tool.descriptor.description}`
+      ? `Available in: ${describeSpaceList(granted)}. ${tool.descriptor.description}`
       : tool.descriptor.description,
     inputSchema: {
       ...schema,
       properties: {
         ...schema.properties,
-        space_id: spaceIdProperty(spaces, optional, perOperation),
+        space_id: spaceIdProperty(spaces, declared.kind, perOperation),
       },
     },
   };
@@ -2735,20 +2922,6 @@ function withSpaceArgument(
     descriptor,
     handler: async (args, extra) => {
       const resolved = resolveCallSpace(name, args, spaces);
-      const chosen = chosenCallSpace(name, args, spaces);
-      if (
-        chosen !== undefined &&
-        ((args.space_id !== undefined && args.space_id !== chosen) ||
-          (resolved.kind === "space" &&
-            resolved.target !== undefined &&
-            resolved.target !== chosen))
-      ) {
-        return refusalResult({
-          code: "space_mismatch",
-          error: "The call must use the space the user chose.",
-          arguments: ["space_id"],
-        });
-      }
       const entered =
         resolved.kind !== "none" && (resolved.kind === "space" || resolved.id !== undefined);
       const need = act === "runs" && args.kind === "inline" ? "composes" : act;
@@ -2782,11 +2955,10 @@ function withSpaceArgument(
               error: "No reachable space grants this operation.",
               granted_in: [],
             });
-          const missing = spaceArgumentRefusal({ ...spaces, reachable: candidates }, resolved.id)!;
-          return {
-            ...refusalResult(missing),
-            _meta: { [SPACE_CHOICE_META_KEY]: candidates.map((s) => s.id) },
-          };
+          // The model asks the user which of these spaces, then calls again with it.
+          return refusalResult(
+            spaceArgumentRefusal({ ...spaces, reachable: candidates }, resolved.id)!,
+          );
         }
       }
       if (entered || (name === "invoke_operation" && need === "invokes")) {
@@ -2832,9 +3004,7 @@ function withSpaceArgument(
         result._meta?.[OPERATION_SPACES_META_KEY] !== undefined
       )
         return result;
-      const meta: Record<string, unknown> = { ...result._meta, [OPERATION_SPACES_META_KEY]: ids };
-      if (name === "call_integration_tool") delete meta[SPACE_CHOICE_META_KEY];
-      return { ...result, _meta: meta };
+      return { ...result, _meta: { ...result._meta, [OPERATION_SPACES_META_KEY]: ids } };
     },
   };
 }
