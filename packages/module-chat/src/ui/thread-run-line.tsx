@@ -6,11 +6,14 @@
  * the moment it starts, before the run id is even known. No box: the thread names, the context
  * panel details (status, duration, integrations, space, result, error).
  *
- * The header holds the agent's 16px identity tile (`AgentTile`; a neutral bot tile for an inline
- * run or an agent the `/chat/commands` data does not hold in the run's space), its name (its title
- * in that data, else the launch's label), shimmering while the run is in flight, a chevron, and the
- * run page's link. The name toggles the disclosure: open while the run is in flight, whatever the
- * « Déplier l'activité pendant le tour » preference (an agent's messages are meant for the reader),
+ * The header is an activity group's (`activity-group.tsx`): its name (its title in the
+ * `/chat/commands` data, else the launch's label), shimmering while the run is in flight, the
+ * agent's glyph in the group's glyph stack (`GlyphStack`; the bot icon for an inline run or an
+ * agent that data does not hold in the run's space), a chevron, and the run page's link. It leads
+ * with the spark (`ThinkingStatus`, a sibling of the trigger) only while it holds the turn's status
+ * region (`holdsTurnStatus`): the message runs on this run's call, outside any group; otherwise
+ * the name sits on the column's edge, like a settled group's label. The name toggles the
+ * disclosure: open while the run is in flight, whatever the « Déplier l'activité pendant le tour » preference (an agent's messages are meant for the reader),
  * folded once it settles; the reader's click takes the fold for good.
  *
  * Unfolded, one line per message of the agent's own `log` tool (`visibleLogEntries`, persisted
@@ -59,7 +62,9 @@ import {
 import type { RunStatus } from "@appstrate/core/run-status";
 import { FileAttachment } from "./file-attachment.tsx";
 import type { ToolPhase } from "./tool-result.ts";
-import { AgentTile } from "./agent-glyph.tsx";
+import { AgentGlyph } from "./agent-glyph.tsx";
+import { GlyphStack } from "./subject-glyph.tsx";
+import { ThinkingStatus } from "./reasoning.tsx";
 import { useKnownAgent } from "./use-chat-commands.ts";
 import {
   ACTIVITY_CONTENT_CLASS,
@@ -174,6 +179,7 @@ export function ThreadRunLine({
   spaceId,
   initialFiles,
   phase,
+  holdsTurnStatus = false,
 }: {
   /** The call the line stands for, when the context panel reveals it by this line. */
   toolCallId?: string | undefined;
@@ -193,6 +199,8 @@ export function ThreadRunLine({
    */
   initialFiles?: ChatRunFile[];
   phase: ToolPhase;
+  /** The turn's one status region is this header's (`runLineHoldsTurnStatus`): it leads with the spark. */
+  holdsTurnStatus?: boolean;
 }) {
   const anchor = useRevealAnchor(toolCallId, runId);
   const canIn = useCanIn();
@@ -272,8 +280,18 @@ export function ThreadRunLine({
   const runHref = runPath ? linkInSpace(runPath, spaceId) : undefined;
   const agent = useKnownAgent(packageId ? { packageId, spaceId } : undefined);
   const label = agent?.title ?? agentLabel ?? t("run.fallbackLabel");
-  const name = <CallName label={label} running={inFlight} />;
-  const lead = <AgentTile agent={agent} label={label} />;
+  // The name, then the agent's glyph where a group stacks its subjects.
+  const name = (
+    <>
+      <CallName label={label} running={inFlight} />
+      <GlyphStack
+        items={[
+          { key: "agent", node: <AgentGlyph agent={agent} label={label} className="size-3.5" /> },
+        ]}
+      />
+    </>
+  );
+  const lead = holdsTurnStatus ? <ThinkingStatus label={label} /> : null;
   const link = runHref ? (
     <a
       href={runHref}

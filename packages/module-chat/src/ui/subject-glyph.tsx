@@ -40,24 +40,21 @@ export function SubjectGlyph({
 
 const MAX_STACKED = 4;
 
-/** Overlapping glyphs of distinct subjects (a search's results, a group's reads), past 4 « +N ». */
-export function SubjectStack({ subjects }: { subjects: readonly PresentationSubject[] }) {
-  const distinct = React.useMemo(() => {
-    const seen = new Set<string>();
-    return subjects.filter((s) => {
-      const key = `${s.kind}:${s.id}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }, [subjects]);
-  if (distinct.length === 0) return null;
-  const hidden = distinct.length - MAX_STACKED;
+/** One glyph of a {@link GlyphStack}: a key unique in the stack, and the glyph (size-3.5). */
+export interface StackedGlyph {
+  readonly key: string;
+  readonly node: React.ReactNode;
+}
+
+/** The line's overlapping glyphs, past 4 « +N »: the one stack a group's subjects and a run's agent share. */
+export function GlyphStack({ items }: { items: readonly StackedGlyph[] }) {
+  if (items.length === 0) return null;
+  const hidden = items.length - MAX_STACKED;
   return (
     <span className="flex shrink-0 items-center -space-x-1" aria-hidden="true">
-      {distinct.slice(0, MAX_STACKED).map((s) => (
-        <span key={`${s.kind}:${s.id}`} className="ring-card inline-flex rounded-sm ring-2">
-          <SubjectGlyph subject={s} className="size-3.5" />
+      {items.slice(0, MAX_STACKED).map((item) => (
+        <span key={item.key} className="ring-card inline-flex rounded-sm ring-2">
+          {item.node}
         </span>
       ))}
       {hidden > 0 ? (
@@ -67,4 +64,18 @@ export function SubjectStack({ subjects }: { subjects: readonly PresentationSubj
       ) : null}
     </span>
   );
+}
+
+/** Glyphs of distinct subjects (a search's results, a group's reads). */
+export function SubjectStack({ subjects }: { subjects: readonly PresentationSubject[] }) {
+  const items = React.useMemo(() => {
+    const seen = new Set<string>();
+    return subjects.flatMap((s): StackedGlyph[] => {
+      const key = `${s.kind}:${s.id}`;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ key, node: <SubjectGlyph subject={s} className="size-3.5" /> }];
+    });
+  }, [subjects]);
+  return <GlyphStack items={items} />;
 }

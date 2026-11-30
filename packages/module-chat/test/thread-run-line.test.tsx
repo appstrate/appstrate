@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A run in the thread, read like an activity group: a header (the agent's tile, its name, a
- * chevron, the run page's link) unfolding the run's messages, each opening the run in the panel.
+ * A run in the thread, read like an activity group: a header (its name, the agent's glyph in the
+ * group's glyph stack, a chevron, the run page's link) unfolding the run's messages, each opening the run in the panel.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -113,7 +113,7 @@ describe("a run's line in the thread", () => {
     expect(render()).toContain("desktop-pointer:h-8 flex h-10");
   });
 
-  it("holds only the tile, the name and the run page's link: no state, duration, logos or space", () => {
+  it("holds only the name, the agent glyph and the run page's link: no state, duration, logos or space", () => {
     const html = render({ runId: "run_1", initialStatus: "running", spaceId: "spc_a" });
     expect(html).toContain(">Agent amont<");
     expect(html).not.toContain(">@acme/agent-amont<");
@@ -128,18 +128,49 @@ describe("a run's line in the thread", () => {
     expect(html).not.toContain("lucide-chevron-right");
   });
 
-  it("leads with the agent's 16px tile, a neutral bot tile for an agent the data does not hold", () => {
-    expect(render()).toContain("size-4 shrink-0 rounded-sm");
+  it("draws the agent's glyph in the group's stack after the name, a bot icon for an agent the data does not hold", () => {
+    const html = render({ runId: "run_1", initialStatus: "running" });
+    const stack = '<span class="flex shrink-0 items-center -space-x-1" aria-hidden="true">';
+    expect(html).toContain(`${stack}<span class="ring-card inline-flex rounded-sm ring-2">`);
+    expect(html).toContain("size-3.5");
+    expect(html.indexOf(">Agent amont<")).toBeLessThan(html.indexOf(stack));
+    expect(html.indexOf(stack)).toBeLessThan(html.indexOf('title="run.openPage"'));
+    // No lead tile: the name sits on the column's edge.
+    expect(html).not.toContain("size-4 shrink-0 items-center");
+    expect(html).not.toContain("bg-muted text-muted-foreground flex size-4");
     const unknown = render({}, { known: false });
-    expect(unknown).toContain("bg-muted text-muted-foreground flex size-4");
+    expect(unknown).toContain("lucide-bot");
     expect(unknown).toContain("@acme/agent-amont");
+  });
+
+  it("leads with the spark only while it holds the turn's status region", () => {
+    const spark = (html: string) => html.split('data-testid="chat-thinking-status"').length - 1;
+    expect(spark(render({ runId: "run_1", initialStatus: "running" }))).toBe(0);
+    const held = render({ holdsTurnStatus: true, runId: "run_1", initialStatus: "running" });
+    expect(spark(held)).toBe(1);
+    expect(held).toMatch(
+      /data-testid="chat-thinking-status">.*?<span class="sr-only">Agent amont</s,
+    );
+    // The spark is a sibling of the trigger, ahead of it.
+    expect(held.indexOf("chat-thinking-status")).toBeLessThan(held.indexOf("<button"));
+    // The run settled while its call still runs: the header keeps the turn's status region.
+    expect(
+      spark(
+        render({
+          holdsTurnStatus: true,
+          runId: "run_1",
+          initialStatus: "success",
+          phase: "success",
+        }),
+      ),
+    ).toBe(1);
   });
 
   it("with nothing to unfold, makes the name the button opening the run in the host's panel", () => {
     const html = render({ runId: "run_1", initialStatus: "running" });
-    // The button holds the name and nothing else: its accessible name is the agent's.
+    // The button holds the name, then the agent's glyph.
     expect(html).toMatch(
-      /<button[^>]*><span class="[^"]*shimmer-text[^"]*">Agent amont<\/span><\/button>/,
+      /<button[^>]*><span class="[^"]*shimmer-text[^"]*">Agent amont<\/span><span class="flex shrink-0 items-center -space-x-1"/,
     );
 
     const opened: ThreadItem[] = [];
@@ -282,8 +313,13 @@ function renderDisclosure(
     <ChatHostProvider value={testHost({ t })}>
       <RunDisclosure
         inFlight={inFlight}
-        lead={<span data-lead />}
-        name={<span>Agent amont</span>}
+        lead={null}
+        name={
+          <>
+            <span>Agent amont</span>
+            <span data-glyph />
+          </>
+        }
         link={<a href="/run">open</a>}
       >
         <RunStepLines steps={steps} onOpen={onOpen} />
@@ -300,7 +336,9 @@ describe("a run's unfolded lines", () => {
     expect(html).toContain(">message 2<");
     expect(html).not.toContain("font-mono");
     // The name is the disclosure's trigger, its chevron inside.
-    expect(html).toMatch(/<button[^>]*aria-expanded="true"[^>]*><span>Agent amont<\/span><svg/);
+    expect(html).toMatch(
+      /<button[^>]*aria-expanded="true"[^>]*><span>Agent amont<\/span><span data-glyph="true"><\/span><svg/,
+    );
   });
 
   it("draws an in-flight run's messages the same whatever the activity preference", () => {

@@ -233,16 +233,16 @@ describe("chat run line", () => {
     );
   };
 
-  it("leads with the agent's tile, its integrations left to the context panel", () => {
+  it("stacks the agent's glyph after its name, its integrations left to the context panel", () => {
     const html = card("@acme/bot");
-    expect(html).toContain("size-4 shrink-0 rounded-sm");
-    expect(html).not.toContain("bg-muted text-muted-foreground flex size-4");
+    expect(html).toContain('class="flex shrink-0 items-center -space-x-1"');
+    expect(html).toContain("bg-identity-pink-tile");
     expect(html).not.toContain('data-testid="integration-logo-stack"');
   });
 
-  it("draws the neutral bot tile, and no logos, for an agent the commands do not hold", () => {
+  it("stacks the bot icon, and no logos, for an agent the commands do not hold", () => {
     const html = card("@inline/shadow");
-    expect(html).toContain("bg-muted text-muted-foreground flex size-4");
+    expect(html).toContain("lucide-bot");
     expect(html).not.toContain('data-testid="integration-logo-stack"');
   });
 

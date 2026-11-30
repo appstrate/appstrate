@@ -326,7 +326,7 @@ describe("the reasoning of an assistant turn", () => {
     expect(answered).not.toContain("reasoning.");
   });
 
-  it("names the run a message ends on while it runs, not the model thinking", () => {
+  it("moves the spark to the run's header when the message ends on a running run, the loading line drawing nothing", () => {
     const run = {
       type: "dynamic-tool",
       toolName: "run_and_wait",
@@ -335,8 +335,24 @@ describe("the reasoning of an assistant turn", () => {
       input: { kind: "agent", scope: "@acme", name: "digest" },
     } as const;
     const html = render([run]);
+    // One status region: the run header's, ahead of its trigger; never the loading line's too.
     expect(statusRegions(html)).toBe(1);
     expect(html).not.toContain("reasoning.running");
+    expect(html.indexOf("chat-thinking-status")).toBeLessThan(html.indexOf("shimmer-text"));
+  });
+
+  it("gives the spark back to the loading line once the run's call settles", () => {
+    const run = {
+      type: "dynamic-tool",
+      toolName: "run_and_wait",
+      toolCallId: "call_run",
+      state: "output-available",
+      input: { kind: "agent", scope: "@acme", name: "digest" },
+      output: { ok: true },
+    } as const;
+    const html = render([run]);
+    expect(statusRegions(html)).toBe(1);
+    expect(html).toContain("reasoning.running");
   });
 
   it("never receives a reasoning part without readable text: the loading line stays", () => {

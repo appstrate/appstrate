@@ -126,6 +126,38 @@ export function endsInActivity(parts: readonly GroupablePart[]): boolean {
   return last !== undefined && activityGroupOf(last) !== null;
 }
 
+/**
+ * The message ends on a standalone call still in progress (a run's line, outside any group): that
+ * line's header, not the loading line, carries the turn's status region.
+ */
+export function endsInRunningStandaloneCall(parts: readonly GroupablePart[]): boolean {
+  const last = parts[parts.length - 1];
+  return (
+    last?.type === "tool-call" &&
+    STANDALONE_TOOLS.has(last.toolName ?? "") &&
+    deriveToolPhase(last) === "running"
+  );
+}
+
+/**
+ * The run line of call `toolCallId` carries the turn's status region (the spark), instead of the
+ * loading line (`endsInRunningStandaloneCall`): its message runs, the call is the message's last
+ * part, and the line is not drawn inside an activity group, whose header carries the spark.
+ */
+export function runLineHoldsTurnStatus(
+  parts: readonly GroupablePart[],
+  toolCallId: string | undefined,
+  { messageRunning, inGroup }: { messageRunning: boolean; inGroup: boolean },
+): boolean {
+  return (
+    messageRunning &&
+    !inGroup &&
+    toolCallId !== undefined &&
+    endsInRunningStandaloneCall(parts) &&
+    parts[parts.length - 1]?.toolCallId === toolCallId
+  );
+}
+
 /** The panel's lookup, unless it failed: a stamped call, or one presented as a read once its result landed. */
 export function isPanelLookup(
   callMetadata: unknown,

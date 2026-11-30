@@ -884,9 +884,12 @@ and the call's detail in the panel holds it. The panel locates a call or a run b
 the reader stays in view under the line whatever the fold: a connect card, a launched run, a
 created package's link, a read skill's chip. A run started from the chat reads
 like an activity group (`ThreadRunLine`, `thread-run-line.tsx`): no border, no background, no tint.
-Its header holds the agent's 16px identity tile, the one icon at that level (a neutral bot tile for
-an inline run or an unknown agent), the agent's name, shimmering while the run goes, a chevron and
-the run page's link; nothing else: its state, duration, integrations and space are in the context
+Its header is a group's, drawn by the same code (`ActivityLine`, `GlyphStack`): the agent's name,
+shimmering while the run goes, the agent's size-3.5 glyph in the glyph stack where a group puts its
+subjects (the bot icon for an inline run or an unknown agent), a chevron and the run page's link;
+nothing else. It leads with the spark only when it holds the turn's status region (the running
+message ends on this run's call, outside any group: `runLineHoldsTurnStatus`, the loading line then
+draws nothing), else the name is on the column's edge, like a settled group's label; its state, duration, integrations and space are in the context
 panel. The name toggles the disclosure, open while the run goes whatever the activity preference (an
 agent's messages are meant for the reader), folded once it settles, the reader's click winning. Unfolded, under the rail, one line per
 message of the agent's own log, no icon, truncated (the last 8, after « N messages précédents »), an
