@@ -203,7 +203,8 @@ describe("IntegrationToolPicker — tool status", () => {
     expect(html).toContain("En attente d’approbation dans cet espace");
     expect(html).toContain("Bloqué dans cet espace");
     expect(html).toContain("Absent du serveur à la dernière lecture (");
-    expect(html).toContain(i18n.t("agents:packageTools.modified"));
+    // A blocked tool's moved definition changes nothing: its block decides, and says so alone.
+    expect(html).not.toContain(i18n.t("agents:packageTools.modified"));
     const disabled = (name: string) =>
       html
         .match(new RegExp(`<button[^>]*aria-label="Sélectionner ${name}"[^>]*>`))?.[0]

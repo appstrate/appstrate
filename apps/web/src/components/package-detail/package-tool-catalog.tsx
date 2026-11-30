@@ -12,7 +12,12 @@ import { rowActionsColumn } from "../row-actions-column";
 import { useLocalListParams } from "../../lib/list-params";
 import { matchesSearch } from "../../lib/strings";
 import { isUsableToolStatus, type ToolCatalogEntry } from "../../lib/integration-tool-policy";
-import { TOOL_STATUSES, toolStatusBadge, type ToolStatus } from "../../lib/tool-status";
+import {
+  TOOL_STATUS_FILTER_LABEL,
+  TOOL_STATUSES,
+  toolStatusBadge,
+  type ToolStatus,
+} from "../../lib/tool-status";
 
 /** What the table shows of a tool; a catalog without a space verdict leaves `status`, `origin`, `modified`, `block_level`, `approval_level` out. */
 export type PackageTool = Pick<ToolCatalogEntry, "name" | "description"> &
@@ -234,7 +239,7 @@ export function PackageToolCatalog({
             options: presentStatuses.map((status) => ({
               value: status,
               label: t("packageTools.statusOption", {
-                label: t(`packageTools.filter.${status}`),
+                label: t(TOOL_STATUS_FILTER_LABEL[status]),
                 count: statusCounts.get(status) ?? 0,
               }),
             })),

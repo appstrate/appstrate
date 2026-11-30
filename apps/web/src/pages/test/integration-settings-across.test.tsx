@@ -63,6 +63,12 @@ function Settings({
       detail={{
         ...DETAIL,
         active,
+        // A remote server lists a tool the working space has not decided on yet.
+        tool_catalog: remote
+          ? ([
+              { name: "search", status: "pending", origin: "listed", modified: false },
+            ] as unknown as typeof DETAIL.tool_catalog)
+          : DETAIL.tool_catalog,
         manifest: (remote
           ? {
               source: {
@@ -156,7 +162,8 @@ describe("an integration's configuration with a space selected", () => {
 // same lines and never reads or writes a space the page does not name.
 describe("an integration's tool review", () => {
   const POLICY = 'data-testid="integration-tool-policy"';
-  const REVIEW = 'data-testid="tool-review"';
+  // What a reader who may decide is shown of the pending tool: the notice that opens its review.
+  const REVIEW = 'data-testid="tool-review-notice"';
   const POLICY_KEY = [
     "get",
     "/api/integrations/{packageId}/tool-policy",
@@ -178,7 +185,11 @@ describe("an integration's tool review", () => {
       testSpace("spc_a", ["integrations:read", ...workingGrants], "Studio"),
       testSpace("spc_b", ["integrations:read", "integrations:configure"], "Coffre"),
     ]);
-    queryClient.setQueryData(POLICY_KEY, { listed: [], approvals: [], blocks: [] });
+    queryClient.setQueryData(POLICY_KEY, {
+      listed: [{ name: "search", fingerprint: "s", definition: {} }],
+      approvals: [],
+      blocks: [],
+    });
     return renderInSpace(<Settings spaceIds={spaceIds} active={active} remote />, {
       overview,
       queryClient,

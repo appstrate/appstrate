@@ -8,6 +8,14 @@ import { unavailableReason } from "./tool-unavailable-reason";
 export const TOOL_STATUSES = ["pending", "available", "blocked", "missing"] as const;
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
 
+/** Each status as the filter names it, spelled out so the locale audit can see every key. */
+export const TOOL_STATUS_FILTER_LABEL: Record<ToolStatus, string> = {
+  pending: "agents:packageTools.filter.pending",
+  available: "agents:packageTools.filter.available",
+  blocked: "agents:packageTools.filter.blocked",
+  missing: "agents:packageTools.filter.missing",
+};
+
 /** The `Badge` variants a tool's status is drawn with. */
 export type ToolStatusTone = "warning" | "success" | "outline" | "failed" | "pending";
 

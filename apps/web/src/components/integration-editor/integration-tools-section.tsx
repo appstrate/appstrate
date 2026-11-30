@@ -228,9 +228,9 @@ export function IntegrationToolsSection({
 }
 
 /**
- * The last listing of the server (when, with which connection, what moved), the tools without a
- * declared permission, and the button that lists again. `tools` is what the table shows: in the
- * editor, the draft's policy.
+ * The last listing of the server (when, with which connection, what moved) beside the button that
+ * lists again, then what the reader should know of it as notices: a truncated listing, tools
+ * without a declared permission. `tools` is what the table shows: in the editor, the draft's policy.
  */
 function ToolSnapshotSummary({
   packageId,
@@ -246,46 +246,57 @@ function ToolSnapshotSummary({
   const withoutScopes = snapshot.oauth ? tools.filter(isToolWithoutPermission).length : 0;
   const { summary, refreshBlock } = snapshot;
   return (
-    <div className="flex flex-col gap-2" data-testid="integration-tool-snapshot">
-      <p className="text-muted-foreground text-sm">
-        {summary
-          ? t("integrationTools.snapshot.summary", {
-              date: formatDateField(summary.listed_at),
-              added: summary.added,
-              missing: summary.missing,
-              modified: summary.modified,
-            })
-          : t("integrationTools.snapshot.never")}
-      </p>
-      {snapshot.connectionLabel && (
-        <p className="text-muted-foreground text-sm">
-          {t("integrationTools.snapshot.connection", { label: snapshot.connectionLabel })}
-        </p>
-      )}
+    <div className="flex flex-col gap-3" data-testid="integration-tool-snapshot">
+      {/* What the table was read from on the left, the way to read it again on the right. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <p className="text-foreground text-sm">
+            {summary
+              ? t("integrationTools.snapshot.summary", {
+                  date: formatDateField(summary.listed_at),
+                  added: summary.added,
+                  missing: summary.missing,
+                  modified: summary.modified,
+                })
+              : t("integrationTools.snapshot.never")}
+          </p>
+          {snapshot.connectionLabel && (
+            <p className="text-muted-foreground text-xs">
+              {t("integrationTools.snapshot.connection", { label: snapshot.connectionLabel })}
+            </p>
+          )}
+          {refreshBlock === null && (
+            <p
+              className="text-muted-foreground text-xs"
+              data-testid="integration-tool-snapshot-hint"
+            >
+              {t("integrationTools.snapshot.refreshHint")}
+            </p>
+          )}
+        </div>
+        <div className="shrink-0">
+          <ServerReadControl
+            label={t("integrationTools.snapshot.refresh")}
+            blockedBy={refreshBlock}
+            isPending={refresh.isPending}
+            error={refresh.error}
+            onRun={refresh.run}
+            buttonTestId="integration-tool-snapshot-refresh"
+          />
+        </div>
+      </div>
       {summary?.truncated && (
-        <p className="text-warning text-sm" data-testid="integration-tool-snapshot-truncated">
-          {t("integrationTools.snapshot.truncated")}
-        </p>
+        <Alert variant="warning" size="sm" data-testid="integration-tool-snapshot-truncated">
+          <AlertDescription>{t("integrationTools.snapshot.truncated")}</AlertDescription>
+        </Alert>
       )}
       {withoutScopes > 0 && (
-        <p className="text-warning text-sm">
-          {t("integrationTools.withoutScopes", { count: withoutScopes })}
-        </p>
+        <Alert variant="warning" size="sm">
+          <AlertDescription>
+            {t("integrationTools.withoutScopes", { count: withoutScopes })}
+          </AlertDescription>
+        </Alert>
       )}
-      <ServerReadControl
-        label={t("integrationTools.snapshot.refresh")}
-        blockedBy={refreshBlock}
-        isPending={refresh.isPending}
-        error={refresh.error}
-        onRun={refresh.run}
-        buttonTestId="integration-tool-snapshot-refresh"
-      >
-        {refreshBlock === null && (
-          <p className="text-muted-foreground text-xs" data-testid="integration-tool-snapshot-hint">
-            {t("integrationTools.snapshot.refreshHint")}
-          </p>
-        )}
-      </ServerReadControl>
     </div>
   );
 }
