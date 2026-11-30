@@ -10,29 +10,23 @@ import {
   useConversationScope,
   useConversationTurnCan,
 } from "./conversation-scope.ts";
-import { usePackageAuthoringEnabled } from "./package-authoring-store.ts";
 import { useChatTransport, type ChatTransport } from "./runtime-context.ts";
 
 /** `spaceId`: a limited conversation's origin space, absent for the acting set. */
 export async function fetchChatCommands(
   transport: ChatTransport,
   spaceId: string | undefined,
-  packageAuthoring: boolean,
 ): Promise<ChatCommands> {
-  const query = new URLSearchParams({
-    ...(spaceId && { spaceId }),
-    package_authoring: String(packageAuthoring),
-  });
-  const res = await transport.request(`${chatPath(transport, "/commands")}?${query}`);
+  const query = spaceId ? `?${new URLSearchParams({ spaceId })}` : "";
+  const res = await transport.request(`${chatPath(transport, "/commands")}${query}`);
   return chatCommandsSchema.parse(await res.json());
 }
 
 function chatCommandsQueryKey(
   orgId: string | undefined,
   spaceId: string | null,
-  packageAuthoring: boolean,
 ): readonly unknown[] {
-  return ["packages", "chat-commands", orgId, spaceId, packageAuthoring];
+  return ["packages", "chat-commands", orgId, spaceId];
 }
 
 /**
@@ -43,10 +37,9 @@ export function useChatCommands(wanted: boolean) {
   const can = useConversationTurnCan();
   const transport = useChatTransport();
   const spaceId = limitedSpaceOf(useConversationScope());
-  const packageAuthoring = usePackageAuthoringEnabled();
   return useQuery({
-    queryKey: chatCommandsQueryKey(transport?.orgId, spaceId ?? null, packageAuthoring),
-    queryFn: () => fetchChatCommands(transport!, spaceId, packageAuthoring),
+    queryKey: chatCommandsQueryKey(transport?.orgId, spaceId ?? null),
+    queryFn: () => fetchChatCommands(transport!, spaceId),
     // The route's gate: a space where the chat acts (`can` reads only those). A reader has none.
     enabled: wanted && !!transport && can("chat:write"),
     staleTime: COMMANDS_STALE_MS,

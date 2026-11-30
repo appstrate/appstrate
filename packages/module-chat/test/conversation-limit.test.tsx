@@ -415,10 +415,7 @@ describe("the composer's limit chip", () => {
           <ConversationScopeProvider value={scope}>
             <Runtime>
               <TooltipProvider>
-                <ComposerTools
-                  transport={transportOf(() => ({ "X-Space-Id": "spc_a" }))}
-                  authorsPackages={false}
-                />
+                <ComposerTools transport={transportOf(() => ({ "X-Space-Id": "spc_a" }))} />
               </TooltipProvider>
             </Runtime>
           </ConversationScopeProvider>
@@ -476,7 +473,7 @@ describe("the tools panel's limit rows", () => {
   function entry(
     scope: ConversationScope,
     actingSpaceIds: string[],
-    body: ReactNode = <ComposerToolsPanel authorsPackages={false} />,
+    body: ReactNode = <ComposerToolsPanel />,
   ) {
     const host = testHost({
       t: (key, options) => (options ? `${key}|${String(options.name)}` : key),
@@ -580,7 +577,7 @@ describe("the composer's attach button", () => {
         <ChatTransportProvider value={transport}>
           <Runtime>
             <TooltipProvider>
-              <ComposerTools authorsPackages={false} />
+              <ComposerTools />
             </TooltipProvider>
           </Runtime>
         </ChatTransportProvider>

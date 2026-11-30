@@ -92,7 +92,7 @@ export function spaceActsInTurn(
   });
 }
 
-/** Creating packages from the chat: the composer's authoring switch and the shell's access row. */
+/** Creating packages from the chat: the shell's access row. */
 export function canAuthorPackages(has: (permission: string) => boolean): boolean {
   return has("chat:write") && turnCapabilities(has, []).authorsPackages;
 }

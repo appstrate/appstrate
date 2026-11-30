@@ -14,8 +14,7 @@
  */
 
 import { useTranslation } from "react-i18next";
-import { BotOffIcon, CheckIcon, EyeIcon, ShieldIcon, XIcon } from "lucide-react";
-import { usePackageAuthoringEnabled } from "@appstrate/module-chat/package-authoring";
+import { CheckIcon, EyeIcon, ShieldIcon, XIcon } from "lucide-react";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 import { cn } from "@appstrate/ui/cn";
@@ -58,7 +57,6 @@ export function ChatAccessSummary({
   const { on: overview } = useOverviewMode();
   const { data: spaces } = useSpaces();
   const persona = useViewAs();
-  const authoring = usePackageAuthoringEnabled();
 
   // A verdict on a set still in flight reads as a denial: hold the box.
   if (!ready || orgRole === null || conversation === undefined) {
@@ -79,7 +77,6 @@ export function ChatAccessSummary({
     spaces: conversation?.restricted
       ? limitedGrants(acting, conversation.spaceId, orgPermissions ?? [])
       : acting,
-    authoring,
   });
   const RoleIcon = persona ? EyeIcon : ShieldIcon;
 
@@ -132,35 +129,23 @@ export function ChatCapabilityList({
   return (
     <ul className="flex flex-col gap-1">
       {capabilities.map((capability) => {
-        const off = capability.verdict === "off";
         const granted = capability.verdict === "granted";
         return (
           <li key={capability.id} className="flex items-center gap-2 text-xs">
-            {off ? (
-              <BotOffIcon aria-hidden="true" className="text-muted-foreground size-3.5 shrink-0" />
-            ) : granted ? (
+            {granted ? (
               <CheckIcon aria-hidden="true" className="text-success size-3.5 shrink-0" />
             ) : (
               <XIcon aria-hidden="true" className="text-muted-foreground/60 size-3.5 shrink-0" />
             )}
             <span
-              className={cn(
-                off
-                  ? "text-muted-foreground"
-                  : granted
-                    ? "text-foreground"
-                    : "text-muted-foreground line-through",
-              )}
+              className={cn(granted ? "text-foreground" : "text-muted-foreground line-through")}
             >
               {t(`chat:${capability.labelKey}`)}
-              {off && ` (${t("chat:access.turnedOff")})`}
             </span>
-            {!off && (
-              <span className="sr-only">
-                {", "}
-                {t(granted ? "chat:access.granted" : "chat:access.denied")}
-              </span>
-            )}
+            <span className="sr-only">
+              {", "}
+              {t(granted ? "chat:access.granted" : "chat:access.denied")}
+            </span>
             {namesSpaces && granted && <GrantingSpaces spaceIds={capability.spaceIds} />}
           </li>
         );

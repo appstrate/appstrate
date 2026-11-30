@@ -692,7 +692,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "List the composer's commands",
       description:
-        "The skills a conversation can pin and the agents the caller can launch, read as an MCP client reads the platform server (`skills/list`, `prompts/list`) with the caller's own permissions: in every space the caller can act in, or, with `?spaceId=`, in that space alone (a conversation limited to it). An agent is launched by a user message carrying a `data-agent-prompt` part (see `streamChat`). A failed read is named in `unavailable` alongside the successful lists; a server that cannot be reached is a 502. Rate limited (60/min per caller). Ignores `X-Space-Id`; admitted when the acting set is not empty. A credential confined to spaces is refused (403).",
+        "The skills a conversation can pin and the agents the caller can launch, read as an MCP client reads the platform server (`skills/list`, `prompts/list`) with the caller's own permissions: in every space the caller can act in, or, with `?spaceId=`, in that space alone (a conversation limited to it). With `skills:write`, a skill is listed at the caller's draft when there is one (the definition a turn injects); without it, at its published version, and a skill with no published version is not listed. An agent is launched by a user message carrying a `data-agent-prompt` part (see `streamChat`). A failed read is named in `unavailable` alongside the successful lists; a server that cannot be reached is a 502. Rate limited (60/min per caller). Ignores `X-Space-Id`; admitted when the acting set is not empty. A credential confined to spaces is refused (403).",
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         {
@@ -701,13 +701,6 @@ export const chatPaths = {
           description:
             "Read the commands in this space alone; it must be a space the caller can act in (else a 400 naming `spaceId`).",
           schema: { type: "string" },
-        },
-        {
-          name: "package_authoring",
-          in: "query",
-          description:
-            "The composer's package-authoring switch, as `streamChat` takes it in its body; absent = on. On, with `skills:write`, a skill is listed at the caller's draft when there is one (the definition a turn injects); off, at its published version, and a skill with no published version is not listed.",
-          schema: { type: "boolean" },
         },
       ],
       responses: {
@@ -778,11 +771,6 @@ export const chatPaths = {
                     "Limits a conversation this turn creates to its origin space; needs `spaceId` (else a 400 naming the field). Ignored for an existing conversation.",
                 },
                 generation: { $ref: "#/components/schemas/ModelGenerationSettings" },
-                package_authoring: {
-                  type: "boolean",
-                  description:
-                    "Lets the assistant author packages of every type this turn (create, import, edit; for an agent, also compose one inline); absent = on. Narrows the caller's own grants, never widens them.",
-                },
                 inline_runs_use_chat_model: {
                   type: "boolean",
                   description:

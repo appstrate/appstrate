@@ -45,25 +45,15 @@ const commands = {
 describe("fetchChatCommands", () => {
   it("GETs the chat route without a space and parses what it serves", async () => {
     const request = requestAnswering(() => Response.json(commands));
-    expect(await fetchChatCommands(transportOver(request), undefined, true)).toEqual(commands);
-    expect(request.calls.map((c) => c.path)).toEqual([
-      "/api/orgs/org_1/chat/commands?package_authoring=true",
-    ]);
-  });
-
-  it("passes the composer's authoring switch, so drafts are listed by the turn's rule", async () => {
-    const request = requestAnswering(() => Response.json(commands));
-    await fetchChatCommands(transportOver(request), undefined, false);
-    expect(request.calls.map((c) => c.path)).toEqual([
-      "/api/orgs/org_1/chat/commands?package_authoring=false",
-    ]);
+    expect(await fetchChatCommands(transportOver(request), undefined)).toEqual(commands);
+    expect(request.calls.map((c) => c.path)).toEqual(["/api/orgs/org_1/chat/commands"]);
   });
 
   it("names the origin space of a limited conversation", async () => {
     const request = requestAnswering(() => Response.json(commands));
-    await fetchChatCommands(transportOver(request), "spc_a", true);
+    await fetchChatCommands(transportOver(request), "spc_a");
     expect(request.calls.map((c) => c.path)).toEqual([
-      "/api/orgs/org_1/chat/commands?spaceId=spc_a&package_authoring=true",
+      "/api/orgs/org_1/chat/commands?spaceId=spc_a",
     ]);
   });
 
@@ -118,11 +108,11 @@ describe("useChatCommands", () => {
   it("reads for the acting set unless the conversation is limited to its origin space", () => {
     expect(request(writer, { originSpaceId: "spc_a", restricted: false })).toEqual({
       fetches: true,
-      key: ["packages", "chat-commands", "org_1", null, true],
+      key: ["packages", "chat-commands", "org_1", null],
     });
     expect(request(writer, { originSpaceId: "spc_a", restricted: true })).toEqual({
       fetches: true,
-      key: ["packages", "chat-commands", "org_1", "spc_a", true],
+      key: ["packages", "chat-commands", "org_1", "spc_a"],
     });
   });
 
@@ -164,7 +154,7 @@ describe("useKnownAgent", () => {
   /** The entry `agentRef` reads, as `space:first integration`, or `none`. */
   function known(agentRef: AgentRef): string {
     const qc = new QueryClient();
-    qc.setQueryData(["packages", "chat-commands", undefined, null, true], installs);
+    qc.setQueryData(["packages", "chat-commands", undefined, null], installs);
     const html = renderToStaticMarkup(
       <QueryClientProvider client={qc}>
         <ChatHostProvider value={testHost()}>

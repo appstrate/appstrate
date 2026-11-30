@@ -44,7 +44,7 @@ import {
   AGENT_PACKAGES_BUCKET,
   versionZipKey,
 } from "../../../src/services/package-storage-keys.ts";
-// By path, as `chat-package-authoring-ceiling.test.ts` does: the minting secret is
+// By path, as `chat-skill-discovery-ceiling.test.ts` does: the minting secret is
 // process-local to the module instance whose auth strategy the app registered.
 import { mintMcpLoopbackToken } from "../../../../../packages/module-chat/src/loopback-auth.ts";
 import { turnPermissions } from "../../../../../packages/module-chat/src/turn-permissions.ts";
@@ -201,7 +201,7 @@ async function discoveryOffTurnPermissions(): Promise<string[]> {
   const { data } = (await listed.json()) as { data: Array<{ id: string; permissions: string[] }> };
   const resolved = data.find((space) => space.id === owner.defaultSpaceId)!.permissions;
   expect(resolved).toContain("skills:read");
-  return turnPermissions(resolved, { authoring: false, skillDiscovery: false });
+  return turnPermissions(resolved, { skillDiscovery: false });
 }
 
 /** A claim entry before its space: `spaceId` overrides the space the claim is built for. */

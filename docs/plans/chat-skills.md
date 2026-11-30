@@ -39,8 +39,7 @@ version, URI, description), minus the pinned and injected ones; the model loads 
 the turn's permissions (`turnPermissions`): `read_resource` reads only injected skills, declaring or
 writing a skill is refused, and the `## Skills` section says why.
 
-**One definition per skill.** A turn works on drafts when package authoring is on and the caller
-holds `skills:write` (`turnUsesDrafts`, shared by the turn and the composer's commands): then the
+**One definition per skill.** A turn works on drafts when the caller holds `skills:write` (`turnUsesDrafts`, shared by the turn and the composer's commands): then the
 catalogue and the pins take the caller's draft when there is one, otherwise the published version.
 
 The system prompt is ONE `cache_control` block, byte-identical across turns for the same state;
@@ -104,8 +103,8 @@ if a live turn holds the conversation (answered first). Neither writes anything.
 
 ## UI
 
-The skills panel and the `/` menu both read `GET /api/orgs/{orgId}/chat/commands` (with
-`package_authoring`), so neither offers a definition the turn would not inject. The panel mounts
+The skills panel and the `/` menu both read `GET /api/orgs/{orgId}/chat/commands`, whose drafts
+follow the turn's rule (`skills:write`), so neither offers a definition the turn would not inject. The panel mounts
 when `canPinSkills` holds (`chat:write` ∧ `skills:read`) and the session read succeeded. It has one
 checkbox per skill, checked for a pin only, each row loaded or not loaded with its reason, one
 footer line for changes pending until the next message, one uncheck hint, the discovery switch, and

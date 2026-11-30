@@ -72,7 +72,7 @@ async function discoveryOffTurn(
   granted: string[],
   orgRole: "owner" | "guest",
 ) {
-  const permissions = turnPermissions(granted, { authoring: true, skillDiscovery: false });
+  const permissions = turnPermissions(granted, { skillDiscovery: false });
   const block = await buildCallerContextBlock(
     { get: (key: string) => ({ orgRole })[key as "orgRole"] } as never,
     {
@@ -292,10 +292,17 @@ describe("`read_resource` in a discovery turn, over the turn's own bearer", () =
   };
 
   /** The Pi tools of a discovery turn by the owner, its bearer minted from the turn's set. */
-  async function discoveryTurn(authoring: boolean) {
+  async function discoveryTurn(writesSkills: boolean) {
     const permissions = turnPermissions(
-      ["chat:read", "chat:write", "mcp:read", "mcp:invoke", "skills:read", "skills:write"],
-      { authoring, skillDiscovery: true },
+      [
+        "chat:read",
+        "chat:write",
+        "mcp:read",
+        "mcp:invoke",
+        "skills:read",
+        ...(writesSkills ? ["skills:write"] : []),
+      ],
+      { skillDiscovery: true },
     );
     const turn = await buildPlatformMcpTools({
       url: platformMcpUrl("http://localhost", owner.orgId),
@@ -343,13 +350,13 @@ describe("`read_resource` in a discovery turn, over the turn's own bearer", () =
 
   it("reads a draft only for a turn that may read it", async () => {
     const draftUri = `skill://${owner.defaultSpaceId}/injectedread/tone@draft/tone/SKILL.md`;
-    const authoring = await discoveryTurn(true);
+    const writer = await discoveryTurn(true);
     try {
-      expect(await authoring.call("read_resource", { uri: draftUri })).toContain("Draft body.");
+      expect(await writer.call("read_resource", { uri: draftUri })).toContain("Draft body.");
     } finally {
-      await authoring.turn.close();
+      await writer.turn.close();
     }
-    // Authoring off: the turn holds no package write, so it cannot read the draft.
+    // A reader: the turn holds no `skills:write`, so it cannot read the draft.
     const reading = await discoveryTurn(false);
     try {
       const refused = await reading.call("read_resource", { uri: draftUri }).then(

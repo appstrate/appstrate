@@ -8,7 +8,6 @@
 import { bindActivityAutoOpenUser } from "./activity-auto-open-store.ts";
 import { bindContextAllSpacesUser } from "./context-all-spaces-store.ts";
 import { bindInlineRunModelUser } from "./inline-run-model-store.ts";
-import { bindPackageAuthoringUser } from "./package-authoring-store.ts";
 
 export {
   setActivityAutoOpenEnabled,
@@ -16,7 +15,6 @@ export {
 } from "./activity-auto-open-store.ts";
 
 export function bindChatPreferencesUser(userId: string | null): void {
-  bindPackageAuthoringUser(userId);
   bindInlineRunModelUser(userId);
   bindContextAllSpacesUser(userId);
   bindActivityAutoOpenUser(userId);

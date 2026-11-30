@@ -26,26 +26,21 @@ const INTEGRATION_ACTIVATE_PERMISSION = spacePackagePermission("integration", "a
 
 /**
  * A caller holding exactly `permissions` in the one space the chat acts in, shaped by `space`
- * (`null`: it acts in none), agent authoring on unless said.
+ * (`null`: it acts in none).
  */
-function context(
-  permissions: string[],
-  space: Partial<SpaceGrant> | null = {},
-  authoring = true,
-): ChatAccessContext {
+function context(permissions: string[], space: Partial<SpaceGrant> | null = {}): ChatAccessContext {
   return {
     spaces:
       space === null
         ? []
         : [{ id: "spc_1", permissions, personal: false, access: "member", ...space }],
-    authoring,
   };
 }
 
 /** Every row id, in declaration order. */
 const ROW_IDS = resolveChatCapabilities(context([])).map((c) => c.id);
 
-/** Whether each row is granted: with authoring on, a row is either granted or denied. */
+/** Whether each row is granted. */
 function verdicts(ctx: ChatAccessContext): Record<string, boolean> {
   return Object.fromEntries(
     resolveChatCapabilities(ctx).map((c) => [c.id, c.verdict === "granted"]),
@@ -162,30 +157,6 @@ describe("each row's own permission", () => {
   });
 });
 
-describe("the package-authoring switch", () => {
-  function verdictOf(ctx: ChatAccessContext, id: string) {
-    return resolveChatCapabilities(ctx).find((c) => c.id === id)?.verdict;
-  }
-
-  it("turns off a held `createPackages` row, and only while it is off", () => {
-    expect(verdictOf(context(EVERYTHING, {}, false), "createPackages")).toBe("off");
-    expect(verdictOf(context(EVERYTHING, {}, true), "createPackages")).toBe("granted");
-  });
-
-  it("leaves a row the caller does not hold denied, not off", () => {
-    const without = EVERYTHING.filter((p) => !PACKAGE_WRITES.includes(p));
-    expect(verdictOf(context(without, {}, false), "createPackages")).toBe("denied");
-  });
-
-  it("never turns off another row", () => {
-    const others = resolveChatCapabilities(context(EVERYTHING, {}, false)).filter(
-      (c) => c.id !== "createPackages",
-    );
-    expect(others.length).toBe(ROW_IDS.length - 1);
-    for (const c of others) expect(c.verdict).toBe("granted");
-  });
-});
-
 describe("seeing runs", () => {
   it("is granted by either run-read permission", () => {
     // `read-all` is the WIDER of the two and implies `read` (RBAC spec §3.4).
@@ -218,7 +189,7 @@ describe("creating an agent", () => {
     // calling `invoke_operation`, so a turn without it holds a grant it can
     // never use — and the server persona drops the authoring half for the same
     // reason. A row keyed on `agents:write` alone would show a granted chip
-    // whose act is unreachable, and hide the composer's toggle behind it.
+    // whose act is unreachable.
     expect(verdicts(context(["chat:write", "mcp:read", "agents:write"])).createPackages).toBe(
       false,
     );
@@ -259,9 +230,8 @@ describe("activating an integration", () => {
       id: "spc_a",
       permissions: [...CONVERSES, INTEGRATION_ACTIVATE_PERMISSION],
     };
-    const ctx = { authoring: true };
-    expect(verdicts({ ...ctx, spaces: [refused] }).activateIntegrations).toBe(false);
-    expect(verdicts({ ...ctx, spaces: [refused, allowed] }).activateIntegrations).toBe(true);
+    expect(verdicts({ spaces: [refused] }).activateIntegrations).toBe(false);
+    expect(verdicts({ spaces: [refused, allowed] }).activateIntegrations).toBe(true);
   });
 
   it("is granted in the caller's PERSONAL space WITHOUT that permission", () => {
@@ -369,7 +339,6 @@ describe("the spaces granting each row", () => {
         team("spc_a", ["chat:write", "runs:read", "files:read"]),
         team("spc_b", ["chat:write", "files:read", "schedules:write"]),
       ],
-      authoring: true,
     };
     const spaces = spacesOf(ctx);
     expect(spaces.readRuns).toEqual(["spc_a"]);
@@ -393,7 +362,6 @@ describe("the spaces granting each row", () => {
         team("spc_a", ["chat:write", "agents:run"]),
         team("spc_b", ["chat:write", "runs:read"]),
       ],
-      authoring: true,
     };
     expect(spacesOf(ctx).runAgents).toEqual([]);
     expect(spacesOf(ctx).readRuns).toEqual(["spc_b"]);
@@ -402,7 +370,6 @@ describe("the spaces granting each row", () => {
   it("names nothing for a space where the caller may not write to the chat", () => {
     const ctx: ChatAccessContext = {
       spaces: [team("spc_a", ["chat:write", "files:read"]), team("spc_b", ["files:read"])],
-      authoring: true,
     };
     expect(spacesOf(ctx).browseFiles).toEqual(["spc_a"]);
   });

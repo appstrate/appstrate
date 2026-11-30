@@ -36,7 +36,7 @@ export interface ConversationCreation {
 }
 
 /**
- * The body of a turn: the messages, the generation settings, the authoring switch and, on the
+ * The body of a turn: the messages, the generation settings, the composer switches and, on the
  * turn that creates the conversation, its origin space, limit and skills (`creation`, `skills`;
  * the server ignores them for an existing conversation, whose skills change by PATCH).
  */
@@ -45,7 +45,6 @@ export function turnBody(args: {
   id: string;
   messages: UIMessage[];
   generation: ModelGenerationSettings;
-  packageAuthoring: boolean;
   inlineRunsUseChatModel: boolean;
   /** Details every space of the turn in its context; sent only when on. */
   contextAllSpaces: boolean;
@@ -57,7 +56,6 @@ export function turnBody(args: {
     id,
     messages,
     generation,
-    packageAuthoring,
     inlineRunsUseChatModel,
     contextAllSpaces,
     skills,
@@ -68,7 +66,6 @@ export function turnBody(args: {
     id,
     messages,
     generation,
-    package_authoring: packageAuthoring,
     inline_runs_use_chat_model: inlineRunsUseChatModel,
     ...(contextAllSpaces && { context_all_spaces: true }),
     ...creation,

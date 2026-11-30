@@ -1,40 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { PACKAGE_WRITE_PERMISSIONS, type OrgLevelPermission } from "@appstrate/core/permissions";
+import type { OrgLevelPermission } from "@appstrate/core/permissions";
 
 /**
- * The permissions a chat turn acts with: the caller's own, minus the write on
- * every package type when package authoring is off, and minus every `skills:*`
+ * The permissions a chat turn acts with: the caller's own, minus every `skills:*`
  * when skill discovery is off. The turn's MCP loopback token is minted from this
- * set, so the platform's existing guards refuse creating, editing or importing
- * any package and composing an inline agent (which needs `agents:write` AND
- * `agents:run`), and with discovery off any skill
+ * set, so with discovery off the platform's existing guards refuse any skill
  * act: listing, loading, declaring — and writing, whose response echoes the
  * `SKILL.md`. The pinned skills reach the model injected, read with the caller's
- * own authority. The switches only narrow the caller's grants, never widen them.
+ * own authority. The switch only narrows the caller's grants, never widens them.
  */
-const WRITES: ReadonlySet<string> = new Set(PACKAGE_WRITE_PERMISSIONS);
-
 export function turnPermissions(
   permissions: Iterable<string>,
-  opts: { authoring: boolean; skillDiscovery: boolean },
+  opts: { skillDiscovery: boolean },
 ): string[] {
   return [...permissions].filter(
-    (permission) =>
-      !(!opts.authoring && WRITES.has(permission)) &&
-      !(!opts.skillDiscovery && permission.startsWith("skills:")),
+    (permission) => opts.skillDiscovery || !permission.startsWith("skills:"),
   );
 }
 
 /**
- * Whether a turn (and the composer's commands) works on drafts: authoring on and `skills:write`
- * held. Every skill it lists, injects or pins is then the caller's draft when one exists.
+ * Whether a turn (and the composer's commands) works on drafts: `skills:write` held. Every skill
+ * it lists, injects or pins is then the caller's draft when one exists.
  */
-export function turnUsesDrafts(
-  callerPermissions: ReadonlySet<string>,
-  authoring: boolean,
-): boolean {
-  return authoring && callerPermissions.has("skills:write");
+export function turnUsesDrafts(callerPermissions: ReadonlySet<string>): boolean {
+  return callerPermissions.has("skills:write");
 }
 
 /**

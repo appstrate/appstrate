@@ -16,7 +16,6 @@ import {
   CpuIcon,
   LayersIcon,
   MapPinIcon,
-  PackageIcon,
   PaperclipIcon,
   PlusIcon,
   SettingsIcon,
@@ -42,7 +41,6 @@ import {
 import { ComposerToolsPanel } from "./composer-tools-panel.tsx";
 import { useConversationSkillsContext } from "./use-conversation-skills.ts";
 import { useConversationScope, useSpaceName } from "./conversation-scope.ts";
-import { setPackageAuthoringEnabled } from "./package-authoring-store.ts";
 import { setInlineRunModelEnabled } from "./inline-run-model-store.ts";
 import { setContextAllSpacesEnabled } from "./context-all-spaces-store.ts";
 import { useChatHost } from "./runtime-context.ts";
@@ -53,16 +51,11 @@ import { COMPOSER_BUTTON_CLASS } from "./touch-targets.ts";
 
 const COMPOSER_TOOL_CLASS = cn(COMPOSER_BUTTON_CLASS, "text-muted-foreground");
 
-export interface ComposerToolsProps {
-  /** The caller may author packages: the creation-mode switch is offered. */
-  authorsPackages: boolean;
-}
-
-export function ComposerTools({ authorsPackages }: ComposerToolsProps) {
+export function ComposerTools() {
   const { t } = useChatHost();
   const panel = useComposerPanel();
   const heading = useComposerPanelHeading();
-  const departures = useComposerDepartures(authorsPackages);
+  const departures = useComposerDepartures();
   const titleId = useId();
   const plus = useRef<HTMLButtonElement>(null);
   return (
@@ -128,7 +121,7 @@ export function ComposerTools({ authorsPackages }: ComposerToolsProps) {
           </p>
         </MenuHeading>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-1">
-          <ComposerToolsPanel authorsPackages={authorsPackages} />
+          <ComposerToolsPanel />
         </div>
       </PopoverContent>
     </Popover>
@@ -147,21 +140,6 @@ function DepartureChip({
   const conversation = useConversationSkillsContext();
   const scope = useConversationScope();
   const origin = useSpaceName(scope.originSpaceId);
-  if (departure === "creationOff")
-    return (
-      <RemovableChip
-        icon={<PackageIcon />}
-        open={{
-          onClick: onOpen,
-          label: t("composer.creationOff"),
-          testId: "composer-creation-chip",
-        }}
-        removeLabel={t("composer.creationOff.undo")}
-        onRemove={() => setPackageAuthoringEnabled(true)}
-      >
-        {t("composer.creationOff")}
-      </RemovableChip>
-    );
   if (departure === "inlineRunModel")
     return (
       <RemovableChip

@@ -32,7 +32,6 @@ import { mintMcpLoopbackToken } from "../src/loopback-auth.ts";
 import { platformMcpUrl } from "../src/platform-mcp.ts";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
 import { platformMcpSurfaceKey } from "../src/pi-chat/mcp-surface-cache.ts";
-import { turnPermissions } from "../src/turn-permissions.ts";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { spaces } from "@appstrate/db/schema";
@@ -207,7 +206,7 @@ describe("platform MCP surface key purity", () => {
     const withAuthoring = await handshake(caller, grant);
     const withoutAuthoring = await handshake(
       caller,
-      turnPermissions(grant, { authoring: false, skillDiscovery: true }),
+      grant.filter((permission) => permission !== "agents:write"),
     );
     expect(withoutAuthoring.key).not.toBe(withAuthoring.key);
     expect(withoutAuthoring.instructions).not.toBe(withAuthoring.instructions);

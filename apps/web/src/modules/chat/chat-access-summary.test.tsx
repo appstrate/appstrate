@@ -322,24 +322,4 @@ describe("the capability list", () => {
     expect(items[1]).not.toContain(granted);
     expect(items[1]!.indexOf(schedule)).toBeLessThan(items[1]!.indexOf(denied));
   });
-
-  it("marks a row the composer switch turns off, without calling it refused", () => {
-    const create = (verdict: "granted" | "off") => [
-      {
-        id: "createPackages",
-        labelKey: "access.capability.createPackages",
-        held: () => true,
-        verdict,
-        spaceIds: ["spc_a"],
-      },
-    ];
-    const html = render(<ChatCapabilityList capabilities={create("off")} />);
-    expect(html).toContain(i18n.t("chat:access.turnedOff"));
-    expect(html).not.toContain(i18n.t("chat:access.denied"));
-    expect(html).not.toContain("line-through");
-
-    const on = render(<ChatCapabilityList capabilities={create("granted")} />);
-    expect(on).not.toContain(i18n.t("chat:access.turnedOff"));
-    expect(on).toContain(i18n.t("chat:access.granted"));
-  });
 });

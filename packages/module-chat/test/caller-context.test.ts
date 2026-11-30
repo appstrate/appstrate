@@ -58,7 +58,7 @@ const BUILDER = [
 ];
 /** The same caller without any `skills:*`. */
 const WITHOUT_SKILLS = BUILDER.filter((permission) => !permission.startsWith("skills:"));
-/** The same caller with the authoring toggle off (or a persona without it). */
+/** The same caller without `agents:write` (a persona that does not author agents). */
 const NO_AUTHORING = BUILDER.filter((permission) => permission !== "agents:write");
 
 /** The one space the builder reaches, with the grants that make it part of the acting set. */

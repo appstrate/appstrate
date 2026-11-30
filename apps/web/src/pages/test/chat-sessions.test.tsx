@@ -215,7 +215,7 @@ describe("chat run line", () => {
   /** The line under a commands cache holding `agents`, keyed as `useChatCommands` reads it outside a transport. */
   const card = (packageId: string | undefined, phase: "running" | "error" = "running") => {
     const qc = new QueryClient();
-    qc.setQueryData(["packages", "chat-commands", undefined, null, true], {
+    qc.setQueryData(["packages", "chat-commands", undefined, null], {
       skills: [],
       agents: [agent],
     });

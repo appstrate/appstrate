@@ -14,9 +14,9 @@ import {
 } from "../src/ui/inline-run-model-store.ts";
 import { bindChatPreferencesUser } from "../src/ui/preferences.ts";
 import {
-  getPackageAuthoringEnabled,
-  setPackageAuthoringEnabled,
-} from "../src/ui/package-authoring-store.ts";
+  getContextAllSpacesEnabled,
+  setContextAllSpacesEnabled,
+} from "../src/ui/context-all-spaces-store.ts";
 
 /** This runner has no `localStorage`; a Map-backed one stands in. */
 function installStorage(): Map<string, string> {
@@ -35,7 +35,7 @@ beforeEach(() => bindChatPreferencesUser(null));
 afterEach(() => {
   bindChatPreferencesUser(null);
   setInlineRunModelEnabled(false);
-  setPackageAuthoringEnabled(true);
+  setContextAllSpacesEnabled(true);
   delete (globalThis as { localStorage?: unknown }).localStorage;
 });
 
@@ -68,11 +68,11 @@ describe("the inline-run model preference", () => {
   it("is bound with the other composer preferences in one call", () => {
     const data = installStorage();
     data.set("appstrate:chat:inlineRunModel:usr_a", "on");
-    data.set("appstrate:chat:packageAuthoring:usr_a", "off");
+    data.set("appstrate:chat:contextAllSpaces:usr_a", "off");
 
     bindChatPreferencesUser("usr_a");
 
     expect(getInlineRunModelEnabled()).toBe(true);
-    expect(getPackageAuthoringEnabled()).toBe(false);
+    expect(getContextAllSpacesEnabled()).toBe(false);
   });
 });

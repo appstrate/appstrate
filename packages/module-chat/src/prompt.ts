@@ -377,7 +377,7 @@ type CallerContextOpts = {
   restricted: boolean;
   /** The spaces of the turn, each with the acts the turn holds there. */
   spaces: readonly ContextSpace[];
-  /** The TURN's set (post-`turnPermissions`): the authoring toggle narrows it. */
+  /** The TURN's set (post-`turnPermissions`): skill discovery off narrows it. */
   permissions: readonly string[];
   skills: ChatSkillSelection;
   /** The skills the turn's user messages cite (`citedSkills`), injected after the pins. */
@@ -466,7 +466,7 @@ export function formatCallerContext(
   // What the spaces it depends on hold (`buildCallerContextBlock`): the conversation's recorded spaces,
   // the caller's personal space, and every space once the user asked for them all.
   if (opts.spaceDetails) lines.push("", opts.spaceDetails);
-  // Rendered whatever the authoring grant: the chat uses skills for itself.
+  // Rendered whatever the package-write grants: the chat uses skills for itself.
   if (skillSection) lines.push("", skillSection);
   // The recent runs are never rendered: they rewrite themselves on every launch, busting the system
   // prompt's single cache breakpoint. The model reads them with the tools, for the space concerned.
