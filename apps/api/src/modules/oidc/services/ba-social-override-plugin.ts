@@ -33,9 +33,9 @@
  * case the getters fall through to env — which, for a space-level client
  * that hasn't configured the provider, will be empty. The provider factory's
  * own `CLIENT_ID_AND_SECRET_REQUIRED` guard then rejects the request — but
- * that path should never execute because the login page's feature-flag
- * gating (`features.socialGoogle` / `features.socialGithub`) prevents the
- * button from being rendered in the first place.
+ * that path should never execute because the login page renders a
+ * button only for the providers in its `socialProviders` context, which for
+ * a space-level client are the ones the space configured.
  */
 
 import { APIError, createAuthMiddleware } from "better-auth/api";

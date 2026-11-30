@@ -110,7 +110,7 @@ import {
   resolveOrCreateEndUser,
   loadSpaceById,
 } from "./services/enduser-mapping.ts";
-import { getEnv } from "@appstrate/env";
+import { envSocialProviders, getEnv } from "@appstrate/env";
 import { renderLoginPage } from "./pages/login.ts";
 import { renderRegisterPage } from "./pages/register.ts";
 import { renderMagicLinkPage } from "./pages/magic-link.ts";
@@ -125,7 +125,7 @@ import {
   renderActivateConsentPage,
   renderActivateResultPage,
 } from "./pages/activate.ts";
-import { SOCIAL_SIGN_IN_SCRIPT } from "./pages/social-sign-in-script.ts";
+import { SOCIAL_SIGN_IN_SCRIPT, type SocialProviderFlags } from "./pages/social-sign-in-script.ts";
 import { LOGIN_EXPIRY_SCRIPT } from "./pages/login-expiry-script.ts";
 import { oauthClient, deviceCode } from "@appstrate/db/schema";
 
@@ -257,12 +257,7 @@ interface PageContext {
   client: OAuthClientRecord;
   branding: Awaited<ReturnType<typeof resolveBrandingForClient>>;
   csrfToken: string;
-  features: {
-    smtp: boolean;
-    socialGoogle: boolean;
-    socialGithub: boolean;
-    socialMicrosoft: boolean;
-  };
+  features: { smtp: boolean };
   smtp: ResolvedSmtpConfig | null;
   /**
    * Per-client social-provider availability, passed verbatim to
@@ -273,7 +268,7 @@ interface PageContext {
    * authenticate against the platform's own shared OAuth App. Microsoft is
    * platform-level only (env pair): `level=space` clients never get it.
    */
-  socialProviders: { google: boolean; github: boolean; microsoft: boolean };
+  socialProviders: SocialProviderFlags;
 }
 
 /**
@@ -341,9 +336,7 @@ async function loadPageContext(
   // disabled for this flow; a space-level client does NOT fall through to the
   // instance transport.
   let smtp: Awaited<ReturnType<typeof resolveSmtpForClient>>;
-  let socialGoogle: boolean;
-  let socialGithub: boolean;
-  let socialMicrosoft = false;
+  let socialProviders: PageContext["socialProviders"];
   try {
     smtp = await resolveSmtpForClient(record);
     // Space clients read their own provider rows; org/instance ones the platform's env pair.
@@ -352,13 +345,9 @@ async function loadPageContext(
         resolveSocialProviderForClient(record, "google"),
         resolveSocialProviderForClient(record, "github"),
       ]);
-      socialGoogle = !!g;
-      socialGithub = !!gh;
+      socialProviders = { google: !!g, github: !!gh, microsoft: false };
     } else {
-      const env = getEnv();
-      socialGoogle = !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
-      socialGithub = !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
-      socialMicrosoft = !!(env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET);
+      socialProviders = envSocialProviders(getEnv());
     }
   } catch (err) {
     // A browser page, not a JSON client: the 503 of a key missing from the keyring as a page.
@@ -381,9 +370,9 @@ async function loadPageContext(
       client: record,
       branding: await resolveBrandingForClient(record),
       csrfToken: issueCsrfToken(c),
-      features: { smtp: !!smtp, socialGoogle, socialGithub, socialMicrosoft },
+      features: { smtp: !!smtp },
       smtp,
-      socialProviders: { google: socialGoogle, github: socialGithub, microsoft: socialMicrosoft },
+      socialProviders,
     },
   };
 }

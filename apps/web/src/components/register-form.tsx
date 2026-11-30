@@ -13,6 +13,7 @@ import { useTheme } from "../stores/theme-store";
 import { useAuth } from "../hooks/use-auth";
 import { useAppConfig } from "../hooks/use-app-config";
 import { SocialSignInButton } from "./social-sign-in-button";
+import { enabledSocialProviders } from "../lib/social-providers";
 import { EmailField, PasswordField } from "./auth-fields";
 import { AuthLink } from "./auth-message";
 import { LegalFooter } from "./legal-footer";
@@ -107,7 +108,7 @@ export function RegisterForm({
   const resolvedHeader = header === undefined ? defaultHeader : header;
   const resolvedFooter = footer === undefined ? defaultFooter : footer;
 
-  const hasSocialAuth = features.googleAuth || features.githubAuth || features.microsoftAuth;
+  const socialProviders = enabledSocialProviders(features);
 
   return (
     <div className={cn("flex flex-col gap-6", className)} {...props}>
@@ -150,7 +151,7 @@ export function RegisterForm({
         <PendingButton size="lg" className="w-full" type="submit" pending={isSubmitting}>
           {t("login.signup")}
         </PendingButton>
-        {hasSocialAuth && (
+        {socialProviders.length > 0 && (
           <>
             <div className="after:border-border relative text-center text-sm after:absolute after:inset-0 after:top-1/2 after:z-0 after:flex after:items-center after:border-t">
               <span className="bg-background text-muted-foreground relative z-10 px-2">
@@ -158,15 +159,13 @@ export function RegisterForm({
               </span>
             </div>
             <div className="flex flex-col gap-2">
-              {features.googleAuth && (
-                <SocialSignInButton provider="google" callbackURL={socialCallbackURL} />
-              )}
-              {features.githubAuth && (
-                <SocialSignInButton provider="github" callbackURL={socialCallbackURL} />
-              )}
-              {features.microsoftAuth && (
-                <SocialSignInButton provider="microsoft" callbackURL={socialCallbackURL} />
-              )}
+              {socialProviders.map((provider) => (
+                <SocialSignInButton
+                  key={provider.id}
+                  provider={provider.id}
+                  callbackURL={socialCallbackURL}
+                />
+              ))}
             </div>
           </>
         )}

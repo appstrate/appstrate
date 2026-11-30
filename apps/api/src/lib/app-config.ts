@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { getEnv } from "@appstrate/env";
+import { envSocialProviders, getEnv } from "@appstrate/env";
 import { applyModuleFeatures } from "./modules/module-loader.ts";
 import { isBootstrapTokenPending } from "./bootstrap-token.ts";
 import { getVersionInfo } from "./version.ts";
@@ -29,6 +29,7 @@ export function isSmtpConfigured(): boolean {
 // `getEnv()` after first call, so there's no measurable cost.
 export function buildAppConfig(): AppConfig {
   const env = getEnv();
+  const social = envSocialProviders(env);
   const legalTerms = env.LEGAL_TERMS_URL;
   const legalPrivacy = env.LEGAL_PRIVACY_URL;
   return {
@@ -36,9 +37,9 @@ export function buildAppConfig(): AppConfig {
       // Core platform flags only — derived from env vars owned by core.
       // Module-owned flags (webhooks, oidc, …) are merged in by
       // `applyModuleFeatures()` after load.
-      googleAuth: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
-      githubAuth: !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
-      microsoftAuth: !!(env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET),
+      googleAuth: social.google,
+      githubAuth: social.github,
+      microsoftAuth: social.microsoft,
       smtp: isSmtpConfigured(),
       // Self-hosting closed mode — flag exposed so the SPA
       // can hide signup affordances when the platform is locked down (who

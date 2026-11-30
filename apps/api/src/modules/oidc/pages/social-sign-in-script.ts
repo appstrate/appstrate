@@ -22,10 +22,11 @@
 
 import { html, raw, type RawHtml } from "./html.ts";
 
+/** Which social providers a page offers, keyed by Better Auth provider id. */
+export type SocialProviderFlags = Record<"google" | "github" | "microsoft", boolean>;
+
 interface SocialButtonsOptions {
-  google?: boolean;
-  github?: boolean;
-  microsoft?: boolean;
+  socialProviders?: SocialProviderFlags;
   /** When set, renders a "magic link" link next to the social buttons. */
   magicLinkUrl?: string | null;
 }
@@ -48,53 +49,44 @@ const MICROSOFT_ICON = raw(`<svg viewBox="0 0 23 23" width="18" height="18">
   <path fill="#FFB900" d="M12 12h10v10H12z" />
 </svg>`);
 
+/** The social buttons, in display order. */
+const SOCIAL_BUTTONS: { id: keyof SocialProviderFlags; name: string; icon: RawHtml }[] = [
+  { id: "google", name: "Google", icon: GOOGLE_ICON },
+  { id: "github", name: "GitHub", icon: GITHUB_ICON },
+  { id: "microsoft", name: "Microsoft", icon: MICROSOFT_ICON },
+];
+
 const MAGIC_LINK_ICON = raw(`<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
   <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z" />
 </svg>`);
 
 /**
- * Renders the "or / [Google] [GitHub] [Microsoft] [Magic link]" block shared by the
- * login and register pages. Returns `null` when no alternative method is
- * enabled so callers can conditionally render without wrapping.
+ * Renders the "or / [social buttons] [Magic link]" block shared by the login
+ * and register pages, followed by the helper script when a social button is
+ * present. Returns `null` when no alternative method is enabled so callers
+ * can render it unconditionally.
  *
  * Button markup is the contract consumed by `SOCIAL_SIGN_IN_SCRIPT` —
  * `<button data-social-provider="...">` must match the selector the
  * script listens on.
  */
 export function renderSocialButtons(opts: SocialButtonsOptions): RawHtml | null {
-  const google = opts.google ?? false;
-  const github = opts.github ?? false;
-  const microsoft = opts.microsoft ?? false;
+  const providers = SOCIAL_BUTTONS.filter((provider) => opts.socialProviders?.[provider.id]);
   const magicLinkUrl = opts.magicLinkUrl ?? null;
-  if (!google && !github && !microsoft && !magicLinkUrl) return null;
+  if (providers.length === 0 && !magicLinkUrl) return null;
   return html`
     <div class="divider"><span>ou</span></div>
     <div class="social-buttons">
-      ${
-        google
-          ? html`<button type="button" data-social-provider="google" class="social-btn google">
-              ${GOOGLE_ICON} Continuer avec Google
-            </button>`
-          : null
-      }
-      ${
-        github
-          ? html`<button type="button" data-social-provider="github" class="social-btn github">
-              ${GITHUB_ICON} Continuer avec GitHub
-            </button>`
-          : null
-      }
-      ${
-        microsoft
-          ? html`<button
-              type="button"
-              data-social-provider="microsoft"
-              class="social-btn microsoft"
-            >
-              ${MICROSOFT_ICON} Continuer avec Microsoft
-            </button>`
-          : null
-      }
+      ${providers.map(
+        (provider) =>
+          html`<button
+            type="button"
+            data-social-provider="${provider.id}"
+            class="social-btn ${provider.id}"
+          >
+            ${provider.icon} Continuer avec ${provider.name}
+          </button>`,
+      )}
       ${
         magicLinkUrl
           ? html`<a href="${magicLinkUrl}" class="social-btn magic-link">
@@ -103,11 +95,21 @@ export function renderSocialButtons(opts: SocialButtonsOptions): RawHtml | null 
           : null
       }
     </div>
+    ${providers.length > 0 ? SOCIAL_SIGN_IN_SCRIPT_TAG : null}
   `;
 }
 
 /** Public URL for the externalized sign-in helper script. */
 const SOCIAL_SIGN_IN_SCRIPT_PATH = "/api/oauth/assets/social-sign-in.js";
+
+/**
+ * `<script>` tag referencing the externalized helper. CSP-safe: the
+ * browser loads it from the same origin as the page, no inline code;
+ * `defer` makes its place in the markup irrelevant.
+ */
+const SOCIAL_SIGN_IN_SCRIPT_TAG = raw(
+  `<script src="${SOCIAL_SIGN_IN_SCRIPT_PATH}" defer></script>`,
+);
 
 /**
  * Source of the externalized social sign-in helper, served verbatim by
@@ -170,11 +172,3 @@ export const SOCIAL_SIGN_IN_SCRIPT = `(function () {
   });
 })();
 `;
-
-/**
- * `<script>` tag referencing the externalized helper. CSP-safe: the
- * browser loads it from the same origin as the page, no inline code.
- */
-export function renderSocialSignInScript(): RawHtml {
-  return raw(`<script src="${SOCIAL_SIGN_IN_SCRIPT_PATH}" defer></script>`);
-}

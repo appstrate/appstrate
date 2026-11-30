@@ -13,7 +13,7 @@
 
 import { html, type RawHtml } from "./html.ts";
 import { renderLayout } from "./layout.ts";
-import { renderSocialButtons, renderSocialSignInScript } from "./social-sign-in-script.ts";
+import { renderSocialButtons, type SocialProviderFlags } from "./social-sign-in-script.ts";
 import { renderExpiryWarning, renderLoginExpiryScript } from "./login-expiry-script.ts";
 import type { ResolvedSpaceBranding } from "../services/branding.ts";
 
@@ -29,7 +29,7 @@ interface LoginPageProps {
   /** Resolved branding for the owning space. */
   branding: ResolvedSpaceBranding;
   /** Available social auth providers. */
-  socialProviders?: { google?: boolean; github?: boolean; microsoft?: boolean };
+  socialProviders?: SocialProviderFlags;
   /** Whether SMTP is configured (enables forgot password + magic link). */
   smtpEnabled?: boolean;
   /**
@@ -70,7 +70,7 @@ export function renderLoginPage(props: LoginPageProps): RawHtml {
   const action = `/api/oauth/login${props.queryString}`;
   const title = `Connexion à ${props.branding.name}`;
 
-  // Social sign-in is wired client-side via `renderSocialSignInScript()`
+  // Social sign-in is wired client-side by the script `renderSocialButtons()` emits
   // — it POSTs to Better Auth's native `/api/auth/sign-in/social` the way
   // the official `authClient.signIn.social()` SDK does, so BA's signed
   // `better-auth.state` cookie flows natively without any server bridge.
@@ -81,9 +81,6 @@ export function renderLoginPage(props: LoginPageProps): RawHtml {
   // clients is blocked by the `beforeSignup` BA hook
   // (`oidcBeforeSignupGuard`).
   const allowSignup = props.allowSignup;
-  const google = props.socialProviders?.google ?? false;
-  const github = props.socialProviders?.github ?? false;
-  const microsoft = props.socialProviders?.microsoft ?? false;
   const magicLink = props.smtpEnabled ?? false;
 
   const registerUrl = `/api/oauth/register${props.queryString}`;
@@ -128,9 +125,7 @@ export function renderLoginPage(props: LoginPageProps): RawHtml {
       <button type="submit">Se connecter</button>
     </form>
     ${renderSocialButtons({
-      google,
-      github,
-      microsoft,
+      socialProviders: props.socialProviders,
       magicLinkUrl: magicLink ? magicLinkUrl : null,
     })}
     <div class="footer-links">
@@ -143,7 +138,6 @@ export function renderLoginPage(props: LoginPageProps): RawHtml {
             : null
       }
     </div>
-    ${google || github || microsoft ? renderSocialSignInScript() : null}
     ${expiryEnabled ? renderLoginExpiryScript() : null}
   `;
   return renderLayout({ branding: props.branding, title, maxWidth: 400, bodyHtml });

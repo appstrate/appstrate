@@ -14,7 +14,11 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import type { MicrosoftEntraIDProfile, MicrosoftOptions } from "better-auth/social-providers";
+import {
+  microsoft,
+  type MicrosoftEntraIDProfile,
+  type MicrosoftOptions,
+} from "better-auth/social-providers";
 import { getAuth } from "@appstrate/db/auth";
 import { useAuthEnv } from "../helpers/auth-env.ts";
 
@@ -87,11 +91,32 @@ describe("auth social provider config — Microsoft", () => {
       "idp only contains the tenant",
       { xms_edov: true, idp: "https://evil.example/00000000-0000-0000-0000-0000000000aa/" },
     ],
-    ["tid is not a GUID", { xms_edov: true, tid: "x", idp: "https://sts.windows.net/x/" }],
     ["the user signed in with Google", { xms_edov: true, idp: "google.com" }],
-    ["the account is personal", { xms_edov: true, tid: "9188040d-6c67-4c5b-b112-36a304b66dad" }],
   ])("drops the address when %s, so the sign-in is refused", (_label, claims) => {
     expect(mapProfile(claims)).toEqual({ email: undefined, emailVerified: false });
+  });
+
+  // Through Better Auth's own provider, which spreads the override over the
+  // user it decodes from the id_token: proves `email: undefined` really
+  // erases the address instead of being dropped by the spread.
+  const userInfo = async (claims: Partial<MicrosoftEntraIDProfile>) => {
+    const config = socialProviderOptions("microsoft") as MicrosoftOptions;
+    const encode = (part: object) => Buffer.from(JSON.stringify(part)).toString("base64url");
+    const idToken = `${encode({ alg: "none" })}.${encode(profile(claims))}.`;
+    return (await microsoft(config).getUserInfo({ idToken }))?.user;
+  };
+
+  it("signs in through Better Auth with the address verified", async () => {
+    expect(await userInfo({ xms_edov: true })).toMatchObject({
+      email: "ada@example.com",
+      emailVerified: true,
+    });
+  });
+
+  it("leaves Better Auth no address to sign in with when refused", async () => {
+    const user = await userInfo({ xms_edov: false });
+    expect(user?.email).toBeUndefined();
+    expect(user?.emailVerified).toBe(false);
   });
 
   it("asks for sign-in scopes only and has no id_token sign-in door", () => {

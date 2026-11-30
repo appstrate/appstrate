@@ -15,11 +15,11 @@ import { FormItem } from "@/components/app-ui/form-item";
 import { useAuth } from "../../hooks/use-auth";
 import { useAppConfig } from "../../hooks/use-app-config";
 import { client } from "../../api/client";
-import { GoogleIcon, GitHubIcon, MicrosoftIcon } from "../../components/icons";
 import { NewPasswordFields } from "../../components/auth-fields";
 import { ReauthModal } from "../../components/reauth-modal";
 import { SessionNotFreshError } from "../../lib/auth-errors";
 import { availableReauthMethods } from "../../lib/reauth-methods";
+import { enabledSocialProviders } from "../../lib/social-providers";
 import { errorMessage, toastError } from "../../lib/mutation-error";
 import { ApiError } from "../../api/errors";
 import { SettingsSkeleton } from "../../components/loading-skeletons";
@@ -39,7 +39,7 @@ function LinkedAccountsSection({
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const { features } = useAppConfig();
-  const { linkGoogle, linkGithub, linkMicrosoft, unlinkAccount } = useAuth();
+  const { linkSocial, unlinkAccount } = useAuth();
   const [unlinking, setUnlinking] = useState<string | false>(false);
   const [linking, setLinking] = useState<string | false>(false);
   // Account row id (`LinkedAccount["id"]`) awaiting a step-up re-login, not a
@@ -70,53 +70,12 @@ function LinkedAccountsSection({
     }
   };
 
-  if (!features.googleAuth && !features.githubAuth && !features.microsoftAuth) return null;
+  const socialProviders = enabledSocialProviders(features);
+  if (socialProviders.length === 0) return null;
 
-  const googleAccount = accounts?.find((a) => a.providerId === "google");
-  const githubAccount = accounts?.find((a) => a.providerId === "github");
-  const microsoftAccount = accounts?.find((a) => a.providerId === "microsoft");
   const credentialAccount = accounts?.find((a) => a.providerId === "credential");
   const totalAccounts = accounts?.length ?? 0;
   const canUnlink = totalAccounts > 1;
-
-  const socialProviders = [
-    ...(features.googleAuth
-      ? [
-          {
-            id: "google",
-            name: "Google",
-            icon: GoogleIcon,
-            account: googleAccount,
-            link: linkGoogle,
-            linkKey: "preferences.linkGoogle" as const,
-          },
-        ]
-      : []),
-    ...(features.githubAuth
-      ? [
-          {
-            id: "github",
-            name: "GitHub",
-            icon: GitHubIcon,
-            account: githubAccount,
-            link: linkGithub,
-            linkKey: "preferences.linkGithub" as const,
-          },
-        ]
-      : []),
-    ...(features.microsoftAuth
-      ? [
-          {
-            id: "microsoft",
-            name: "Microsoft",
-            icon: MicrosoftIcon,
-            account: microsoftAccount,
-            link: linkMicrosoft,
-            linkKey: "preferences.linkMicrosoft" as const,
-          },
-        ]
-      : []),
-  ];
 
   return (
     <div className="mb-6">
@@ -146,7 +105,7 @@ function LinkedAccountsSection({
           {socialProviders.map((provider) => {
             const Icon = provider.icon;
             // Bound to a local so the narrowing survives into the click handlers.
-            const account = provider.account;
+            const account = accounts.find((a) => a.providerId === provider.id);
             return account ? (
               <Card key={provider.id} className="flex items-center justify-between p-4">
                 <div className="flex items-center gap-3">
@@ -189,7 +148,7 @@ function LinkedAccountsSection({
                   onClick={async () => {
                     setLinking(provider.id);
                     try {
-                      await provider.link();
+                      await linkSocial(provider.id);
                     } finally {
                       setLinking(false);
                     }

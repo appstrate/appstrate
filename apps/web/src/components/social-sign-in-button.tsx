@@ -5,22 +5,14 @@ import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { Button } from "@appstrate/ui/components/button";
 import { useAuth } from "../hooks/use-auth";
-import { GitHubIcon, GoogleIcon, MicrosoftIcon } from "./icons";
-
-type SocialProvider = "github" | "google" | "microsoft";
-
-const PROVIDERS: Record<SocialProvider, { icon: React.ComponentType; labelKey: string }> = {
-  github: { icon: GitHubIcon, labelKey: "login.continueGithub" },
-  google: { icon: GoogleIcon, labelKey: "login.continueGoogle" },
-  microsoft: { icon: MicrosoftIcon, labelKey: "login.continueMicrosoft" },
-};
+import { SOCIAL_PROVIDERS, type SocialProviderId } from "../lib/social-providers";
 
 export function SocialSignInButton({
   provider,
   callbackURL: callbackURLProp,
   disabled,
 }: {
-  provider: SocialProvider;
+  provider: SocialProviderId;
   callbackURL?: string;
   disabled?: boolean;
 }) {
@@ -29,7 +21,7 @@ export function SocialSignInButton({
   const [searchParams] = useSearchParams();
   const [loading, setLoading] = useState(false);
 
-  const { icon: Icon, labelKey } = PROVIDERS[provider];
+  const { icon: Icon, continueKey } = SOCIAL_PROVIDERS.find((p) => p.id === provider)!;
 
   return (
     <Button
@@ -50,7 +42,7 @@ export function SocialSignInButton({
       }}
     >
       <Icon />
-      {t(labelKey)}
+      {t(continueKey)}
     </Button>
   );
 }

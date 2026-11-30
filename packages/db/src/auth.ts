@@ -20,7 +20,7 @@ import type { BeforeSignupContext, AfterSignupContext } from "@appstrate/core/mo
 import { db } from "./client.ts";
 import * as schema from "./schema/index.ts";
 import { profiles, orgInvitations, user } from "./schema/index.ts";
-import { getEnv } from "@appstrate/env";
+import { envSocialProviders, getEnv } from "@appstrate/env";
 import {
   evaluateSignupPolicy,
   evaluateUnprivilegedSignup,
@@ -705,38 +705,31 @@ function buildBasePlugins(env: ReturnType<typeof getEnv>, smtpTransport: Transpo
   ];
 }
 
-/** The tenant of personal Microsoft accounts. */
-const MICROSOFT_CONSUMER_TENANT_ID = "9188040d-6c67-4c5b-b112-36a304b66dad";
-const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * An Entra tenant admin can put ANY address in a user's `email` claim, a
  * domain the tenant does not own included ("nOAuth"). Microsoft's answer is
  * `xms_edov` (email domain owner verified), an optional ID-token claim the
- * app registration must request. It vouches for a member of the tenant only:
- * a guest (`idp` names another issuer) or a personal account is refused too,
- * whatever `xms_edov` says. A refused identity carries no email, so Better
- * Auth stops the sign-in (`email_not_found`) before creating or linking any
- * user, and the signup gate, the invitation match and account linking can all
- * trust the address of a Microsoft account that got through.
+ * app registration must request. It vouches for a member of the tenant only,
+ * so a guest (`idp` names another issuer) is refused whatever `xms_edov`
+ * says. Personal accounts never reach this point: `MICROSOFT_TENANT_ID` is
+ * `organizations` or one tenant. A refused identity carries no email, so
+ * Better Auth stops the sign-in (`email_not_found`) before creating or
+ * linking any user, and the signup gate, the invitation match and account
+ * linking can all trust the address of a Microsoft account that got through.
  */
 function mapMicrosoftProfile(
   profile: MicrosoftEntraIDProfile,
 ): { emailVerified: true } | { email: undefined; emailVerified: false } {
   // `idp` is absent for a member, or names the tenant itself, in its v1 or
   // v2 issuer form.
-  const tid = profile.tid;
   const member =
-    typeof tid === "string" &&
-    GUID.test(tid) &&
-    tid !== MICROSOFT_CONSUMER_TENANT_ID &&
-    (!profile.idp ||
-      profile.idp === `https://sts.windows.net/${tid}/` ||
-      profile.idp === `https://login.microsoftonline.com/${tid}/v2.0`);
+    !profile.idp ||
+    profile.idp === `https://sts.windows.net/${profile.tid}/` ||
+    profile.idp === `https://login.microsoftonline.com/${profile.tid}/v2.0`;
   if (member && profile.xms_edov === true) return { emailVerified: true };
   logger.warn("auth: Microsoft sign-in refused", {
     tenantId: profile.tid,
-    reason: member ? "email_domain_not_verified" : "not_a_tenant_member",
+    reason: member ? "email_domain_not_verified" : "guest_account",
   });
   return { email: undefined, emailVerified: false };
 }
@@ -772,9 +765,8 @@ function buildAuth(options: CreateAuthOptions) {
           auth: { user: env.SMTP_USER, pass: env.SMTP_PASS },
         })
     : null;
-  const googleEnvEnabled = !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
-  const githubEnvEnabled = !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
-  // Both providers are ALWAYS registered on BA so per-space credentials
+  const envSocial = envSocialProviders(env);
+  // Google and GitHub are ALWAYS registered on BA so per-space credentials
   // injected via `enterSocialOverride()` (OIDC module plugin, see
   // `apps/api/src/modules/oidc/services/ba-social-override-plugin.ts`) have a
   // live provider factory to flow through — even when the env vars are
@@ -787,8 +779,7 @@ function buildAuth(options: CreateAuthOptions) {
   // env-configured providers only: per-space social applies exclusively to
   // `level=space` OIDC clients, which have their own auth surface —
   // the instance-wide account linking flag is an env concern.
-  const microsoftEnvEnabled = !!(env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET);
-  const anySocialEnabled = googleEnvEnabled || githubEnvEnabled || microsoftEnvEnabled;
+  const anySocialEnabled = Object.values(envSocial).some(Boolean);
   const socialProviders: {
     google: { clientId: string; clientSecret: string };
     github: { clientId: string; clientSecret: string };
@@ -812,7 +803,7 @@ function buildAuth(options: CreateAuthOptions) {
     },
     // Instance-level only: no per-space override, so it is registered only
     // when configured.
-    ...(microsoftEnvEnabled && {
+    ...(envSocial.microsoft && {
       microsoft: {
         clientId: env.MICROSOFT_CLIENT_ID!,
         clientSecret: env.MICROSOFT_CLIENT_SECRET!,

@@ -780,11 +780,8 @@ export const envSchema = z
     MICROSOFT_CLIENT_ID: z.string().optional(),
     MICROSOFT_CLIENT_SECRET: z.string().optional(),
     // Entra tenant the Microsoft sign-in accepts: `organizations` (any work or
-    // school account) or one tenant's GUID. Empty (a compose forward) → default.
-    MICROSOFT_TENANT_ID: z.preprocess(
-      (v) => (v === "" ? undefined : v),
-      z.union([z.literal("organizations"), z.guid()]).default("organizations"),
-    ),
+    // school account) or one tenant's GUID.
+    MICROSOFT_TENANT_ID: z.union([z.literal("organizations"), z.guid()]).default("organizations"),
 
     // Legal URLs (optional — displayed in footer when set)
     LEGAL_TERMS_URL: z.string().optional(),
@@ -1071,6 +1068,19 @@ export const envSchema = z
 // ─── Getter ──────────────────────────────────────────────────
 
 export type Env = z.infer<typeof envSchema>;
+
+/** The instance-level social sign-in providers: each is on when both halves of its env pair are set. */
+export function envSocialProviders(env: Env): {
+  google: boolean;
+  github: boolean;
+  microsoft: boolean;
+} {
+  return {
+    google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+    github: !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
+    microsoft: !!(env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET),
+  };
+}
 
 // `createEnvGetter` coalesces `""` → `undefined` across the entire
 // process.env snapshot before validating, so `.default(...)` fires
