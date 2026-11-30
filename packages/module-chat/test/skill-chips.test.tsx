@@ -49,7 +49,7 @@ const pinned = (
 /** A client whose catalogue already answered, naming `@acme/a` « Alpha ». */
 function withCatalogue(): QueryClient {
   const qc = new QueryClient();
-  qc.setQueryData(["packages", "chat-commands", "org_1", null, true], {
+  qc.setQueryData(["packages", "chat-commands", "org_1", null], {
     skills: [{ id: "@acme/a", name: "Alpha", description: "", version: null }],
     agents: [],
   });

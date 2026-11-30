@@ -125,17 +125,12 @@ export const updateSessionSchema = z
     path: ["spaceId"],
   });
 
-/**
- * The `/` menu's query: a space stands for a conversation limited to it; the package-authoring
- * switch as the turn takes it (absent = on).
- */
-const chatCommandsQuerySchema = z.object({
-  spaceId: z.string().min(1).optional(),
-  package_authoring: z
-    .enum(["true", "false"])
-    .default("true")
-    .transform((value) => value === "true"),
-});
+/** The `/` menu's query: a space stands for a conversation limited to it. */
+const chatCommandsQuerySchema = z
+  .object({
+    spaceId: z.string().min(1).optional(),
+  })
+  .strict();
 
 /** Replace the set or update a single pin against the current row. */
 export const updateSessionSkillsSchema = z
@@ -375,10 +370,7 @@ export function createChatRouter(deps: ChatPlatformDeps) {
   // The composer's `/` menu: the skills and agents of the spaces a turn would act in.
   router.get("/api/orgs/:orgId/chat/commands", rateLimited(60), ...actingGuards, async (c) => {
     const reachable = c.get("reachable");
-    const { spaceId, package_authoring: authoring } = parseBody(
-      chatCommandsQuerySchema,
-      c.req.query(),
-    );
+    const { spaceId } = parseBody(chatCommandsQuerySchema, c.req.query());
     if (spaceId !== undefined && !canActIn(reachable, spaceId)) {
       throw invalidRequest("spaceId must be a space this conversation can act in", "spaceId");
     }
@@ -396,7 +388,7 @@ export function createChatRouter(deps: ChatPlatformDeps) {
       spaces.map((space) => space.id),
       {
         readsSkills: permissions.has("skills:read"),
-        drafts: turnUsesDrafts(permissions, authoring),
+        drafts: turnUsesDrafts(permissions),
       },
     );
     return c.json(commands);

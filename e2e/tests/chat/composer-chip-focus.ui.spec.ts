@@ -27,27 +27,32 @@ test("a chip's X hands the focus to the next chip, then back to the settings but
     orgId,
     browserCtx.org.defaultSpaceId,
   );
+  // The inline-run model switch lives beside the model picker, which needs a model: its stored
+  // preference stands in for the click.
+  await context.addInitScript(
+    (key) => localStorage.setItem(key, "on"),
+    `appstrate:chat:inlineRunModel:${browserCtx.auth.userId}`,
+  );
   const page = await context.newPage();
   try {
     await page.goto(`/chat/${id}`);
     await expect(page.locator("[data-trail]")).toContainText("Focus");
-    // Two settings off their default: two chips, creation first.
+    // Two settings off their default: two chips, the inline-run model first.
     const settings = page.getByTestId("composer-settings-trigger");
     await settings.click();
     const panel = page.getByTestId("composer-panel");
-    await panel.getByRole("switch", { name: "Mode création" }).click();
     await panel.getByTestId("composer-context-all-spaces-item").click();
     await page.keyboard.press("Escape");
     await expect(panel).toHaveCount(0);
-    const creationChip = page.getByTestId("composer-creation-chip");
+    const inlineChip = page.getByTestId("composer-inline-run-model-chip");
     const contextChip = page.getByTestId("composer-context-all-spaces-off-chip");
-    await expect(creationChip).toBeVisible();
+    await expect(inlineChip).toBeVisible();
     await expect(contextChip).toBeVisible();
 
     // From the keyboard: the first chip's X leaves the focus on the chip that took its place.
-    await page.getByRole("button", { name: "Réactiver le mode création" }).focus();
+    await page.getByRole("button", { name: "Revenir au modèle par défaut pour les runs" }).focus();
     await page.keyboard.press("Enter");
-    await expect(creationChip).toHaveCount(0);
+    await expect(inlineChip).toHaveCount(0);
     await expect(contextChip).toBeFocused();
     // The last chip's X: nothing after it, the settings button before it takes the focus.
     await page.keyboard.press("Tab");

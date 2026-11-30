@@ -49,7 +49,7 @@ function seedCatalogue(
   ids: { id: string; name?: string }[],
   bytes: Record<string, number> = {},
 ): void {
-  qc.setQueryData(["packages", "chat-commands", "org_1", null, true], {
+  qc.setQueryData(["packages", "chat-commands", "org_1", null], {
     skills: ids.map(({ id, name }) => ({
       id,
       name: name ?? id,

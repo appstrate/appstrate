@@ -141,10 +141,7 @@ beforeEach(async () => {
   lecture = await seedSpace({ orgId: owner.orgId, name: "Lecture", visibility: "closed" });
   await seedSpaceMember({ spaceId: gestion.id, userId: caller.user.id, presetRole: "admin" });
   await seedSpaceMember({ spaceId: lecture.id, userId: caller.user.id, presetRole: "viewer" });
-  ceiling = turnPermissions(unionOf("operator", "admin", "viewer"), {
-    authoring: true,
-    skillDiscovery: true,
-  });
+  ceiling = turnPermissions(unionOf("operator", "admin", "viewer"), { skillDiscovery: true });
 });
 
 describe("a chat turn's loopback bearer on the MCP endpoints", () => {
@@ -259,12 +256,8 @@ describe("a chat turn's loopback bearer on the MCP endpoints", () => {
     expect(external.some((uri) => uri.startsWith(`skill://${lecture.id}/`))).toBe(true);
   });
 
-  it("is narrowed by the turn: without authoring the write is refused in Gestion too", async () => {
-    const narrowed = turnPermissions(unionOf("operator", "admin", "viewer"), {
-      authoring: false,
-      skillDiscovery: true,
-    });
-    expect(narrowed).not.toContain("agents:write");
+  it("refuses the write in Gestion too to a bearer without `agents:write`", async () => {
+    const narrowed = ceiling.filter((permission) => permission !== "agents:write");
     const refused = await invoke(bearer(caller, narrowed), gestion.id, "createAgent", {});
     expect(refused.isError).toBe(true);
     expect(refused.data.code).toBe("not_granted");

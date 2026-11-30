@@ -31,11 +31,11 @@ describe("a sheet menu's rows", () => {
     const out = renderToStaticMarkup(
       <SheetMenuSwitchRow
         id="s1"
-        label="Creation mode"
-        hint="Off: no package is created."
+        label="Inline runs on the chat's model"
+        hint="Instead of the default model."
         checked
         onCheckedChange={() => {}}
-        testId="creation"
+        testId="inline-run-model"
       />,
     );
     expect(out).toContain('<label for="s1"');
@@ -44,11 +44,11 @@ describe("a sheet menu's rows", () => {
     // Named by the label's text alone, not the ⓘ button's; described by the hint.
     expect(out).toContain('aria-labelledby="s1-label"');
     expect(out).toContain('aria-describedby="s1-hint"');
-    expect(out).toContain('<span id="s1-hint" hidden="">Off: no package is created.</span>');
-    expect(out).toContain('data-testid="creation-info"');
+    expect(out).toContain('<span id="s1-hint" hidden="">Instead of the default model.</span>');
+    expect(out).toContain('data-testid="inline-run-model-info"');
     expect(out).toContain('aria-label="More information"');
     // The bubble is not drawn until it is opened: the hint is in the hidden copy only.
-    expect(out.split("Off: no package is created.")).toHaveLength(2);
+    expect(out.split("Instead of the default model.")).toHaveLength(2);
   });
 
   it("draw no ⓘ and no description without a hint", () => {

@@ -2,7 +2,7 @@
 
 /**
  * The composer's tools panel, the same on every format: its rows (the skills, the model, the space
- * limit, creation mode), and the levels they open in their place, each named, with a way back —
+ * limit, the context of every space), and the levels they open in their place, each named, with a way back —
  * the skills, the models (with the inline-run model switch and the context's detail), then one
  * model's settings, and the spaces a conversation without an origin may be limited to. The container is the caller's `Popover` (`composer-tools.tsx`), a bottom
  * sheet below `md`. Below `md` the panel also holds attaching a file and, as its last line, the
@@ -16,7 +16,6 @@ import {
   CpuIcon,
   LayersIcon,
   MapPinIcon,
-  PackageIcon,
   PaperclipIcon,
   SparklesIcon,
 } from "lucide-react";
@@ -40,10 +39,6 @@ import {
 import { setInlineRunModelEnabled, useInlineRunModelEnabled } from "./inline-run-model-store.ts";
 import { useModelPicker } from "./model-picker.ts";
 import { ModelPanel } from "./model-select.tsx";
-import {
-  setPackageAuthoringEnabled,
-  usePackageAuthoringEnabled,
-} from "./package-authoring-store.ts";
 import { useChatHost } from "./runtime-context.ts";
 import {
   SheetMenuLevelRow,
@@ -184,20 +179,18 @@ function AttachRows({ onDone }: { onDone: () => void }) {
 const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
 
-export function ComposerToolsPanel({ authorsPackages }: { authorsPackages: boolean }) {
+export function ComposerToolsPanel() {
   const { t, modelLabel } = useChatHost();
   const { level, setLevel, close } = useComposerPanel();
   // Offered with `skills:read` on a readable conversation: the context is null otherwise.
   const conversation = useConversationSkillsContext();
   const draft = useDraftSkills();
   const picker = useModelPicker();
-  const creationMode = usePackageAuthoringEnabled();
   const offersInlineRunModel = useOffersInlineRunModel();
   const inlineRunModel = useInlineRunModelEnabled();
   const offersContextAllSpaces = useOffersContextAllSpaces();
   const contextAllSpaces = useContextAllSpacesEnabled();
   const contextAllSpacesId = useId();
-  const creationId = useId();
   const inlineId = useId();
   const body = useRef<HTMLDivElement>(null);
   // Each level starts on its first control, the way back aside: the container's focus trap keeps
@@ -291,15 +284,6 @@ export function ComposerToolsPanel({ authorsPackages }: { authorsPackages: boole
             checked={contextAllSpaces}
             onCheckedChange={setContextAllSpacesEnabled}
             testId="composer-context-all-spaces-item"
-          />
-        )}
-        {authorsPackages && (
-          <SheetMenuSwitchRow
-            id={creationId}
-            icon={<PackageIcon />}
-            label={t("composer.creationMode")}
-            checked={creationMode}
-            onCheckedChange={setPackageAuthoringEnabled}
           />
         )}
         {/* A phone's composer line has no room for it: the panel's last line. */}

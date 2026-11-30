@@ -156,8 +156,6 @@ export const chatStreamSchema = z
     spaceId: z.string().min(1).optional(),
     restricted: z.boolean().optional(),
     generation: modelGenerationSettingsSchema.optional(),
-    /** The composer's package-authoring switch; absent = on. See {@link turnPermissions}. */
-    package_authoring: z.boolean().optional(),
     /** Runs the inline runs this turn launches on its model and generation; absent = off. */
     inline_runs_use_chat_model: z.boolean().optional(),
     /** Details every space of the turn, recording each that shows an entry; absent = off. */
@@ -392,7 +390,7 @@ export async function handleChatStream(
   // inference loopback calls carry a short-lived token only this process
   // can mint, scoped to llm-proxy:call + models:read. The MCP session keeps
   // the caller's own grants (full RBAC fidelity on tool calls, narrowed by
-  // `turnPermissions` when package authoring is off).
+  // `turnPermissions` when skill discovery is off).
   //
   // The token lives 60 s, but a turn fans out into many inference calls over
   // many steps (with a run long-poll blocking for ~55s between them), so the
@@ -433,7 +431,6 @@ export async function handleChatStream(
     const spaces = conv.restricted && originSpace ? [originSpace] : acting;
     const callerPermissions = callerGrants(spaces, conv.restricted, c.get("reachableOrgHalf"));
     const permissions = turnPermissions(callerPermissions, {
-      authoring: body.package_authoring !== false,
       skillDiscovery: conv.selection.skillDiscovery,
     });
     const capabilities = turnCapabilities((permission) => permissions.includes(permission), spaces);
@@ -478,7 +475,7 @@ export async function handleChatStream(
       detailSpaces,
       engaged,
       // See `turnUsesDrafts`.
-      skillDrafts: turnUsesDrafts(callerPermissions, body.package_authoring !== false),
+      skillDrafts: turnUsesDrafts(callerPermissions),
       // The caller's own connection over the turn's spaces (see `callerMcpOpener`): the turn's
       // skills and an agent launch's prompt are read through it.
       openCaller: callerMcpOpener(c, platformFetch, {

@@ -50,7 +50,7 @@ function render(
   { known = true, host = {} }: { known?: boolean; host?: Partial<ChatHost> } = {},
 ) {
   const client = new QueryClient();
-  if (known) client.setQueryData(["packages", "chat-commands", undefined, null, true], commands);
+  if (known) client.setQueryData(["packages", "chat-commands", undefined, null], commands);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <ChatHostProvider value={testHost(host)}>

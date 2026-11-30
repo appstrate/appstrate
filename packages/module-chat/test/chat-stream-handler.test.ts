@@ -338,8 +338,6 @@ describe("handleChatStream", () => {
       messageId?: string;
       /** The kind the auth pipeline resolved; production reaches here as `user` only. */
       principalKind?: PrincipalKind;
-      /** The composer's package-authoring switch for this turn; omitted = on. */
-      packageAuthoring?: boolean;
       /** The spaces the caller reaches; omitted = the test context's default space, with `permissions`. */
       reachable?: ReachableSpaceGrant[];
       /** The org-level half of the caller's grants (`ReachedSpaces.orgPermissions`); omitted = none. */
@@ -390,9 +388,6 @@ describe("handleChatStream", () => {
           },
         ],
         ...(generation ? { generation } : {}),
-        ...(overrides?.packageAuthoring === undefined
-          ? {}
-          : { package_authoring: overrides.packageAuthoring }),
         ...overrides?.body,
       }),
     });
@@ -1966,7 +1961,7 @@ describe("handleChatStream", () => {
     expect(first.calls[0]!.system).toContain(CONTEXT_ORG_MARKER);
   }, 20_000);
 
-  describe("the composer's package-authoring switch", () => {
+  describe("package authoring follows the caller's grants", () => {
     /** The one argument a model needs to compose an inline agent, whatever the prose. */
     const INLINE_MARKER = 'kind:"inline"';
     const REDUCED_MARKER = "Do not create or modify an agent in this turn";
@@ -1989,15 +1984,10 @@ describe("handleChatStream", () => {
       "runs:read",
     ]);
 
-    async function turn(
-      permissions: Set<string>,
-      packageAuthoring?: boolean,
-      listedSkill?: FakeSkill,
-    ) {
+    async function turn(permissions: Set<string>, listedSkill?: FakeSkill) {
       const { engine, calls } = scriptedEngine();
       const res = await postChat(mintSessionId(), undefined, engine, {
         permissions,
-        ...(packageAuthoring === undefined ? {} : { packageAuthoring }),
         ...(listedSkill === undefined ? {} : { listedSkill }),
       });
       expect(res.status).toBe(200);
@@ -2006,8 +1996,8 @@ describe("handleChatStream", () => {
       return { token: await tokenPermissions(input), system: input.system };
     }
 
-    it("keeps `agents:write` and teaches inline composition when on", async () => {
-      const { token, system } = await turn(BUILDER, true);
+    it("keeps `agents:write` and teaches inline composition to a builder", async () => {
+      const { token, system } = await turn(BUILDER);
       expect(token).toEqual([
         "agents:read",
         "agents:run",
@@ -2022,37 +2012,14 @@ describe("handleChatStream", () => {
       expect(system).not.toContain(REDUCED_MARKER);
     });
 
-    it("drops only `agents:write` from the token and the inline teaching when off", async () => {
-      const { token, system } = await turn(BUILDER, false);
-      expect(token).toEqual([
-        "agents:read",
-        "agents:run",
-        "chat:read",
-        "chat:write",
-        "mcp:invoke",
-        "mcp:read",
-        "runs:read",
-      ]);
-      expect(system).not.toContain(INLINE_MARKER);
-      expect(system).toContain(REDUCED_MARKER);
-      // Running an EXISTING agent survives the switch — it needs no authoring.
-      expect(system).toContain(RUN_MARKER);
-    });
-
-    it("is on when the body carries no flag", async () => {
-      const { token, system } = await turn(BUILDER);
-      expect(token).toContain("agents:write");
-      expect(system).toContain(INLINE_MARKER);
-    });
-
     it("never grants `agents:write` to a caller who lacks it", async () => {
-      const { token, system } = await turn(new Set(["agents:run"]), true);
+      const { token, system } = await turn(new Set(["agents:run"]));
       expect(token).toEqual(["agents:run", "chat:read", "chat:write", "mcp:read"]);
       expect(system).not.toContain(INLINE_MARKER);
     });
 
     it("teaches inline composition only with `agents:run` as well", async () => {
-      const { token, system } = await turn(new Set(["agents:write"]), true);
+      const { token, system } = await turn(new Set(["agents:write"]));
       expect(token).toEqual(["agents:write", "chat:read", "chat:write", "mcp:read"]);
       expect(system).not.toContain(INLINE_MARKER);
       // It may still create agents: nothing tells it otherwise.
@@ -2062,7 +2029,7 @@ describe("handleChatStream", () => {
     it("teaches no run to a launcher that could not read the run back", async () => {
       // `agents:run` alone launches a container the turn can never poll — the
       // same conjunction `run_and_wait` is declared on, so the tool is absent.
-      const { system } = await turn(new Set(["mcp:read", "mcp:invoke", "agents:run"]), true);
+      const { system } = await turn(new Set(["mcp:read", "mcp:invoke", "agents:run"]));
       expect(system).not.toContain(RUN_MARKER);
       expect(system).not.toContain(INLINE_MARKER);
     });
@@ -2070,11 +2037,14 @@ describe("handleChatStream", () => {
     it("teaches the run once launch and run-read are both held", async () => {
       const { system } = await turn(
         new Set(["mcp:read", "mcp:invoke", "agents:run", "runs:read-all"]),
-        true,
       );
       expect(system).toContain(RUN_MARKER);
       // `runs:read-all` is a superset of `runs:read`, never a literal test.
       expect(system).toContain('kind:"agent"');
+      // A launcher without `agents:write` is told to stop rather than author one: the positive
+      // case of the marker the other tests assert absent.
+      expect(system).toContain(REDUCED_MARKER);
+      expect(system).not.toContain(INLINE_MARKER);
     });
 
     it("teaches no run without `mcp:invoke` — no tool call reaches a route", async () => {
@@ -2082,7 +2052,7 @@ describe("handleChatStream", () => {
       // line WOULD render if the run branch were still there: its absence
       // discriminates. (Holding `agents:write` makes that marker impossible
       // whatever the run flag, which is why the set below omits it.)
-      const { system } = await turn(new Set(["mcp:read", "agents:run", "runs:read"]), true);
+      const { system } = await turn(new Set(["mcp:read", "agents:run", "runs:read"]));
       expect(system).not.toContain(RUN_MARKER);
       expect(system).not.toContain(INLINE_MARKER);
       // Absent, not contradicted: the branch is gone, not answered with a refusal.
@@ -2100,7 +2070,6 @@ describe("handleChatStream", () => {
       };
       const { system } = await turn(
         new Set(["mcp:read", "agents:write", "skills:read"]),
-        true,
         withSkill,
       );
       expect(system).not.toContain(SKILLS_MARKER);
@@ -2109,7 +2078,6 @@ describe("handleChatStream", () => {
       // Control: the same set plus `mcp:invoke` IS taught authoring.
       const { system: invoking } = await turn(
         new Set(["mcp:read", "mcp:invoke", "agents:write", "skills:read"]),
-        true,
         withSkill,
       );
       expect(invoking).toContain(SKILLS_MARKER);
@@ -2119,12 +2087,12 @@ describe("handleChatStream", () => {
     it("keeps the run-history rule for a turn that reads runs but cannot launch", async () => {
       // Reading runs is its own conjunction (`mcp:invoke` ∧ run-read) and does
       // not depend on `agents:run` — `listRuns` stays, `run_and_wait` does not.
-      const { system } = await turn(new Set(["mcp:read", "mcp:invoke", "runs:read"]), true);
+      const { system } = await turn(new Set(["mcp:read", "mcp:invoke", "runs:read"]));
       expect(system).toContain("listRuns");
       expect(system).toContain("Never quote run metrics");
       expect(system).not.toContain(RUN_MARKER);
       // A turn that cannot even read them is told neither.
-      const { system: blind } = await turn(new Set(["agents:read"]), true);
+      const { system: blind } = await turn(new Set(["agents:read"]));
       expect(blind).not.toContain("listRuns");
       expect(blind).not.toContain("Never quote run metrics");
     });
@@ -2223,16 +2191,6 @@ describe("handleChatStream", () => {
         spaceId: null,
         restricted: false,
       });
-    });
-
-    it("narrows the union by the authoring switch", async () => {
-      const { res, calls } = await turn(mintSessionId(), { packageAuthoring: false });
-      expect(res.status).toBe(200);
-      await collectUiChunks(res);
-      const granted = await tokenPermissions(calls[0]!);
-      expect(granted).not.toContain("agents:write");
-      expect(granted).not.toContain("skills:write");
-      expect(granted).toContain("agents:run");
     });
 
     describe("what the spaces hold", () => {

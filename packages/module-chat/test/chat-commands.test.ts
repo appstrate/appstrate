@@ -282,35 +282,32 @@ describe("GET /api/orgs/:orgId/chat/commands", () => {
     expect(seen.methods.filter((method) => method === "skills/list draft")).toHaveLength(1);
   });
 
-  it("lists a skill's draft only when a turn would inject it: authoring on and `skills:write`", async () => {
-    const reach = [withPerms(spaceA, "skills:read", "skills:write")];
-    const listed = async (query: string) => {
+  it("lists a skill's draft only when a turn would inject it: with `skills:write`", async () => {
+    const listed = async (...permissions: string[]) => {
       const seen = newSeen();
       const app = appFor(
-        reach,
+        [withPerms(spaceA, ...permissions)],
         mcp(seen, { skills: [skill("spc_a", "tone")], drafts: [skill("spc_a", "fresh")] }),
       );
-      const res = await get(app, query);
+      const res = await get(app, "");
       expect(res.status).toBe(200);
       const body = chatCommandsSchema.parse(await res.json());
       return { ids: body.skills.map((skill) => skill.id), methods: seen.methods };
     };
-    for (const query of ["", "?package_authoring=true"]) {
-      const on = await listed(query);
-      expect(on.ids).toEqual(["@acme/fresh", "@acme/tone"]);
-      expect(on.methods).toContain("skills/list draft");
-    }
-    // Authoring off: the published versions alone, and no draft listing asked for.
-    const off = await listed("?package_authoring=false");
-    expect(off.ids).toEqual(["@acme/tone"]);
-    expect(off.methods).not.toContain("skills/list draft");
+    const writer = await listed("skills:read", "skills:write");
+    expect(writer.ids).toEqual(["@acme/fresh", "@acme/tone"]);
+    expect(writer.methods).toContain("skills/list draft");
+    // A reader: the published versions alone, and no draft listing asked for.
+    const reader = await listed("skills:read");
+    expect(reader.ids).toEqual(["@acme/tone"]);
+    expect(reader.methods).not.toContain("skills/list draft");
   });
 
-  it("refuses a `package_authoring` other than true or false with a 400 naming it", async () => {
+  it("refuses a query parameter it does not know with a 400 naming it", async () => {
     const seen = newSeen();
-    const res = await get(appFor([spaceA], mcp(seen)), "?package_authoring=yes");
+    const res = await get(appFor([spaceA], mcp(seen)), "?not_a_param=1");
     expect(res.status).toBe(400);
-    expect(JSON.stringify(await res.json())).toContain("package_authoring");
+    expect(JSON.stringify(await res.json())).toContain("not_a_param");
   });
 
   it("answers 502 when the MCP server cannot be reached, not an empty list", async () => {

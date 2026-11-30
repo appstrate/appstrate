@@ -77,7 +77,7 @@ function render(
   const props = { type: "tool-call", toolCallId: "call_1", toolName: "read_resource", ...part };
   const qc = new QueryClient();
   if (bytes !== undefined) {
-    qc.setQueryData(["packages", "chat-commands", "org_1", null, true], {
+    qc.setQueryData(["packages", "chat-commands", "org_1", null], {
       skills: [{ id: "@acme/tone", name: "brand-tone", description: "", version: null, bytes }],
       agents: [],
     });

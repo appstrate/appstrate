@@ -108,7 +108,6 @@ describe("the origin space of a new conversation", () => {
     id: "chs_1",
     messages: [],
     generation: {},
-    packageAuthoring: false,
     inlineRunsUseChatModel: false,
     contextAllSpaces: false,
     skills: undefined,

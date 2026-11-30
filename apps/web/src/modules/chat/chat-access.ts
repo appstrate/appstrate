@@ -3,8 +3,8 @@
 /**
  * What the chat assistant can do for the caller: their RBAC translated into the
  * assistant's acts (its MCP bearer carries the caller's grants in the spaces the
- * turn acts in, minus what the authoring switch turns off, never more). A verdict
- * says the act is held in some space of the turn, not in every one, and names those spaces.
+ * turn acts in, never more). A verdict says the act is held in some space of the
+ * turn, not in every one, and names those spaces.
  * Not a gate (acts are re-checked server-side), but a row must never claim what the route would
  * refuse; pinned to the routes' guards by `catalog-requirements.test.ts` (apps/api). These rows
  * judge the turn's own spaces, where `useChatCan` answers for any acting space: they differ on
@@ -50,8 +50,6 @@ export function limitedGrants(
 export interface ChatAccessContext {
   /** The spaces the turn acts in; empty while they load, or when it acts nowhere. */
   spaces: readonly ActingSpaceGrant[];
-  /** The composer's package-authoring switch. */
-  authoring: boolean;
 }
 
 /** What a capability reads of ONE acting space: its gate, org-level grants included, and its grant. */
@@ -65,8 +63,6 @@ export interface ChatCapability {
   /** Spelled in full, not built from `id`, so the locale guard checks it. */
   labelKey: string;
   held: (ctx: InSpace, turn: TurnCapabilities) => boolean;
-  /** A row the package-authoring switch turns off: held, but not used this turn. */
-  authoring?: true;
 }
 
 const CHAT_CAPABILITIES: readonly ChatCapability[] = [
@@ -86,7 +82,6 @@ const CHAT_CAPABILITIES: readonly ChatCapability[] = [
     id: "createPackages",
     labelKey: "access.capability.createPackages",
     held: (ctx) => canAuthorPackages(ctx.can),
-    authoring: true,
   },
   {
     id: "readRuns",
@@ -119,7 +114,7 @@ const CHAT_CAPABILITIES: readonly ChatCapability[] = [
   },
 ];
 
-type ChatCapabilityVerdict = "granted" | "off" | "denied";
+type ChatCapabilityVerdict = "granted" | "denied";
 
 export interface ResolvedChatCapability extends ChatCapability {
   verdict: ChatCapabilityVerdict;
@@ -144,12 +139,7 @@ export function resolveChatCapabilities(ctx: ChatAccessContext): ResolvedChatCap
     return {
       ...capability,
       spaceIds,
-      verdict:
-        spaceIds.length === 0
-          ? "denied"
-          : capability.authoring && !ctx.authoring
-            ? "off"
-            : "granted",
+      verdict: spaceIds.length === 0 ? "denied" : "granted",
     };
   });
 }

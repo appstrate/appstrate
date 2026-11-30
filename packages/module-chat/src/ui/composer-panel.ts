@@ -16,7 +16,6 @@ import { canResetSkills } from "./chat-skills.ts";
 import { useContextAllSpacesEnabled } from "./context-all-spaces-store.ts";
 import { useConversationScope } from "./conversation-scope.ts";
 import { useInlineRunModelEnabled } from "./inline-run-model-store.ts";
-import { usePackageAuthoringEnabled } from "./package-authoring-store.ts";
 import { useChatHost } from "./runtime-context.ts";
 import { selectedModel, useModelPicker } from "./model-picker.ts";
 import type { MenuBack } from "@appstrate/ui/components/sheet-menu";
@@ -67,12 +66,10 @@ export function ComposerPanelProvider({ children }: { children: ReactNode }) {
 export const useComposerPanel = () => useContext(ComposerPanelContext);
 
 /** A composer setting off its default, and the panel level that changes it. */
-export type ComposerDeparture =
-  "contextAllSpacesOff" | "creationOff" | "inlineRunModel" | "limit" | "skills";
+export type ComposerDeparture = "contextAllSpacesOff" | "inlineRunModel" | "limit" | "skills";
 
 export const DEPARTURE_LEVEL: Record<ComposerDeparture, ComposerPanelLevel> = {
   contextAllSpacesOff: "tools",
-  creationOff: "tools",
   inlineRunModel: "models",
   limit: "tools",
   skills: "skills",
@@ -86,16 +83,14 @@ export const DEPARTURE_LEVEL: Record<ComposerDeparture, ComposerPanelLevel> = {
  * starts limited to it: it narrows where the agent acts, which nothing in a reply shows, so every
  * format says it — the desktop by its chip naming the space, the phone by its panel.
  */
-export function useComposerDepartures(authorsPackages: boolean): readonly ComposerDeparture[] {
+export function useComposerDepartures(): readonly ComposerDeparture[] {
   const conversation = useConversationSkillsContext();
   const scope = useConversationScope();
-  const creationMode = usePackageAuthoringEnabled();
   const inlineRunModel = useInlineRunModelEnabled();
   const offersInlineRunModel = useOffersInlineRunModel();
   const contextAllSpaces = useContextAllSpacesEnabled();
   const offersContextAllSpaces = useOffersContextAllSpaces();
   const departures: ComposerDeparture[] = [];
-  if (authorsPackages && !creationMode) departures.push("creationOff");
   if (offersInlineRunModel && inlineRunModel) departures.push("inlineRunModel");
   if (scope.restricted) departures.push("limit");
   if (offersContextAllSpaces && !contextAllSpaces) departures.push("contextAllSpacesOff");
@@ -135,8 +130,8 @@ export function useOffersContextAllSpaces(): boolean {
   return !scope.restricted && (actingSpaceIds?.length ?? 0) > 1;
 }
 
-/** The inline-run model switch is offered: composing an inline run needs creation mode too. */
+/** The inline-run model switch is offered: the caller may compose inline runs. */
 export function useOffersInlineRunModel(): boolean {
   const { can } = useChatHost();
-  return usePackageAuthoringEnabled() && canComposeInlineRuns(can);
+  return canComposeInlineRuns(can);
 }

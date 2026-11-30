@@ -115,13 +115,12 @@ import {
   setModelCatalog,
   setSelectedModel,
 } from "./model-store.ts";
-import { getPackageAuthoringEnabled } from "./package-authoring-store.ts";
 import { getContextAllSpacesEnabled } from "./context-all-spaces-store.ts";
 import { useOffersContextAllSpaces } from "./composer-panel.ts";
 import { getInlineRunModelEnabled } from "./inline-run-model-store.ts";
 import { latestTurnModelId } from "./turn-model.ts";
 import { ComposerTools } from "./composer-tools.tsx";
-import { canAuthorPackages, canPinSkills } from "../capabilities.ts";
+import { canPinSkills } from "../capabilities.ts";
 import { createChatAttachmentAdapter } from "./attachment-adapter.ts";
 import { shouldReconcileHistory } from "./history-reconcile.ts";
 import { publishLiveConversation, withdrawLiveConversation } from "./live-conversation.ts";
@@ -541,7 +540,6 @@ const Conversation = memo(function Conversation({
   // No picker on a failed read: it would show the defaults, and a change would
   // send them over the stored choice.
   const turnCan = conversationTurnCan(scope, host);
-  const authorsPackages = canAuthorPackages(turnCan);
   const showPicker = canPinSkills(turnCan) && !history.isError;
   // The session detail's skills once the server holds the row, a local selection before. Gated
   // here for the turn (`turnSkills` bypasses the provider) and below for what the thread shows.
@@ -551,7 +549,7 @@ const Conversation = memo(function Conversation({
     persisted: persistedAtMount,
     enabled: showPicker,
   });
-  const tools = <ComposerTools authorsPackages={authorsPackages} />;
+  const tools = <ComposerTools />;
 
   if (persistedAtMount && history.isPending) {
     return (
@@ -698,7 +696,6 @@ function ConversationInner({
             id: chatId,
             messages,
             generation: getCompatibleGenerationSettings(),
-            packageAuthoring: getPackageAuthoringEnabled(),
             inlineRunsUseChatModel: getInlineRunModelEnabled(),
             contextAllSpaces: getOffersContextAllSpaces() && getContextAllSpacesEnabled(),
             skills: takeForTurn(),
