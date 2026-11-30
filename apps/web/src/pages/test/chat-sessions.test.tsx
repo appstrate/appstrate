@@ -213,7 +213,7 @@ describe("chat run line", () => {
     ],
   };
   /** The line under a commands cache holding `agents`, keyed as `useChatCommands` reads it outside a transport. */
-  const card = (packageId: string | undefined, phase: "running" | "error" = "running") => {
+  const card = (packageId: string | undefined) => {
     const qc = new QueryClient();
     qc.setQueryData(["packages", "chat-commands", undefined, null, true], {
       skills: [],
@@ -226,7 +226,7 @@ describe("chat run line", () => {
           agentLabel="@acme/bot"
           initialPackageId={packageId}
           spaceId={agent.spaceId}
-          phase={phase}
+          phase="running"
         />
       </ChatHostProvider>,
       { queryClient: qc },
@@ -293,22 +293,7 @@ describe("chat run line", () => {
     );
     expect(opened).toEqual([{ kind: "run", id: "run_1" }]);
   });
-
-  it("folds a launch failure under its header, no cross and no state on the header", () => {
-    const starting = card("@acme/bot");
-    expect(starting).not.toContain("animate-spin");
-    expect(starting).not.toContain("lucide-chevron-right");
-    const failed = card("@acme/bot", "error");
-    expect(failed).toContain("lucide-chevron-right");
-    expect(failed).toContain('aria-expanded="false"');
-    expect(failed).not.toContain("text-destructive");
-    expect(announcedRun(failed)).toBe("run.launchFailed");
-  });
 });
-
-/** A run line's visually hidden status text. */
-const announcedRun = (html: string) =>
-  /<span role="status" class="sr-only">([^<]*)<\/span>/.exec(html)?.[1];
 
 describe("conversation sidebar usage", () => {
   const session = (windowAssumed: boolean) =>

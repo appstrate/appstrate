@@ -392,8 +392,8 @@ describe("the run line holding the turn's status region", () => {
     expect(endsInRunningStandaloneCall([])).toBe(false);
   });
 
-  it("is true only for a running message ending on this call, outside a group", () => {
-    const ctx = { messageRunning: true, inGroup: false };
+  it("is true only for a running message ending on this call", () => {
+    const ctx = { messageRunning: true };
     expect(runLineHoldsTurnStatus([run], "r", ctx)).toBe(true);
     expect(runLineHoldsTurnStatus([read, run], "r", ctx)).toBe(true);
     // Not the message's running turn.
@@ -404,8 +404,6 @@ describe("the run line holding the turn's status region", () => {
     // Another run's line.
     expect(runLineHoldsTurnStatus([run], "other", ctx)).toBe(false);
     expect(runLineHoldsTurnStatus([run], undefined, ctx)).toBe(false);
-    // Drawn in a group: the group's header carries the spark.
-    expect(runLineHoldsTurnStatus([run], "r", { ...ctx, inGroup: true })).toBe(false);
     // The call settled: the loading line is back.
     expect(runLineHoldsTurnStatus([done], "r", ctx)).toBe(false);
   });

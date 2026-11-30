@@ -44,12 +44,12 @@ export function ActivityLead({
   );
 }
 
-/** The entry of a line arriving under a rail already on screen: it grows from no height and fades in, so what follows slides down. */
+/** A line arriving under a rail already on screen grows from no height and fades in. */
 const LINE_ENTRY_CLASS =
   "duration-slow ease-surface motion-safe:transition-[height,opacity] motion-safe:starting:h-0 motion-safe:starting:desktop-pointer:h-0 motion-safe:starting:opacity-0";
 
 /** `true` once the enclosing rail has committed: the rail is on screen. `null` outside any rail. */
-const RailOnScreenContext = React.createContext<React.RefObject<boolean> | null>(null);
+const RailOnScreenContext = React.createContext<boolean | null>(null);
 
 /**
  * A line under a rail eases in when it mounts while the rail is already on screen (a step or a log
@@ -67,7 +67,7 @@ export function ActivityLine({
   lead: React.ReactNode;
 }) {
   const railOnScreen = React.useContext(RailOnScreenContext);
-  const [enters] = React.useState(() => railOnScreen?.current === true);
+  const [enters] = React.useState(() => railOnScreen === true);
   return (
     <div {...rest} className={cn(LINE_CLASS, enters && LINE_ENTRY_CLASS, className)}>
       {lead == null ? null : <ActivityLead>{lead}</ActivityLead>}
@@ -121,7 +121,7 @@ export function FailedGlyph({ label }: { label?: string }) {
   );
 }
 
-/** A label, shimmering while what it names is in progress (`.shimmer-text`, still under reduced motion). */
+/** A label, shimmering while what it names is in progress (`.shimmer-text`). */
 export function ActivityLabel({
   active = false,
   className,
@@ -149,10 +149,11 @@ export function ActivityId({ children }: { children: React.ReactNode }) {
  * its lines when it is on screen (after its first commit), so only lines added afterwards ease in.
  */
 export function ActivityRail({ children }: { children: React.ReactNode }) {
-  const onScreen = React.useRef(false);
-  React.useEffect(() => {
-    onScreen.current = true;
-  }, []);
+  const [onScreen, setOnScreen] = React.useState(false);
+  // One render after the first commit, the documented two-pass pattern: there is no external
+  // system to subscribe to, only "this rail has painted".
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot mount flag
+  React.useEffect(() => setOnScreen(true), []);
   return (
     <RailOnScreenContext value={onScreen}>
       <div className="border-border ml-2 border-l pl-[15px]">{children}</div>

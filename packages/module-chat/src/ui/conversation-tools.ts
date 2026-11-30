@@ -141,17 +141,16 @@ export function endsInRunningStandaloneCall(parts: readonly GroupablePart[]): bo
 
 /**
  * The run line of call `toolCallId` carries the turn's status region (the spark), instead of the
- * loading line (`endsInRunningStandaloneCall`): its message runs, the call is the message's last
- * part, and the line is not drawn inside an activity group, whose header carries the spark.
+ * loading line (`endsInRunningStandaloneCall`): its message runs and the call is the message's last
+ * part. A standalone call is never inside an activity group, so no group's header competes.
  */
 export function runLineHoldsTurnStatus(
   parts: readonly GroupablePart[],
   toolCallId: string | undefined,
-  { messageRunning, inGroup }: { messageRunning: boolean; inGroup: boolean },
+  { messageRunning }: { messageRunning: boolean },
 ): boolean {
   return (
     messageRunning &&
-    !inGroup &&
     toolCallId !== undefined &&
     endsInRunningStandaloneCall(parts) &&
     parts[parts.length - 1]?.toolCallId === toolCallId

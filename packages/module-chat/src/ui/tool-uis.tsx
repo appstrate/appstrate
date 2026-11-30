@@ -25,7 +25,6 @@ import { useChatHost } from "./runtime-context.ts";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
 import { OAuthConnectCard } from "./oauth-connect-card.tsx";
 import { ThreadRunLine } from "./thread-run-line.tsx";
-import { useActivityMode } from "./activity-mode.ts";
 import { runLineHoldsTurnStatus, type GroupablePart } from "./conversation-tools.ts";
 import { CallSpace } from "./call-space.tsx";
 import {
@@ -98,11 +97,9 @@ function RunLaunchLine({
     extractRunPackageId(props.result) ?? (agentLabel?.startsWith("@") ? agentLabel : undefined);
   // The call names the space the run ran in: the line reads and links there.
   const spaceId = callPartSpaceOf(props);
-  const inGroup = useActivityMode() !== null;
   const holdsTurnStatus = useAuiState((s) =>
     runLineHoldsTurnStatus(s.message.parts as readonly GroupablePart[], props.toolCallId, {
       messageRunning: s.message.status?.type === "running",
-      inGroup,
     }),
   );
   return (

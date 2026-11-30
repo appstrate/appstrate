@@ -1,37 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A run in the thread, read like an activity group: a header line, and the run's messages under a
- * rail. Rendered for every run-launch tool-call (`runAgent` / `runInline` / `run_and_wait`) from
- * the moment it starts, before the run id is even known. No box: the thread names, the context
- * panel details (status, duration, integrations, space, result, error).
+ * A run in the thread, read like an activity group: a header line and the run's messages under a
+ * rail. Rendered for every run-launch call (`runAgent` / `runInline` / `run_and_wait`) from the
+ * moment it starts, before the run id is known. No box: the thread names, the context panel
+ * details (status, duration, integrations, space, result, error).
  *
- * The header is an activity group's (`activity-group.tsx`): its name (its title in the
- * `/chat/commands` data, else the launch's label), shimmering while the run is in flight, the
- * agent's glyph in the group's glyph stack (`GlyphStack`; the bot icon for an inline run or an
- * agent that data does not hold in the run's space), a chevron, and the run page's link. It leads
- * with the spark (`ThinkingStatus`, a sibling of the trigger) only while it holds the turn's status
- * region (`holdsTurnStatus`): the message runs on this run's call, outside any group; otherwise
- * the name sits on the column's edge, like a settled group's label. The name toggles the
- * disclosure: open while the run is in flight, whatever the « Déplier l'activité pendant le tour » preference (an agent's messages are meant for the reader),
- * folded once it settles; the reader's click takes the fold for good.
+ * The header holds the agent's name (shimmering while in flight), its glyph in the group's glyph
+ * stack, a chevron and the run page's link. It leads with the spark only while it holds the
+ * turn's status region (`holdsTurnStatus`); otherwise the name sits on the column's edge.
  *
- * Unfolded, one line per message of the agent's own `log` tool (`visibleLogEntries`, persisted
- * history then the SSE tail, `useRunLogStream`), the last `RUN_MESSAGES_SHOWN` of them after a
- * count of the earlier ones; an `error`-level message ends with the red cross. A run that failed,
- * timed out or was cancelled says so on the last line, a cross for the first two (a cancellation
- * is a stop, not a failure). Every line opens the run in the context panel (`openThreadItem`).
- * A launch that failed before any run existed is the same disclosure, folded, its one line
- * « Échec du lancement » with the cross, opening the call; with no call to open (the launch drawn
- * inside an activity group) its lines are plain text. No header carries a cross.
+ * The name toggles the disclosure: open while the run is in flight, whatever the activity
+ * preference (an agent's messages are meant for the reader), folded once it settles; the reader's
+ * click wins for good. With nothing to unfold (no message, no outcome yet) the header is a plain
+ * line, its name a button opening the run in the panel; it becomes the disclosure once, never
+ * back. A launch that failed before any run existed is the same disclosure, folded.
  *
- * With nothing to unfold (no message, no failure yet) the header is a plain line, its name a button
- * opening the run in the panel; it becomes the disclosure at its first message, never back. A run
- * the reader cannot read names it in plain text, its notice under it.
- *
- * Under the header, outside the disclosure, on the column's edge: that notice, the run's file
- * chips and the notice of a truncated file list. A visually hidden status region announces the
- * settled outcome, never the streaming log.
+ * Under the header, outside the disclosure: the notice for a run the reader cannot read, the run's
+ * file chips and the notice of a truncated file list. A visually hidden status region announces
+ * the settled outcome, never the streaming log.
  */
 
 import * as React from "react";
@@ -98,7 +85,7 @@ function FileChips({ files, spaceId }: { files: ChatRunFile[]; spaceId?: string 
   );
 }
 
-/** A step's words: a button opening the run (or its call) in the panel, plain text without an opener. */
+/** A step's words: a button opening the run (or its call), plain text without an opener. */
 function StepLabel({ onOpen, children }: { onOpen?: (() => void) | undefined; children: string }) {
   const label = <ActivityLabel>{children}</ActivityLabel>;
   return onOpen ? <ActivityTrigger onClick={onOpen}>{label}</ActivityTrigger> : label;
@@ -117,18 +104,21 @@ export function RunStepLines({
   return (
     <ActivityRail>
       {earlier > 0 ? (
-        <ActivityLine lead={null}>
+        <ActivityLine key="earlier" lead={null}>
           <StepLabel onOpen={onOpen}>{t("run.earlierMessages", { count: earlier })}</StepLabel>
         </ActivityLine>
       ) : null}
-      {messages.map((message) => (
-        <ActivityLine key={message.id} lead={null}>
+      {/* Keyed by slot, not message id: once the window is full a new message shifts the rows in
+          place instead of unmounting the oldest and mounting the newest, so the rail's height
+          stays steady. */}
+      {messages.map((message, slot) => (
+        <ActivityLine key={slot} lead={null}>
           <StepLabel onOpen={onOpen}>{message.text}</StepLabel>
           {message.error ? <FailedGlyph label={t("run.logError")} /> : null}
         </ActivityLine>
       ))}
       {outcome ? (
-        <ActivityLine lead={null}>
+        <ActivityLine key="outcome" lead={null}>
           <StepLabel onOpen={onOpen}>{t(runOutcomeLineKey(outcome))}</StepLabel>
           {/* The words say the failure: the cross is decorative. */}
           {outcome === "cancelled" ? null : <FailedGlyph />}
@@ -138,7 +128,7 @@ export function RunStepLines({
   );
 }
 
-/** The header as a disclosure: open while the run is in flight, whatever the reader's activity preference. */
+/** The header as a disclosure: open while in flight, whatever the reader's activity preference. */
 export function RunDisclosure({
   inFlight,
   lead,
@@ -187,7 +177,7 @@ export function ThreadRunLine({
   initialStatus?: string;
   agentLabel?: string;
   initialPackageId?: string;
-  /** The space the call acted in (stamped on every call that acts in a space): the run is read and opened there. */
+  /** The space the call acted in (stamped on every acting call): the run is read there. */
   spaceId?: string;
   /**
    * Files from the persisted tool result — survive reload; merged with the live
@@ -199,7 +189,7 @@ export function ThreadRunLine({
    */
   initialFiles?: ChatRunFile[];
   phase: ToolPhase;
-  /** The turn's one status region is this header's (`runLineHoldsTurnStatus`): it leads with the spark. */
+  /** The turn's status region is this header's (`runLineHoldsTurnStatus`): lead with the spark. */
   holdsTurnStatus?: boolean;
 }) {
   const anchor = useRevealAnchor(toolCallId, runId);
@@ -266,8 +256,11 @@ export function ThreadRunLine({
   const denied = !!runId && runDenied && !terminal;
   const inFlight = !terminal && !launchFailed && !denied;
   const readable = !!runId && !runDenied;
+  // The disclosure opens on a status the server reported (`status`), never on the persisted
+  // launch result's transient `pending`: a reloaded history would flash open, then fold.
+  const liveConfirmed = inFlight && status !== undefined;
   // The settled outcome, announced once: never the streaming log.
-  const outcome = terminal
+  const announcement = terminal
     ? t(runStatusLineKey(effectiveStatus))
     : launchFailed
       ? t("run.launchFailed")
@@ -317,8 +310,8 @@ export function ThreadRunLine({
 
   return (
     <div {...anchor} className={`rounded-sm ${REVEAL_RING_CLASS}`}>
-      {disclosed || shouldDisclose(steps, readable, launchFailed) ? (
-        <RunDisclosure inFlight={inFlight} lead={lead} name={name} link={link}>
+      {disclosed ? (
+        <RunDisclosure inFlight={liveConfirmed} lead={lead} name={name} link={link}>
           <RunStepLines steps={steps} onOpen={open} />
         </RunDisclosure>
       ) : (
@@ -332,7 +325,7 @@ export function ThreadRunLine({
         <p className={`text-muted-foreground text-xs ${UNDER_HEADER_CLASS}`}>{t("run.noAccess")}</p>
       ) : null}
       <span role="status" className="sr-only">
-        {outcome}
+        {announcement}
       </span>
       {/* The authoritative read is one page of at most 100 rows and this line does not page; a
           run that produced more says so rather than showing a silently short list. */}

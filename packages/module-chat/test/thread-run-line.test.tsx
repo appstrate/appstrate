@@ -132,7 +132,8 @@ describe("a run's line in the thread", () => {
     const html = render({ runId: "run_1", initialStatus: "running" });
     const stack = '<span class="flex shrink-0 items-center -space-x-1" aria-hidden="true">';
     expect(html).toContain(`${stack}<span class="ring-card inline-flex rounded-sm ring-2">`);
-    expect(html).toContain("size-3.5");
+    // The agent's identity tile, in the stack.
+    expect(html).toMatch(new RegExp(`${stack}.*?bg-identity-`));
     expect(html.indexOf(">Agent amont<")).toBeLessThan(html.indexOf(stack));
     expect(html.indexOf(stack)).toBeLessThan(html.indexOf('title="run.openPage"'));
     // No lead tile: the name sits on the column's edge.
@@ -207,6 +208,25 @@ describe("a run's line in the thread", () => {
     const html = render({ runId: "run_1", initialStatus: "failed", phase: "success" });
     expect(html).toContain("lucide-chevron-right");
     expect(html).toContain('aria-expanded="false"');
+  });
+
+  it("draws a settled run the same whatever the activity preference, folded", () => {
+    const draw = () => render({ runId: "run_1", initialStatus: "failed", phase: "success" });
+    setActivityAutoOpenEnabled(false);
+    let off: string;
+    try {
+      off = draw();
+    } finally {
+      setActivityAutoOpenEnabled(true);
+    }
+    let on: string;
+    try {
+      on = draw();
+    } finally {
+      setActivityAutoOpenEnabled(false);
+    }
+    expect(off).toContain('aria-expanded="false"');
+    expect(off).toBe(on);
   });
 
   it("folds a failed launch, its header with no cross and no run page link", () => {
