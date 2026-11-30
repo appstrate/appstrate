@@ -13,6 +13,8 @@ export interface DetailTab<T extends string> {
   label: string;
   /** Drawn by the header's tab bar only (`HeaderTabBar`). */
   icon?: LucideIcon;
+  /** A tab that is an address of its own: drawn as a link, the router owns the switch. */
+  href?: To;
 }
 
 /** The tabs root of a detail page; the header, the tab bar and the panels all live inside it. */
@@ -49,11 +51,19 @@ export function UnderlineTabList<T extends string>({
       {/* The dashboard's recent agents row fades the same way: shadcn's
           scroll-driven `scroll-fade-x`, on the edge that hides tabs only. */}
       <div className="no-scrollbar scroll-fade-x min-w-0 overflow-x-auto">
-        <TabsList variant="line" className="h-11 w-max justify-start gap-1 md:gap-2">
-          {tabs.map(({ value, label, icon: Icon }) => (
+        {/* A link tab is its link: arrow keys only move the focus and Enter or Space follows it
+            (manual activation), so the router is the one thing that navigates. */}
+        <TabsList
+          variant="line"
+          activateOnFocus={!tabs.some((tab) => tab.href)}
+          className="h-11 w-max justify-start gap-1 md:gap-2"
+        >
+          {tabs.map(({ value, label, icon: Icon, href }) => (
             <TabsTrigger
               key={value}
               value={value}
+              render={href ? <Link to={href} /> : undefined}
+              nativeButton={!href}
               className="h-full gap-2 px-2.5 py-0 max-sm:px-2 md:px-3"
             >
               {Icon && <Icon className="size-4 shrink-0" aria-hidden />}

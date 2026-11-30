@@ -6,7 +6,13 @@
  * (account). One shell draws both; each lists only its own scopes.
  */
 import { Settings, UserCog, type LucideIcon } from "lucide-react";
-import { isSettingsPath, settingsScopeFromPath, type SettingsScope } from "./route-access";
+import {
+  isSettingsPath,
+  isUnder,
+  settingsScopeFromPath,
+  type RoutePath,
+  type SettingsScope,
+} from "./route-access";
 
 export type SettingsSurface = "settings" | "preferences";
 
@@ -22,10 +28,7 @@ export const SETTINGS_SURFACES: Record<SettingsSurface, { titleKey: string; icon
   preferences: { titleKey: "common:userMenu.preferences", icon: UserCog },
 };
 
-/**
- * Each scope's own name: the title of the rail group that holds its context
- * selector. A later group of the same scope carries a name of its own.
- */
+/** Each scope's name: the title of its group in the rail. */
 export const SCOPE_LABEL_KEYS: Record<SettingsScope, string> = {
   organization: "source.org",
   workspace: "workspaceSettings.sectionGeneral",
@@ -36,10 +39,32 @@ export const SCOPE_LABEL_KEYS: Record<SettingsScope, string> = {
 export const SETTINGS_RAIL_PLACEHOLDER: { scope: SettingsScope; labelKey: string; rows: number }[] =
   [
     { scope: "organization", labelKey: SCOPE_LABEL_KEYS.organization, rows: 6 },
-    { scope: "workspace", labelKey: SCOPE_LABEL_KEYS.workspace, rows: 4 },
-    { scope: "workspace", labelKey: "workspaceSettings.sectionEndUsers", rows: 3 },
+    { scope: "workspace", labelKey: SCOPE_LABEL_KEYS.workspace, rows: 5 },
     { scope: "account", labelKey: SCOPE_LABEL_KEYS.account, rows: 5 },
   ];
+
+export interface SettingsTab {
+  to: RoutePath;
+  labelKey: string;
+}
+
+/**
+ * The rail's entries split into tabs, by the entry's address: each tab is a
+ * route of its own, gated by its own access, and the entry stands for all of
+ * them. Every tab is listed here; which ones a caller reaches is the rail's to say.
+ */
+export const SETTINGS_TABS = {
+  "/workspace-settings/end-users": [
+    { to: "/workspace-settings/end-users", labelKey: "endUsers.tabAccounts" },
+    { to: "/workspace-settings/end-users/sso", labelKey: "spaceSettings.tabOauth" },
+    { to: "/workspace-settings/end-users/sign-in-methods", labelKey: "spaceAuth.tabTitle" },
+  ],
+} as const satisfies Partial<Record<RoutePath, readonly SettingsTab[]>>;
+
+/** The tabs of the entry a URL lies under, all of them; `undefined` outside an entry with tabs. */
+export function settingsTabsAt(pathname: string): readonly SettingsTab[] | undefined {
+  return Object.entries(SETTINGS_TABS).find(([entry]) => isUnder(pathname, entry))?.[1];
+}
 
 export const surfaceOfScope = (scope: SettingsScope): SettingsSurface => SURFACE_OF_SCOPE[scope];
 

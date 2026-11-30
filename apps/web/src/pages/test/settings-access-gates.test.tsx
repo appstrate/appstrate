@@ -189,8 +189,8 @@ describe("a settings page whose module is off", () => {
     for (const path of [
       "/org-settings/billing",
       "/org-settings/oauth",
-      "/workspace-settings/oauth",
-      "/workspace-settings/auth",
+      "/workspace-settings/end-users/sso",
+      "/workspace-settings/end-users/sign-in-methods",
     ] as const) {
       expect(routeVerdict(path, all, true, {}, false)).toBe("absent");
     }

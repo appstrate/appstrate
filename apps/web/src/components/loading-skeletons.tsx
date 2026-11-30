@@ -42,6 +42,7 @@ import {
   inSurface,
   SETTINGS_RAIL_PLACEHOLDER,
   settingsSurfaceFromPath,
+  settingsTabsAt,
 } from "../lib/settings-surface";
 import { useCurrentOrgId } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
@@ -978,6 +979,23 @@ export function DashboardSkeleton() {
   );
 }
 
+/**
+ * A tab bar under a panel page's title (`UnderlineTabList` on its own rule): a settings entry
+ * split into tabs, a webhook's detail.
+ */
+export function UnderlineTabsSkeleton({ count }: { count: number }) {
+  return (
+    <div
+      className="mb-6 flex h-11 items-center gap-4 shadow-[inset_0_-1px_0_0_var(--color-border)]"
+      aria-hidden
+    >
+      {Array.from({ length: count }, (_, i) => (
+        <Skeleton key={i} className="h-4 w-20" />
+      ))}
+    </div>
+  );
+}
+
 /** A panel page's title row (`settings/layout.tsx`): `mb-6 min-h-9` around an `text-xl` title. */
 export function PanelTitleBlock() {
   return (
@@ -1001,9 +1019,11 @@ export function OverlayPanelSkeleton({ list, children }: { list?: boolean; child
   const sectionList = !list && isSettingsIndex(pathname);
   const surface = settingsSurfaceFromPath(pathname);
   const railGroups = surface ? inSurface(SETTINGS_RAIL_PLACEHOLDER, surface) : [];
+  const tabs = settingsTabsAt(pathname);
   const page = (
     <>
       <PanelTitleBlock />
+      {tabs && <UnderlineTabsSkeleton count={tabs.length} />}
       {children ??
         (list ? (
           <Waiting>

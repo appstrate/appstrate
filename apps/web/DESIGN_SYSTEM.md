@@ -161,13 +161,17 @@ they start with `packages/` or `e2e/`.
   same fixed height, `PANEL_BAR_HEIGHT` (56 px, the close control centred in it), whatever
   the band holds — never a height grown from its content. ONE shell (`pages/settings/layout.tsx`) draws two
   dialogs, chosen by the URL (`lib/settings-surface.ts`): **Paramètres**, whose
-  rail lists Organisation, Espace de travail and Utilisateurs finaux and ends on
+  rail lists Organisation and Espace de travail and ends on
   the link « Ouvrir les préférences », and **Préférences** (`/preferences`), whose
   rail lists Compte. The sections are built in `pages/settings/navigation.ts` from
-  what each route lets the caller reach. A scope may span several groups (the
-  space's team, then its end users): its context selector heads its first group,
-  always under the scope's own name (`SCOPE_LABEL_KEYS`), so a group never reads as
-  what the selector picks.
+  what each route lets the caller reach, one group per scope. An entry may be split
+  into tabs (`SETTINGS_TABS`, `lib/settings-surface.ts`; « Utilisateurs finaux »:
+  Comptes, SSO, Moyens de connexion): each tab is a route with its own gate, a tab
+  the caller cannot reach is not drawn, the entry stays while one tab is reachable
+  and opens on the first. The shell draws the tabs under the heading with
+  `UnderlineTabList` (`href` per tab, so links activate on click, never on focus),
+  even when only one is left, so the page always names where it is; the breadcrumb
+  ends on the entry. The skeletons read the same table.
 - A detail page that draws its title in the header (the agent, run, schedule and
   integration pages, and the skill and tool pages, through `DetailBar`,
   `components/detail-bar.tsx`) fills three slots the header

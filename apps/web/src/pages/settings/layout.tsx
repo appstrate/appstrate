@@ -16,7 +16,7 @@ import { requestScopeChange } from "../../hooks/use-unsaved-changes";
  * scope's index lists the sections (the list-detail pattern iOS and Material
  * collapse a split view into), and every page leads back to it from the band.
  */
-import { Fragment, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
 import { ChevronLeft } from "lucide-react";
@@ -32,8 +32,14 @@ import { ContextSelector } from "../../components/settings/context-selector";
 import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
+import { Tabs } from "@appstrate/ui/components/tabs";
+import { UnderlineTabList } from "../../components/detail-tabs";
 import { PanelLayout } from "../../components/panel-layout";
-import { PanelTitleBlock, SettingsSkeleton } from "../../components/loading-skeletons";
+import {
+  PanelTitleBlock,
+  SettingsSkeleton,
+  UnderlineTabsSkeleton,
+} from "../../components/loading-skeletons";
 import { useSpaces } from "../../hooks/use-spaces";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useSpaceSwitcher, useCurrentSpaceId } from "../../hooks/use-current-space";
@@ -49,9 +55,9 @@ import {
 } from "../../lib/route-access";
 import {
   inSurface,
-  SCOPE_LABEL_KEYS,
   SETTINGS_RAIL_PLACEHOLDER,
   SETTINGS_SURFACES,
+  settingsTabsAt,
   surfaceOfScope,
 } from "../../lib/settings-surface";
 import { useOverlayBreadcrumb } from "../../hooks/use-overlay-breadcrumb";
@@ -61,7 +67,6 @@ import {
   activeSettingsItem,
   activeSettingsSection,
   firstSettingsPath,
-  scopeSelectorPlacement,
   settingsContentKey,
   type UnifiedSettingsNavItem,
   type UnifiedSettingsSection,
@@ -130,8 +135,10 @@ export function UnifiedSettingsLayout() {
 
   const activeSection = activeSettingsSection(sections, location.pathname);
   const activeItem = activeSettingsItem(sections, location.pathname);
+  const activeTab = activeItem?.tabs?.find((tab) => tab.to === location.pathname);
   // A scope's index on a phone: the list of sections is the page (`SettingsIndexRedirect` stays put).
   const showsList = useSectionListIsPage() && isSettingsIndex(location.pathname);
+  const placeholderTabs = settingsTabsAt(location.pathname);
   const indexHref = SETTINGS_INDEX[activeScope];
   const contentKey = settingsContentKey(location.pathname, currentOrg?.id ?? null, spaceId);
   const label = (key: string) => t(key, { ns: "settings" });
@@ -146,10 +153,10 @@ export function UnifiedSettingsLayout() {
           ...(sections.length > 1
             ? [{ label: label(activeSection.labelKey), href: activeSection.items[0]!.to }]
             : []),
-          // A link once a page under the item (a webhook) extends the trail.
+          // A link once a page under the item (a webhook) extends the trail; a tab is the item itself.
           {
             label: label(activeItem.labelKey),
-            href: location.pathname === activeItem.to ? undefined : activeItem.to,
+            href: location.pathname === activeItem.to || activeTab ? undefined : activeItem.to,
           },
         ]
       : [],
@@ -179,31 +186,21 @@ export function UnifiedSettingsLayout() {
       {/* One run of groups, no rule between them: a group's title marks its scope. */}
       <div className="flex-1 [&>section+section]:pt-0">
         {ready
-          ? sections.map((section, index) => {
-              // A scope spans several groups: its context selector heads the first one,
-              // under the scope's own name even when that group is not drawn.
-              const placement = scopeSelectorPlacement(sections, index);
-              const selector = placement ? selectors[section.scope] : null;
-              return (
-                <Fragment key={section.labelKey}>
-                  {placement === "heading" && selector && (
-                    <RailGroup title={label(SCOPE_LABEL_KEYS[section.scope])}>{selector}</RailGroup>
-                  )}
-                  <ScopeNavigation
-                    section={section}
-                    activeItem={activeItem}
-                    contextSelector={placement === "group" ? selector : null}
-                    label={label}
-                    asList={asList}
-                  />
-                </Fragment>
-              );
-            })
+          ? sections.map((section) => (
+              <ScopeNavigation
+                key={section.scope}
+                section={section}
+                activeItem={activeItem}
+                contextSelector={selectors[section.scope]}
+                label={label}
+                asList={asList}
+              />
+            ))
           : // Entries are gated per space, so none exists until the permissions
             // land: hold each group's place rather than insert rows later.
-            inSurface(SETTINGS_RAIL_PLACEHOLDER, surface).map((group, index, groups) => (
-              <RailGroup key={group.labelKey} title={label(group.labelKey)}>
-                {scopeSelectorPlacement(groups, index) && selectors[group.scope]}
+            inSurface(SETTINGS_RAIL_PLACEHOLDER, surface).map((group) => (
+              <RailGroup key={group.scope} title={label(group.labelKey)}>
+                {selectors[group.scope]}
                 <div className="mt-1.5 flex flex-col gap-0.5" aria-hidden>
                   {Array.from({ length: group.rows }, (_, i) => (
                     <div
@@ -294,8 +291,14 @@ export function UnifiedSettingsLayout() {
         <div className="-mx-3 -mt-3 flex flex-col">{sectionList(true)}</div>
       ) : (
         // Until the permissions land no entry is reachable, so none is active yet: hold the
-        // title row's place rather than push the page down when it appears.
-        !ready && <PanelTitleBlock />
+        // title row's place, and the tab bar's on an entry with tabs, rather than push the page
+        // down when they appear.
+        !ready && (
+          <>
+            <PanelTitleBlock />
+            {placeholderTabs && <UnderlineTabsSkeleton count={placeholderTabs.length} />}
+          </>
+        )
       )}
       {activeItem && (
         <div className="mb-6 flex min-h-9 items-center justify-between gap-3 md:gap-4">
@@ -318,6 +321,21 @@ export function UnifiedSettingsLayout() {
             className="flex shrink-0 items-center gap-2"
           />
         </div>
+      )}
+      {activeItem?.tabs && (
+        // Each tab is an address: the URL is the selection, the router the switch. The overlay
+        // has no shell header to carry them: they sit under the heading, on a rule of their own.
+        <Tabs value={activeTab?.to ?? null}>
+          <div className="mb-6 shadow-[inset_0_-1px_0_0_var(--color-border)]">
+            <UnderlineTabList
+              tabs={activeItem.tabs.map((tab) => ({
+                value: tab.to,
+                label: label(tab.labelKey),
+                href: tab.to,
+              }))}
+            />
+          </div>
+        </Tabs>
       )}
       <div key={contentKey} data-settings-content-scope={activeScope}>
         <SettingsPageActionTargetProvider target={actionTarget} badgeTarget={badgeTarget}>

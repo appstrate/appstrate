@@ -2,7 +2,6 @@
 
 import type { LucideIcon } from "lucide-react";
 import {
-  AppWindow,
   Blocks,
   BrainCircuit,
   Building,
@@ -11,7 +10,6 @@ import {
   KeyRound,
   Laptop,
   LayoutGrid,
-  LogIn,
   Palette,
   Plug,
   Settings,
@@ -29,12 +27,20 @@ import {
   type RoutePath,
   type SettingsScope,
 } from "../../lib/route-access";
-import { SCOPE_LABEL_KEYS } from "../../lib/settings-surface";
+import {
+  SCOPE_LABEL_KEYS,
+  SETTINGS_TABS,
+  settingsTabsAt,
+  type SettingsTab,
+} from "../../lib/settings-surface";
 
 export interface UnifiedSettingsNavItem {
+  /** Where the entry opens: its page, or the first of its tabs the caller reaches. */
   to: RoutePath;
   icon: LucideIcon;
   labelKey: string;
+  /** An entry split into tabs (`SETTINGS_TABS`): those the caller reaches, never none. */
+  tabs?: readonly SettingsTab[];
 }
 
 export interface UnifiedSettingsSection {
@@ -45,7 +51,8 @@ export interface UnifiedSettingsSection {
 
 /**
  * The rail as drawn: entries whose route `RouteGate` refuses (feature, team
- * space, permission) are gone, empty sections too.
+ * space, permission) are gone, empty sections too. An entry with tabs stays
+ * while one of its tabs is reachable, and lists only those.
  */
 export function visibleSettingsSections(
   canReach: (path: RoutePath) => boolean,
@@ -55,6 +62,14 @@ export function visibleSettingsSections(
     icon: LucideIcon,
     labelKey: string,
   ): UnifiedSettingsNavItem | null => (canReach(to) ? { to, icon, labelKey } : null);
+  const tabbed = (
+    path: keyof typeof SETTINGS_TABS,
+    icon: LucideIcon,
+    labelKey: string,
+  ): UnifiedSettingsNavItem | null => {
+    const tabs = SETTINGS_TABS[path].filter((tab) => canReach(tab.to));
+    return tabs[0] ? { to: tabs[0].to, icon, labelKey, tabs } : null;
+  };
   const sections: {
     scope: SettingsScope;
     labelKey: string;
@@ -83,18 +98,9 @@ export function visibleSettingsSections(
         entry("/workspace-settings/members", Users, "spaceMembers.tabTitle"),
         entry("/workspace-settings/api-keys", KeyRound, "orgSettings.tabApiKeys"),
         entry("/workspace-settings/webhooks", Webhook, "webhooks.pageTitle"),
-      ],
-    },
-    // The people who sign in to the space's applications without being members
-    // of the organization: kept apart from the team so no entry reads as the
-    // organization's own sign-in.
-    {
-      scope: "workspace",
-      labelKey: "workspaceSettings.sectionEndUsers",
-      items: [
-        entry("/workspace-settings/end-users", UserRound, "endUsers.pageTitle"),
-        entry("/workspace-settings/oauth", AppWindow, "spaceSettings.tabOauth"),
-        entry("/workspace-settings/auth", LogIn, "spaceAuth.navTitle"),
+        // The people who sign in to the space's applications without being members of the
+        // organization: their accounts, OAuth clients and sign-in methods, one tab each.
+        tabbed("/workspace-settings/end-users", UserRound, "endUsers.title"),
       ],
     },
     {
@@ -117,26 +123,21 @@ export function visibleSettingsSections(
 }
 
 /**
- * Where a scope's context selector goes for the group at `index`: `"group"`
- * when the group opens its scope under the scope's own name, `"heading"` when
- * it opens the scope under another name (the scope's named group is empty for
- * this caller) so the selector needs the scope's name above it, else `null`.
+ * Whether a settings URL is the entry's page or lies below it. An entry with tabs covers
+ * every tab it declares, reached or not: on a tab this space or role takes away, the entry
+ * stays active and draws the tabs left, while the page says why this one is not there.
  */
-export function scopeSelectorPlacement(
-  groups: readonly { scope: SettingsScope; labelKey: string }[],
-  index: number,
-): "group" | "heading" | null {
-  const group = groups[index]!;
-  if (groups.findIndex((other) => other.scope === group.scope) !== index) return null;
-  return group.labelKey === SCOPE_LABEL_KEYS[group.scope] ? "group" : "heading";
-}
+const covers = (item: UnifiedSettingsNavItem, pathname: string) =>
+  item.tabs
+    ? settingsTabsAt(pathname)?.some((tab) => tab.to === item.tabs?.[0]?.to) === true
+    : isUnder(pathname, item.to);
 
 /** The rail's section holding a settings URL; `undefined` when the rail lists none. */
 export function activeSettingsSection(
   sections: UnifiedSettingsSection[],
   pathname: string,
 ): UnifiedSettingsSection | undefined {
-  return sections.find((section) => section.items.some((item) => isUnder(pathname, item.to)));
+  return sections.find((section) => section.items.some((item) => covers(item, pathname)));
 }
 
 /**
@@ -158,9 +159,7 @@ export function activeSettingsItem(
   sections: UnifiedSettingsSection[],
   pathname: string,
 ): UnifiedSettingsNavItem | undefined {
-  return activeSettingsSection(sections, pathname)?.items.find((item) =>
-    isUnder(pathname, item.to),
-  );
+  return activeSettingsSection(sections, pathname)?.items.find((item) => covers(item, pathname));
 }
 
 /** Keys the content outlet: a context switch remounts the page instead of flashing the previous scope's data. */
