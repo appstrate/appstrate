@@ -14,7 +14,9 @@
  * preference (an agent's messages are meant for the reader), folded once it settles; the reader's
  * click wins for good. With nothing to unfold (no message, no outcome yet) the header is a plain
  * line, its name a button opening the run in the panel; it becomes the disclosure once, never
- * back. A launch that failed before any run existed is the same disclosure, folded.
+ * back. A launch that failed before any run existed is the same disclosure, folded. A run that
+ * failed or timed out, its launch included, ends its header with the cross; a cancelled one does
+ * not.
  *
  * Under the header, outside the disclosure: the notice for a run the reader cannot read, the run's
  * file chips and the notice of a truncated file list. A visually hidden status region announces
@@ -134,12 +136,15 @@ export function RunDisclosure({
   lead,
   name,
   link,
+  failure,
   children,
 }: {
   inFlight: boolean;
   lead: React.ReactNode;
   name: React.ReactNode;
   link: React.ReactNode;
+  /** The run failed: the cross ends the header, folded or not. */
+  failure?: { label: string } | undefined;
   children: React.ReactNode;
 }) {
   const [readerOpen, setReaderOpen] = React.useState<boolean | null>(null);
@@ -154,6 +159,7 @@ export function RunDisclosure({
           </CollapsibleTrigger>
         }
         trailing={link}
+        failure={failure}
       />
       <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>{children}</CollapsibleContent>
     </Collapsible>
@@ -259,6 +265,12 @@ export function ThreadRunLine({
   // The disclosure opens on a status the server reported (`status`), never on the persisted
   // launch result's transient `pending`: a reloaded history would flash open, then fold.
   const liveConfirmed = inFlight && status !== undefined;
+  // A failed or timed-out run (or launch) ends its header with the cross, so a folded failure
+  // shows at a glance; a cancellation is a stop, not a failure.
+  const failure =
+    steps.outcome && steps.outcome !== "cancelled"
+      ? { label: t(runOutcomeLineKey(steps.outcome)) }
+      : undefined;
   // The settled outcome, announced once: never the streaming log.
   const announcement = terminal
     ? t(runStatusLineKey(effectiveStatus))
@@ -311,7 +323,13 @@ export function ThreadRunLine({
   return (
     <div {...anchor} className={`rounded-sm ${REVEAL_RING_CLASS}`}>
       {disclosed ? (
-        <RunDisclosure inFlight={liveConfirmed} lead={lead} name={name} link={link}>
+        <RunDisclosure
+          inFlight={liveConfirmed}
+          lead={lead}
+          name={name}
+          link={link}
+          failure={failure}
+        >
           <RunStepLines steps={steps} onOpen={open} />
         </RunDisclosure>
       ) : (
@@ -319,6 +337,7 @@ export function ThreadRunLine({
           lead={lead}
           control={open ? <ActivityTrigger onClick={open}>{name}</ActivityTrigger> : name}
           trailing={link}
+          failure={failure}
         />
       )}
       {denied ? (

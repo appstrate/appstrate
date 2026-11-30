@@ -900,8 +900,9 @@ précédents »), an error-level message ending with the red cross; a run that f
 so in words on the last line with the cross, a cancelled one without it, a successful one adds
 nothing. Every line opens the run in the context panel (`ChatHost.openThreadItem`, the one way the
 thread opens a call or a run there), on its line of Runs. With nothing to unfold the header is a
-plain line, its name that button; it becomes the disclosure at its first message, never back. No
-header carries a cross. A launch that failed before any run existed is the same disclosure, folded,
+plain line, its name that button; it becomes the disclosure at its first message, never back. A
+run that failed or timed out ends its header with the cross too, folded or not, so a failure shows
+at a glance; a cancelled or successful one carries none. A launch that failed before any run existed is the same disclosure, folded,
 its one line « Échec du lancement » ending with the cross and opening its call on its line of Tools
 (plain text when the call is not known), with no run page link; a run the reader cannot read names
 it in plain text. A failure's message is never in the thread: the run's own error is in its panel, a

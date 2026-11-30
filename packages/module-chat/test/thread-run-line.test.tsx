@@ -210,6 +210,19 @@ describe("a run's line in the thread", () => {
     expect(html).toContain('aria-expanded="false"');
   });
 
+  it("ends a failed or timed-out run's folded header with the named cross, none otherwise", () => {
+    for (const status of ["failed", "timeout"] as const) {
+      const html = render({ runId: "run_1", initialStatus: status, phase: "success" });
+      expect(html).toContain('aria-expanded="false"');
+      expect(html.match(/lucide-x/g)?.length).toBe(1);
+      expect(html).toMatch(new RegExp(`role="img" aria-label="run\\.status\\.${status}"`));
+    }
+    for (const status of ["cancelled", "success"] as const) {
+      const html = render({ runId: "run_1", initialStatus: status, phase: "success" });
+      expect(html).not.toContain("lucide-x");
+    }
+  });
+
   it("draws a settled run the same whatever the activity preference, folded", () => {
     const draw = () => render({ runId: "run_1", initialStatus: "failed", phase: "success" });
     setActivityAutoOpenEnabled(false);
@@ -229,12 +242,13 @@ describe("a run's line in the thread", () => {
     expect(off).toBe(on);
   });
 
-  it("folds a failed launch, its header with no cross and no run page link", () => {
+  it("folds a failed launch, its header ending with the named cross, no run page link", () => {
     for (const html of [render({ phase: "error" }), render({ phase: "error", toolCallId: "c" })]) {
       expect(html).toContain("lucide-chevron-right");
       expect(html).toContain('aria-expanded="false"');
-      expect(html).not.toContain("lucide-x");
-      expect(html).not.toContain("text-destructive");
+      // Folded, the header's cross is the only one on screen, named by the outcome.
+      expect(html.match(/lucide-x/g)?.length).toBe(1);
+      expect(html).toMatch(/role="img" aria-label="run\.launchFailed"/);
       expect(html).not.toContain('title="run.openPage"');
       expect(html).not.toMatch(/<p[\s>]/);
     }
