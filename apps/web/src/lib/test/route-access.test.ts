@@ -159,7 +159,7 @@ describe("routeVerdict", () => {
     const teamSpaceOnly: RoutePath[] = [
       "/workspace-settings/members",
       "/workspace-settings/api-keys",
-      "/workspace-settings/oauth",
+      "/workspace-settings/end-users/sso",
       "/workspace-settings/end-users",
     ];
     for (const path of teamSpaceOnly) {
@@ -168,9 +168,15 @@ describe("routeVerdict", () => {
     }
     expect(routeVerdict("/workspace-settings/general", all, true, {}, true)).toBe("granted");
     // Its deletes stay open there, so a row the space holds can always be removed.
-    expect(routeVerdict("/workspace-settings/auth", all, true, { oidc: true }, true)).toBe(
-      "granted",
-    );
+    expect(
+      routeVerdict(
+        "/workspace-settings/end-users/sign-in-methods",
+        all,
+        true,
+        { oidc: true },
+        true,
+      ),
+    ).toBe("granted");
     expect(routeVerdict("/agents", all, true, {}, true)).toBe("granted");
   });
 

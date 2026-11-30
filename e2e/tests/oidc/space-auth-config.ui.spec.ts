@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Per-space authentication settings (workspace settings → Utilisateurs finaux →
- * Moyens de connexion),
+ * Per-space authentication settings (workspace settings → Utilisateurs finaux,
+ * tab Moyens de connexion),
  * driven through the form and read back two ways: what the tab re-seeds itself
  * with after a reload, and what the routes put on the wire.
  *
@@ -22,7 +22,7 @@
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import type { Locator, Page } from "@playwright/test";
 
-const AUTH_TAB_PATH = "/workspace-settings/auth";
+const AUTH_TAB_PATH = "/workspace-settings/end-users/sign-in-methods";
 const CAMEL_CASE_CARVE_OUT = new Set(["spaceId", "createdAt", "updatedAt"]);
 
 function camelCaseKeys(body: Record<string, unknown>): string[] {

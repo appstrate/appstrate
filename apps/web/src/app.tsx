@@ -324,10 +324,10 @@ const PAGES: Record<RoutePath, ReactNode> = {
   "/workspace-settings": <Outlet />,
   "/workspace-settings/general": <WorkspaceSettingsGeneralPage />,
   "/workspace-settings/members": <WorkspaceSettingsMembersPage />,
-  "/workspace-settings/auth": <WorkspaceSettingsAuthPage />,
   "/workspace-settings/api-keys": <ApiKeysPage />,
-  "/workspace-settings/oauth": <WorkspaceSettingsOAuthPage />,
   "/workspace-settings/end-users": <EndUsersPage />,
+  "/workspace-settings/end-users/sso": <WorkspaceSettingsOAuthPage />,
+  "/workspace-settings/end-users/sign-in-methods": <WorkspaceSettingsAuthPage />,
   "/workspace-settings/webhooks": <WebhooksPage />,
   "/workspace-settings/webhooks/:id": <WebhookDetailPage />,
 };

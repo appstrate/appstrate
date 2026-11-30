@@ -3,10 +3,9 @@
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
 import { Badge } from "@appstrate/ui/components/badge";
-import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { ResourceErrorState } from "@/components/page-states";
 import { DetailTabPanel, DetailTabs, UnderlineTabList } from "@/components/detail-tabs";
-import { Waiting } from "@/components/loading-skeletons";
+import { UnderlineTabsSkeleton, Waiting } from "@/components/loading-skeletons";
 import { SettingsPageBadges } from "@/components/settings/settings-page-actions";
 import { useOverlayPageBreadcrumb } from "@/hooks/use-overlay-breadcrumb";
 import { useTabWithHash } from "@/hooks/use-tab-with-hash";
@@ -24,10 +23,7 @@ const WEBHOOK_TABS = ["deliveries", "settings"] as const;
 function WebhookDetailSkeleton() {
   return (
     <Waiting>
-      <div className="mb-6 flex h-11 items-center gap-4 shadow-[inset_0_-1px_0_0_var(--color-border)]">
-        <Skeleton className="h-4 w-20" />
-        <Skeleton className="h-4 w-20" />
-      </div>
+      <UnderlineTabsSkeleton count={WEBHOOK_TABS.length} />
       <div className="flex flex-col gap-2">
         {Array.from({ length: 3 }, (_, i) => (
           <WebhookDeliverySkeleton key={i} />

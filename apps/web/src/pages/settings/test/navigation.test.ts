@@ -10,13 +10,13 @@ import {
 import {
   inSurface,
   settingsSurfaceFromPath,
+  settingsTabsAt,
   type SettingsSurface,
 } from "../../../lib/settings-surface";
 import {
   activeSettingsItem,
   activeSettingsSection,
   firstSettingsPath,
-  scopeSelectorPlacement,
   settingsContentKey,
   visibleSettingsSections,
 } from "../navigation";
@@ -33,9 +33,10 @@ function sectionsFor(features: Features, granted: string[], inPersonalSpace = fa
   );
 }
 
+/** Every screen the rail leads to: each entry's page, or each of its tabs. */
 function destinations(features: Features, granted: string[], inPersonalSpace = false) {
   return sectionsFor(features, granted, inPersonalSpace).flatMap((section) =>
-    section.items.map((item) => item.to),
+    section.items.flatMap((item) => (item.tabs ?? [item]).map((page) => page.to)),
   );
 }
 
@@ -93,8 +94,8 @@ describe("unified settings navigation", () => {
     expect(withoutModules).not.toContain("/org-settings/oauth");
     expect(withoutModules).not.toContain("/org-settings/access-grants");
     expect(withoutModules).not.toContain("/org-settings/billing");
-    expect(withoutModules).not.toContain("/workspace-settings/auth");
-    expect(withoutModules).not.toContain("/workspace-settings/oauth");
+    expect(withoutModules).not.toContain("/workspace-settings/end-users/sign-in-methods");
+    expect(withoutModules).not.toContain("/workspace-settings/end-users/sso");
     expect(withoutModules).not.toContain("/workspace-settings/webhooks");
     expect(withoutModules).toContain("/workspace-settings/general");
   });
@@ -132,87 +133,83 @@ describe("unified settings navigation", () => {
     for (const path of [
       "/workspace-settings/members",
       "/workspace-settings/api-keys",
-      "/workspace-settings/oauth",
+      "/workspace-settings/end-users/sso",
       "/workspace-settings/end-users",
     ]) {
       expect(shown).not.toContain(path);
     }
     expect(shown).toContain("/workspace-settings/general");
     // Its deletes stay open there, so a row the space holds can always be removed.
-    expect(shown).toContain("/workspace-settings/auth");
+    expect(shown).toContain("/workspace-settings/end-users/sign-in-methods");
     // A webhook pinned to a personal space is accepted (201), so its page stays.
     expect(shown).toContain("/workspace-settings/webhooks");
   });
 });
 
-describe("end-user section", () => {
-  const rail = (inPersonalSpace = false) =>
-    sectionsFor(ALL_FEATURES, SPACE_ADMIN, inPersonalSpace)
-      .filter((section) => section.scope === "workspace")
-      .map((section) => ({ group: section.labelKey, items: section.items.map((i) => i.to) }));
+describe("end users entry", () => {
+  const SIGN_IN = "/workspace-settings/end-users/sign-in-methods";
+  const endUsers = (granted: string[], inPersonalSpace = false) =>
+    sectionsFor(ALL_FEATURES, granted, inPersonalSpace)
+      .flatMap((section) => section.items)
+      .find((item) => item.labelKey === "endUsers.title");
 
-  it("keeps the screens about end users apart from the team's", () => {
-    expect(rail()).toEqual([
-      {
-        group: "workspaceSettings.sectionGeneral",
-        items: [
-          "/workspace-settings/general",
-          "/workspace-settings/members",
-          "/workspace-settings/api-keys",
-          "/workspace-settings/webhooks",
-        ],
-      },
-      {
-        group: "workspaceSettings.sectionEndUsers",
-        items: [
-          "/workspace-settings/end-users",
-          "/workspace-settings/oauth",
-          "/workspace-settings/auth",
-        ],
-      },
+  it("is one workspace entry whose tabs are the end users' screens", () => {
+    const workspace = sectionsFor(ALL_FEATURES, SPACE_ADMIN).find(
+      (section) => section.scope === "workspace",
+    );
+    expect(workspace?.items.map((item) => item.labelKey)).toEqual([
+      "orgSettings.tabGeneral",
+      "spaceMembers.tabTitle",
+      "orgSettings.tabApiKeys",
+      "webhooks.pageTitle",
+      "endUsers.title",
     ]);
+    expect(endUsers(SPACE_ADMIN)).toMatchObject({
+      to: "/workspace-settings/end-users",
+      tabs: [
+        { to: "/workspace-settings/end-users", labelKey: "endUsers.tabAccounts" },
+        { to: "/workspace-settings/end-users/sso", labelKey: "spaceSettings.tabOauth" },
+        { to: SIGN_IN, labelKey: "spaceAuth.tabTitle" },
+      ],
+    });
   });
 
-  it("keeps only the sign-in methods in a personal space, whose rows stay deletable", () => {
-    expect(rail(true)).toEqual([
-      {
-        group: "workspaceSettings.sectionGeneral",
-        items: ["/workspace-settings/general", "/workspace-settings/webhooks"],
-      },
-      { group: "workspaceSettings.sectionEndUsers", items: ["/workspace-settings/auth"] },
+  it("lists only the tabs the caller reaches, and opens on the first", () => {
+    // A personal space keeps the sign-in methods alone, whose rows stay deletable.
+    expect(endUsers(SPACE_ADMIN, true)).toMatchObject({
+      to: SIGN_IN,
+      tabs: [{ to: SIGN_IN }],
+    });
+    expect(endUsers(["end-users:read"])?.tabs?.map((tab) => tab.to)).toEqual([
+      "/workspace-settings/end-users",
     ]);
+    // No tab reached, no entry.
+    expect(endUsers(["space-members:read"])).toBeUndefined();
   });
 
-  it("names the group of the page shown, which the breadcrumb links to", () => {
+  it("stays the active entry on each of its tabs, which the breadcrumb ends on", () => {
     const sections = sectionsFor(ALL_FEATURES, SPACE_ADMIN);
-    expect(activeSettingsSection(sections, "/workspace-settings/auth")?.labelKey).toBe(
-      "workspaceSettings.sectionEndUsers",
-    );
-    expect(activeSettingsSection(sections, "/workspace-settings/webhooks/wh_1")?.labelKey).toBe(
-      "workspaceSettings.sectionGeneral",
-    );
-    expect(activeSettingsSection(sections, "/workspace-settings/unknown")).toBeUndefined();
+    for (const path of [
+      "/workspace-settings/end-users",
+      "/workspace-settings/end-users/sso",
+      SIGN_IN,
+    ]) {
+      expect(activeSettingsItem(sections, path)?.labelKey).toBe("endUsers.title");
+      expect(activeSettingsSection(sections, path)?.scope).toBe("workspace");
+    }
+    // Opened on its one tab in a personal space: still the entry.
+    expect(
+      activeSettingsItem(sectionsFor(ALL_FEATURES, SPACE_ADMIN, true), SIGN_IN)?.labelKey,
+    ).toBe("endUsers.title");
   });
 
-  it("heads the space selector with the space's name, even when only end-user screens show", () => {
-    const placements = (granted: string[]) => {
-      const sections = sectionsFor(ALL_FEATURES, granted);
-      return sections.map((section, index) => [
-        section.labelKey,
-        scopeSelectorPlacement(sections, index),
-      ]);
-    };
-    expect(placements(SPACE_ADMIN)).toEqual([
-      ["source.org", "group"],
-      ["workspaceSettings.sectionGeneral", "group"],
-      ["workspaceSettings.sectionEndUsers", null],
-      ["preferences.sectionAccount", "group"],
+  it("holds every tab's place while the permissions load", () => {
+    expect(settingsTabsAt("/workspace-settings/end-users/sso")?.map((tab) => tab.to)).toEqual([
+      "/workspace-settings/end-users",
+      "/workspace-settings/end-users/sso",
+      SIGN_IN,
     ]);
-    // A reader of end users alone: the selector must not read as a pick among end users.
-    expect(placements(["end-users:read"])).toEqual([
-      ["workspaceSettings.sectionEndUsers", "heading"],
-      ["preferences.sectionAccount", "group"],
-    ]);
+    expect(settingsTabsAt("/workspace-settings/members")).toBeUndefined();
   });
 });
 
@@ -268,8 +265,7 @@ describe("settings surfaces", () => {
     inSurface(sections, surface).map((section) => section.scope);
 
   it("lists what the caller administers in Settings and their own account in Preferences", () => {
-    // The workspace spans two groups: its team, then its end users.
-    expect(scopes("settings")).toEqual(["organization", "workspace", "workspace"]);
+    expect(scopes("settings")).toEqual(["organization", "workspace"]);
     expect(scopes("preferences")).toEqual(["account"]);
   });
 

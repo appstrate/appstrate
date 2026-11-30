@@ -147,26 +147,28 @@ export const ROUTE_ACCESS = {
     anyOf: ["space-members:read", "space-members:invite"],
     operations: ["listSpaceMembers", "addSpaceMember"],
   },
-  "/workspace-settings/auth": {
-    feature: "oidc",
-    anyOf: ["space-settings:write"],
-    operations: ["getSpaceSmtpConfig"],
-  },
   "/workspace-settings/api-keys": {
     teamSpaceOnly: true,
     anyOf: ["api-keys:read"],
     operations: ["listApiKeys"],
   },
-  "/workspace-settings/oauth": {
+  // The end users' entry, one tab per route: its accounts, its OAuth clients, its sign-in methods.
+  "/workspace-settings/end-users": {
+    teamSpaceOnly: true,
+    anyOf: ["end-users:read"],
+    operations: ["listEndUsers"],
+  },
+  "/workspace-settings/end-users/sso": {
     feature: "oidc",
     teamSpaceOnly: true,
     anyOf: ["oauth-clients:read"],
     operations: ["listOAuthClients"],
   },
-  "/workspace-settings/end-users": {
-    teamSpaceOnly: true,
-    anyOf: ["end-users:read"],
-    operations: ["listEndUsers"],
+  // Its deletes stay open in a personal space, so a row the space holds can always be removed.
+  "/workspace-settings/end-users/sign-in-methods": {
+    feature: "oidc",
+    anyOf: ["space-settings:write"],
+    operations: ["getSpaceSmtpConfig"],
   },
   // Both levels; the detail's guard is the row's level, resolved in its handler.
   "/workspace-settings/webhooks": {
