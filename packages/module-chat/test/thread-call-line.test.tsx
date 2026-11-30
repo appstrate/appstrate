@@ -64,7 +64,7 @@ describe("a call's line in the thread", () => {
     expect(clickLine(true)).toEqual([{ kind: "call", id: "call_1" }]);
   });
 
-  it("is no disclosure, and anchors the panel's reveal on itself", () => {
+  it("is no disclosure, anchors the panel's reveal on itself, and says a failure by its cross alone", () => {
     const html = renderToStaticMarkup(
       <ChatHostProvider value={testHost()}>
         <ThreadCallLine
@@ -78,6 +78,7 @@ describe("a call's line in the thread", () => {
     expect(html).not.toContain("aria-expanded");
     expect(html).toContain('data-tool-call-id="call_1"');
     expect(html).toContain('aria-label="tool.failedHttp"');
-    expect(html).toContain("Agent introuvable");
+    expect(html).not.toContain("Agent introuvable");
+    expect(html).not.toMatch(/<p[\s>]/);
   });
 });

@@ -93,7 +93,6 @@ function ToolCallStep({
           ? { label: t(TOOL_STATUS_LABEL[call.status]) }
           : undefined
       }
-      errorText={call.error}
       open={open}
       onOpenChange={onOpenChange}
     >

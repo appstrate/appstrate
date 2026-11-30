@@ -4,13 +4,12 @@
  * The chat agent's MCP tool calls in the thread. A call is a line (`ThreadCallLine`): what it
  * acted on, its name, its target, then its duration and, when it failed, a small red cross. The
  * thread names, the context panel details: clicking the line opens the call there, its input and
- * output with it. The line is a step under its group's rail (`ToolStep`), or the group's own line
- * when the call is its one step. Its label shimmers while the call is in progress
- * (`isCallInProgress`), as the group's header does.
+ * output with it. The line is a step under its group's rail (`ToolStep`). Its label shimmers while
+ * the call is in progress (`isCallInProgress`), as the group's header does.
  *
- * A failure is softened, never hidden: its message stays under the line, muted, and the cross
- * ends the line, named with the HTTP status. Tone is driven by the actual result
- * (`deriveToolPhase`), not the verb.
+ * A failure is marked, not told: a small red cross ends the line, named with the HTTP status; what
+ * the failure says is in the context panel, with the rest of the call. Tone is driven by the
+ * actual result (`deriveToolPhase`), not the verb.
  *
  * What a call must keep in view whatever its group's fold is drawn under the group's line
  * (the `…Breakout` components): the interactive `OAuthConnectCard` of a connect kickoff, a
@@ -57,12 +56,7 @@ import { showCall } from "./tool-presentation.ts";
 import { isCallInProgress } from "./turn-status.ts";
 import { callPartSpaceOf, type StoredResult } from "./use-call-presentation.ts";
 import { SubjectGlyph, SubjectStack } from "./subject-glyph.tsx";
-import {
-  deriveToolPhase,
-  extractErrorMessage,
-  httpStatusOf,
-  unwrapToolResult,
-} from "./tool-result.ts";
+import { deriveToolPhase, httpStatusOf, unwrapToolResult } from "./tool-result.ts";
 
 /**
  * `invoke_operation` operationId that kicks off an integration connect flow.
@@ -112,9 +106,6 @@ function RunLaunchLine({
       spaceId={spaceId}
       initialFiles={initialFiles}
       phase={phase}
-      errorText={
-        phase === "error" ? extractErrorMessage(unwrapToolResult(props.result)) : undefined
-      }
     />
   );
 }
@@ -132,7 +123,7 @@ type LineCall = Parameters<typeof deriveToolPhase>[0] & {
 /**
  * A call's line in the thread: its name is a button opening the call in the context panel, which
  * holds its input and output (the thread names, the panel details). What a search found, the space
- * and the duration follow it; a failure ends it with its cross, its message under it.
+ * and the duration follow it; a failure ends it with its cross.
  */
 export function ThreadCallLine({
   call,
@@ -140,15 +131,12 @@ export function ThreadCallLine({
   label,
   idText,
   running,
-  trailing,
 }: {
   call: LineCall;
   lead: React.ReactNode;
   label: string;
   idText?: string | undefined;
   running: boolean;
-  /** What ends the line's trailing content (the running turn's clock, for a group's lone call). */
-  trailing?: React.ReactNode;
 }) {
   const { t, lang, openThreadItem } = useChatHost();
   const anchor = useRevealAnchor(call.toolCallId);
@@ -184,7 +172,6 @@ export function ThreadCallLine({
                 {formatDuration(durationMs, lang)}
               </span>
             ) : null}
-            {trailing}
           </>
         }
         failure={
@@ -192,7 +179,6 @@ export function ThreadCallLine({
             ? { label: status === undefined ? t("tool.failed") : t("tool.failedHttp", { status }) }
             : undefined
         }
-        errorText={failed ? extractErrorMessage(unwrapped) : undefined}
       />
     </div>
   );
@@ -228,12 +214,12 @@ export function InvokeOperationBreakout(props: ToolPartProps) {
   const phase = deriveToolPhase(props);
 
   // Mounted from the kickoff's first frame (before the result carries the connect url), so the
-  // connect card does not appear mid-stream; a failure shows in place. A success without an offer draws
-  // none.
+  // connect card does not appear mid-stream. A kickoff that settles without an offer (a failure
+  // included: its step's cross says so, the panel says why) leaves no card.
   if (opId === INITIATE_CONNECT_OP) {
     // One connect card: the route behind this operation mints a single `connect_url`.
     const offer = extractAuthOffers(result)[0];
-    if (!offer && phase === "success") return null;
+    if (!offer && (phase === "success" || phase === "error")) return null;
     return (
       <OAuthConnectCard
         // It reads the integration where the call acted.
@@ -244,9 +230,6 @@ export function InvokeOperationBreakout(props: ToolPartProps) {
         // param is the integration this connect card connects.
         packageId={args?.path_params?.packageId}
         toolCallId={props.toolCallId}
-        errorText={
-          phase === "error" && !offer ? extractErrorMessage(unwrapToolResult(result)) : undefined
-        }
       />
     );
   }
@@ -324,7 +307,7 @@ export function ImportPackageBreakout(props: ToolPartProps) {
 // `run_and_wait` is its own MCP tool (not invoke_operation), outside any activity group, so it
 // draws its own block — the run's line the invoke-operation run-launch branch renders, in the room
 // a group takes (`ACTIVITY_BLOCK_CLASS`). Chat emits the run id as a preliminary result; the line is
-// mounted for the call's whole life (a launch failure's message goes under it).
+// mounted for the call's whole life.
 //
 // A launch refused for a missing connection (409) carries a ready-to-open
 // `connect_url` per actionable integration, so the connect cards render

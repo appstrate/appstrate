@@ -14,7 +14,6 @@
 
 import * as React from "react";
 import { useAuiState } from "@assistant-ui/react";
-import { BrainIcon } from "lucide-react";
 import {
   Collapsible,
   CollapsibleContent,
@@ -127,7 +126,7 @@ export function ReasoningStep({
   if (solo) return <div className={ACTIVITY_DETAIL_CLASS}>{children}</div>;
   return (
     <Collapsible open={readerOpen ?? streaming} onOpenChange={setReaderOpen}>
-      <ActivityLine lead={<BrainIcon aria-hidden />}>
+      <ActivityLine lead={null}>
         <CollapsibleTrigger render={<ActivityTrigger />}>
           <ActivityLabel active={streaming}>
             {title || t(streaming ? "reasoning.running" : "reasoning.done")}

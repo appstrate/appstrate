@@ -44,11 +44,11 @@ describe("CallStep", () => {
     expect(html.indexOf("1,2 s")).toBeGreaterThan(html.indexOf("Lire"));
   });
 
-  it("says a failure by its cross, named by its label, its message under the line", () => {
-    const html = step({ failure: { label: "Échec" }, errorText: "boom" });
+  it("says a failure by its cross alone, named by its label, with no message under the line", () => {
+    const html = step({ failure: { label: "Échec" } });
     expect(html).toContain('role="img" aria-label="Échec"');
     expect(html).not.toContain(">Échec<");
-    expect(html).toContain("boom");
+    expect(html).not.toMatch(/<p[\s>]/);
   });
 
   it("passes what the root is given to it (an anchor, a class)", () => {
@@ -59,7 +59,7 @@ describe("CallStep", () => {
 });
 
 describe("CallLine", () => {
-  it("draws the control it is given, what follows it, the cross, the message under the line", () => {
+  it("draws the control it is given, what follows it and the cross, and no message under the line", () => {
     const html = renderToStaticMarkup(
       <CallLine
         lead={<svg />}
@@ -70,19 +70,18 @@ describe("CallLine", () => {
         }
         trailing={<span>1,2 s</span>}
         failure={{ label: "Échec" }}
-        errorText="boom"
       />,
     );
     expect(html).not.toContain("aria-expanded");
     expect(html.indexOf("getAgent")).toBeGreaterThan(html.indexOf("Lire"));
     expect(html.indexOf("1,2 s")).toBeGreaterThan(html.indexOf("</button>"));
     expect(html.indexOf('aria-label="Échec"')).toBeGreaterThan(html.indexOf("1,2 s"));
-    expect(html).toMatch(/<p class="text-muted-foreground[^"]*pl-6[^"]*">boom<\/p>/);
+    expect(html).not.toMatch(/<p[\s>]/);
   });
 
   it("draws no message line for a call that did not fail", () => {
     const html = renderToStaticMarkup(<CallLine lead={<svg />} control={<button />} />);
-    expect(html).not.toContain("<p");
+    expect(html).not.toMatch(/<p[\s>]/);
     expect(html).not.toContain("text-destructive");
   });
 });

@@ -61,7 +61,6 @@
   "connect.integrationFallback": "the integration",
   "connect.integrationName": "Integration",
   "connect.prompt": "Connect {{name}} to continue.",
-  "connect.initiateFailed": "Could not connect {{name}}.",
   "connect.connected": "{{name}} connected.",
   "connect.resumed": "{{name}} connected",
   "connect.active": "Connection active",

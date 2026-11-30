@@ -315,11 +315,21 @@ describe("the reasoning of an assistant turn", () => {
     expect(html).not.toContain("animate-bounce");
   });
 
-  it("settles a reasoning that says nothing past its title to a plain line, nothing to open", () => {
+  it("settles a reasoning that says nothing past its title to a plain line, nothing to open, no icon", () => {
     const html = render([reasoning(`**${REASONING_TITLE}**`, "done"), answer], "ready");
     expect(count(html, REASONING_TITLE)).toBe(1);
     expect(disclosures(html)).toBe(0);
-    expect(html).toContain("lucide-brain");
+    expect(html).not.toContain("lucide-brain");
+  });
+
+  it("leads no settled group's line with an icon: its lead slot is empty", () => {
+    const settled = render([reasoning(REASONING, "done"), answer], "ready");
+    expect(settled).not.toContain("lucide-brain");
+    expect(settled).not.toMatch(/<span class="flex size-4[^"]*"[^>]*><svg/);
+    const withCalls = render([lookup("s1", "issues"), answer], "ready");
+    for (const icon of ["lucide-brain", "lucide-eye", "lucide-list-tree"]) {
+      expect(withCalls).not.toContain(icon);
+    }
   });
 
   it("keeps a reasoning that says more than its title a disclosure", () => {
@@ -333,7 +343,7 @@ describe("the reasoning of an assistant turn", () => {
     expect(html).toContain("reasoning.done");
   });
 
-  it("is the call's own line when it is the group's one call: a button, nothing to unfold", () => {
+  it("folds the group's one call into a disclosure counting it, its detail not in the thread", () => {
     const counted = {
       ...lookup("s1", "issues"),
       resultProviderMetadata: {
@@ -341,19 +351,27 @@ describe("the reasoning of an assistant turn", () => {
       },
     };
     const html = render([counted, answer], "ready");
-    // No disclosure: a click opens the call in the context panel.
-    expect(disclosures(html)).toBe(0);
-    expect(html).not.toContain("lucide-chevron-right");
-    const button = callButton(html);
-    expect(button.indexOf(">issues<")).toBeGreaterThan(button.indexOf("tool.name.search"));
-    expect(count(html, "tool.name.search")).toBe(1);
-    // What follows the call's name is on the line itself, after the button; no detail in the thread.
-    expect(html.indexOf("tool.search.count")).toBeGreaterThan(html.indexOf(button));
-    expect(button).not.toContain("tool.search.count");
+    // One disclosure, folded: its steps are not mounted.
+    expect(disclosures(html)).toBe(1);
+    expect(openDisclosures(html)).toBe(0);
+    const trigger = groupTrigger(html);
+    expect(trigger).toContain("tool.reads.done");
+    expect(trigger).not.toContain("tool.name.search");
+    expect(trigger).toContain("lucide-chevron-right");
+    expect(callLines(html)).toBe(0);
     expect(html).not.toContain("tool.detail.input");
-    // The anchor the context panel reveals by is the line.
+  });
+
+  it("opens the group's one call on a rail, its line opening it in the panel", () => {
+    reveal("s1");
+    const html = render([lookup("s1", "issues"), answer], "ready");
+    expect(disclosures(html)).toBe(1);
+    expect(openDisclosures(html)).toBe(1);
     expect(callLines(html)).toBe(1);
     expect(html).toContain('data-tool-call-id="s1"');
+    const button = callButton(html);
+    expect(button.indexOf(">issues<")).toBeGreaterThan(button.indexOf("tool.name.search"));
+    expect(html).not.toContain("tool.detail.input");
   });
 
   it("draws a group's one reasoning as its text alone, the line naming it", () => {
@@ -365,26 +383,25 @@ describe("the reasoning of an assistant turn", () => {
 });
 
 describe("a running turn's one status region, whatever its tail", () => {
-  it("is the call's own line from its first chunk: the spark leading, its name shimmering", () => {
+  it("is the group's disclosure from its first chunk: the spark leading, the call's name shimmering", () => {
     const html = render([lookup("s1", "issues", false)]);
     expect(statusRegions(html)).toBe(1);
-    // A lone call is never a disclosure: its line opens it in the panel, as once settled.
-    expect(disclosures(html)).toBe(0);
-    expect(callLines(html)).toBe(1);
-    const button = callButton(html);
-    expect(button).toContain("shimmer-text");
-    expect(button.indexOf("issues")).toBeGreaterThan(button.indexOf("tool.name.search"));
-    expect(button).not.toContain('role="status"');
-    // Named by its line and announced by the region, no step line repeating it under the line.
-    expect(count(html, "tool.name.search")).toBe(2);
+    expect(disclosures(html)).toBe(1);
+    expect(openDisclosures(html)).toBe(0);
+    const trigger = groupTrigger(html);
+    expect(trigger).toContain("shimmer-text");
+    expect(trigger.indexOf("issues")).toBeGreaterThan(trigger.indexOf("tool.name.search"));
+    expect(trigger).not.toContain('role="status"');
+    // Folded: no step line repeating the call's name; the region announces it.
+    expect(callLines(html)).toBe(0);
     expect(announced(html)).toBe("tool.name.search");
     // No loading line after it: the line holds the turn's region.
     expect(count(html, "reasoning.running")).toBe(0);
     // The spark first, then the call's name.
-    expect(html.indexOf("chat-thinking-status")).toBeLessThan(html.indexOf(button));
+    expect(html.indexOf("chat-thinking-status")).toBeLessThan(html.indexOf(trigger));
   });
 
-  it("becomes the disclosure when a second call joins, naming the call that runs", () => {
+  it("names the call that runs when a second call joins, still one disclosure", () => {
     const html = render([lookup("s1", "issues"), lookup("s2", "agents", false)]);
     expect(statusRegions(html)).toBe(1);
     expect(disclosures(html)).toBe(1);
@@ -395,13 +412,13 @@ describe("a running turn's one status region, whatever its tail", () => {
     expect(announced(html)).toBe("tool.name.search");
   });
 
-  it("keeps the lone call's line while the model thinks after its result, the region saying so", () => {
+  it("keeps the lone call's disclosure while the model thinks after its result, the region saying so", () => {
     const html = render([lookup("s1", "issues")]);
     expect(statusRegions(html)).toBe(1);
-    expect(disclosures(html)).toBe(0);
-    const button = callButton(html);
-    expect(button).toContain("tool.name.search");
-    expect(button).not.toContain("shimmer-text");
+    expect(disclosures(html)).toBe(1);
+    const trigger = groupTrigger(html);
+    expect(trigger).toContain("reasoning.running");
+    expect(trigger).not.toContain("tool.name.search");
     expect(announced(html)).toBe("reasoning.running");
   });
 
@@ -410,7 +427,7 @@ describe("a running turn's one status region, whatever its tail", () => {
     expect(announced(render([]))).toBe("reasoning.running");
   });
 
-  it("is still the line alone with the group opened by the context panel", () => {
+  it("keeps one status region with the group opened by the context panel", () => {
     reveal("s1");
     const html = render([
       lookup("s1", "issues"),
@@ -422,7 +439,8 @@ describe("a running turn's one status region, whatever its tail", () => {
     expect(disclosures(html)).toBe(2);
     expect(openDisclosures(html)).toBe(2);
     expect(callLines(html)).toBe(2);
-    expect(count(html, "lucide-brain")).toBe(1);
+    // The reasoning step draws no brain: its line has no lead icon.
+    expect(count(html, "lucide-brain")).toBe(0);
     expect(statusRegions(html)).toBe(1);
   });
 
@@ -437,10 +455,11 @@ describe("a running turn's one status region, whatever its tail", () => {
 });
 
 describe("a settled group's line", () => {
-  it("names its one call, with its target, rather than counting it", () => {
-    const trigger = callButton(render([lookup("s1", "issues"), answer], "ready"));
-    expect(trigger.indexOf("issues")).toBeGreaterThan(trigger.indexOf("tool.name.search"));
-    expect(trigger).not.toContain("tool.reads.done");
+  it("counts its one call rather than naming it", () => {
+    const trigger = groupTrigger(render([lookup("s1", "issues"), answer], "ready"));
+    expect(trigger).toContain("tool.reads.done");
+    expect(trigger).not.toContain("tool.name.search");
+    expect(trigger).not.toContain("issues");
   });
 
   it("counts consultations and actions apart", () => {
@@ -451,10 +470,11 @@ describe("a settled group's line", () => {
     );
   });
 
-  it("starts a new line after a text", () => {
+  it("starts a new folded group after a text", () => {
     const html = render([lookup("s1", "issues"), answer, lookup("s2", "agents"), answer], "ready");
-    expect(callLines(html)).toBe(2);
-    expect(disclosures(html)).toBe(0);
+    expect(disclosures(html)).toBe(2);
+    expect(openDisclosures(html)).toBe(0);
+    expect(callLines(html)).toBe(0);
   });
 
   it("opened, lists its calls as lines opening them in the panel, their detail not in the thread", () => {
@@ -492,24 +512,30 @@ describe("a failed tool call, softened and never hidden", () => {
     expect(trigger).not.toMatch(/class="text-destructive"[^>]*>tool\.reads\.failed/);
   });
 
-  it("keeps its error under its step, muted, the cross naming the failure and its HTTP status", () => {
+  it("opened, shows its step's cross naming the failure and its HTTP status, and no message", () => {
     reveal("call_failed");
     const html = render(amongOthers, "ready");
     expect(html).not.toContain("border-destructive");
-    expect(html).toMatch(/<p class="text-muted-foreground[^"]*"[^>]*>Agent introuvable</);
     expect(html).toContain('aria-label="tool.failedHttp:404"');
+    expect(html).not.toContain("Agent introuvable");
     expect(html).not.toContain('title="tool.failed');
   });
 
-  it("alone in its group, says its failure on the line, its message under it, without a click", () => {
+  it("alone in its group, folds into a disclosure with its cross and failure count, no message", () => {
     const html = render(failed, "ready");
-    expect(disclosures(html)).toBe(0);
-    // The cross ends the line, named; the message stays in view under it, muted.
+    expect(disclosures(html)).toBe(1);
+    expect(openDisclosures(html)).toBe(0);
+    expect(groupTrigger(html)).toContain("tool.reads.failed");
+    expect(html).not.toContain("Agent introuvable");
+    expect(html).not.toMatch(/<p class="text-muted-foreground[^"]*"[^>]*>Agent/);
+  });
+
+  it("opened, alone in its group, says its failure by the named cross and no message", () => {
+    reveal("call_failed");
+    const html = render(failed, "ready");
     expect(html).toContain('aria-label="tool.failedHttp:404"');
-    expect(html).not.toContain("tool.reads.failed");
-    expect(html).toMatch(/<p class="text-muted-foreground[^"]*"[^>]*>Agent introuvable</);
-    expect(html.indexOf("Agent introuvable")).toBeGreaterThan(html.indexOf("tool.failedHttp"));
-    // Its name said once, by its line.
+    expect(html).not.toContain("Agent introuvable");
+    // Its name said once, by its step.
     expect(count(html, "tool.name.list_agents")).toBe(1);
   });
 

@@ -594,20 +594,21 @@ describe("the Tools tab, open", () => {
     expect(html.split(i18n.t("chat:context.tools.notInThread")).length - 1).toBe(1);
   });
 
-  it("says a failed call the thread's way: a cross named by its outcome, its message under the line", () => {
+  it("says a failed call the thread's way: a cross named by its outcome, no message under the line, the error in the detail card", () => {
     const turns = [[toolPart("call_x", { state: "output-error" })]];
     const folded = tools(turns);
     expect(folded).toContain("lucide-x");
-    // No word beside the cross: it is named for assistive tech, the message says the rest.
+    // No word beside the cross: it is named for assistive tech.
     expect(folded).toContain(
       `role="img" aria-label="${i18n.t("chat:context.tools.status.error")}"`,
     );
     expect(folded).not.toContain(`>${i18n.t("chat:context.tools.status.error")}<`);
-    expect(folded).toMatch(/<p class="text-muted-foreground[^"]*"[^>]*>boom</);
+    expect(folded).not.toContain("boom");
     // The cross alone is red: the call's own icon keeps the line's muted tone.
     expect(folded.split("text-destructive").length - 1).toBe(1);
     const open = tools(turns, { openToolCallId: "call_x" });
     expect(open).toContain(i18n.t("chat:tool.detail.error"));
+    expect(open).toContain("boom");
   });
 
   it("reads the open chat's turn in flight: its call without outcome is running", () => {
