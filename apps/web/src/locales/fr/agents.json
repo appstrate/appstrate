@@ -386,7 +386,7 @@
   "run.triggerType.cli": "CLI",
   "run.triggerType.schedule": "Planification",
   "run.triggerType.api": "API",
-  "run.triggerType.endUser": "End-user",
+  "run.triggerType.endUser": "Utilisateur final",
   "run.triggerType.manual": "Manuel",
   "run.infoVersion": "Version",
   "run.infoMetadata": "Métadonnées",
