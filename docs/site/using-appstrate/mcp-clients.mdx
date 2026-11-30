@@ -69,7 +69,7 @@ You can pass an `appfile://` URI to `read` without choosing a space. The platfor
 
 `search` can search across your reachable spaces. Pass `space_id` to search a particular one. Each result's `granted_in` identifies the spaces where it is usable.
 
-A space's URL (`/api/mcp/o/<orgId>/s/<spaceId>`) pins the connection to that space: `space_id` is no longer declared and every call enters that space. The endpoint reads no `X-Space-Id` header, and a request carrying one is refused with `400`; the header remains the REST API's way to select a space. For access truly restricted to one space, use an API key of that space. The [Claude Code plugin](/using-appstrate/skill) uses the organization's URL, so it reaches every space.
+A space's URL (`/api/mcp/o/<orgId>/s/<spaceId>`) pins the connection to that space: `space_id` is no longer declared and every call enters that space. The endpoint reads no `X-Space-Id` header, and a request carrying one is refused with `400`; the header remains the REST API's way to select a space. For access truly restricted to one space, use an API key of that space. The [Claude Code plugin](/using-appstrate/claude-code-plugin) uses the organization's URL, so it reaches every space.
 
 ## Agents as commands
 
