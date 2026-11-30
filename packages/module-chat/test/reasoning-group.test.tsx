@@ -89,7 +89,7 @@ function Turn({ helpers }: { helpers: ChatHelpers }) {
  * A group's one reasoning step, opened: a click this harness cannot drive opens a group of
  * reasoning alone, so the step renders in the mode the group gives its one step.
  */
-function renderSoloReasoning() {
+function renderSoloReasoning(streaming = false) {
   function SoloReasoning() {
     return (
       <ActivityModeContext value={{ mode: "step", solo: true }}>
@@ -100,7 +100,11 @@ function renderSoloReasoning() {
     );
   }
   function SoloTurn() {
-    const runtime = useAISDKRuntime(chat([reasoning(REASONING, "done")], "ready"));
+    const runtime = useAISDKRuntime(
+      streaming
+        ? chat([reasoning(REASONING, "streaming")], "streaming")
+        : chat([reasoning(REASONING, "done")], "ready"),
+    );
     return (
       <AssistantRuntimeProvider runtime={runtime}>
         <ThreadPrimitive.Messages
@@ -401,7 +405,12 @@ describe("the reasoning of an assistant turn", () => {
     const html = renderSoloReasoning();
     expect(html).not.toContain("aria-expanded");
     expect(html).not.toContain(REASONING_TITLE);
-    expect(html).toBe(`<div class="pb-2 pl-6"><p>${REASONING_BODY}</p></div>`);
+    // Settled, the group's line has no lead slot: the text starts on the column's edge with it.
+    expect(html).toBe(`<div class="pb-2"><p>${REASONING_BODY}</p></div>`);
+  });
+
+  it("aligns a group's one reasoning on its line's label after the spark while it streams", () => {
+    expect(renderSoloReasoning(true)).toBe(`<div class="pb-2 pl-6"><p>${REASONING_BODY}</p></div>`);
   });
 });
 
