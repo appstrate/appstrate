@@ -38,7 +38,10 @@ import {
   INITIAL_CONVERSATION_SIDEBAR_STATE,
   conversationSidebarReducer,
   heldLocalUrl,
+  readContextTab,
+  type ConversationSidebarTab,
 } from "./conversation-sidebar-state";
+import { useConversationContextViews } from "./use-conversation-tabs";
 import { ConversationContextToggle, ConversationSidebar } from "./conversation-sidebar";
 import { ShellHeaderActions } from "../../components/shell-header-slots";
 import { ChatTitleCrumb } from "./chat-title-crumb";
@@ -89,6 +92,25 @@ export function ChatModulePage() {
     setShownConversationId(conversationId);
     dispatchSidebar({ type: "conversation-change" });
   }
+  // A row's « … » in the shell's list opens its conversation with the panel on a tab, handed over
+  // in the navigation's state: applied once per history entry, then dropped from it, so a reload
+  // does not open the panel again.
+  const requestedTab = readContextTab(location.state);
+  const [contextTabEntry, setContextTabEntry] = useState<string | null>(null);
+  if (requestedTab && contextTabEntry !== location.key) {
+    setContextTabEntry(location.key);
+    dispatchSidebar({ type: "select-tab", tab: requestedTab });
+  }
+  useEffect(() => {
+    if (requestedTab) navigate(location.pathname, { replace: true, state: null });
+  }, [requestedTab, navigate, location.pathname]);
+  // The open conversation's « … » in the header opens the panel on a tab in place.
+  const selectContextTab = useCallback(
+    (_conversationId: string, tab: ConversationSidebarTab) =>
+      dispatchSidebar({ type: "select-tab", tab }),
+    [],
+  );
+  const contextViews = useConversationContextViews(selectContextTab);
   const initialComposerDraft = readChatComposerDraft(location.state);
   const onConversationChange = useCallback(
     (id: string | null) => {
@@ -195,6 +217,7 @@ export function ChatModulePage() {
             t={translate}
             can={can}
             renderSpaces={renderSpaces}
+            contextViews={contextViews}
           />
           <ConversationContextToggle expanded={sidebarState.expanded} dispatch={dispatchSidebar} />
         </ShellHeaderActions>

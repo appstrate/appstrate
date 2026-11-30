@@ -44,6 +44,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@appstrate/ui/components/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
@@ -78,6 +79,7 @@ import {
   useSelectConversation,
   type ChatCan,
   type ChatTranslate,
+  type ConversationContextViews,
   type RenderSpaces,
 } from "./runtime-context.ts";
 import {
@@ -164,12 +166,15 @@ export function ChatConversationList({
   t,
   can,
   renderSpaces,
+  contextViews,
 }: {
   activeId: string | null;
   t: ChatTranslate;
   can: ChatCan;
   /** Names spaces: every row shows the tiles of the spaces its conversation touched. */
   renderSpaces: RenderSpaces;
+  /** The host's context panel, which a row's « … » opens the conversation on. */
+  contextViews?: ConversationContextViews;
 }) {
   const select = useSelectConversation();
   const [input, setInput] = useState("");
@@ -212,6 +217,7 @@ export function ChatConversationList({
       t={t}
       canWrite={canWrite}
       renderSpaces={renderSpaces}
+      contextViews={contextViews}
     />
   );
   return (
@@ -402,6 +408,7 @@ function ConversationRow({
   t,
   canWrite,
   renderSpaces,
+  contextViews,
 }: {
   session: SessionSummary;
   active: boolean;
@@ -409,6 +416,7 @@ function ConversationRow({
   t: ChatTranslate;
   canWrite: boolean;
   renderSpaces: RenderSpaces;
+  contextViews?: ConversationContextViews;
 }) {
   const select = useSelectConversation();
 
@@ -469,19 +477,25 @@ function ConversationRow({
         </span>
       </SidebarMenuButton>
       {/* One « … », the same items on every format: always there and a thumb's size on touch,
-          revealed by hover or focus under a mouse. A reader's names the spaces alone. */}
+          revealed by hover or focus under a mouse. A reader's holds the context views alone. */}
       <ConversationActionsMenu
         session={session}
         active={active}
         t={t}
         canWrite={canWrite}
         renderSpaces={renderSpaces}
+        contextViews={contextViews}
       >
         <button
           type="button"
-          aria-label={t(canWrite ? "threads.actions.openFor" : "threads.actions.spacesFor", {
-            title: session.title ?? t("threads.new"),
-          })}
+          aria-label={t(
+            hasConversationActions(canWrite, contextViews)
+              ? "threads.actions.openFor"
+              : "threads.actions.spacesFor",
+            {
+              title: session.title ?? t("threads.new"),
+            },
+          )}
           className="text-sidebar-foreground/70 active:bg-sidebar-accent desktop-pointer:top-1 desktop-pointer:right-2 desktop-pointer:size-6 desktop-pointer:opacity-0 desktop-pointer:group-hover/menu-item:opacity-100 desktop-pointer:group-focus-within/menu-item:opacity-100 desktop-pointer:data-popup-open:opacity-100 desktop-pointer:hover:bg-sidebar-border desktop-pointer:hover:text-sidebar-foreground absolute top-0 right-0 flex h-12 w-11 items-center justify-center rounded-md transition-opacity"
         >
           <EllipsisIcon className="desktop-pointer:size-3.5 size-5" />
@@ -490,6 +504,12 @@ function ConversationRow({
     </SidebarMenuItem>
   );
 }
+
+/**
+ * The width of a conversation's « … » from `md` up: wide enough for its items, bounded so that
+ * many spaces truncate their names instead of widening it. Below `md` it is a sheet, full width.
+ */
+const MENU_WIDTH_CLASS = "min-w-40 md:max-w-64";
 
 /** The classes of the element holding a conversation's spaces, in a menu's label or a popover. */
 const CONVERSATION_SPACES_CLASS = cn(
@@ -514,11 +534,20 @@ function ConversationSpaces({
 }
 
 /**
- * A conversation's « … »: the spaces it reaches, then for a writer « Renommer » and « Supprimer »,
- * for a row and for the open conversation in the host's header alike. A reader's opens a popover
- * with the spaces alone. `children` is the trigger. Below
- * `md` the menu is a panel from the bottom, titled by the conversation. Deleting the `active`
- * conversation leaves it for a new one.
+ * Whether a conversation's « … » holds actions (the host's context views, renaming, deleting), or
+ * names its spaces alone.
+ */
+function hasConversationActions(canWrite: boolean, contextViews?: ConversationContextViews) {
+  return canWrite || (contextViews?.views.length ?? 0) > 0;
+}
+
+/**
+ * A conversation's « … »: the spaces it reaches, then the host's context views (each opens the
+ * conversation with the panel on it), then for a writer « Renommer » and « Supprimer », for a row
+ * and for the open conversation in the host's header alike. With no action, it opens a popover
+ * with the spaces alone. `children` is the trigger. Below `md` the menu is a panel from the bottom,
+ * titled by the conversation. Deleting the `active` conversation leaves it for a new one. Its width
+ * is bounded: many spaces truncate their names rather than widen it.
  */
 function ConversationActionsMenu({
   session,
@@ -526,14 +555,16 @@ function ConversationActionsMenu({
   t,
   canWrite,
   renderSpaces,
+  contextViews,
   children,
 }: {
   session: SessionSummary;
   active: boolean;
   t: ChatTranslate;
-  /** Renaming and deleting are writes: a reader's menu names the spaces alone. */
+  /** Renaming and deleting are writes: a reader's menu holds the context views alone. */
   canWrite: boolean;
   renderSpaces: RenderSpaces;
+  contextViews?: ConversationContextViews;
   children: ReactElement;
 }) {
   const transport = useChatTransport();
@@ -571,35 +602,50 @@ function ConversationActionsMenu({
 
   return (
     <>
-      {canWrite ? (
+      {hasConversationActions(canWrite, contextViews) ? (
         <DropdownMenu>
           <DropdownMenuTrigger ref={menuTrigger} render={children} />
-          <DropdownMenuContent align="end" className="min-w-40" sheetTitle={title}>
+          <DropdownMenuContent align="end" className={MENU_WIDTH_CLASS} sheetTitle={title}>
             <DropdownMenuLabel data-testid="chat-menu-spaces" className={CONVERSATION_SPACES_CLASS}>
               <ConversationSpaces session={session} t={t} renderSpaces={renderSpaces} />
             </DropdownMenuLabel>
-            <DropdownMenuItem onClick={() => setRenaming(true)}>
-              <PencilIcon />
-              {t("threads.rename")}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              variant="destructive"
-              onClick={() => {
-                setDeleteFailed(false);
-                setConfirmingDelete(true);
-              }}
-            >
-              <Trash2Icon />
-              {t("common:btn.delete")}
-            </DropdownMenuItem>
+            {contextViews?.views.map(({ id, label, Icon }) => (
+              <DropdownMenuItem
+                key={id}
+                data-testid={`chat-menu-view-${id}`}
+                onClick={() => contextViews.open(session.id, id)}
+              >
+                <Icon />
+                {label}
+              </DropdownMenuItem>
+            ))}
+            {canWrite && (
+              <>
+                {(contextViews?.views.length ?? 0) > 0 && <DropdownMenuSeparator />}
+                <DropdownMenuItem onClick={() => setRenaming(true)}>
+                  <PencilIcon />
+                  {t("threads.rename")}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() => {
+                    setDeleteFailed(false);
+                    setConfirmingDelete(true);
+                  }}
+                >
+                  <Trash2Icon />
+                  {t("common:btn.delete")}
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       ) : (
-        // A reader has no action: a menu would be empty for assistive tech, so the spaces open
-        // in a popover (a panel from the bottom on a phone, as the menu's).
+        // No action: a menu would be empty for assistive tech, so the spaces open in a popover
+        // (a panel from the bottom on a phone, as the menu's).
         <Popover>
           <PopoverTrigger render={children} />
-          <PopoverContent align="end" className="w-auto min-w-40 p-2">
+          <PopoverContent align="end" className={cn("w-auto p-2", MENU_WIDTH_CLASS)}>
             <div
               data-testid="chat-menu-spaces"
               className={cn(CONVERSATION_SPACES_CLASS, "px-2 py-1.5")}
@@ -655,27 +701,34 @@ function ConversationActionsMenu({
 
 /**
  * The open conversation's « … » in the host's header, on every format: the same menu as its row.
- * Renders nothing until the conversation is stored. A reader gets it too, with the spaces alone
- * (renaming and deleting are writes). The conversation is read like the trail reads it, so one
- * opened outside the list's filter has it too.
+ * Renders nothing until the conversation is stored. A reader gets it too, without renaming and
+ * deleting (writes). The conversation is read like the trail reads it, so one opened outside the
+ * list's filter has it too.
  */
 export function ChatConversationMenu({
   activeId,
   t,
   can,
   renderSpaces,
+  contextViews,
 }: {
   activeId: string | null;
   t: ChatTranslate;
   can: ChatCan;
   renderSpaces: RenderSpaces;
+  /** The host's context panel, which the menu opens on one of its views. */
+  contextViews?: ConversationContextViews;
 }) {
   const transport = useChatTransport() ?? undefined;
   const session = useActiveSession(transport, activeId ?? "", activeId !== null);
   if (!session) return null;
   const canWrite = can("chat:write");
-  // Named after what it opens: a reader's lists the spaces alone.
-  const label = t(canWrite ? "threads.actions.conversation" : "threads.actions.spaces");
+  // Named after what it opens: with no action, it lists the spaces alone.
+  const label = t(
+    hasConversationActions(canWrite, contextViews)
+      ? "threads.actions.conversation"
+      : "threads.actions.spaces",
+  );
   return (
     <ConversationActionsMenu
       key={session.id}
@@ -684,6 +737,7 @@ export function ChatConversationMenu({
       t={t}
       canWrite={canWrite}
       renderSpaces={renderSpaces}
+      contextViews={contextViews}
     >
       <Button
         type="button"

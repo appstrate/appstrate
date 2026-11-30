@@ -9,6 +9,8 @@ import {
   openRunToRefetch,
   openRunUnlisted,
   openToolCallId,
+  contextTabState,
+  readContextTab,
   revealMissed,
   shownFile,
   type ConversationSidebarState,
@@ -431,5 +433,17 @@ describe("openRunUnlisted", () => {
     expect(openRunUnlisted("run_new", undefined, "run_new")).toBe(false);
     expect(openRunUnlisted("run_a", runs, "run_a")).toBe(false);
     expect(openRunUnlisted(null, runs, null)).toBe(false);
+  });
+});
+
+describe("context tab handed over by a navigation", () => {
+  it("reads back the tab it was given", () => {
+    expect(readContextTab(contextTabState("runs"))).toBe("runs");
+  });
+
+  it("ignores a state without a known tab", () => {
+    expect(readContextTab(null)).toBeUndefined();
+    expect(readContextTab({ composerDraft: "Bonjour" })).toBeUndefined();
+    expect(readContextTab({ contextTab: "preview" })).toBeUndefined();
   });
 });
