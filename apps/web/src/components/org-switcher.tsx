@@ -6,7 +6,7 @@
  * column, the organization above its workspaces, on a phone only. Clicking another organization
  * switches to it at once, in « Tous les espaces », and leaves the panel open on its workspaces:
  * closing it there keeps that context, picking a workspace narrows it and closes the panel. The
- * current context keeps the tinted fill and the check. Every row leads to its own settings,
+ * current context keeps the tinted fill (and `aria-current`). Every row leads to its own settings,
  * entering its organization or space first.
  */
 import { useState, type ComponentProps, type ReactNode } from "react";
@@ -14,7 +14,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useLandAfterOrgSwitch, useOpenOverlayAfterOrgSwitch } from "../lib/modal-route";
 import { mayCreateSpaceIn, settingsEntry } from "../lib/switcher-context";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronsUpDown, Globe, Plus, Settings, Star } from "lucide-react";
+import { ChevronsUpDown, Globe, Plus, Settings, Star } from "lucide-react";
 import { useOrg } from "../hooks/use-org";
 import { useOrgSpaces, useSpaces } from "../hooks/use-spaces";
 import { spaceRoleLabel } from "../hooks/use-roles";
@@ -363,7 +363,6 @@ export function OrgSwitcher() {
                         {org.name}
                       </span>
                       <RowRole>{t(`switcher.role.${org.role}`)}</RowRole>
-                      {isCurrent && <Check size={15} className="text-primary shrink-0" />}
                     </PickerRow>
                   );
                 })}
@@ -408,7 +407,6 @@ export function OrgSwitcher() {
                         <span className="min-w-0 flex-1 truncate text-sm font-medium">
                           {overviewLabel}
                         </span>
-                        {overview.on && <Check size={15} className="text-primary shrink-0" />}
                       </PickerRow>
                     </div>
                   )}
@@ -465,7 +463,6 @@ export function OrgSwitcher() {
                             ? space.role && spaceRoleLabel(space.role, t)
                             : t("switcher.spaceOnRequest")}
                         </RowRole>
-                        {isCurrent && <Check size={15} className="text-primary shrink-0" />}
                       </PickerRow>
                     );
                   })}
