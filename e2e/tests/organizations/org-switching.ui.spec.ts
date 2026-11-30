@@ -77,6 +77,44 @@ test.describe("Org switching in UI", () => {
     await agents.expectAgentNotVisible(agentA);
   });
 
+  test("Clicking an org switches there in « Tous les espaces » and keeps the switcher open", async ({
+    authedPage: page,
+    orgB,
+  }) => {
+    const agents = new AgentsPage(page);
+    await agents.goto();
+    await agents.waitForLoaded();
+
+    const sidebar = new Sidebar(page);
+    await sidebar.clickOrg(orgB.orgName);
+
+    // The context is already the other organization, in the mode, and the page moved to its landing…
+    await expect
+      .poll(() => sidebar.switcherButton.getAttribute("aria-label"))
+      .toContain(`actuel : ${orgB.orgName}, Tous les espaces`);
+    await expect(page).toHaveURL("/dashboard");
+    // …while the switcher stays open on its workspaces, « Tous les espaces » the current row.
+    await expect(sidebar.dropdownMenu).toBeVisible();
+    await expect(
+      sidebar.dropdownMenu.getByRole("button", { name: "Tous les espaces", exact: true }),
+    ).toHaveAttribute("aria-current", "true");
+
+    // Closing it keeps that context.
+    await page.keyboard.press("Escape");
+    await expect(sidebar.dropdownMenu).toHaveCount(0);
+    await expect(sidebar.switcherButton).toHaveAttribute(
+      "aria-label",
+      new RegExp(`actuel : ${orgB.orgName}, Tous les espaces`),
+    );
+
+    // A workspace narrows to it and closes the switcher.
+    await sidebar.switchSpace("Default");
+    await expect(sidebar.switcherButton).toHaveAttribute(
+      "aria-label",
+      new RegExp(`actuel : ${orgB.orgName}, Default`),
+    );
+  });
+
   test("The gear of another org opens its settings over its landing, not the page left", async ({
     authedPage: page,
     clientA,

@@ -6,9 +6,9 @@ import { expect, type Locator, type Page } from "@playwright/test";
  * Page Object for the organisation and workspace switcher (`OrgSwitcher`).
  *
  * The switcher is a two-column popover: organisations on the left, the
- * workspaces of the organisation being explored on the right. Clicking an
- * organisation only explores it; a pick ends on a workspace, and org and
- * workspace are applied together.
+ * workspaces of the current organisation on the right. Clicking another
+ * organisation switches to it at once, in « Tous les espaces », and keeps the
+ * popover open; clicking a workspace narrows to it and closes the popover.
  */
 export class Sidebar {
   constructor(private page: Page) {}
@@ -29,13 +29,24 @@ export class Sidebar {
     await expect(this.dropdownMenu).toBeVisible();
   }
 
-  /** Explore an organisation by name, then pick one of its workspaces (the seeded "Default" one unless named). */
-  async switchOrg(orgName: string, spaceName = "Default") {
+  /**
+   * Open the switcher and click an organisation by name: it switches there, in « Tous les
+   * espaces », and the popover stays open on its workspaces.
+   */
+  async clickOrg(orgName: string) {
     await this.openSwitcher();
     await this.dropdownMenu
       .getByTestId(/^org-item-/)
       .filter({ has: this.page.getByText(orgName, { exact: true }) })
       .click();
+    await expect
+      .poll(() => this.switcherButton.getAttribute("aria-label"))
+      .toContain(`actuel : ${orgName}`);
+  }
+
+  /** Switch to an organisation by name, then pick one of its workspaces (the seeded "Default" one unless named). */
+  async switchOrg(orgName: string, spaceName = "Default") {
+    await this.clickOrg(orgName);
     await this.dropdownMenu
       .getByTestId(/^space-item-/)
       .filter({ has: this.page.getByText(spaceName, { exact: true }) })
