@@ -27,7 +27,12 @@ import {
   type RoutePath,
   type SettingsScope,
 } from "../../lib/route-access";
-import { SCOPE_LABEL_KEYS, SETTINGS_TABS, type SettingsTab } from "../../lib/settings-surface";
+import {
+  SCOPE_LABEL_KEYS,
+  SETTINGS_TABS,
+  settingsTabsAt,
+  type SettingsTab,
+} from "../../lib/settings-surface";
 
 export interface UnifiedSettingsNavItem {
   /** Where the entry opens: its page, or the first of its tabs the caller reaches. */
@@ -117,9 +122,15 @@ export function visibleSettingsSections(
     .filter((section) => section.items.length > 0);
 }
 
-/** Whether a settings URL is the entry's page or one of its tabs, or lies below one. */
+/**
+ * Whether a settings URL is the entry's page or lies below it. An entry with tabs covers
+ * every tab it declares, reached or not: on a tab this space or role takes away, the entry
+ * stays active and draws the tabs left, while the page says why this one is not there.
+ */
 const covers = (item: UnifiedSettingsNavItem, pathname: string) =>
-  (item.tabs ?? [item]).some((page) => isUnder(pathname, page.to));
+  item.tabs
+    ? settingsTabsAt(pathname)?.some((tab) => tab.to === item.tabs?.[0]?.to) === true
+    : isUnder(pathname, item.to);
 
 /** The rail's section holding a settings URL; `undefined` when the rail lists none. */
 export function activeSettingsSection(

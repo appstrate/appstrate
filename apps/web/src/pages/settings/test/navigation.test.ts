@@ -197,10 +197,16 @@ describe("end users entry", () => {
       expect(activeSettingsItem(sections, path)?.labelKey).toBe("endUsers.title");
       expect(activeSettingsSection(sections, path)?.scope).toBe("workspace");
     }
-    // Opened on its one tab in a personal space: still the entry.
-    expect(
-      activeSettingsItem(sectionsFor(ALL_FEATURES, SPACE_ADMIN, true), SIGN_IN)?.labelKey,
-    ).toBe("endUsers.title");
+    // In a personal space, on its one tab and on a tab the space takes away (the page says
+    // it is not there): still the entry, so the tabs left stay in reach.
+    const personal = sectionsFor(ALL_FEATURES, SPACE_ADMIN, true);
+    for (const path of [
+      SIGN_IN,
+      "/workspace-settings/end-users",
+      "/workspace-settings/end-users/sso",
+    ]) {
+      expect(activeSettingsItem(personal, path)?.tabs?.map((tab) => tab.to)).toEqual([SIGN_IN]);
+    }
   });
 
   it("holds every tab's place while the permissions load", () => {
