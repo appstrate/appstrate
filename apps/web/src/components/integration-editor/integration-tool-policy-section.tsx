@@ -559,9 +559,11 @@ export function ToolReviewActions({
   const { t } = useTranslation("agents");
   const { fingerprint } = item;
   return (
-    <div className="flex w-full flex-wrap items-center justify-end gap-2">
+    // The footer's grammar (`DialogFooter`): stacked on a phone, the main decision on top; one
+    // row from `sm` up, the queue's arrows on the left.
+    <div className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
       {nav && (
-        <div className="mr-auto flex gap-1">
+        <div className="flex justify-between gap-1 sm:mr-auto sm:justify-start">
           <Button
             type="button"
             variant="ghost"

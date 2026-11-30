@@ -95,7 +95,7 @@ function ToolStatusCell({
     <div className="flex flex-wrap items-center gap-1.5">
       <Badge
         variant={badge.tone}
-        className="font-normal"
+        className="font-normal @lg/table:whitespace-nowrap"
         title={badge.detail}
         data-testid={`tool-status-${tool.name}`}
       >
@@ -198,6 +198,8 @@ export function PackageToolCatalog({
       id: "name",
       header: t("log.tool"),
       width: 220,
+      // On a phone the status stays on screen beside the name, not past a sideways scroll.
+      narrowWidth: 124,
       elastic: true,
       cell: (tool) => <ToolNameCell tool={tool} selection={selection} saved={saved} />,
     },
@@ -207,7 +209,9 @@ export function PackageToolCatalog({
             id: "status",
             header: t("packageTools.status"),
             hideHeader: true as const,
-            width: 170,
+            // The longest label (« Approuvé par l’organisation ») on one line; it wraps when narrow.
+            width: 216,
+            narrowWidth: 112,
             cell: (tool: PackageTool) => (
               <ToolStatusCell tool={tool} listedAt={listedAt} space={space} />
             ),
@@ -220,6 +224,7 @@ export function PackageToolCatalog({
             id: "permissions",
             header: t("packageTools.permissions"),
             width: 180,
+            narrowWidth: 140,
             elastic: true as const,
             cell: (tool: PackageTool) => (
               <ToolPermissionsCell tool={tool} namesAuth={authKeys.length > 1} />
