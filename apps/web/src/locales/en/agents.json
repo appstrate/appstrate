@@ -315,8 +315,6 @@
   "packageTools.state.pending": "To review",
   "packageTools.state.changed": "Definition changed",
   "packageTools.state.available": "Available",
-  "packageTools.state.availableDeclared": "Declared by the integration",
-  "packageTools.state.availableListed": "Listed by the server, which the integration lets agents call",
   "packageTools.state.approved": "Approved",
   "packageTools.state.blocked": "Blocked",
   "packageTools.state.missing": "Missing from the server",

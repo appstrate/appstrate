@@ -78,7 +78,10 @@ function ToolNameCell({
   );
 }
 
-/** One status badge; a declared tool whose listed definition moved says so beside it. */
+/**
+ * One status badge, what it leaves out under it (the space it holds in, the date it went missing),
+ * and, for an available tool whose listed definition moved, that signal.
+ */
 function ToolStatusCell({
   tool,
   listedAt,
@@ -92,15 +95,19 @@ function ToolStatusCell({
   const badge = toolStatusBadge(tool, listedAt, space, t);
   if (!badge) return null;
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex flex-col items-start gap-1">
       <Badge
         variant={badge.tone}
         className="font-normal @lg/table:whitespace-nowrap"
-        title={badge.detail}
         data-testid={`tool-status-${tool.name}`}
       >
         {badge.label}
       </Badge>
+      {badge.detail && (
+        <span className="text-muted-foreground text-xs" data-testid={`tool-reason-${tool.name}`}>
+          {badge.detail}
+        </span>
+      )}
       {/* A signal only: the tool stays available, and nothing acknowledges it. */}
       {tool.status === "available" && tool.modified && (
         <span className="text-muted-foreground text-xs">{t("packageTools.modified")}</span>
@@ -123,7 +130,7 @@ function ToolPermissionsCell({ tool, namesAuth }: { tool: PackageTool; namesAuth
           key={key}
           variant="secondary"
           className="max-w-full gap-1 font-mono font-normal"
-          title={`${auth} : ${scope}`}
+          title={`${auth}: ${scope}`}
         >
           {namesAuth && <span className="text-muted-foreground shrink-0">{auth}</span>}
           <span className="truncate">{scope}</span>
@@ -146,6 +153,7 @@ export function PackageToolCatalog({
   rowActions,
   rowAction,
   rowActionable,
+  rowActionLabel,
   listedAt,
   spaceName,
 }: {
@@ -155,9 +163,10 @@ export function PackageToolCatalog({
   actions?: ReactNode;
   /** A row's "…" menu, likewise. */
   rowActions?: (tool: PackageTool) => ReactNode;
-  /** What a click on a row opens (a pending tool's review). */
+  /** What a click on a row opens (a pending tool's review), and what its row button says it opens. */
   rowAction?: (tool: PackageTool) => void;
   rowActionable?: (tool: PackageTool) => boolean;
+  rowActionLabel?: (tool: PackageTool) => string;
   tools: PackageTool[];
   /** When the server was last read, named by a « missing » tool's reason. */
   listedAt?: string | null;
@@ -285,7 +294,7 @@ export function PackageToolCatalog({
         rowKey={(tool) => tool.name}
         rowAction={rowAction}
         rowActionable={rowActionable}
-        rowLabel={(tool) => tool.name}
+        rowLabel={rowActionLabel ?? ((tool) => tool.name)}
         empty={
           tools.length ? (
             <NoMatchState message={t("packageTools.noMatch")} onReset={list.reset} />

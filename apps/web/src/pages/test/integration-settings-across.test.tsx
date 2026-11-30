@@ -46,6 +46,11 @@ const DETAIL = {
   block_user_connections: false,
 } as unknown as IntegrationDetailWire;
 
+/** A remote server lists a tool the working space has not decided on yet. */
+const PENDING_SEARCH: IntegrationDetailWire["tool_catalog"] = [
+  { name: "search", status: "pending", origin: "listed", modified: false },
+];
+
 /** The page's wiring: the configuration space is the page's, handed down. */
 function Settings({
   spaceIds,
@@ -63,12 +68,7 @@ function Settings({
       detail={{
         ...DETAIL,
         active,
-        // A remote server lists a tool the working space has not decided on yet.
-        tool_catalog: remote
-          ? ([
-              { name: "search", status: "pending", origin: "listed", modified: false },
-            ] as unknown as typeof DETAIL.tool_catalog)
-          : DETAIL.tool_catalog,
+        tool_catalog: remote ? PENDING_SEARCH : DETAIL.tool_catalog,
         manifest: (remote
           ? {
               source: {
@@ -227,5 +227,11 @@ describe("an integration's tool review", () => {
     const html = tools(false, ["integrations:configure"]);
     expect(html).toContain(REVIEW);
     expect(html).not.toContain(SPACE_LINE);
+  });
+
+  it("opens the pending tool's review from its row for a reader who decides, only", () => {
+    const ROW = 'aria-label="Examiner « search »"';
+    expect(tools(false, ["integrations:configure"])).toContain(ROW);
+    expect(tools(true, [])).not.toContain(ROW);
   });
 });

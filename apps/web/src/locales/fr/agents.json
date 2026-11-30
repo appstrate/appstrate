@@ -315,8 +315,6 @@
   "packageTools.state.pending": "À examiner",
   "packageTools.state.changed": "Définition modifiée",
   "packageTools.state.available": "Disponible",
-  "packageTools.state.availableDeclared": "Déclaré par l’intégration",
-  "packageTools.state.availableListed": "Listé par le serveur, que l’intégration laisse appeler",
   "packageTools.state.approved": "Approuvé",
   "packageTools.state.blocked": "Bloqué",
   "packageTools.state.missing": "Absent du serveur",

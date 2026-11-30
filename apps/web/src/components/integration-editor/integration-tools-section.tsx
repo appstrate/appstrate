@@ -130,7 +130,7 @@ export function IntegrationToolsSection({
           snapshot={snapshot}
           tools={entries}
           onEditScopes={edit ? setPolicyTarget : undefined}
-          forkOf={forkable && !edit ? packageId : undefined}
+          forkOf={forkable ? packageId : undefined}
         />
       )}
       {edit ? (
@@ -154,6 +154,9 @@ export function IntegrationToolsSection({
             listedAt={snapshot?.summary?.listed_at}
             rowAction={(tool) => controls.openReview(tool.name)}
             rowActionable={(tool) => controls.reviewable(tool.name)}
+            rowActionLabel={(tool) =>
+              t("integrationTools.policy.review.dialogTitle", { name: tool.name })
+            }
             actions={
               <PageActionsMenu
                 actions={[
@@ -240,7 +243,8 @@ export function IntegrationToolsSection({
 /**
  * The last listing of the server (when, with which connection, what moved) beside the button that
  * lists again, then what the reader should know of it as notices: a truncated listing, tools
- * without a declared permission and the way to declare it. `tools` is what the table shows: in the editor, the draft's policy.
+ * without a declared permission and the way to declare it. `tools` is what the table shows: in
+ * the editor, the draft's policy.
  */
 function ToolSnapshotSummary({
   packageId,
@@ -289,7 +293,8 @@ function ToolSnapshotSummary({
             </p>
           )}
         </div>
-        <div className="shrink-0">
+        {/* Bounded: a refusal and the connections it offers wrap under the button. */}
+        <div className="sm:max-w-xs">
           <ServerReadControl
             label={t("integrationTools.snapshot.refresh")}
             blockedBy={refreshBlock}
@@ -301,7 +306,12 @@ function ToolSnapshotSummary({
         </div>
       </div>
       {summary?.truncated && (
-        <Alert variant="warning" size="sm" data-testid="integration-tool-snapshot-truncated">
+        <Alert
+          variant="warning"
+          size="sm"
+          role="note"
+          data-testid="integration-tool-snapshot-truncated"
+        >
           <AlertDescription>{t("integrationTools.snapshot.truncated")}</AlertDescription>
         </Alert>
       )}

@@ -6,13 +6,13 @@
  * « declare in the integration »), and a tool that waits for a review (undeclared, or pinned at a
  * definition the server changed) opens, from its row, a dialog with the definition to read before
  * approving; a notice above the table counts them and opens the first. What the agents may call
- * follows from it (`tool_catalog` statuses). The working space's decisions are for a reader who may configure the
- * integration in the space; the organization's, which hold in every space and which no space
- * lifts, for a holder of `org-integrations:configure`; a tool the organization approved is the
- * organization's alone to approve again (only its approvals count for it). An author editing the draft also declares
- * the listed tools, which needs no policy.
+ * follows from it (`tool_catalog` statuses). The working space's decisions are for a reader who
+ * may configure the integration in the space; the organization's, which hold in every space and
+ * which no space lifts, for a holder of `org-integrations:configure`; a tool the organization
+ * approved is the organization's alone to approve again (only its approvals count for it). An
+ * author editing the draft also declares the listed tools, which needs no policy.
  */
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Ban,
@@ -37,7 +37,9 @@ import {
 } from "../../hooks/use-integrations";
 import {
   declarableTools,
+  reviewAfter,
   reviewItems,
+  reviewKey,
   type CatalogRow,
   type ReviewItem,
   type ToolPolicy,
@@ -258,8 +260,9 @@ export function ToolPolicyView({
   // The target outlives the dialog's close, so its title keeps the name while it fades out.
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  // The review dialog's place in the queue of waiting definitions; `null` while it is closed.
-  const [reviewAt, setReviewAt] = useState<number | null>(null);
+  // The review shown (`reviewKey`), followed by identity so a queue that moves under it (a refetch,
+  // a decision taken elsewhere) never swaps the definition under the reader; `null`: closed.
+  const [reviewing, setReviewing] = useState<string | null>(null);
   const ask = (next: Confirm) => {
     setConfirm(next);
     setConfirmOpen(true);
@@ -300,8 +303,8 @@ export function ToolPolicyView({
   const toDeclare = [...declarable].filter((name) => !declaration?.declared.has(name));
   const reviewable = (name: string) => items.some((item) => item.name === name);
   const openReview = (name: string) => {
-    const index = items.findIndex((item) => item.name === name);
-    if (index >= 0) setReviewAt(index);
+    const item = items.find((candidate) => candidate.name === name);
+    if (item) setReviewing(reviewKey(item));
   };
 
   const confirmPending = (target: Confirm): boolean => {
@@ -422,14 +425,14 @@ export function ToolPolicyView({
     openReview,
   };
   const keys = confirmKeys(confirm ?? { level: "space", action: "block", name: "" });
-  // The queue shrinks as decisions land: the dialog stays on the same place, or the last one.
-  const current =
-    reviewAt === null || items.length === 0 ? null : items[Math.min(reviewAt, items.length - 1)];
+  const current = items.find((item) => reviewKey(item) === reviewing) ?? null;
   const currentAt = current ? items.indexOf(current) : -1;
-  // The last definition decided closes the dialog; another one waiting keeps it on the queue.
-  const afterDecision = () => {
-    if (items.length <= 1) setReviewAt(null);
+  const goTo = (at: number) => {
+    const item = items[at];
+    return item ? () => setReviewing(reviewKey(item)) : undefined;
   };
+  // A decision on the review shown moves on to the next one waiting, or closes the dialog.
+  const afterDecision = (key: string) => setReviewing(reviewAfter(items, key));
 
   return (
     <div className="flex flex-col gap-4" data-testid="integration-tool-policy">
@@ -438,13 +441,14 @@ export function ToolPolicyView({
       {items.length > 0 && (
         <Alert
           variant="warning"
+          role="note"
           data-testid="tool-review-notice"
           action={
             <Button
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => setReviewAt(0)}
+              onClick={goTo(0)}
               data-testid="tool-review-start"
             >
               {t("integrationTools.policy.review.start")}
@@ -461,7 +465,7 @@ export function ToolPolicyView({
 
       {current && (
         <Modal
-          onClose={() => setReviewAt(null)}
+          onClose={() => setReviewing(null)}
           title={t("integrationTools.policy.review.dialogTitle", { name: current.name })}
           description={
             items.length > 1
@@ -480,21 +484,19 @@ export function ToolPolicyView({
               organization={organization}
               space={space}
               busy={busy(current.name)}
-              onApprove={(item) => space.approve([item], afterDecision)}
+              onApprove={(item) => space.approve([item], () => afterDecision(reviewKey(current)))}
               onAsk={ask}
               nav={
                 items.length > 1
-                  ? {
-                      previous: currentAt > 0 ? () => setReviewAt(currentAt - 1) : undefined,
-                      next:
-                        currentAt < items.length - 1 ? () => setReviewAt(currentAt + 1) : undefined,
-                    }
+                  ? { previous: goTo(currentAt - 1), next: goTo(currentAt + 1) }
                   : undefined
               }
             />
           }
         >
+          {/* A new definition is a new reading: its own state, and the focus back on it. */}
           <ToolReviewBody
+            key={reviewKey(current)}
             item={current}
             governed={orgApproved.has(current.name)}
             organization={!!organization}
@@ -518,8 +520,8 @@ export function ToolPolicyView({
           const close = () => {
             setConfirmOpen(false);
             // A decision on the tool under review moves the queue on, as an approval does.
-            if (confirm.name === "") setReviewAt(null);
-            else if (current?.name === confirm.name) afterDecision();
+            if (confirm.name === "") setReviewing(null);
+            else if (current?.name === confirm.name) afterDecision(reviewKey(current));
           };
           if (confirm.action === "approve") return writes?.approve(confirm.items, close);
           if (confirm.action === "block") return writes?.block(confirm.name, close);
@@ -567,7 +569,7 @@ export function ToolReviewActions({
           <Button
             type="button"
             variant="ghost"
-            size="sm"
+            size="icon-sm"
             disabled={!nav.previous}
             onClick={nav.previous}
             aria-label={t("integrationTools.policy.review.previous")}
@@ -577,7 +579,7 @@ export function ToolReviewActions({
           <Button
             type="button"
             variant="ghost"
-            size="sm"
+            size="icon-sm"
             disabled={!nav.next}
             onClick={nav.next}
             aria-label={t("integrationTools.policy.review.next")}
@@ -647,8 +649,17 @@ export function ToolReviewBody({
   organization: boolean;
 }) {
   const { t } = useTranslation("agents");
+  // Focused on mount, which a new definition is (keyed by the caller): a decision's button never
+  // stays armed on the next tool, so no second press approves a definition nobody read.
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => body.current?.focus({ preventScroll: true }), []);
   return (
-    <div className="flex min-w-0 flex-col gap-4" data-testid={`tool-review-${item.name}`}>
+    <div
+      ref={body}
+      className="flex min-w-0 flex-col gap-4 outline-none"
+      tabIndex={-1}
+      data-testid={`tool-review-${item.name}`}
+    >
       <div className="flex flex-wrap items-center gap-2 empty:hidden">
         <Badge variant="warning" className="font-normal">
           {item.approved

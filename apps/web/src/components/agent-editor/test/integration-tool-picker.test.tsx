@@ -193,16 +193,16 @@ describe("IntegrationToolPicker — tool status", () => {
 
   it("names the space the statuses are read in when it is not the current one", () => {
     const html = renderOver([], "Équipe Léa");
-    expect(html).toContain("En attente d’approbation dans Équipe Léa");
-    expect(html).toContain("Bloqué dans Équipe Léa");
-    expect(renderOver([])).toContain("En attente d’approbation dans cet espace");
+    expect(html).toContain(">En attente d’approbation dans Équipe Léa<");
+    expect(html).toContain(">Bloqué dans Équipe Léa<");
+    expect(renderOver([])).toContain(">En attente d’approbation dans cet espace<");
   });
 
   it("shows the reason of each unusable tool and disables adding it", () => {
     const html = renderOver([]);
-    expect(html).toContain("En attente d’approbation dans cet espace");
-    expect(html).toContain("Bloqué dans cet espace");
-    expect(html).toContain("Absent du serveur à la dernière lecture (");
+    expect(html).toContain(">En attente d’approbation dans cet espace<");
+    expect(html).toContain(">Bloqué dans cet espace<");
+    expect(html).toContain(">Absent du serveur à la dernière lecture (");
     // A blocked tool's moved definition changes nothing: its block decides, and says so alone.
     expect(html).not.toContain(i18n.t("agents:packageTools.modified"));
     const disabled = (name: string) =>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { TFunction } from "i18next";
+import type { BadgeProps } from "@appstrate/ui/components/badge";
 import type { ToolCatalogEntry } from "./integration-tool-policy";
 import { unavailableReason } from "./tool-unavailable-reason";
 
@@ -16,14 +17,11 @@ export const TOOL_STATUS_FILTER_LABEL: Record<ToolStatus, string> = {
   missing: "agents:packageTools.filter.missing",
 };
 
-/** The `Badge` variants a tool's status is drawn with. */
-export type ToolStatusTone = "warning" | "success" | "outline" | "failed" | "pending";
-
 export interface ToolStatusBadge {
-  tone: ToolStatusTone;
+  tone: NonNullable<BadgeProps["variant"]>;
   label: string;
-  /** The full sentence behind the label (the space it holds in, the date it went missing). */
-  detail: string;
+  /** What the label leaves out, drawn under it: the space it holds in, the date it went missing. */
+  detail: string | null;
 }
 
 /**
@@ -31,59 +29,57 @@ export interface ToolStatusBadge {
  * shuts, what the server stopped listing. `null` for a catalog without a verdict (a draft's tools).
  */
 export function toolStatusBadge(
-  tool: Partial<
-    Pick<ToolCatalogEntry, "status" | "modified" | "approval_level" | "block_level" | "origin">
-  >,
+  tool: Partial<Pick<ToolCatalogEntry, "status" | "modified" | "approval_level" | "block_level">>,
   listedAt: string | null | undefined,
   space: string,
   t: TFunction<string>,
 ): ToolStatusBadge | null {
   if (tool.status === undefined) return null;
-  const reason = unavailableReason(tool, listedAt, space, t);
+  const label = statusLabel(tool, t);
+  // The reason names the space or the date; an organization block names neither, as its label.
+  const reason =
+    tool.status === "available"
+      ? tool.approval_level === "space"
+        ? t("agents:packageTools.approved", { space })
+        : null
+      : unavailableReason(tool, listedAt, space, t);
+  // Available without an approval: open by the integration's own declaration, nobody's verdict.
+  const tone =
+    tool.status === "available" && !tool.approval_level ? "outline" : STATUS_TONE[tool.status];
+  return { tone, label, detail: reason === label ? null : reason };
+}
+
+const STATUS_TONE = {
+  pending: "warning",
+  available: "success",
+  blocked: "failed",
+  missing: "pending",
+} as const satisfies Record<ToolStatus, ToolStatusBadge["tone"]>;
+
+function statusLabel(
+  tool: Partial<Pick<ToolCatalogEntry, "status" | "modified" | "approval_level" | "block_level">>,
+  t: TFunction<string>,
+): string {
   switch (tool.status) {
     case "pending":
-      return {
-        tone: "warning",
-        label: t(
-          tool.modified ? "agents:packageTools.state.changed" : "agents:packageTools.state.pending",
-        ),
-        detail: reason ?? "",
-      };
+      return t(
+        tool.modified ? "agents:packageTools.state.changed" : "agents:packageTools.state.pending",
+      );
     case "blocked":
-      return {
-        tone: "failed",
-        label:
-          tool.block_level === "organization"
-            ? t("agents:packageTools.reason.blockedByOrganization")
-            : t("agents:packageTools.state.blocked"),
-        detail: reason ?? "",
-      };
+      return t(
+        tool.block_level === "organization"
+          ? "agents:packageTools.reason.blockedByOrganization"
+          : "agents:packageTools.state.blocked",
+      );
     case "missing":
-      return {
-        tone: "pending",
-        label: t("agents:packageTools.state.missing"),
-        detail: reason ?? "",
-      };
-    case "available":
-      if (tool.approval_level === "organization") {
-        const label = t("agents:packageTools.approvedByOrganization");
-        return { tone: "success", label, detail: label };
-      }
-      if (tool.approval_level === "space") {
-        return {
-          tone: "success",
-          label: t("agents:packageTools.state.approved"),
-          detail: t("agents:packageTools.approved", { space }),
-        };
-      }
-      return {
-        tone: "outline",
-        label: t("agents:packageTools.state.available"),
-        detail: t(
-          tool.origin === "listed"
-            ? "agents:packageTools.state.availableListed"
-            : "agents:packageTools.state.availableDeclared",
-        ),
-      };
+      return t("agents:packageTools.state.missing");
+    default:
+      return t(
+        tool.approval_level === "organization"
+          ? "agents:packageTools.approvedByOrganization"
+          : tool.approval_level === "space"
+            ? "agents:packageTools.state.approved"
+            : "agents:packageTools.state.available",
+      );
   }
 }
