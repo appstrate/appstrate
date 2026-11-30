@@ -2,30 +2,26 @@
 
 /**
  * Organization and workspace switcher, at the head of the header trail: two columns, the
- * organizations and the workspaces OF THE ONE BEING EXPLORED (clicking an organization
- * opens its workspaces, it does not switch to it), even with a single organization; one
- * column, the organization above its workspaces, on a phone only. You are always in a
- * workspace, never in an organization alone, so org + workspace are applied together. The current context
- * keeps the tinted fill and the check; the explored one is the highlighted row. Every row leads
- * to its own settings, entering its organization or space first.
+ * organizations and the workspaces of the current one, even with a single organization; one
+ * column, the organization above its workspaces, on a phone only. Clicking another organization
+ * switches to it at once, in « Tous les espaces », and leaves the panel open on its workspaces:
+ * closing it there keeps that context, picking a workspace narrows it and closes the panel. The
+ * current context keeps the tinted fill (and `aria-current`). Every row leads to its own settings,
+ * entering its organization or space first.
  */
-import { useId, useState, type ComponentProps, type ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import {
-  orgSwitchLanding,
-  useLandAfterOrgSwitch,
-  useOpenOverlayAfterOrgSwitch,
-} from "../lib/modal-route";
+import { useLandAfterOrgSwitch, useOpenOverlayAfterOrgSwitch } from "../lib/modal-route";
 import { mayCreateSpaceIn, settingsEntry } from "../lib/switcher-context";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronRight, ChevronsUpDown, Globe, Plus, Settings, Star } from "lucide-react";
+import { ChevronsUpDown, Globe, Plus, Settings, Star } from "lucide-react";
 import { useOrg } from "../hooks/use-org";
 import { useOrgSpaces, useSpaces } from "../hooks/use-spaces";
 import { spaceRoleLabel } from "../hooks/use-roles";
 import { spaceLabel } from "../lib/space-label";
 import { orgTile, spaceTile } from "../lib/identity-tile-props";
 import { matchesSearch } from "../lib/strings";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
+import { useCurrentSpaceId, useSpaceSwitcher } from "../hooks/use-current-space";
 import { requestScopeChange } from "../hooks/use-unsaved-changes";
 import { useEnterSpace } from "../hooks/use-enter-space";
 import { useCanCreateOrg } from "../hooks/use-auth";
@@ -51,22 +47,17 @@ function ColumnHeader({ label }: { label: string }) {
   );
 }
 
-/**
- * The last row of a column, under its list: where one more of what it lists is created.
- * `onPick` replaces the link's own navigation, for a creation that changes organization first.
- */
+/** The last row of a column, under its list: where one more of what it lists is created. */
 function AddRow({
   to,
   state,
   label,
   onNavigate,
-  onPick,
 }: {
   to: string;
   state?: unknown;
   label: string;
   onNavigate: () => void;
-  onPick?: () => void;
 }) {
   // The rule sits on a wrapper: on the rounded row itself its ends would curve.
   return (
@@ -74,11 +65,7 @@ function AddRow({
       <Link
         to={to}
         state={state}
-        onClick={(event) => {
-          if (!onPick) return onNavigate();
-          event.preventDefault();
-          onPick();
-        }}
+        onClick={onNavigate}
         className="text-muted-foreground hover:bg-accent hover:text-foreground flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm"
       >
         <span className="flex size-6 shrink-0 items-center justify-center">
@@ -167,6 +154,21 @@ function OverviewTile({ className }: { className?: string }) {
   );
 }
 
+/** The space rows while the listing loads, each in a row's box: tile, name, role. */
+function SpaceRowsSkeleton() {
+  return (
+    <div className="flex flex-col gap-1" aria-hidden>
+      {["w-24", "w-16"].map((width) => (
+        <div key={width} className="flex items-center gap-2.5 px-2 py-1.5">
+          <Skeleton className="size-6 shrink-0 rounded-md" />
+          <Skeleton className={cn("h-3.5", width)} />
+          <Skeleton className="ml-auto h-3 w-28" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Where a space is created: the organization's spaces settings, its creation dialog open. */
 const NEW_SPACE_ADDRESS = `/org-settings/spaces?${NEW_SPACE_PARAM}=1`;
 
@@ -188,6 +190,7 @@ export function OrgSwitcher() {
   const { isPending: spacesPending } = useSpaces();
   const currentSpaceId = useCurrentSpaceId();
   const enterSpace = useEnterSpace();
+  const { switchSpace } = useSpaceSwitcher();
   const { isMobile, setOpenMobile } = useSidebar();
   const canCreateOrg = useCanCreateOrg();
   const overview = useOverviewMode();
@@ -195,20 +198,15 @@ export function OrgSwitcher() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  // The organization whose workspaces column two shows; null = the one you are in (the panel always reopens there).
-  const [exploredOrgId, setExploredOrgId] = useState<string | null>(null);
-  const spacesColumnId = useId();
 
   const { contextLabel: currentContextLabel, names: contextNames } = useContextNames();
-  const exploredId = exploredOrgId ?? currentOrg?.id ?? null;
-  const isExploringElsewhere = exploredId !== null && exploredId !== currentOrg?.id;
   const closeSwitcherAndSidebar = () => {
     setOpen(false);
     setOpenMobile(false);
   };
 
-  // Spaces of the EXPLORED organization; your own org shares `useSpaces()`'s cache entry.
-  const exploredSpaces = useOrgSpaces(open ? exploredId : null);
+  // Spaces of the current organization; shares `useSpaces()`'s cache entry.
+  const orgSpaces = useOrgSpaces(open ? (currentOrg?.id ?? null) : null);
 
   // The trigger's own box (avatar + name), so the column does not move when the org lands.
   if (loading) {
@@ -228,34 +226,45 @@ export function OrgSwitcher() {
   // "Mon espace" sits above the team spaces, and is called by the reader's own
   // word rather than the French the server stored once (`spaceLabel`): the wire
   // deliberately never says whose space it is (RBAC spec §3.6).
-  const shownSpaces = (exploredSpaces.data ?? [])
+  const shownSpaces = (orgSpaces.data ?? [])
     .filter((a) => matchesSearch(query, [spaceLabel(a, t)]))
     .sort((a, b) => Number(Boolean(b.personal)) - Number(Boolean(a.personal)));
 
-  /** The pick is applied whole (`useEnterSpace`); the current page may not exist in another organization, so `useLandAfterOrgSwitch` moves it. A real space ends « Tous les espaces » there. */
-  const applyContext = (orgId: string, spaceId: string) =>
+  /**
+   * Another organization, in « Tous les espaces » (where the mode is not offered, the working
+   * space the resolver enters: the one remembered there, else the default). The page may not
+   * exist there, so `useLandAfterOrgSwitch` moves it. The panel stays open on the organization's
+   * workspaces, the search cleared so they all show: one more click narrows to one of them.
+   */
+  const chooseOrg = (orgId: string) => {
+    if (orgId === currentOrg.id) return;
     requestScopeChange(() => {
-      overview.choose(false, orgId);
-      if (enterSpace(orgId, spaceId)) landAfterOrgSwitch();
+      overview.choose(true, orgId);
+      switchOrg(orgId);
+      landAfterOrgSwitch();
+      setQuery("");
+    });
+  };
+
+  /** A space of the current organization, which ends « Tous les espaces » there. */
+  const chooseSpace = (spaceId: string) =>
+    requestScopeChange(() => {
+      overview.choose(false);
+      switchSpace(spaceId);
       closeSwitcherAndSidebar();
     });
 
   /**
-   * « Tous les espaces » of the explored organization, in one pick. In the current one it keeps
-   * the working space, and a page that does not hold the mode gives way to the Studio's home, the
-   * dashboard. In another it switches there (the space resolver enters the space remembered
-   * there, else the default) and lands on the home of the product it leaves.
+   * « Tous les espaces » of the current organization: it keeps the working space, and a page that
+   * does not hold the mode gives way to the Studio's home, the dashboard.
    */
   const chooseOverview = () =>
     requestScopeChange(() => {
-      overview.choose(true, exploredId ?? undefined);
-      if (isExploringElsewhere && exploredId) {
-        switchOrg(exploredId);
-        navigate(orgSwitchLanding(pathname));
-      } else if (!holdsOverview(routeOf(pathname))) navigate("/dashboard");
+      overview.choose(true);
+      if (!holdsOverview(routeOf(pathname))) navigate("/dashboard");
       closeSwitcherAndSidebar();
     });
-  const maySpaceWrite = mayCreateSpaceIn(orgs, exploredId);
+  const maySpaceWrite = mayCreateSpaceIn(orgs, currentOrg.id);
   /**
    * The pick of settings (or of a creation) in another context: enter it, then open them. Over
    * another organization's settings the page beneath moves to its landing, as a pick does.
@@ -274,9 +283,11 @@ export function OrgSwitcher() {
       });
   };
   const overviewLabel = t("overview.title");
-  const overviewCurrent = overview.on && !isExploringElsewhere;
+  // Offered by nearly every listing, so it shows while the spaces load; only their rows wait.
   const offersOverview =
-    overviewOffered(exploredSpaces.data) && matchesSearch(query, [overviewLabel]);
+    (orgSpaces.isPending || overviewOffered(orgSpaces.data)) &&
+    matchesSearch(query, [overviewLabel]);
+  const overviewCurrent = orgSpaces.isPending ? overview.chosen : overview.on;
 
   const spaceName: ReactNode = currentContextLabel ? (
     <span className="truncate" title={currentContextLabel}>
@@ -291,10 +302,7 @@ export function OrgSwitcher() {
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) {
-          setExploredOrgId(null);
-          setQuery("");
-        }
+        if (!next) setQuery("");
       }}
     >
       {/* It replaces the whole context, which the coloured avatar and the up/down chevron
@@ -351,23 +359,16 @@ export function OrgSwitcher() {
               <div className={cn("flex flex-col gap-1", !isMobile && LIST_BOX)}>
                 {shownOrgs.map((org) => {
                   const isCurrent = org.id === currentOrg.id;
-                  const isExplored = org.id === exploredId;
                   return (
-                    // Opens this organization's workspaces beside it. It does NOT switch: you
-                    // are always in a workspace, so the pick is only complete one column to the
-                    // right. Its gear does switch: the settings it opens are this organization's.
+                    // Switches to this organization, in « Tous les espaces », and keeps the panel
+                    // open on its workspaces. Its gear switches too: the settings it opens are
+                    // this organization's.
                     <PickerRow
                       key={org.id}
                       data-testid={`org-item-${org.id}`}
                       aria-current={isCurrent || undefined}
-                      // With one organization there is nothing to open: its spaces are always shown.
-                      aria-expanded={orgs.length > 1 ? isExplored : undefined}
-                      aria-controls={orgs.length > 1 ? spacesColumnId : undefined}
-                      onClick={() => setExploredOrgId(org.id)}
-                      rowClassName={cn(
-                        isExplored && "bg-accent",
-                        isCurrent && "bg-primary/10 hover:bg-primary/10",
-                      )}
+                      onClick={() => chooseOrg(org.id)}
+                      rowClassName={isCurrent && "bg-primary/10 hover:bg-primary/10"}
                       settings={{
                         to: "/org-settings",
                         label: t("switcher.settingsOf", { name: org.name }),
@@ -381,10 +382,6 @@ export function OrgSwitcher() {
                         {org.name}
                       </span>
                       <RowRole>{t(`switcher.role.${org.role}`)}</RowRole>
-                      {isCurrent && <Check size={15} className="text-primary shrink-0" />}
-                      {isExplored && !isCurrent && (
-                        <ChevronRight className="text-muted-foreground shrink-0" size={15} />
-                      )}
                     </PickerRow>
                   );
                 })}
@@ -401,17 +398,9 @@ export function OrgSwitcher() {
               )}
             </div>
 
-            <div
-              id={spacesColumnId}
-              className={cn("flex min-h-0 flex-col p-2", isMobile ? "border-t" : "border-l")}
-            >
+            <div className={cn("flex min-h-0 flex-col p-2", isMobile ? "border-t" : "border-l")}>
               <ColumnHeader label={t("switcher.workspacesColumn")} />
-              {exploredSpaces.isPending ? (
-                <div className="flex flex-col gap-1 p-2">
-                  <Skeleton className="h-5 w-2/3" />
-                  <Skeleton className="h-5 w-1/2" />
-                </div>
-              ) : exploredSpaces.isError ? (
+              {orgSpaces.isError ? (
                 <p className="text-destructive px-2 py-4 text-xs">{t("error.generic")}</p>
               ) : shownSpaces.length === 0 && !offersOverview ? (
                 <p className="text-muted-foreground px-2 py-4 text-xs">
@@ -432,18 +421,17 @@ export function OrgSwitcher() {
                         <span className="min-w-0 flex-1 truncate text-sm font-medium">
                           {overviewLabel}
                         </span>
-                        {overviewCurrent && <Check size={15} className="text-primary shrink-0" />}
                       </PickerRow>
                     </div>
                   )}
+                  {orgSpaces.isPending && <SpaceRowsSkeleton />}
                   {shownSpaces.map((space) => {
-                    const isCurrent =
-                      space.id === currentSpaceId && !isExploringElsewhere && !overview.on;
+                    const isCurrent = space.id === currentSpaceId && !overview.on;
                     const enterable = isSpaceEnterable(space);
                     return (
-                      // The end of the pick: org AND workspace applied together. A closed space
-                      // is listed but cannot be entered (and an orphaned personal one only
-                      // managed): disabled, and says why.
+                      // Narrows to this workspace and closes the panel. A closed space is listed
+                      // but cannot be entered (and an orphaned personal one only managed):
+                      // disabled, and says why.
                       <PickerRow
                         key={space.id}
                         data-testid={`space-item-${space.id}`}
@@ -452,7 +440,7 @@ export function OrgSwitcher() {
                         title={
                           enterable ? undefined : t("spaces.requestAccess", { ns: "settings" })
                         }
-                        onClick={() => applyContext(exploredId ?? currentOrg.id, space.id)}
+                        onClick={() => chooseSpace(space.id)}
                         rowClassName={isCurrent && "bg-primary/10 hover:bg-primary/10"}
                         settings={
                           enterable
@@ -461,7 +449,7 @@ export function OrgSwitcher() {
                                 label: t("switcher.settingsOf", { name: spaceLabel(space, t) }),
                                 pinned: isCurrent || isMobile,
                                 onPick: settingsPick("/workspace-settings", {
-                                  orgId: exploredId ?? currentOrg.id,
+                                  orgId: currentOrg.id,
                                   spaceId: space.id,
                                 }),
                               }
@@ -490,21 +478,18 @@ export function OrgSwitcher() {
                             ? space.role && spaceRoleLabel(space.role, t)
                             : t("switcher.spaceOnRequest")}
                         </RowRole>
-                        {isCurrent && <Check size={15} className="text-primary shrink-0" />}
                       </PickerRow>
                     );
                   })}
                 </div>
               )}
-              {/* Adding a workspace happens in the settings of the organization being explored:
-                  in another one, the pick switches there first. Creating is `spaces:write`,
-                  an organization-level permission the org listing carries. */}
+              {/* Adding a workspace happens in the current organization's settings. Creating is
+                  `spaces:write`, an organization-level permission the org listing carries. */}
               {maySpaceWrite && (
                 <AddRow
                   to={NEW_SPACE_ADDRESS}
                   label={t("spaces.create", { ns: "settings" })}
                   onNavigate={closeSwitcherAndSidebar}
-                  onPick={settingsPick(NEW_SPACE_ADDRESS, { orgId: exploredId ?? currentOrg.id })}
                 />
               )}
             </div>
