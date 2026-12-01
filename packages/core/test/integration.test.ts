@@ -2079,6 +2079,16 @@ describe("scopesContributedByTools / requiredScopesForAgent", () => {
     expect(scopesContributedByTools({ manifest: m, authKey: "oauth", agentTools: [] })).toEqual([]);
   });
 
+  it("reads no selection as the integration's default_tools", () => {
+    const inherited = { ...m, default_tools: ["admin_tool"] } as IntegrationManifest;
+    expect(
+      scopesContributedByTools({ manifest: inherited, authKey: "oauth", agentTools: undefined }),
+    ).toEqual(["admin:org"]);
+    expect(
+      scopesContributedByTools({ manifest: m, authKey: "oauth", agentTools: undefined }),
+    ).toEqual([]);
+  });
+
   it("requiredScopesForAgent unions tool-inferred + explicit scopes", () => {
     expect(
       requiredScopesForAgent({

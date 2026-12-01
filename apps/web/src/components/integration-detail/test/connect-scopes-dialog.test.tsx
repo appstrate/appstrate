@@ -52,11 +52,26 @@ describe("ConnectScopesForm", () => {
     );
   });
 
-  it("offers the other catalog scopes, and says nothing ticked means the defaults", () => {
+  it("offers the other catalog scopes, and says nothing ticked means the baseline alone", () => {
     const html = renderForm();
     expect(html).toContain('data-testid="f-gmail.send"');
     expect(html).not.toContain('data-testid="f-openid"');
-    expect(html).toContain(i18n.t("settings:integration.auth.scopeChoice.defaultsOnly"));
+    expect(html).toContain(i18n.t("settings:integration.auth.scopeChoice.baselineOnly"));
+  });
+
+  it("names the default tools' scopes an unticked connection also gets", () => {
+    const manifest = {
+      ...MANIFEST,
+      default_tools: ["send_email"],
+      tools_policy: { send_email: { required_scopes: { google: ["gmail.send"] } } },
+    } as typeof MANIFEST;
+    const html = render(
+      <ConnectScopesForm formId="f" onSubmit={() => {}} {...TARGET} manifest={manifest} />,
+    );
+    const label = CHOICE.selectable.find((e) => e.value === "gmail.send")!.label;
+    expect(html).toContain(
+      i18n.t("settings:integration.auth.scopeChoice.defaultsOnly", { scopes: label }),
+    );
   });
 });
 

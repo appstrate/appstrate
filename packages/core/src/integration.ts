@@ -1693,14 +1693,16 @@ export function partitionScopesByAuthCatalog(
  * Union of `tools_policy[tool].required_scopes[authKey]` across a tool selection: the scopes
  * the auth must be granted for those tools. The wildcard names every `tools_policy` entry (a
  * tool the manifest does not enumerate declares none); an `api_upload` counts as its
- * `api_call`, which every chunk dispatches through.
+ * `api_call`, which every chunk dispatches through. No selection (`undefined`) is the
+ * integration's `default_tools` ({@link resolveEffectiveToolSelection}).
  */
 export function scopesContributedByTools(input: {
   manifest: IntegrationManifest;
   authKey: string;
   agentTools: readonly string[] | "*" | undefined;
 }): string[] {
-  const { manifest, authKey, agentTools } = input;
+  const { manifest, authKey } = input;
+  const agentTools = resolveEffectiveToolSelection(input.agentTools, manifest);
   const table = manifest.tools_policy;
   if (!table || agentTools === undefined) return [];
   const names = isToolsWildcard(agentTools)

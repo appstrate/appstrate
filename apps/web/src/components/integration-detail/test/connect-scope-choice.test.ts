@@ -89,6 +89,12 @@ describe("agentScopes", () => {
     expect(scopesOf({ tools: ["read_email"] })).toEqual([]);
   });
 
+  it("ticks the scopes of the integration's default_tools for an agent that selects none", () => {
+    const inherited = { ...MANIFEST, default_tools: ["send_email"] } as IntegrationManifestView;
+    expect(agentScopes(choice(), inherited, "google", {})).toEqual(["gmail.send"]);
+    expect(scopesOf({})).toEqual([]);
+  });
+
   it("ticks nothing for an agent pinned to another auth", () => {
     const pinned = { auth_key: "pat", tools: ["send_email"], scopes: ["gmail.compose"] };
     expect(scopesOf(pinned)).toEqual([]);

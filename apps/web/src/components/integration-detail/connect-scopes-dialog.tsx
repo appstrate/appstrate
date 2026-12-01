@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { defaultConnectionScopes } from "@appstrate/core/integration";
 import { toggleValue } from "../../lib/toggle-value";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -67,6 +68,10 @@ export function ConnectScopesForm({
   const { t } = useTranslation("settings");
   const [ticked, setTicked] = useState<string[]>([]);
   const { choice } = target;
+  // What an unticked connect gets beyond the baseline: the scopes of the integration's default tools.
+  const defaultToolScopes = defaultConnectionScopes(target.manifest, target.authKey).filter((s) =>
+    choice.selectable.some((entry) => entry.value === s),
+  );
   const toggle = (value: string) => setTicked((prev) => toggleValue(prev, value));
 
   return (
@@ -113,7 +118,13 @@ export function ConnectScopesForm({
         })}
         {ticked.length === 0 && (
           <p className="text-muted-foreground text-xs" data-testid={`${formId}-defaults-only`}>
-            {t("integration.auth.scopeChoice.defaultsOnly")}
+            {defaultToolScopes.length > 0
+              ? t("integration.auth.scopeChoice.defaultsOnly", {
+                  scopes: scopeLabels(target.manifest, target.authKey, defaultToolScopes).join(
+                    ", ",
+                  ),
+                })
+              : t("integration.auth.scopeChoice.baselineOnly")}
           </p>
         )}
       </fieldset>
