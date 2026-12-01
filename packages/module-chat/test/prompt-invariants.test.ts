@@ -714,3 +714,25 @@ describe("the chat layer holds no common-layer rule", () => {
     });
   }
 });
+
+describe("connecting an integration", () => {
+  const CONNECT = ["mcp:read", "mcp:invoke", "integrations:read", "integrations:connect"];
+
+  it("is taught only to a turn that holds `integrations:connect`", () => {
+    const withConnect = buildSystemPrompt(caps(CONNECT));
+    expect(withConnect).toContain("initiateIntegrationConnect");
+    // One more account of a connected integration: the provider must ask which one.
+    expect(withConnect).toContain("force_account_select: true");
+    expect(withConnect).toContain("`manifest.auths` (`getIntegration`)");
+
+    const without = buildSystemPrompt(caps(CONNECT.filter((p) => p !== "integrations:connect")));
+    expect(without).not.toContain("initiateIntegrationConnect");
+    expect(without).not.toContain("force_account_select");
+  });
+
+  it("names no integration read to a turn that cannot read integrations", () => {
+    const blind = buildSystemPrompt(caps(CONNECT.filter((p) => p !== "integrations:read")));
+    expect(blind).toContain("initiateIntegrationConnect");
+    expect(blind).not.toContain("getIntegration");
+  });
+});

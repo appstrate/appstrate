@@ -825,6 +825,11 @@ describe("hand-written predicates agree with the guards they stand for", () => {
       guards: (set) => invokes(set) && granted("createAgent", set),
     },
     {
+      name: "turnCapabilities.connectsIntegrations ↔ invokes ∧ initiateIntegrationConnect",
+      predicate: (set) => turnCapabilities((p) => set.has(p), []).connectsIntegrations,
+      guards: (set) => invokes(set) && granted("initiateIntegrationConnect", set),
+    },
+    {
       name: "turnCapabilities.transport ↔ the MCP endpoint's guard",
       predicate: (set) => turnCapabilities((p) => set.has(p), []).transport,
       guards: transport,
