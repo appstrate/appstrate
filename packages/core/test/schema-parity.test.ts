@@ -44,7 +44,7 @@ describe("integration JSON Schema ⇄ Zod parity", () => {
     type: "oauth2",
     authorization_endpoint: "https://auth.example.com/authorize",
     token_endpoint: "https://auth.example.com/token",
-    default_scopes: ["read"],
+    required_scopes: ["read"],
     scope_catalog: [
       { value: "read", label: "Read" },
       { value: "write", label: "Write" },
