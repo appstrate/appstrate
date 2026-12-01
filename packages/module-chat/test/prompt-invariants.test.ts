@@ -662,6 +662,7 @@ describe("the chat layer holds no common-layer rule", () => {
     "agent_not_active_in_space",
     "inline_run_not_allowed_in_space",
     "connection_overrides",
+    "force_account_select",
     "your personal space",
     "personal space",
     "default space",
@@ -716,23 +717,20 @@ describe("the chat layer holds no common-layer rule", () => {
 });
 
 describe("connecting an integration", () => {
-  const CONNECT = ["mcp:read", "mcp:invoke", "integrations:read", "integrations:connect"];
+  const PROXY = [...BUILDER, "credential-proxy:call-own"];
+  const persona = (permissions: string[]) =>
+    buildSystemPrompt(
+      turnCapabilities(
+        (p) => permissions.includes(p),
+        [{ permissions, credentialProxyOpen: true }],
+      ),
+    );
 
-  it("is taught only to a turn that holds `integrations:connect`", () => {
-    const withConnect = buildSystemPrompt(caps(CONNECT));
-    expect(withConnect).toContain("initiateIntegrationConnect");
-    // One more account of a connected integration: the provider must ask which one.
-    expect(withConnect).toContain("force_account_select: true");
-    expect(withConnect).toContain("`manifest.auths` (`getIntegration`)");
-
-    const without = buildSystemPrompt(caps(CONNECT.filter((p) => p !== "integrations:connect")));
+  it("names the connect kickoff only to a turn that holds `integrations:connect`", () => {
+    expect(persona([...PROXY, "integrations:connect"])).toContain("initiateIntegrationConnect");
+    const without = persona(PROXY);
     expect(without).not.toContain("initiateIntegrationConnect");
-    expect(without).not.toContain("force_account_select");
-  });
-
-  it("names no integration read to a turn that cannot read integrations", () => {
-    const blind = buildSystemPrompt(caps(CONNECT.filter((p) => p !== "integrations:read")));
-    expect(blind).toContain("initiateIntegrationConnect");
-    expect(blind).not.toContain("getIntegration");
+    // The control: the sentence it ends is still there.
+    expect(without).toContain("one to reconnect comes back with a connect card).");
   });
 });

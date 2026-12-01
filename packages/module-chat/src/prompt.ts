@@ -131,10 +131,6 @@ export function buildSystemPrompt(capabilities: TurnCapabilities): string {
   const skills = (yes: string, no = "") => (readsSkills ? yes : no);
   const tools = (yes: string, no = "") => (callsIntegrationTools ? yes : no);
   const connects = (yes: string, no = "") => (connectsIntegrations ? yes : no);
-  // Where a connect kickoff's `authKey` comes from outside a run's error, by what the turn reads.
-  const authKeySource = readsConnections
-    ? "a key of the integration's `manifest.auths` (`getIntegration`)"
-    : "the auth key the user or a tool result named";
   // What `get_me` returns this turn, by the grant each half of its payload reads.
   const getMeReturns = [
     ...(readsConnections ? ["the integrations they have connected (`connections`)"] : []),
@@ -169,13 +165,11 @@ ${invoke(
   }`,
 )}- Use files already supplied to your model directly. If you have only an \`appfile://\` URI for a file the user asks about, call \`read\` first. When it returns readable text or a file was sent to your model, answer directly from that content${runs("; do NOT launch a run merely to read or analyse it. Use a run only when direct reading does not provide usable content (for example, it returns only metadata or a format the model cannot read), the task needs specialised processing such as OCR or code, or the user asks for a new file deliverable")}.
 ${tools(
-  `- If the request needs a connected integration's data or action, call it directly: find the tool with \`search\`, its \`integration_tool\` kind, in the space concerned, call it with \`call_integration_tool\`, and answer from its result. The one needed may be absent (one to reconnect comes back with a connect card)${connects(": offer to connect it, as below")}. For a temporary file read, pass \`read_as_file: true\` with one GET in the integration API tool's arguments. A successful read applies to this turn only. Answer from what your model received.\n` +
+  `- If the request needs a connected integration's data or action, call it directly: find the tool with \`search\`, its \`integration_tool\` kind, in the space concerned, call it with \`call_integration_tool\`, and answer from its result. The one needed may be absent (one to reconnect comes back with a connect card)${connects(": offer to connect it with `initiateIntegrationConnect`, which shows the user a connect card")}. For a temporary file read, pass \`read_as_file: true\` with one GET in the integration API tool's arguments. A successful read applies to this turn only. Answer from what your model received.\n` +
     inline(
       "To keep a copy, launch an inline run that fetches the source with that integration and writes it to outputs/. For an exact copy, give the run a revision-specific source or require the same strong ETag using If-Match. If the source lacks a version guarantee, changed, or no longer allows access, ask before saving another version. Use a run for Office formats and other files requiring conversion.\n",
     ),
-)}${connects(
-    `- To connect an integration once the user asked for it or agreed, call \`invoke_operation\` with \`operation_id: "initiateIntegrationConnect"\` and \`path_params: { packageId: "<id>", authKey: "<key>" }\`, in the space concerned; the key is ${authKeySource}. To add one more connection (another account) to an integration already connected, make the same call with \`body: { force_account_select: true }\`: the provider then asks which account instead of reusing the one already signed in. The client draws the connect button from the result; do not paste or describe a link.\n`,
-  )}${runs(
+)}${runs(
     `- If the request needs external information or context and names no source, use an available integration rather than answering from memory.
 ${tools(
   "- Run an agent instead when the task needs a runtime — a shell, a filesystem, code execution, files written to `outputs/`, long multi-step processing, a fan-out — or the integration tools cannot do it:",

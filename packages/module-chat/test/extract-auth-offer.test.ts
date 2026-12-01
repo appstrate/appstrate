@@ -281,14 +281,12 @@ describe("offerTaken", () => {
     expect(offerTaken(messages, 2, "@appstrate/gmail")).toBe(false);
   });
 
-  it("ignores another package's resume, a plain user turn, and a card outside a message", () => {
+  it("ignores another package's resume, a plain user turn and an assistant message", () => {
     const plain = { role: "user", content: [{ type: "text", text: "hello" }] };
-    expect(offerTaken([offer, resume("@appstrate/slack"), plain], 0, "@appstrate/gmail")).toBe(
-      false,
-    );
-    expect(offerTaken([offer, resume("@appstrate/gmail")], undefined, "@appstrate/gmail")).toBe(
-      false,
-    );
+    const echoed = { ...resume("@appstrate/gmail"), role: "assistant" };
+    expect(
+      offerTaken([offer, resume("@appstrate/slack"), plain, echoed], 0, "@appstrate/gmail"),
+    ).toBe(false);
     expect(offerTaken([offer, resume("@appstrate/gmail")], 0, undefined)).toBe(false);
   });
 });

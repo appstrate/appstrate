@@ -114,29 +114,40 @@ export function parseResume(text: string): ResumeMeta | null {
   return { packageId: "" };
 }
 
+/** A thread message, as far as a resume turn is read off it. */
+interface ResumeCarrier {
+  role?: string;
+  content?: unknown;
+  parts?: unknown;
+}
+
+/** The resume text a message carries, or null. A string, so a state selector returning it is stable. */
+export function resumeTextOf(message: ResumeCarrier): string | null {
+  const parts = message.content ?? message.parts;
+  if (!Array.isArray(parts)) return null;
+  for (const part of parts as readonly { text?: unknown }[]) {
+    if (typeof part?.text === "string" && part.text.startsWith(INTEGRATION_RESUME_MARKER))
+      return part.text;
+  }
+  return null;
+}
+
 /**
- * Whether the offer drawn in the message at `index` was taken: a resume turn for
- * its package follows it. Read from the thread, where the resume is persisted, so
- * a reload agrees — and NOT from the integration's readiness, which a connection
- * made before the offer satisfies too: an offer of one more connection to an
- * integration already connected must stay open.
+ * Whether the offer drawn in the message at `index` was taken: a resume turn for its package
+ * follows it. Read from the thread, where the resume is persisted, so a reload agrees — and not
+ * from the integration's readiness, which a connection made before the offer satisfies too: an
+ * offer of one more connection to an integration already connected must stay open.
  */
 export function offerTaken(
-  messages: readonly { role?: string; content?: unknown; parts?: unknown }[],
-  index: number | undefined,
+  messages: readonly ResumeCarrier[],
+  index: number,
   packageId: string | undefined,
 ): boolean {
-  if (index === undefined || !packageId) return false;
-  for (const message of messages.slice(index + 1)) {
-    if (message.role !== "user") continue;
-    const parts = (message.content ?? message.parts ?? []) as readonly { text?: unknown }[];
-    if (!Array.isArray(parts)) continue;
-    for (const part of parts) {
-      if (typeof part?.text !== "string") continue;
-      if (parseResume(part.text)?.packageId === packageId) return true;
-    }
-  }
-  return false;
+  if (!packageId) return false;
+  return messages.slice(index + 1).some((message) => {
+    const text = message.role === "user" ? resumeTextOf(message) : null;
+    return text !== null && parseResume(text)?.packageId === packageId;
+  });
 }
 
 /** Every offer the result carries, in walk order — one connect card each. */

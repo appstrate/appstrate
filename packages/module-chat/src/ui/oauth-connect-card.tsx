@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * In-chat integration connect offer, drawn as a line of the thread.
+ * In-chat integration connect card, drawn as one activity line of the thread.
  *
  * When the assistant calls `initiateIntegrationConnect`, the platform returns a
  * URL to open. Instead of dumping that raw link (which, opened in a full tab,
@@ -25,11 +25,11 @@
  * origin policy both directions must agree on — lives in
  * `@appstrate/core/connect-handshake`.
  *
- * Layout invariant: the line is mounted from the FIRST frame of the initiate
+ * Layout invariant: the card is mounted from the FIRST frame of the initiate
  * tool call (before the auth url exists) and is ONE activity line in every
  * state — preparing (no `authUrl` yet), idle, pending, error, expired (the link
  * lapsed unused: no button), and connected. No state may change its height: the
- * transcript must never jump. An initiate call that fails draws no line: its
+ * transcript must never jump. An initiate call that fails draws no card: its
  * step's cross says so, and the context panel says why.
  */
 
@@ -73,10 +73,9 @@ const ACTION_CLASS = "desktop-pointer:h-7 shrink-0 gap-1.5 px-2.5 text-xs";
 /** What the card reads of `GET /api/integrations/{packageId}`. */
 interface IntegrationRead {
   manifest?: { display_name?: string; icon?: string };
-  auths?: Array<{ ready?: boolean }>;
 }
 
-type Phase = "idle" | "pending" | "done" | "connected" | "error";
+type Phase = "idle" | "pending" | "connected" | "error";
 
 /**
  * Open a short-lived SSE stream that resolves when a `connection_update` for
@@ -203,33 +202,13 @@ export function OAuthConnectCard({
     };
   }, [packageId, integration.data]);
   const label = meta?.name ?? packageId ?? t("connect.integrationFallback");
-  // This offer was already taken (a reloaded conversation, or a sibling card of the same
-  // package that appended the resume): show the connected state, not the button. No resume:
-  // it is the turn that follows. A card drawn outside a message has no turn to follow it, and
-  // reading `message` there throws: it is not taken.
-  const taken = useAuiState((s) => {
-    try {
-      return offerTaken(s.thread.messages, s.message.index, packageId);
-    } catch {
-      return false;
-    }
-  });
-  if (taken && phase !== "done" && phase !== "connected") setPhase("connected");
-  // A LAPSED offer nobody took, on an integration usable when first read (connected some other
-  // way since): the connected state too, rather than a dead link — by the server-authoritative
-  // `ready` flag, since an expired/needs-reconnection connection is NOT ready. A live offer
-  // keeps its button whatever the integration already holds: it may be one more connection.
-  // Decided on the FIRST answer only: a later refetch (a connection landing now) must reach
-  // the listeners below, which own the resume.
-  const [firstReadSeen, setFirstReadSeen] = useState(false);
-  if (!firstReadSeen && integration.data) {
-    setFirstReadSeen(true);
-    if (phase === "idle" && expired && integration.data.auths?.some((a) => a.ready))
-      setPhase("connected");
-  }
+  // Taken already (a reloaded conversation, or a card of the same package that appended the
+  // resume): the connected state, not the button. No resume: it is the turn that follows.
+  const taken = useAuiState((s) => offerTaken(s.thread.messages, s.message.index, packageId));
+  const connected = taken || phase === "connected";
   useEffect(() => {
-    if (phase === "connected") resumed.current = true;
-  }, [phase]);
+    if (connected) resumed.current = true;
+  }, [connected]);
 
   const complete = useCallback(
     (ok: boolean, error?: string) => {
@@ -240,15 +219,11 @@ export function OAuthConnectCard({
         return;
       }
       resumed.current = true;
-      // Another card already appended the resume for this burst — same package,
-      // or a sibling card from the same tool call — so show the connected state
-      // without a second append, which would fork the conversation into two
+      setPhase("connected");
+      // Another card already appended the resume for this burst (same package, or a sibling
+      // card from the same tool call): a second append would fork the conversation into two
       // concurrent turns.
-      if (!claimResume({ packageId, toolCallId })) {
-        setPhase("connected");
-        return;
-      }
-      setPhase("done");
+      if (!claimResume({ packageId, toolCallId })) return;
       aui.thread().append({
         content: [
           {
@@ -283,7 +258,7 @@ export function OAuthConnectCard({
   // if the user opens that in a full tab, completion arrives via the callback
   // page's BroadcastChannel (or the SSE backstop), and we must still resume.
   useEffect(() => {
-    if (phase === "done" || phase === "connected") return;
+    if (connected) return;
 
     // Correlation lives in `completionMatches` — see its doc. Both identifiers
     // are passed because neither alone covers every flow: the hosted-connect
@@ -308,7 +283,7 @@ export function OAuthConnectCard({
       stopListening();
       closeSse();
     };
-  }, [phase, state, packageId, getHeaders, waiter, complete, callSpaceId]);
+  }, [connected, state, packageId, getHeaders, waiter, complete, callSpaceId]);
 
   // Flip to the expired state when the session lapses, so the button never
   // outlives its link; `start` re-checks for anything the timer misses.
@@ -339,7 +314,6 @@ export function OAuthConnectCard({
     }
   };
 
-  const connected = phase === "done" || phase === "connected";
   const preparing = !authUrl;
   // A flow already opened has consumed the link; only an unused one can lapse.
   // Completion listeners stay mounted, so connecting elsewhere still resumes.
