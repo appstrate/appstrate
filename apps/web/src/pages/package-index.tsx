@@ -131,7 +131,7 @@ function PackageIndexBody({
     integrationDetail && creation.integrationId
       ? {
           id: creation.integrationId,
-          name: integrationDetail.manifest.display_name ?? creation.integrationId,
+          name: integrationDetail.display_name,
         }
       : undefined;
   return (

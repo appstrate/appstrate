@@ -217,7 +217,7 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
     draftVersion: draft.data.manifest?.version,
   });
   const detailPath = packageDetailPath("integration", packageId);
-  const name = detail.manifest.display_name ?? packageId;
+  const name = detail.display_name;
 
   return (
     <>
@@ -315,7 +315,7 @@ function ReadyStep({
         detail.proxy_connection.status === "not_required"
           ? "integrationWizard.ready.descriptionNoConnection"
           : "integrationWizard.ready.description",
-        { name: detail.manifest.display_name, version: detail.manifest.version },
+        { name: detail.display_name, version: detail.manifest.version },
       )}
     >
       <p className="text-sm">

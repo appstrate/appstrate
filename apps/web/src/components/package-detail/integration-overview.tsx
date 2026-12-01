@@ -23,7 +23,6 @@ import { AvailabilityCard, AvailabilityCardSkeleton } from "./availability-card"
 
 export function IntegrationOverview({
   packageId,
-  name,
   detail,
   spaceIds,
   dependentIds,
@@ -31,8 +30,6 @@ export function IntegrationOverview({
   onConfigureAuth,
 }: {
   packageId: string;
-  /** The integration as the page header names it. */
-  name: string;
   detail: IntegrationDetailWire;
   /** The spaces the integration is active in; `undefined` while they load. */
   spaceIds?: readonly string[];
@@ -123,7 +120,7 @@ export function IntegrationOverview({
         <AvailabilityCard
           type="integration"
           packageId={packageId}
-          name={name}
+          name={detail.display_name}
           availability={detail.availability}
         />
       )}

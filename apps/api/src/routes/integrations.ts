@@ -114,7 +114,11 @@ import {
   recordAuditFromContext,
   recordAuditsFromContext,
 } from "./../services/audit.ts";
-import { listIntegrations, listIntegrationsAtRemoteUrl } from "../services/integration-service.ts";
+import {
+  listIntegrations,
+  listIntegrationsAtRemoteUrl,
+  readIntegrationIdentity,
+} from "../services/integration-service.ts";
 import { discoverRemoteIntegration } from "../services/integration-discovery.ts";
 import { syncIntegrationFromServer } from "../services/integration-server-sync.ts";
 import { levelName } from "../services/integration-tool-catalog.ts";
@@ -849,7 +853,7 @@ async function integrationDetail(
   packageId: string,
   permission: "read" | "configure",
 ) {
-  const [status, availability] = await Promise.all([
+  const [status, availability, identity] = await Promise.all([
     getIntegrationAuthStatuses(
       scope,
       packageId,
@@ -857,9 +861,12 @@ async function integrationDetail(
       reachOutsideRunIfPermitted(callerPermissions(c), c.get("space")!),
     ),
     packageAvailabilityIn(c, packageId, scope.spaceId, `integrations:${permission}`),
+    readIntegrationIdentity(scope.orgId, packageId),
   ]);
+  if (!identity) throw notFound(`Integration '${packageId}' not found`);
   return {
     ...withRunToolDescriptions(status),
+    ...identity,
     active: availability.state === "active",
     availability,
   };

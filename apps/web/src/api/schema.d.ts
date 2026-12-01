@@ -6282,6 +6282,7 @@ export interface components {
             icon: string | null;
             /** @description The colour, a palette key: `neutral`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral`); `neutral` is an explicit choice. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
             color: string | null;
+            /** @description The agent's name: its DRAFT manifest's `display_name`, like its `icon` and `color` — the identity the index shows, for every reader, whichever `definition` the rest of the response is projected from. */
             display_name?: string;
             description?: string;
             /** @enum {string} */
@@ -7488,10 +7489,13 @@ export interface components {
             id: string;
             /** @description Owning organization ID (null for system packages) */
             orgId?: string | null;
+            /** @description The package's name: its DRAFT manifest's `display_name`, else its id — the name the index shows, for every reader, whichever `definition` the rest of the response is projected from. */
             name: string;
+            /** @description The package's icon: its DRAFT manifest's `icon` (an Iconify id or an image URL), `null` when it declares none — the icon the index shows, for every reader, whichever `definition` the rest of the response is projected from. */
+            icon: string | null;
             description: string | null;
             /**
-             * @description WHICH definition `content`, `manifest` and every field projected from them were read from: `draft` is the author's working copy, `published` a `package_versions` snapshot (the `latest` one, or the version `?version=` named). With no selector: the draft for a caller who may WRITE the package, otherwise the latest published version, and — when nothing is published — the draft in read-only, because a package the listing shows must have a page. The SAME rule and the same two functions the agent detail and the file explorer use, so the Content tab and the Files tab can never disagree about which bytes they are showing. `definition: "draft"` together with `home_writable: false` means "never published, you are seeing the author's work in progress".
+             * @description WHICH definition `content`, `manifest` and every field projected from them (`description`, `version`, `manifest_name`) were read from: `draft` is the author's working copy, `published` a `package_versions` snapshot (the `latest` one, or the version `?version=` named). With no selector: the draft for a caller who may WRITE the package, otherwise the latest published version, and — when nothing is published — the draft in read-only, because a package the listing shows must have a page. The SAME rule and the same two functions the agent detail and the file explorer use, so the Content tab and the Files tab can never disagree about which bytes they are showing. `definition: "draft"` together with `home_writable: false` means "never published, you are seeing the author's work in progress".
              * @enum {string}
              */
             definition: "draft" | "published";
@@ -14851,6 +14855,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description The integration's name: its DRAFT manifest's `display_name`, else its id — the name the integration list shows. `manifest` is the one connecting reads (the latest published version), so its own `display_name` may be an earlier one. */
+                        display_name: string;
+                        /** @description The integration's icon: its DRAFT manifest's `icon` (an Iconify id or an image URL), `null` when it declares none. Read with `display_name`. */
+                        icon: string | null;
                         manifest: {
                             [key: string]: unknown;
                         };
@@ -16565,6 +16573,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description The integration's name: its DRAFT manifest's `display_name`, else its id — the name the integration list shows. `manifest` is the one connecting reads (the latest published version), so its own `display_name` may be an earlier one. */
+                        display_name: string;
+                        /** @description The integration's icon: its DRAFT manifest's `icon` (an Iconify id or an image URL), `null` when it declares none. Read with `display_name`. */
+                        icon: string | null;
                         manifest: {
                             [key: string]: unknown;
                         };

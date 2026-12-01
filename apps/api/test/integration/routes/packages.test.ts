@@ -584,11 +584,15 @@ describe("Packages API", () => {
       expect(status).toBe(200);
       expect(body.definition).toBe("published");
       expect(body.content).toBe(PUBLISHED_BODY);
-      // Every field projected off the manifest moves with it, or the page
-      // would caption published bytes with the draft's own title.
-      expect(body.manifest).toMatchObject({ version: "0.1.0" });
-      expect(body.name).toBe("Published display name");
+      // Every field projected off the manifest moves with it.
+      expect(body.manifest).toMatchObject({
+        version: "0.1.0",
+        display_name: "Published display name",
+      });
       expect(body.description).toBe("published description");
+      // The identity apart: a package is named by its draft for every reader,
+      // as the index names it, whichever definition the page renders.
+      expect(body.name).toBe("Draft display name");
       expect(body.version).toBe("0.1.0");
     });
 

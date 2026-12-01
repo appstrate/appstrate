@@ -25,3 +25,14 @@ export function getPackageDisplayName(pkg: { id: string; draftManifest: unknown 
   const m = asRecord(pkg.draftManifest);
   return typeof m.display_name === "string" ? m.display_name : pkg.id;
 }
+
+/**
+ * A package's `icon`, read off the same draft manifest as {@link getPackageDisplayName}; `null`
+ * when it declares none. The two are a package's IDENTITY: every listing and every detail names a
+ * package by its draft, for every reader, whichever definition the rest of the response is
+ * projected from. A label gates nothing a version pins, so it follows the edit, not the publish.
+ */
+export function getPackageIcon(pkg: { draftManifest: unknown }): string | null {
+  const m = asRecord(pkg.draftManifest);
+  return typeof m.icon === "string" ? m.icon : null;
+}

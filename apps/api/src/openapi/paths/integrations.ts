@@ -722,6 +722,8 @@ export const proxyConnectionVerdictProperties = {
 const integrationDetailSchema = {
   type: "object",
   required: [
+    "display_name",
+    "icon",
     "manifest",
     "auths",
     "tool_catalog",
@@ -734,6 +736,16 @@ const integrationDetailSchema = {
     "availability",
   ],
   properties: {
+    display_name: {
+      type: "string",
+      description:
+        "The integration's name: its DRAFT manifest's `display_name`, else its id — the name the integration list shows. `manifest` is the one connecting reads (the latest published version), so its own `display_name` may be an earlier one.",
+    },
+    icon: {
+      type: ["string", "null"],
+      description:
+        "The integration's icon: its DRAFT manifest's `icon` (an Iconify id or an image URL), `null` when it declares none. Read with `display_name`.",
+    },
     manifest: { type: "object", additionalProperties: true },
     // The library's projection for the current space (`packageAvailabilityIn`).
     availability: { $ref: "#/components/schemas/PackageAvailability" },

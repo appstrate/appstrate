@@ -19,7 +19,12 @@ import { BundleError } from "@appstrate/afps-runtime/bundle";
 import { canonicalUrl } from "@appstrate/afps-shared/authorized-uris";
 import { getSystemPackages } from "./system-packages.ts";
 import type { IntegrationSummary } from "@appstrate/shared-types";
-import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
+import {
+  getPackageDisplayName,
+  getPackageIcon,
+  notEphemeralFilter,
+  orgOrSystemFilter,
+} from "../lib/package-helpers.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { placementReadFilter, placementRowJoin } from "./package-placement.ts";
 import { getVersionManifests } from "./package-versions.ts";
@@ -834,6 +839,30 @@ export async function getOrgWideIntegrationManifest(
  * never reaches the response, whatever the caller's organization role
  * (RBAC spec §3.6).
  */
+/**
+ * An integration's identity, `null` when the id names none in this organization: its draft's name
+ * and icon, as {@link listIntegrations} and the package index name it ({@link getPackageIcon}).
+ * The detail serves it beside the manifest connecting reads, which is a published version's.
+ */
+export async function readIntegrationIdentity(
+  orgId: string,
+  packageId: string,
+): Promise<{ display_name: string; icon: string | null } | null> {
+  const [row] = await db
+    .select({ id: packages.id, draftManifest: packages.draftManifest })
+    .from(packages)
+    .where(
+      and(
+        orgOrSystemFilter(orgId),
+        notEphemeralFilter(),
+        eq(packages.id, packageId),
+        eq(packages.type, "integration"),
+      ),
+    )
+    .limit(1);
+  return row ? { display_name: getPackageDisplayName(row), icon: getPackageIcon(row) } : null;
+}
+
 /**
  * Narrowing of {@link listIntegrations}, combined with the placement rule.
  * `ids`: only these package ids (an id not placed here is absent, never an

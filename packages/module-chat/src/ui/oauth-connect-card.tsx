@@ -74,7 +74,8 @@ const ACTION_CLASS = "desktop-pointer:h-7 shrink-0 gap-1.5 px-2.5 text-xs";
 
 /** What the card reads of `GET /api/integrations/{packageId}`. */
 interface IntegrationRead {
-  manifest?: { display_name?: string; icon?: string };
+  display_name: string;
+  icon: string | null;
 }
 
 type Phase = "idle" | "pending" | "connected" | "error";
@@ -198,13 +199,9 @@ export function OAuthConnectCard({
     enabled: !!packageId && readsIntegration && !!transport && !!orgId && !!spaceId,
   });
   const meta = useMemo<ResumeMeta | null>(() => {
-    const manifest = integration.data?.manifest;
-    if (!packageId || !manifest) return null;
-    return {
-      packageId,
-      name: manifest.display_name,
-      icon: typeof manifest.icon === "string" ? manifest.icon : undefined,
-    };
+    const read = integration.data;
+    if (!packageId || !read) return null;
+    return { packageId, name: read.display_name, icon: read.icon ?? undefined };
   }, [packageId, integration.data]);
   const label = meta?.name ?? packageId ?? t("connect.integrationName");
   // Taken already (a reloaded conversation, or a card of the same package that appended the

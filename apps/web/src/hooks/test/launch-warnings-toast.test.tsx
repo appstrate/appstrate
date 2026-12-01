@@ -40,7 +40,12 @@ const EXPECTED = "Ce run s'exécute sans l'intégration Gmail";
 const EXPECTED_SCHEDULE = "Les déclenchements s'exécuteront sans l'intégration Gmail";
 
 const header = { "X-Org-Id": undefined, "X-Space-Id": undefined };
-const GMAIL_DETAIL = { manifest: { display_name: "Gmail" }, auths: [] };
+const GMAIL_DETAIL = {
+  display_name: "Gmail",
+  icon: null,
+  manifest: { display_name: "Gmail" },
+  auths: [],
+};
 const detailKey = (packageId: string) =>
   $api.queryOptions("get", "/api/integrations/{packageId}", {
     params: { path: { packageId }, header },

@@ -21,7 +21,12 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedPackage, seedSpace, seedUnreachableSpace } from "../../helpers/seed.ts";
+import {
+  seedPackage,
+  seedPublishedVersion,
+  seedSpace,
+  seedUnreachableSpace,
+} from "../../helpers/seed.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
 import {} from "../../helpers/integration-manifests.ts";
@@ -32,6 +37,7 @@ import {
   integrationConnections,
   integrationOauthClients,
   integrationPins,
+  packages,
   spacePackages,
 } from "@appstrate/db/schema";
 import type { IntegrationManifest } from "@appstrate/core/integration";
@@ -284,6 +290,35 @@ describe("GET /api/integrations/:packageId", () => {
   beforeEach(async () => {
     await truncateAll();
     ctx = await createTestContext({ orgSlug: "myorg" });
+  });
+
+  it("names the integration by its draft, beside the published manifest connecting reads", async () => {
+    await seedIntegration(ctx.orgId, gmailManifest("@myorg/gmail"));
+    await seedPublishedVersion("@myorg/gmail", "0.1.0");
+    // The author renames and re-icons the draft; no version is published since.
+    await db
+      .update(packages)
+      .set({
+        draftManifest: {
+          ...gmailManifest("@myorg/gmail"),
+          display_name: "Gmail (renamed)",
+          icon: "logos:google-gmail",
+        },
+      })
+      .where(eq(packages.id, "@myorg/gmail"));
+
+    const res = await app.request("/api/integrations/@myorg/gmail", { headers: authHeaders(ctx) });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      display_name: string;
+      icon: string | null;
+      manifest: { display_name?: string; icon?: string };
+    };
+    expect(body.display_name).toBe("Gmail (renamed)");
+    expect(body.icon).toBe("logos:google-gmail");
+    // Control: the manifest is still the published one, or the two would agree by accident.
+    expect(body.manifest.display_name).toBe("Gmail");
+    expect(body.manifest.icon).toBeUndefined();
   });
 
   it("returns the manifest + per-auth status + tool catalog", async () => {

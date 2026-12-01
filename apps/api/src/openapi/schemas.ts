@@ -1298,7 +1298,11 @@ export const schemas = {
     properties: {
       id: { type: "string" },
       ...APPEARANCE_PROPERTIES,
-      display_name: { type: "string" },
+      display_name: {
+        type: "string",
+        description:
+          "The agent's name: its DRAFT manifest's `display_name`, like its `icon` and `color` — the identity the index shows, for every reader, whichever `definition` the rest of the response is projected from.",
+      },
       description: { type: "string" },
       source: { type: "string", enum: [...packageSourceValues] },
       scope: {
@@ -2226,6 +2230,7 @@ export const schemas = {
       "createdAt",
       "updatedAt",
       "name",
+      "icon",
       "description",
       "content",
       "created_by",
@@ -2252,13 +2257,22 @@ export const schemas = {
         type: ["string", "null"],
         description: "Owning organization ID (null for system packages)",
       },
-      name: { type: "string" }, // getPackageDisplayName always returns a string (falls back to id)
+      name: {
+        type: "string",
+        description:
+          "The package's name: its DRAFT manifest's `display_name`, else its id — the name the index shows, for every reader, whichever `definition` the rest of the response is projected from.",
+      },
+      icon: {
+        type: ["string", "null"],
+        description:
+          "The package's icon: its DRAFT manifest's `icon` (an Iconify id or an image URL), `null` when it declares none — the icon the index shows, for every reader, whichever `definition` the rest of the response is projected from.",
+      },
       description: { type: ["string", "null"] },
       definition: {
         type: "string",
         enum: ["draft", "published"],
         description:
-          'WHICH definition `content`, `manifest` and every field projected from them were read from: `draft` is the author\'s working copy, `published` a `package_versions` snapshot (the `latest` one, or the version `?version=` named). With no selector: the draft for a caller who may WRITE the package, otherwise the latest published version, and — when nothing is published — the draft in read-only, because a package the listing shows must have a page. The SAME rule and the same two functions the agent detail and the file explorer use, so the Content tab and the Files tab can never disagree about which bytes they are showing. `definition: "draft"` together with `home_writable: false` means "never published, you are seeing the author\'s work in progress".',
+          'WHICH definition `content`, `manifest` and every field projected from them (`description`, `version`, `manifest_name`) were read from: `draft` is the author\'s working copy, `published` a `package_versions` snapshot (the `latest` one, or the version `?version=` named). With no selector: the draft for a caller who may WRITE the package, otherwise the latest published version, and — when nothing is published — the draft in read-only, because a package the listing shows must have a page. The SAME rule and the same two functions the agent detail and the file explorer use, so the Content tab and the Files tab can never disagree about which bytes they are showing. `definition: "draft"` together with `home_writable: false` means "never published, you are seeing the author\'s work in progress".',
       },
       content: {
         type: ["string", "null"],

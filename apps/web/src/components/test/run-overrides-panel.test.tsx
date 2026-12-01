@@ -88,6 +88,8 @@ describe("RunOverridesPanel — which integrations get a connection row", () => 
       },
     }).queryKey;
     qc.setQueryData(detailKey, {
+      display_name: "Gmail",
+      icon: null,
       manifest: { display_name: "Gmail", auths: { primary: { type: "api_key" } }, ...manifest },
       auths: [],
       active: true,

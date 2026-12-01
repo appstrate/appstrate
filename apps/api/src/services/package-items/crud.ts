@@ -21,6 +21,7 @@ import {
 import {
   orgOrSystemFilter,
   getPackageDisplayName,
+  getPackageIcon,
   notEphemeralFilter,
 } from "../../lib/package-helpers.ts";
 import { parseDraftManifest } from "../../lib/manifest-utils.ts";
@@ -345,7 +346,7 @@ export async function listOrgItems(
       // very column), so a page has no reason to fetch a second, wider route to
       // draw its own list — which is exactly how the Integrations page ended up
       // reading a listing that obeyed no placement rule.
-      icon: typeof m.icon === "string" ? m.icon : null,
+      icon: getPackageIcon(row),
       keywords: Array.isArray(m.keywords)
         ? m.keywords.filter((k): k is string => typeof k === "string")
         : [],
@@ -389,6 +390,7 @@ export async function getOrgItem(orgId: string, itemId: string, cfg: PackageType
     // camelCase, and NOT on the wire — see the note in `listOrgItems`.
     homeSpaceId: data.homeSpaceId,
     name: getPackageDisplayName(data),
+    icon: getPackageIcon(data),
     description: m.description ?? null,
     content: data.draftContent,
     source: data.source ?? "local",

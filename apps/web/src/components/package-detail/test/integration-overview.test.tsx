@@ -38,6 +38,8 @@ const AVAILABILITY = {
 const DETAIL = {
   active: true,
   availability: AVAILABILITY,
+  display_name: "Gmail",
+  icon: null,
   manifest: { display_name: "Gmail" },
   auths: [{ auth_key: "api", type: "api_key", connections: [] }],
   tool_catalog: [{ name: "send" }, { name: "read" }],
@@ -95,7 +97,6 @@ function renderOverview(
   return renderInSpace(
     <IntegrationOverview
       packageId="@acme/gmail"
-      name="Gmail"
       detail={detail}
       spaceIds={spaceIds}
       dependentIds={dependentIds}

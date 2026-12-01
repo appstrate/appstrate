@@ -224,7 +224,9 @@ export async function buildAgentDetailDto(
   ]);
 
   const parsed = parseScopedName(m.name);
-  const appearance = readAgentAppearance(m as Record<string, unknown>);
+  // The agent's identity is its draft's for every reader, as the index names it (`getPackageIcon`);
+  // everything else below is projected from `m`, the definition this page renders.
+  const appearance = readAgentAppearance(agent.manifest as Record<string, unknown>);
 
   const hasUnarchivedChanges = computeHasUnpublishedChanges(
     agent.source,
@@ -237,7 +239,7 @@ export async function buildAgentDetailDto(
   const body = {
     id: agent.id,
     ...appearance,
-    display_name: m.display_name,
+    display_name: agent.manifest.display_name,
     description: m.description,
     source: agent.source,
     // Canonical scope format includes the `@` sigil — same format the

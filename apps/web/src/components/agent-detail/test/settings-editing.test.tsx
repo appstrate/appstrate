@@ -78,6 +78,7 @@ function agent(over: Partial<AgentDetail> = {}): Versioned<AgentDetail> {
 function skill(over: Partial<OrgPackageItemDetail> = {}): Versioned<OrgPackageItemDetail> {
   return {
     id: "@acme/style",
+    icon: null,
     source: "local",
     version: "1.0.0",
     name: "Style",

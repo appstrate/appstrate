@@ -40,7 +40,7 @@ function withNames(names: Record<string, string>): QueryClient {
       $api.queryOptions("get", "/api/integrations/{packageId}", {
         params: { path: { packageId }, header: { "X-Org-Id": undefined, "X-Space-Id": undefined } },
       }).queryKey,
-      { manifest: { display_name } },
+      { display_name, icon: null, manifest: { display_name } },
     );
   }
   return qc;

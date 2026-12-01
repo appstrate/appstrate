@@ -31,7 +31,6 @@ import { getVersionRedirect, hasActualChanges } from "../lib/version-helpers";
 import { isQueryInFlight } from "../lib/query-state";
 import { catalogueVersionFor } from "../lib/catalogue-link";
 import { packageDetailPath } from "../lib/package-paths";
-import { packageIdentity } from "../lib/package-manifest";
 import { TOOLBAR_ACTION } from "../lib/toolbar-button";
 
 // Shared components
@@ -142,8 +141,7 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
     type !== "agent" ? (detail as Versioned<OrgPackageItemDetail> | undefined) : undefined;
 
   const base = agentDetail ?? pkgDetail;
-  const pkgIdentity = pkgDetail && packageIdentity(pkgDetail);
-  const displayName = agentDetail?.display_name ?? pkgIdentity?.displayName ?? "";
+  const displayName = agentDetail?.display_name ?? pkgDetail?.name ?? pkgDetail?.id ?? "";
   const source = base?.source;
   // Which definition (draft or published) the server projected, for every type.
   const definition = base?.definition;
@@ -273,7 +271,7 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
     type,
     // The header names the version on screen, not the live one behind it.
     version: downloadVersion,
-    icon: type === "agent" ? agentDetail?.icon : pkgIdentity?.icon,
+    icon: type === "agent" ? agentDetail?.icon : pkgDetail?.icon,
     color: type === "agent" ? agentDetail?.color : undefined,
     readsPublished: type === "agent" && agentDetail?.definition === "published",
     homeSpaceName,
