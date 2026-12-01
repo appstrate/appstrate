@@ -36,6 +36,7 @@ import {
   updateSessionSkills,
   type SessionHistory,
 } from "./sessions.ts";
+import { useSessionAwaitingCreation } from "./session-creation.ts";
 import type { ChatTransport } from "./runtime-context.ts";
 import { useLatest } from "./use-latest.ts";
 
@@ -87,11 +88,13 @@ export function useConversationSkills({
   const orgId = transport?.orgId;
   const detailKey = useMemo(() => sessionQueryKey(orgId, id), [orgId, id]);
   const mutationKey = useMemo(() => skillsMutationKey(orgId, id), [orgId, id]);
-  // A conversation created in this mount is read once its first turn has left.
+  // A conversation created in this mount is read once its first turn has left and the server
+  // has answered it: the row exists from then on.
   const [sent, setSent] = useState(false);
+  const awaitingCreation = useSessionAwaitingCreation(id);
   const detail = useQuery({
     ...sessionQuery(transport, id),
-    enabled: persisted || sent,
+    enabled: persisted || (sent && !awaitingCreation),
     select: selectSkills,
   });
   // Read when a turn is built, outside render: a ref, mirrored in state for the render.
