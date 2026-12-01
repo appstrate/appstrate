@@ -8,6 +8,10 @@
  * blocked) settles at once, which can precede the key's installation.
  * The waiter can call `onConnected` again after settling; the card's `resumed`
  * flag is what keeps a second resume out.
+ *
+ * A popup closed with no success is an abandoned attempt: `onAbandoned` fires once
+ * the grace below has passed, so the card offers its button again. The grace covers a
+ * success signal that trails the popup's closing (the SSE backstop).
  */
 
 import type { IntegrationConnectCompletion } from "@appstrate/core/connect-handshake";
@@ -21,6 +25,8 @@ export interface PopupHandle {
 export type Every = (fn: () => void, ms: number) => () => void;
 
 const POPUP_POLL_MS = 500;
+/** Polls a closed popup is given for its success signal to arrive (2 s). */
+const ABANDON_GRACE_POLLS = 4;
 
 const everyInterval: Every = (fn, ms) => {
   const id = setInterval(fn, ms);
@@ -28,7 +34,7 @@ const everyInterval: Every = (fn, ms) => {
 };
 
 export interface ConnectWaiter {
-  bind(onConnected: () => void): void;
+  bind(onConnected: () => void, onAbandoned: () => void): void;
   /** The card opened `popup` (null when the browser blocked it). */
   popupOpened(popup: PopupHandle | null): void;
   /** A success signal for this card arrived. */
@@ -40,31 +46,45 @@ export interface ConnectWaiter {
 
 export function createConnectWaiter(every: Every = everyInterval): ConnectWaiter {
   let onConnected = () => {};
+  let onAbandoned = () => {};
   let popup: PopupHandle | null = null;
   let seen = false;
+  /** Polls since the popup was found closed with no success; null once it is settled. */
+  let closedPolls: number | null = null;
   let cancelPoll: (() => void) | null = null;
 
   const stop = () => {
     cancelPoll?.();
     cancelPoll = null;
   };
+  const watching = () => seen || closedPolls !== null;
   const check = () => {
-    if (!seen || (popup && !popup.closed)) return;
-    seen = false;
-    stop();
-    onConnected();
+    if (popup && !popup.closed) return;
+    if (seen) {
+      seen = false;
+      closedPolls = null;
+      stop();
+      onConnected();
+    } else if (closedPolls !== null && ++closedPolls > ABANDON_GRACE_POLLS) {
+      closedPolls = null;
+      stop();
+      onAbandoned();
+    }
   };
   const resume = () => {
     check();
-    if (seen && !cancelPoll) cancelPoll = every(check, POPUP_POLL_MS);
+    if (watching() && !cancelPoll) cancelPoll = every(check, POPUP_POLL_MS);
   };
 
   return {
-    bind(fn) {
-      onConnected = fn;
+    bind(connected, abandoned) {
+      onConnected = connected;
+      onAbandoned = abandoned;
     },
     popupOpened(p) {
       popup = p;
+      closedPolls = p ? 0 : null;
+      resume();
     },
     connected() {
       seen = true;

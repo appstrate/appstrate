@@ -56,11 +56,13 @@ import { sentenceWithName } from "./sentence-with-name.tsx";
 import { orgSpaceFromHeaders, requestInSpace } from "./run-events.ts";
 import {
   claimResume,
+  connectedSince,
   encodeResume,
   isOfferExpired,
   offerTaken,
   resumeInstruction,
   type CompletionDetail,
+  type OfferConnection,
   type ResumeMeta,
 } from "./auth-offer.ts";
 import { createConnectWaiter, routeCompletion } from "./connect-waiter.ts";
@@ -130,6 +132,7 @@ export function OAuthConnectCard({
   anchorsCall = false,
   runStarted = false,
   expiresAt,
+  offeredAt,
   spaceId: callSpaceId,
 }: {
   /** Absent while the initiate call is still streaming — renders the preparing state. */
@@ -148,6 +151,8 @@ export function OAuthConnectCard({
   runStarted?: boolean;
   /** RFC 3339 expiry of the connect session behind `authUrl`. */
   expiresAt?: string;
+  /** RFC 3339, when the chat offered the link. */
+  offeredAt?: string;
   /** The space the call acted in (the call names one): the card reads there. */
   spaceId?: string;
 }) {
@@ -205,7 +210,40 @@ export function OAuthConnectCard({
   // Taken already (a reloaded conversation, or a card of the same package that appended the
   // resume): the connected state, not the button. No resume: it is the turn that follows.
   const taken = useAuiState((s) => offerTaken(s.thread.messages, s.message.index, packageId));
-  const connected = taken || phase === "connected";
+  // A connection that landed with no card on screen left no resume turn: the integration's
+  // connections say it, under the shell's typed key for the list (one cache entry, refreshed by
+  // its `connection_update`). Read only by a card nobody is acting on: a flow under way settles
+  // through `complete`, which appends the resume this state would suppress.
+  const connections = useQuery({
+    queryKey: [
+      "get",
+      "/api/integrations/{packageId}/connections",
+      {
+        params: {
+          path: { packageId: packageId ?? "" },
+          header: { "X-Org-Id": orgId, "X-Space-Id": spaceId },
+        },
+      },
+    ],
+    queryFn: async (): Promise<{ data: OfferConnection[] }> =>
+      (
+        await requestInSpace(
+          transport!.request,
+          callSpaceId,
+        )(`/api/integrations/${encodePackageIdPath(packageId!)}/connections`)
+      ).json(),
+    enabled:
+      !taken &&
+      phase === "idle" &&
+      !!offeredAt &&
+      !!packageId &&
+      readsIntegration &&
+      !!transport &&
+      !!orgId &&
+      !!spaceId,
+  });
+  const connectedElsewhere = phase === "idle" && connectedSince(connections.data?.data, offeredAt);
+  const connected = taken || phase === "connected" || connectedElsewhere;
   useEffect(() => {
     if (connected) resumed.current = true;
   }, [connected]);
@@ -246,7 +284,11 @@ export function OAuthConnectCard({
   // closes must survive the listener effect re-running (phase, headers, meta).
   const [waiter] = useState(createConnectWaiter);
   useEffect(() => {
-    waiter.bind(() => complete(true));
+    waiter.bind(
+      () => complete(true),
+      // The popup was closed with nothing connected: the button again. A failure keeps its text.
+      () => setPhase((phase) => (phase === "pending" ? "idle" : phase)),
+    );
   }, [waiter, complete]);
   useEffect(() => {
     waiter.resume();

@@ -30,6 +30,7 @@ import {
   type AppstrateToolPartMetadata,
 } from "@appstrate/core/chat-turn-metadata";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
+import { datedConnectOffers } from "../connect-offer.ts";
 import type {
   AgentSessionEvent,
   PiAssistantMessageEvent,
@@ -499,8 +500,8 @@ function toolCallAt(partial: unknown, index: number): PiToolCallBlock | undefine
  * parses `content`; `src/ui/auth-offer.ts` reads the typed `connectOffers`),
  * and every tool output is persisted, served by the history GET and re-uploaded
  * by the client on every later turn — so the wire/persisted shape is the model
- * channel plus the typed offers: `content`, `connectOffers`, `isError` and
- * whatever else the result carries. The in-memory Pi result itself is untouched
+ * channel plus the typed offers: `content`, `connectOffers` (dated here, where
+ * they are persisted), `isError` and whatever else the result carries. The in-memory Pi result itself is untouched
  * (`mcp-tools.ts` builds it with `details`).
  */
 function persistedToolOutput(result: unknown): {
@@ -517,6 +518,9 @@ function persistedToolOutput(result: unknown): {
     actedSpaceIds,
     ...rest
   } = result as Record<string, unknown> & { presentation?: ToolPresentation };
+  if ("connectOffers" in rest) {
+    rest.connectOffers = datedConnectOffers(rest.connectOffers, new Date());
+  }
   return {
     output: Array.isArray(persistedContent) ? { ...rest, content: persistedContent } : rest,
     ...(presentation && { presentation }),
