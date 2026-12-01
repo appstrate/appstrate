@@ -10,7 +10,11 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { readIntegrationSource, readManifestOverview } from "../package-manifest.ts";
+import {
+  packageIdentity,
+  readIntegrationSource,
+  readManifestOverview,
+} from "../package-manifest.ts";
 
 /** The narrowest manifest the AFPS skill schema accepts. */
 const MINIMAL = { name: "@acme/tidy", version: "1.0.0", type: "skill" };
@@ -159,5 +163,19 @@ describe("readIntegrationSource", () => {
     expect(readIntegrationSource({ kind: "local", server: { type: "node" } })).toBeUndefined();
     expect(readIntegrationSource({ kind: "smtp" })).toBeUndefined();
     expect(readIntegrationSource(undefined)).toBeUndefined();
+  });
+});
+
+describe("packageIdentity", () => {
+  it("reads the name off the detail and the icon off the manifest that detail projected", () => {
+    expect(
+      packageIdentity({ name: "Hetzner Cloud", manifest: { icon: "simple-icons:hetzner" } }),
+    ).toEqual({ displayName: "Hetzner Cloud", icon: "simple-icons:hetzner" });
+  });
+
+  it("has no icon for a manifest that declares none, a blank one or a non-string", () => {
+    for (const manifest of [undefined, {}, { icon: "  " }, { icon: { src: "x" } }]) {
+      expect(packageIdentity({ name: "@acme/gmail", manifest }).icon).toBeUndefined();
+    }
   });
 });

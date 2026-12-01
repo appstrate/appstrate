@@ -30,6 +30,21 @@ function obj(value: unknown): ManifestObject | undefined {
     : undefined;
 }
 
+// ─── Identity ───────────────────────────────────────────────────────
+
+/**
+ * A package's name and icon as its page header draws them, read off its DETAIL: the definition the
+ * server projected for this reader (the draft for whoever may write the package, the latest
+ * published version for everybody else). Every non-agent page names its package through this, so
+ * none draws another manifest than the one its own editor writes.
+ */
+export function packageIdentity(pkg: { name: string; manifest?: { icon?: unknown } }): {
+  displayName: string;
+  icon: string | undefined;
+} {
+  return { displayName: pkg.name, icon: str(pkg.manifest?.icon) };
+}
+
 /** `{ a: "1", b: "2" }` → `"a 1, b 2"`; anything else → `undefined`. */
 function joinStringMap(value: unknown): string | undefined {
   const record = obj(value);

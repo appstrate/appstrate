@@ -69,7 +69,7 @@ import { ConfigurationSpace } from "../components/configuration-space";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { usePermissions, useHomeSpaceName } from "../hooks/use-permissions";
 import { toolSnapshot } from "../lib/integration-tool-snapshot";
-import { readIntegrationSource } from "../lib/package-manifest";
+import { packageIdentity, readIntegrationSource } from "../lib/package-manifest";
 import { serverReadAvailability } from "../lib/integration-server-sync";
 import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
 import {
@@ -508,6 +508,9 @@ export function IntegrationDetailPage() {
       ? [{ spaceId: workingSpaceId, detail }]
       : [];
   const m = detail.manifest;
+  // Named as the package detail names it: the definition its editor writes for whoever may write
+  // it. A reader that detail is withheld from reads the published manifest connecting uses.
+  const identity = packageIdentity(pkg ?? { name: m.display_name ?? packageId, manifest: m });
   // Only the package detail knows the source.
   const source = pkg?.source;
   const version = pkgLoading ? undefined : (pkg?.version ?? m.version);
@@ -524,11 +527,11 @@ export function IntegrationDetailPage() {
       <PackageDetailBar
         detail={{
           id: packageId,
-          displayName: m.display_name ?? packageId,
+          displayName: identity.displayName,
           source: source ?? "",
           type: "integration",
           version,
-          icon: typeof m.icon === "string" ? m.icon : undefined,
+          icon: identity.icon,
           homeSpaceName,
           homeSpaceId: homeSpaceId ?? null,
           spaceIds: pkgLoading ? undefined : (pkg?.space_ids ?? []),
@@ -659,6 +662,7 @@ export function IntegrationDetailPage() {
       <DetailTabPanel value="overview">
         <IntegrationOverview
           packageId={packageId}
+          name={identity.displayName}
           detail={detail}
           spaceIds={pkgLoading ? undefined : spaceIds}
           dependentIds={pkg?.agents.map((agent) => agent.id)}

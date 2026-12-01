@@ -95,6 +95,7 @@ function renderOverview(
   return renderInSpace(
     <IntegrationOverview
       packageId="@acme/gmail"
+      name="Gmail"
       detail={detail}
       spaceIds={spaceIds}
       dependentIds={dependentIds}
