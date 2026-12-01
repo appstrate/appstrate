@@ -77,6 +77,12 @@ export interface ConnectOffer {
    * icon and display name, and to claim the resume append.
    */
   packageId?: string;
+  /**
+   * RFC 3339, when the chat offered the link: stamped on the persisted tool output
+   * ({@link datedConnectOffers}), on the server's clock, the one the connections' `createdAt` is
+   * read on. A card compares the two to tell a connection made since.
+   */
+  offeredAt?: string;
 }
 
 interface SplitResult {
@@ -130,7 +136,17 @@ function pickOfferFields(obj: Record<string, unknown>): Omit<ConnectOffer, "conn
     ...(typeof obj.state === "string" ? { state: obj.state } : {}),
     ...(typeof obj.expiresAt === "string" ? { expiresAt: obj.expiresAt } : {}),
     ...(typeof obj.packageId === "string" ? { packageId: obj.packageId } : {}),
+    ...(typeof obj.offeredAt === "string" ? { offeredAt: obj.offeredAt } : {}),
   };
+}
+
+/** A tool result's `connectOffers`, each dated `at`; anything else is passed on as it is. */
+export function datedConnectOffers(offers: unknown, at: Date): unknown {
+  if (!Array.isArray(offers)) return offers;
+  const offeredAt = at.toISOString();
+  return offers.map((offer: unknown) =>
+    offer !== null && typeof offer === "object" ? { ...offer, offeredAt } : offer,
+  );
 }
 
 /**

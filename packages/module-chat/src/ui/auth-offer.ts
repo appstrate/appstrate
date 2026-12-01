@@ -25,6 +25,8 @@ export interface AuthOffer {
   packageId?: string;
   /** RFC 3339 expiry of the connect session behind `authUrl`. */
   expiresAt?: string;
+  /** RFC 3339, when the chat offered the link (server clock). */
+  offeredAt?: string;
 }
 
 /** Payload the connect surfaces broadcast — defined in `@appstrate/core`. */
@@ -150,6 +152,31 @@ export function offerTaken(
   });
 }
 
+/** A row of `GET /api/integrations/{packageId}/connections`, as far as an offer reads it. */
+export interface OfferConnection {
+  createdAt: string;
+  /** Carried by the caller's own rows only. */
+  shared_space_ids?: unknown;
+}
+
+/**
+ * Whether the caller made a connection to the integration after the offer. It covers what
+ * {@link offerTaken} cannot: a connection that landed with no card on screen to append its resume
+ * (the conversation closed or reloaded meanwhile, another device). A reconnection keeps its row's
+ * `createdAt`, so it does not count; neither does an offer persisted before offers were dated.
+ */
+export function connectedSince(
+  connections: readonly OfferConnection[] | undefined,
+  offeredAt: string | undefined,
+): boolean {
+  const since = offeredAt ? Date.parse(offeredAt) : NaN;
+  if (!connections || !Number.isFinite(since)) return false;
+  return connections.some(
+    (connection) =>
+      connection.shared_space_ids !== undefined && Date.parse(connection.createdAt) >= since,
+  );
+}
+
 /** Every offer the result carries, in walk order — one connect card each. */
 export function extractAuthOffers(result: unknown): AuthOffer[] {
   return readConnectOffers(result).map((offer) => ({
@@ -157,6 +184,7 @@ export function extractAuthOffers(result: unknown): AuthOffer[] {
     ...(offer.state ? { state: offer.state } : {}),
     ...(offer.packageId ? { packageId: offer.packageId } : {}),
     ...(offer.expiresAt ? { expiresAt: offer.expiresAt } : {}),
+    ...(offer.offeredAt ? { offeredAt: offer.offeredAt } : {}),
   }));
 }
 

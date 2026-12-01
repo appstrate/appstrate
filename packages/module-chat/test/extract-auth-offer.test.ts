@@ -2,6 +2,7 @@
 
 import { describe, it, expect } from "bun:test";
 import {
+  connectedSince,
   extractAuthOffers,
   extractRunAndWaitAuthOffers,
   isOfferExpired,
@@ -21,9 +22,12 @@ const OFFER = { connect_url: "https://app/api/integrations/connect/start?token=t
 
 describe("extractAuthOffers", () => {
   it("reads the typed connectOffers at the top level and one output level down", () => {
-    expect(extractAuthOffers({ content: [], connectOffers: [{ ...OFFER, state: "st" }] })).toEqual([
-      { authUrl: OFFER.connect_url, state: "st" },
-    ]);
+    expect(
+      extractAuthOffers({
+        content: [],
+        connectOffers: [{ ...OFFER, state: "st", offeredAt: "2026-12-01T10:00:00.000Z" }],
+      }),
+    ).toEqual([{ authUrl: OFFER.connect_url, state: "st", offeredAt: "2026-12-01T10:00:00.000Z" }]);
     // initiateIntegrationConnect returns { connect_url, expiresAt } — no state.
     expect(
       extractAuthOffers({
@@ -262,6 +266,36 @@ describe("resuming after a connect from run_and_wait", () => {
     expect(afterRun).toStartWith("L'intégration Gmail est maintenant connectée.");
     expect(afterRun).not.toContain("Continue la tâche");
     expect(afterRun).toContain("Ne relance pas l'agent");
+  });
+});
+
+describe("connectedSince", () => {
+  const OFFERED_AT = "2026-12-01T10:00:00.000Z";
+  const own = (createdAt: string) => ({ createdAt, shared_space_ids: [] });
+
+  it("holds once one of the caller's connections was created after the offer", () => {
+    expect(connectedSince([own("2026-12-01T10:00:05.000Z")], OFFERED_AT)).toBe(true);
+    expect(
+      connectedSince(
+        [own("2026-11-01T08:00:00.000Z"), own("2026-12-01T10:02:00.000Z")],
+        OFFERED_AT,
+      ),
+    ).toBe(true);
+  });
+
+  it("does not hold for a connection that predates the offer: one more can still be added", () => {
+    expect(connectedSince([own("2026-12-01T09:59:59.000Z")], OFFERED_AT)).toBe(false);
+  });
+
+  it("ignores a connection another member shares into the space", () => {
+    expect(connectedSince([{ createdAt: "2026-12-01T10:00:05.000Z" }], OFFERED_AT)).toBe(false);
+  });
+
+  it("does not hold without connections or for an offer that carries no date", () => {
+    expect(connectedSince(undefined, OFFERED_AT)).toBe(false);
+    expect(connectedSince([], OFFERED_AT)).toBe(false);
+    expect(connectedSince([own("2026-12-01T10:00:05.000Z")], undefined)).toBe(false);
+    expect(connectedSince([own("2026-12-01T10:00:05.000Z")], "not a date")).toBe(false);
   });
 });
 

@@ -147,8 +147,14 @@ describe("PiChatUiStreamMapper", () => {
       },
     ]);
 
+    // The offers are dated where they are persisted: a card tells a connection made since.
+    const dated = [{ ...connectOffers[0], offeredAt: expect.any(String) }];
     expect(chunks).toEqual([
-      { type: "tool-output-available", toolCallId: "call_3", output: { content, connectOffers } },
+      {
+        type: "tool-output-available",
+        toolCallId: "call_3",
+        output: { content, connectOffers: dated },
+      },
     ]);
     // Negative control, stated explicitly: the key is absent, not `undefined`.
     const output = (chunks[0] as { output: Record<string, unknown> }).output;

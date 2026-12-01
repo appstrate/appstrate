@@ -231,6 +231,7 @@ export function InvokeOperationBreakout(props: ToolPartProps) {
         packageId={args?.path_params?.packageId}
         toolCallId={props.toolCallId}
         expiresAt={offer?.expiresAt}
+        offeredAt={offer?.offeredAt}
       />
     );
   }
@@ -332,6 +333,7 @@ export function RunAndWaitTool(props: ToolPartProps) {
           toolCallId={props.toolCallId}
           runStarted={isStartedRunResult(props.result)}
           expiresAt={offer.expiresAt}
+          offeredAt={offer.offeredAt}
         />
       ))}
     </div>
