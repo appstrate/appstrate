@@ -11,72 +11,27 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { renderToString } from "react-dom/server";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { AssistantRuntimeProvider, ThreadPrimitive } from "@assistant-ui/react";
-import { useAISDKRuntime } from "@assistant-ui/react-ai-sdk";
 
-import { ChatHostProvider } from "../src/ui/runtime-context.ts";
+import { renderConnectCard, textMessage, type ThreadMessage } from "./connect-card-render.tsx";
 import { encodeResume } from "../src/ui/auth-offer.ts";
-import { testHost } from "./test-host.ts";
 import { OAuthConnectCard } from "../src/ui/oauth-connect-card.tsx";
 
-type ChatHelpers = Parameters<typeof useAISDKRuntime>[0];
-type Message = ChatHelpers["messages"][number];
-
 const GMAIL = "@appstrate/gmail";
-const noop = async () => {};
-const host = testHost({ can: () => false });
 
-const text = (id: string, role: Message["role"], value: string): Message => ({
-  id,
-  role,
-  parts: [{ type: "text", text: value }],
-});
 const resume = (packageId: string) =>
-  text(`resume_${packageId}`, "user", encodeResume({ packageId }, "connected"));
+  textMessage(`resume_${packageId}`, "user", encodeResume({ packageId }, "connected"));
 
 /** The card of the turn's assistant message, with `after` following it in the thread. */
-function render({ expiresAt, after = [] }: { expiresAt?: string; after?: Message[] } = {}) {
-  const card = () => (
+const render = ({ expiresAt, after }: { expiresAt?: string; after?: ThreadMessage[] } = {}) =>
+  renderConnectCard(
     <OAuthConnectCard
       authUrl="https://app/api/integrations/connect/start?token=t"
       packageId={GMAIL}
       runStarted
       expiresAt={expiresAt}
-    />
+    />,
+    after,
   );
-  function Thread() {
-    const runtime = useAISDKRuntime({
-      id: "chat_1",
-      messages: [text("msg_user", "user", "Bonjour"), text("msg_offer", "assistant", ""), ...after],
-      status: "ready",
-      setMessages: () => {},
-      sendMessage: noop,
-      regenerate: noop,
-      stop: noop,
-      resumeStream: noop,
-      addToolResult: noop,
-      addToolOutput: noop,
-      addToolApprovalResponse: noop,
-      clearError: () => {},
-    });
-    return (
-      <AssistantRuntimeProvider runtime={runtime}>
-        <ThreadPrimitive.Messages
-          components={{ UserMessage: () => null, AssistantMessage: card }}
-        />
-      </AssistantRuntimeProvider>
-    );
-  }
-  return renderToString(
-    <QueryClientProvider client={new QueryClient()}>
-      <ChatHostProvider value={host}>
-        <Thread />
-      </ChatHostProvider>
-    </QueryClientProvider>,
-  );
-}
 
 describe("OAuthConnectCard expiry", () => {
   it("shows a lapsed link as expired, with no connect button", () => {
