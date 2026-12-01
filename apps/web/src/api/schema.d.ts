@@ -6282,6 +6282,7 @@ export interface components {
             icon: string | null;
             /** @description The colour, a palette key: `neutral`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral`); `neutral` is an explicit choice. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
             color: string | null;
+            /** @description The agent's name: its DRAFT manifest's `display_name`, like its `icon` and `color` — the identity the index shows, for every reader, whichever `definition` the rest of the response is projected from. */
             display_name?: string;
             description?: string;
             /** @enum {string} */
@@ -6409,7 +6410,7 @@ export interface components {
             type: "agent" | "skill" | "integration";
             /** @description Ids of the integrations the agent declares `required` that are not active in this space; `[]` when none. Non-empty: a launch here is refused (`409`, `errors[].code: integration_not_active`) until each is activated in this space (`POST /api/spaces/{id}/packages`). Empty does not mean the launch will succeed: connections are judged at launch and by `GET /api/agents/{scope}/{name}/connection-readiness`. Judged on the definition a launch with `version` omitted runs: the latest published version (the rest of the entry describes the draft), or, for an agent with no published version, the draft (`version=draft` is then its only launch), or a system agent's own definition. A launch naming another version may differ. Emitted by `GET /api/agents` only: absent from `GET /api/orgs/{orgId}/agents`, whose rows span spaces. */
             inactive_required_integrations?: string[];
-            /** @description The integrations a launch with `version` omitted uses, the required ones first, then by `name`: the latest published version's declarations (a draft-only or system agent: its own), each at the version it pins (its draft when no published version satisfies the pin, as run readiness reads it) and whose manifest loads. Left out, as the run leaves them out: an inert one (declared optional, selecting no tool or scope) and, on `GET /api/agents`, an optional one not active in the space — a run there starts without it; a required one not active stays, and is named in `inactive_required_integrations`. The name and the icon are read off the integration manifest that version resolves to, so a list can draw them without reading the integration. `dependencies.integrations` is the draft's declaration map. */
+            /** @description The integrations a launch with `version` omitted uses, the required ones first, then by `name`: the latest published version's declarations (a draft-only or system agent: its own), each at the version it pins (its draft when no published version satisfies the pin, as run readiness reads it) and whose manifest loads. Left out, as the run leaves them out: an inert one (declared optional, selecting no tool or scope) and, on `GET /api/agents`, an optional one not active in the space — a run there starts without it; a required one not active stays, and is named in `inactive_required_integrations`. The name and the icon are the integration's own, its draft's, as its index row shows them, so a list can draw them without reading the integration. `dependencies.integrations` is the draft's declaration map. */
             integrations: {
                 /** @description Integration package id (`@scope/name`). */
                 id: string;
@@ -7488,10 +7489,13 @@ export interface components {
             id: string;
             /** @description Owning organization ID (null for system packages) */
             orgId?: string | null;
+            /** @description The package's name: its DRAFT manifest's `display_name`, else its id — the name the index shows, for every reader, whichever `definition` the rest of the response is projected from. */
             name: string;
+            /** @description The package's icon: its DRAFT manifest's `icon` (an Iconify id or an image URL), `null` when it declares none — the icon the index shows, for every reader, whichever `definition` the rest of the response is projected from. */
+            icon: string | null;
             description: string | null;
             /**
-             * @description WHICH definition `content`, `manifest` and every field projected from them were read from: `draft` is the author's working copy, `published` a `package_versions` snapshot (the `latest` one, or the version `?version=` named). With no selector: the draft for a caller who may WRITE the package, otherwise the latest published version, and — when nothing is published — the draft in read-only, because a package the listing shows must have a page. The SAME rule and the same two functions the agent detail and the file explorer use, so the Content tab and the Files tab can never disagree about which bytes they are showing. `definition: "draft"` together with `home_writable: false` means "never published, you are seeing the author's work in progress".
+             * @description WHICH definition `content`, `manifest` and every field projected from them (`description`, `version`, `manifest_name`) were read from: `draft` is the author's working copy, `published` a `package_versions` snapshot (the `latest` one, or the version `?version=` named). With no selector: the draft for a caller who may WRITE the package, otherwise the latest published version, and — when nothing is published — the draft in read-only, because a package the listing shows must have a page. The SAME rule and the same two functions the agent detail and the file explorer use, so the Content tab and the Files tab can never disagree about which bytes they are showing. `definition: "draft"` together with `home_writable: false` means "never published, you are seeing the author's work in progress".
              * @enum {string}
              */
             definition: "draft" | "published";
@@ -14851,6 +14855,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description The integration's name: its DRAFT manifest's `display_name`, else its id — the name the integration list shows. `manifest` is the one connecting reads (the latest published version), so its own `display_name` may be an earlier one. */
+                        display_name: string;
+                        /** @description The integration's icon: its DRAFT manifest's `icon` (an Iconify id or an image URL), `null` when it declares none. Read with `display_name`. */
+                        icon: string | null;
                         manifest: {
                             [key: string]: unknown;
                         };
@@ -16565,6 +16573,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description The integration's name: its DRAFT manifest's `display_name`, else its id — the name the integration list shows. `manifest` is the one connecting reads (the latest published version), so its own `display_name` may be an earlier one. */
+                        display_name: string;
+                        /** @description The integration's icon: its DRAFT manifest's `icon` (an Iconify id or an image URL), `null` when it declares none. Read with `display_name`. */
+                        icon: string | null;
                         manifest: {
                             [key: string]: unknown;
                         };

@@ -105,7 +105,7 @@ export async function loadIntegrationNames(
       params: { path: { packageId }, header: scope.header },
     });
     const cached = qc.getQueryData<IntegrationDetailWire>(options.queryKey);
-    if (cached?.manifest.display_name) names.set(packageId, cached.manifest.display_name);
+    if (cached) names.set(packageId, cached.display_name);
     else missing.push(packageId);
   }
   await Promise.all(

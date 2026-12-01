@@ -2085,6 +2085,37 @@ describe("GET /api/packages/agents/:scope/:name — a never-published agent is r
     });
   });
 
+  it("names the agent by its draft for that reader, the rest staying published", async () => {
+    await createVersionFromDraft({ packageId: NEVER, orgId: ctx.orgId, userId: ctx.user.id });
+    // The author renames and re-icons the draft; no version is published since.
+    const [row] = await db
+      .select({ draftManifest: packages.draftManifest })
+      .from(packages)
+      .where(eq(packages.id, NEVER));
+    await db
+      .update(packages)
+      .set({
+        draftManifest: {
+          ...(row!.draftManifest as Record<string, unknown>),
+          display_name: "Renamed since",
+          icon: "lucide:bot",
+          description: "draft description",
+        },
+      })
+      .where(eq(packages.id, NEVER));
+
+    const res = await detail(await memberIn("operator"));
+    expect(res.status, await res.clone().text()).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      definition: "published",
+      display_name: "Renamed since",
+      icon: "lucide:bot",
+    });
+    // Control: what is not the identity is still the published definition's.
+    expect(body.description).not.toBe("draft description");
+  });
+
   it("reports `definition: draft` to the author, published or not", async () => {
     await createVersionFromDraft({ packageId: NEVER, orgId: ctx.orgId, userId: ctx.user.id });
     const headers = await memberIn("builder");

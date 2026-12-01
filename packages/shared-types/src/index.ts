@@ -744,6 +744,8 @@ export interface AgentDetail {
    * WHICH definition every manifest-derived field above was projected from:
    * `draft` is the author's working copy, `published` a `package_versions`
    * snapshot (the `latest` one, or the one an explicit `?version=` named).
+   * The identity is apart: `display_name`, `icon` and `color` are the draft's
+   * for every reader, as the index shows them.
    *
    * `definition: "draft"` with `home_writable: false` is the one pair a reader
    * must act on: nothing is published yet, the page is showing the author's
@@ -906,18 +908,17 @@ export interface IntegrationIndexItem extends OrgPackageItem {
 
 // The detail endpoint does not emit the list-only `used_by_agents`, so it is
 // dropped from the base via Omit (a sub-interface can't loosen a required
-// field to optional). `icon` and `keywords` go the same way and for the
-// mirror-image reason: they exist so an INDEX row can be drawn without its
-// manifest, and the detail ships `manifest` itself. A detail's `space_ids`
+// field to optional). `keywords` goes the same way and for the mirror-image
+// reason: it exists so an INDEX row can be searched without its manifest, and
+// the detail ships `manifest` itself. `name` and `icon` stay, and mean what
+// they mean on the index row: the package's identity, its DRAFT's for every
+// reader, whichever `definition` the rest is projected from. A detail's `space_ids`
 // may be empty (active in none of the spaces the caller reaches), an index
 // row's never is.
-export interface OrgPackageItemDetail extends Omit<
-  OrgPackageItem,
-  "used_by_agents" | "icon" | "keywords"
-> {
+export interface OrgPackageItemDetail extends Omit<OrgPackageItem, "used_by_agents" | "keywords"> {
   /**
    * WHICH definition `content`, `manifest` and every field projected from it
-   * (`name`, `description`, `version`, `manifest_name`) were read from —
+   * (`description`, `version`, `manifest_name`) were read from —
    * exactly the field `AgentDetail` carries, for exactly the same reason: a
    * caller who may WRITE the package reads their own working copy, everybody
    * else reads the latest published version, and nothing but this flag tells

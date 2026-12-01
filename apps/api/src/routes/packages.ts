@@ -837,6 +837,9 @@ async function buildPackageDetailDto(
   const body = {
     ...rest,
     ...published,
+    // The package's identity is its draft's for every reader ({@link getPackageIcon}): the
+    // published projection above renames nothing.
+    name: rest.name,
     definition,
     ...homeWireForCaller({ type: rcfg.cfg.type, source: item.source, homeSpaceId }, accessible),
     // Every space the caller reaches where the package is active, as its index row's `space_ids`.

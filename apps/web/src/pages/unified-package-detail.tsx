@@ -271,7 +271,7 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
     type,
     // The header names the version on screen, not the live one behind it.
     version: downloadVersion,
-    icon: type === "agent" ? agentDetail?.icon : stringOr(pkgDetail?.manifest?.icon, undefined),
+    icon: type === "agent" ? agentDetail?.icon : pkgDetail?.icon,
     color: type === "agent" ? agentDetail?.color : undefined,
     readsPublished: type === "agent" && agentDetail?.definition === "published",
     homeSpaceName,

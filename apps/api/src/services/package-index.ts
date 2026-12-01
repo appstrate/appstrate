@@ -30,6 +30,7 @@ import {
   type InactiveDeclaredIntegration,
   type IntegrationRequirement,
 } from "./integration-connection-resolver.ts";
+import { readIntegrationIdentities, type IntegrationIdentity } from "./integration-service.ts";
 import { selectorlessLaunchManifests } from "./agent-version-resolver.ts";
 import { getRunningRunCounts } from "./state/runs.ts";
 import { getUnreadRunCountsByAgent } from "./state/run-reads.ts";
@@ -63,7 +64,13 @@ export async function listAgentIndex(
   // the ones its run uses.
   const used = await usedIntegrations(await selectorlessLaunchManifests(rows), orgId);
   // Single-space index only: an organization row spans spaces, each with its own activations.
-  const inactive = singleSpaceId ? await inactiveAmong(used, singleSpaceId) : null;
+  const [inactive, identities] = await Promise.all([
+    singleSpaceId ? inactiveAmong(used, singleSpaceId) : null,
+    readIntegrationIdentities(
+      orgId,
+      used.flatMap((reqs) => reqs.map((req) => req.integrationId)),
+    ),
+  ]);
 
   return rows.map((row, i) => {
     const summaryOnly = !row.spaceIds.some((spaceId) =>
@@ -95,7 +102,7 @@ export async function listAgentIndex(
             }),
         integrations: (manifest.dependencies?.integrations ?? {}) as Record<string, string>,
       },
-      integrations: listedIntegrations(used[i]!, inactive?.[i] ?? []),
+      integrations: listedIntegrations(used[i]!, inactive?.[i] ?? [], identities),
       running_runs: runningCounts.get(row.id) ?? 0,
       // The caller's own unread runs of this agent (per recipient, like a
       // schedule's `unread_count`).
@@ -121,7 +128,7 @@ export async function listAgentIndex(
 const NAME_ORDER = new Intl.Collator("en");
 
 /**
- * The integrations of an agent row, named and drawn off the manifests its launch pins. An optional
+ * The integrations of an agent row: the ones the manifests its launch pins declare. An optional
  * one `inactive` in the listed space is left out: a run there starts without it. A required one
  * stays, since it refuses the launch (`inactive_required_integrations`). The manifest's
  * declaration order does not survive JSONB, so the row gives its own: the required ones first,
@@ -130,6 +137,7 @@ const NAME_ORDER = new Intl.Collator("en");
 function listedIntegrations(
   used: readonly IntegrationRequirement[],
   inactive: readonly InactiveDeclaredIntegration[],
+  identities: ReadonlyMap<string, IntegrationIdentity>,
 ) {
   const skipped = new Set(
     inactive.filter((entry) => !entry.required).map((entry) => entry.integrationId),
@@ -138,8 +146,9 @@ function listedIntegrations(
     .filter((req) => !skipped.has(req.integrationId))
     .map((req) => ({
       id: req.integrationId,
-      name: req.manifest.display_name ?? req.integrationId,
-      icon: req.manifest.icon ?? null,
+      // Named by its draft, as its own row is (`readIntegrationIdentities`).
+      name: identities.get(req.integrationId)?.display_name ?? req.integrationId,
+      icon: identities.get(req.integrationId)?.icon ?? null,
       required: req.required,
       authenticated: !isUnauthenticatedIntegration(req.manifest),
     }))

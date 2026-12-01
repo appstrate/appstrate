@@ -114,7 +114,11 @@ import {
   recordAuditFromContext,
   recordAuditsFromContext,
 } from "./../services/audit.ts";
-import { listIntegrations, listIntegrationsAtRemoteUrl } from "../services/integration-service.ts";
+import {
+  listIntegrations,
+  listIntegrationsAtRemoteUrl,
+  readIntegrationIdentity,
+} from "../services/integration-service.ts";
 import { discoverRemoteIntegration } from "../services/integration-discovery.ts";
 import { syncIntegrationFromServer } from "../services/integration-server-sync.ts";
 import { levelName } from "../services/integration-tool-catalog.ts";
@@ -849,7 +853,7 @@ async function integrationDetail(
   packageId: string,
   permission: "read" | "configure",
 ) {
-  const [status, availability] = await Promise.all([
+  const [status, availability, identity] = await Promise.all([
     getIntegrationAuthStatuses(
       scope,
       packageId,
@@ -857,9 +861,12 @@ async function integrationDetail(
       reachOutsideRunIfPermitted(callerPermissions(c), c.get("space")!),
     ),
     packageAvailabilityIn(c, packageId, scope.spaceId, `integrations:${permission}`),
+    readIntegrationIdentity(scope.orgId, packageId),
   ]);
+  if (!identity) throw notFound(`Integration '${packageId}' not found`);
   return {
     ...withRunToolDescriptions(status),
+    ...identity,
     active: availability.state === "active",
     availability,
   };
@@ -1617,7 +1624,11 @@ export function createIntegrationsRouter() {
     const claims = readConnectPageCookie(c);
     if (!claims) throw notFound("No active connect session");
     const scope = scopeFromClaims(claims);
-    const { manifest, auth } = await readIntegrationAuth(scope, claims.package_id, claims.auth_key);
+    const [{ manifest, auth }, identity] = await Promise.all([
+      readIntegrationAuth(scope, claims.package_id, claims.auth_key),
+      readIntegrationIdentity(scope.orgId, claims.package_id),
+    ]);
+    if (!identity) throw notFound(`Integration '${claims.package_id}' not found`);
     const variablesSchema = getVariablesSchema(manifest);
     // A reconnect names the connection it renews and shows the values it was made with;
     // `connection_id` rides signed claims minted after `connectTarget`.
@@ -1627,8 +1638,7 @@ export function createIntegrationsRouter() {
     return c.json({
       packageId: claims.package_id,
       auth_key: claims.auth_key,
-      display_name: manifest.display_name ?? claims.package_id,
-      icon: manifest.icon ?? null,
+      ...identity,
       auth: authWithoutMintedCredentials(claims.package_id, claims.auth_key, auth),
       connection_id: claims.connection_id ?? null,
       reconnecting: renewed

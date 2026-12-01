@@ -189,6 +189,8 @@ describe("MissingRow", () => {
       params: { path: { packageId: INTEGRATION }, header: scope },
     }).queryKey;
     qc.setQueryData(detailKey, {
+      display_name: "Slack",
+      icon: null,
       manifest: { display_name: "Slack", auths: { primary: { type: "custom" } } },
       auths: [],
     });

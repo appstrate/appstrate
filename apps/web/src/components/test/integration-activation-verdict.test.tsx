@@ -76,6 +76,8 @@ function cardFor(verdict: "allowed" | "not_shareable" | "forbidden" | null): str
     [
       {
         id: "@acme/gmail",
+        display_name: "Gmail",
+        icon: null,
         manifest: { display_name: "Gmail", auths: { oauth: { type: "oauth2" } } },
         auths: [],
         active: false,

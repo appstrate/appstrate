@@ -19,7 +19,12 @@ import { BundleError } from "@appstrate/afps-runtime/bundle";
 import { canonicalUrl } from "@appstrate/afps-shared/authorized-uris";
 import { getSystemPackages } from "./system-packages.ts";
 import type { IntegrationSummary } from "@appstrate/shared-types";
-import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
+import {
+  getPackageDisplayName,
+  getPackageIcon,
+  notEphemeralFilter,
+  orgOrSystemFilter,
+} from "../lib/package-helpers.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { placementReadFilter, placementRowJoin } from "./package-placement.ts";
 import { getVersionManifests } from "./package-versions.ts";
@@ -834,6 +839,48 @@ export async function getOrgWideIntegrationManifest(
  * never reaches the response, whatever the caller's organization role
  * (RBAC spec §3.6).
  */
+/**
+ * An integration's identity, `null` when the id names none in this organization: its draft's name
+ * and icon, as {@link listIntegrations} and the package index name it ({@link getPackageIcon}).
+ * The detail serves it beside the manifest connecting reads, which is a published version's.
+ */
+export async function readIntegrationIdentity(
+  orgId: string,
+  packageId: string,
+): Promise<IntegrationIdentity | null> {
+  return (await readIntegrationIdentities(orgId, [packageId])).get(packageId) ?? null;
+}
+
+export interface IntegrationIdentity {
+  display_name: string;
+  icon: string | null;
+}
+
+/** {@link readIntegrationIdentity} of each of `ids` the organization resolves, in one query. */
+export async function readIntegrationIdentities(
+  orgId: string,
+  ids: readonly string[],
+): Promise<Map<string, IntegrationIdentity>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .select({ id: packages.id, draftManifest: packages.draftManifest })
+    .from(packages)
+    .where(
+      and(
+        orgOrSystemFilter(orgId),
+        notEphemeralFilter(),
+        inArray(packages.id, [...new Set(ids)]),
+        eq(packages.type, "integration"),
+      ),
+    );
+  return new Map(
+    rows.map((row) => [
+      row.id,
+      { display_name: getPackageDisplayName(row), icon: getPackageIcon(row) },
+    ]),
+  );
+}
+
 /**
  * Narrowing of {@link listIntegrations}, combined with the placement rule.
  * `ids`: only these package ids (an id not placed here is absent, never an

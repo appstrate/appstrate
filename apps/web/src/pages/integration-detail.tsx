@@ -524,11 +524,11 @@ export function IntegrationDetailPage() {
       <PackageDetailBar
         detail={{
           id: packageId,
-          displayName: m.display_name ?? packageId,
+          displayName: detail.display_name,
           source: source ?? "",
           type: "integration",
           version,
-          icon: typeof m.icon === "string" ? m.icon : undefined,
+          icon: detail.icon,
           homeSpaceName,
           homeSpaceId: homeSpaceId ?? null,
           spaceIds: pkgLoading ? undefined : (pkg?.space_ids ?? []),
