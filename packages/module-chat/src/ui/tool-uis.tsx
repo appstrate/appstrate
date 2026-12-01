@@ -237,6 +237,7 @@ export function InvokeOperationBreakout(props: ToolPartProps) {
         // param is the integration this connect card connects.
         packageId={args?.path_params?.packageId}
         toolCallId={props.toolCallId}
+        expiresAt={offer?.expiresAt}
       />
     );
   }
@@ -326,10 +327,8 @@ export function ImportPackageBreakout(props: ToolPartProps) {
 // no placeholder here, because the run's line already holds its geometry.
 export function RunAndWaitTool(props: ToolPartProps) {
   return (
-    <>
-      <div className={ACTIVITY_BLOCK_CLASS}>
-        <RunLaunchLine {...props} anchorsCall />
-      </div>
+    <div className={ACTIVITY_BLOCK_CLASS}>
+      <RunLaunchLine {...props} anchorsCall />
       {extractRunAndWaitAuthOffers(props).map((offer) => (
         <OAuthConnectCard
           key={offer.authUrl}
@@ -342,6 +341,6 @@ export function RunAndWaitTool(props: ToolPartProps) {
           expiresAt={offer.expiresAt}
         />
       ))}
-    </>
+    </div>
   );
 }

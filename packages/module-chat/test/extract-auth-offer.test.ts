@@ -5,6 +5,7 @@ import {
   extractAuthOffers,
   extractRunAndWaitAuthOffers,
   isOfferExpired,
+  offerTaken,
   isStartedRunResult,
   resumeInstruction,
   encodeResume,
@@ -261,5 +262,33 @@ describe("resuming after a connect from run_and_wait", () => {
     expect(afterRun).toStartWith("L'intégration Gmail est maintenant connectée.");
     expect(afterRun).not.toContain("Continue la tâche");
     expect(afterRun).toContain("Ne relance pas l'agent");
+  });
+});
+
+describe("offerTaken", () => {
+  const resume = (packageId: string) => ({
+    role: "user",
+    content: [{ type: "text", text: encodeResume({ packageId }, "connected") }],
+  });
+  const offer = { role: "assistant", content: [] };
+
+  it("is taken once a resume turn for its package follows the offer's message", () => {
+    expect(offerTaken([offer, resume("@appstrate/gmail")], 0, "@appstrate/gmail")).toBe(true);
+  });
+
+  it("stays open after an EARLIER resume: one more connection to a connected integration", () => {
+    const messages = [offer, resume("@appstrate/gmail"), offer];
+    expect(offerTaken(messages, 2, "@appstrate/gmail")).toBe(false);
+  });
+
+  it("ignores another package's resume, a plain user turn, and a card outside a message", () => {
+    const plain = { role: "user", content: [{ type: "text", text: "hello" }] };
+    expect(offerTaken([offer, resume("@appstrate/slack"), plain], 0, "@appstrate/gmail")).toBe(
+      false,
+    );
+    expect(offerTaken([offer, resume("@appstrate/gmail")], undefined, "@appstrate/gmail")).toBe(
+      false,
+    );
+    expect(offerTaken([offer, resume("@appstrate/gmail")], 0, undefined)).toBe(false);
   });
 });

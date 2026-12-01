@@ -114,6 +114,31 @@ export function parseResume(text: string): ResumeMeta | null {
   return { packageId: "" };
 }
 
+/**
+ * Whether the offer drawn in the message at `index` was taken: a resume turn for
+ * its package follows it. Read from the thread, where the resume is persisted, so
+ * a reload agrees — and NOT from the integration's readiness, which a connection
+ * made before the offer satisfies too: an offer of one more connection to an
+ * integration already connected must stay open.
+ */
+export function offerTaken(
+  messages: readonly { role?: string; content?: unknown; parts?: unknown }[],
+  index: number | undefined,
+  packageId: string | undefined,
+): boolean {
+  if (index === undefined || !packageId) return false;
+  for (const message of messages.slice(index + 1)) {
+    if (message.role !== "user") continue;
+    const parts = (message.content ?? message.parts ?? []) as readonly { text?: unknown }[];
+    if (!Array.isArray(parts)) continue;
+    for (const part of parts) {
+      if (typeof part?.text !== "string") continue;
+      if (parseResume(part.text)?.packageId === packageId) return true;
+    }
+  }
+  return false;
+}
+
 /** Every offer the result carries, in walk order — one connect card each. */
 export function extractAuthOffers(result: unknown): AuthOffer[] {
   return readConnectOffers(result).map((offer) => ({

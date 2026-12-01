@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * In-chat integration connect card.
+ * In-chat integration connect offer, drawn as a line of the thread.
  *
  * When the assistant calls `initiateIntegrationConnect`, the platform returns a
  * URL to open. Instead of dumping that raw link (which, opened in a full tab,
@@ -25,20 +25,19 @@
  * origin policy both directions must agree on — lives in
  * `@appstrate/core/connect-handshake`.
  *
- * Layout invariant: the card is mounted from the FIRST frame of the initiate
- * tool call (before the auth url exists) and keeps the SAME two-row geometry
- * across every state — preparing (no `authUrl` yet), idle, pending, error,
- * expired (the link lapsed unused: no button), and connected.
- * No state may change the card's height: the transcript must never jump. An
- * initiate call that fails draws no card: its step's cross says so, and the
- * context panel says why.
+ * Layout invariant: the line is mounted from the FIRST frame of the initiate
+ * tool call (before the auth url exists) and is ONE activity line in every
+ * state — preparing (no `authUrl` yet), idle, pending, error, expired (the link
+ * lapsed unused: no button), and connected. No state may change its height: the
+ * transcript must never jump. An initiate call that fails draws no line: its
+ * step's cross says so, and the context panel says why.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useAui } from "@assistant-ui/react";
+import { useAui, useAuiState } from "@assistant-ui/react";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
-import { AlertTriangleIcon, CheckIcon } from "lucide-react";
+import { CheckIcon } from "lucide-react";
 import { encodePackageIdPath } from "@appstrate/core/naming";
 import { realtimeRunsUrl } from "@appstrate/core/realtime-url";
 // The correlation rule and the origin check in front of it come from core, not
@@ -59,12 +58,17 @@ import {
   claimResume,
   encodeResume,
   isOfferExpired,
+  offerTaken,
   resumeInstruction,
   type CompletionDetail,
   type ResumeMeta,
 } from "./auth-offer.ts";
 import { createConnectWaiter, routeCompletion } from "./connect-waiter.ts";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
+import { ActivityLabel, ActivityLine, FailedGlyph } from "./activity-line.tsx";
+
+/** The line's one action: inside the line's height on touch and under a mouse. */
+const ACTION_CLASS = "desktop-pointer:h-7 shrink-0 gap-1.5 px-2.5 text-xs";
 
 /** What the card reads of `GET /api/integrations/{packageId}`. */
 interface IntegrationRead {
@@ -199,15 +203,29 @@ export function OAuthConnectCard({
     };
   }, [packageId, integration.data]);
   const label = meta?.name ?? packageId ?? t("connect.integrationFallback");
-  // Already usable when first read (e.g. a reloaded conversation whose OAuth completed earlier):
-  // show the connected state, not the button — by the server-authoritative `ready` flag, since
-  // an expired/needs-reconnection connection is NOT ready. No resume: it happened in the
-  // original turn. Decided on the FIRST answer only: a later refetch (a connection landing
-  // now) must reach the listeners below, which own the resume.
+  // This offer was already taken (a reloaded conversation, or a sibling card of the same
+  // package that appended the resume): show the connected state, not the button. No resume:
+  // it is the turn that follows. A card drawn outside a message has no turn to follow it, and
+  // reading `message` there throws: it is not taken.
+  const taken = useAuiState((s) => {
+    try {
+      return offerTaken(s.thread.messages, s.message.index, packageId);
+    } catch {
+      return false;
+    }
+  });
+  if (taken && phase !== "done" && phase !== "connected") setPhase("connected");
+  // A LAPSED offer nobody took, on an integration usable when first read (connected some other
+  // way since): the connected state too, rather than a dead link — by the server-authoritative
+  // `ready` flag, since an expired/needs-reconnection connection is NOT ready. A live offer
+  // keeps its button whatever the integration already holds: it may be one more connection.
+  // Decided on the FIRST answer only: a later refetch (a connection landing now) must reach
+  // the listeners below, which own the resume.
   const [firstReadSeen, setFirstReadSeen] = useState(false);
   if (!firstReadSeen && integration.data) {
     setFirstReadSeen(true);
-    if (phase === "idle" && integration.data.auths?.some((a) => a.ready)) setPhase("connected");
+    if (phase === "idle" && expired && integration.data.auths?.some((a) => a.ready))
+      setPhase("connected");
   }
   useEffect(() => {
     if (phase === "connected") resumed.current = true;
@@ -327,64 +345,53 @@ export function OAuthConnectCard({
   // Completion listeners stay mounted, so connecting elsewhere still resumes.
   const showExpired = expired && !connected && phase !== "pending";
 
-  // One shell for every state: row 1 (h-5, sentence) + row 2 (h-9, action or
-  // outcome). Fixed row heights so state transitions — preparing → idle →
-  // pending → connected/error — are 0px layout changes.
+  // One activity line for every state, like every other line of the thread: the integration's
+  // icon in the lead slot, one sentence, then what the state offers (the button, or the tick).
+  // A failure or a lapsed link takes the sentence's place — one text at a time, so a narrow
+  // thread truncates a single label and never crushes two.
+  const problem = showExpired ? t("connect.expired") : phase === "error" ? errMsg : null;
   return (
-    <div
+    <ActivityLine
       {...anchor}
-      className={`bg-card text-card-foreground my-2 flex w-full flex-col gap-2 rounded-lg border px-3 py-3 text-sm ${REVEAL_RING_CLASS}`}
+      lead={<IntegrationIcon src={meta?.icon} className="size-4" />}
+      className={`rounded-sm ${REVEAL_RING_CLASS}`}
     >
-      <div className="flex h-5 items-center gap-2">
-        <IntegrationIcon src={meta?.icon} className="size-4 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">
+      {problem ? (
+        <>
+          <FailedGlyph />
+          <ActivityLabel>{problem}</ActivityLabel>
+        </>
+      ) : (
+        <ActivityLabel className="text-foreground">
           {sentenceWithName(t, connected ? "connect.connected" : "connect.prompt", label)}
-        </span>
-      </div>
-      <div className="flex h-9 items-center gap-2">
-        {connected ? (
-          <span className="text-primary flex items-center gap-1.5 text-xs">
-            <CheckIcon className="size-3.5 shrink-0" />
-            {t("connect.active")}
-          </span>
-        ) : showExpired ? (
-          <span className="text-destructive flex min-w-0 items-center gap-1 text-xs">
-            <AlertTriangleIcon className="size-3.5 shrink-0" />
-            <span className="truncate">{t("connect.expired")}</span>
-          </span>
-        ) : (
-          <>
-            {popupBlocked ? (
-              <Button
-                className="shrink-0"
-                render={<a href={authUrl} target="_blank" rel="noopener noreferrer" />}
-              >
-                {t("connect.openInTab")}
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                onClick={start}
-                disabled={preparing || phase === "pending"}
-                className="gap-2"
-              >
-                {preparing || phase === "pending" ? <Spinner /> : null}
-                {preparing
-                  ? t("connect.preparing")
-                  : phase === "pending"
-                    ? t("connect.waiting")
-                    : t("connect.start")}
-              </Button>
-            )}
-            {phase === "error" && errMsg ? (
-              <span className="text-destructive flex min-w-0 items-center gap-1 text-xs">
-                <AlertTriangleIcon className="size-3.5 shrink-0" />
-                <span className="truncate">{errMsg}</span>
-              </span>
-            ) : null}
-          </>
-        )}
-      </div>
-    </div>
+        </ActivityLabel>
+      )}
+      {connected ? (
+        <CheckIcon aria-hidden className="text-primary size-3.5 shrink-0" />
+      ) : showExpired ? null : popupBlocked ? (
+        <Button
+          size="sm"
+          className={ACTION_CLASS}
+          render={<a href={authUrl} target="_blank" rel="noopener noreferrer" />}
+        >
+          {t("connect.openInTab")}
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          size="sm"
+          onClick={start}
+          disabled={preparing || phase === "pending"}
+          className={ACTION_CLASS}
+        >
+          {preparing || phase === "pending" ? <Spinner /> : null}
+          {preparing
+            ? t("connect.preparing")
+            : phase === "pending"
+              ? t("connect.waiting")
+              : t("connect.start")}
+        </Button>
+      )}
+    </ActivityLine>
   );
 }
