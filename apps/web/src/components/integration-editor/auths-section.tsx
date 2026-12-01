@@ -6,7 +6,6 @@ import { Trash2, Plus } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
 import { CheckboxField } from "@/components/app-ui/checkbox-field";
-import { FieldError } from "@appstrate/ui/components/field";
 import { FormItem } from "@/components/app-ui/form-item";
 import { Label } from "@appstrate/ui/components/label";
 import { FormField } from "../form-field";
@@ -14,7 +13,6 @@ import { RowsEditor } from "../rows-editor";
 import { StringListInput } from "../app-ui/string-list-input";
 import {
   getAuths,
-  isWildcardUsable,
   setAuths,
   emptyAuth,
   AUTH_TYPES,
@@ -34,13 +32,6 @@ export function AuthsSection({ manifest, onChange }: AuthsSectionProps) {
   // that setAuths drops from the manifest. Initialised once per mount; the tab
   // unmounts on switch, so an external JSON-tab edit is picked up on remount.
   const [rows, setRows] = useState<AuthState[]>(() => getAuths(manifest));
-  // AFPS §7.8 — when `allow_undeclared_tools: true` is set on the manifest,
-  // the integration declares no auths, or at least one auth is "wildcard-usable":
-  // non-oauth2 (no scope mechanism) or oauth2 with non-empty `default_scopes`.
-  // Surface the gate inline only when no auth currently qualifies, on the
-  // oauth2 row(s) where the user actually has a fix (add `default_scopes`).
-  const wildcardEnabled = manifest.allow_undeclared_tools === true;
-  const hasWildcardUsableAuth = isWildcardUsable(rows);
 
   const commit = (next: AuthState[]) => {
     setRows(next);
@@ -192,16 +183,11 @@ export function AuthsSection({ manifest, onChange }: AuthsSectionProps) {
                 placeholder="https://example.com/oauth/token"
               />
               <StringListInput
-                label={t("integrationEditor.auths.defaultScopes")}
-                values={auth.defaultScopes}
-                onChange={(defaultScopes) => updateAuth(idx, { defaultScopes })}
+                label={t("integrationEditor.auths.requiredScopes")}
+                values={auth.requiredScopes}
+                onChange={(requiredScopes) => updateAuth(idx, { requiredScopes })}
                 placeholder="read"
               />
-              {wildcardEnabled && !hasWildcardUsableAuth && (
-                <FieldError data-testid={`auth-default-scopes-wildcard-warning-${auth.key}`}>
-                  {t("integrationEditor.auths.defaultScopesRequiredForWildcard")}
-                </FieldError>
-              )}
               <ScopeCatalogEditor
                 entries={auth.scopeCatalog}
                 onChange={(scopeCatalog) => updateAuth(idx, { scopeCatalog })}

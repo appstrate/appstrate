@@ -23,7 +23,7 @@ import {
   expandScopesGranted,
   getApiCallConfigs,
   readDefaultTools,
-  resolveScopeToolSelection,
+  resolveEffectiveToolSelection,
 } from "@appstrate/core/integration";
 import {
   isApiCallToolSelectionEnabled,
@@ -189,21 +189,18 @@ function IntegrationToolPanel({ packageId, spaceId, entry, onChange }: Integrati
   // Mirrors `selectsNoCallableTool` on the API side: the whole selection, api_call rows included.
   const selectsNothing = !wildcardSelected && arrayTools.length === 0;
 
-  // Inferred OAuth scopes: the union of `required_scopes` of the tools the agent ITSELF selects
-  // (`resolveScopeToolSelection`, the server's rule); tools inherited from `default_tools`
-  // contribute none. The map keeps attribution for "required by: …". Wildcard skips inference
-  // (the server uses the auth's `default_scopes`, shown via a dedicated notice).
+  // Inferred OAuth scopes: the union of `required_scopes` of the effective tool selection, inherited
+  // `default_tools` included (the server's rule). The map keeps attribution for "required by: …".
+  // Under the wildcard every `tools_policy` entry counts.
   const catalogByName = new Map(fullCatalog.map((t) => [t.name, t]));
   const inferredScopes = new Map<string, string[]>();
-  const scopeTools = resolveScopeToolSelection(entry.tools, detail.manifest);
-  if (scopeTools !== "*") {
-    for (const toolName of scopeTools) {
-      const meta = catalogByName.get(toolName);
-      for (const scope of Object.values(meta?.policy?.required_scopes ?? {}).flat()) {
-        const existing = inferredScopes.get(scope) ?? [];
-        if (!existing.includes(toolName)) existing.push(toolName);
-        inferredScopes.set(scope, existing);
-      }
+  const scopeTools = resolveEffectiveToolSelection(entry.tools, detail.manifest) ?? [];
+  for (const toolName of scopeTools === "*" ? catalogByName.keys() : scopeTools) {
+    const meta = catalogByName.get(toolName);
+    for (const scope of Object.values(meta?.policy?.required_scopes ?? {}).flat()) {
+      const existing = inferredScopes.get(scope) ?? [];
+      if (!existing.includes(toolName)) existing.push(toolName);
+      inferredScopes.set(scope, existing);
     }
   }
   const hasInferredScopes = inferredScopes.size > 0;

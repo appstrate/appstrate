@@ -17,9 +17,9 @@ export interface ScopeTarget {
   choice: ScopeChoice;
 }
 
-/** Every connect requests `default_scopes ∪ requested`: defaults are a fixed baseline, the rest of `scope_catalog` is the choice. */
+/** Every connect requests `required_scopes ∪ requested`: the required ones are a fixed baseline, the rest of `scope_catalog` is the choice. */
 export interface ScopeChoice {
-  /** The defaults to show, without those another default implies (`scope_catalog[].implies`). */
+  /** The required scopes to show, without those another one implies (`scope_catalog[].implies`). */
   baseline: string[];
   selectable: ScopeCatalogEntry[];
 }
@@ -27,7 +27,7 @@ export interface ScopeChoice {
 /** `null` when there is nothing to choose: not oauth2, no catalog, or an all-baseline catalog. */
 export function scopeChoiceFor(auth: IntegrationManifestAuth | undefined): ScopeChoice | null {
   if (auth?.type !== "oauth2" || !auth.scope_catalog) return null;
-  const defaults = auth.default_scopes ?? [];
+  const defaults = auth.required_scopes ?? [];
   const selectable = auth.scope_catalog.filter((entry) => !defaults.includes(entry.value));
   if (selectable.length === 0) return null;
   const implied = new Set(

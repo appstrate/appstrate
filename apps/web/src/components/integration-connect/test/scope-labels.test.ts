@@ -18,7 +18,7 @@ const MANIFEST = {
   auths: {
     oauth: {
       type: "oauth2",
-      default_scopes: ["openid", READ],
+      required_scopes: ["openid", READ],
       scope_catalog: [
         { value: "openid", label: "Identity" },
         { value: READ, label: "Read" },
@@ -66,6 +66,18 @@ describe("summarizeScopes", () => {
 
   it("holds a default through a granted scope that implies it", () => {
     expect(summary(["openid", MODIFY])).toBe("Read & write · Identity");
+  });
+
+  it("counts the scopes of the integration's default_tools among the defaults", () => {
+    const withDefaultTools = {
+      ...MANIFEST,
+      default_tools: ["send_mail"],
+      tools_policy: { send_mail: { required_scopes: { oauth: [SEND] } } },
+    } as unknown as IntegrationManifestView;
+    expect(summarizeScopes(withDefaultTools, "oauth", ["openid", READ, SEND])).toBeNull();
+    expect(summarizeScopes(withDefaultTools, "oauth", ["openid", READ, LABELS])).toBe(
+      "Labels · Identity +1",
+    );
   });
 
   it("falls back to the raw grant when the catalog declares none of it", () => {

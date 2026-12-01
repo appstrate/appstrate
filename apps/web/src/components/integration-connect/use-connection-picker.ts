@@ -22,7 +22,7 @@ import { scopeLabels } from "./scope-labels";
 import {
   MAX_CONNECTIONS_PER_INTEGRATION,
   requiredScopesForAgent,
-  resolveScopeToolSelection,
+  resolveEffectiveToolSelection,
 } from "@appstrate/core/integration";
 import {
   type ConnectionSet,
@@ -144,7 +144,7 @@ export function useConnectionPicker(
   const authKeys = Object.keys(auths).filter(
     (k) => connectable.has(k) && (requiredAuthKey === null || k === requiredAuthKey),
   );
-  const scopeTools = resolveScopeToolSelection(agentTools, manifest);
+  const scopeTools = resolveEffectiveToolSelection(agentTools, manifest);
   const requiredScopesFor = (authKey: string) =>
     requiredScopesForAgent({ manifest, authKey, agentTools: scopeTools, agentScopes });
 

@@ -9,7 +9,7 @@ import { agentScopes, connectPopupInput, scopeChoiceFor } from "../connect-scope
 
 const GOOGLE = {
   type: "oauth2",
-  default_scopes: ["openid", "gmail.readonly"],
+  required_scopes: ["openid", "gmail.readonly"],
   scope_catalog: [
     { value: "openid", label: "Identité" },
     { value: "gmail.readonly", label: "Lire les courriels" },
@@ -33,16 +33,16 @@ function choice() {
 }
 
 describe("scopeChoiceFor", () => {
-  it("splits the catalog into the default baseline and the rest", () => {
+  it("splits the catalog into the required baseline and the rest", () => {
     const c = choice();
     expect(c.baseline).toEqual(["openid", "gmail.readonly"]);
     expect(c.selectable.map((e) => e.value)).toEqual(["gmail.compose", "gmail.send"]);
   });
 
-  it("leaves out of the baseline a default that another default implies", () => {
+  it("leaves out of the baseline a required scope that another one implies", () => {
     const c = scopeChoiceFor({
       ...GOOGLE,
-      default_scopes: ["email", "userinfo.email", "gmail.readonly"],
+      required_scopes: ["email", "userinfo.email", "gmail.readonly"],
       scope_catalog: [
         { value: "email", label: "Adresse e-mail" },
         { value: "userinfo.email", label: "Adresse e-mail (Google)", implies: ["email"] },
@@ -63,12 +63,12 @@ describe("scopeChoiceFor", () => {
     expect(scopeChoiceFor(noCatalog as unknown as IntegrationManifestAuth)).toBeNull();
   });
 
-  it("offers no choice when every catalog scope is a default", () => {
-    const allDefaults = {
+  it("offers no choice when every catalog scope is required", () => {
+    const allRequired = {
       ...GOOGLE,
-      default_scopes: (GOOGLE.scope_catalog ?? []).map((e) => e.value),
+      required_scopes: (GOOGLE.scope_catalog ?? []).map((e) => e.value),
     };
-    expect(scopeChoiceFor(allDefaults as unknown as IntegrationManifestAuth)).toBeNull();
+    expect(scopeChoiceFor(allRequired as unknown as IntegrationManifestAuth)).toBeNull();
   });
 });
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The scope form of "+ Ajouter": the `default_scopes` baseline is shown by its
+ * The scope form of "+ Ajouter": the `required_scopes` baseline is shown by its
  * catalog labels as always requested, the rest of the catalog is a checklist,
  * and an empty selection says it connects at the defaults. The agent quick-fill
  * view says when a pick added nothing, and how its agent list loads or fails.
@@ -24,7 +24,7 @@ const MANIFEST = {
   auths: {
     google: {
       type: "oauth2",
-      default_scopes: ["openid", "gmail.readonly"],
+      required_scopes: ["openid", "gmail.readonly"],
       scope_catalog: [
         { value: "openid", label: "Identité" },
         { value: "gmail.readonly", label: "Lire les courriels" },
