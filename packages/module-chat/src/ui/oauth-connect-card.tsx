@@ -201,7 +201,7 @@ export function OAuthConnectCard({
       icon: typeof manifest.icon === "string" ? manifest.icon : undefined,
     };
   }, [packageId, integration.data]);
-  const label = meta?.name ?? packageId ?? t("connect.integrationFallback");
+  const label = meta?.name ?? packageId ?? t("connect.integrationName");
   // Taken already (a reloaded conversation, or a card of the same package that appended the
   // resume): the connected state, not the button. No resume: it is the turn that follows.
   const taken = useAuiState((s) => offerTaken(s.thread.messages, s.message.index, packageId));
@@ -320,7 +320,8 @@ export function OAuthConnectCard({
   const showExpired = expired && !connected && phase !== "pending";
 
   // One activity line for every state, like every other line of the thread: the integration's
-  // icon in the lead slot, one sentence, then what the state offers (the button, or the tick).
+  // icon in the lead slot, the integration's name (the button says the act), then what the state
+  // offers (the button, or the tick).
   // A failure or a lapsed link takes the sentence's place — one text at a time, so a narrow
   // thread truncates a single label and never crushes two.
   const problem = showExpired ? t("connect.expired") : phase === "error" ? errMsg : null;
@@ -337,7 +338,11 @@ export function OAuthConnectCard({
         </>
       ) : (
         <ActivityLabel className="text-foreground">
-          {sentenceWithName(t, connected ? "connect.connected" : "connect.prompt", label)}
+          {connected ? (
+            sentenceWithName(t, "connect.connected", label)
+          ) : (
+            <span className="font-medium">{label}</span>
+          )}
         </ActivityLabel>
       )}
       {connected ? (
