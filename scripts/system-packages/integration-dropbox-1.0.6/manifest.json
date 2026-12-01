@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/dropbox",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Dropbox (API)",
@@ -25,7 +25,7 @@
       "type": "oauth2",
       "authorization_endpoint": "https://www.dropbox.com/oauth2/authorize",
       "token_endpoint": "https://api.dropboxapi.com/oauth2/token",
-      "default_scopes": ["account_info.read", "files.metadata.read", "files.content.read"],
+      "required_scopes": ["account_info.read"],
       "authorization_params": {
         "token_access_type": "offline"
       },
@@ -95,6 +95,13 @@
     "dev.appstrate/api": {
       "auths": {
         "primary": {}
+      }
+    }
+  },
+  "tools_policy": {
+    "api_call": {
+      "required_scopes": {
+        "primary": ["files.metadata.read", "files.content.read"]
       }
     }
   }

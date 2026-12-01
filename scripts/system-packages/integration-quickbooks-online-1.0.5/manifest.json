@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/quickbooks-online",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "QuickBooks Online (API)",
@@ -25,7 +25,6 @@
       "type": "oauth2",
       "authorization_endpoint": "https://appcenter.intuit.com/connect/oauth2",
       "token_endpoint": "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer",
-      "default_scopes": ["com.intuit.quickbooks.accounting"],
       "token_endpoint_auth_method": "client_secret_basic",
       "scope_catalog": [
         {
@@ -78,6 +77,13 @@
     "dev.appstrate/api": {
       "auths": {
         "primary": {}
+      }
+    }
+  },
+  "tools_policy": {
+    "api_call": {
+      "required_scopes": {
+        "primary": ["com.intuit.quickbooks.accounting"]
       }
     }
   }

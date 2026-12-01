@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/wrike",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Wrike (API)",
@@ -30,7 +30,7 @@
         "sub": "$.data[0].id",
         "email": "$.data[0].primaryEmail"
       },
-      "default_scopes": ["Default"],
+      "required_scopes": ["Default"],
       "token_endpoint_auth_method": "client_secret_post",
       "scope_catalog": [
         {

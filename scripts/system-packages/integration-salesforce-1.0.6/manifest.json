@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/salesforce",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Salesforce (API)",
@@ -34,7 +34,7 @@
         "email": "$.email",
         "name": "$.name"
       },
-      "default_scopes": ["api", "openid", "profile", "email", "refresh_token", "offline_access"],
+      "required_scopes": ["openid", "profile", "email", "refresh_token", "offline_access"],
       "token_endpoint_auth_method": "client_secret_post",
       "code_challenge_methods_supported": ["S256"],
       "scope_catalog": [
@@ -109,6 +109,13 @@
     "dev.appstrate/api": {
       "auths": {
         "primary": {}
+      }
+    }
+  },
+  "tools_policy": {
+    "api_call": {
+      "required_scopes": {
+        "primary": ["api"]
       }
     }
   }

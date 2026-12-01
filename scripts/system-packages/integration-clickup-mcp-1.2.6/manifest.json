@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/clickup-mcp",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "ClickUp",
@@ -18,7 +18,7 @@
     "oauth": {
       "type": "oauth2",
       "issuer": "https://mcp.clickup.com",
-      "default_scopes": ["read", "write"],
+      "required_scopes": ["read", "write"],
       "token_endpoint_auth_method": "none",
       "authorized_uris": ["https://mcp.clickup.com/**"],
       "delivery": {

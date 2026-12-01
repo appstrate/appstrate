@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/x",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "X (Twitter) (API)",
@@ -31,7 +31,7 @@
         "sub": "$.data.id",
         "name": "$.data.name"
       },
-      "default_scopes": ["tweet.read", "users.read", "offline.access"],
+      "required_scopes": ["users.read", "offline.access"],
       "token_endpoint_auth_method": "client_secret_basic",
       "code_challenge_methods_supported": ["S256"],
       "scope_catalog": [
@@ -126,6 +126,13 @@
     "dev.appstrate/api": {
       "auths": {
         "primary": {}
+      }
+    }
+  },
+  "tools_policy": {
+    "api_call": {
+      "required_scopes": {
+        "primary": ["tweet.read"]
       }
     }
   }

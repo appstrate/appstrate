@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/linkedin",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "LinkedIn (API)",
@@ -33,7 +33,7 @@
         "name": "$.name",
         "picture": "$.picture"
       },
-      "default_scopes": ["openid", "profile", "email"],
+      "required_scopes": ["openid", "profile", "email"],
       "token_endpoint_auth_method": "client_secret_post",
       "code_challenge_methods_supported": ["S256"],
       "scope_catalog": [

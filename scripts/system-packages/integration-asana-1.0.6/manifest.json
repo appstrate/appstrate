@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/asana",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Asana (API)",
@@ -32,7 +32,7 @@
         "email": "$.data.email",
         "name": "$.data.name"
       },
-      "default_scopes": ["default"],
+      "required_scopes": ["default"],
       "token_endpoint_auth_method": "client_secret_post",
       "scope_catalog": [
         {

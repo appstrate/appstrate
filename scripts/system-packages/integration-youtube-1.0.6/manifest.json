@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/youtube",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "YouTube (API)",
@@ -34,7 +34,6 @@
       "authorization_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
       "token_endpoint": "https://oauth2.googleapis.com/token",
       "callback_url_hint": "Champ « Authorized redirect URIs » de l'ID client OAuth — enregistrer exactement : {{callback_url}}",
-      "default_scopes": ["https://www.googleapis.com/auth/youtube.readonly"],
       "authorization_params": {
         "access_type": "offline",
         "prompt": "consent"
@@ -96,6 +95,13 @@
     "dev.appstrate/api": {
       "auths": {
         "primary": {}
+      }
+    }
+  },
+  "tools_policy": {
+    "api_call": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/youtube.readonly"]
       }
     }
   }

@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/expo-mcp",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Expo",
@@ -21,7 +21,7 @@
       "issuer": "https://mcp.expo.dev",
       "token_endpoint_auth_method": "none",
       "code_challenge_methods_supported": ["S256"],
-      "default_scopes": ["mcp:access"],
+      "required_scopes": ["mcp:access"],
       "authorized_uris": ["https://mcp.expo.dev/**"],
       "delivery": {
         "http": {

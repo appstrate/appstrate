@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/discord",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Discord (API)",
@@ -31,7 +31,7 @@
         "sub": "$.id",
         "name": "$.username"
       },
-      "default_scopes": ["identify"],
+      "required_scopes": ["identify"],
       "token_endpoint_auth_method": "client_secret_basic",
       "scope_catalog": [
         {

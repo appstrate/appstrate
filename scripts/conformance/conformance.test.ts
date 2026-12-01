@@ -660,7 +660,7 @@ describe("checkScopeEcho", () => {
 
   it("FAILs a Google auth requesting email without the echo alias", () => {
     const f = checkScopeEcho(
-      oauth({ default_scopes: ["openid", "email"], scope_catalog: [{ value: "email" }] }),
+      oauth({ required_scopes: ["openid", "email"], scope_catalog: [{ value: "email" }] }),
     );
     expect(f).toHaveLength(1);
     expect(f[0]!.severity).toBe("fail");
@@ -672,7 +672,7 @@ describe("checkScopeEcho", () => {
     expect(
       checkScopeEcho(
         oauth({
-          default_scopes: ["email"],
+          required_scopes: ["email"],
           scope_catalog: [{ value: "email" }, { value: USERINFO_EMAIL, implies: ["email"] }],
         }),
       ),
@@ -680,7 +680,7 @@ describe("checkScopeEcho", () => {
     expect(
       checkScopeEcho(
         oauth({
-          default_scopes: ["email"],
+          required_scopes: ["email"],
           scope_catalog: [
             { value: "email" },
             { value: "mid", implies: ["email"] },
@@ -692,25 +692,25 @@ describe("checkScopeEcho", () => {
   });
 
   it("checks the profile rewrite too", () => {
-    const f = checkScopeEcho(oauth({ default_scopes: ["profile"] }));
+    const f = checkScopeEcho(oauth({ required_scopes: ["profile"] }));
     expect(f).toHaveLength(1);
     expect(f[0]!.message).toContain(USERINFO_PROFILE);
   });
 
   it("checks a scope declared only in scope_catalog", () => {
-    const f = checkScopeEcho(oauth({ default_scopes: [], scope_catalog: [{ value: "email" }] }));
+    const f = checkScopeEcho(oauth({ required_scopes: [], scope_catalog: [{ value: "email" }] }));
     expect(f).toHaveLength(1);
     expect(f[0]!.message).toContain('"email"');
   });
 
   it("ignores unlisted issuers, issuer-less and non-oauth2 auths", () => {
-    const other = oauth({ issuer: "https://idp.example", default_scopes: ["email"] });
+    const other = oauth({ issuer: "https://idp.example", required_scopes: ["email"] });
     expect(checkScopeEcho(other)).toEqual([]);
-    expect(checkScopeEcho(oauth({ issuer: undefined, default_scopes: ["email"] }))).toEqual([]);
+    expect(checkScopeEcho(oauth({ issuer: undefined, required_scopes: ["email"] }))).toEqual([]);
     const apiKey = entry({
       packageId: "@appstrate/x",
       manifest: {
-        auths: { primary: { type: "api_key", issuer: GOOGLE, default_scopes: ["email"] } },
+        auths: { primary: { type: "api_key", issuer: GOOGLE, required_scopes: ["email"] } },
       },
     });
     expect(checkScopeEcho(apiKey)).toEqual([]);
@@ -1172,7 +1172,7 @@ describe("refresh-strategy", () => {
 
   it("accepts an offline scope in every spelling providers use", () => {
     for (const scope of ["offline_access", "offline", "offline.access"]) {
-      const [finding] = checkRefreshStrategy(oauth({ default_scopes: ["read", scope] }));
+      const [finding] = checkRefreshStrategy(oauth({ required_scopes: ["read", scope] }));
       expect(finding!.severity).toBe("info");
     }
   });
@@ -1216,7 +1216,7 @@ describe("refresh-strategy", () => {
   // The whole point: a manifest that says nothing about offline access is the
   // @appstrate/dropbox / @appstrate/youtube shape, and it must not pass.
   it("fails an auth that declares no refresh strategy at all", () => {
-    const [finding] = checkRefreshStrategy(oauth({ default_scopes: ["files.read"] }));
+    const [finding] = checkRefreshStrategy(oauth({ required_scopes: ["files.read"] }));
     expect(finding!.severity).toBe("fail");
     expect(finding!.message).toContain("no refresh strategy");
   });
@@ -1243,7 +1243,7 @@ describe("refresh-strategy", () => {
     const [packageId, authKey] = listed.split(":") as [string, string];
     const backlogged = entry({
       packageId,
-      manifest: { auths: { [authKey]: { type: "oauth2", default_scopes: ["read"] } } },
+      manifest: { auths: { [authKey]: { type: "oauth2", required_scopes: ["read"] } } },
     });
     const [finding] = checkRefreshStrategy(backlogged);
     expect(finding!.severity).toBe("warn");

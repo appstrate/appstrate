@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/gitlab-mcp",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "GitLab",
@@ -38,7 +38,7 @@
       "issuer": "{$variable.base_url}",
       "token_endpoint_auth_method": "none",
       "code_challenge_methods_supported": ["S256"],
-      "default_scopes": ["mcp"],
+      "required_scopes": ["mcp"],
       "scope_catalog": [
         {
           "value": "mcp",

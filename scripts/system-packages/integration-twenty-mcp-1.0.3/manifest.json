@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/twenty-mcp",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Twenty",
@@ -37,7 +37,7 @@
       "type": "oauth2",
       "token_endpoint_auth_method": "none",
       "code_challenge_methods_supported": ["S256"],
-      "default_scopes": ["api", "profile"],
+      "required_scopes": ["profile", "api"],
       "scope_catalog": [
         {
           "value": "api",

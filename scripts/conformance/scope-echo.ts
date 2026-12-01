@@ -55,7 +55,7 @@ export function checkScopeEcho(entry: SystemPackageEntry): Finding[] {
     const echoes = ISSUER_SCOPE_ECHOES[auth.issuer];
     if (!echoes) return [];
     const requested = new Set([
-      ...(auth.default_scopes ?? []),
+      ...(auth.required_scopes ?? []),
       ...(auth.scope_catalog ?? []).map((s) => s.value),
     ]);
     return [...requested].flatMap((scope) => {

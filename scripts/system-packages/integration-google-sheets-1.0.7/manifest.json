@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/google-sheets",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Google Sheets (API)",
@@ -32,12 +32,7 @@
     "primary": {
       "type": "oauth2",
       "issuer": "https://accounts.google.com",
-      "default_scopes": [
-        "openid",
-        "email",
-        "https://www.googleapis.com/auth/userinfo.email",
-        "https://www.googleapis.com/auth/spreadsheets.readonly"
-      ],
+      "required_scopes": ["openid", "email", "https://www.googleapis.com/auth/userinfo.email"],
       "authorization_params": {
         "access_type": "offline",
         "prompt": "consent"
@@ -104,6 +99,13 @@
     "dev.appstrate/api": {
       "auths": {
         "primary": {}
+      }
+    }
+  },
+  "tools_policy": {
+    "api_call": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/spreadsheets.readonly"]
       }
     }
   }

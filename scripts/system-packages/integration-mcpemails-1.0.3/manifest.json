@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/mcpemails",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "MCP Emails",
@@ -20,7 +20,7 @@
       "type": "oauth2",
       "issuer": "https://mcpemails.com",
       "userinfo_endpoint": "https://mcpemails.com/api/oauth/userinfo",
-      "default_scopes": ["openid", "email", "read:email"],
+      "required_scopes": ["openid", "email"],
       "identity_claims": {
         "account_id": "$.email",
         "sub": "$.sub",
@@ -32,7 +32,7 @@
         {
           "value": "openid",
           "label": "Identity",
-          "description": "Upstream treats openid and email as identity scopes, kept apart from the tool scopes: they gate nothing, and without one of them /api/oauth/userinfo returns the opaque user id alone. Both are in default_scopes because the connection label IS the account id, so dropping them costs a readable name."
+          "description": "Upstream treats openid and email as identity scopes, kept apart from the tool scopes: they gate nothing, and without one of them /api/oauth/userinfo returns the opaque user id alone. Both are in required_scopes because the connection label IS the account id, so dropping them costs a readable name."
         },
         {
           "value": "email",
@@ -107,32 +107,136 @@
   },
   "default_tools": ["inbox_list", "email_read", "folder_list", "signature_get"],
   "tools_policy": {
-    "inbox_list": { "required_scopes": { "oauth": ["read:email"] } },
-    "email_read": { "required_scopes": { "oauth": ["read:email"] } },
-    "email_organize": { "required_scopes": { "oauth": ["manage:folders"] } },
-    "email_search_and_move": { "required_scopes": { "oauth": ["manage:folders"] } },
-    "email_delete": { "required_scopes": { "oauth": ["delete:email"] } },
-    "email_compose": { "required_scopes": { "oauth": ["send:email"] } },
-    "folder_list": { "required_scopes": { "oauth": ["read:email"] } },
-    "folder": { "required_scopes": { "oauth": ["manage:folders"] } },
-    "draft_list": { "required_scopes": { "oauth": ["manage:drafts"] } },
-    "draft": { "required_scopes": { "oauth": ["manage:drafts", "read:email", "send:email"] } },
-    "draft_read": { "required_scopes": { "oauth": ["manage:drafts", "read:email"] } },
-    "draft_editor_save": { "required_scopes": { "oauth": ["manage:drafts"] } },
-    "draft_editor_hide": { "required_scopes": { "oauth": ["manage:drafts"] } },
-    "schedule_list": { "required_scopes": { "oauth": ["schedule:email"] } },
-    "schedule": { "required_scopes": { "oauth": ["schedule:email"] } },
-    "signature_get": { "required_scopes": { "oauth": ["read:email"] } },
-    "signature_set": { "required_scopes": { "oauth": ["send:email"] } },
-    "automation_read": { "required_scopes": { "oauth": ["manage:automations"] } },
-    "automation": { "required_scopes": { "oauth": ["manage:automations"] } },
-    "contact_search": { "required_scopes": { "oauth": ["manage:contacts"] } },
-    "approval_review": { "required_scopes": { "oauth": ["send:email"] } },
-    "approval_decide": { "required_scopes": { "oauth": ["send:email"] } },
-    "approval_update": { "required_scopes": { "oauth": ["send:email"] } },
-    "approval_schedule": { "required_scopes": { "oauth": ["send:email"] } },
-    "bulk_execute": { "required_scopes": { "oauth": ["manage:folders"] } },
-    "bulk_cancel": { "required_scopes": { "oauth": ["manage:folders"] } }
+    "inbox_list": {
+      "required_scopes": {
+        "oauth": ["read:email"]
+      }
+    },
+    "email_read": {
+      "required_scopes": {
+        "oauth": ["read:email"]
+      }
+    },
+    "email_organize": {
+      "required_scopes": {
+        "oauth": ["manage:folders"]
+      }
+    },
+    "email_search_and_move": {
+      "required_scopes": {
+        "oauth": ["manage:folders"]
+      }
+    },
+    "email_delete": {
+      "required_scopes": {
+        "oauth": ["delete:email"]
+      }
+    },
+    "email_compose": {
+      "required_scopes": {
+        "oauth": ["send:email"]
+      }
+    },
+    "folder_list": {
+      "required_scopes": {
+        "oauth": ["read:email"]
+      }
+    },
+    "folder": {
+      "required_scopes": {
+        "oauth": ["manage:folders"]
+      }
+    },
+    "draft_list": {
+      "required_scopes": {
+        "oauth": ["manage:drafts"]
+      }
+    },
+    "draft": {
+      "required_scopes": {
+        "oauth": ["manage:drafts", "read:email", "send:email"]
+      }
+    },
+    "draft_read": {
+      "required_scopes": {
+        "oauth": ["manage:drafts", "read:email"]
+      }
+    },
+    "draft_editor_save": {
+      "required_scopes": {
+        "oauth": ["manage:drafts"]
+      }
+    },
+    "draft_editor_hide": {
+      "required_scopes": {
+        "oauth": ["manage:drafts"]
+      }
+    },
+    "schedule_list": {
+      "required_scopes": {
+        "oauth": ["schedule:email"]
+      }
+    },
+    "schedule": {
+      "required_scopes": {
+        "oauth": ["schedule:email"]
+      }
+    },
+    "signature_get": {
+      "required_scopes": {
+        "oauth": ["read:email"]
+      }
+    },
+    "signature_set": {
+      "required_scopes": {
+        "oauth": ["send:email"]
+      }
+    },
+    "automation_read": {
+      "required_scopes": {
+        "oauth": ["manage:automations"]
+      }
+    },
+    "automation": {
+      "required_scopes": {
+        "oauth": ["manage:automations"]
+      }
+    },
+    "contact_search": {
+      "required_scopes": {
+        "oauth": ["manage:contacts"]
+      }
+    },
+    "approval_review": {
+      "required_scopes": {
+        "oauth": ["send:email"]
+      }
+    },
+    "approval_decide": {
+      "required_scopes": {
+        "oauth": ["send:email"]
+      }
+    },
+    "approval_update": {
+      "required_scopes": {
+        "oauth": ["send:email"]
+      }
+    },
+    "approval_schedule": {
+      "required_scopes": {
+        "oauth": ["send:email"]
+      }
+    },
+    "bulk_execute": {
+      "required_scopes": {
+        "oauth": ["manage:folders"]
+      }
+    },
+    "bulk_cancel": {
+      "required_scopes": {
+        "oauth": ["manage:folders"]
+      }
+    }
   },
   "_meta": {
     "dev.appstrate/package": {

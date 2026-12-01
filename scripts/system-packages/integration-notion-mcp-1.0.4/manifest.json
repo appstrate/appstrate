@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/notion-mcp",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Notion (MCP)",
@@ -18,7 +18,6 @@
     "oauth": {
       "type": "oauth2",
       "issuer": "https://mcp.notion.com",
-      "default_scopes": [],
       "token_endpoint_auth_method": "none",
       "authorized_uris": ["https://mcp.notion.com/**"],
       "delivery": {

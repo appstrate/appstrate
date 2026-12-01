@@ -31,7 +31,7 @@
  *
  *   1. `authorization_params` is non-empty — the manifest asks for offline
  *      access explicitly (Google / Dropbox / Reddit shape).
- *   2. `default_scopes` carries an offline-ish scope (`offline_access`,
+ *   2. `required_scopes` carries an offline-ish scope (`offline_access`,
  *      `offline`) — the Microsoft / Salesforce / Xero shape.
  *   3. `_meta["dev.appstrate/oauth"].refresh_token_issuance` states the provider needs
  *      neither: `"default"` (issues a refresh token unconditionally) or
@@ -54,7 +54,7 @@ const CHECK = "refresh-strategy";
 
 /**
  * Scopes that, by convention, are how a provider is asked for a refresh token.
- * Matched case-insensitively against `default_scopes`, including the URI-style
+ * Matched case-insensitively against `required_scopes`, including the URI-style
  * scopes some providers use (`.../auth/offline_access`).
  */
 const OFFLINE_SCOPE_PATTERN = /(^|[/.:])offline([_.]access)?$/i;
@@ -89,7 +89,7 @@ const REFRESH_DECLARATIONS = new Set(["default", "not_supported"]);
  *        `name: value` pair to {@link OFFLINE_AUTHORIZE_PARAMS} below if this
  *        check does not recognise it yet (an unlisted parameter proves
  *        nothing — see that table's own comment);
- *      - scope → add it to `default_scopes` (and to the auth's
+ *      - scope → add it to `required_scopes` (and to the auth's
  *        `scope_catalog`, which `build:system-packages:check` cross-checks);
  *      - neither → set
  *        `_meta["dev.appstrate/oauth"].refresh_token_issuance` to `"default"`
@@ -142,7 +142,7 @@ export const UNVERIFIED = new Set<string>([
 
 interface OAuthAuth {
   type?: unknown;
-  default_scopes?: unknown;
+  required_scopes?: unknown;
   authorization_params?: unknown;
   _meta?: unknown;
 }
@@ -193,7 +193,7 @@ function requestsOfflineViaAuthorizeParam(auth: OAuthAuth): boolean {
 
 /** Whether the auth asks for offline access via a scope. */
 function hasOfflineScope(auth: OAuthAuth): boolean {
-  const scopes = auth.default_scopes;
+  const scopes = auth.required_scopes;
   if (!Array.isArray(scopes)) return false;
   return scopes.some((s) => typeof s === "string" && OFFLINE_SCOPE_PATTERN.test(s));
 }

@@ -46,7 +46,8 @@ interface OAuthAuth {
   authorization_endpoint?: string;
   token_endpoint?: string;
   token_endpoint_auth_method?: string;
-  default_scopes?: string[];
+  required_scopes?: string[];
+  scope_catalog?: { value: string }[];
   _meta?: { "dev.appstrate/oauth"?: { scope_separator?: string } };
 }
 
@@ -73,7 +74,13 @@ async function main(): Promise<void> {
   if (!authEntry) {
     throw new Error(`${packageId}: no oauth2 auth (issuer or explicit endpoints) in the manifest`);
   }
-  const scopes = authEntry.default_scopes ?? [];
+  // A conformance bearer exercises every tool, so it asks for the whole catalog.
+  const scopes = [
+    ...new Set([
+      ...(authEntry.required_scopes ?? []),
+      ...(authEntry.scope_catalog ?? []).map((entry) => entry.value),
+    ]),
+  ];
   const scopeSep = authEntry._meta?.["dev.appstrate/oauth"]?.scope_separator ?? " ";
   const resource = (entry.manifest.source as { remote?: { url?: string } })?.remote?.url;
   const authMethod = authEntry.token_endpoint_auth_method ?? "none";

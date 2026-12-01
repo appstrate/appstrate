@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/canva-mcp",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Canva",
@@ -21,24 +21,72 @@
       "issuer": "https://mcp.canva.com",
       "token_endpoint_auth_method": "none",
       "code_challenge_methods_supported": ["S256"],
-      "default_scopes": ["profile:read", "design:meta:read", "design:content:read"],
+      "required_scopes": ["profile:read"],
       "scope_catalog": [
-        { "value": "profile:read", "label": "Read user profile" },
-        { "value": "design:meta:read", "label": "Read design metadata" },
-        { "value": "design:content:read", "label": "Read design content" },
-        { "value": "design:content:write", "label": "Create and edit designs" },
-        { "value": "folder:read", "label": "Read folders" },
-        { "value": "folder:write", "label": "Create and organize folders" },
-        { "value": "asset:read", "label": "Read assets" },
-        { "value": "asset:write", "label": "Upload assets" },
-        { "value": "comment:read", "label": "Read comments" },
-        { "value": "comment:write", "label": "Write comments" },
-        { "value": "brandtemplate:meta:read", "label": "Read brand template metadata" },
-        { "value": "brandtemplate:content:read", "label": "Read brand template content" },
-        { "value": "brandtemplate:content:write", "label": "Publish brand templates" },
-        { "value": "brandkit:read", "label": "Read brand kits" },
-        { "value": "help:answers:read", "label": "Read Canva help answers" },
-        { "value": "help:answers:write", "label": "Write Canva help answers" }
+        {
+          "value": "profile:read",
+          "label": "Read user profile"
+        },
+        {
+          "value": "design:meta:read",
+          "label": "Read design metadata"
+        },
+        {
+          "value": "design:content:read",
+          "label": "Read design content"
+        },
+        {
+          "value": "design:content:write",
+          "label": "Create and edit designs"
+        },
+        {
+          "value": "folder:read",
+          "label": "Read folders"
+        },
+        {
+          "value": "folder:write",
+          "label": "Create and organize folders"
+        },
+        {
+          "value": "asset:read",
+          "label": "Read assets"
+        },
+        {
+          "value": "asset:write",
+          "label": "Upload assets"
+        },
+        {
+          "value": "comment:read",
+          "label": "Read comments"
+        },
+        {
+          "value": "comment:write",
+          "label": "Write comments"
+        },
+        {
+          "value": "brandtemplate:meta:read",
+          "label": "Read brand template metadata"
+        },
+        {
+          "value": "brandtemplate:content:read",
+          "label": "Read brand template content"
+        },
+        {
+          "value": "brandtemplate:content:write",
+          "label": "Publish brand templates"
+        },
+        {
+          "value": "brandkit:read",
+          "label": "Read brand kits"
+        },
+        {
+          "value": "help:answers:read",
+          "label": "Read Canva help answers"
+        },
+        {
+          "value": "help:answers:write",
+          "label": "Write Canva help answers"
+        }
       ],
       "authorized_uris": ["https://mcp.canva.com/**"],
       "delivery": {
@@ -71,42 +119,166 @@
     "get-design-thumbnail"
   ],
   "tools_policy": {
-    "upload-asset-from-url": { "required_scopes": { "oauth": ["asset:write"] } },
-    "get-assets": { "required_scopes": { "oauth": ["asset:read"] } },
+    "upload-asset-from-url": {
+      "required_scopes": {
+        "oauth": ["asset:write"]
+      }
+    },
+    "get-assets": {
+      "required_scopes": {
+        "oauth": ["asset:read"]
+      }
+    },
     "autofill-design": {
-      "required_scopes": { "oauth": ["brandtemplate:content:read", "design:content:write"] }
+      "required_scopes": {
+        "oauth": ["brandtemplate:content:read", "design:content:write"]
+      }
     },
     "get-brand-template-dataset": {
-      "required_scopes": { "oauth": ["brandtemplate:meta:read"] }
+      "required_scopes": {
+        "oauth": ["brandtemplate:meta:read"]
+      }
     },
-    "search-brand-templates": { "required_scopes": { "oauth": ["brandtemplate:meta:read"] } },
-    "list-brand-kits": { "required_scopes": { "oauth": ["brandkit:read"] } },
-    "comment-on-design": { "required_scopes": { "oauth": ["comment:write"] } },
-    "reply-to-comment": { "required_scopes": { "oauth": ["comment:write"] } },
-    "list-comments": { "required_scopes": { "oauth": ["comment:read"] } },
-    "list-replies": { "required_scopes": { "oauth": ["comment:read"] } },
-    "search-designs": { "required_scopes": { "oauth": ["design:meta:read"] } },
-    "get-design": { "required_scopes": { "oauth": ["design:meta:read"] } },
-    "get-design-pages": { "required_scopes": { "oauth": ["design:content:read"] } },
-    "get-design-content": { "required_scopes": { "oauth": ["design:content:read"] } },
-    "get-presenter-notes": { "required_scopes": { "oauth": ["design:content:read"] } },
-    "get-design-export-formats": { "required_scopes": { "oauth": ["design:meta:read"] } },
-    "generate-design": { "required_scopes": { "oauth": ["design:content:write"] } },
-    "create-design-from-candidate": { "required_scopes": { "oauth": ["design:content:write"] } },
-    "request-outline-review": { "required_scopes": { "oauth": ["design:content:read"] } },
-    "generate-design-structured": { "required_scopes": { "oauth": ["design:content:write"] } },
-    "import-design-from-url": { "required_scopes": { "oauth": ["design:content:write"] } },
-    "export-design": { "required_scopes": { "oauth": ["design:content:read"] } },
-    "create-folder": { "required_scopes": { "oauth": ["folder:write"] } },
-    "list-folder-items": { "required_scopes": { "oauth": ["folder:read"] } },
-    "search-folders": { "required_scopes": { "oauth": ["folder:read"] } },
-    "move-item-to-folder": { "required_scopes": { "oauth": ["folder:write"] } },
-    "resize-design": { "required_scopes": { "oauth": ["design:content:write"] } },
-    "start-editing-transaction": { "required_scopes": { "oauth": ["design:content:write"] } },
-    "perform-editing-operations": { "required_scopes": { "oauth": ["design:content:write"] } },
-    "commit-editing-transaction": { "required_scopes": { "oauth": ["design:content:write"] } },
-    "cancel-editing-transaction": { "required_scopes": { "oauth": ["design:content:write"] } },
-    "get-design-thumbnail": { "required_scopes": { "oauth": ["design:meta:read"] } }
+    "search-brand-templates": {
+      "required_scopes": {
+        "oauth": ["brandtemplate:meta:read"]
+      }
+    },
+    "list-brand-kits": {
+      "required_scopes": {
+        "oauth": ["brandkit:read"]
+      }
+    },
+    "comment-on-design": {
+      "required_scopes": {
+        "oauth": ["comment:write"]
+      }
+    },
+    "reply-to-comment": {
+      "required_scopes": {
+        "oauth": ["comment:write"]
+      }
+    },
+    "list-comments": {
+      "required_scopes": {
+        "oauth": ["comment:read"]
+      }
+    },
+    "list-replies": {
+      "required_scopes": {
+        "oauth": ["comment:read"]
+      }
+    },
+    "search-designs": {
+      "required_scopes": {
+        "oauth": ["design:meta:read"]
+      }
+    },
+    "get-design": {
+      "required_scopes": {
+        "oauth": ["design:meta:read"]
+      }
+    },
+    "get-design-pages": {
+      "required_scopes": {
+        "oauth": ["design:content:read"]
+      }
+    },
+    "get-design-content": {
+      "required_scopes": {
+        "oauth": ["design:content:read"]
+      }
+    },
+    "get-presenter-notes": {
+      "required_scopes": {
+        "oauth": ["design:content:read"]
+      }
+    },
+    "get-design-export-formats": {
+      "required_scopes": {
+        "oauth": ["design:meta:read"]
+      }
+    },
+    "generate-design": {
+      "required_scopes": {
+        "oauth": ["design:content:write"]
+      }
+    },
+    "create-design-from-candidate": {
+      "required_scopes": {
+        "oauth": ["design:content:write"]
+      }
+    },
+    "request-outline-review": {
+      "required_scopes": {
+        "oauth": ["design:content:read"]
+      }
+    },
+    "generate-design-structured": {
+      "required_scopes": {
+        "oauth": ["design:content:write"]
+      }
+    },
+    "import-design-from-url": {
+      "required_scopes": {
+        "oauth": ["design:content:write"]
+      }
+    },
+    "export-design": {
+      "required_scopes": {
+        "oauth": ["design:content:read"]
+      }
+    },
+    "create-folder": {
+      "required_scopes": {
+        "oauth": ["folder:write"]
+      }
+    },
+    "list-folder-items": {
+      "required_scopes": {
+        "oauth": ["folder:read"]
+      }
+    },
+    "search-folders": {
+      "required_scopes": {
+        "oauth": ["folder:read"]
+      }
+    },
+    "move-item-to-folder": {
+      "required_scopes": {
+        "oauth": ["folder:write"]
+      }
+    },
+    "resize-design": {
+      "required_scopes": {
+        "oauth": ["design:content:write"]
+      }
+    },
+    "start-editing-transaction": {
+      "required_scopes": {
+        "oauth": ["design:content:write"]
+      }
+    },
+    "perform-editing-operations": {
+      "required_scopes": {
+        "oauth": ["design:content:write"]
+      }
+    },
+    "commit-editing-transaction": {
+      "required_scopes": {
+        "oauth": ["design:content:write"]
+      }
+    },
+    "cancel-editing-transaction": {
+      "required_scopes": {
+        "oauth": ["design:content:write"]
+      }
+    },
+    "get-design-thumbnail": {
+      "required_scopes": {
+        "oauth": ["design:meta:read"]
+      }
+    }
   },
   "_meta": {
     "dev.appstrate/package": {
