@@ -53,6 +53,7 @@ import {
 } from "./tool-uis.tsx";
 import { SkillReadBreakout } from "./skill-load.tsx";
 import { parseResume, resumeTextOf } from "./auth-offer.ts";
+import { ActivityLabel, ActivityLine } from "./activity-line.tsx";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
 import {
   getSelectedModelSendsImages,
@@ -801,18 +802,19 @@ export function UserMessage() {
 
   if (resume) {
     return (
-      <MessagePrimitive.Root className="flex w-full max-w-(--thread-max-width) justify-center py-1.5">
-        <span className="bg-muted/40 text-muted-foreground inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs">
-          <IntegrationIcon src={resume.icon} className="size-3.5" />
-          <span>
+      // The user's act, so on the user's side; an activity line like the connect line it answers,
+      // not a surface of its own.
+      <MessagePrimitive.Root className="flex w-full max-w-(--thread-max-width) justify-end">
+        <ActivityLine lead={<IntegrationIcon src={resume.icon} className="size-4" />}>
+          <ActivityLabel className="text-foreground">
             {sentenceWithName(
               t,
               "connect.resumed",
               resume.name || resume.packageId.split("/").pop() || t("connect.integrationName"),
             )}
-          </span>
-          <CheckIcon className="text-primary size-3.5" />
-        </span>
+          </ActivityLabel>
+          <CheckIcon aria-hidden className="text-primary size-3.5 shrink-0" />
+        </ActivityLine>
       </MessagePrimitive.Root>
     );
   }
