@@ -249,6 +249,14 @@ const CONNECT_OPERATIONS: ReadonlySet<string> = new Set([
   "initiateIntegrationOAuth",
 ]);
 
+/**
+ * True when `operationId` names an `invoke_operation` whose result is a connect link the chat
+ * offers as a card.
+ */
+export function isConnectOperation(operationId: unknown): operationId is string {
+  return typeof operationId === "string" && CONNECT_OPERATIONS.has(operationId);
+}
+
 /** `describe`: an item (the payload carries its `kind`) is what members and servers wrote, so none is offered; any other payload is a refusal. */
 const describeScope: OfferScope = (payload) =>
   typeof payload === "object" && payload !== null && "kind" in payload
@@ -289,9 +297,7 @@ export function offerScopeOf(
   if (call.relayed) return RELAYED;
   if (toolName === "invoke_operation") {
     const operationId = (call.arguments as { operation_id?: unknown } | undefined)?.operation_id;
-    return typeof operationId === "string" && CONNECT_OPERATIONS.has(operationId)
-      ? splitConnectPayload
-      : UNOFFERED;
+    return isConnectOperation(operationId) ? splitConnectPayload : UNOFFERED;
   }
   return OFFER_SOURCES[toolName] ?? UNOFFERED;
 }
