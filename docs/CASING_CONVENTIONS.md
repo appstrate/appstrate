@@ -543,7 +543,7 @@ Authority: `afps-spec/packages/schema/src/schemas.ts`; Appstrate extensions are 
 - `_meta["dev.appstrate/mcp-server"].runtime` (Appstrate Bun override of the local server, on the integration manifest)
 - `source.remote.{url, transport}`
 - `_meta["dev.appstrate/api"].auths.<key>.upload_protocols`
-- `auths.{key}.{type, issuer, authorization_endpoint, token_endpoint, userinfo_endpoint, token_endpoint_auth_method, code_challenge_methods_supported, resource, authorization_params, default_scopes, scope_catalog, identity_claims, required_identity_claims, credentials, connect, delivery, authorized_uris, allow_all_uris, callback_url_hint}`
+- `auths.{key}.{type, issuer, authorization_endpoint, token_endpoint, userinfo_endpoint, token_endpoint_auth_method, code_challenge_methods_supported, resource, authorization_params, required_scopes, scope_catalog, identity_claims, required_identity_claims, credentials, connect, delivery, authorized_uris, allow_all_uris, callback_url_hint}`
 - `auths.{key}.scope_catalog[].{value, label, description, implies}`
 - `auths.{key}.identity_claims.{claim}` — claim keys are snake_case (`account_id`, `avatar_url`, `team_name`, …), and so are `connect.login.identity_outputs` entries. Every package write (create, save, publish, restore, import, fork) refuses any other key through `CONFIG_BY_TYPE.integration.checkManifest` (`findNonSnakeCaseIdentityClaimKeys`, `packages/core/src/integration.ts`), and the `identity-claim-keys` conformance check applies it to system packages. `integrationManifestSchema` does not: a published version is immutable, so a stored manifest declaring `accountId` still reads (its connections key on the `email` / `sub` fallback)
 - `auths.{key}.connect.{login, tool, limits}`
