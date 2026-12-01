@@ -53,7 +53,7 @@ const manifest = localIntegrationManifest({
       type: "oauth2",
       authorizationEndpoint: "https://accounts.example.com/authorize",
       tokenEndpoint: "https://accounts.example.com/token",
-      defaultScopes: ["openid"],
+      requiredScopes: ["openid"],
       authorizedUris: ["https://api.example.com/**"],
       delivery: httpHeaderDelivery({
         name: "Authorization",

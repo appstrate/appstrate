@@ -618,7 +618,16 @@ async function registerAutoProvisionedClient(
     const grantTypes = metadata.grantTypesSupported?.includes("refresh_token")
       ? ["authorization_code", "refresh_token"]
       : ["authorization_code"];
-    const scopes = withOfflineAccess(auth.default_scopes ?? [], metadata.scopesSupported);
+    // What the client may ever request (RFC 7591 §2 `scope`): the whole catalog, not one connection's.
+    const scopes = withOfflineAccess(
+      [
+        ...new Set([
+          ...(auth.required_scopes ?? []),
+          ...(auth.scope_catalog ?? []).map((entry) => entry.value),
+        ]),
+      ],
+      metadata.scopesSupported,
+    );
     const registration = await registerDynamicClient({
       registrationEndpoint,
       redirectUri,

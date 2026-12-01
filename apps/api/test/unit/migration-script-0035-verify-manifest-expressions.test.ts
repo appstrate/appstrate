@@ -131,7 +131,7 @@ describe("0035 — stored manifests the release refuses", () => {
     const auth = {
       type: "oauth2",
       authorized_uris: ["https://api.acme.test/**"],
-      default_scopes: ["read write"],
+      required_scopes: ["read write"],
       credentials: {
         schema: {
           properties: {
@@ -148,7 +148,7 @@ describe("0035 — stored manifests the release refuses", () => {
     const manifest = JSON.stringify({ auths: { k: auth } });
     const report = manifestIssues([{ id: CLEAN, version: "draft", manifest }]);
     expect(report.lines.map((l) => l.split(":")[0])).toEqual([
-      `${CLEAN}@draft [scope] auths.k.default_scopes.0`,
+      `${CLEAN}@draft [scope] auths.k.required_scopes.0`,
       `${CLEAN}@draft [clear-secret] auths.k.credentials.schema.properties.api_token`,
     ]);
     expect(report).toMatchObject({ expressions: 0, exfiltration: 0, advisories: 2 });

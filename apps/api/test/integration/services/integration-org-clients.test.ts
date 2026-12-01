@@ -55,7 +55,7 @@ const OAUTH2_AUTH = {
   authorization_endpoint: "https://idp.example.com/authorize",
   token_endpoint: "https://idp.example.com/token",
   token_endpoint_auth_method: "client_secret_post",
-  default_scopes: ["read"],
+  required_scopes: ["read"],
   authorized_uris: ["https://api.example.com/**"],
   delivery: DELIVERY,
 } as unknown as AfpsManifestAuth;
@@ -96,7 +96,7 @@ const REMOTE_MANIFEST = {
       type: "oauth2",
       issuer: "https://mcp.invalid",
       token_endpoint_auth_method: "none",
-      default_scopes: ["read"],
+      required_scopes: ["read"],
       authorized_uris: ["https://mcp.invalid/**"],
       delivery: DELIVERY,
     },

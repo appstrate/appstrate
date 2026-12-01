@@ -507,7 +507,7 @@ function oauth2Auth(
     type: "oauth2",
     ...(opts.issuer ? { issuer: opts.issuer } : {}),
     token_endpoint_auth_method: opts.method,
-    default_scopes: opts.scopes,
+    required_scopes: opts.scopes,
     ...(opts.catalog.length > 0
       ? { scope_catalog: opts.catalog.map((value) => ({ value, label: value })) }
       : {}),

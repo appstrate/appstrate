@@ -98,7 +98,7 @@ async function setup(
           type: "oauth2",
           authorizationEndpoint: provider.authorizationEndpoint,
           tokenEndpoint: provider.tokenEndpoint,
-          defaultScopes: SCOPES,
+          requiredScopes: SCOPES,
           tokenEndpointAuthMethod: manifest.tokenEndpointAuthMethod,
           ...(manifest.declaresPkce === false ? {} : { codeChallengeMethodsSupported: ["S256"] }),
           ...(manifest.authorizationParams

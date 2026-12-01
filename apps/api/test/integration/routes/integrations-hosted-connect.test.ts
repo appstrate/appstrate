@@ -351,7 +351,7 @@ function oauthManifest(name = "@myorg/gsuite"): IntegrationManifest {
         type: "oauth2",
         authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
         token_endpoint: "https://oauth2.googleapis.com/token",
-        default_scopes: ["openid", "email"],
+        required_scopes: ["openid", "email"],
         authorized_uris: ["https://www.googleapis.com/**"],
         delivery: {
           http: {
@@ -388,7 +388,7 @@ function remoteMcpManifest(name = "@myorg/remote-mcp"): IntegrationManifest {
         type: "oauth2",
         issuer: "https://mcp.invalid",
         token_endpoint_auth_method: "none",
-        default_scopes: ["read", "write"],
+        required_scopes: ["read", "write"],
         authorized_uris: ["https://mcp.invalid/**"],
         delivery: {
           http: {

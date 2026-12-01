@@ -1028,7 +1028,7 @@ describe("POST /api/agents/:scope/:name/run — 409 missing_integration_connecti
               type: "oauth2",
               authorizationEndpoint: "https://provider.example.com/authorize",
               tokenEndpoint: "https://provider.example.com/token",
-              defaultScopes: ["base"],
+              requiredScopes: ["base"],
             },
           },
           tools_policy: { search: { required_scopes: { primary: ["search.read"] } } },
@@ -1081,7 +1081,7 @@ describe("POST /api/agents/:scope/:name/run — 409 missing_integration_connecti
       // The claims are the security-relevant output: a URL that opens is
       // worthless if it asks for the wrong scopes on the wrong auth. `scopes`
       // must be the agent's own selection verbatim — the union with
-      // `default_scopes` (`base`) happens at redemption, not at the mint.
+      // `required_scopes` (`base`) happens at redemption, not at the mint.
       const token = new URL(err.connect_url!).searchParams.get("token");
       expect(readConnectToken(token!)).toMatchObject({
         org_id: ctx.orgId,

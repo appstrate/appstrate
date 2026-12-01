@@ -10,6 +10,7 @@ import {
   findCleartextInjectedCredentials,
   findInvalidScopeTokens,
   findNonSnakeCaseIdentityClaimKeys,
+  findRetiredDefaultScopes,
   findUnboundedInjectedCredentials,
   findUnevaluableExpressions,
   findConnectionlessVariables,
@@ -82,6 +83,7 @@ export const CONFIG_BY_TYPE: Record<PackageType, PackageTypeConfig> = {
     checkManifest: (manifest) => [
       ...findNonSnakeCaseIdentityClaimKeys(manifest),
       ...findInvalidScopeTokens(manifest),
+      ...findRetiredDefaultScopes(manifest),
       ...findUnboundedInjectedCredentials(manifest),
       ...findCleartextInjectedCredentials(manifest, isAllowedInternalIdpHost),
       ...findUnevaluableExpressions(manifest),

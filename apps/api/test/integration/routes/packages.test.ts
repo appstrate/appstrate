@@ -2096,8 +2096,6 @@ describe("Packages API", () => {
         hidden_tools: ["list_messages"],
         tools_policy: { list_messages: { required_scopes: { primary: ["read"] } } },
       });
-      const primary = (manifest.auths as Record<string, Record<string, unknown>>).primary!;
-      primary.default_scopes = ["read"];
       await seedPackage({
         id: integrationId,
         orgId: ctx.orgId,

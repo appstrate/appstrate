@@ -43,7 +43,8 @@ export interface AfpsManifestAuth {
   code_challenge_methods_supported?: string[];
   resource?: string;
   authorization_params?: Record<string, unknown>;
-  default_scopes?: string[];
+  required_scopes?: string[];
+  scope_catalog?: { value: string }[];
   identity_claims?: Record<string, string>;
   required_identity_claims?: string[];
   credentials?: { schema: Record<string, unknown> };

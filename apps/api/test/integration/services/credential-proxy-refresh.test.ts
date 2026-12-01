@@ -61,7 +61,7 @@ function oauthManifest(name: string, delivery = BEARER_DELIVERY): IntegrationMan
         type: "oauth2",
         authorizationEndpoint: `${mockServer.url}/authorize`,
         tokenEndpoint: `${mockServer.url}/token`,
-        defaultScopes: ["openid", "email"],
+        requiredScopes: ["openid", "email"],
         authorizedUris: ["https://gmail.googleapis.com/**"],
         delivery,
       },

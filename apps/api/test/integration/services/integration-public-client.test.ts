@@ -49,7 +49,7 @@ const MANIFEST = {
       authorization_endpoint: "https://idp.example.com/authorize",
       token_endpoint: "https://idp.example.com/token",
       token_endpoint_auth_method: "client_secret_post",
-      default_scopes: ["read"],
+      required_scopes: ["read"],
       authorized_uris: ["https://api.example.com/**"],
       delivery: { http: { in: "header", name: "Authorization", value: "{$credential.token}" } },
     },

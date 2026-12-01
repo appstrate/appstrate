@@ -77,7 +77,7 @@ function gmailManifest(name = "@myorg/gmail"): IntegrationManifest {
         type: "oauth2",
         authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
         tokenEndpoint: "https://oauth2.googleapis.com/token",
-        defaultScopes: ["openid", "email"],
+        requiredScopes: ["openid", "email"],
         authorizedUris: ["https://www.googleapis.com/**"],
         delivery: httpHeaderDelivery({
           name: "Authorization",

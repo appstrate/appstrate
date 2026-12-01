@@ -5,7 +5,7 @@
  * (`POST .../connect/oauth2`, `POST .../connect/session`), issue #1207.
  *
  * `body.scopes` is the only delta a caller contributes to the consent request —
- * defaults and already-granted scopes are computed server-side — and it used to
+ * `required_scopes` and already-granted scopes are computed server-side — and it used to
  * be validated as `z.array(z.string())` and nothing else. A scope the auth does
  * not advertise therefore travelled all the way to the provider's consent
  * screen and came back as an opaque `invalid_scope`, after the redirect, with
@@ -37,7 +37,7 @@ function manifest(): IntegrationManifest {
     type: "oauth2",
     authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
     token_endpoint: "https://oauth2.googleapis.com/token",
-    default_scopes: ["openid"],
+    required_scopes: ["openid"],
     ...(scopeCatalog ? { scope_catalog: scopeCatalog } : {}),
     authorized_uris: ["https://www.googleapis.com/**"],
     delivery: {
@@ -103,10 +103,10 @@ async function kickoff(
  * half the contract, relaying it verbatim is the other half.
  *
  * The two surfaces expose it differently: `session` signs the caller's set into
- * the capability token's claims and computes no union at all (defaults ∪
+ * the capability token's claims and computes no union at all (required_scopes ∪
  * already-granted happen later, at `/connect/start` redemption), while `oauth2`
  * hands the caller a provider URL it will redirect to itself, so its `scope`
- * query param already carries the union with the auth's `default_scopes`.
+ * query param already carries the union with the auth's `required_scopes`.
  * `undefined` = the surface asked for no scopes at all.
  */
 async function requestedScopes(
@@ -206,7 +206,7 @@ describe.each(["oauth2", "session"] as const)("connect/%s — scope catalog", (s
     expect(res.status).toBe(200);
     // Nothing invented on the caller's behalf: the token carries no `scopes`
     // claim at all (omitted, never `[]`), and the redirect asks for the auth's
-    // declared defaults and nothing more.
+    // `required_scopes` and nothing more.
     expect(await requestedScopes(surface, res)).toEqual(
       surface === "session" ? undefined : ["openid"],
     );

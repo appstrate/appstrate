@@ -192,6 +192,8 @@ import {
 } from "../services/integration-manifest-helpers.ts";
 import {
   acquiresByConnectLogin,
+  authRequiredScopes,
+  defaultConnectionScopes,
   displayAccountId,
   partitionScopesByAuthCatalog,
   scopesNotCovered,
@@ -640,7 +642,7 @@ function orgDefaultAudit(
 /**
  * Guard the caller-supplied `scopes` on both caller-facing kickoffs against the
  * auth's `scope_catalog` (§7.4). `body.scopes` is the ONLY delta the caller
- * contributes to the consent request (defaults and already-granted scopes are
+ * contributes to the consent request (required and already-granted scopes are
  * computed server-side), so a typo there is otherwise carried all the way to
  * the provider's consent screen, where it fails as an opaque `invalid_scope`.
  * Membership (and the no-catalog carve-out) is `partitionScopesByAuthCatalog`.
@@ -755,19 +757,21 @@ type IntegrationManifestDef = Awaited<ReturnType<typeof readIntegrationAuth>>["m
 type ConnectSessionClaims = NonNullable<ReturnType<typeof readConnectToken>>;
 
 /**
- * The scopes a connect requests: the manifest's `default_scopes`, the caller's, and — on a reconnect
- * — those already granted on the target connection, so an upgrade never silently shrinks.
- * `default_scopes` is the baseline of every connection of the auth (identity, refresh, least
- * capability); `requested` only widens it.
+ * The scopes a connect requests: the auth's `required_scopes`, the caller's, and — on a reconnect —
+ * those already granted on the target connection, so an upgrade never silently shrinks. A new
+ * connection whose caller names no scopes takes those the integration's `default_tools` require.
  */
 function connectScopes(
-  auth: IntegrationAuthDef,
+  manifest: IntegrationManifestDef,
+  authKey: string,
   requested: readonly string[] | undefined,
   target: ReconnectTarget | null,
 ): string[] {
-  const granted = target?.scopesGranted ?? [];
-  const defaultScopes = (auth as { default_scopes?: string[] }).default_scopes ?? [];
-  return [...new Set([...defaultScopes, ...(requested ?? []), ...granted])];
+  const baseline =
+    target || requested?.length
+      ? authRequiredScopes(manifest, authKey)
+      : defaultConnectionScopes(manifest, authKey);
+  return [...new Set([...baseline, ...(requested ?? []), ...(target?.scopesGranted ?? [])])];
 }
 
 type HostedOAuthBegin =
@@ -808,7 +812,7 @@ async function beginHostedOAuth(
         })
       : null;
     if (claims.connection_id && !target) return { connectionGone: true };
-    scopes = connectScopes(auth, claims.scopes, target);
+    scopes = connectScopes(manifest, claims.auth_key, claims.scopes, target);
     const strategy = resolveStrategy(auth);
     if (!strategy.begin) throw new Error(`auth type '${auth.type}' has no begin`);
     begin = strategy.begin.bind(strategy);
@@ -1444,7 +1448,7 @@ export function createIntegrationsRouter() {
         writer,
       );
 
-      const { auth } = await readIntegrationAuth(scope, packageId, authKey);
+      const { auth, manifest } = await readIntegrationAuth(scope, packageId, authKey);
       if (auth.type !== "oauth2" || acquiresByConnectLogin(auth)) {
         throw invalidRequest(
           auth.type === "oauth2"
@@ -1455,7 +1459,7 @@ export function createIntegrationsRouter() {
       assertScopesInAuthCatalog(auth, authKey, body.scopes);
       // The kickoff deliberately does NOT walk the space's agents: scope upgrades are an explicit,
       // per-agent action. Endpoint validation + client lookup live in OAuth2Strategy.begin.
-      const scopes = connectScopes(auth, body.scopes, target);
+      const scopes = connectScopes(manifest, authKey, body.scopes, target);
       const strategy = resolveStrategy(auth);
       if (!strategy.begin) {
         throw internalError();

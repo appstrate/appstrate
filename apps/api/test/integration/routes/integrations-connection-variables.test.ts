@@ -178,7 +178,7 @@ function forgeManifest(name: string, withIssuer = true): IntegrationManifest {
         ...(withIssuer ? { issuer: "{$variable.base_url}" } : {}),
         token_endpoint_auth_method: "none",
         code_challenge_methods_supported: ["S256"],
-        default_scopes: ["mcp"],
+        required_scopes: ["mcp"],
         authorized_uris: ["{$variable.base_url}/api/v4/**"],
         delivery: {
           http: {

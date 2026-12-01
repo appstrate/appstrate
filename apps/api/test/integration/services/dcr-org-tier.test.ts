@@ -124,7 +124,7 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
     auth = {
       type: "oauth2",
       token_endpoint_auth_method: "none",
-      default_scopes: ["read"],
+      required_scopes: ["read"],
       authorized_uris: [`${as.base}/**`],
       delivery: { http: { in: "header", name: "Authorization", value: "{$credential.token}" } },
     } as unknown as AfpsManifestAuth;
