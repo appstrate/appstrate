@@ -10,6 +10,7 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  isConnectOperation,
   mergeConnectOffers,
   offerScopeOf,
   REDACTED_CONNECT_LINK,
@@ -139,6 +140,22 @@ describe("splitJsonText", () => {
       { connect_url: "https://a.example/one" },
       { connect_url: URL_ },
     ]);
+  });
+});
+
+describe("isConnectOperation", () => {
+  it("is true for the operations whose result is a connect link", () => {
+    expect(isConnectOperation("initiateIntegrationConnect")).toBe(true);
+    expect(isConnectOperation("initiateIntegrationOAuth")).toBe(true);
+  });
+
+  it("is false for any other operation id", () => {
+    expect(isConnectOperation("runAgent")).toBe(false);
+  });
+
+  it("is false for a non-string", () => {
+    expect(isConnectOperation(undefined)).toBe(false);
+    expect(isConnectOperation(42)).toBe(false);
   });
 });
 

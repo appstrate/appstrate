@@ -53,19 +53,12 @@ import {
   packagePageHref,
   type CreatedPackage,
 } from "./package-created.ts";
+import { isConnectOperation } from "../connect-offer.ts";
 import { showCall } from "./tool-presentation.ts";
 import { isCallInProgress } from "./turn-status.ts";
 import { callPartSpaceOf, type StoredResult } from "./use-call-presentation.ts";
 import { SubjectGlyph, SubjectStack } from "./subject-glyph.tsx";
 import { deriveToolPhase, httpStatusOf, unwrapToolResult } from "./tool-result.ts";
-
-/**
- * `invoke_operation` operationId that kicks off an integration connect flow.
- * `initiateIntegrationConnect` is the unified, auth-type-agnostic op
- * whose result carries a `connect_url`; its result renders the connect
- * card (button + auto-resume on completion — see oauth-connect-card).
- */
-const INITIATE_CONNECT_OP = "initiateIntegrationConnect";
 
 /** A tool part's props: the part, and what its stored part says (`useStoredResults`). */
 export type ToolPartProps = ToolCallMessagePartProps<Record<string, unknown>, unknown> & {
@@ -223,8 +216,8 @@ export function InvokeOperationBreakout(props: ToolPartProps) {
   // Mounted from the kickoff's first frame (before the result carries the connect url), so the
   // connect card does not appear mid-stream. A kickoff that settles without an offer (a failure
   // included: its step's cross says so, the panel says why) leaves no card.
-  if (opId === INITIATE_CONNECT_OP) {
-    // One connect card: the route behind this operation mints a single `connect_url`.
+  if (isConnectOperation(opId)) {
+    // One connect card: each connect route mints a single link.
     const offer = extractAuthOffers(result)[0];
     if (!offer && (phase === "success" || phase === "error")) return null;
     return (
@@ -233,7 +226,7 @@ export function InvokeOperationBreakout(props: ToolPartProps) {
         spaceId={callPartSpaceOf(props)}
         authUrl={offer?.authUrl}
         state={offer?.state}
-        // The session route returns no `packageId`; the call's own path
+        // The connect routes return no `packageId`; the call's own path
         // param is the integration this connect card connects.
         packageId={args?.path_params?.packageId}
         toolCallId={props.toolCallId}
