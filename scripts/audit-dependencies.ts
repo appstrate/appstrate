@@ -231,6 +231,20 @@ const ACCEPTED_ADVISORIES: AcceptedAdvisory[] = [
       "own OpenAPI spec and commitlint config at build time; CPU DoS only.",
     expires: "2026-12-31",
   },
+
+  // ── minimatch — pinned EXACTLY at 11.0.3 by pi-coding-agent, through 1.7.0 ──
+  {
+    id: 1251016,
+    packageName: "minimatch",
+    reason:
+      "Shipped in the agent runtime — minimatch@11.0.3, pinned EXACTLY by " +
+      "@earendil-works/pi-coding-agent (1.6.0 here, and still by 1.7.0), so no Pi bump lifts " +
+      "it; the hoisted copy is already 11.0.9. Pi compiles a pattern in its find tool, its " +
+      "package manager and its model scope resolver; the platform calls neither of the last " +
+      "two, and a find pattern is the agent's own, compiled in its own run. CPU time of that " +
+      "run only.",
+    expires: "2026-12-31",
+  },
 ];
 
 /** Advisory counts by severity, plus the three verdict counts. */
