@@ -13,6 +13,7 @@
 import { useCallback, useMemo } from "react";
 import { infiniteQueryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { usePendingSessionLimits } from "./conversation-limit.ts";
+import { useSessionAwaitingCreation } from "./session-creation.ts";
 import { keysetPaging } from "@appstrate/ui/keyset-paging";
 import { useChatTransport, type ChatTransport } from "./runtime-context.ts";
 import {
@@ -109,9 +110,11 @@ function useSessionDetailQuery(
   enabled = true,
 ) {
   const project = usePendingSessionLimits(transport?.orgId);
+  // A conversation whose first turn has just left is not on the server yet.
+  const awaitingCreation = useSessionAwaitingCreation(id);
   return useQuery({
     ...sessionQuery(transport, id),
-    enabled,
+    enabled: enabled && !awaitingCreation,
     select: (row) => row && project(row),
   });
 }

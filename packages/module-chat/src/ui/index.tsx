@@ -93,6 +93,7 @@ import {
   type SessionsCache,
 } from "./sessions.ts";
 import { useActiveSession } from "./use-sessions.ts";
+import { isSessionAwaitingCreation, setSessionAwaitingCreation } from "./session-creation.ts";
 import {
   createTurnTransport,
   selectedOriginSpaceId,
@@ -843,8 +844,20 @@ function ConversationInner({
   useEffect(() => {
     if (announced.current || chat.messages.length === 0) return;
     announced.current = true;
+    // Before the URL holds the id: the readers it mounts wait for the server's answer.
+    setSessionAwaitingCreation(id, true);
     onConversationChange?.(id);
   }, [chat.messages.length, id, onConversationChange]);
+  // The server holds the conversation once that turn is answered: its stream has begun, or the
+  // turn is over (`ready` again after it left, or failed). Declared after the effect above, so
+  // it reads the mark that effect set in the same commit.
+  const firstTurnLeft = useRef(false);
+  useEffect(() => {
+    if (!isSessionAwaitingCreation(id)) return;
+    if (chatStatus !== "ready") firstTurnLeft.current = true;
+    if (chatStatus !== "submitted" && firstTurnLeft.current) setSessionAwaitingCreation(id, false);
+  }, [chatStatus, chat.messages.length, id]);
+  useEffect(() => () => setSessionAwaitingCreation(id, false), [id]);
 
   // assistant-ui's cancel action only aborts the browser fetch. Chat producers
   // intentionally survive disconnects so reload can resume them, therefore a
