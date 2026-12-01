@@ -7,7 +7,10 @@ import { spaces, type NotificationPayloads } from "@appstrate/db/schema";
 import { logger } from "../lib/logger.ts";
 import { listOrgPermissionHolders, listSpacePermissionHolders } from "../lib/space-role.ts";
 import { usersReachingConnection } from "./integration-connections.ts";
-import { readIntegrationManifestForConnect } from "./integration-service.ts";
+import {
+  readIntegrationIdentity,
+  readIntegrationManifestForConnect,
+} from "./integration-service.ts";
 import {
   resolveEffectiveToolCatalog,
   loadToolSpacePoliciesForSpaces,
@@ -37,8 +40,11 @@ export async function scheduleToolReviewNotifications(params: {
 }): Promise<void> {
   try {
     const { orgId, packageId, connectionId, names } = params;
-    const read = await readIntegrationManifestForConnect({ orgId }, packageId);
-    if (!read.ok) return;
+    const [read, identity] = await Promise.all([
+      readIntegrationManifestForConnect({ orgId }, packageId),
+      readIntegrationIdentity(orgId, packageId),
+    ]);
+    if (!read.ok || !identity) return;
 
     const orgSpaces = await db
       .select({ id: spaces.id })
@@ -52,7 +58,7 @@ export async function scheduleToolReviewNotifications(params: {
 
     const payload: NotificationPayloads["integration_tools_review"] = {
       packageId,
-      display_name: read.manifest.display_name ?? packageId,
+      display_name: identity.display_name,
     };
     const [snapshots, policyBySpace] = await Promise.all([
       readToolSnapshots({ orgId, packageId, connectionIds: [connectionId] }),

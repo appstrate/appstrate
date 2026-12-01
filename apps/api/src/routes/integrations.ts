@@ -1624,7 +1624,11 @@ export function createIntegrationsRouter() {
     const claims = readConnectPageCookie(c);
     if (!claims) throw notFound("No active connect session");
     const scope = scopeFromClaims(claims);
-    const { manifest, auth } = await readIntegrationAuth(scope, claims.package_id, claims.auth_key);
+    const [{ manifest, auth }, identity] = await Promise.all([
+      readIntegrationAuth(scope, claims.package_id, claims.auth_key),
+      readIntegrationIdentity(scope.orgId, claims.package_id),
+    ]);
+    if (!identity) throw notFound(`Integration '${claims.package_id}' not found`);
     const variablesSchema = getVariablesSchema(manifest);
     // A reconnect names the connection it renews and shows the values it was made with;
     // `connection_id` rides signed claims minted after `connectTarget`.
@@ -1634,8 +1638,7 @@ export function createIntegrationsRouter() {
     return c.json({
       packageId: claims.package_id,
       auth_key: claims.auth_key,
-      display_name: manifest.display_name ?? claims.package_id,
-      icon: manifest.icon ?? null,
+      ...identity,
       auth: authWithoutMintedCredentials(claims.package_id, claims.auth_key, auth),
       connection_id: claims.connection_id ?? null,
       reconnecting: renewed

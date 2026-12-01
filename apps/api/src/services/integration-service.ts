@@ -847,20 +847,38 @@ export async function getOrgWideIntegrationManifest(
 export async function readIntegrationIdentity(
   orgId: string,
   packageId: string,
-): Promise<{ display_name: string; icon: string | null } | null> {
-  const [row] = await db
+): Promise<IntegrationIdentity | null> {
+  return (await readIntegrationIdentities(orgId, [packageId])).get(packageId) ?? null;
+}
+
+export interface IntegrationIdentity {
+  display_name: string;
+  icon: string | null;
+}
+
+/** {@link readIntegrationIdentity} of each of `ids` the organization resolves, in one query. */
+export async function readIntegrationIdentities(
+  orgId: string,
+  ids: readonly string[],
+): Promise<Map<string, IntegrationIdentity>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db
     .select({ id: packages.id, draftManifest: packages.draftManifest })
     .from(packages)
     .where(
       and(
         orgOrSystemFilter(orgId),
         notEphemeralFilter(),
-        eq(packages.id, packageId),
+        inArray(packages.id, [...new Set(ids)]),
         eq(packages.type, "integration"),
       ),
-    )
-    .limit(1);
-  return row ? { display_name: getPackageDisplayName(row), icon: getPackageIcon(row) } : null;
+    );
+  return new Map(
+    rows.map((row) => [
+      row.id,
+      { display_name: getPackageDisplayName(row), icon: getPackageIcon(row) },
+    ]),
+  );
 }
 
 /**
