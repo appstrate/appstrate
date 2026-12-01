@@ -2,7 +2,8 @@
 
 /**
  * A success settles only once the card's popup is closed: an SSH connection
- * exists while that popup still shows the install block.
+ * exists while that popup still shows the install block. A popup closed with no
+ * success is an abandoned attempt, told once its grace has passed.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -38,9 +39,12 @@ function manualEvery() {
 
 function setup() {
   const clock = manualEvery();
-  const calls = { count: 0 };
+  const calls = { count: 0, abandoned: 0 };
   const waiter = createConnectWaiter(clock.every);
-  waiter.bind(() => calls.count++);
+  waiter.bind(
+    () => calls.count++,
+    () => calls.abandoned++,
+  );
   return { waiter, calls, clock };
 }
 
@@ -92,7 +96,44 @@ describe("createConnectWaiter", () => {
     expect(clock.pending()).toBe(0);
   });
 
-  it("does not poll on resume() before any success", () => {
+  it("tells an abandoned attempt once the closed popup's grace has passed, then stops polling", () => {
+    const { waiter, calls, clock } = setup();
+    const popup = fakePopup();
+    waiter.popupOpened(popup);
+    clock.tick();
+    expect(calls.abandoned).toBe(0);
+    popup.close();
+    for (let i = 0; i < 4; i++) clock.tick();
+    expect(calls.abandoned).toBe(0);
+    clock.tick();
+    clock.tick();
+    expect(calls).toEqual({ count: 0, abandoned: 1 });
+    expect(clock.pending()).toBe(0);
+  });
+
+  it("settles a success that trails the popup's closing, with no abandon", () => {
+    const { waiter, calls, clock } = setup();
+    const popup = fakePopup();
+    waiter.popupOpened(popup);
+    popup.close();
+    clock.tick();
+    waiter.connected();
+    for (let i = 0; i < 6; i++) clock.tick();
+    expect(calls).toEqual({ count: 1, abandoned: 0 });
+    expect(clock.pending()).toBe(0);
+  });
+
+  it("still settles a success after an abandoned attempt", () => {
+    const { waiter, calls, clock } = setup();
+    const popup = fakePopup();
+    waiter.popupOpened(popup);
+    popup.close();
+    for (let i = 0; i < 5; i++) clock.tick();
+    waiter.connected();
+    expect(calls).toEqual({ count: 1, abandoned: 1 });
+  });
+
+  it("does not poll on resume() before any popup or success", () => {
     const { waiter, calls, clock } = setup();
     waiter.resume();
     expect(clock.pending()).toBe(0);
@@ -109,7 +150,6 @@ describe("routeCompletion", () => {
     routeCompletion({ ok: false, error: "denied" }, waiter, (e) => failures.push(e));
     expect(failures).toEqual(["denied"]);
     expect(calls.count).toBe(0);
-    expect(clock.pending()).toBe(0);
 
     // The retry: a fresh popup, then a success.
     const retry = fakePopup();

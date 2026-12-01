@@ -246,7 +246,11 @@ export function OAuthConnectCard({
   // closes must survive the listener effect re-running (phase, headers, meta).
   const [waiter] = useState(createConnectWaiter);
   useEffect(() => {
-    waiter.bind(() => complete(true));
+    waiter.bind(
+      () => complete(true),
+      // The popup was closed with nothing connected: the button again. A failure keeps its text.
+      () => setPhase((phase) => (phase === "pending" ? "idle" : phase)),
+    );
   }, [waiter, complete]);
   useEffect(() => {
     waiter.resume();
