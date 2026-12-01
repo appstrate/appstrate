@@ -40,6 +40,11 @@ export interface TurnCapabilities {
    * proxy open (`credentialProxyOpen`) — the MCP server's per-space `proxies`, unioned org-wide.
    */
   readonly callsIntegrationTools: boolean;
+  /**
+   * Dispatch ∧ `integrations:connect`: the turn may mint a connect session
+   * (`initiateIntegrationConnect`), whose link the chat draws as the user's connect button.
+   */
+  readonly connectsIntegrations: boolean;
 }
 
 const PROXY_PERMISSIONS = ["credential-proxy:call", "credential-proxy:call-own"];
@@ -69,6 +74,7 @@ export function turnCapabilities(
           has(permission) && space.permissions.includes(permission);
         return space.credentialProxyOpen && holds("mcp:invoke") && PROXY_PERMISSIONS.some(holds);
       }),
+    connectsIntegrations: invokes && has("integrations:connect"),
   };
 }
 

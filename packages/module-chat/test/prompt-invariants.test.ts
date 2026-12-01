@@ -662,6 +662,7 @@ describe("the chat layer holds no common-layer rule", () => {
     "agent_not_active_in_space",
     "inline_run_not_allowed_in_space",
     "connection_overrides",
+    "force_account_select",
     "your personal space",
     "personal space",
     "default space",
@@ -713,4 +714,23 @@ describe("the chat layer holds no common-layer rule", () => {
       }
     });
   }
+});
+
+describe("connecting an integration", () => {
+  const PROXY = [...BUILDER, "credential-proxy:call-own"];
+  const persona = (permissions: string[]) =>
+    buildSystemPrompt(
+      turnCapabilities(
+        (p) => permissions.includes(p),
+        [{ permissions, credentialProxyOpen: true }],
+      ),
+    );
+
+  it("names the connect kickoff only to a turn that holds `integrations:connect`", () => {
+    expect(persona([...PROXY, "integrations:connect"])).toContain("initiateIntegrationConnect");
+    const without = persona(PROXY);
+    expect(without).not.toContain("initiateIntegrationConnect");
+    // The control: the sentence it ends is still there.
+    expect(without).toContain("one to reconnect comes back with a connect card).");
+  });
 });

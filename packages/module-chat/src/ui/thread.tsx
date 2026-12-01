@@ -52,7 +52,7 @@ import {
   type ToolPartProps,
 } from "./tool-uis.tsx";
 import { SkillReadBreakout } from "./skill-load.tsx";
-import { parseResume, INTEGRATION_RESUME_MARKER } from "./auth-offer.ts";
+import { parseResume, resumeTextOf } from "./auth-offer.ts";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
 import {
   getSelectedModelSendsImages,
@@ -789,22 +789,12 @@ const USER_PART_COMPONENTS = {
 export function UserMessage() {
   // The OAuth auto-resume turn (oauth-connect-card) is a real user message — it
   // drives the model to continue — but showing its raw text as a bubble is
-  // noise. Detect the marker prefix and render a discreet "connected" notice
-  // instead. Reads the message's first text part (survives reload, since the
-  // marker is persisted with the message).
+  // noise. A message carrying the marker renders a discreet "connected" notice instead
+  // (the marker is persisted with the message, so this survives a reload).
   // Return a stable string from the selector (not a fresh object) and parse in
   // render, so useAuiState's reference-equality check doesn't churn re-renders.
   const { t } = useChatHost();
-  const resumeText = useAuiState(({ message: m }) => {
-    const parts = (m.content ?? (m as { parts?: readonly unknown[] }).parts ?? []) as readonly {
-      text?: unknown;
-    }[];
-    for (const p of parts) {
-      if (typeof p?.text === "string" && p.text.startsWith(INTEGRATION_RESUME_MARKER))
-        return p.text;
-    }
-    return null;
-  });
+  const resumeText = useAuiState((s) => resumeTextOf(s.message));
   const resume = resumeText ? parseResume(resumeText) : null;
   // Plain values from the selectors, never a derived object. See `turn-error-state.ts`.
   const hasBubble = useAuiState(({ message }) => hasBubbleContent(message));

@@ -241,6 +241,25 @@ describe("MCP server instructions — named operations follow their grant", () =
     expect(prose([...RUNNER, "integrations:connect"])).toContain("initiateIntegrationConnect");
   });
 
+  it("teaches a connection on request to a caller who cannot run, with the account choice for one more", () => {
+    const INVOKER = ["mcp:read", "mcp:invoke", "integrations:read"];
+    const bullet = (caller: readonly string[]) =>
+      prose(caller)
+        .split("\n")
+        .find((line) => line.startsWith("- Connecting an integration on request"));
+
+    expect(bullet(INVOKER)).toBeUndefined();
+    const taught = bullet([...INVOKER, "integrations:connect"]);
+    expect(taught).toContain('operation_id: "initiateIntegrationConnect"');
+    // One more account of a connected integration: without it the provider reuses the session.
+    expect(taught).toContain("body: { force_account_select: true }");
+    expect(taught).toContain("manifest.auths of the integration row from GET /api/integrations");
+    // No listing to read the key from: the bullet names none.
+    expect(bullet(["mcp:read", "mcp:invoke", "integrations:connect"])).not.toContain(
+      "GET /api/integrations",
+    );
+  });
+
   it("offers the integration listing only to a caller granted `listIntegrations`", () => {
     const withoutRead = prose(["mcp:read", "mcp:invoke"]);
     expect(withoutRead).not.toContain("listIntegrations");

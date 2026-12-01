@@ -192,7 +192,8 @@ export function buildServerInstructions(
       ? orgSpaces.reachable.some((s) => operationIdGranted(operationId, s.permissions, ceiling))
       : operationIdGranted(operationId, permissions, ceiling);
   const listsIntegrations = invokes && granted("listIntegrations");
-  const connects = runs && granted("initiateIntegrationConnect");
+  const kicksOffConnect = invokes && granted("initiateIntegrationConnect");
+  const connects = runs && kicksOffConnect;
   const runningAgents = runs ? "configuring or running" : "configuring";
   const agentUse = authors ? "building or configuring" : runningAgents;
   // The chat states who the caller is, their role and what the spaces it works in hold in its own
@@ -205,7 +206,7 @@ export function buildServerInstructions(
   // is already in the tool result, and only its DELIVERY differs by client. The
   // chat renders the offer as a card itself, so the model must not restate it;
   // an external MCP client has no card, so the model hands the URL over. One
-  // string, emitted once, so the two branches cannot drift apart.
+  // string for every connect kickoff, so the branches cannot drift apart.
   const connectDelivery = rendersCards
     ? "The client renders the connect button from this result on its own; your text must NOT duplicate it — do NOT paste the link, do not describe the button or where to click. Present the available options and wait for the user — do NOT poll, loop, wait on a run, or launch in the same turn."
     : "Give the caller that `connect_url` to open alongside any team option, then end your turn — do NOT poll, loop, wait on a run, or launch in the same turn.";
@@ -271,6 +272,14 @@ export function buildServerInstructions(
   const connectFlow = connects
     ? ` For a \`not_connected\`, \`needs_reconnection\` or \`auth_key_mismatch\` item without a link, offer to connect or reconnect. For a \`needs_reconnection\` item with a \`remedy\`, the account cannot be identified: its connection_id is diagnostic. Follow \`rebind_by_admin\` or \`rebind_by_schedule_owner\` by naming who must change the binding. With \`new_connection\`, offer another available connection or creation if permitted; bind the selected ID explicitly. Existing shares, pins and schedules still use the original ID. Wait for the user to choose that remedy. Only after they choose it, CALL \`invoke_operation\` with \`operation_id: "initiateIntegrationConnect"\`, \`path_params: { packageId: "<id>", authKey: "${authKeySource}" }\` and \`body: { scopes: <the error's required_scopes, verbatim, when it carries them>, connection_id: <the error's connection_id, for an owned needs_reconnection item without a remedy only — the existing connection is then reconnected in place instead of duplicated, with no scopes> }\`. Forwarding \`required_scopes\` is what makes the consent cover the scopes the run needs instead of re-granting the same insufficient set. This op is auth-type-agnostic — it works for every auth (oauth2, api_key, basic, mtls, custom), so you never inspect the auth type yourself — and its result is what carries the \`connect_url\`; without that call there is none, so never promise a connect link you did not just obtain this turn.`
     : "";
+  // Outside a run's refusal there is no error item to read the auth key from.
+  const requestedAuthKey = listsIntegrations
+    ? "<a key from manifest.auths of the integration row from GET /api/integrations>"
+    : "<the auth key the caller named>";
+  const connectOnRequest = kicksOffConnect
+    ? `
+- Connecting an integration on request — when the caller asks to connect one, or to add one more connection (another account) to one already connected, CALL \`invoke_operation\` with \`operation_id: "initiateIntegrationConnect"\` and \`path_params: { packageId: "<id>", authKey: "${requestedAuthKey}" }\`. For one more connection, add \`body: { force_account_select: true }\`: the provider then asks which account, instead of reusing the one already signed in. ${connectDelivery}`
+    : "";
   const pins = granted("upsertMyIntegrationPin");
   // No link for it: an upgrade in place widens every agent using the connection. A launch
   // override beats a member pin and a soft default, and works for inline runs too.
@@ -323,7 +332,7 @@ ${heavyListBullet}${concurrencyBullet}${
         }
 `
       : ""
-  }- Integration preference — when a task needs an integration, prefer in order: (1) one the caller has already connected (listed by get_me — connecting it was an explicit choice), then (2) one that is activated for this space but not yet connected, then (3) one that is neither. Never activate or connect an integration the caller did not ask for: surface that it would be needed and let them decide.${integrationListing}${connectBullets}
+  }- Integration preference — when a task needs an integration, prefer in order: (1) one the caller has already connected (listed by get_me — connecting it was an explicit choice), then (2) one that is activated for this space but not yet connected, then (3) one that is neither. Never activate or connect an integration the caller did not ask for: surface that it would be needed and let them decide.${integrationListing}${connectOnRequest}${connectBullets}
 
 ${OPERATION_INDEX_HEADING}
 ${orgSpaces ? buildOrgWideOperationIndex(orgSpaces.reachable, ceiling) : buildOperationIndex(permissions, ceiling)}`;
