@@ -27,13 +27,13 @@ type PickState = "idle" | "picking" | "nothing";
 /**
  * Ticks the scopes an agent of the space needs on this auth, read from its
  * `integrations_configuration`. The agent only fills the checklist: the
- * connection is not pinned to it. Repeated picks add up.
+ * connection is not pinned to it. Repeated picks add up, each scope naming its agents.
  */
 export function AgentQuickFill({
   ticked,
   onAdd,
   ...target
-}: ScopeTarget & { ticked: string[]; onAdd: (scopes: string[]) => void }) {
+}: ScopeTarget & { ticked: string[]; onAdd: (scopes: string[], agentName: string) => void }) {
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
@@ -42,7 +42,7 @@ export function AgentQuickFill({
   const list = useAgentsConsumingIntegration(canSeeAgents ? target.packageId : undefined);
   const [state, setState] = useState<PickState>("idle");
 
-  const pick = async (agentId: string) => {
+  const pick = async (agentId: string, agentName: string) => {
     setState("picking");
     try {
       const agent = await qc.ensureQueryData(
@@ -52,7 +52,7 @@ export function AgentQuickFill({
       const scopes = entry
         ? agentScopes(target.choice, target.manifest, target.authKey, entry)
         : [];
-      onAdd(scopes);
+      onAdd(scopes, agentName);
       setState(scopes.every((s) => ticked.includes(s)) ? "nothing" : "idle");
     } catch (err) {
       setState("idle");
@@ -65,7 +65,7 @@ export function AgentQuickFill({
       authKey={target.authKey}
       list={list}
       state={state}
-      onPick={(id) => void pick(id)}
+      onPick={(agent) => void pick(agent.agent_package_id, agent.display_name)}
     />
   );
 }
@@ -80,7 +80,7 @@ export function AgentQuickFillMenu({
   authKey: string;
   list: { data?: readonly ConsumingAgentSummary[]; isLoading: boolean; error: unknown };
   state: PickState;
-  onPick: (agentId: string) => void;
+  onPick: (agent: ConsumingAgentSummary) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const agents = list.data ?? [];
@@ -89,9 +89,6 @@ export function AgentQuickFillMenu({
 
   return (
     <div className="flex flex-col gap-1">
-      <p id={`${id}-heading`} className="text-xs font-medium">
-        {t("integration.auth.scopeChoice.forAgent")}
-      </p>
       {list.isLoading ? (
         <TextSkeleton lines={1} />
       ) : list.error ? (
@@ -104,21 +101,20 @@ export function AgentQuickFillMenu({
             render={
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
-                className="self-start"
+                className="-ml-2 self-start"
                 disabled={state === "picking"}
-                aria-describedby={`${id}-heading`}
                 data-testid={id}
               />
             }
           >
-            {t("integration.auth.scopeChoice.forAgentPlaceholder")}
+            {t("integration.auth.scopeChoice.fillForAgent")}
             <ChevronDown className="ml-1" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
             {agents.map((a) => (
-              <DropdownMenuItem key={a.agent_package_id} onClick={() => onPick(a.agent_package_id)}>
+              <DropdownMenuItem key={a.agent_package_id} onClick={() => onPick(a)}>
                 {a.display_name}
               </DropdownMenuItem>
             ))}
