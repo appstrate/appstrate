@@ -254,7 +254,7 @@ describe("resolveIntegrationSpawns — dropped[] degradation marker", () => {
     expect(dropped).toEqual([{ integrationId: INTEG, reason: "unbound" }]);
   });
 
-  it("drops nothing for an inert integration switched off in the space", async () => {
+  it("reports `no_tools_selected`, not `not_active`, for an inert integration switched off in the space", async () => {
     await seedPackage({
       id: INTEG,
       orgId: ctx.orgId,
@@ -271,7 +271,7 @@ describe("resolveIntegrationSpawns — dropped[] degradation marker", () => {
     });
 
     expect(specs).toHaveLength(0);
-    expect(dropped).toEqual([]);
+    expect(dropped).toEqual([{ integrationId: INTEG, reason: "no_tools_selected" }]);
   });
 
   it("reports `no_tools_selected` for an active integration whose selection is empty", async () => {

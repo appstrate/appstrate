@@ -392,6 +392,9 @@ function withoutInherited(settings: ModelGenerationSettings | null | undefined) 
  */
 export const INTEGRATION_DROPPED_EVENT = "integration_dropped";
 
+/** Absences somebody chose (an unbound cascade verdict, an empty tool selection): `info`, not `warn`. */
+const CHOSEN_ABSENCES: ReadonlySet<string> = new Set(["integration_unbound", "no_tools_selected"]);
+
 /**
  * Persist the degradation marker for each integration the run starts
  * without: one `run_logs` row per drop (`warn`; `info` when a cascade layer chose
@@ -440,7 +443,7 @@ export async function recordDroppedIntegrations(
         ...(entry.connectionLabel !== undefined ? { connectionLabel: entry.connectionLabel } : {}),
       },
       // A chosen absence, not a failure to start.
-      code === "integration_unbound" || entry.reason === "no_tools_selected" ? "info" : "warn",
+      CHOSEN_ABSENCES.has(code ?? entry.reason) ? "info" : "warn",
     );
   }
 }
