@@ -876,7 +876,8 @@ interface IntegrationActivation {
  * The activation of each integration of `packageIds` in the space, in one SELECT, by the rule
  * {@link isActiveHere} states for every package type: a `space_packages` row's `enabled` wins (a
  * deactivated system integration keeps an `enabled = false` row: the opt-out is sticky); without a
- * row, a system integration (`SYSTEM_INTEGRATIONS`) is active and any other is not. Beside it, the
+ * row, an integration bound to the runtime or offered `on_by_default` is active and any other is
+ * not. Beside it, the
  * provenance of the placement ({@link placementVia}), read off the same rows. Every requested id is
  * in the map, a package the catalogue does not hold included.
  */
