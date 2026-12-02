@@ -18,6 +18,7 @@ import { SidebarCredits } from "@/components/sidebar-credits";
 import { SidebarTips } from "@/components/sidebar-tips";
 import { useUnreadRunCount } from "@/hooks/use-run-reads";
 import { useUnreadCount } from "@/hooks/use-notifications";
+import { usePendingInvitationCount } from "@/hooks/use-invitations";
 import { useOverlayPath } from "@/lib/modal-route";
 import { useCanReach, useReachReady } from "@/hooks/use-can-reach";
 import { useOverviewMode } from "@/hooks/use-overview-mode";
@@ -261,10 +262,14 @@ function SidebarOpener({ className }: { className?: string }) {
   // The bell's own count (`NotificationBell`), only where the drawer holds the bell.
   const { data: notificationCount } = useUnreadCount({ spanning: overview });
   const unreadNotifications = isMobile ? (notificationCount ?? 0) : 0;
+  // The switcher's own count (`OrgSwitcher`), the sidebar's head.
+  const pendingInvitations = usePendingInvitationCount();
   let label = names ? t("nav.toggleSidebarIn", { current: names }) : t("nav.toggleSidebar");
   if (unreadRuns > 0) label = t("nav.toggleSidebarUnread", { label, count: unreadRuns });
   if (unreadNotifications > 0)
     label = t("nav.toggleSidebarNotifications", { label, count: unreadNotifications });
+  if (pendingInvitations > 0)
+    label = t("switcher.pendingInvitations", { label, count: pendingInvitations });
   return (
     <Button
       type="button"
@@ -280,7 +285,7 @@ function SidebarOpener({ className }: { className?: string }) {
     >
       <Menu className="size-5" aria-hidden="true" />
       <OrgSpaceTile ring="ring-canvas" />
-      {(unreadRuns > 0 || unreadNotifications > 0) && (
+      {(unreadRuns > 0 || unreadNotifications > 0 || pendingInvitations > 0) && (
         <span className="ring-canvas bg-destructive pointer-events-none absolute top-1 left-6 size-2 rounded-full ring-2" />
       )}
     </Button>

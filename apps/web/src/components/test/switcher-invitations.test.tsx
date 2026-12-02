@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * An account that already has an organization finds the invitations sent to its address in the
+ * switcher: a dot and a count on the closed control, a section under its organizations in the
+ * panel. Nothing is drawn, and for an unverified address nothing is read, when none waits.
+ */
+
+import { describe, expect, it, spyOn } from "bun:test";
+import { SidebarProvider } from "@appstrate/ui/components/sidebar";
+import { installFakeStorage } from "../../test/fake-storage.ts";
+import type { PendingInvitation } from "../../hooks/use-invitations.ts";
+
+installFakeStorage({
+  __APP_CONFIG__: { features: {}, trustedOrigins: [] },
+  location: { pathname: "/", origin: "http://localhost" },
+});
+
+const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { OrgSwitcher, SwitcherInvitations } = await import("../org-switcher.tsx");
+const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
+const { render } = await import("../../test/render.tsx");
+const { authStore } = await import("../../stores/auth-store.ts");
+
+await i18nReady;
+await i18n.changeLanguage("fr");
+
+const GLOBEX: PendingInvitation = {
+  token: "tok_globex",
+  org: { id: "org_globex", name: "Globex", icon: "emoji:🌍", color: null },
+  role: "admin",
+  inviter_name: "Ada Lovelace",
+};
+const INITECH: PendingInvitation = {
+  token: "tok_initech",
+  org: { id: "org_initech", name: "Initech", icon: null, color: null },
+  role: "guest",
+  inviter_name: null,
+};
+
+/** A member of Acme, in spc_a, with `invitations` already read (`undefined`: not read yet). */
+function client(invitations: PendingInvitation[] | undefined) {
+  const queryClient = memberSpaceClient([testSpace("spc_a", [])]);
+  if (invitations) {
+    queryClient.setQueryData(["get", "/api/me/invitations", {}], {
+      object: "list",
+      hasMore: false,
+      data: invitations,
+    });
+  }
+  return queryClient;
+}
+
+const trigger = (invitations: PendingInvitation[] | undefined) =>
+  renderInSpace(
+    <SidebarProvider>
+      <OrgSwitcher />
+    </SidebarProvider>,
+    { queryClient: client(invitations), overview: false },
+  );
+
+const section = (invitations: PendingInvitation[] | undefined, query = "") =>
+  renderInSpace(<SwitcherInvitations query={query} onJoined={() => {}} />, {
+    queryClient: client(invitations),
+    overview: false,
+  });
+
+describe("the closed switcher", () => {
+  it("carries a dot and counts the invitations in its accessible name", () => {
+    const html = trigger([GLOBEX, INITECH]);
+
+    expect(html).toContain("(actuel : Acme, Atelier), 2 invitations en attente");
+    expect(html).toContain("bg-destructive");
+  });
+
+  it("is unchanged when no invitation waits, read or not", () => {
+    for (const html of [trigger([]), trigger(undefined)]) {
+      expect(html).toContain('(actuel : Acme, Atelier)"');
+      expect(html).not.toContain("bg-destructive");
+    }
+  });
+});
+
+describe("the switcher's invitations", () => {
+  it("draws an invitation as its organization, the role offered and the way to join", () => {
+    const html = section([GLOBEX]);
+
+    expect(html).toContain("Invitations");
+    expect(html).toContain("🌍");
+    expect(html).toContain("Globex");
+    expect(html).toContain("Administrateur");
+    expect(html).toContain('title="Invitation de Ada Lovelace"');
+    expect(html).toContain('aria-label="Rejoindre Globex"');
+  });
+
+  it("lists each one, and names no inviter it does not know", () => {
+    const html = section([GLOBEX, INITECH]);
+
+    expect(html.match(/aria-label="Rejoindre /g)).toHaveLength(2);
+    expect(html).toContain("Invité");
+    expect(html.match(/title="Invitation de /g)).toHaveLength(1);
+  });
+
+  it("follows the panel's search, and draws nothing once it matches none", () => {
+    expect(section([GLOBEX, INITECH], "init")).not.toContain("Globex");
+    expect(section([GLOBEX, INITECH], "init")).toContain("Initech");
+    expect(section([GLOBEX, INITECH], "zzz")).toBe("");
+  });
+
+  it("draws nothing when no invitation waits, read or not", () => {
+    expect(section([])).toBe("");
+    expect(section(undefined)).toBe("");
+  });
+
+  it("reads nothing for an unverified address", () => {
+    const queryClient = client(undefined);
+    const spy = spyOn(authStore, "getInitialState").mockReturnValue({
+      ...authStore.getInitialState(),
+      user: { id: "u_1", email: "u@example.test", emailVerified: false },
+    });
+    try {
+      expect(render(<SwitcherInvitations query="" onJoined={() => {}} />, { queryClient })).toBe(
+        "",
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    const [query] = queryClient
+      .getQueryCache()
+      .findAll({ queryKey: ["get", "/api/me/invitations"] });
+    expect((query?.options as { enabled?: unknown }).enabled).toBe(false);
+  });
+});
