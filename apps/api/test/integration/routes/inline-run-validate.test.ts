@@ -322,7 +322,7 @@ describe("POST /api/runs/inline/validate", () => {
             type: "oauth2",
             authorizationEndpoint: "https://provider.example.com/authorize",
             tokenEndpoint: "https://provider.example.com/token",
-            defaultScopes: ["base"],
+            requiredScopes: ["base"],
             scopeCatalog: [
               { value: "base", label: "Base" },
               { value: "search.read", label: "Search" },
@@ -574,7 +574,7 @@ describe("POST /api/runs/inline/validate", () => {
               type: "oauth2",
               authorizationEndpoint: "https://provider.example.com/authorize",
               tokenEndpoint: "https://provider.example.com/token",
-              defaultScopes: ["base"],
+              requiredScopes: ["base"],
               scopeCatalog: [{ value: "base", label: "Base" }],
             },
           },

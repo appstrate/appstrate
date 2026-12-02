@@ -612,7 +612,12 @@ const authStatusSchema = {
       description:
         "The auth's `_meta[\"dev.appstrate/auth\"].required` (absent = false): whether the integration cannot serve a run without a credential on this auth. Unrelated to an agent's `integrations_configuration.<id>.required`.",
     },
-    scopes: { type: "array", items: { type: "string" } },
+    scopes: {
+      type: "array",
+      items: { type: "string" },
+      description:
+        "What a new connection of this auth requests when its kickoff sends no `scopes`: the auth's manifest `required_scopes` and the scopes of the integration's `default_tools`.",
+    },
     resource: {
       type: ["string", "null"],
       description:
@@ -855,7 +860,7 @@ const connectKickoffRelayProperties = {
     type: "array",
     items: { type: "string", pattern: SCOPE_TOKEN_RE.source },
     description:
-      "OAuth scopes to request, each one RFC 6749 §3.3 scope token (no space, quote or backslash). The auth's `default_scopes` is always requested and `scopes` widens it; omitted, the connection gets `default_scopes` alone. A reconnect also keeps what the target connection already holds. Forward `required_scopes` from a readiness `integrations.<id>` error verbatim. Each value must belong to the auth's `scope_catalog` when one is declared (400 `scope_not_in_catalog` otherwise).",
+      "OAuth scopes to request, each one RFC 6749 §3.3 scope token (no space, quote or backslash). The auth's manifest `required_scopes` is always requested and `scopes` widens it: an empty list requests the required ones alone. Omitted, a new connection also gets the scopes of the integration's `default_tools`. A reconnect also keeps what the target connection already holds. Forward `required_scopes` from a readiness `integrations.<id>` error verbatim. Each value must belong to the auth's `scope_catalog` when one is declared (400 `scope_not_in_catalog` otherwise).",
   },
   connection_id: {
     type: "string",

@@ -869,8 +869,7 @@ async function resolveAgentIntegrationPick(args: {
     scopesGranted: c.scopes_granted,
     needsReconnection: c.needs_reconnection,
   }));
-  // Ranked on the resolver's own scope selection, so a candidate's `missing_scopes` is the
-  // verdict's: an agent's `"*"`, written or inherited, is judged on the auth's `default_scopes`.
+  // Ranked on the resolver's own scope selection, so a candidate's `missing_scopes` is the verdict's.
   // Without a manifest nothing is judged: the listing order stands.
   const ranked = manifest
     ? rankByLeastPrivilege(requirement ?? { manifest, agentTools: [], agentScopes: [] }, scoped)

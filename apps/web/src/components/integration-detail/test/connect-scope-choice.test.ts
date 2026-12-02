@@ -5,11 +5,25 @@ import type {
   IntegrationManifestAuth,
   IntegrationManifestView,
 } from "../../../hooks/use-integrations";
-import { agentScopes, connectPopupInput, scopeChoiceFor } from "../connect-scope-choice";
+import {
+  agentScopes,
+  connectPopupInput,
+  initialSelection,
+  isToolIncluded,
+  missingScopes,
+  scopeChoiceFor,
+  tickedScopes,
+  toggleScope,
+  toggleSource,
+  toggleTool,
+  toolOptions,
+  toolSourceId,
+  type ScopeSelection,
+} from "../connect-scope-choice";
 
 const GOOGLE = {
   type: "oauth2",
-  default_scopes: ["openid", "gmail.readonly"],
+  required_scopes: ["openid", "gmail.readonly"],
   scope_catalog: [
     { value: "openid", label: "Identité" },
     { value: "gmail.readonly", label: "Lire les courriels" },
@@ -33,16 +47,16 @@ function choice() {
 }
 
 describe("scopeChoiceFor", () => {
-  it("splits the catalog into the default baseline and the rest", () => {
+  it("splits the catalog into the required baseline and the rest", () => {
     const c = choice();
     expect(c.baseline).toEqual(["openid", "gmail.readonly"]);
     expect(c.selectable.map((e) => e.value)).toEqual(["gmail.compose", "gmail.send"]);
   });
 
-  it("leaves out of the baseline a default that another default implies", () => {
+  it("leaves out of the baseline a required scope that another one implies", () => {
     const c = scopeChoiceFor({
       ...GOOGLE,
-      default_scopes: ["email", "userinfo.email", "gmail.readonly"],
+      required_scopes: ["email", "userinfo.email", "gmail.readonly"],
       scope_catalog: [
         { value: "email", label: "Adresse e-mail" },
         { value: "userinfo.email", label: "Adresse e-mail (Google)", implies: ["email"] },
@@ -63,12 +77,12 @@ describe("scopeChoiceFor", () => {
     expect(scopeChoiceFor(noCatalog as unknown as IntegrationManifestAuth)).toBeNull();
   });
 
-  it("offers no choice when every catalog scope is a default", () => {
-    const allDefaults = {
+  it("offers no choice when every catalog scope is required", () => {
+    const allRequired = {
       ...GOOGLE,
-      default_scopes: (GOOGLE.scope_catalog ?? []).map((e) => e.value),
+      required_scopes: (GOOGLE.scope_catalog ?? []).map((e) => e.value),
     };
-    expect(scopeChoiceFor(allDefaults as unknown as IntegrationManifestAuth)).toBeNull();
+    expect(scopeChoiceFor(allRequired as unknown as IntegrationManifestAuth)).toBeNull();
   });
 });
 
@@ -89,6 +103,12 @@ describe("agentScopes", () => {
     expect(scopesOf({ tools: ["read_email"] })).toEqual([]);
   });
 
+  it("ticks the scopes of the integration's default_tools for an agent that selects none", () => {
+    const inherited = { ...MANIFEST, default_tools: ["send_email"] } as IntegrationManifestView;
+    expect(agentScopes(choice(), inherited, "google", {})).toEqual(["gmail.send"]);
+    expect(scopesOf({})).toEqual([]);
+  });
+
   it("ticks nothing for an agent pinned to another auth", () => {
     const pinned = { auth_key: "pat", tools: ["send_email"], scopes: ["gmail.compose"] };
     expect(scopesOf(pinned)).toEqual([]);
@@ -102,8 +122,16 @@ describe("agentScopes", () => {
 describe("connectPopupInput", () => {
   const target = { packageId: "@acme/gmail", authKey: "google", choice: choice() };
 
-  it("sends no scopes when nothing is ticked: the baseline alone", () => {
+  it("sends an empty list when nothing is ticked: the baseline alone", () => {
     expect(connectPopupInput(target, [], false)).toEqual({
+      packageId: "@acme/gmail",
+      authKey: "google",
+      scopes: [],
+    });
+  });
+
+  it("sends no scopes without a choice: the integration's default connection", () => {
+    expect(connectPopupInput({ ...target, choice: null }, [], false)).toEqual({
       packageId: "@acme/gmail",
       authKey: "google",
     });
@@ -132,5 +160,127 @@ describe("connectPopupInput", () => {
       authKey: "google",
       forceAccountSelect: true,
     });
+  });
+});
+
+describe("toolOptions", () => {
+  const target = {
+    authKey: "google",
+    manifest: { ...MANIFEST, default_tools: ["send_email"] } as IntegrationManifestView,
+    choice: choice(),
+    tools: [
+      { name: "send_email", description: "Envoie un courriel" },
+      { name: "read_email" },
+      { name: "ping" },
+    ],
+  };
+
+  it("keeps the tools needing a selectable scope, and marks the default ones", () => {
+    // read_email needs only a baseline scope and ping none: neither is a choice.
+    expect(toolOptions(target)).toEqual([
+      {
+        name: "send_email",
+        description: "Envoie un courriel",
+        scopes: ["gmail.send"],
+        isDefault: true,
+      },
+    ]);
+  });
+});
+
+describe("initialSelection", () => {
+  const target = {
+    authKey: "google",
+    manifest: { ...MANIFEST, default_tools: ["send_email"] } as IntegrationManifestView,
+    choice: choice(),
+    tools: [{ name: "send_email" }, { name: "read_email" }, { name: "ping" }],
+  };
+
+  it("starts on the default tools, their scopes ticked", () => {
+    const start = initialSelection(target);
+    expect(start.sources.map((s) => s.id)).toEqual([toolSourceId("send_email")]);
+    expect(tickedScopes(start)).toEqual(["gmail.send"]);
+  });
+
+  it("ticks by hand a default scope no listed tool stands for", () => {
+    const start = initialSelection({ ...target, tools: [] });
+    expect(start).toEqual({ manual: ["gmail.send"], dropped: [], sources: [] });
+  });
+
+  it('starts every listed tool as a source when default_tools is "*"', () => {
+    const manifest = {
+      ...MANIFEST,
+      default_tools: "*",
+      tools_policy: {
+        ...MANIFEST.tools_policy,
+        draft_email: { required_scopes: { google: ["gmail.compose"] } },
+      },
+    } as unknown as IntegrationManifestView;
+    const start = initialSelection({
+      ...target,
+      manifest,
+      tools: [{ name: "send_email" }, { name: "draft_email" }, { name: "read_email" }],
+    });
+    expect(start.sources.map((s) => s.id)).toEqual([
+      toolSourceId("send_email"),
+      toolSourceId("draft_email"),
+    ]);
+    expect(tickedScopes(start).sort()).toEqual(["gmail.compose", "gmail.send"]);
+  });
+});
+
+describe("scope selection", () => {
+  const START: ScopeSelection = { manual: ["read"], dropped: [], sources: [] };
+  const WRITER = { id: "@acme/writer", label: "Rédaction", scopes: ["read", "write"] };
+  const CLEANER = { id: "@acme/cleaner", label: "Ménage", scopes: ["write", "delete"] };
+  const pick = (selection: ScopeSelection, ...sources: (typeof WRITER)[]) =>
+    sources.reduce(toggleSource, selection);
+
+  it("ticks what a chosen source needs, and unticks only what it alone brought on removal", () => {
+    const withWriter = pick(START, WRITER);
+    expect(tickedScopes(withWriter).sort()).toEqual(["read", "write"]);
+    expect(tickedScopes(pick(withWriter, WRITER))).toEqual(["read"]);
+  });
+
+  it("keeps a scope another chosen source still needs", () => {
+    const both = pick(START, WRITER, CLEANER);
+    expect(tickedScopes(pick(both, CLEANER)).sort()).toEqual(["read", "write"]);
+    expect(tickedScopes(pick(both, CLEANER, WRITER))).toEqual(["read"]);
+  });
+
+  it("lets a scope a source needs be unticked by hand, and names it as missing", () => {
+    const unticked = toggleScope(pick(START, WRITER), "write");
+    expect(tickedScopes(unticked)).toEqual(["read"]);
+    expect(missingScopes(unticked, WRITER.id)).toEqual(["write"]);
+    expect(missingScopes(toggleScope(unticked, "write"), WRITER.id)).toEqual([]);
+  });
+
+  it("hands a scope ticked from the start over to the source once unticked by hand", () => {
+    const unticked = toggleScope(pick(START, WRITER), "read");
+    expect(missingScopes(unticked, WRITER.id)).toEqual(["read"]);
+    expect(tickedScopes(pick(toggleScope(unticked, "read"), WRITER))).toEqual([]);
+  });
+
+  it("forgets a hand-unticked scope with the last source needing it", () => {
+    const removed = pick(toggleScope(pick(START, WRITER), "write"), WRITER);
+    expect(removed.dropped).toEqual([]);
+    expect(tickedScopes(toggleScope(removed, "write")).sort()).toEqual(["read", "write"]);
+  });
+
+  it("ticks again what a newly chosen source needs", () => {
+    const unticked = toggleScope(pick(START, WRITER), "write");
+    expect(tickedScopes(pick(unticked, CLEANER)).sort()).toEqual(["delete", "read", "write"]);
+  });
+
+  it("toggles a scope no source needs by hand alone", () => {
+    expect(tickedScopes(toggleScope(START, "delete")).sort()).toEqual(["delete", "read"]);
+    expect(tickedScopes(toggleScope(START, "read"))).toEqual([]);
+  });
+
+  it("says a tool left unticked is usable once its scopes are ticked", () => {
+    const tool = { name: "update", scopes: ["write"], isDefault: false };
+    expect(isToolIncluded(START, tool)).toBe(false);
+    expect(isToolIncluded(pick(START, WRITER), tool)).toBe(true);
+    expect(isToolIncluded(toggleTool(pick(START, WRITER), tool), tool)).toBe(false);
   });
 });

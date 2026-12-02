@@ -50,7 +50,7 @@ function integManifest(version: string, requiredScopes: string[]) {
         type: "oauth2",
         authorizationEndpoint: "https://auth.example.com/authorize",
         tokenEndpoint: "https://auth.example.com/token",
-        defaultScopes: ["read"],
+        requiredScopes: ["read"],
         scopeCatalog: [
           { value: "read", label: "Read" },
           { value: "write", label: "Write" },

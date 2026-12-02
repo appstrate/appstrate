@@ -512,7 +512,7 @@
             },
             "additionalProperties": {}
           },
-          "default_scopes": {
+          "required_scopes": {
             "type": "array",
             "items": {
               "type": "string"

@@ -20,7 +20,7 @@ import {
 const oauth = {
   type: "oauth2",
   token_endpoint_auth_method: "none",
-  default_scopes: [],
+  required_scopes: [],
   authorized_uris: ["https://mcp.acme.test/**"],
 };
 const proposal = {

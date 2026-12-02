@@ -145,9 +145,12 @@ export async function attachConnectOffers(params: {
             actor,
             packageId: target.integrationId,
             authKey: target.authKey,
-            ...(target.connectionId ? { connectionId: target.connectionId } : {}),
+            // A reconnect names its connection and no scopes; a fresh connect names its scopes,
+            // an empty list included (the required ones alone).
+            ...(target.connectionId
+              ? { connectionId: target.connectionId }
+              : { scopes: target.scopes }),
             delegated: policy.delegated,
-            scopes: target.scopes,
           }),
         );
         return {

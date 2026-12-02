@@ -996,7 +996,7 @@ a yanked version is still resolved, so delete it. System packages are skipped: t
 them.
 
 `0035` also prints three advisories, which never make it exit non-zero (#1913, #1923). `[scope]`:
-a `default_scopes`, `scope_catalog` or `tools_policy.*.required_scopes` entry that is not one RFC
+an `auths.*.required_scopes`, `scope_catalog` or `tools_policy.*.required_scopes` entry that is not one RFC
 6749 scope token (`findInvalidScopeTokens`); the manifest still loads and runs, and its next save
 is refused until the scope is fixed. `[default-tools]`: a `default_tools` entry the manifest
 does not expose (`findUnexposedDefaultTools`): `hidden_tools` lists it, or it is a connect tool or
@@ -1708,3 +1708,35 @@ Rollback: restore the `pg_dump`; merged models are deleted.
 | 0060 | not yet             | `org_settings.personal_space_role` (a preset key) moved into `organizations.personal_space_preset_role`, then the key removed (#2437) — **run after drizzle `0118` and BEFORE the app starts**: the release refuses to boot while an organization still holds the key; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                         | each organization printed with the column's new value, in one transaction rolled back on a dry run; a second `--apply` writes nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | 0061 | not yet             | stored chat tool parts brought to the current stamps: `output.actedSpaceIds` moved into `resultProviderMetadata.appstrate.actedSpaceIds` (merged, never overwriting), and the trailing `[turn budget]` text block of a tool result given its `_meta` marker (`turnBudgetNoteBlock`) — **display only, not a boot guard**: until it has run an old conversation loses the space badge of its calls and shows the budget note text in old results; `.ts`, dry run by default, `--apply` to commit                                                                                                                                                                                              | dry run prints `messages scanned`, `parts rewritten (actedSpaceIds)`, `dropped (malformed actedSpaceIds)`, `blocks marked (turn budget)` and `rows changed`; `--apply` commits per page, exits 1 unless none is left; a second run finds nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                             |
 | 0062 | not yet             | every model connection and organization model joined to a model configuration, duplicates merged, `personal_model_credentials` removed (#2451) — **run after drizzle `0119`, BEFORE the app starts** (boot guard); dry run by default                                                                                                                                                                                                                                                                                                                                                                                                                                                        | per-organization report; `--apply` exits 1 unless none is left. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 0063 | not yet             | `auths.<key>.default_scopes` renamed to `required_scopes` in the draft and the published manifests of every organization integration (#2499) — **run BEFORE the app starts** (boot guard); dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                                                                                                            | the dry run lists the rows per store; a second `--apply` rewrites none. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+
+## Detail — `default_scopes` becomes `required_scopes` (script `0063`)
+
+Nothing reads `auths.<key>.default_scopes` (#2499): the scopes every connection requests are the
+auth's `required_scopes`, and the manifest write paths refuse the old key
+(`findRetiredDefaultScopes`). `0063` renames the key in `packages.draft_manifest` and
+`package_versions.manifest` of every organization integration, so each connection keeps requesting
+what it requested. System packages ship migrated and are skipped.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0063-rename-default-scopes.ts` is the dry
+run (rolled back; it lists the rows it would rewrite); `--apply` commits, in one transaction. Run
+it in the release window, after the image is installed and BEFORE the app starts: the release
+refuses to boot while a stored manifest still carries the key (`PENDING_DATA_SCRIPTS`).
+
+- The list is added to the `required_scopes` the auth already declares, if any; a `default_scopes`
+  that is empty or not a list is dropped.
+- A rewritten draft's `lock_version` is incremented, so an editor tab opened before the window
+  saves against a stale `If-Match` and is refused.
+- The archive of a published version is not rewritten: restore and fork read
+  `package_versions.manifest`. An archive exported before this release and imported again is
+  refused until the key is renamed in its manifest.
+- Re-running it is a no-op.
+
+A connection requested for no agent keeps asking for what it asked. What an AGENT requires
+changes with the release, script or not: an agent selecting `tools: "*"` requires the scopes of
+every `tools_policy` entry (it required the auth's `default_scopes`), and an agent inheriting
+`default_tools` requires those tools' scopes (it required none). A connection that covered such an
+agent may answer `insufficient_scopes` at its next run; reconnecting it with the scopes the
+refusal names clears it. To narrow consent, move the scopes that only some tools need from
+`required_scopes` to `tools_policy.<tool>.required_scopes.<auth>` (`tools_policy.api_call…` for an
+`api_call`), and publish a new version.

@@ -25,7 +25,9 @@ import {
 } from "@appstrate/afps-shared/connection-variables";
 import {
   acquiresByConnectLogin,
+  authRequiredScopes,
   getRemoteSource,
+  scopesContributedByTools,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
 import { egressFetchImpl, isBlockedEgressUrl } from "../lib/egress-host-guard.ts";
@@ -326,6 +328,7 @@ export async function ensureIntegrationOAuthClient(
     scope,
     packageId,
     authKey,
+    manifest,
     auth,
     { ...discovered, issuer: discovered.issuer },
     {
@@ -460,6 +463,7 @@ async function ensurePerConnectionOAuthClient(
     scope,
     packageId,
     authKey,
+    manifest,
     auth,
     { ...endpoints, issuer },
     {
@@ -484,6 +488,7 @@ async function provisionClient(
   scope: SpaceScope,
   packageId: string,
   authKey: string,
+  manifest: IntegrationManifest,
   auth: AfpsManifestAuth,
   metadata: ServerMetadata & { issuer: string },
   connect: Omit<ResolvedOAuthConnect, "spaceClients" | "orgClients" | "authorizationServer">,
@@ -517,6 +522,7 @@ async function provisionClient(
     { orgId: scope.orgId },
     packageId,
     authKey,
+    manifest,
     auth,
     metadata,
     chosenPerConnection,
@@ -559,6 +565,7 @@ async function registerAutoProvisionedClient(
   org: OrgScope,
   packageId: string,
   authKey: string,
+  manifest: IntegrationManifest,
   auth: AfpsManifestAuth,
   metadata: ServerMetadata & { issuer: string },
   chosenPerConnection: boolean,
@@ -618,7 +625,18 @@ async function registerAutoProvisionedClient(
     const grantTypes = metadata.grantTypesSupported?.includes("refresh_token")
       ? ["authorization_code", "refresh_token"]
       : ["authorization_code"];
-    const scopes = withOfflineAccess(auth.default_scopes ?? [], metadata.scopesSupported);
+    // What the client may ever request (RFC 7591 §2 `scope`), not one connection's: the required
+    // scopes, the catalog and every tool's.
+    const scopes = withOfflineAccess(
+      [
+        ...new Set([
+          ...authRequiredScopes(manifest, authKey),
+          ...(auth.scope_catalog ?? []).map((entry) => entry.value),
+          ...scopesContributedByTools({ manifest, authKey, agentTools: "*" }),
+        ]),
+      ],
+      metadata.scopesSupported,
+    );
     const registration = await registerDynamicClient({
       registrationEndpoint,
       redirectUri,

@@ -88,7 +88,7 @@ function gmailManifest(name = "@official/gmail"): IntegrationManifest {
         type: "oauth2",
         authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
         token_endpoint: "https://oauth2.googleapis.com/token",
-        default_scopes: ["openid", "email"],
+        required_scopes: ["openid", "email"],
         authorized_uris: ["https://www.googleapis.com/**"],
         delivery: {
           http: {
@@ -131,7 +131,7 @@ function remoteMcpManifest(name = "@myorg/remote-mcp"): IntegrationManifest {
         // Public client (PKCE, no secret) — the MCP-spec norm that marks this
         // auth as client-auto-provisioned (CIMD/DCR).
         token_endpoint_auth_method: "none",
-        default_scopes: ["read", "write"],
+        required_scopes: ["read", "write"],
         authorized_uris: ["https://mcp.invalid/**"],
         delivery: {
           http: {
@@ -529,7 +529,7 @@ describe("GET /api/integrations/:packageId", () => {
           authorization_endpoint: "https://mcp.invalid/oauth/authorize",
           token_endpoint: "https://mcp.invalid/oauth/token",
           token_endpoint_auth_method: "client_secret_post",
-          default_scopes: ["read"],
+          required_scopes: ["read"],
           authorized_uris: ["https://mcp.invalid/**"],
           delivery: {
             http: {

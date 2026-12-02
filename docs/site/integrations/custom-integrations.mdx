@@ -76,7 +76,7 @@ Add the endpoints and the scope catalogue. Excerpt of the Slack integration mani
     "authorization_endpoint": "https://slack.com/oauth/v2/authorize",
     "token_endpoint": "https://slack.com/api/oauth.v2.access",
     "token_endpoint_auth_method": "client_secret_post",
-    "default_scopes": ["channels:read", "users:read"],
+    "required_scopes": ["users:read"],
     "scope_catalog": [
       { "value": "channels:read", "label": "View channels" },
       { "value": "users:read", "label": "View users" },
@@ -99,7 +99,7 @@ Add the endpoints and the scope catalogue. Excerpt of the Slack integration mani
 Points that matter:
 
 - Discovery is optional. Set `issuer` to let the platform discover endpoints, or give them explicitly as above.
-- `scope_catalog` lists the scopes the provider offers. Entries can declare `implies` (a broad scope that satisfies narrower ones). Default scopes and tool scopes must belong to it.
+- `scope_catalog` lists the scopes the provider offers. Entries can declare `implies` (a broad scope that satisfies narrower ones). `required_scopes` (scopes every connection requests, typically identity and refresh) and tool scopes must belong to it. A tool declares the scopes it needs in `tools_policy.{tool}.required_scopes`, `api_call` included.
 - `scope_separator` defaults to a space. Some providers use a comma, for example Slack, Pinterest and Linear.
 - `identity_claims` maps the provider's user payload to an `account_id` (for example `"account_id": "$.email"`), which labels the connection and tells two accounts of the same service apart. Keys must be snake_case, and the platform refuses a manifest that uses another spelling. Without `account_id`, connections fall back to `Connexion 1`, `Connexion 2`.
 - `callback_url_hint` and `setup_guide` give the admin the steps shown when they register the OAuth app. Use the `{{callback_url}}` placeholder for the redirect URI.
@@ -334,7 +334,7 @@ In the dashboard, **New integration** on the **Integrations** page (with `integr
   The guided creation from an MCP server URL is not yet in the latest release.
 </Callout>
 
-**From an MCP URL** is the guided route for a hosted MCP server. Paste the address and choose **Continue**: Appstrate probes the server (`POST /api/integrations/discover`) and proposes a name, an identifier, an icon and how an account connects, each line marked as detected or suggested, and lists the integrations already available at the same address. **Create** saves a draft and activates it in the space, without publishing. You then connect an account, choose how the server's tools reach agents and publish. The wizard declares no tool: declaring a tool trusts it by name for good, so it would bypass the review. Choose **Review each tool in each space** (the default; each space approves the tools the server lists, see [Remote Tool Approvals](/integrations/remote-tool-approvals)) or **Trust every tool of this server** (`allow_undeclared_tools: true`). Right after the publish Appstrate reads the server's tools into the tool snapshot, through your account. **Use in an agent** then opens agent creation with the integration ticked. A server that needs no credential skips the connection step, and an integration whose first version is not published yet offers **Finish setup** on its page. The connection carries the auth's `default_scopes`; the author can still declare a per-tool `required_scopes` in the editor. **Continue with manual configuration** at the review step hands the proposal to the editor.
+**From an MCP URL** is the guided route for a hosted MCP server. Paste the address and choose **Continue**: Appstrate probes the server (`POST /api/integrations/discover`) and proposes a name, an identifier, an icon and how an account connects, each line marked as detected or suggested, and lists the integrations already available at the same address. **Create** saves a draft and activates it in the space, without publishing. You then connect an account, choose how the server's tools reach agents and publish. The wizard declares no tool: declaring a tool trusts it by name for good, so it would bypass the review. Choose **Review each tool in each space** (the default; each space approves the tools the server lists, see [Remote Tool Approvals](/integrations/remote-tool-approvals)) or **Trust every tool of this server** (`allow_undeclared_tools: true`). Right after the publish Appstrate reads the server's tools into the tool snapshot, through your account. **Use in an agent** then opens agent creation with the integration ticked. A server that needs no credential skips the connection step, and an integration whose first version is not published yet offers **Finish setup** on its page. The connection requests the auth's `required_scopes`; the author can still declare a per-tool `required_scopes` in the editor. **Continue with manual configuration** at the review step hands the proposal to the editor.
 
 **Create manually** is a short form (a name and the MCP server URL). Authentication and tools are set afterwards in the integration's settings.
 

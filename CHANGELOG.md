@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Operators
+
+Upgrading needs one data script the boot waits for (`PENDING_DATA_SCRIPTS`), so the platform must stay stopped until it has run. A stored manifest that still carries `default_scopes` makes the release refuse to boot. In order, the script as a dry run first, then `--apply` (`scripts/migration/README.md`):
+
+1. Drain the runs, stop the platform, take a `pg_dump` and verify it.
+2. Run `0063-rename-default-scopes.ts`, which renames `default_scopes` to `required_scopes` in every stored organization integration manifest, drafts and published versions.
+3. Start the platform.
+
+### Upgrade and client changes
+
+- **BREAKING** for integration authors: `auths.<key>.default_scopes` is removed from AFPS integration manifests (`@afps-spec/schema` 0.14.0) and replaced by `auths.<key>.required_scopes`, the scopes every connection on that auth always requests (identity such as `openid` and `email`, refresh such as `offline_access`). The scopes of a connection are the auth's `required_scopes`, the scopes of the selected tools and the agent's `scopes`. `api_call` declares its scopes like any other tool, in `tools_policy.api_call.required_scopes.<authKey>` (`api_call__<authKey>` on a multi-auth integration). Tools inherited from `default_tools` and the wildcard `tools: "*"` (every `tools_policy` entry) contribute their scopes exactly like a written list. A connect kickoff that sends no `scopes` gets `required_scopes` plus the scopes of the integration's `default_tools`, one that sends a list (empty included) gets `required_scopes` plus that list, and a reconnect keeps what the connection already holds. A `not_connected` or `insufficient_scopes` readiness item on an `oauth2` auth carries `required_scopes`, empty when the agent's selection needs none; a `needs_reconnection` item carries none. A connection that covered an agent selecting `tools: "*"` or inheriting `default_tools` may answer `insufficient_scopes` at its next run, as those selections now require their tools' scopes; reconnecting it with the scopes the refusal names clears it. The rule that `allow_undeclared_tools` needs a wildcard-usable auth (non-OAuth, or OAuth with non-empty `default_scopes`) is removed. Every write path (create, draft save, import, fork, publish) refuses a manifest that still carries `default_scopes`; reads ignore the key. The system integrations are migrated and patch-bumped. `@appstrate/github-git` no longer requests `repo` on every connection: a new connection asks for `read:user` and `public_repo`, and private repositories need `repo` ticked at connect or listed in the agent's `scopes`; existing connections keep what they hold. Data script `0063-rename-default-scopes.ts` renames the field in every stored organization integration manifest, drafts and published versions (#2499).
+
 ## [1.0.0-beta.73] - 2026-12-01
 
 ### Operators

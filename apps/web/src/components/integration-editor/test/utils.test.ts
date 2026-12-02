@@ -10,7 +10,6 @@ import {
   getToolsPolicy,
   emptyAuth,
   isRemoteSourceUrl,
-  isWildcardUsable,
   setAllowUndeclaredTools,
   setAuths,
   setSource,
@@ -237,7 +236,7 @@ describe("integration-editor auths", () => {
       type: "oauth2" as const,
       authorizationEndpoint: "https://x.test/authorize",
       tokenEndpoint: "https://x.test/token",
-      defaultScopes: ["read"],
+      requiredScopes: ["read"],
       scopeCatalog: [{ value: "read", label: "Read" }],
       credentialFields: [],
     };
@@ -249,7 +248,7 @@ describe("integration-editor auths", () => {
 
     const back = getAuths(m)[0]!;
     expect(back.type).toBe("oauth2");
-    expect(back.defaultScopes).toEqual(["read"]);
+    expect(back.requiredScopes).toEqual(["read"]);
     expect(back.scopeCatalog[0]!.value).toBe("read");
   });
 
@@ -270,7 +269,7 @@ describe("integration-editor auths", () => {
           identity_claims: { email: "$.email" },
           token_endpoint_auth_method: "client_secret_post",
           scope_catalog: [{ value: "read", label: "Read", implies: [] }],
-          default_scopes: ["read"],
+          required_scopes: ["read"],
           delivery: {
             http: { in: "header", name: "Authorization", value: "{$credential.access_token}" },
           },
@@ -431,22 +430,5 @@ describe("integration-editor allow_undeclared_tools (§7.8)", () => {
 
     const disabled = setAllowUndeclaredTools(enabled, false);
     expect(disabled).not.toHaveProperty("allow_undeclared_tools");
-  });
-});
-
-describe("isWildcardUsable", () => {
-  it("is usable with no auths (unauthenticated integration)", () => {
-    expect(isWildcardUsable([])).toBe(true);
-  });
-  it("is not usable with only an oauth2 auth lacking default scopes", () => {
-    expect(isWildcardUsable([{ ...emptyAuth("a"), type: "oauth2", defaultScopes: [] }])).toBe(
-      false,
-    );
-  });
-  it("is usable with oauth2 default scopes or a non-oauth2 auth", () => {
-    expect(isWildcardUsable([{ ...emptyAuth("a"), type: "oauth2", defaultScopes: ["x"] }])).toBe(
-      true,
-    );
-    expect(isWildcardUsable([{ ...emptyAuth("a"), type: "api_key" }])).toBe(true);
   });
 });

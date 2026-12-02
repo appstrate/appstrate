@@ -395,7 +395,7 @@ describe("mcp run_and_wait — connection_overrides", () => {
           type: "oauth2",
           authorizationEndpoint: "https://provider.example.com/authorize",
           tokenEndpoint: "https://provider.example.com/token",
-          defaultScopes: ["base"],
+          requiredScopes: ["base"],
         },
       },
       tools_policy: { search: { required_scopes: { primary: ["search.read"] } } },

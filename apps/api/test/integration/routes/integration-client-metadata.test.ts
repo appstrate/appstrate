@@ -306,7 +306,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
         [AUTH_KEY]: {
           type: "oauth2",
           tokenEndpointAuthMethod: opts.method ?? "none",
-          defaultScopes: ["read"],
+          requiredScopes: ["read"],
           codeChallengeMethodsSupported: ["S256"],
           ...(opts.declaresIssuer ? { issuer: meta.base } : {}),
           ...(opts.tokenEndpoint ? { tokenEndpoint: opts.tokenEndpoint } : {}),

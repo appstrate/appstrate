@@ -734,7 +734,7 @@ const L1_TOOLS_POLICY: ConformanceCase = {
             { value: "read", label: "Read" },
             { value: "write", label: "Write" },
           ],
-          default_scopes: ["read"],
+          required_scopes: ["read"],
           delivery: {
             http: {
               in: "header",

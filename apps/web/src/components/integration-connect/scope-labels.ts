@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { expandScopesGranted, type IntegrationManifest } from "@appstrate/core/integration";
+import {
+  defaultConnectionScopes,
+  expandScopesGranted,
+  type IntegrationManifest,
+} from "@appstrate/core/integration";
 
 const SUMMARY_MAX = 2;
 
@@ -26,7 +30,7 @@ export function summarizeScopes(
   scopes: readonly string[],
 ): string | null {
   const auth = manifest?.auths?.[authKey];
-  const defaults = auth?.default_scopes ?? [];
+  const defaults = manifest ? defaultConnectionScopes(manifest, authKey) : [];
   const catalog = auth?.scope_catalog ?? [];
   const declared = catalog.length
     ? scopes.filter((s) => catalog.some((entry) => entry.value === s))

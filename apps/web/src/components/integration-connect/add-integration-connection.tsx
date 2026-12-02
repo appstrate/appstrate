@@ -72,6 +72,7 @@ export function AddIntegrationConnection(props: AddProps) {
           authKey={asked.auth_key}
           manifest={detail.manifest}
           choice={choice}
+          tools={detail.tool_catalog ?? []}
           forceAccountSelect={forceAccountSelect(asked)}
         />
       )}

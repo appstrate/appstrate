@@ -217,6 +217,30 @@ describe("handleImportBundle — integration packages", () => {
     expect(rows).toEqual([]);
   });
 
+  it("refuses a dependency carrying default_scopes before writing any package", async () => {
+    const root = await readOrBuildBundle(
+      buildIntegrationAfps({ manifest: validManifest() }),
+      scope,
+    );
+    const legacy = validManifest({ name: "@other/legacy" });
+    for (const auth of Object.values(legacy.auths as Record<string, Record<string, unknown>>)) {
+      auth.default_scopes = ["read"];
+    }
+    const dep = await readOrBuildBundle(buildIntegrationAfps({ manifest: legacy }), scope);
+    const bundle = { ...root, packages: new Map([...root.packages, ...dep.packages]) };
+    const err = await handleImportBundle(
+      writeBundleToBuffer(bundle),
+      scope,
+      ctx.user.id,
+      noAuthorize,
+      noShare,
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(400);
+    expect((err as ApiError).message).toContain("@other/legacy@1.0.0");
+    expect(await db.select({ id: packages.id }).from(packages)).toEqual([]);
+  });
+
   it("re-import is idempotent and returns `reused`", async () => {
     const afps = buildIntegrationAfps({ manifest: validManifest() });
     await handleImportBundle(afps, scope, ctx.user.id, noAuthorize, noShare);

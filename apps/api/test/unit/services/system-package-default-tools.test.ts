@@ -10,8 +10,9 @@
  *
  * Three invariants, judged offline with the platform's own resolvers: the
  * default is named and non-empty, each default is a tool the integration
- * exposes, and each is within the auth's default scopes. A default may name
- * fewer tools than the integration exposes.
+ * exposes, and every scope a manifest requires (an auth's `required_scopes`,
+ * a tool's `tools_policy.*.required_scopes`) is one its auth's `scope_catalog`
+ * declares. A default may name fewer tools than the integration exposes.
  */
 
 import { describe, it, expect, beforeAll } from "bun:test";
@@ -26,7 +27,6 @@ import {
   getLocalServer,
   resolveEffectiveToolSelection,
   resolveIntegrationToolCatalog,
-  scopesNotCovered,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
 
@@ -126,27 +126,30 @@ describe("system-package default_tools", () => {
     expect(offenders).toEqual([]);
   });
 
-  // Readiness infers scopes from the agent's own selection, never from inherited
-  // defaults, so a default outside `default_scopes` fails upstream at call time.
-  it("keeps every default tool within the auth's default scopes", () => {
+  // A scope outside the catalog is refused by the connect kickoff (`scope_not_in_catalog`), so a
+  // default connection, or an agent selecting the tool, could never be connected.
+  it("requires only scopes the auth's scope_catalog declares", () => {
     const offenders: string[] = [];
     let judged = 0;
     for (const pkg of callable) {
-      for (const tool of namedDefaults(pkg.manifest)) {
-        const required = pkg.manifest.tools_policy?.[tool]?.required_scopes;
-        if (!required) continue;
-        for (const [authKey, scopes] of Object.entries(required)) {
-          judged++;
-          const uncovered = scopesNotCovered(
-            scopes,
-            pkg.manifest.auths?.[authKey]?.default_scopes ?? [],
-            pkg.manifest,
-            authKey,
-          );
-          if (uncovered.length > 0) {
-            offenders.push(
-              `${pkg.packageId}: ${tool} needs ${uncovered.join(", ")} outside auths.${authKey}.default_scopes`,
-            );
+      for (const [authKey, auth] of Object.entries(pkg.manifest.auths ?? {})) {
+        if (auth.type !== "oauth2" || !auth.scope_catalog?.length) continue;
+        const catalog = new Set(auth.scope_catalog.map((entry) => entry.value));
+        const required: [string, readonly string[]][] = [
+          [`auths.${authKey}.required_scopes`, auth.required_scopes ?? []],
+          ...Object.entries(pkg.manifest.tools_policy ?? {}).map(
+            ([tool, policy]): [string, readonly string[]] => [
+              `tools_policy.${tool}.required_scopes.${authKey}`,
+              policy.required_scopes?.[authKey] ?? [],
+            ],
+          ),
+        ];
+        for (const [where, scopes] of required) {
+          for (const scope of scopes) {
+            judged++;
+            if (!catalog.has(scope)) {
+              offenders.push(`${pkg.packageId}: ${where} names ${scope}, not in the catalog`);
+            }
           }
         }
       }

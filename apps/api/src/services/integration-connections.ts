@@ -133,6 +133,7 @@ import { dedupeLabel } from "@appstrate/core/dedupe-label";
 import type { Actor, AuthorizationServerBinding, ResolvedOAuthClient } from "@appstrate/connect";
 import {
   appstrateAuthRequired,
+  defaultConnectionScopes,
   PLACEHOLDER_ACCOUNT_ID,
   displayAccountId,
   allowsUndeclaredTools,
@@ -3726,7 +3727,7 @@ export async function getIntegrationAuthStatuses(
       auth_key: key,
       type: auth.type,
       required: appstrateAuthRequired(auth),
-      scopes: auth.default_scopes ?? [],
+      scopes: defaultConnectionScopes(manifest, key),
       resource,
       connections: keyConnections,
       // Usable connections, shared ones included (`listIntegrationConnections`): under
