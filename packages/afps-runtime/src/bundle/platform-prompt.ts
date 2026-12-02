@@ -70,6 +70,7 @@ export interface PlatformPromptSchema {
 export const UNAVAILABLE_INTEGRATION_REASONS = {
   unbound: "no connection is bound to this run",
   not_active: "it is switched off",
+  no_tools_selected: "this agent selects none of its tools",
   not_found: "its package does not exist",
   not_integration: "the declared package is not an integration",
   invalid_manifest: "its manifest is invalid",
