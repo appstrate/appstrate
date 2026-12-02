@@ -90,26 +90,13 @@ export function ConnectScopesForm({
 
   const option = (entry: (typeof choice.selectable)[number]) => {
     const id = `${formId}-${entry.value}`;
-    const isTicked = ticked.includes(entry.value);
-    const agents = selection.agents.filter((a) => isTicked && a.scopes.includes(entry.value));
     return (
       <CheckboxField
         key={entry.value}
         id={id}
         label={<span title={entry.value}>{entry.label}</span>}
-        description={
-          agents.length > 0 ? (
-            <>
-              {entry.description && `${entry.description} · `}
-              {t("integration.auth.scopeChoice.forAgents", {
-                agents: agents.map((a) => a.name).join(", "),
-              })}
-            </>
-          ) : (
-            entry.description
-          )
-        }
-        checked={isTicked}
+        description={entry.description}
+        checked={ticked.includes(entry.value)}
         onCheckedChange={() => setSelection((prev) => toggleScope(prev, entry.value))}
         data-testid={id}
       />

@@ -1,25 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, TriangleAlert, X } from "lucide-react";
+import { useQueries } from "@tanstack/react-query";
+import { TriangleAlert } from "lucide-react";
 import { packageSightPermissions } from "@appstrate/core/permissions";
 import type { ConsumingAgentSummary } from "@appstrate/shared-types";
-import { Badge } from "@appstrate/ui/components/badge";
-import { Button } from "@appstrate/ui/components/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuCheckboxItem,
-  DropdownMenuTrigger,
-} from "@appstrate/ui/components/dropdown-menu";
+import { Separator } from "@appstrate/ui/components/separator";
+import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { useAgentsConsumingIntegration } from "../../hooks/use-integrations";
 import { packageDetailQueryOptions } from "../../hooks/use-packages";
 import { useCurrentOrgId } from "../../hooks/use-org";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { usePermissions } from "../../hooks/use-permissions";
-import { errorMessage, toastError } from "../../lib/mutation-error";
+import { errorMessage } from "../../lib/mutation-error";
 import {
   addAgent,
   agentScopes,
@@ -30,10 +23,22 @@ import {
 } from "./connect-scope-choice";
 import { TextSkeleton } from "../loading-skeletons";
 
+/** One agent of the list: what it needs on this auth once its declaration is read. */
+interface AgentRow {
+  id: string;
+  name: string;
+  /** Labels of the selectable scopes it needs; absent while loading or on a failed read. */
+  needs?: string[];
+  error?: unknown;
+  checked: boolean;
+  /** Labels of the scopes it needs that were unticked by hand. */
+  missing: string[];
+}
+
 /**
- * The agents of the space the checklist is filled for. Choosing one ticks the scopes it needs
- * on this auth, read from its `integrations_configuration`; removing it unticks what it alone
- * brought. The connection is not pinned to any of them.
+ * The agents of the space the checklist can be filled for, each with the scopes it needs on
+ * this auth, read from its `integrations_configuration`. Ticking one ticks those scopes;
+ * unticking it unticks what it alone brought. The connection is not pinned to any of them.
  */
 export function AgentQuickFill({
   selection,
@@ -45,144 +50,121 @@ export function AgentQuickFill({
   onChange: (update: (prev: ScopeSelection) => ScopeSelection) => void;
   scopeLabel: (scope: string) => string;
 }) {
-  const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
   const { can } = usePermissions();
   const canSeeAgents = packageSightPermissions("agent").some(can);
   const list = useAgentsConsumingIntegration(canSeeAgents ? target.packageId : undefined);
-  const [picking, setPicking] = useState(false);
+  const agents = list.data ?? [];
+  const details = useQueries({
+    queries: agents.map((a) =>
+      packageDetailQueryOptions("agent", { orgId, spaceId }, a.agent_package_id),
+    ),
+  });
 
-  const add = async ({ agent_package_id: id, display_name: name }: ConsumingAgentSummary) => {
-    setPicking(true);
-    try {
-      const agent = await qc.ensureQueryData(
-        packageDetailQueryOptions("agent", { orgId, spaceId }, id),
-      );
-      const entry = agent.dependencies.integrations.find((i) => i.id === target.packageId);
-      const scopes = entry
-        ? agentScopes(target.choice, target.manifest, target.authKey, entry)
-        : [];
-      onChange((prev) => addAgent(prev, { id, name, scopes }));
-    } catch (err) {
-      toastError(err);
-    } finally {
-      setPicking(false);
-    }
+  const scopesOf = (index: number): string[] | undefined => {
+    const detail = details[index]?.data;
+    if (!detail) return undefined;
+    const entry = detail.dependencies.integrations.find((i) => i.id === target.packageId);
+    return entry ? agentScopes(target.choice, target.manifest, target.authKey, entry) : [];
   };
 
+  const rows = agents.map((a, index): AgentRow => {
+    const chosen = selection.agents.find((s) => s.id === a.agent_package_id);
+    return {
+      id: a.agent_package_id,
+      name: a.display_name,
+      needs: scopesOf(index)?.map(scopeLabel),
+      error: details[index]?.error ?? undefined,
+      checked: chosen !== undefined,
+      missing: chosen ? missingScopes(selection, chosen).map(scopeLabel) : [],
+    };
+  });
+
   return (
-    <AgentQuickFillMenu
+    <AgentQuickFillList
       authKey={target.authKey}
       list={list}
-      picking={picking}
-      selected={selection.agents.map((agent) => ({
-        id: agent.id,
-        name: agent.name,
-        missing: missingScopes(selection, agent).map(scopeLabel),
-      }))}
-      onAdd={(agent) => void add(agent)}
-      onRemove={(id) => onChange((prev) => removeAgent(prev, id))}
+      rows={rows}
+      onToggle={(id) => {
+        const index = agents.findIndex((a) => a.agent_package_id === id);
+        const scopes = scopesOf(index);
+        const agent: ConsumingAgentSummary | undefined = agents[index];
+        if (!agent || !scopes) return;
+        onChange((prev) =>
+          prev.agents.some((s) => s.id === id)
+            ? removeAgent(prev, id)
+            : addAgent(prev, { id, name: agent.display_name, scopes }),
+        );
+      }}
     />
   );
 }
 
-/** The quick-fill's view: the chosen agents as removable chips, then the menu to choose from. */
-export function AgentQuickFillMenu({
+/** The quick-fill's view: one checkbox per agent, saying what it needs or what it is missing. */
+export function AgentQuickFillList({
   authKey,
   list,
-  picking,
-  selected,
-  onAdd,
-  onRemove,
+  rows,
+  onToggle,
 }: {
   authKey: string;
-  list: { data?: readonly ConsumingAgentSummary[]; isLoading: boolean; error: unknown };
-  picking: boolean;
-  selected: { id: string; name: string; missing: string[] }[];
-  onAdd: (agent: ConsumingAgentSummary) => void;
-  onRemove: (agentId: string) => void;
+  list: { isLoading: boolean; error: unknown };
+  rows: AgentRow[];
+  onToggle: (agentId: string) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const agents = list.data ?? [];
-  if (!list.isLoading && !list.error && agents.length === 0) return null;
+  if (!list.isLoading && !list.error && rows.length === 0) return null;
   const id = `connect-scopes-agent-${authKey}`;
-  const isSelected = (agentId: string) => selected.some((a) => a.id === agentId);
 
   return (
-    <div className="flex flex-col gap-1">
-      {list.isLoading ? (
-        <TextSkeleton lines={1} />
-      ) : list.error ? (
-        <p className="text-destructive text-xs" data-testid={`${id}-error`}>
-          {errorMessage(list.error)}
-        </p>
-      ) : (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {selected.map((agent) => (
-            <Badge
-              key={agent.id}
-              variant={agent.missing.length > 0 ? "warning" : "secondary"}
-              className="gap-1"
-              data-testid={`${id}-chip-${agent.id}`}
-            >
-              {agent.missing.length > 0 && <TriangleAlert className="size-3" aria-hidden />}
-              {agent.name}
-              <button
-                type="button"
-                className="hover:bg-foreground/10 relative -mr-1 rounded-full p-0.5 after:absolute after:-inset-2"
-                aria-label={t("integration.auth.scopeChoice.removeAgent", { agent: agent.name })}
-                onClick={() => onRemove(agent.id)}
-              >
-                <X className="size-3" aria-hidden />
-              </button>
-            </Badge>
-          ))}
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className={selected.length === 0 ? "-ml-2" : undefined}
-                  disabled={picking}
-                  data-testid={id}
-                />
-              }
-            >
-              {t("integration.auth.scopeChoice.fillForAgent")}
-              <ChevronDown className="ml-1" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              {agents.map((a) => (
-                <DropdownMenuCheckboxItem
-                  key={a.agent_package_id}
-                  checked={isSelected(a.agent_package_id)}
-                  onCheckedChange={(checked) => (checked ? onAdd(a) : onRemove(a.agent_package_id))}
-                >
-                  {a.display_name}
-                </DropdownMenuCheckboxItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      )}
-      {selected
-        .filter((agent) => agent.missing.length > 0)
-        .map((agent) => (
-          <p
-            key={agent.id}
-            className="text-muted-foreground text-xs"
-            role="status"
-            data-testid={`${id}-missing-${agent.id}`}
-          >
-            {t("integration.auth.scopeChoice.agentMissing", {
-              agent: agent.name,
-              scopes: agent.missing.join(", "),
-            })}
+    <>
+      <Separator />
+      <fieldset className="flex min-w-0 flex-col gap-2" data-testid={id}>
+        <legend className="mb-2 text-xs font-medium">
+          {t("integration.auth.scopeChoice.groupAgents")}
+        </legend>
+        {list.isLoading ? (
+          <TextSkeleton lines={2} />
+        ) : list.error ? (
+          <p className="text-destructive text-xs" data-testid={`${id}-error`}>
+            {errorMessage(list.error)}
           </p>
-        ))}
-    </div>
+        ) : (
+          rows.map((row) => (
+            <CheckboxField
+              key={row.id}
+              id={`${id}-${row.id}`}
+              label={row.name}
+              description={<AgentNeeds row={row} testId={`${id}-${row.id}`} />}
+              checked={row.checked}
+              disabled={!row.needs}
+              onCheckedChange={() => onToggle(row.id)}
+              data-testid={`${id}-${row.id}`}
+            />
+          ))
+        )}
+      </fieldset>
+    </>
   );
+}
+
+function AgentNeeds({ row, testId }: { row: AgentRow; testId: string }) {
+  const { t } = useTranslation("settings");
+  if (row.error) return <span className="text-destructive">{errorMessage(row.error)}</span>;
+  if (!row.needs) return null;
+  if (row.missing.length > 0) {
+    return (
+      <span
+        className="text-warning inline-flex items-center gap-1"
+        data-testid={`${testId}-missing`}
+      >
+        <TriangleAlert className="size-3 shrink-0" aria-hidden />
+        {t("integration.auth.scopeChoice.agentMissing", { scopes: row.missing.join(", ") })}
+      </span>
+    );
+  }
+  return row.needs.length > 0
+    ? row.needs.join(", ")
+    : t("integration.auth.scopeChoice.agentNeedsNothing");
 }

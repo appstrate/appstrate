@@ -4,8 +4,8 @@
  * The scope form of "+ Ajouter": one checklist in groups. The `required_scopes`
  * baseline is locked under "always requested", the scopes of the default tools
  * start ticked in their own group, the rest of the catalog follows. The agent
- * quick-fill view shows the chosen agents as chips, names what one is missing,
- * and says how its agent list loads or fails.
+ * quick-fill view lists the space's agents as boxes naming what each needs or
+ * is missing, and says how the list loads or fails.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -14,7 +14,7 @@ import { installFakeStorage } from "../../../test/fake-storage.ts";
 import { render } from "../../../test/render.tsx";
 import type { IntegrationManifestView } from "../../../hooks/use-integrations.ts";
 import { ConnectScopesForm } from "../connect-scopes-dialog.tsx";
-import { AgentQuickFillMenu } from "../agent-quick-fill.tsx";
+import { AgentQuickFillList } from "../agent-quick-fill.tsx";
 import { scopeChoiceFor } from "../connect-scope-choice.ts";
 
 await i18nReady;
@@ -107,61 +107,59 @@ describe("ConnectScopesForm", () => {
   });
 });
 
-describe("AgentQuickFillMenu", () => {
-  const AGENTS = [{ agent_package_id: "@acme/triage", display_name: "Tri" }];
+describe("AgentQuickFillList", () => {
+  type Props = Parameters<typeof AgentQuickFillList>[0];
+  const ROW: Props["rows"][number] = {
+    id: "@acme/triage",
+    name: "Tri",
+    needs: ["Envoyer des courriels"],
+    checked: false,
+    missing: [],
+  };
+  const BOX = "connect-scopes-agent-google-@acme/triage";
 
-  type Props = Parameters<typeof AgentQuickFillMenu>[0];
-
-  function renderMenu(list: Partial<Props["list"]> = {}, selected: Props["selected"] = []): string {
+  function renderList(rows: Props["rows"] = [ROW], list: Partial<Props["list"]> = {}): string {
     return render(
-      <AgentQuickFillMenu
+      <AgentQuickFillList
         authKey="google"
-        list={{ data: AGENTS, isLoading: false, error: null, ...list }}
-        picking={false}
-        selected={selected}
-        onAdd={() => {}}
-        onRemove={() => {}}
+        list={{ isLoading: false, error: null, ...list }}
+        rows={rows}
+        onToggle={() => {}}
       />,
     );
   }
 
-  it("offers the agents behind an action button, with no chip before a choice", () => {
-    const html = renderMenu();
-    expect(html).toContain('data-testid="connect-scopes-agent-google"');
-    expect(html).toContain(T("fillForAgent"));
-    expect(html).not.toContain("connect-scopes-agent-google-chip");
+  it("lists each agent as an unticked box naming what it needs", () => {
+    const html = renderList();
+    expect(html).toContain(T("groupAgents"));
+    expect(html).toContain("Envoyer des courriels");
+    expect(checked(html, BOX)).toBe(false);
   });
 
-  it("shows a chosen agent as a chip that can be removed", () => {
-    const html = renderMenu({}, [{ id: "@acme/triage", name: "Tri", missing: [] }]);
-    expect(html).toContain('data-testid="connect-scopes-agent-google-chip-@acme/triage"');
-    expect(html).toContain(
-      i18n.t("settings:integration.auth.scopeChoice.removeAgent", { agent: "Tri" }),
-    );
-    expect(html).not.toContain("connect-scopes-agent-google-missing");
+  it("ticks a chosen agent, and names what it is missing instead of what it needs", () => {
+    const html = renderList([{ ...ROW, checked: true, missing: ["Envoyer des courriels"] }]);
+    expect(checked(html, BOX)).toBe(true);
+    expect(html).toContain(`data-testid="${BOX}-missing"`);
   });
 
-  it("names the scopes a chosen agent is missing", () => {
-    const html = renderMenu({}, [
-      { id: "@acme/triage", name: "Tri", missing: ["Envoyer des courriels"] },
-    ]);
-    expect(html).toContain(
-      i18n.t("settings:integration.auth.scopeChoice.agentMissing", {
-        agent: "Tri",
-        scopes: "Envoyer des courriels",
-        interpolation: { escapeValue: false },
-      }),
+  it("says an agent needs nothing beyond what is always requested", () => {
+    expect(renderList([{ ...ROW, needs: [] }])).toContain(T("agentNeedsNothing"));
+  });
+
+  it("locks an agent whose declaration is not read yet", () => {
+    expect(renderList([{ ...ROW, needs: undefined }])).toMatch(
+      /disabled=""[^>]*id="connect-scopes-agent-google-@acme\/triage"|id="connect-scopes-agent-google-@acme\/triage"[^>]*disabled=""/,
     );
   });
 
   it("says the agent list is loading, then that it failed", () => {
-    expect(renderMenu({ data: [], isLoading: true })).toContain(i18n.t("common:loading"));
-    const failed = renderMenu({ data: [], error: new Error("boom") });
-    expect(failed).toContain('data-testid="connect-scopes-agent-google-error"');
-    expect(failed).not.toContain('data-testid="connect-scopes-agent-google"');
+    expect(renderList([], { isLoading: true })).toContain(i18n.t("common:loading"));
+    expect(renderList([], { error: new Error("boom") })).toContain(
+      'data-testid="connect-scopes-agent-google-error"',
+    );
   });
 
   it("renders nothing when no agent of the space declares the integration", () => {
-    expect(renderMenu({ data: [] })).toBe("");
+    expect(renderList([])).toBe("");
   });
 });
