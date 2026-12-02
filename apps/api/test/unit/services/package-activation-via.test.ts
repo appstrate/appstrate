@@ -154,7 +154,7 @@ describe("isActiveByDefault", () => {
 
   it("is the deployment default alone, an offer not counting", () => {
     expect(isActiveByDefault(system())).toBe(true);
-    // Naming an integration in SYSTEM_INTEGRATIONS no longer activates it.
+    // Naming an integration in SYSTEM_INTEGRATIONS does not activate it.
     expect(isActiveByDefault(system({ type: "integration", id: OFFERED_SYSTEM_INTEGRATION }))).toBe(
       false,
     );

@@ -4,24 +4,31 @@ import type { IntegrationManifest } from "@appstrate/core/integration";
 import { db } from "@appstrate/db/client";
 import { integrationOauthClients as clients } from "@appstrate/db/schema";
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
-import { listSystemIntegrationClientsFor } from "./integration-client-registry.ts";
+import {
+  listSystemIntegrationClientsFor,
+  resolveSystemClientForAuth,
+} from "./integration-client-registry.ts";
 import {
   usesAutoProvisionedClient,
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
 
-/** Client tiers visible in these spaces, without reading any client secrets. */
-export function readOAuthClientRegistrations(
+/**
+ * Client tiers usable in these spaces, without reading any client secrets: an adoption of a
+ * platform client the deployment does not provide serves no connect, so it is left out.
+ */
+export async function readOAuthClientRegistrations(
   orgId: string,
   packageIds: string[],
   spaceIds: string[],
 ) {
-  return db
+  const rows = await db
     .selectDistinct({
       packageId: clients.integrationId,
       authKey: clients.authKey,
       spaceId: clients.spaceId,
       autoProvisioned: clients.autoProvisioned,
+      systemClientRef: clients.systemClientRef,
     })
     .from(clients)
     .where(
@@ -31,6 +38,11 @@ export function readOAuthClientRegistrations(
         or(isNull(clients.spaceId), inArray(clients.spaceId, spaceIds)),
       ),
     );
+  return rows.filter(
+    (r) =>
+      r.systemClientRef === null ||
+      resolveSystemClientForAuth(r.systemClientRef, r.packageId, r.authKey) !== null,
+  );
 }
 
 /**

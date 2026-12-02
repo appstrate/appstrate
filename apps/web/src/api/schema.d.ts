@@ -1859,7 +1859,7 @@ export interface paths {
         put?: never;
         /**
          * Promote a space OAuth client to the org level
-         * @description Moves one of this space's custom clients to the org level (`spaceId: null`), inherited by every space of the org. It keeps its id and secret, so the connections it minted keep working; it becomes the org default when the org has none. A space's auto-provisioned (DCR) client moves too, unless the org already holds the auto-provisioned client of the same authorization server (409 `auto_client_exists_at_org`). Requires both `integrations:configure` and `org-integrations:configure`, which are never granted to an API key.
+         * @description Moves one of this space's custom clients to the org level (`spaceId: null`), inherited by every space of the org. It keeps its id and secret, so the connections it minted keep working; it becomes the org default when the org has none. A space's auto-provisioned (DCR) client moves too, unless the org already holds the auto-provisioned client of the same authorization server (409 `auto_client_exists_at_org`), and a client that adopts a platform client the org already adopted is refused (409 `system_client_already_adopted`). Requires both `integrations:configure` and `org-integrations:configure`, which are never granted to an API key.
          */
         post: operations["promoteIntegrationOAuthClient"];
         delete?: never;
@@ -7602,7 +7602,7 @@ export interface components {
              */
             via: "home" | "shared" | "system" | "organization";
             /**
-             * @description Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model, proxy and input settings are kept. `none`: no row here and the deployment's default is off — the package is not offered to the organization, or offered as `available` and not yet switched on here. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration membership of this deployment's offered set (`SYSTEM_INTEGRATIONS`), so a system integration the deployment does not offer reads `none` — unless the package is offered to the organization as `on_by_default`, which activates it.
+             * @description Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model, proxy and input settings are kept. `none`: no row here and the deployment's default is off — the package is not offered to the organization, or offered as `available` and not yet switched on here. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration only the ones bound to the runtime, so any other system integration reads `none` — unless the package is offered to the organization as `on_by_default`, which activates it.
              * @enum {string}
              */
             state: "active" | "inactive" | "none";
@@ -7715,7 +7715,7 @@ export interface components {
              */
             via: "home" | "shared" | "system" | "organization";
             /**
-             * @description Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model, proxy and input settings are kept. `none`: no row here and the deployment's default is off — the package is not offered to the organization, or offered as `available` and not yet switched on here. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration membership of this deployment's offered set (`SYSTEM_INTEGRATIONS`), so a system integration the deployment does not offer reads `none` — unless the package is offered to the organization as `on_by_default`, which activates it.
+             * @description Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model, proxy and input settings are kept. `none`: no row here and the deployment's default is off — the package is not offered to the organization, or offered as `available` and not yet switched on here. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration only the ones bound to the runtime, so any other system integration reads `none` — unless the package is offered to the organization as `on_by_default`, which activates it.
              * @enum {string}
              */
             state: "active" | "inactive" | "none";
@@ -15488,6 +15488,17 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description `system_client_unavailable`: the client adopts a platform client this deployment no longer provides */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
         };
     };
     createIntegrationOAuthClient: {
@@ -15547,7 +15558,7 @@ export interface operations {
                         auth_key: string;
                         /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
                         system_client_ref: string | null;
-                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint. */
+                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client. */
                         client_id: string;
                         has_client_secret: boolean;
                         /**
@@ -16363,7 +16374,7 @@ export interface operations {
                         auth_key: string;
                         /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
                         system_client_ref: string | null;
-                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint. */
+                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client. */
                         client_id: string;
                         has_client_secret: boolean;
                         /**
@@ -16423,7 +16434,7 @@ export interface operations {
                         auth_key: string;
                         /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
                         system_client_ref: string | null;
-                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint. */
+                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client. */
                         client_id: string;
                         has_client_secret: boolean;
                         /**
@@ -16442,7 +16453,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `auto_client_exists_at_org`: the client is auto-provisioned and the org already holds the auto-provisioned client of its authorization server */
+            /** @description `auto_client_exists_at_org`: the client is auto-provisioned and the org already holds the auto-provisioned client of its authorization server. `system_client_already_adopted`: the org already adopted the platform client this one adopts */
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -21881,6 +21892,17 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description `system_client_unavailable`: the client adopts a platform client this deployment no longer provides */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
         };
     };
     createOrgIntegrationOAuthClient: {
@@ -21940,7 +21962,7 @@ export interface operations {
                         auth_key: string;
                         /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
                         system_client_ref: string | null;
-                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint. */
+                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client. */
                         client_id: string;
                         has_client_secret: boolean;
                         /**
@@ -22071,7 +22093,7 @@ export interface operations {
                         auth_key: string;
                         /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
                         system_client_ref: string | null;
-                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint. */
+                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client. */
                         client_id: string;
                         has_client_secret: boolean;
                         /**

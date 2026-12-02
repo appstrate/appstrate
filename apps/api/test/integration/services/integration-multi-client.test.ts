@@ -265,7 +265,7 @@ describe("integration multi-client", () => {
       });
     });
 
-    it("does NOT resolve a bare platform client id (it is no longer a client_ref)", async () => {
+    it("does NOT resolve a bare platform client id (it is not a client_ref)", async () => {
       seedSystemClient("sys-secret");
       const c = await resolveIntegrationClientById(
         SYSTEM_ID,
@@ -660,7 +660,7 @@ describe("integration multi-client", () => {
       await seedAdoption({ space: true });
       await expect(
         setDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, SYSTEM_ID),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ status: 400 });
     });
 
     it("selecting the inherited org adoption clears the space's own default flag", async () => {
@@ -669,7 +669,7 @@ describe("integration multi-client", () => {
       const customId = await seedCustomClient("org-client", "org-secret");
       expect(await defaultRef()).toBe(customId);
       await setDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, orgAdoptionId);
-      // No own client flagged any more: `pickDefault` falls to the space's first row, so the
+      // No own client is flagged: `pickDefault` falls to the space's first row, so the
       // listing still reports one default, but the flag in the DB is cleared.
       const [flagged] = await db
         .select({ id: integrationOauthClients.id })

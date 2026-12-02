@@ -29,6 +29,7 @@ import {
 } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope, encryptCredentials } from "@appstrate/connect";
 import { eq } from "drizzle-orm";
+import { getEnv } from "@appstrate/env";
 import {
   initSystemIntegrations,
   __resetSystemIntegrationsForTest,
@@ -640,6 +641,41 @@ describe("proxyCall — 401 refresh-retry on buffered bodies (integration-backed
       ? Buffer.from(authHeader.slice("Basic ".length), "base64").toString("utf8")
       : "";
     expect(decoded).toBe("system_client_id:system_secret");
+  });
+});
+
+describe("proxyCall — a connection pinned to an adopting row the deployment stopped providing", () => {
+  it("is flagged needs_reconnection once the rejections reach the threshold", async () => {
+    await truncateAll();
+    mockServer.clearRequests();
+    const ctx = await createTestContext({ orgSlug: "cprefreshorg" });
+    const packageId = "@cprefreshorg/gmail-dangling";
+    await setupSystemPinned(ctx, packageId, "gmail-dangling", {
+      access_token: "stale_token",
+      refresh_token: "rt_valid",
+    });
+    // One rejection short of the threshold, so the single 401 below tips it.
+    await db
+      .update(integrationConnections)
+      .set({ refreshFailureCount: getEnv().INTEGRATION_REFRESH_MAX_FAILURES - 1 });
+    __resetSystemIntegrationsForTest();
+
+    await proxyCall({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      reach: "own",
+      integrationId: packageId,
+      method: "GET",
+      target: "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+      headers: {},
+      fetch: (async () => new Response("expired", { status: 401 })) as unknown as typeof fetch,
+    }).catch(() => undefined);
+
+    const [row] = await db.select().from(integrationConnections);
+    expect(row!.needsReconnection).toBe(true);
+    // No token request: the platform client that would authenticate it is gone.
+    expect(mockServer.tokenRequests()).toHaveLength(0);
   });
 });
 

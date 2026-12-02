@@ -26,8 +26,9 @@ export const systemIdSchema = z
  * / `SYSTEM_PROXIES`) — which hand-rolled this identical parse→validate→
  * dedupe→log loop. The integration registry (`integration-client-registry.ts` /
  * `SYSTEM_INTEGRATIONS`) keeps its own loop: its entries are a NESTED
- * integration→clients[] shape (one entry yields N flattened clients), which doesn't fit this one-entry-one-id Map. Callers keep
- * their own typed accessors over the returned Map.
+ * integration→clients[] shape (one entry yields N flattened clients), which
+ * doesn't fit this one-entry-one-id Map. Callers keep their own typed accessors
+ * over the returned Map.
  */
 
 interface LoadSystemRegistryOptions<Raw, Def extends { id: string }> {

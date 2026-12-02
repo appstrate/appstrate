@@ -1314,37 +1314,53 @@ export async function createIntegrationOAuthClient(
   const isDefault = !autoProvisioned && !(await hasTierDefault(owner, packageId, authKey));
 
   const clientAuth = encodeClientAuthForStorage(input)!;
+  const row = await insertTierClient(owner, packageId, authKey, isDefault, {
+    clientId: input.clientId,
+    clientSecretEncrypted: clientAuth.clientSecretEncrypted,
+    tokenEndpointAuthMethod: clientAuth.tokenEndpointAuthMethod,
+    redirectUri: input.redirectUri ?? null,
+    autoProvisioned,
+    issuer,
+  });
+  return projectClientWithSecret(row);
+}
+
+/** The unique indexes holding one default per tier and auth (space rows, org rows). */
+const DEFAULT_INDEXES = ["idx_ioc_one_default", "idx_ioc_one_org_default"];
+
+/** Insert a client row of `owner`'s tier, flagged default when `isDefault` and no concurrent create took the flag. */
+async function insertTierClient(
+  owner: ClientOwner,
+  packageId: string,
+  authKey: string,
+  isDefault: boolean,
+  values: Omit<
+    typeof integrationOauthClients.$inferInsert,
+    "orgId" | "spaceId" | "integrationId" | "authKey" | "isDefault" | "createdAt" | "updatedAt"
+  >,
+): Promise<IntegrationOAuthClientRow> {
   const now = new Date();
   const insert = (asDefault: boolean) =>
     db
       .insert(integrationOauthClients)
       .values({
+        ...values,
         orgId: owner.orgId,
         spaceId: isSpaceOwner(owner) ? owner.spaceId : null,
         integrationId: packageId,
         authKey,
-        clientId: input.clientId,
-        clientSecretEncrypted: clientAuth.clientSecretEncrypted,
-        tokenEndpointAuthMethod: clientAuth.tokenEndpointAuthMethod,
-        redirectUri: input.redirectUri ?? null,
         isDefault: asDefault,
-        autoProvisioned,
-        issuer,
         createdAt: now,
         updatedAt: now,
       })
       .returning();
   const [row] = await insert(isDefault).catch((err: unknown) => {
-    // A concurrent create took the tier's first default since `hasTierDefault` read it: land as
-    // non-default (`pickDefault` falls back to the tier's first client anyway).
-    if (!isDefault || !isUniqueViolation(err)) throw err;
+    // `pickDefault` falls back to the tier's first client, so losing the flag changes no verdict.
+    if (!isDefault || !DEFAULT_INDEXES.some((index) => isUniqueViolation(err, index))) throw err;
     return insert(false);
   });
-
-  if (!row) {
-    throw new Error("createIntegrationOAuthClient: insert returned no row");
-  }
-  return projectClientWithSecret(row);
+  if (!row) throw new Error("insertTierClient: insert returned no row");
+  return row;
 }
 
 /**
@@ -1367,43 +1383,17 @@ export async function adoptSystemIntegrationClient(
     );
   }
   const isDefault = !(await hasTierDefault(owner, packageId, authKey));
-  const now = new Date();
-  const insert = (asDefault: boolean) =>
-    db
-      .insert(integrationOauthClients)
-      .values({
-        orgId: owner.orgId,
-        spaceId: isSpaceOwner(owner) ? owner.spaceId : null,
-        integrationId: packageId,
-        authKey,
-        systemClientRef,
-        clientId: "",
-        clientSecretEncrypted: "",
-        tokenEndpointAuthMethod: null,
-        redirectUri: null,
-        isDefault: asDefault,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning();
-  const adopted = (err: unknown): never => {
+  const row = await insertTierClient(owner, packageId, authKey, isDefault, {
+    systemClientRef,
+    clientId: "",
+    clientSecretEncrypted: "",
+  }).catch((err: unknown) => {
     if (!isUniqueViolation(err, ADOPTION_INDEX)) throw err;
     throw conflict(
       "system_client_already_adopted",
       `The platform's OAuth client '${systemClientRef}' is already registered here for '${packageId}' auth '${authKey}'`,
     );
-  };
-  const [row] = await insert(isDefault).catch((err: unknown) => {
-    // A concurrent create took the tier's first default since `hasTierDefault` read it: land as
-    // non-default.
-    if (!isDefault || !isUniqueViolation(err) || isUniqueViolation(err, ADOPTION_INDEX)) {
-      return adopted(err);
-    }
-    return insert(false).catch(adopted);
   });
-  if (!row) {
-    throw new Error("adoptSystemIntegrationClient: insert returned no row");
-  }
   return projectClientWithSecret(row);
 }
 
@@ -1930,18 +1920,17 @@ export async function setDefaultIntegrationClient(
   const { space, org } = await loadClientTiers(owner, integrationId, authKey);
   const own = isSpaceOwner(owner) ? space : org;
   const target = own.find((c) => c.id === clientRef);
-  const inherits = inheritedDefault(owner, space, org)?.id === clientRef;
-  if (!target && !inherits) {
+  const inherited = inheritedDefault(owner, space, org);
+  const chosen = target ?? (inherited?.id === clientRef ? inherited : undefined);
+  if (!chosen) {
     throw invalidRequest(
       `OAuth client '${clientRef}' cannot be the default for '${integrationId}' auth '${authKey}' here`,
     );
   }
-
-  // New connections would be refused on it (`assertConnectClientUsable`): it is only deleted.
-  if (target?.systemClientUnavailable) {
+  if (chosen.systemClientUnavailable) {
     throw conflict(
       "system_client_unavailable",
-      `OAuth client '${clientRef}' uses the platform's client '${target.system_client_ref}', which this deployment no longer provides: it cannot be the default.`,
+      `OAuth client '${clientRef}' uses the platform's client '${chosen.system_client_ref}', which this deployment no longer provides: it cannot be the default.`,
     );
   }
 

@@ -532,7 +532,7 @@ export const oauthClientSchema = {
     client_id: {
       type: "string",
       description:
-        "The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint.",
+        "The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client.",
     },
     has_client_secret: { type: "boolean" },
     token_endpoint_auth_method: {
@@ -587,7 +587,7 @@ const oauthClientOwnBodySchema = {
 } as const;
 
 export const oauthClientCreateBodySchema = {
-  anyOf: [oauthClientAdoptBodySchema, oauthClientOwnBodySchema],
+  oneOf: [oauthClientAdoptBodySchema, oauthClientOwnBodySchema],
 } as const;
 
 export const oauthClientUpdateBodySchema = {
@@ -2098,7 +2098,8 @@ export const integrationsPaths = {
         "so the connections it minted keep working; it becomes the org default " +
         "when the org has none. A space's auto-provisioned (DCR) client moves too, " +
         "unless the org already holds the auto-provisioned client of the same authorization " +
-        "server (409 `auto_client_exists_at_org`). Requires both `integrations:configure` and " +
+        "server (409 `auto_client_exists_at_org`), and a client that adopts a platform " +
+        "client the org already adopted is refused (409 `system_client_already_adopted`). Requires both `integrations:configure` and " +
         "`org-integrations:configure`, which are never granted to an API key.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -2117,7 +2118,7 @@ export const integrationsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`auto_client_exists_at_org`: the client is auto-provisioned and the org already holds the auto-provisioned client of its authorization server",
+            "`auto_client_exists_at_org`: the client is auto-provisioned and the org already holds the auto-provisioned client of its authorization server. `system_client_already_adopted`: the org already adopted the platform client this one adopts",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {
@@ -2194,6 +2195,16 @@ export const integrationsPaths = {
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
       },
     },
   },

@@ -3,20 +3,12 @@
 /**
  * System OAuth clients (env-sourced).
  *
- * The deployment ships shared OAuth clients (client_id/secret) for the
- * `auths.{key}` of some integrations via the `SYSTEM_INTEGRATIONS` env var — the
- * standard SaaS connector pattern: one vendor-registered, verified app (e.g. the
- * Appstrate Google app) that many organizations may use, so none has to register
- * its own OAuth project.
- *
- * An entry OFFERS its clients, it imposes nothing: it neither activates the
- * integration in any space (`services/package-activation.ts` does not read this
- * registry) nor serves as a connect fallback. An organization or a space uses a
- * system client only after an administrator ADOPTED it — an
- * `integration_oauth_clients` row whose `system_client_ref` names the client's id
- * here, holding no credential of its own. That row is then a client like any
- * other of its tier (default, promotion, deletion), and it is what a connection
- * pins as `client_ref`.
+ * The deployment offers shared OAuth clients (client_id/secret) for the
+ * `auths.{key}` of some integrations via `SYSTEM_INTEGRATIONS`: one verified app
+ * (e.g. the Appstrate Google app) so an organization need not register its own.
+ * An entry activates nothing and is no connect fallback: an administrator ADOPTS
+ * a client per tier, an `integration_oauth_clients` row whose `system_client_ref`
+ * names its id here, and connections pin that row.
  *
  *   SYSTEM_INTEGRATIONS = [
  *     // shared OAuth client (e.g. Gmail):
@@ -29,12 +21,8 @@
  *                     "client_id": "…", "token_endpoint_auth_method": "none" }] }
  *   ]
  *
- * An entry exists to ship clients, so one without any is refused at boot.
- *
- * Tenant isolation lives at the token layer (per-connection encrypted tokens),
- * not at the client_id — a shared client only identifies the app to the IdP. It
- * does share that app's provider quota and consent screen across every
- * organization that adopted it, which is why adoption is an explicit act.
+ * A shared client shares its provider quota and consent screen across every
+ * organization that adopted it; tokens stay per connection.
  *
  * Mirrors the model-provider system-key pattern (`model-registry.ts` +
  * `SYSTEM_PROVIDER_KEYS`): parse env JSON → validate with Zod → populate
@@ -51,10 +39,6 @@ import {
   CLIENT_SECRET_REQUIRED_MESSAGE,
   PUBLIC_CLIENT_WITH_SECRET_MESSAGE,
 } from "./integration-manifest-helpers.ts";
-
-// A system client's id is the value of `integration_oauth_clients.system_client_ref`
-// on the rows that adopted it. It is never a connection's `client_ref`: that is the
-// adopting row's own id.
 
 /**
  * The RFC 7591 §2 methods a system entry may declare — the same set the API's
@@ -151,9 +135,7 @@ const rawSystemIntegrationClientSchema = z
     path: ["client_secret"],
   });
 
-// One integration's shared clients. Entry `id` is a package id (`@scope/name`),
-// not the `^[\w.-]+$` client id charset. At least one client: an entry that
-// ships none configures nothing.
+// Entry `id` is a package id (`@scope/name`), not the client id charset.
 const rawSystemIntegrationSchema = z.object({
   id: z.string().min(1),
   clients: rawSystemIntegrationClientSchema

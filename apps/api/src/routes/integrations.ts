@@ -1022,7 +1022,7 @@ export function createIntegrationsRouter() {
     // Decorate with `active` + `block_user_connections` flags for the current
     // space via the shared resolver — the single source of truth, also
     // used by the agent-editor detail endpoint, so the two surfaces can never
-    // diverge (env-backed SYSTEM integrations stay active on both).
+    // diverge.
     const activations = await resolveIntegrationActivations(
       summaries.map((s) => s.id),
       scope.spaceId,

@@ -1745,8 +1745,8 @@ refusal names clears it. To narrow consent, move the scopes that only some tools
 ## Detail — Connections minted by a platform client flagged for reconnection (script `0064`, drizzle `0122`)
 
 **Run after drizzle `0122` has applied, before the platform serves: the release refuses to boot
-while a connection is pending (the `0064` entry of `PENDING_DATA_SCRIPTS`). Sequence: migrate, boot
-refused by the guard, run the script, restart.** A client declared in `SYSTEM_INTEGRATIONS` is no
+while a connection is pending (the `0064` entry of `PENDING_DATA_SCRIPTS`). Sequence: apply the
+migrations alone, run the script, start the platform.** A client declared in `SYSTEM_INTEGRATIONS` is no
 longer used on its own (#2505): an administrator adopts it by registering an OAuth client that
 references it, and the connections it mints are pinned to that row. A connection minted before is
 pinned to the platform client's id, which names no client any more: its refresh cannot resolve.
@@ -1764,9 +1764,12 @@ What it does not do: it activates no integration and adopts no client. After the
 integration named in `SYSTEM_INTEGRATIONS` is inactive in every space that holds no row for it, and
 its platform client mints nothing until an administrator adopts it (integration page, "Register an
 OAuth client"). Each flagged connection is then reconnected once by its owner, which pins it to the
-adopting row. Before the release, count on a replica the connections the dry run lists and check
+adopting row. The script writes the flag directly: no `credential.needs_reconnection` webhook, notice
+or audit entry tells the owners, so tell them from the dry run's list. Before the release, count on a replica the connections the dry run lists and check
 that every `SYSTEM_INTEGRATIONS` entry declares at least one client (an entry without one is
 refused at boot).
 
-Rollback: restore the backup, or set `needs_reconnection` back to `false` (and the cause and date
-to NULL) on the listed ids under the previous release.
+Rollback: restore the backup. Without one, before starting the previous release, delete the clients
+adopted since (`integration_oauth_clients` rows with a `system_client_ref`: that release would read
+them as clients with an empty `client_id`) and set `needs_reconnection` back to `false` (cause and
+date to NULL) on the listed ids.

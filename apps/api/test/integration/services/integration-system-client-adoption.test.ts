@@ -183,58 +183,62 @@ describe("platform OAuth client adoption", () => {
   }
 
   describe("1. happy path", () => {
-    it.each([
-      { tier: "space" as const, spaceScoped: true },
-      { tier: "org" as const, spaceScoped: false },
-    ])("adopts at the $tier tier: credential-less default row, connectable", async ({ tier }) => {
-      const res = await adoptAt(tier, SYS);
-      expect(res.status).toBe(201);
-      const body = (await res.json()) as { id: string; system_client_ref: string | null };
-      expect(body.system_client_ref).toBe(SYS);
+    it.each([{ tier: "space" as const }, { tier: "org" as const }])(
+      "adopts at the $tier tier: credential-less default row, connectable",
+      async ({ tier }) => {
+        const res = await adoptAt(tier, SYS);
+        expect(res.status).toBe(201);
+        const body = (await res.json()) as { id: string; system_client_ref: string | null };
+        expect(body.system_client_ref).toBe(SYS);
 
-      const row = await rowOf(body.id);
-      expect(row).toMatchObject({
-        orgId: ctx.orgId,
-        spaceId: tier === "org" ? null : ctx.defaultSpaceId,
-        integrationId: GMAIL,
-        authKey: "google",
-        systemClientRef: SYS,
-        clientId: "",
-        clientSecretEncrypted: "",
-        isDefault: true,
-      });
+        const row = await rowOf(body.id);
+        expect(row).toMatchObject({
+          orgId: ctx.orgId,
+          spaceId: tier === "org" ? null : ctx.defaultSpaceId,
+          integrationId: GMAIL,
+          authKey: "google",
+          systemClientRef: SYS,
+          clientId: "",
+          clientSecretEncrypted: "",
+          isDefault: true,
+        });
 
-      const listed = await list("space");
-      expect(listed).toEqual([
-        expect.objectContaining({
-          client_ref: body.id,
-          source: tier,
-          system_client_ref: SYS,
-          available: true,
-          is_default: true,
-        }),
-      ]);
+        const listed = await list("space");
+        expect(listed).toEqual([
+          expect.objectContaining({
+            client_ref: body.id,
+            source: tier,
+            system_client_ref: SYS,
+            available: true,
+            is_default: true,
+          }),
+        ]);
 
-      // Connectable with the PLATFORM credentials.
-      const start = await connectStart();
-      expect(start.status).toBe(200);
-      const { auth_url } = (await start.json()) as { auth_url: string };
-      expect(new URL(auth_url).searchParams.get("client_id")).toBe(REAL_CLIENT_ID);
+        // Connectable with the PLATFORM credentials.
+        const start = await connectStart();
+        expect(start.status).toBe(200);
+        const { auth_url } = (await start.json()) as { auth_url: string };
+        expect(new URL(auth_url).searchParams.get("client_id")).toBe(REAL_CLIENT_ID);
 
-      // The detail still offers the platform client after it is adopted.
-      const detail = await app.request(SPACE(), { headers: authHeaders(ctx) });
-      const auths = (
-        (await detail.json()) as {
-          auths: Array<{ auth_key: string; has_oauth_client: boolean; system_clients: unknown[] }>;
-        }
-      ).auths;
-      const google = auths.find((a) => a.auth_key === "google")!;
-      expect(google.has_oauth_client).toBe(true);
-      expect(google.system_clients).toEqual([
-        expect.objectContaining({ system_client_ref: SYS }),
-        expect.objectContaining({ system_client_ref: SYS_2 }),
-      ]);
-    });
+        // The detail still offers the platform client after it is adopted.
+        const detail = await app.request(SPACE(), { headers: authHeaders(ctx) });
+        const auths = (
+          (await detail.json()) as {
+            auths: Array<{
+              auth_key: string;
+              has_oauth_client: boolean;
+              system_clients: unknown[];
+            }>;
+          }
+        ).auths;
+        const google = auths.find((a) => a.auth_key === "google")!;
+        expect(google.has_oauth_client).toBe(true);
+        expect(google.system_clients).toEqual([
+          expect.objectContaining({ system_client_ref: SYS }),
+          expect.objectContaining({ system_client_ref: SYS_2 }),
+        ]);
+      },
+    );
 
     it("a second adoption in the same tier is not the default", async () => {
       const first = await adopt("space", SYS);
@@ -251,6 +255,8 @@ describe("platform OAuth client adoption", () => {
         { system_client_ref: SYS, client_id: "x", client_secret: "y" },
       ],
       ["adoption + client_secret", { system_client_ref: SYS, client_secret: "y" }],
+      ["adoption + client_id", { system_client_ref: SYS, client_id: "x" }],
+      ["a ref outside the id charset", { system_client_ref: "has space" }],
       ["empty object", {}],
     ])("refuses %s with 400", async (_label, body) => {
       const res = await adoptAt("space", body);
@@ -305,6 +311,28 @@ describe("platform OAuth client adoption", () => {
       });
       await expectProblem(res, 409, { code: "system_client_already_adopted" });
       expect((await rowOf(spaceRow))!.spaceId).toBe(ctx.defaultSpaceId);
+    });
+  });
+
+  describe("3b. promoting a space adoption", () => {
+    it("moves it to the org keeping its id and ref, as the org default when the org had none", async () => {
+      const spaceRow = await adopt("space");
+      const res = await app.request(`${SPACE()}/oauth-clients/${spaceRow}/promote`, {
+        method: "POST",
+        headers: authHeaders(ctx),
+      });
+      expect(res.status, await res.clone().text()).toBe(200);
+      expect(await rowOf(spaceRow)).toMatchObject({
+        id: spaceRow,
+        spaceId: null,
+        orgId: ctx.orgId,
+        systemClientRef: SYS,
+        clientId: "",
+        isDefault: true,
+      });
+      expect(await list("org")).toEqual([
+        expect.objectContaining({ client_ref: spaceRow, source: "org", system_client_ref: SYS }),
+      ]);
     });
   });
 

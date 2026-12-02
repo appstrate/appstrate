@@ -34,6 +34,10 @@ import {
   updateIntegrationOAuthClient,
 } from "../../../src/services/integration-connections.ts";
 import { ensureIntegrationOAuthClient } from "../../../src/services/integration-oauth-provisioning.ts";
+import {
+  isAuthConnectable,
+  readOAuthClientRegistrations,
+} from "../../../src/services/reconnect-methods.ts";
 import type { ConnectionCaller } from "../../../src/services/connection-reach.ts";
 import { testCaller } from "../../helpers/connection-shares.ts";
 import {
@@ -430,6 +434,27 @@ describe("org-level integration OAuth clients", () => {
       expect(await spaceDefault()).toBe(adoption);
     });
 
+    it("space tier: a space with no own client selects the org default it inherits, writing no flag", async () => {
+      seedSystemClient();
+      const adoption = await seedAdoption({ spaceId: null, isDefault: true });
+      await setDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, adoption);
+      expect(await spaceDefault()).toBe(adoption);
+      const flagged = await db
+        .select({ id: integrationOauthClients.id })
+        .from(integrationOauthClients)
+        .where(eq(integrationOauthClients.spaceId, spaceA.spaceId));
+      expect(flagged).toEqual([]);
+    });
+
+    it("space tier: the inherited org default is refused 409 while its platform client is absent from the deployment", async () => {
+      seedSystemClient();
+      const adoption = await seedAdoption({ spaceId: null, isDefault: true });
+      __resetSystemIntegrationsForTest();
+      await expect(
+        setDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, adoption),
+      ).rejects.toMatchObject({ status: 409, code: "system_client_unavailable" });
+    });
+
     it("org tier: flags an org client; an org adoption can take the default too", async () => {
       seedSystemClient();
       const first = (
@@ -523,6 +548,45 @@ describe("org-level integration OAuth clients", () => {
       );
       // A machine client is found by its issuer, never the default.
       expect(dcr).toMatchObject({ spaceId: null, autoProvisioned: true, isDefault: false });
+    });
+
+    it("refuses adopting a platform client on a non-oauth2 auth and on an auto-provisioned auth", async () => {
+      // The registry offers a client for both, so the refusal is the auth check's, not the registry's.
+      initSystemIntegrations([
+        {
+          id: INTEGRATION,
+          clients: [
+            { id: "key-sys", auth_key: "key", client_id: "k", client_secret: "s" },
+            { id: SYSTEM_ID, auth_key: AUTH_KEY, client_id: "c", client_secret: "s" },
+          ],
+        },
+        {
+          id: REMOTE,
+          clients: [
+            {
+              id: "remote-sys",
+              auth_key: "oauth",
+              client_id: "r",
+              token_endpoint_auth_method: "none",
+            },
+          ],
+        },
+      ]);
+      for (const owner of [org, spaceA]) {
+        await expect(
+          adoptSystemIntegrationClient(owner, INTEGRATION, "key", "key-sys"),
+        ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("not oauth2") });
+        await expect(
+          adoptSystemIntegrationClient(owner, REMOTE, "oauth", "remote-sys"),
+        ).rejects.toMatchObject({
+          status: 400,
+          message: expect.stringContaining("provisions its OAuth client automatically"),
+        });
+      }
+      expect(await db.select().from(integrationOauthClients)).toHaveLength(0);
+      // The same client on a classic oauth2 auth is adoptable.
+      const adopted = await adoptSystemIntegrationClient(org, INTEGRATION, AUTH_KEY, SYSTEM_ID);
+      expect(adopted.system_client_ref).toBe(SYSTEM_ID);
     });
 
     it("rejects an integration of another org", async () => {
@@ -757,6 +821,38 @@ describe("org-level integration OAuth clients", () => {
       expect(rows.find((r) => r.id === id)?.spaceId).toBe(spaceA.spaceId);
       expect(rows.find((r) => r.id === orgAuto)?.spaceId).toBeNull();
     });
+  });
+
+  it("an adopted platform client makes the auth connectable until the deployment stops providing it", async () => {
+    seedSystemClient();
+    await seedAdoption({ spaceId: null, isDefault: true });
+    const connectable = async () => {
+      const { auths } = await getIntegrationAuthStatuses(
+        spaceA,
+        INTEGRATION,
+        memberReader(),
+        null,
+        "usable",
+      );
+      const registrations = await readOAuthClientRegistrations(
+        ctx.orgId,
+        [INTEGRATION],
+        [spaceA.spaceId],
+      );
+      return {
+        hasClient: auths.find((a) => a.auth_key === AUTH_KEY)?.has_oauth_client,
+        connectable: isAuthConnectable(
+          INTEGRATION,
+          probeManifest(INTEGRATION),
+          AUTH_KEY,
+          OAUTH2_AUTH,
+          registrations,
+        ),
+      };
+    };
+    expect(await connectable()).toEqual({ hasClient: true, connectable: true });
+    __resetSystemIntegrationsForTest();
+    expect(await connectable()).toEqual({ hasClient: false, connectable: false });
   });
 
   it("has_oauth_client is true when only an org client exists", async () => {

@@ -529,8 +529,8 @@ describe("an org-scoped row reconnects through an org client", () => {
     await expectListedRenewals(row.id);
   });
 
-  it("after 0041 widened a legacy row pinning a bare platform id, of a space that has its own client since", async () => {
-    // The legacy pin names no client row any more; the reconnect re-pins the org adoption.
+  it("a widened row pinning a bare platform id re-pins the org adoption, for a space that has its own client", async () => {
+    // The pin names no client row; the reconnect re-pins the org adoption.
     const adoptionId = await seedOrgAdoption();
     const legacy = await seedRow("google", ctx.defaultSpaceId, SYSTEM_ID);
     await seedSpaceDefaultClient();
