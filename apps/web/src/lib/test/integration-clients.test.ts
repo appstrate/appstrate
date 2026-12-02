@@ -3,7 +3,7 @@
 import { integrationClientModalRef, integrationClientModalValue } from "../integration-clients";
 import { describe, expect, it } from "bun:test";
 import type { IntegrationClient } from "../../hooks/use-integrations";
-import { mergeClientTiers } from "../integration-clients";
+import { mergeClientTiers, oauthClientCreateBody } from "../integration-clients";
 
 function client(
   ref: string,
@@ -19,17 +19,19 @@ function client(
     has_client_secret: true,
     token_endpoint_auth_method: null,
     redirect_uri: null,
+    system_client_ref: null,
+    available: true,
   };
 }
 
 describe("mergeClientTiers", () => {
   it("lists each client once, space first, and keeps both verdicts", () => {
     const space = [client("org_a", "org"), client("sp_1", "space", true), client("sp_2", "space")];
-    const org = [client("sys", "system"), client("org_a", "org", true)];
+    const org = [client("org_b", "org"), client("org_a", "org", true)];
 
     const rows = mergeClientTiers(space, org);
 
-    expect(rows.map((r) => r.client.client_ref)).toEqual(["sp_1", "sp_2", "org_a", "sys"]);
+    expect(rows.map((r) => r.client.client_ref)).toEqual(["sp_1", "sp_2", "org_a", "org_b"]);
     expect(rows.find((r) => r.usedHere)?.client.client_ref).toBe("sp_1");
     expect(rows.find((r) => r.orgDefault)?.client.client_ref).toBe("org_a");
     const orgRow = rows.find((r) => r.client.client_ref === "org_a")!;
@@ -49,4 +51,40 @@ it("addresses only the exact auth key when restoring a client editor URL", () =>
   expect(integrationClientModalRef("key:extended", value)).toBe("icl_1");
   expect(integrationClientModalRef("key", value)).toBeNull();
   expect(integrationClientModalRef("key", "key:icl_2")).toBe("icl_2");
+});
+
+describe("oauthClientCreateBody", () => {
+  it("sends only the reference when a platform client is adopted", () => {
+    expect(oauthClientCreateBody({ source: "platform", systemClientRef: "sys_a" })).toEqual({
+      system_client_ref: "sys_a",
+    });
+  });
+
+  it("sends a confidential own client with its secret", () => {
+    expect(
+      oauthClientCreateBody({
+        source: "own",
+        clientId: "id",
+        clientSecret: "shh",
+        publicClient: false,
+        redirectUri: "",
+      }),
+    ).toEqual({ client_id: "id", client_secret: "shh" });
+  });
+
+  it("declares a public own client and sends no secret", () => {
+    expect(
+      oauthClientCreateBody({
+        source: "own",
+        clientId: "id",
+        clientSecret: "ignored",
+        publicClient: true,
+        redirectUri: "https://x.example.test/cb",
+      }),
+    ).toEqual({
+      client_id: "id",
+      token_endpoint_auth_method: "none",
+      redirect_uri: "https://x.example.test/cb",
+    });
+  });
 });

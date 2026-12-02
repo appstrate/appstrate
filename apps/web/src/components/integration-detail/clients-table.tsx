@@ -16,6 +16,7 @@ import {
 } from "@appstrate/ui/components/dropdown-menu";
 import { FormItem } from "../app-ui/form-item";
 import { CopyBlock } from "../copy-block";
+import { ClientSourceOptions, type ClientSource } from "./client-source-options";
 import { CallbackUrlHint } from "../package-detail/callback-url-hint";
 import { ConfirmModal } from "../confirm-modal";
 import { FormModal } from "../form-modal";
@@ -31,6 +32,7 @@ import {
   integrationClientModalRef,
   integrationClientModalValue,
   mergeClientTiers,
+  oauthClientCreateBody,
   type ClientRow,
 } from "../../lib/integration-clients";
 import {
@@ -42,6 +44,7 @@ import {
   useDeleteIntegrationOAuthClient,
   usePromoteIntegrationOAuthClient,
   type IntegrationClient,
+  type IntegrationAuthStatus,
   type IntegrationClientTier,
   type IntegrationManifestAuth,
 } from "../../hooks/use-integrations";
@@ -134,6 +137,7 @@ function OAuthClientModal({
   mode,
   existing,
   platformRedirectUri,
+  systemClients,
   onClose,
 }: {
   tier: IntegrationClientTier;
@@ -143,6 +147,8 @@ function OAuthClientModal({
   mode: "create" | "edit";
   existing?: IntegrationClient;
   platformRedirectUri: string;
+  /** The platform clients on offer for this auth: a registration may adopt one. */
+  systemClients: IntegrationAuthStatus["system_clients"];
   onClose: () => void;
 }) {
   const { t } = useTranslation("settings");
@@ -150,6 +156,13 @@ function OAuthClientModal({
   const update = useUpdateIntegrationOAuthClient(tier);
   const mutation = mode === "create" ? create : update;
   const pending = mutation.isPending;
+  const systemClientRefs = systemClients.map((option) => option.system_client_ref);
+  // Offered, the platform's client is the default: an administrator adopts it unless they bring
+  // their own. Only a registration chooses; an edit always shows an own client.
+  const offered = mode === "create" && systemClientRefs.length > 0;
+  const [source, setSource] = useState<ClientSource>(offered ? "platform" : "own");
+  const [systemClientRef, setSystemClientRef] = useState(systemClientRefs[0] ?? "");
+  const adopting = offered && source === "platform";
   const [clientId, setClientId] = useState(existing?.client_id ?? "");
   const [clientSecret, setClientSecret] = useState("");
   const [redirectUri, setRedirectUri] = useState(existing?.redirect_uri ?? "");
@@ -167,7 +180,7 @@ function OAuthClientModal({
   // sending an inferred `""`, which used to register a PUBLIC client from an
   // admin who never declared one and then showed the box ticked on reopen.
   // An edit is exempt: there an untouched secret field means PRESERVE.
-  const secretMissing = mode === "create" && !publicClient && clientSecret === "";
+  const secretMissing = mode === "create" && !adopting && !publicClient && clientSecret === "";
   // "Reward early, punish late" (same rule as `useAppForm`'s `showError`): the
   // message appears once the admin has touched the field or tried to submit,
   // never on a form they have not filled in yet.
@@ -185,15 +198,11 @@ function OAuthClientModal({
     // change the redirect URI.
     const method = publicClient ? { token_endpoint_auth_method: "none" as const } : {};
     if (mode === "create") {
-      // A public client declares itself with `token_endpoint_auth_method: none`
-      // and sends NO secret; a confidential one sends the typed secret. Neither
-      // branch ships a blank the server would have to interpret.
-      const common = {
-        client_id: clientId,
-        ...method,
-        ...(redirectUri ? { redirect_uri: redirectUri } : {}),
-      };
-      const body = publicClient ? common : { ...common, client_secret: clientSecret };
+      const body = oauthClientCreateBody(
+        adopting
+          ? { source: "platform", systemClientRef }
+          : { source: "own", clientId, clientSecret, publicClient, redirectUri },
+      );
       create.mutate({ params: { path: { packageId, authKey } }, body }, { onSuccess: onClose });
     } else {
       // PATCH: `client_id` is immutable and never sent; a cleared redirect URI
@@ -230,65 +239,80 @@ function OAuthClientModal({
           ? t("integration.oauthClient.btnRegister")
           : t("integration.oauthClient.btnEdit")
       }
-      submitDisabled={clientId.trim() === ""}
+      submitDisabled={adopting ? systemClientRef === "" : clientId.trim() === ""}
       submitTestId={`oauth-client-save-${authKey}`}
       formProps={{ className: "grid gap-3 sm:grid-cols-2" }}
     >
-      <FormItem id={`cid-${authKey}`} label={t("oauthClients.clientIdColumn")}>
-        <Input
-          value={clientId}
-          onChange={(e) => setClientId(e.target.value)}
-          disabled={mode === "edit"}
-          data-testid={`oauth-clientid-${authKey}`}
+      {offered && (
+        <ClientSourceOptions
+          authKey={authKey}
+          value={source}
+          onValueChange={setSource}
+          systemClientRefs={systemClientRefs}
+          systemClientRef={systemClientRef}
+          onSystemClientRefChange={setSystemClientRef}
+          disabled={pending}
         />
-      </FormItem>
-      <FormItem
-        id={`csecret-${authKey}`}
-        label={t("integration.oauthClient.clientSecret")}
-        error={
-          secretMissing && (secretTouched || attempted) ? (
-            <span data-testid={`oauth-clientsecret-error-${authKey}`}>
-              {t("integration.oauthClient.clientSecretRequired")}
-            </span>
-          ) : undefined
-        }
-      >
-        <Input
-          type="password"
-          value={clientSecret}
-          onChange={(e) => setClientSecret(e.target.value)}
-          onBlur={() => setSecretTouched(true)}
-          disabled={publicClient}
-          placeholder={existing?.has_client_secret ? "••••••••" : ""}
-          data-testid={`oauth-clientsecret-${authKey}`}
-        />
-      </FormItem>
-      <OAuthClientRedirectFields
-        authKey={authKey}
-        authDecl={authDecl}
-        redirectUri={redirectUri}
-        onRedirectUriChange={setRedirectUri}
-        platformRedirectUri={platformRedirectUri}
-      />
-      <CheckboxField
-        id={`public-client-${authKey}`}
-        className="sm:col-span-2"
-        label={t("integration.oauthClient.publicClient")}
-        checked={publicClient}
-        onCheckedChange={(c) => setPublicClient(Boolean(c))}
-      />
+      )}
+      {!adopting && (
+        <>
+          <FormItem id={`cid-${authKey}`} label={t("oauthClients.clientIdColumn")}>
+            <Input
+              value={clientId}
+              onChange={(e) => setClientId(e.target.value)}
+              disabled={mode === "edit"}
+              data-testid={`oauth-clientid-${authKey}`}
+            />
+          </FormItem>
+          <FormItem
+            id={`csecret-${authKey}`}
+            label={t("integration.oauthClient.clientSecret")}
+            error={
+              secretMissing && (secretTouched || attempted) ? (
+                <span data-testid={`oauth-clientsecret-error-${authKey}`}>
+                  {t("integration.oauthClient.clientSecretRequired")}
+                </span>
+              ) : undefined
+            }
+          >
+            <Input
+              type="password"
+              value={clientSecret}
+              onChange={(e) => setClientSecret(e.target.value)}
+              onBlur={() => setSecretTouched(true)}
+              disabled={publicClient}
+              placeholder={existing?.has_client_secret ? "••••••••" : ""}
+              data-testid={`oauth-clientsecret-${authKey}`}
+            />
+          </FormItem>
+          <OAuthClientRedirectFields
+            authKey={authKey}
+            authDecl={authDecl}
+            redirectUri={redirectUri}
+            onRedirectUriChange={setRedirectUri}
+            platformRedirectUri={platformRedirectUri}
+          />
+          <CheckboxField
+            id={`public-client-${authKey}`}
+            className="sm:col-span-2"
+            label={t("integration.oauthClient.publicClient")}
+            checked={publicClient}
+            onCheckedChange={(c) => setPublicClient(Boolean(c))}
+          />
+        </>
+      )}
     </FormModal>
   );
 }
 
 // ─────────────────────────────────────────────
-// OAuth clients (system + custom) — CRUD hub
+// OAuth clients — CRUD hub
 // ─────────────────────────────────────────────
 
 /**
  * The admin hub for an auth's OAuth clients, in ONE table: the space's own
- * clients, the organization's (inherited by every space) and the platform's
- * system client — each once, with the one new connections here will use marked
+ * clients and the organization's (inherited by every space),
+ * a platform client adopted among them — each once, with the one new connections here will use marked
  * and named above the table. Multi-client: an admin registers as many clients
  * as needed, at the space's level or, for an org integrations admin, the
  * organization's; edits or deletes each; and picks the one in use (the
@@ -303,11 +327,13 @@ export function ClientsTable({
   authKey,
   authDecl,
   autoProvisioned,
+  systemClients,
 }: {
   packageId: string;
   authKey: string;
   authDecl?: IntegrationManifestAuth;
   autoProvisioned: boolean;
+  systemClients: IntegrationAuthStatus["system_clients"];
 }) {
   const { t } = useTranslation("settings");
   const spaceWording = useWorkingSpaceWording("settings");
@@ -512,6 +538,7 @@ export function ClientsTable({
           mode={modal.mode}
           existing={modal.mode === "edit" ? modal.client : undefined}
           platformRedirectUri={platformRedirectUri}
+          systemClients={systemClients}
           onClose={closeModal}
         />
       )}

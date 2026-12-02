@@ -61,7 +61,11 @@ describe("the connection expiry column", () => {
   });
 });
 
-function clientRow(level: ClientRow["level"], autoProvisioned = false): ClientRow {
+function clientRow(
+  level: ClientRow["level"],
+  autoProvisioned = false,
+  over: Partial<IntegrationClient> = {},
+): ClientRow {
   const client: IntegrationClient = {
     client_ref: `${level}_a`,
     source: level,
@@ -71,13 +75,18 @@ function clientRow(level: ClientRow["level"], autoProvisioned = false): ClientRo
     has_client_secret: true,
     token_endpoint_auth_method: null,
     redirect_uri: null,
+    system_client_ref: null,
+    available: true,
+    ...over,
   };
   return { client, level, usedHere: false, orgDefault: false, inSpaceList: true, inOrgList: false };
 }
 
+const ADOPTED = { system_client_ref: "sys_a", client_id: "sys_9f2c" };
+const UNAVAILABLE = { system_client_ref: "sys_a", client_id: "", available: false };
+
 describe("an OAuth client's level", () => {
   it("names the tier, and an auto-provisioned client apart at any tier", () => {
-    expect(clientLevelKey(clientRow("system"))).toBe("source.builtIn");
     expect(clientLevelKey(clientRow("org"))).toBe("source.org");
     expect(clientLevelKey(clientRow("space"))).toBe("source.space");
     expect(clientLevelKey(clientRow("space", true))).toBe("source.autoProvisioned");
@@ -86,7 +95,7 @@ describe("an OAuth client's level", () => {
 });
 
 describe("what may be done to an OAuth client", () => {
-  it("edits a space's own client, an org one only for an org admin, the system's never", () => {
+  it("edits a space's own client, an org one only for an org admin", () => {
     expect(clientDeeds(clientRow("space"), false)).toMatchObject({
       ownLevel: true,
       editable: true,
@@ -96,10 +105,13 @@ describe("what may be done to an OAuth client", () => {
       editable: false,
     });
     expect(clientDeeds(clientRow("org"), true)).toMatchObject({ ownLevel: true, editable: true });
-    expect(clientDeeds(clientRow("system"), true, true)).toEqual({
-      ownLevel: false,
+  });
+
+  it("deletes an adopted platform client but never edits it", () => {
+    expect(clientDeeds(clientRow("space", false, ADOPTED), true)).toEqual({
+      ownLevel: true,
       editable: false,
-      deletable: false,
+      deletable: true,
     });
   });
 
@@ -123,6 +135,29 @@ describe("what may be done to an OAuth client", () => {
     expect(clientDeeds(clientRow("org"), false, true).deletable).toBe(false);
   });
 });
+
+function clientColumnCell(id: string): DataColumn<ClientRow>["cell"] {
+  let columns: DataColumn<ClientRow>[] = [];
+  function Probe(): ReactElement | null {
+    columns = useIntegrationClientColumns({
+      canUseHere: true,
+      canManageOrg: true,
+      canDeleteOrgMachineClients: true,
+      canChooseOrgDefault: true,
+      pendingClientRef: null,
+      onUseHere: () => {},
+      onUseForOrg: () => {},
+      onEdit: () => {},
+      onPromote: () => {},
+      onDelete: () => {},
+    });
+    return null;
+  }
+  render(<Probe />);
+  return columns.find((column) => column.id === id)!.cell;
+}
+const levelCell = () => clientColumnCell("level");
+const clientCell = () => clientColumnCell("client");
 
 /** The row's action menu entries, by id, with whether each is offered. */
 function offeredActions(
@@ -168,5 +203,53 @@ describe("the actions of an auto-provisioned org client, for an org integrations
     expect(
       offeredActions(row, { canManageOrg: false, canDeleteOrgMachineClients: false }).delete,
     ).toBe(false);
+  });
+});
+
+describe("an adopted platform client", () => {
+  const flags = { canManageOrg: true, canDeleteOrgMachineClients: true };
+
+  it("keeps its real level and is badged Platform", () => {
+    const row = clientRow("space", false, ADOPTED);
+    expect(clientLevelKey(row)).toBe("source.space");
+    expect(renderToStaticMarkup(<>{levelCell()(row)}</>)).toContain(
+      i18n.t("integration.clients.platformBadge", { ns: "settings" }),
+    );
+  });
+
+  it("offers promotion and delete, never edit", () => {
+    const row = { ...clientRow("space", false, ADOPTED), inSpaceList: true };
+    expect(offeredActions(row, flags)).toMatchObject({
+      promote: true,
+      edit: false,
+      delete: true,
+    });
+  });
+
+  it("carries no Platform badge on a client with its own credentials", () => {
+    const html = renderToStaticMarkup(<>{levelCell()(clientRow("space"))}</>);
+    expect(html).not.toContain(i18n.t("integration.clients.platformBadge", { ns: "settings" }));
+  });
+});
+
+describe("an adopted platform client the deployment no longer provides", () => {
+  it("is badged Unavailable and only offers delete", () => {
+    const row = { ...clientRow("space", false, UNAVAILABLE), inSpaceList: true };
+    expect(offeredActions(row, { canManageOrg: true, canDeleteOrgMachineClients: true })).toEqual({
+      "use-here": false,
+      "use-for-org": false,
+      promote: false,
+      edit: false,
+      delete: true,
+    });
+    expect(renderToStaticMarkup(<>{clientCell()(row)}</>)).toContain(
+      i18n.t("integration.clients.unavailable", { ns: "settings" }),
+    );
+  });
+
+  it("CONTROL: an available client shows no Unavailable badge", () => {
+    expect(
+      renderToStaticMarkup(<>{clientCell()(clientRow("space", false, ADOPTED))}</>),
+    ).not.toContain(i18n.t("integration.clients.unavailable", { ns: "settings" }));
   });
 });

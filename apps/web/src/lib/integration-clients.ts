@@ -2,10 +2,10 @@
 
 /**
  * One table for an auth's OAuth clients, merged from the two API lists. A new connection's client
- * is the space's flagged one, else the org's, else the system's (`pickDefault`). The SPACE list
- * holds the space's clients (plus the inherited one in use); the ORG list the org's (plus the
- * system fallback); each marks its tier's default. Shown separately the two repeat each other
- * under two "default" columns that mean different things.
+ * is the space's flagged one, else the org's (`pickDefault`); a platform client is only ever used
+ * once adopted, as a client of one of those two levels. The SPACE list holds the space's clients
+ * (plus the inherited one in use); the ORG list the org's; each marks its tier's default. Shown
+ * separately the two repeat each other under two "default" columns that mean different things.
  */
 
 import type { IntegrationClient } from "../hooks/use-integrations";
@@ -37,9 +37,9 @@ export interface ClientRow {
   inOrgList: boolean;
 }
 
-const LEVEL_ORDER: Record<ClientLevel, number> = { space: 0, org: 1, system: 2 };
+const LEVEL_ORDER: Record<ClientLevel, number> = { space: 0, org: 1 };
 
-/** Space, then org, then system; server order within a level. `orgClients` is undefined when the caller may not read the org tier. */
+/** Space, then org; server order within a level. `orgClients` is undefined when the caller may not read the org tier. */
 export function mergeClientTiers(
   spaceClients: readonly IntegrationClient[],
   orgClients: readonly IntegrationClient[] | undefined,
@@ -72,4 +72,29 @@ export function mergeClientTiers(
     }
   }
   return [...rows.values()].sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level]);
+}
+
+export type OAuthClientCreateInput =
+  | { source: "platform"; systemClientRef: string }
+  | {
+      source: "own";
+      clientId: string;
+      clientSecret: string;
+      publicClient: boolean;
+      redirectUri: string;
+    };
+
+/**
+ * The body of the registration request. Adopting a platform client sends its reference and nothing
+ * else (the server refuses any other field); own credentials send a secret, or declare the client
+ * public and send none, never a blank the server would have to interpret.
+ */
+export function oauthClientCreateBody(input: OAuthClientCreateInput) {
+  if (input.source === "platform") return { system_client_ref: input.systemClientRef };
+  const common = {
+    client_id: input.clientId,
+    ...(input.publicClient ? { token_endpoint_auth_method: "none" as const } : {}),
+    ...(input.redirectUri ? { redirect_uri: input.redirectUri } : {}),
+  };
+  return input.publicClient ? common : { ...common, client_secret: input.clientSecret };
 }
