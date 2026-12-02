@@ -135,7 +135,12 @@ export function ConnectionRequestForm({
 }) {
   const { t } = useTranslation("settings");
   const [authKey, setAuthKey] = useState(auths[0]?.authKey ?? "");
-  const [scopeSetId, setScopeSetId] = useState("");
+  // An auth with a single set leaves nothing to choose.
+  const onlySet = (key: string) => {
+    const offered = auths.find((auth) => auth.authKey === key)?.sets ?? [];
+    return offered.length === 1 ? offered[0]!.id : "";
+  };
+  const [scopeSetId, setScopeSetId] = useState(() => onlySet(auths[0]?.authKey ?? ""));
   const [recipientIds, setRecipientIds] = useState<string[]>([]);
   const [message, setMessage] = useState("");
   // The recipients the server last refused are not blamed once the list is edited.
@@ -170,7 +175,7 @@ export function ConnectionRequestForm({
             value={authKey}
             onValueChange={(next) => {
               setAuthKey(next);
-              setScopeSetId("");
+              setScopeSetId(onlySet(next));
             }}
             options={auths.map((auth) => ({ value: auth.authKey, label: auth.label }))}
           />

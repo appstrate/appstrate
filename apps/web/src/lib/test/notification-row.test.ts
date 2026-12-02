@@ -37,7 +37,7 @@ describe("notificationRow, connection_requested", () => {
 
   it("leads to the integration's page with the connect dialog and the request in the address", () => {
     expect(row(() => true).target).toBe(
-      "/integrations/@acme/notes?connectScopes=google&connectionRequest=6f1c0a52-0000-4000-8000-000000000001",
+      "/integrations/@acme/notes?connectScopes=google&connectionRequest=6f1c0a52-0000-4000-8000-000000000001#connections",
     );
   });
 

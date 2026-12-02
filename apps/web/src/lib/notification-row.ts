@@ -69,13 +69,13 @@ export function notificationRow(
     };
   }
   if (notification.type === "connection_requested") {
-    // The integration's page opens the connect dialog on the requested permission set.
+    // The integration's Connexions tab holds the connect dialog: it opens on the requested set.
     const asked = notification.payload;
     const href = asked
       ? `${packageDetailPath("integration", asked.packageId)}?${new URLSearchParams({
           connectScopes: asked.auth_key,
           connectionRequest: asked.request_id,
-        }).toString()}`
+        }).toString()}#connections`
       : null;
     return {
       title: t("notifications.connectionRequested", {
