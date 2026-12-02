@@ -203,7 +203,8 @@ export function SwitcherInvitations({
             <IdentityTile {...orgTile(org)} className="size-6" />
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-sm font-medium">{org.name}</span>
-              <span className="text-muted-foreground truncate text-xs">
+              {/* Wraps instead of truncating: who invites is not repeated anywhere else. */}
+              <span className="text-muted-foreground text-xs">
                 {t(`switcher.role.${role}`)}
                 {inviter_name &&
                   ` · ${t("invite.from", { ns: "settings", inviter: inviter_name })}`}
@@ -423,7 +424,14 @@ export function OrgSwitcher() {
             aria-label={t("switcher.searchAriaLabel")}
           />
 
-          <div className={cn("grid", isMobile ? "grid-cols-1" : "grid-cols-2")}>
+          {/* cmdk answers Enter for its own items and cancels the key: the rows here are plain
+              buttons and links, which it must reach. */}
+          <div
+            className={cn("grid", isMobile ? "grid-cols-1" : "grid-cols-2")}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.stopPropagation();
+            }}
+          >
             <div className="flex min-h-0 flex-col p-2">
               <ColumnHeader label={t("switcher.orgsColumn")} />
               <div className={cn("flex flex-col gap-1", !isMobile && LIST_BOX)}>
