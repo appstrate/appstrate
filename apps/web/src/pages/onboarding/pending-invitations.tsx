@@ -36,10 +36,11 @@ export function PendingInvitationList({
           <li key={token}>
             <Card className="flex items-center gap-3 p-3">
               <IdentityTile {...orgTile(org)} className="size-9 shrink-0" />
-              {/* The name keeps the row's width; the role and the inviter share the line under it. */}
+              {/* The name keeps the row's width; the role and the inviter share the line under
+                  it, the inviter going to its own where the two do not fit (a phone). */}
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <span className="truncate text-sm font-medium">{org.name}</span>
-                <div className="flex min-w-0 items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                   <Badge variant="pending" className="shrink-0">
                     {t(roleI18nKey(role))}
                   </Badge>
