@@ -3089,9 +3089,9 @@ export const schemas = {
             email: { type: "string" },
             status: {
               type: "string",
-              enum: ["pending", "fulfilled", "declined"],
+              enum: ["pending", "fulfilled", "declined", "unavailable"],
               description:
-                "`fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists, even after a decline; else `declined` once the recipient declined; else `pending`.",
+                "`fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists, even after a decline; else `declined` once the recipient declined; else `unavailable` when they can no longer connect in the space (they no longer hold `integrations:connect` there); else `pending`.",
             },
             declined_at: { type: ["string", "null"], format: "date-time" },
           },

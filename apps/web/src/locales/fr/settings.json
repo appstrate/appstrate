@@ -874,6 +874,7 @@
   "integration.connectionRequests.status.pending": "En attente",
   "integration.connectionRequests.status.fulfilled": "Connecté",
   "integration.connectionRequests.status.declined": "Refusé",
+  "integration.connectionRequests.status.unavailable": "Ne peut plus connecter",
   "integration.connectionRequests.withdraw": "Retirer la demande",
   "integration.connectionRequests.withdrawTitle": "Retirer la demande de connexion ?",
   "integration.connectionRequests.withdrawConfirm": "Les destinataires qui n'ont pas encore répondu ne seront plus sollicités et leur notification disparaît. Les connexions déjà créées ne changent pas.",

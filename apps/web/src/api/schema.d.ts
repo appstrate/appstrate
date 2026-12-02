@@ -6976,10 +6976,10 @@ export interface components {
                 name: string;
                 email: string;
                 /**
-                 * @description `fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists, even after a decline; else `declined` once the recipient declined; else `pending`.
+                 * @description `fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists, even after a decline; else `declined` once the recipient declined; else `unavailable` when they can no longer connect in the space (they no longer hold `integrations:connect` there); else `pending`.
                  * @enum {string}
                  */
-                status: "pending" | "fulfilled" | "declined";
+                status: "pending" | "fulfilled" | "declined" | "unavailable";
                 /** Format: date-time */
                 declined_at: string | null;
             }[];

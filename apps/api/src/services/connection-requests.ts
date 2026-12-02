@@ -37,7 +37,7 @@ import {
 /** The most pending requests `/received` returns for one caller, newest first. */
 const RECEIVED_REQUESTS_MAX = 200;
 
-type RecipientStatus = "pending" | "fulfilled" | "declined";
+type RecipientStatus = "pending" | "fulfilled" | "declined" | "unavailable";
 
 interface ConnectionRequestRecipientWire {
   user_id: string;
@@ -90,12 +90,14 @@ export function missingScopesOfRequest(input: {
 /**
  * The one rule of a recipient's state, for every reader: `fulfilled` when one of their connections
  * covers the request, whatever `declinedAt` says (connecting after a decline answers the request);
- * else `declined` when `declinedAt` is set; else `pending`. `connections` are the recipient's OWN
+ * else `declined` when `declinedAt` is set; else `unavailable` when they can no longer connect in
+ * the space (no longer a holder of `integrations:connect`); else `pending`. `connections` are the recipient's OWN
  * connections of the request's integration and auth, reachable in the request's space. With no
  * manifest to judge them against (the integration is no longer usable here) nothing fulfils.
  */
 export function recipientStatus(input: {
   declinedAt: Date | null;
+  canConnect: boolean;
   manifest: IntegrationManifest | null;
   authKey: string;
   setScopes: readonly string[];
@@ -115,7 +117,8 @@ export function recipientStatus(input: {
         }).length === 0,
     );
   if (covered) return "fulfilled";
-  return input.declinedAt !== null ? "declined" : "pending";
+  if (input.declinedAt !== null) return "declined";
+  return input.canConnect ? "pending" : "unavailable";
 }
 
 interface RequestView {
@@ -244,6 +247,7 @@ async function loadViews(
     await Promise.all(packageIds.map(async (id) => [id, await manifestOrNull(scope, id)] as const)),
   );
 
+  const holders = new Set(await listSpacePermissionHolders(spaceId, "integrations", "connect"));
   const recipientsByRequest = Map.groupBy(recipientRows, (r) => r.requestId);
   const connectionsByOwner = Map.groupBy(
     connectionRows,
@@ -259,6 +263,7 @@ async function loadViews(
         email: r.email,
         status: recipientStatus({
           declinedAt: r.declinedAt,
+          canConnect: holders.has(r.userId),
           manifest,
           authKey: row.authKey,
           setScopes: row.scopeSetScopes,

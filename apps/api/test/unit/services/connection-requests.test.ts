@@ -50,6 +50,7 @@ const status = (
 ) =>
   recipientStatus({
     declinedAt: null,
+    canConnect: true,
     manifest,
     authKey: "google",
     setScopes: ["write"],
@@ -87,6 +88,17 @@ describe("missingScopesOfRequest", () => {
 });
 
 describe("recipientStatus", () => {
+  it("is unavailable once the recipient can no longer connect in the space", () => {
+    expect(status({ canConnect: false })).toBe("unavailable");
+  });
+
+  it("keeps a decline and a covering connection over the lost right", () => {
+    expect(status({ canConnect: false, declinedAt: new Date() })).toBe("declined");
+    expect(status({ canConnect: false, connections: [{ scopesGranted: ["read", "write"] }] })).toBe(
+      "fulfilled",
+    );
+  });
+
   it("is pending with no connection", () => {
     expect(status({})).toBe("pending");
   });

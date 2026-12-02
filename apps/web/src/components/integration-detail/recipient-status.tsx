@@ -8,9 +8,10 @@ const STATUS_BADGE = {
   pending: { variant: "pending", label: "integration.connectionRequests.status.pending" },
   fulfilled: { variant: "success", label: "integration.connectionRequests.status.fulfilled" },
   declined: { variant: "failed", label: "integration.connectionRequests.status.declined" },
+  unavailable: { variant: "outline", label: "integration.connectionRequests.status.unavailable" },
 } as const satisfies Record<
   ConnectionRequestRecipient["status"],
-  { variant: "pending" | "success" | "failed"; label: string }
+  { variant: "pending" | "success" | "failed" | "outline"; label: string }
 >;
 
 /** One recipient: their name and where their answer stands. */

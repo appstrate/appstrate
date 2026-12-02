@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
@@ -34,6 +34,7 @@ import {
   integrationConnections,
   integrationScopeSets,
   notifications,
+  spaceMembers,
 } from "@appstrate/db/schema";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { persistCredentialBundle } from "../../../src/services/integration-connections.ts";
@@ -361,6 +362,19 @@ describe("connection requests", () => {
     expect(await statusOf(operator.user.id)).toBe("fulfilled");
     const [mine] = await list();
     expect(mine!.recipients[0]!.declined_at).not.toBeNull();
+  });
+
+  it("reads a recipient who lost the right to connect as unavailable, and pending again with it", async () => {
+    await create({});
+    const membership = and(
+      eq(spaceMembers.spaceId, ctx.defaultSpaceId),
+      eq(spaceMembers.userId, operator.user.id),
+    );
+    await db.update(spaceMembers).set({ presetRole: "viewer" }).where(membership);
+    expect(await statusOf(operator.user.id)).toBe("unavailable");
+
+    await db.update(spaceMembers).set({ presetRole: "operator" }).where(membership);
+    expect(await statusOf(operator.user.id)).toBe("pending");
   });
 
   it("settles the recipient's notice when they connect, and no co-recipient's", async () => {
