@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
+import { Badge } from "@appstrate/ui/components/badge";
+import { Button } from "@appstrate/ui/components/button";
+import { PendingButton } from "@/components/app-ui/pending-button";
+import { useAcceptInvitation, type PendingInvitation } from "../../hooks/use-invitations";
+import { roleI18nKey } from "../../hooks/use-permissions";
+import { toastError } from "../../lib/mutation-error";
+import { OrgLessScreen } from "./org-less-screen";
+
+/**
+ * The invitations waiting for an account that signed up without opening its
+ * invitation link: one row per organization, joined on request, never on its own.
+ * `onCreateOwn` is offered where the account may create an organization instead.
+ */
+export function PendingInvitationsScreen({
+  invitations,
+  onCreateOwn,
+}: {
+  invitations: PendingInvitation[];
+  onCreateOwn?: () => void;
+}) {
+  const { t } = useTranslation("settings");
+  const queryClient = useQueryClient();
+  const acceptInvitation = useAcceptInvitation();
+  const [accepting, setAccepting] = useState<string | null>(null);
+
+  const join = async (token: string) => {
+    setAccepting(token);
+    try {
+      // Leaves this screen on success: the row stays busy until it does.
+      await acceptInvitation(token);
+    } catch (err) {
+      toastError(err);
+      // The refusal usually means the invitation is gone (expired, cancelled): read the list again.
+      void queryClient.invalidateQueries({ queryKey: ["get", "/api/me/invitations"] });
+      setAccepting(null);
+    }
+  };
+
+  return (
+    <OrgLessScreen
+      title={t("onboarding.invitationsTitle", { count: invitations.length })}
+      subtitle={t("onboarding.invitationsSubtitle", { count: invitations.length })}
+    >
+      <ul className="flex w-full flex-col gap-2 text-left">
+        {invitations.map((invitation) => (
+          <li
+            key={invitation.token}
+            className="bg-card flex items-center gap-3 rounded-lg border p-3"
+          >
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <div className="flex items-center gap-2">
+                <span className="truncate text-sm font-medium">{invitation.org_name}</span>
+                <Badge variant="secondary" className="shrink-0">
+                  {t(roleI18nKey(invitation.role))}
+                </Badge>
+              </div>
+              {invitation.inviter_name && (
+                <p className="text-muted-foreground truncate text-xs">
+                  {t("onboarding.invitationFrom", { inviter: invitation.inviter_name })}
+                </p>
+              )}
+            </div>
+            <PendingButton
+              pending={accepting === invitation.token}
+              disabled={accepting !== null}
+              aria-label={t("invite.joinOrg", { org: invitation.org_name })}
+              onClick={() => void join(invitation.token)}
+            >
+              {t("onboarding.invitationJoin")}
+            </PendingButton>
+          </li>
+        ))}
+      </ul>
+      {onCreateOwn && (
+        <Button variant="link" className="h-auto p-0" onClick={onCreateOwn}>
+          {t("onboarding.invitationsCreateOwn")}
+        </Button>
+      )}
+    </OrgLessScreen>
+  );
+}

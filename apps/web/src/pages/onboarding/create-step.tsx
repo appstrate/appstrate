@@ -9,17 +9,20 @@ import { useAppForm } from "../../hooks/use-app-form";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
 import { FieldError } from "@appstrate/ui/components/field";
+import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { FormItem } from "@/components/app-ui/form-item";
 import { $api, ApiError } from "../../api/client";
 import { useOrg } from "../../hooks/use-org";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useAuth, useCanCreateOrg } from "../../hooks/use-auth";
+import { usePendingInvitations } from "../../hooks/use-invitations";
 import { createStepRedirect } from "../../lib/onboarding-entry";
 import { toSlug, toLiveSlug } from "../../lib/strings";
 import { OnboardingLayout, useOnboardingNav } from "../../components/onboarding-layout";
 import { orgKeys } from "../../lib/query-keys";
 import { errorMessage, errorField } from "../../lib/mutation-error";
 import { TextSkeleton } from "../../components/loading-skeletons";
+import { PendingInvitationsScreen } from "./pending-invitations";
 
 function suggestOrgDefaults(
   user: { email: string; name?: string },
@@ -49,15 +52,23 @@ export function OnboardingCreateStep() {
   const location = useLocation();
   const fromSwitcher = (location.state as { fromSwitcher?: boolean })?.fromSwitcher;
 
+  // A first organization is not always one to create: an account that signed up
+  // without opening its invitation link is shown the invitation before the form.
+  const invitationsQuery = usePendingInvitations(!fromSwitcher);
+  const invitations = invitationsQuery.data ?? [];
+  const [createInstead, setCreateInstead] = useState(false);
+  const showInvitations = !fromSwitcher && invitations.length > 0 && !createInstead;
+
   // If org already created (back navigation), skip to next step
   // Use currentOrg (resolved from API) instead of raw localStorage orgId
   // to avoid redirect loops with stale IDs from deleted orgs
   // When arriving from the org switcher, let the user create a new org
+  // Joining an invited organization is not creating one: it opens the app, not the next step.
   useEffect(() => {
-    if (!loading && currentOrg && !fromSwitcher && nextRoute) {
+    if (!loading && currentOrg && !fromSwitcher && !showInvitations && nextRoute) {
       navigate(nextRoute, { replace: true });
     }
-  }, [currentOrg, loading, navigate, fromSwitcher, nextRoute]);
+  }, [currentOrg, loading, navigate, fromSwitcher, showInvitations, nextRoute]);
 
   const {
     register,
@@ -127,7 +138,16 @@ export function OnboardingCreateStep() {
     ? null
     : createStepRedirect({ canCreateOrg, hasOrg: orgs.length > 0, fromSwitcher: !!fromSwitcher });
   if (redirect) return <Navigate to={redirect} replace />;
-  if (!canCreateOrg && loading)
+  if (showInvitations && !loading)
+    return (
+      <PendingInvitationsScreen
+        invitations={invitations}
+        onCreateOwn={() => setCreateInstead(true)}
+      />
+    );
+  // No form before the redirect of a closed instance is known, nor before the
+  // choice between the form and the invitations is: both reads answer first.
+  if (loading ? !canCreateOrg || !fromSwitcher : invitationsQuery.isLoading)
     return (
       <OnboardingLayout
         step="create"
@@ -150,6 +170,26 @@ export function OnboardingCreateStep() {
     >
       <form onSubmit={handleSubmit(onSubmit)}>
         <div className="flex flex-col gap-4">
+          {createInstead && invitations.length > 0 && (
+            <Alert
+              variant="info"
+              size="sm"
+              action={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setCreateInstead(false)}
+                >
+                  {t("onboarding.invitationsNoticeView")}
+                </Button>
+              }
+            >
+              <AlertDescription>
+                {t("onboarding.invitationsNotice", { count: invitations.length })}
+              </AlertDescription>
+            </Alert>
+          )}
           <FormItem
             id="org-name"
             label={t("spaces.nameLabel")}

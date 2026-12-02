@@ -1,24 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { PendingButton } from "@/components/app-ui/pending-button";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
-import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@appstrate/ui/components/button";
 import { FieldError } from "@appstrate/ui/components/field";
 import { ApiError, client, type paths } from "../api/client";
 import { useAuth } from "../hooks/use-auth";
+import { useAcceptInvitation } from "../hooks/use-invitations";
 import { useHostedAuthRedirect, isHostedAuthEnabled } from "../hooks/use-hosted-auth-redirect";
-import { orgStore } from "../stores/org-store";
 import { Spinner } from "@appstrate/ui/components/spinner";
 import { AuthLayout } from "../components/auth-layout";
 import { AuthLink } from "../components/auth-message";
 import { RegisterForm } from "../components/register-form";
 import { LoginForm } from "../components/login-form";
 import { roleI18nKey } from "../hooks/use-permissions";
-import { orgKeys } from "../lib/query-keys";
 import { hasVerificationLinkError } from "../lib/auth-errors";
 
 /** Spec response of GET /invite/{token}/info (all fields required, role is an org-role enum). */
@@ -53,8 +50,8 @@ export function InviteAcceptPage() {
   const { t } = useTranslation(["settings", "common"]);
   const { token } = useParams<{ token: string }>();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const { user, logout } = useAuth();
+  const acceptInvitation = useAcceptInvitation();
   // The verification link of a signup from this page lands back here (`?error=` on failure).
   const verificationLinkFailed = hasVerificationLinkError(useLocation().search);
 
@@ -93,23 +90,6 @@ export function InviteAcceptPage() {
     loginHint: info?.email,
     onError: () => setServerError(t("invite.error")),
   });
-
-  const postAccept = useCallback(async () => {
-    // Returns the joined org resource; non-2xx throws ApiError via the middleware.
-    const { data } = await client.POST("/invite/{token}/accept", {
-      params: { path: { token: token ?? "" } },
-    });
-    // Refetch orgs so the new org is in the cache BEFORE setId triggers useAutoSelect.
-    await queryClient.invalidateQueries({ queryKey: orgKeys.all });
-    if (data?.id) {
-      orgStore.getState().setId(data.id);
-    }
-    // An existing member keeps their role, whatever the invitation offered.
-    if (data && !data.created) {
-      toast.info(t("invite.roleUnchanged", { role: t(roleI18nKey(data.role)) }));
-    }
-    navigate("/");
-  }, [token, navigate, queryClient, t]);
 
   if (loading) {
     return (
@@ -194,7 +174,7 @@ export function InviteAcceptPage() {
       setAccepting(true);
       setServerError(null);
       try {
-        await postAccept();
+        await acceptInvitation(token ?? "");
       } catch (err) {
         const code = err instanceof ApiError ? err.code : null;
         setServerError(t(inviteErrorKey(code, "invite.error")));
