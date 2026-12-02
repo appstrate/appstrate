@@ -206,8 +206,8 @@ describe.each(["oauth2", "session"] as const)("connect/%s — scope catalog", (s
   it("accepts a kickoff that requests no scopes at all", async () => {
     const res = await kickoff(ctx, surface, "catalogued", {});
     expect(res.status).toBe(200);
-    // The token carries no `scopes` claim at all (omitted, never `[]`), and the
-    // redirect asks for the integration's default connection.
+    // The token carries no `scopes` claim, and the redirect asks for the integration's default
+    // connection.
     expect(await requestedScopes(surface, res)).toEqual(
       surface === "session" ? undefined : ["openid", "gmail.readonly"],
     );
@@ -238,5 +238,12 @@ describe("connect/oauth2 — scopes of a new connection", () => {
     // An empty list is a statement: the required scopes alone.
     expect(await asked({ scopes: [] })).toEqual(["openid"]);
     expect(await asked({ scopes: ["gmail.send"] })).toEqual(["openid", "gmail.send"]);
+  });
+
+  it("keeps an empty list in the hosted link's claims, apart from an absent one", async () => {
+    const claimed = async (body: Record<string, unknown>) =>
+      requestedScopes("session", await kickoff(ctx, "session", "catalogued", body));
+    expect(await claimed({ scopes: [] })).toEqual([]);
+    expect(await claimed({})).toBeUndefined();
   });
 });

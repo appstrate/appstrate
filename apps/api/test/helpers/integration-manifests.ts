@@ -133,9 +133,6 @@ function buildAuth(spec: AuthSpec): Record<string, unknown> {
         ...(spec.requiredCredentialFields ? { required: spec.requiredCredentialFields } : {}),
       },
     };
-    // `required_scopes` is accepted on non-oauth2 auths too (informational there:
-    // no consent step); forward it so tests can declare one.
-    if (spec.requiredScopes) auth.required_scopes = spec.requiredScopes;
   }
   if (spec.connect) auth.connect = spec.connect;
   auth.delivery =

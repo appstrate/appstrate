@@ -17,6 +17,7 @@ import {
   toggleTool,
   toolOptions,
   type ScopeTarget,
+  type ToolOption,
 } from "./connect-scope-choice";
 import { scopeLabels } from "../integration-connect/scope-labels";
 import { ToolScopeGroups } from "./tool-scope-groups";
@@ -45,10 +46,11 @@ export function ConnectScopesModal({
   const formId = `connect-scopes-${target.authKey}`;
 
   if (modal.value !== target.authKey) return null;
+  const options = toolOptions(target);
 
   return (
     <Modal
-      className={toolOptions(target).length > 0 ? "sm:max-w-3xl" : undefined}
+      className={options.length > 0 ? "sm:max-w-3xl" : undefined}
       onClose={modal.close}
       title={t("integration.auth.scopeChoice.title")}
       actions={
@@ -64,6 +66,7 @@ export function ConnectScopesModal({
     >
       <ConnectScopesForm
         formId={formId}
+        options={options}
         onSubmit={(ticked) => {
           modal.close();
           // Called from a submit, so the popup opens inside the user gesture.
@@ -77,12 +80,17 @@ export function ConnectScopesModal({
 
 export function ConnectScopesForm({
   formId,
+  options: tools,
   onSubmit,
   ...target
-}: ScopeTarget & { formId: string; onSubmit: (ticked: string[]) => void }) {
+}: ScopeTarget & {
+  formId: string;
+  /** `toolOptions(target)`, computed once by the caller. */
+  options: ToolOption[];
+  onSubmit: (ticked: string[]) => void;
+}) {
   const { t } = useTranslation("settings");
   const { choice } = target;
-  const tools = toolOptions(target);
   const [selection, setSelection] = useState(() => initialSelection(target));
   const ticked = tickedScopes(selection);
   const catalog = target.manifest.auths?.[target.authKey]?.scope_catalog ?? [];
@@ -136,7 +144,9 @@ export function ConnectScopesForm({
                 key={scope}
                 id={`${formId}-${scope}`}
                 label={<span title={scope}>{entry?.label ?? scope}</span>}
-                description={t("integration.auth.scopeChoice.always")}
+                description={[entry?.description, t("integration.auth.scopeChoice.always")]
+                  .filter(Boolean)
+                  .join(" · ")}
                 checked
                 disabled
               />
@@ -154,11 +164,16 @@ export function ConnectScopesForm({
                 id={id}
                 label={<span title={entry.value}>{entry.label}</span>}
                 description={
-                  sources.length > 0
-                    ? t("integration.auth.scopeChoice.forSources", {
-                        sources: sources.map((source) => source.label).join(", "),
-                      })
-                    : entry.description
+                  [
+                    entry.description,
+                    sources.length > 0
+                      ? t("integration.auth.scopeChoice.forSources", {
+                          sources: sources.map((source) => source.label).join(", "),
+                        })
+                      : undefined,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || undefined
                 }
                 checked={isTicked}
                 onCheckedChange={() => setSelection((prev) => toggleScope(prev, entry.value))}

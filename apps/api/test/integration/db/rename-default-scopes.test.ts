@@ -102,6 +102,22 @@ describe("0063 — default_scopes becomes required_scopes", () => {
     expect((await storedOf(id)).draft.auths).toEqual({ oauth: { type: "oauth2" } });
   });
 
+  it("adds the list to the required_scopes an auth already declares", async () => {
+    const id = "@testorg/both";
+    await seedBoth(
+      id,
+      integration(id, {
+        oauth: { type: "oauth2", required_scopes: ["openid"], default_scopes: ["read", "openid"] },
+      }),
+    );
+
+    await run(true);
+
+    expect((await storedOf(id)).draft.auths).toEqual({
+      oauth: { type: "oauth2", required_scopes: ["openid", "read"] },
+    });
+  });
+
   it("writes nothing on a dry run", async () => {
     const id = "@testorg/dry";
     const manifest = integration(id, { oauth: { type: "oauth2", default_scopes: ["read"] } });

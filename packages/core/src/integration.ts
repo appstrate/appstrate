@@ -1701,8 +1701,9 @@ export function scopesContributedByTools(input: {
   const agentTools = resolveEffectiveToolSelection(input.agentTools, manifest);
   const table = manifest.tools_policy;
   if (!table || agentTools === undefined) return [];
+  const hidden = hiddenToolNames(manifest);
   const names = isToolsWildcard(agentTools)
-    ? Object.keys(table)
+    ? Object.keys(table).filter((name) => !hidden.has(name))
     : [...agentTools, ...selectedApiCallConfigs(manifest, agentTools).map((cfg) => cfg.toolName)];
   return [...new Set(names.flatMap((name) => table[name]?.required_scopes?.[authKey] ?? []))];
 }

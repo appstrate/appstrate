@@ -2100,6 +2100,17 @@ describe("scopesContributedByTools / requiredScopesForAgent", () => {
     ).toEqual(["read:org", "write:org"].sort());
   });
 
+  it('leaves a hidden tool out of the "*" wildcard', () => {
+    const hidden = { ...m, hidden_tools: ["admin_tool"] } as IntegrationManifest;
+    const scopes = scopesContributedByTools({
+      manifest: hidden,
+      authKey: "oauth",
+      agentTools: "*",
+    });
+    expect(scopes).toContain("read:org");
+    expect(scopes).not.toContain("admin:org");
+  });
+
   it('counts every tools_policy entry under the "*" wildcard', () => {
     expect(
       requiredScopesForAgent({

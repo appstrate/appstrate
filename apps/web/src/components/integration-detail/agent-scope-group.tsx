@@ -86,8 +86,8 @@ export function AgentScopeGroup({
       onToggle={(id) => {
         const index = agents.findIndex((a) => a.agent_package_id === id);
         const scopes = scopesOf(index);
-        const label = agents[index]?.display_name;
-        if (scopes && label) onChange((prev) => toggleSource(prev, { id, label, scopes }));
+        const label = agents[index]?.display_name || id;
+        if (scopes) onChange((prev) => toggleSource(prev, { id, label, scopes }));
       }}
     />
   );
@@ -125,7 +125,7 @@ export function AgentScopeList({
             label={row.name}
             description={<AgentNeeds row={row} testId={`${id}-${row.id}`} />}
             checked={row.checked}
-            disabled={!row.needs}
+            disabled={!row.needs?.length}
             onCheckedChange={() => onToggle(row.id)}
             data-testid={`${id}-${row.id}`}
           />

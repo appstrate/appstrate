@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **BREAKING** — `default_scopes` is no longer part of the integration manifest; auths declare `required_scopes` instead (`@afps-spec/schema` `^0.14.0`).
 - **BREAKING** — `resolveScopeToolSelection` is removed from `@appstrate/core/integration`. The functions below resolve the selection themselves.
-- `requiredScopesForAgent` and `scopesContributedByTools` read an absent selection as the integration's `default_tools` and count `"*"` as every `tools_policy` entry; the scopes of an auth are its `required_scopes` ∪ the selected tools' scopes ∪ the agent's `scopes`.
+- `requiredScopesForAgent` and `scopesContributedByTools` read an absent selection as the integration's `default_tools` and count `"*"` as every `tools_policy` entry. Neither function returns the auth's `required_scopes`: callers add them (`authRequiredScopes`) to the selected tools' scopes and the agent's `scopes`.
 - The rule that `allow_undeclared_tools` needs a wildcard-usable auth is removed.
 - `validateAgentIntegrationScopes` on a catalog with `allow_undeclared_tools` accepts an explicit tool name the source does not declare; it used to refuse it as `unknown_tool`.
 - **BREAKING** — `validateAgentIntegrationScopes` treats a `remote` source that declares no tools as a closed catalog: every explicit tool selection is refused unless the tool is approved in the space (`options.approvedTools`); it used to accept any name. Only a `local` or `none` source declaring no tools keeps the no-check rule of AFPS §7.1.

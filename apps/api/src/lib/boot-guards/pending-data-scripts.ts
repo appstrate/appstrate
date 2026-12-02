@@ -223,7 +223,10 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "`auths.<key>.default_scopes` (`0063` not run). Nothing reads that field, so every new " +
       "connection on such an auth is requested without the scopes it lists, and saving such a " +
       "draft is refused.",
-    removeWhen: "the release after the one that ships `0063`: delete this entry and its test case.",
+    removeWhen:
+      "the release after the one that ships `0063`: delete this entry and its test case, and with " +
+      "them `findRetiredDefaultScopes` (`@appstrate/core/integration`), its tests, its two callers " +
+      "(`checkManifest`, the bundle import preflight) and its sentence in `AGENTS.md`.",
   },
 ];
 

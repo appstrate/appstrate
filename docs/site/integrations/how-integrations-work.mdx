@@ -124,7 +124,7 @@ List your own connections with `GET /api/me/connections` and delete one with `DE
 
 ## Scopes
 
-Scopes are inferred, not typed in by hand. An integration lists the scopes the provider offers in `scope_catalog` and maps each tool to the scopes it needs in `tools_policy.{tool}.required_scopes`. An agent declares the tools it wants, and the platform requests the union of the auth's `required_scopes` (identity and refresh), the scopes of the selected tools, and what the account already granted. In the agent editor, **Advanced: pin extra scopes** lists the scopes the integration offers, for the cases the tools do not cover (an `api_call` tool declares its scopes in `tools_policy.api_call.required_scopes` like any other tool). Re-consenting never shrinks an existing grant. If a later token refresh returns a narrower grant than an installed agent needs, the connection is flagged as needing reconnection.
+Scopes are inferred, not typed in by hand. An integration lists the scopes the provider offers in `scope_catalog` and maps each tool to the scopes it needs in `tools_policy.{tool}.required_scopes`. An agent declares the tools it wants, and the platform requests the union of the auth's `required_scopes` (identity and refresh), the scopes of the selected tools, and what the account already granted. In the agent editor, **Advanced: pin extra scopes** lists the scopes the integration offers, for the cases the tools do not cover, such as a scope the `tools_policy` entries of the selected tools do not list. Re-consenting never shrinks an existing grant. If a later token refresh returns a narrower grant than an installed agent needs, the connection is flagged as needing reconnection.
 
 ### When a server asks for more scopes
 

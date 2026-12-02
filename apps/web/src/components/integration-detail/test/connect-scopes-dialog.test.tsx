@@ -3,9 +3,9 @@
 /**
  * The scope form of "+ Ajouter": the requested permissions, the `required_scopes`
  * baseline locked among them, and beside them the tools that need a scope, the
- * default ones ticked from the start. The agent
- * group lists the space's agents as boxes naming what each needs or
- * is missing, and says how the list loads or fails.
+ * default ones ticked from the start. The agent group lists the space's agents
+ * as boxes naming what each needs or is missing, and says how the list loads
+ * or fails.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -15,7 +15,7 @@ import { render } from "../../../test/render.tsx";
 import type { IntegrationManifestView } from "../../../hooks/use-integrations.ts";
 import { ConnectScopesForm } from "../connect-scopes-dialog.tsx";
 import { AgentScopeList } from "../agent-scope-group.tsx";
-import { scopeChoiceFor, type ScopeTarget } from "../connect-scope-choice.ts";
+import { scopeChoiceFor, toolOptions, type ScopeTarget } from "../connect-scope-choice.ts";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -27,10 +27,14 @@ const MANIFEST = {
       type: "oauth2",
       required_scopes: ["openid", "gmail.readonly"],
       scope_catalog: [
-        { value: "openid", label: "Identité" },
+        { value: "openid", label: "Identité", description: "Qui vous êtes" },
         { value: "gmail.readonly", label: "Lire les courriels" },
         { value: "gmail.compose", label: "Rédiger des brouillons" },
-        { value: "gmail.send", label: "Envoyer des courriels" },
+        {
+          value: "gmail.send",
+          label: "Envoyer des courriels",
+          description: "Envoi depuis votre compte",
+        },
       ],
     },
   },
@@ -61,7 +65,9 @@ const WITH_TOOLS = {
 };
 
 function renderForm(target: ScopeTarget = TARGET): string {
-  return render(<ConnectScopesForm formId="f" onSubmit={() => {}} {...target} />);
+  return render(
+    <ConnectScopesForm formId="f" options={toolOptions(target)} onSubmit={() => {}} {...target} />,
+  );
 }
 
 const T = (key: string, options: Record<string, unknown> = {}) =>
@@ -95,6 +101,16 @@ describe("ConnectScopesForm", () => {
     expect(checked(html, "f-tool-send_email")).toBe(true);
     expect(checked(html, "f-gmail\\.send")).toBe(true);
     expect(html).toContain(T("forSources", { sources: "send_email" }));
+  });
+
+  it("shows a scope's own description with the reason a source needs it", () => {
+    const html = renderForm(WITH_TOOLS);
+    const reason = T("forSources", { sources: "send_email" });
+    expect(html).toContain(`Envoi depuis votre compte · ${reason}`);
+  });
+
+  it("shows a locked row's description before the always label", () => {
+    expect(renderForm()).toContain(`Qui vous êtes · ${T("always")}`);
   });
 
   it("says a tool left unticked is included once its scopes are requested", () => {
@@ -158,6 +174,12 @@ describe("AgentScopeList", () => {
 
   it("says an agent needs nothing beyond what is always requested", () => {
     expect(renderList([{ ...ROW, needs: [] }])).toContain(T("agentNeedsNothing"));
+  });
+
+  it("disables the box of an agent that needs nothing", () => {
+    expect(renderList([{ ...ROW, needs: [] }])).toMatch(
+      /disabled=""[^>]*id="connect-scopes-agent-google-@acme\/triage"|id="connect-scopes-agent-google-@acme\/triage"[^>]*disabled=""/,
+    );
   });
 
   it("locks an agent whose declaration is not read yet", () => {

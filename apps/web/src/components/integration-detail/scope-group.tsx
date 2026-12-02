@@ -26,7 +26,11 @@ export function ScopeGroup({
 export function MissingScopes({ labels, testId }: { labels: string[]; testId: string }) {
   const { t } = useTranslation("settings");
   return (
-    <span className="text-warning inline-flex items-center gap-1" data-testid={testId}>
+    <span
+      role="status"
+      className="text-warning inline-flex items-center gap-1"
+      data-testid={testId}
+    >
       <TriangleAlert className="size-3 shrink-0" aria-hidden />
       {t("integration.auth.scopeChoice.missing", { scopes: labels.join(", ") })}
     </span>

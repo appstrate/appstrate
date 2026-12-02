@@ -23,9 +23,8 @@
  * No source may inject a credential over HTTP (`delivery.http` or the auth-type
  * default) without an allowlist that names its hosts (`findUnboundedInjectedCredentials`),
  * hold an expression the platform does not evaluate (`findUnevaluableExpressions`), declare
- * a scope that is not one OAuth scope token (`findInvalidScopeTokens`), carry the retired
- * `default_scopes` (`findRetiredDefaultScopes`), nor default to a tool it hides or one outside the
- * catalog its manifest declares (`findUnexposedDefaultTools`): five of the
+ * a scope that is not one OAuth scope token (`findInvalidScopeTokens`), nor default to a tool
+ * it hides or one outside the catalog its manifest declares (`findUnexposedDefaultTools`): four of the
  * `@appstrate/core/integration` rules every manifest write path applies.
  *
  * Usage:
@@ -39,7 +38,6 @@ import { zipArtifact } from "@appstrate/core/zip";
 import { computeIntegrity } from "@appstrate/core/integrity";
 import {
   findInvalidScopeTokens,
-  findRetiredDefaultScopes,
   findUnboundedInjectedCredentials,
   findUnevaluableExpressions,
   findUnexposedDefaultTools,
@@ -150,7 +148,6 @@ async function main() {
       findUnboundedInjectedCredentials,
       findUnevaluableExpressions,
       findInvalidScopeTokens,
-      findRetiredDefaultScopes,
       findUnexposedDefaultTools,
     ].flatMap((find) => find(manifest).map((v) => ({ dirName, ...v }))),
   );

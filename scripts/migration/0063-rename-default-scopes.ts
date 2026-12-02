@@ -10,20 +10,21 @@
  * Run in the release window, before the app starts (backup first): the release refuses to boot
  * while a row remains (`PENDING_DATA_SCRIPTS`). Nothing reads `default_scopes`, so a connection on
  * such an auth would be requested without the scopes the field listed, and the next save of the
- * draft is refused (`findRetiredDefaultScopes`). Dry run by default (rolled back); `--apply` commits. One transaction. Targets `DATABASE_URL` or
- * `PGLITE_DATA_DIR`, exits 2 with neither (`lib/database-target.ts`).
+ * draft is refused (`findRetiredDefaultScopes`). Dry run by default (rolled back); `--apply`
+ * commits. One transaction. Targets `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with neither
+ * (`lib/database-target.ts`).
  *
  * In `packages.draft_manifest` and `package_versions.manifest` of every integration that is not a
  * system package (the image ships those already migrated), each auth carrying `default_scopes`
- * loses the key and gains `required_scopes` with the same list, so a connection requested for no
- * agent keeps asking for what it asked. An empty `default_scopes` is dropped. A rewritten draft's `lock_version` is incremented, as
- * every draft write does, so an editor tab opened before the window is refused instead of writing
- * the old manifest back.
+ * loses the key and gains its list in `required_scopes`, after the scopes that field already
+ * holds, so a connection requested for no agent keeps asking for what it asked. A
+ * `default_scopes` that is empty or not a list is dropped. A rewritten draft's `lock_version` is
+ * incremented, as every draft write does, so an editor tab opened before the window is refused
+ * instead of writing the old manifest back.
  *
- * The archive of a published version is not rewritten: restoring or forking a version published
- * before this release starts from that archive and is refused until `default_scopes` is renamed
- * in the draft. Re-running the script is a no-op. Exit 0 on success, 1 on a failure (nothing
- * committed), 2 on a refused invocation.
+ * The archive of a published version is not rewritten: restore and fork read
+ * `package_versions.manifest`, never the archive's copy. Re-running the script is a no-op. Exit 0
+ * on success, 1 on a failure (nothing committed), 2 on a refused invocation.
  */
 
 import { parseArgs } from "node:util";
@@ -58,12 +59,21 @@ const carriesDefaultScopes = (m: string): string =>
      SELECT 1 FROM jsonb_each(${m} -> 'auths') AS a(key, auth)
       WHERE jsonb_typeof(auth) = 'object' AND auth ? 'default_scopes'))`;
 
-/** One auth without `default_scopes`, its list moved to `required_scopes`. */
+/** `auth -> key` when it is an array, else an empty one. */
+const listOf = (key: string): string =>
+  `CASE WHEN jsonb_typeof(auth -> '${key}') = 'array' THEN auth -> '${key}' ELSE '[]'::jsonb END`;
+
+/** One auth without `default_scopes`, its list added to `required_scopes` (the latter first). */
 const RENAMED_AUTH = `CASE
     WHEN jsonb_typeof(auth) <> 'object' OR NOT auth ? 'default_scopes' THEN auth
     WHEN jsonb_typeof(auth -> 'default_scopes') <> 'array'
       OR jsonb_array_length(auth -> 'default_scopes') = 0 THEN auth - 'default_scopes'
-    ELSE (auth - 'default_scopes') || jsonb_build_object('required_scopes', auth -> 'default_scopes')
+    ELSE (auth - 'default_scopes') || jsonb_build_object('required_scopes', (
+      SELECT jsonb_agg(scope ORDER BY first) FROM (
+        SELECT scope, min(ord) AS first
+          FROM jsonb_array_elements((${listOf("required_scopes")}) || (${listOf("default_scopes")}))
+               WITH ORDINALITY AS s(scope, ord)
+         GROUP BY scope) AS merged))
   END`;
 
 /** `m` with every auth renamed. */

@@ -186,6 +186,15 @@ describe("toolOptions", () => {
       },
     ]);
   });
+});
+
+describe("initialSelection", () => {
+  const target = {
+    authKey: "google",
+    manifest: { ...MANIFEST, default_tools: ["send_email"] } as IntegrationManifestView,
+    choice: choice(),
+    tools: [{ name: "send_email" }, { name: "read_email" }, { name: "ping" }],
+  };
 
   it("starts on the default tools, their scopes ticked", () => {
     const start = initialSelection(target);
@@ -196,6 +205,27 @@ describe("toolOptions", () => {
   it("ticks by hand a default scope no listed tool stands for", () => {
     const start = initialSelection({ ...target, tools: [] });
     expect(start).toEqual({ manual: ["gmail.send"], dropped: [], sources: [] });
+  });
+
+  it('starts every listed tool as a source when default_tools is "*"', () => {
+    const manifest = {
+      ...MANIFEST,
+      default_tools: "*",
+      tools_policy: {
+        ...MANIFEST.tools_policy,
+        draft_email: { required_scopes: { google: ["gmail.compose"] } },
+      },
+    } as unknown as IntegrationManifestView;
+    const start = initialSelection({
+      ...target,
+      manifest,
+      tools: [{ name: "send_email" }, { name: "draft_email" }, { name: "read_email" }],
+    });
+    expect(start.sources.map((s) => s.id)).toEqual([
+      toolSourceId("send_email"),
+      toolSourceId("draft_email"),
+    ]);
+    expect(tickedScopes(start).sort()).toEqual(["gmail.compose", "gmail.send"]);
   });
 });
 

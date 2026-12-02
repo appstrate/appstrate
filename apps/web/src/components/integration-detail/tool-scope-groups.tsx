@@ -92,6 +92,10 @@ export function ToolScopeGroups({
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            // Enter in the search must not submit the connect form.
+            if (e.key === "Enter") e.preventDefault();
+          }}
           placeholder={t("integration.auth.scopeChoice.toolSearch")}
           aria-label={t("integration.auth.scopeChoice.toolSearch")}
           data-testid={`${formId}-tool-search`}
