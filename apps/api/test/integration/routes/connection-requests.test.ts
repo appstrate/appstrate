@@ -494,6 +494,22 @@ describe("connection requests", () => {
     expect(decline.status).toBe(403);
   });
 
+  it("lets a key holding integrations:connect decline for the member who created it", async () => {
+    const created = (await (await create({})).json()) as RequestBody;
+    const key = await seedApiKey({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      createdBy: operator.user.id,
+      scopes: ["integrations:connect"],
+    });
+    const decline = await app.request(`/api/connection-requests/${created.id}/decline`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key.rawKey}` },
+    });
+    expect(decline.status).toBe(204);
+    expect(await statusOf(operator.user.id)).toBe("declined");
+  });
+
   it("serves an end-user acting through a key nothing: no requests, no decline", async () => {
     const created = (await (await create({})).json()) as RequestBody;
     const endUser = await seedEndUser({ spaceId: ctx.defaultSpaceId, orgId: ctx.orgId });

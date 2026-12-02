@@ -28,7 +28,7 @@ const WRITE_NOTE =
 const SESSION_NOTE =
   "Made from the dashboard, signed in as a person: any other credential is a 403 `dashboard_session_required`.";
 const RECIPIENT_NOTE =
-  "Requires `integrations:connect`; only the caller's own requests are served, and any other id is a 404.";
+  "Requires `integrations:connect`; only the caller's own requests are served, and any other id is a 404. An API key acts as the member who created it; an end-user is nobody's recipient.";
 
 const listOf = (description: string, item = "ConnectionRequest") => ({
   description,

@@ -1061,7 +1061,7 @@ export interface paths {
         };
         /**
          * List the requests waiting for the caller in this space
-         * @description The caller's own pending requests: `recipients` holds the caller alone. A declined or fulfilled request is not listed. Requires `integrations:connect`; only the caller's own requests are served, and any other id is a 404.
+         * @description The caller's own pending requests: `recipients` holds the caller alone. A declined or fulfilled request is not listed. Requires `integrations:connect`; only the caller's own requests are served, and any other id is a 404. An API key acts as the member who created it; an end-user is nobody's recipient.
          */
         get: operations["listReceivedConnectionRequests"];
         put?: never;
@@ -1123,7 +1123,7 @@ export interface paths {
         put?: never;
         /**
          * Decline a connection request
-         * @description Marks the caller's part declined and reads their notification. Requires `integrations:connect`; only the caller's own requests are served, and any other id is a 404.
+         * @description Marks the caller's part declined and reads their notification. Requires `integrations:connect`; only the caller's own requests are served, and any other id is a 404. An API key acts as the member who created it; an end-user is nobody's recipient.
          */
         post: operations["declineConnectionRequest"];
         delete?: never;
