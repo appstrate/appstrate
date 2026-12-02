@@ -15,7 +15,6 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useLandAfterOrgSwitch, useOpenOverlayAfterOrgSwitch } from "../lib/modal-route";
 import { mayCreateSpaceIn, settingsEntry } from "../lib/switcher-context";
 import { useTranslation } from "react-i18next";
-import { useQueryClient } from "@tanstack/react-query";
 import { ChevronsUpDown, Globe, Plus, Settings, Star } from "lucide-react";
 import { useOrg } from "../hooks/use-org";
 import { useOrgSpaces, useSpaces } from "../hooks/use-spaces";
@@ -29,7 +28,6 @@ import { useEnterSpace } from "../hooks/use-enter-space";
 import { useCanCreateOrg } from "../hooks/use-auth";
 import {
   useInvitationJoin,
-  useJoinOrganization,
   usePendingInvitationCount,
   usePendingInvitations,
 } from "../hooks/use-invitations";
@@ -38,7 +36,6 @@ import { useOverviewMode } from "../hooks/use-overview-mode";
 import { useContextNames } from "../hooks/use-context-names";
 import { routeOf } from "../lib/route-match";
 import { holdsOverview, isSpaceEnterable, overviewOffered } from "../lib/space-lists";
-import { invalidatePaths } from "../lib/query-keys";
 import { Command, CommandInput } from "@appstrate/ui/components/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
@@ -181,8 +178,8 @@ function SpaceRowsSkeleton() {
 
 /**
  * The invitations waiting for the signed-in account, under the organizations it already has:
- * drawn only when there is one. Joining is a click, and opens the organization as picking it
- * does (`onJoined`).
+ * drawn only when there is one, each with the role offered and who sent it. Joining is a click,
+ * and opens the organization as picking it does (`onJoined`).
  */
 export function SwitcherInvitations({
   query,
@@ -192,32 +189,26 @@ export function SwitcherInvitations({
   onJoined: (orgId: string) => void;
 }) {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const joinOrganization = useJoinOrganization();
   const invitations = usePendingInvitations().data ?? [];
-  const { joining, join } = useInvitationJoin(invitations, async (token) => {
-    const orgId = await joinOrganization(token);
-    void invalidatePaths(queryClient, ["/api/me/invitations"]);
-    if (orgId) onJoined(orgId);
-  });
+  const { joining, join } = useInvitationJoin(onJoined);
 
   const shown = invitations.filter(({ org }) => matchesSearch(query, [org.name]));
   if (shown.length === 0) return null;
   return (
     <div className="mt-1 border-t pt-1">
       <ColumnHeader label={t("switcher.invitations")} />
-      <ul className="flex flex-col gap-1">
+      <ul aria-label={t("switcher.invitations")} className="flex flex-col gap-1">
         {shown.map(({ token, org, role, inviter_name }) => (
-          <li
-            key={token}
-            title={
-              inviter_name ? t("invite.from", { ns: "settings", inviter: inviter_name }) : undefined
-            }
-            className="flex items-center gap-2.5 px-2 py-1"
-          >
+          <li key={token} className="flex items-center gap-2.5 px-2 py-1">
             <IdentityTile {...orgTile(org)} className="size-6" />
-            <span className="max-w-[50%] shrink-0 truncate text-sm font-medium">{org.name}</span>
-            <RowRole>{t(`switcher.role.${role}`)}</RowRole>
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate text-sm font-medium">{org.name}</span>
+              <span className="text-muted-foreground truncate text-xs">
+                {t(`switcher.role.${role}`)}
+                {inviter_name &&
+                  ` · ${t("invite.from", { ns: "settings", inviter: inviter_name })}`}
+              </span>
+            </span>
             <PendingButton
               variant="outline"
               size="sm"
@@ -225,7 +216,7 @@ export function SwitcherInvitations({
               pending={joining === token}
               disabled={joining !== null}
               aria-label={t("invite.joinOrg", { ns: "settings", org: org.name })}
-              onClick={() => void join(token)}
+              onClick={() => join(token)}
             >
               {t("invite.join", { ns: "settings" })}
             </PendingButton>
@@ -464,8 +455,8 @@ export function OrgSwitcher() {
                     </PickerRow>
                   );
                 })}
+                <SwitcherInvitations query={query} onJoined={chooseOrg} />
               </div>
-              <SwitcherInvitations query={query} onJoined={chooseOrg} />
               {/* Whether this user may create one is the server's rule, not a flag. Without
                   the state the create step forwards a user who already has an org. */}
               {canCreateOrg && (

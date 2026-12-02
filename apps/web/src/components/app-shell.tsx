@@ -249,8 +249,8 @@ function SidebarResizeHandle() {
 /**
  * The one control that opens the sidebar while it is off screen (a phone, a collapsed desktop): a
  * burger, then the organization's avatar with the space's on its corner, no names; its accessible
- * name says them. It carries the unread dot of the Runs entry it hides, and on a phone that of the
- * bell, which the drawer holds there.
+ * name says them. It carries the dot of what it hides: the Runs entry's unread runs, the switcher's
+ * pending invitations, and on a phone the bell's notifications, which the drawer holds there.
  */
 function SidebarOpener({ className }: { className?: string }) {
   const { t } = useTranslation();

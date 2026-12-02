@@ -15,7 +15,7 @@
  *     use the org already pinned by the strategy or `X-Org-Id`; the pin and
  *     context routes below opt back into space context via `requireSpaceContext`),
  *   - accept every auth method that represents a single user (cookie session,
- *     API key, OAuth2 instance/dashboard/end-user JWTs),
+ *     API key, OAuth2 instance/dashboard/end-user JWTs), `/invitations` apart,
  *   - return only the data the caller is entitled to (API key sees its
  *     bound org, OIDC end-user sees their space's owning org,
  *     dashboard user sees every org they're a member of); write/delete
@@ -65,6 +65,7 @@ import { callerPermissions } from "../lib/permissions.ts";
 import { optionalSpaceContext, requireSpaceContext } from "../middleware/space-context.ts";
 import { requireCeiling } from "../middleware/require-permission.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
+import { requireDashboardSession } from "../middleware/require-dashboard-session.ts";
 import { getSpaceScope } from "../lib/scope.ts";
 import {
   upsertMemberPin,
@@ -159,15 +160,11 @@ router.get("/orgs", async (c) => {
 
 /**
  * GET /api/me/invitations — the pending invitations addressed to the caller's
- * verified email. Skips `requireOrgContext`: the caller typically belongs to no
- * organization yet.
+ * verified email. Skips `requireOrgContext`: the list belongs to the account and
+ * crosses organizations. Each item carries the token that joins, and joining is
+ * a person's click: only the dashboard's own session is handed one.
  */
-router.get("/invitations", async (c) => {
-  // Each item carries the token that joins, and the door that takes it reads the
-  // dashboard session alone: no other transport is handed what it cannot use.
-  if (c.get("authMethod") !== "session") {
-    throw forbidden("Reading your invitations requires signing in to the dashboard");
-  }
+router.get("/invitations", requireDashboardSession, async (c) => {
   const invitations = await listPendingInvitationsForUser(c.get("user").id);
   return c.json(
     listResponse(

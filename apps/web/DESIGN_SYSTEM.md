@@ -85,7 +85,8 @@ they start with `packages/` or `e2e/`.
   (`components/org-switcher.tsx`: organisations left, the workspaces of the one
   being explored right; a pick always ends on a workspace). The invitations
   waiting for the account sit under its organisations (`SwitcherInvitations`),
-  joined on a click, and a dot on the closed control says there is one. Products are tabs
+  each with the role offered and who sent it, joined on a click, and a dot on
+  the closed control says there is one. Products are tabs
   (`components/product-tabs.tsx`), the foot is the profile (`components/nav-user.tsx`).
   Navigation links are `SidebarNavLink`.
 - **The sidebar's two groups are split by what you do, not by object type**

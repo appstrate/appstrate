@@ -33,7 +33,6 @@ import {
 } from "../../helpers/seed.ts";
 import { db } from "../../helpers/db.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
 import {
   seedProxyConnection,
   seedProxyIntegration,
@@ -288,9 +287,10 @@ describe("Me API (/api/me)", () => {
       expect(data).toEqual([]);
     });
 
-    it("leaves out invitations that are expired, cancelled, accepted or addressed to someone else", async () => {
+    it("lists the usable invitation alone, beside expired, cancelled, accepted and someone else's", async () => {
       const invitee = await createTestUser({ emailVerified: true });
       const other = await createTestOrg(ctx.user.id, { slug: "other-inviting-org" });
+      const usable = await createTestOrg(ctx.user.id, { slug: "usable-inviting-org" });
       await seedInvitation({
         orgId: ctx.orgId,
         email: invitee.email,
@@ -299,10 +299,11 @@ describe("Me API (/api/me)", () => {
       await seedInvitation({ orgId: other.org.id, email: invitee.email, status: "cancelled" });
       await seedInvitation({ orgId: other.org.id, email: invitee.email, status: "accepted" });
       await seedInvitation({ orgId: ctx.orgId, email: "someone-else@test.com" });
+      const pending = await seedInvitation({ orgId: usable.org.id, email: invitee.email });
 
       const { data } = await list({ Cookie: invitee.cookie });
 
-      expect(data).toEqual([]);
+      expect(data.map((item) => item.token)).toEqual([pending.token]);
     });
 
     it("matches the address whatever its case", async () => {
@@ -353,7 +354,8 @@ describe("Me API (/api/me)", () => {
       expect((await list({ Cookie: invitee.cookie })).data).toEqual([]);
     });
 
-    it("answers the dashboard session alone: an API key and the user's own loopback bearer are refused", async () => {
+    // Every other door: `modules/mcp/test/integration/pending-invitations-doors.test.ts`.
+    it("refuses an API key with dashboard_session_required", async () => {
       await db.update(user).set({ emailVerified: true }).where(eq(user.id, ctx.user.id));
       const elsewhere = await createTestContext({ orgSlug: "elsewhere-org" });
       await seedInvitation({ orgId: elsewhere.orgId, email: ctx.user.email });
@@ -364,16 +366,12 @@ describe("Me API (/api/me)", () => {
         scopes: [],
       });
 
-      for (const headers of [
-        { Authorization: `Bearer ${apiKey.rawKey}` },
-        loopbackHeaders(ctx, ctx.orgId, { orgRole: "owner", permissions: [] }),
-      ]) {
-        const res = await app.request("/api/me/invitations", { headers });
-        expect(res.status).toBe(403);
-        expect(((await res.json()) as { detail: string }).detail).toBe(
-          "Reading your invitations requires signing in to the dashboard",
-        );
-      }
+      const res = await app.request("/api/me/invitations", {
+        headers: { Authorization: `Bearer ${apiKey.rawKey}` },
+      });
+
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { code: string }).code).toBe("dashboard_session_required");
       expect((await list({ Cookie: ctx.cookie })).data).toHaveLength(1);
     });
 

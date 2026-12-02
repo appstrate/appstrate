@@ -7,8 +7,8 @@ import { Card } from "@appstrate/ui/components/card";
 import { IdentityTile } from "@appstrate/ui/components/identity-tile";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import {
-  useAcceptInvitation,
   useInvitationJoin,
+  useOpenJoinedOrganization,
   type PendingInvitation,
 } from "../../hooks/use-invitations";
 import { roleI18nKey } from "../../hooks/use-permissions";
@@ -27,7 +27,7 @@ export function PendingInvitationList({
   onCreateOwn?: () => void;
 }) {
   const { t } = useTranslation("settings");
-  const { joining, join } = useInvitationJoin(invitations, useAcceptInvitation());
+  const { joining, join } = useInvitationJoin(useOpenJoinedOrganization());
 
   return (
     <div className="flex w-full flex-col items-start gap-3 text-left">
@@ -36,24 +36,25 @@ export function PendingInvitationList({
           <li key={token}>
             <Card className="flex items-center gap-3 p-3">
               <IdentityTile {...orgTile(org)} className="size-9 shrink-0" />
+              {/* The name keeps the row's width; the role and the inviter share the line under it. */}
               <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-sm font-medium">{org.name}</span>
+                <span className="truncate text-sm font-medium">{org.name}</span>
+                <div className="flex min-w-0 items-center gap-2">
                   <Badge variant="pending" className="shrink-0">
                     {t(roleI18nKey(role))}
                   </Badge>
+                  {inviter_name && (
+                    <p className="text-muted-foreground truncate text-xs">
+                      {t("invite.from", { inviter: inviter_name })}
+                    </p>
+                  )}
                 </div>
-                {inviter_name && (
-                  <p className="text-muted-foreground truncate text-xs">
-                    {t("invite.from", { inviter: inviter_name })}
-                  </p>
-                )}
               </div>
               <PendingButton
                 pending={joining === token}
                 disabled={joining !== null}
                 aria-label={t("invite.joinOrg", { org: org.name })}
-                onClick={() => void join(token)}
+                onClick={() => join(token)}
               >
                 {t("invite.join")}
               </PendingButton>
@@ -63,8 +64,9 @@ export function PendingInvitationList({
       </ul>
       {onCreateOwn && (
         <Button
-          variant="link"
-          className="h-auto p-0"
+          variant="ghost"
+          size="sm"
+          className="-ml-3"
           disabled={joining !== null}
           onClick={onCreateOwn}
         >

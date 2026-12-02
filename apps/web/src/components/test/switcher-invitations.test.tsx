@@ -21,6 +21,7 @@ const { OrgSwitcher, SwitcherInvitations } = await import("../org-switcher.tsx")
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { render } = await import("../../test/render.tsx");
 const { authStore } = await import("../../stores/auth-store.ts");
+const { removeOrgScopedQueries } = await import("../../lib/query-keys.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -79,17 +80,29 @@ describe("the closed switcher", () => {
       expect(html).not.toContain("bg-destructive");
     }
   });
+
+  it("keeps its invitations across an organization switch, which drops what the organization answered", () => {
+    const queryClient = client([GLOBEX]);
+    const orgScoped = ["get", "/api/models", { params: { header: { "X-Org-Id": "org_1" } } }];
+    queryClient.setQueryData(orgScoped, { object: "list", data: [] });
+
+    removeOrgScopedQueries(queryClient);
+
+    expect(queryClient.getQueryData(orgScoped)).toBeUndefined();
+    expect(queryClient.getQueryData(["get", "/api/me/invitations", {}])).toBeDefined();
+  });
 });
 
 describe("the switcher's invitations", () => {
-  it("draws an invitation as its organization, the role offered and the way to join", () => {
+  it("draws an invitation as its organization, the role offered, who sent it and the way to join", () => {
     const html = section([GLOBEX]);
 
     expect(html).toContain("Invitations");
     expect(html).toContain("🌍");
     expect(html).toContain("Globex");
-    expect(html).toContain("Administrateur");
-    expect(html).toContain('title="Invitation de Ada Lovelace"');
+    // On screen, not in a tooltip: a phone has no hover.
+    expect(html).toContain("Administrateur · Ada Lovelace vous invite");
+    expect(html).not.toContain("title=");
     expect(html).toContain('aria-label="Rejoindre Globex"');
   });
 
@@ -97,8 +110,8 @@ describe("the switcher's invitations", () => {
     const html = section([GLOBEX, INITECH]);
 
     expect(html.match(/aria-label="Rejoindre /g)).toHaveLength(2);
-    expect(html).toContain("Invité");
-    expect(html.match(/title="Invitation de /g)).toHaveLength(1);
+    expect(html).toContain(">Invité<");
+    expect(html.match(/ vous invite/g)).toHaveLength(1);
   });
 
   it("follows the panel's search, and draws nothing once it matches none", () => {
