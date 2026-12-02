@@ -47,12 +47,12 @@ const MICROSOFT_ICON = raw(`<svg viewBox="0 0 23 23" width="18" height="18">
   <path fill="#FFB900" d="M12 12h10v10H12z" />
 </svg>`);
 
-/** The social buttons, in display order. */
-const SOCIAL_BUTTONS: { id: keyof SocialProviderFlags; name: string; icon: RawHtml }[] = [
-  { id: "google", name: "Google", icon: GOOGLE_ICON },
-  { id: "github", name: "GitHub", icon: GITHUB_ICON },
-  { id: "microsoft", name: "Microsoft", icon: MICROSOFT_ICON },
-];
+/** The social buttons, one per provider, in display order. */
+const SOCIAL_BUTTONS: Record<keyof SocialProviderFlags, { name: string; icon: RawHtml }> = {
+  google: { name: "Google", icon: GOOGLE_ICON },
+  github: { name: "GitHub", icon: GITHUB_ICON },
+  microsoft: { name: "Microsoft", icon: MICROSOFT_ICON },
+};
 
 const MAGIC_LINK_ICON = raw(`<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
   <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z" />
@@ -69,7 +69,9 @@ const MAGIC_LINK_ICON = raw(`<svg viewBox="0 0 24 24" width="18" height="18" fil
  * script listens on.
  */
 export function renderSocialButtons(opts: SocialButtonsOptions): RawHtml | null {
-  const providers = SOCIAL_BUTTONS.filter((provider) => opts.socialProviders?.[provider.id]);
+  const providers = (Object.keys(SOCIAL_BUTTONS) as (keyof SocialProviderFlags)[])
+    .filter((id) => opts.socialProviders?.[id])
+    .map((id) => ({ id, ...SOCIAL_BUTTONS[id] }));
   const magicLinkUrl = opts.magicLinkUrl ?? null;
   if (providers.length === 0 && !magicLinkUrl) return null;
   return html`

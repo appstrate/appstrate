@@ -424,9 +424,12 @@ AUTH_ALLOWED_SIGNUP_DOMAINS=acme.com
 Setting `MICROSOFT_TENANT_ID` to the tenant GUID restricts sign-in to that
 one tenant (the default, `organizations`, admits any work or school
 account; `common` adds personal Microsoft accounts; guests are always refused).
-A Microsoft identity is accepted only when Entra asserts that the tenant owns the email domain
-(the `xms_edov` optional claim, to add to the app registration), so an
-address an Entra admin typed onto a user is refused. See
+A Microsoft identity is accepted only when the token's issuer names a tenant
+`MICROSOFT_TENANT_ID` admits, and when Entra asserts that the tenant owns the
+email domain (the `xms_edov` optional claim, to add to the app registration),
+so an address an Entra admin typed onto a user is refused. For a personal
+account the claim only says Microsoft verified the address once: under `common`
+the domain allowlist rests on that weaker proof. See
 [Microsoft Entra ID](https://docs.appstrate.com/self-hosting/production-checklist#sign-in-with-microsoft-entra-id).
 
 ---

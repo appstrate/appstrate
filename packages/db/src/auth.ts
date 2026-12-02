@@ -705,39 +705,67 @@ function buildBasePlugins(env: ReturnType<typeof getEnv>, smtpTransport: Transpo
   ];
 }
 
+/** Microsoft's fixed tenant of personal accounts (Better Auth does not export it). */
+const MICROSOFT_CONSUMER_TENANT_ID = "9188040d-6c67-4c5b-b112-36a304b66dad";
+
+/** Whether `MICROSOFT_TENANT_ID` admits an account of tenant `tid`. */
+function microsoftTenantAdmits(tenant: string, tid: string): boolean {
+  if (tenant === "common") return true;
+  if (tenant === "organizations") return tid !== MICROSOFT_CONSUMER_TENANT_ID;
+  if (tenant === "consumers") return tid === MICROSOFT_CONSUMER_TENANT_ID;
+  return tid === tenant.toLowerCase();
+}
+
 /**
- * An Entra tenant admin can put ANY address in a user's `email` claim, a
- * domain the tenant does not own included ("nOAuth"). Microsoft's answer is
- * `xms_edov` (email domain owner verified), an optional ID-token claim the
- * app registration must request. It vouches for a member of the tenant only,
- * so a guest (`idp` names another issuer) is refused whatever `xms_edov`
- * says. A personal account is a member of Microsoft's consumer tenant and
- * gets the claim too, as the string "1" where a work account gets `true`
- * (Better Auth types it boolean). A refused identity carries no email, so
- * Better Auth stops the sign-in (`email_not_found`) before creating or
- * linking any user, and the signup gate, the invitation match and account
- * linking can all trust the address of a Microsoft account that got through.
+ * The tenant first. In the redirect flow Better Auth decodes the id_token and
+ * checks neither its issuer nor its tenant: its `verifyClaims` serves only
+ * the id_token sign-in door, closed here. So this rule does: the issuer must
+ * name the token's own tenant, and `MICROSOFT_TENANT_ID` must admit that
+ * tenant. The signature is not checked, because the token comes straight
+ * from Microsoft's token endpoint over TLS (OIDC Core §3.1.3.7, step 6).
  *
- * In the redirect flow Better Auth decodes the id_token without verifying
- * it: its claims are trusted because the token comes straight from
- * Microsoft's token endpoint over TLS (OIDC Core §3.1.3.7).
+ * Then the address. An Entra tenant admin can put ANY address in a user's
+ * `email` claim, a domain the tenant does not own included ("nOAuth").
+ * Microsoft's answer is `xms_edov` (email domain owner verified), an optional
+ * ID-token claim the app registration must request. It vouches for a member
+ * of the tenant only, so a guest (`idp` names another issuer) is refused
+ * whatever `xms_edov` says. A personal account gets it too, as the string "1"
+ * where a work account gets `true` (Better Auth types it boolean).
+ *
+ * A refused identity carries no email and stays unverified: Better Auth stops
+ * a sign-in at `email_not_found` before creating or linking any user, and
+ * refuses a link from the preferences because Microsoft is not one of
+ * `accountLinking.trustedProviders`. Adding it there would let a refused
+ * identity be linked.
  */
-function mapMicrosoftProfile(
-  profile: MicrosoftEntraIDProfile,
-): { emailVerified: true } | { email: undefined; emailVerified: false } {
-  // `idp` is absent for a member, or names the tenant itself, in its v1 or
-  // v2 issuer form.
-  const member =
-    !profile.idp ||
-    profile.idp === `https://sts.windows.net/${profile.tid}/` ||
-    profile.idp === `https://login.microsoftonline.com/${profile.tid}/v2.0`;
-  const xmsEdov: unknown = profile.xms_edov;
-  if (member && (xmsEdov === true || xmsEdov === "1")) return { emailVerified: true };
-  logger.warn("auth: Microsoft sign-in refused", {
-    tenantId: profile.tid,
-    reason: member ? "email_domain_not_verified" : "guest_account",
-  });
-  return { email: undefined, emailVerified: false };
+function microsoftProfileRule(tenant: string) {
+  return (
+    profile: MicrosoftEntraIDProfile,
+  ): { emailVerified: true } | { email: undefined; emailVerified: false } => {
+    const { tid } = profile;
+    const tenantAdmitted =
+      typeof tid === "string" &&
+      profile.iss === `https://login.microsoftonline.com/${tid}/v2.0` &&
+      microsoftTenantAdmits(tenant, tid);
+    // `idp` is absent for a member, or names the tenant itself, in its v1 or
+    // v2 issuer form.
+    const member =
+      !profile.idp ||
+      profile.idp === `https://sts.windows.net/${tid}/` ||
+      profile.idp === `https://login.microsoftonline.com/${tid}/v2.0`;
+    const xmsEdov: unknown = profile.xms_edov;
+    const verified = xmsEdov === true || xmsEdov === "1";
+    if (tenantAdmitted && member && verified) return { emailVerified: true };
+    logger.warn("auth: Microsoft sign-in refused", {
+      tenantId: tid,
+      reason: !tenantAdmitted
+        ? "tenant_not_admitted"
+        : !member
+          ? "guest_account"
+          : "email_domain_not_verified",
+    });
+    return { email: undefined, emailVerified: false };
+  };
 }
 
 // ─── Auth — lazy factory ──────────────────────────────────
@@ -814,9 +842,10 @@ function buildAuth(options: CreateAuthOptions) {
         clientId: env.MICROSOFT_CLIENT_ID!,
         clientSecret: env.MICROSOFT_CLIENT_SECRET!,
         tenantId: env.MICROSOFT_TENANT_ID,
-        // Sign-in only: no Graph access (`User.Read`) and no refresh token
-        // (`offline_access`) to store. The photo would land in `user.image`
-        // as a base64 data URL.
+        // Sign-in only: the SPA asks for no Graph access (`User.Read`) and no
+        // refresh token (`offline_access`); a request naming `scopes` still
+        // adds them, Better Auth appends those. The photo would land in
+        // `user.image` as a base64 data URL.
         disableDefaultScope: true,
         scope: ["openid", "profile", "email"],
         disableProfilePhoto: true,
@@ -825,7 +854,7 @@ function buildAuth(options: CreateAuthOptions) {
         prompt: "select_account",
         // The SPA uses the redirect flow only: no client-supplied id_token door.
         disableIdTokenSignIn: true,
-        mapProfileToUser: mapMicrosoftProfile,
+        mapProfileToUser: microsoftProfileRule(env.MICROSOFT_TENANT_ID),
       },
     }),
   };
