@@ -806,8 +806,9 @@ function buildAuth(options: CreateAuthOptions) {
   // live provider factory to flow through — even when the env vars are
   // absent. At the call site the getter returns the override's value if
   // present, else the env value, else the empty string (which makes the
-  // provider's own guard throw `CLIENT_ID_AND_SECRET_REQUIRED` — the BA
-  // error surfaced to the UI when a tenant hasn't configured creds).
+  // provider's own guard throw `CLIENT_ID_AND_SECRET_REQUIRED`). A
+  // `level=space` flow never reaches the env value: the OIDC plugin refuses a
+  // provider the space has not configured before BA gets here.
   //
   // `anySocialEnabled` still gates account-linking on
   // env-configured providers only: per-space social applies exclusively to

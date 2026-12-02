@@ -202,6 +202,7 @@
   "apiError.tool_definition_unavailable": "La définition de cet outil était trop volumineuse pour être conservée : elle ne peut pas être relue, donc pas approuvée.",
   "apiError.spaces_not_recorded": "Les espaces lus par cette réponse n'ont pas pu être enregistrés sur la conversation : elle a été retenue. Réessayez.",
   "apiError.signup_disabled": "Les inscriptions sont fermées sur cette instance : un administrateur doit vous inviter.",
+  "apiError.social_provider_not_configured": "Ce fournisseur de connexion n'est pas configuré pour cet espace.",
   "apiError.signup_domain_not_allowed": "Les inscriptions ne sont pas ouvertes aux adresses email de ce domaine.",
   "apiError.email_change_refused": "Cette adresse email ne peut pas être utilisée.",
   "apiError.password_already_set": "Ce compte a déjà un mot de passe.",

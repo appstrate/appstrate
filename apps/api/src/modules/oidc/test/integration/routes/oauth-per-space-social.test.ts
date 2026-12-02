@@ -13,6 +13,9 @@
  *      `/api/auth/sign-in/social` carrying the pending-client cookie for an
  *      space-level client, the resolved redirect URL uses the TENANT's
  *      `client_id`, not the platform env's.
+ *   3. **Refusal** — a sign-in (or callback) naming a provider the space has
+ *      not configured is refused, even though the instance has creds for it;
+ *      org-level flows keep the instance creds.
  *
  * We do NOT exchange a real Google code — the 302 Location header from
  * `/sign-in/social` encodes the `client_id` we actually care about.
@@ -30,6 +33,7 @@ import {
   spaceSocialProviders,
 } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../../test/helpers/app.ts";
+import { useAuthEnv } from "../../../../../../test/helpers/auth-env.ts";
 import { truncateAll } from "../../../../../../test/helpers/db.ts";
 import { createClient, _resetClientCache } from "../../../services/oauth-admin.ts";
 import {
@@ -49,7 +53,7 @@ const TENANT_GOOGLE_SECRET = "tenant-acme-google-secret";
 async function setupSpaceClient(opts: {
   google?: boolean;
   github?: boolean;
-}): Promise<{ spaceId: string; clientId: string }> {
+}): Promise<{ orgId: string; spaceId: string; clientId: string }> {
   const ownerId = `user-${crypto.randomUUID()}`;
   await db.insert(userTable).values({
     id: ownerId,
@@ -99,7 +103,30 @@ async function setupSpaceClient(opts: {
     });
   }
 
-  return { spaceId, clientId: client.clientId };
+  return { orgId: org!.id, spaceId, clientId: client.clientId };
+}
+
+/** Load the client's login page and return the signed `oidc_pending_client` cookie it sets. */
+async function pendingClientCookie(clientId: string): Promise<string> {
+  const loginRes = await app.request(
+    `/api/oauth/login?client_id=${encodeURIComponent(clientId)}&state=s`,
+  );
+  const cookie = loginRes.headers.getSetCookie().find((c) => c.startsWith("oidc_pending_client="));
+  expect(cookie).toBeDefined();
+  return cookie!.split(";")[0]!;
+}
+
+async function signInSocial(provider: string, cookie: string): Promise<Response> {
+  return app.request(`/api/auth/sign-in/social`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ provider, callbackURL: "https://acme.example.com/oauth/callback" }),
+  });
+}
+
+async function expectNotConfiguredRefusal(res: Response): Promise<void> {
+  expect(res.status).toBe(403);
+  expect(((await res.json()) as { code?: string }).code).toBe("social_provider_not_configured");
 }
 
 describe("OIDC per-space social auth — E2E (space-level clients)", () => {
@@ -250,5 +277,84 @@ describe("OIDC per-space social auth — E2E (space-level clients)", () => {
       }),
     });
     expect(resolves).toEqual([]);
+  });
+});
+
+describe("OIDC per-space social auth — providers the space has not configured", () => {
+  // The instance has its own OAuth Apps for both providers: the refusal must not lean on their absence.
+  useAuthEnv({
+    GOOGLE_CLIENT_ID: "instance-google-id",
+    GOOGLE_CLIENT_SECRET: "instance-google-secret",
+    GITHUB_CLIENT_ID: "instance-github-id",
+    GITHUB_CLIENT_SECRET: "instance-github-secret",
+  });
+
+  beforeEach(async () => {
+    await truncateAll();
+    _resetClientCache();
+    _clearSocialCacheForTesting();
+  });
+
+  it("refuses a sign-in naming a provider only the instance configured", async () => {
+    const { clientId } = await setupSpaceClient({ google: true });
+    const res = await signInSocial("github", await pendingClientCookie(clientId));
+    await expectNotConfiguredRefusal(res);
+  });
+
+  it("refuses every provider when the space configured none", async () => {
+    const { clientId } = await setupSpaceClient({});
+    const cookie = await pendingClientCookie(clientId);
+    await expectNotConfiguredRefusal(await signInSocial("google", cookie));
+    await expectNotConfiguredRefusal(await signInSocial("github", cookie));
+  });
+
+  it("refuses a provider no space can configure", async () => {
+    const { clientId } = await setupSpaceClient({ google: true, github: true });
+    const res = await signInSocial("microsoft", await pendingClientCookie(clientId));
+    await expectNotConfiguredRefusal(res);
+  });
+
+  it("refuses a provider whose stored secret cannot be decrypted", async () => {
+    const { spaceId, clientId } = await setupSpaceClient({ google: true });
+    const [row] = await db
+      .select({ secret: spaceSocialProviders.clientSecretEncrypted })
+      .from(spaceSocialProviders)
+      .where(eq(spaceSocialProviders.spaceId, spaceId));
+    // Same key id, corrupt payload: the row reads as unconfigured, not as a missing key.
+    const envelope = row!.secret.slice(0, row!.secret.lastIndexOf(":") + 1);
+    await db
+      .update(spaceSocialProviders)
+      .set({ clientSecretEncrypted: `${envelope}${Buffer.alloc(40).toString("base64")}` })
+      .where(eq(spaceSocialProviders.spaceId, spaceId));
+    _clearSocialCacheForTesting();
+
+    const res = await signInSocial("google", await pendingClientCookie(clientId));
+    await expectNotConfiguredRefusal(res);
+  });
+
+  it("refuses the callback of a provider the space has not configured", async () => {
+    const { clientId } = await setupSpaceClient({ google: true });
+    const res = await app.request(`/api/auth/callback/github?code=abc&state=xyz`, {
+      headers: { Cookie: await pendingClientCookie(clientId) },
+    });
+    await expectNotConfiguredRefusal(res);
+  });
+
+  it("keeps the instance OAuth App for an org-level client", async () => {
+    const { orgId } = await setupSpaceClient({});
+    await db
+      .update(organizations)
+      .set({ orgSettings: { dashboard_sso_enabled: true } })
+      .where(eq(organizations.id, orgId));
+    const orgClient = await createClient({
+      level: "org",
+      name: "Org Portal",
+      redirectUris: ["https://acme.example.com/oauth/callback"],
+      referencedOrgId: orgId,
+    });
+    const res = await signInSocial("github", await pendingClientCookie(orgClient.clientId));
+    expect(res.status).toBe(200);
+    const { url } = (await res.json()) as { url: string };
+    expect(new URL(url).searchParams.get("client_id")).toBe("instance-github-id");
   });
 });

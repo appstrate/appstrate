@@ -265,7 +265,7 @@ curl -X PUT https://your-instance/api/spaces/spc_.../social-providers/google \
   -d '{ "client_id": "...", "client_secret": "...", "scopes": ["openid", "email", "profile"] }'
 ```
 
-The provider is `google` or `github`, and `GET`, `PUT` and `DELETE` work as for SMTP (`getSpaceSocialProvider`, `upsertSpaceSocialProvider`, `deleteSpaceSocialProvider`). Once saved, the button appears on the sign-in page of the space's clients. Deleting the configuration hides it again.
+The provider is `google` or `github`, and `GET`, `PUT` and `DELETE` work as for SMTP (`getSpaceSocialProvider`, `upsertSpaceSocialProvider`, `deleteSpaceSocialProvider`). Once saved, the button appears on the sign-in page of the space's clients. Deleting the configuration hides it again, and a sign-in through a space's client with a provider the space has not configured is refused with `403 social_provider_not_configured`: the instance's own Google or GitHub app is never used in its place.
 
 ### How the secrets are stored
 
