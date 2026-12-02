@@ -5,7 +5,7 @@
   "schema_version": "0.3",
   "display_name": "GitHub Git",
   "icon": "logos:github-icon",
-  "description": "Clone-edit-commit-push-PR loop on any GitHub repo the user has access to. Runs a local MCP server shipped in this integration: the sidecar's proxy authenticates every request to GitHub with the connection's OAuth2 token (`repo` scope), so the server never holds it; the per-run workspace volume is attached to the runner, and the server shells out to `git` for working-tree operations + the GitHub REST API for pull-request creation. Files land on disk under /workspace — the agent reads/edits them with the platform runtime tools (Bash/Read/Edit).",
+  "description": "Clone-edit-commit-push-PR loop on any GitHub repo the user has access to. Runs a local MCP server shipped in this integration: the sidecar's proxy authenticates every request to GitHub with the connection's OAuth2 token (`public_repo` by default, `repo` for private repositories), so the server never holds it; the per-run workspace volume is attached to the runner, and the server shells out to `git` for working-tree operations + the GitHub REST API for pull-request creation. Files land on disk under /workspace — the agent reads/edits them with the platform runtime tools (Bash/Read/Edit).",
   "license": "Apache-2.0",
   "source": {
     "kind": "local",
@@ -63,7 +63,7 @@
       "token_endpoint": "https://github.com/login/oauth/access_token",
       "callback_url_hint": "Champ « Authorization callback URL » de l'OAuth App — enregistrer exactement : {{callback_url}}",
       "userinfo_endpoint": "https://api.github.com/user",
-      "required_scopes": ["read:user", "repo"],
+      "required_scopes": ["read:user"],
       "token_endpoint_auth_method": "client_secret_post",
       "identity_claims": {
         "account_id": "$.login",

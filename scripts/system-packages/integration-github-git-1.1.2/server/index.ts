@@ -8,7 +8,7 @@
  * hits the GitHub REST API for the operations that have no git
  * equivalent (open_pr, default-branch lookup, identity for commit
  * config). Runs as the local server of the @appstrate/github-git integration
- * (OAuth2, `repo` scope).
+ * (OAuth2, `public_repo` scope by default, `repo` for private repositories).
  *
  * Workspace contract:
  *
@@ -173,12 +173,12 @@ export function classifyGitError(stderr: string): string | undefined {
     );
   }
   if (/Authentication failed|401|403/i.test(stderr)) {
-    return "GitHub rejected the bearer token — confirm the OAuth connection still has `repo` scope and hasn't expired.";
+    return "GitHub rejected the bearer token — confirm the OAuth connection still holds `public_repo` (or `repo` for a private repository) and hasn't expired.";
   }
   if (/Repository not found|404/i.test(stderr)) {
     return (
       "GitHub returned 404 — the repository may not exist OR the token lacks access. " +
-      "Re-check owner/repo casing and the connected user's permissions."
+      "Re-check owner/repo casing and the connected user's permissions; a private repository needs a connection that granted the `repo` scope."
     );
   }
   return undefined;
