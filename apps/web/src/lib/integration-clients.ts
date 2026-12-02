@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * One table for an auth's OAuth clients, merged from the two API lists. A new connection's client
- * is the space's flagged one, else the org's (`pickDefault`); a platform client is only ever used
- * once adopted, as a client of one of those two levels. The SPACE list holds the space's clients
- * (plus the inherited one in use); the ORG list the org's; each marks its tier's default. Shown
- * separately the two repeat each other under two "default" columns that mean different things.
+ * One table for an auth's OAuth clients, merged from the two API lists. A new connection uses the
+ * space's flagged client, else the org's (`pickDefault`); an adopted platform client is a client of
+ * one of those two levels. The SPACE list holds the space's clients plus the inherited one in use;
+ * the ORG list the org's; each marks its tier's default. Shown separately the two repeat each other
+ * under two "default" columns that mean different things.
  */
 
 import type { IntegrationClient } from "../hooks/use-integrations";
@@ -82,10 +82,62 @@ export function clientDisplayName(client: IntegrationClient): string {
   return client.system_client_ref ?? client.client_id;
 }
 
+/** Whose OAuth application a registration uses: one the platform provides, or the admin's own. */
+export type ClientOrigin = "platform" | "own";
+
+/**
+ * The platform clients a registration at `tier` may still adopt: the server refuses one the tier
+ * already holds (`system_client_already_adopted`), so it is not offered.
+ */
+export function adoptableSystemClientRefs(
+  offeredRefs: readonly string[],
+  clients: readonly IntegrationClient[],
+  tier: ClientLevel,
+): string[] {
+  const adopted = new Set(
+    clients
+      .filter((c) => c.source === tier && c.system_client_ref !== null)
+      .map((c) => c.system_client_ref),
+  );
+  return offeredRefs.filter((ref) => !adopted.has(ref));
+}
+
+/** A registration offers the platform choice when there is something to adopt; an edit never does. */
+export function initialClientOrigin(
+  mode: "create" | "edit",
+  adoptableRefs: readonly string[],
+): ClientOrigin {
+  return mode === "create" && adoptableRefs.length > 0 ? "platform" : "own";
+}
+
+export interface OAuthClientFormInput {
+  mode: "create" | "edit";
+  adoptableRefs: readonly string[];
+  origin: ClientOrigin;
+  systemClientRef: string;
+  clientId: string;
+  clientSecret: string;
+  publicClient: boolean;
+}
+
+/** What the registration form shows and allows, from what the admin has entered so far. */
+export function oauthClientFormState(input: OAuthClientFormInput) {
+  const offered = input.mode === "create" && input.adoptableRefs.length > 0;
+  const adopting = offered && input.origin === "platform";
+  return {
+    offered,
+    adopting,
+    // The API refuses a registration with neither a secret nor a public declaration; an edit keeps the stored one.
+    secretMissing:
+      input.mode === "create" && !adopting && !input.publicClient && input.clientSecret === "",
+    submitDisabled: adopting ? input.systemClientRef === "" : input.clientId.trim() === "",
+  };
+}
+
 export type OAuthClientCreateInput =
-  | { source: "platform"; systemClientRef: string }
+  | { origin: "platform"; systemClientRef: string }
   | {
-      source: "own";
+      origin: "own";
       clientId: string;
       clientSecret: string;
       publicClient: boolean;
@@ -98,7 +150,7 @@ export type OAuthClientCreateInput =
  * public and send none, never a blank the server would have to interpret.
  */
 export function oauthClientCreateBody(input: OAuthClientCreateInput) {
-  if (input.source === "platform") return { system_client_ref: input.systemClientRef };
+  if (input.origin === "platform") return { system_client_ref: input.systemClientRef };
   const common = {
     client_id: input.clientId,
     ...(input.publicClient ? { token_endpoint_auth_method: "none" as const } : {}),

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Unit tests for the connect gate. An oauth2 auth is connectable when a usable
- * client exists — registered by an administrator (`has_oauth_client`, a
- * platform client adopted included), or auto-provisioned
- * at connect time (`client_auto_provisioned`, remote MCP CIMD/DCR). Without any,
- * the server refuses connect with 403, so the UI must not offer it. Pins the
- * single source of truth both the agent surfaces and the detail page consume.
+ * The connect gate: an oauth2 auth is connectable when a usable client exists, either registered
+ * by an administrator (`has_oauth_client`, own credentials or an adopted platform client) or
+ * auto-provisioned at connect time (`client_auto_provisioned`, remote MCP CIMD/DCR). Without one
+ * the server refuses connect with 403, so the UI does not offer it.
  */
 
 import { describe, it, expect } from "bun:test";

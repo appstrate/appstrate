@@ -8,13 +8,10 @@
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Building2, KeyRound, type LucideIcon } from "lucide-react";
-import {
-  FieldDescription,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from "@appstrate/ui/components/field";
-import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
+import { FieldLabel, FieldLegend, FieldSet } from "@appstrate/ui/components/field";
+import { RadioGroup } from "@appstrate/ui/components/radio-group";
+import { ChoiceTile } from "../app-ui/choice-tile";
+import type { ClientOrigin } from "../../lib/integration-clients";
 import {
   Select,
   SelectContent,
@@ -23,35 +20,33 @@ import {
   SelectValue,
 } from "@appstrate/ui/components/select";
 
-export type ClientSource = "platform" | "own";
-
 const OPTIONS = [
   {
     value: "platform",
     icon: Building2,
-    label: "integration.oauthClient.source.platform.label",
-    description: "integration.oauthClient.source.platform.description",
+    label: "integration.oauthClient.origin.platform.label",
+    description: "integration.oauthClient.origin.platform.description",
     notes: [
-      "integration.oauthClient.source.platform.quota",
-      "integration.oauthClient.source.platform.consent",
+      "integration.oauthClient.origin.platform.quota",
+      "integration.oauthClient.origin.platform.consent",
     ],
   },
   {
     value: "own",
     icon: KeyRound,
-    label: "integration.oauthClient.source.own.label",
-    description: "integration.oauthClient.source.own.description",
+    label: "integration.oauthClient.origin.own.label",
+    description: "integration.oauthClient.origin.own.description",
     notes: [],
   },
 ] as const satisfies readonly {
-  value: ClientSource;
+  value: ClientOrigin;
   icon: LucideIcon;
   label: string;
   description: string;
   notes: readonly string[];
 }[];
 
-export function ClientSourceOptions({
+export function ClientOriginOptions({
   authKey,
   value,
   onValueChange,
@@ -61,8 +56,8 @@ export function ClientSourceOptions({
   disabled,
 }: {
   authKey: string;
-  value: ClientSource;
-  onValueChange: (value: ClientSource) => void;
+  value: ClientOrigin;
+  onValueChange: (value: ClientOrigin) => void;
   /** The platform clients on offer; none renders nothing, the selector appears from two. */
   systemClientRefs: readonly string[];
   systemClientRef: string;
@@ -75,34 +70,26 @@ export function ClientSourceOptions({
   return (
     <FieldSet className="@container gap-3 sm:col-span-2" disabled={disabled}>
       <FieldLegend variant="label" className="sr-only">
-        {t("integration.oauthClient.source.legend")}
+        {t("integration.oauthClient.origin.legend")}
       </FieldLegend>
       <RadioGroup
         value={value}
         disabled={disabled}
-        onValueChange={(next) => onValueChange(next as ClientSource)}
+        onValueChange={(next) => onValueChange(next as ClientOrigin)}
         className="grid-cols-1 gap-3 @sm:grid-cols-2"
       >
-        {OPTIONS.map(({ value: source, icon: Icon, label, description, notes }) => {
-          const id = `${idPrefix}-client-source-${source}`;
+        {OPTIONS.map(({ value: origin, icon: Icon, label, description, notes }) => {
+          const id = `${idPrefix}-client-origin-${origin}`;
           return (
-            <FieldLabel
-              key={source}
-              htmlFor={id}
-              className="group/tile hover:bg-muted/40 relative w-full flex-col items-start gap-3 rounded-lg border p-4 transition-colors"
-              data-testid={`oauth-client-source-${source}-${authKey}`}
+            <ChoiceTile
+              key={origin}
+              id={id}
+              value={origin}
+              icon={Icon}
+              title={t(label)}
+              description={t(description)}
+              data-testid={`oauth-client-origin-${origin}-${authKey}`}
             >
-              <RadioGroupItem value={source} id={id} className="absolute top-4 right-4" />
-              <span
-                aria-hidden="true"
-                className="bg-muted text-muted-foreground group-has-data-checked/tile:bg-primary/10 group-has-data-checked/tile:text-primary flex size-9 items-center justify-center rounded-md transition-colors"
-              >
-                <Icon className="size-5" />
-              </span>
-              <span className="flex flex-col gap-1 pr-6">
-                <span className="text-foreground text-sm leading-snug font-medium">{t(label)}</span>
-                <FieldDescription className="text-xs">{t(description)}</FieldDescription>
-              </span>
               {notes.length > 0 && (
                 <ul className="flex list-disc flex-col gap-1 pl-4">
                   {notes.map((note) => (
@@ -112,14 +99,14 @@ export function ClientSourceOptions({
                   ))}
                 </ul>
               )}
-            </FieldLabel>
+            </ChoiceTile>
           );
         })}
       </RadioGroup>
       {value === "platform" && systemClientRefs.length > 1 && (
         <div className="flex flex-col gap-1.5">
           <FieldLabel htmlFor={`${idPrefix}-system-client`}>
-            {t("integration.oauthClient.source.platform.select")}
+            {t("integration.oauthClient.origin.platform.select")}
           </FieldLabel>
           <Select
             value={systemClientRef}

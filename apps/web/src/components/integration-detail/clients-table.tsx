@@ -16,7 +16,7 @@ import {
 } from "@appstrate/ui/components/dropdown-menu";
 import { FormItem } from "../app-ui/form-item";
 import { CopyBlock } from "../copy-block";
-import { ClientSourceOptions, type ClientSource } from "./client-source-options";
+import { ClientOriginOptions } from "./client-origin-options";
 import { CallbackUrlHint } from "../package-detail/callback-url-hint";
 import { ConfirmModal } from "../confirm-modal";
 import { FormModal } from "../form-modal";
@@ -33,7 +33,11 @@ import {
   integrationClientModalValue,
   clientDisplayName,
   mergeClientTiers,
+  adoptableSystemClientRefs,
+  initialClientOrigin,
   oauthClientCreateBody,
+  oauthClientFormState,
+  type ClientOrigin,
   type ClientRow,
 } from "../../lib/integration-clients";
 import {
@@ -138,7 +142,7 @@ function OAuthClientModal({
   mode,
   existing,
   platformRedirectUri,
-  systemClients,
+  systemClientRefs,
   onClose,
 }: {
   tier: IntegrationClientTier;
@@ -148,8 +152,8 @@ function OAuthClientModal({
   mode: "create" | "edit";
   existing?: IntegrationClient;
   platformRedirectUri: string;
-  /** The platform clients on offer for this auth: a registration may adopt one. */
-  systemClients: IntegrationAuthStatus["system_clients"];
+  /** The platform clients this registration may still adopt. */
+  systemClientRefs: readonly string[];
   onClose: () => void;
 }) {
   const { t } = useTranslation("settings");
@@ -157,13 +161,10 @@ function OAuthClientModal({
   const update = useUpdateIntegrationOAuthClient(tier);
   const mutation = mode === "create" ? create : update;
   const pending = mutation.isPending;
-  const systemClientRefs = systemClients.map((option) => option.system_client_ref);
   // Offered, the platform's client is the default: an administrator adopts it unless they bring
   // their own. Only a registration chooses; an edit always shows an own client.
-  const offered = mode === "create" && systemClientRefs.length > 0;
-  const [source, setSource] = useState<ClientSource>(offered ? "platform" : "own");
+  const [origin, setOrigin] = useState<ClientOrigin>(initialClientOrigin(mode, systemClientRefs));
   const [systemClientRef, setSystemClientRef] = useState(systemClientRefs[0] ?? "");
-  const adopting = offered && source === "platform";
   const [clientId, setClientId] = useState(existing?.client_id ?? "");
   const [clientSecret, setClientSecret] = useState("");
   const [redirectUri, setRedirectUri] = useState(existing?.redirect_uri ?? "");
@@ -181,7 +182,15 @@ function OAuthClientModal({
   // sending an inferred `""`, which used to register a PUBLIC client from an
   // admin who never declared one and then showed the box ticked on reopen.
   // An edit is exempt: there an untouched secret field means PRESERVE.
-  const secretMissing = mode === "create" && !adopting && !publicClient && clientSecret === "";
+  const { offered, adopting, secretMissing, submitDisabled } = oauthClientFormState({
+    mode,
+    adoptableRefs: systemClientRefs,
+    origin,
+    systemClientRef,
+    clientId,
+    clientSecret,
+    publicClient,
+  });
   // "Reward early, punish late" (same rule as `useAppForm`'s `showError`): the
   // message appears once the admin has touched the field or tried to submit,
   // never on a form they have not filled in yet.
@@ -201,8 +210,8 @@ function OAuthClientModal({
     if (mode === "create") {
       const body = oauthClientCreateBody(
         adopting
-          ? { source: "platform", systemClientRef }
-          : { source: "own", clientId, clientSecret, publicClient, redirectUri },
+          ? { origin: "platform", systemClientRef }
+          : { origin: "own", clientId, clientSecret, publicClient, redirectUri },
       );
       create.mutate({ params: { path: { packageId, authKey } }, body }, { onSuccess: onClose });
     } else {
@@ -240,15 +249,15 @@ function OAuthClientModal({
           ? t("integration.oauthClient.btnRegister")
           : t("integration.oauthClient.btnEdit")
       }
-      submitDisabled={adopting ? systemClientRef === "" : clientId.trim() === ""}
+      submitDisabled={submitDisabled}
       submitTestId={`oauth-client-save-${authKey}`}
       formProps={{ className: "grid gap-3 sm:grid-cols-2" }}
     >
       {offered && (
-        <ClientSourceOptions
+        <ClientOriginOptions
           authKey={authKey}
-          value={source}
-          onValueChange={setSource}
+          value={origin}
+          onValueChange={setOrigin}
           systemClientRefs={systemClientRefs}
           systemClientRef={systemClientRef}
           onSystemClientRefChange={setSystemClientRef}
@@ -311,17 +320,14 @@ function OAuthClientModal({
 // ─────────────────────────────────────────────
 
 /**
- * The admin hub for an auth's OAuth clients, in ONE table: the space's own
- * clients and the organization's (inherited by every space),
- * a platform client adopted among them — each once, with the one new connections here will use marked
- * and named above the table. Multi-client: an admin registers as many clients
- * as needed, at the space's level or, for an org integrations admin, the
- * organization's; edits or deletes each; and picks the one in use (the
- * model-provider pattern). Auto-provisioned (remote MCP DCR/CIMD) auths have no
- * organization level and keep ONE machine client, shown read-only with a delete
- * action that re-triggers registration; a manual escape hatch (opt-in) covers
- * the rare server needing a pre-registered public client. Secrets are never
- * returned by the endpoint.
+ * The admin hub for an auth's OAuth clients, in ONE table: the space's own clients and the
+ * organization's (inherited by every space), an adopted platform client among them, each once, with
+ * the one new connections here will use marked and named above the table. An admin registers as
+ * many clients as needed, at the space's level or, with `org-integrations:configure`, the
+ * organization's; edits or deletes each; and picks the one in use. Auto-provisioned (remote MCP
+ * DCR/CIMD) auths have no organization level and keep ONE machine client, shown read-only with a
+ * delete action that re-triggers registration; an opt-in manual path covers the rare server needing
+ * a pre-registered public client. Secrets are never returned by the endpoint.
  */
 export function ClientsTable({
   packageId,
@@ -548,7 +554,11 @@ export function ClientsTable({
           mode={modal.mode}
           existing={modal.mode === "edit" ? modal.client : undefined}
           platformRedirectUri={platformRedirectUri}
-          systemClients={systemClients}
+          systemClientRefs={adoptableSystemClientRefs(
+            systemClients.map((option) => option.system_client_ref),
+            rows.map((row) => row.client),
+            modal.tier,
+          )}
           onClose={closeModal}
         />
       )}

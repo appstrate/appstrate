@@ -12,16 +12,16 @@ import type { IntegrationManifestAuth } from "../../../hooks/use-integrations.ts
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { OAuthClientRedirectFields } = await import("../clients-table.tsx");
-const { ClientSourceOptions } = await import("../client-source-options.tsx");
+const { ClientOriginOptions } = await import("../client-origin-options.tsx");
 const { render } = await import("../../../test/render.tsx");
 const i18nModule = await import("../../../i18n.ts");
 
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
 
-function sourceOptions(refs: string[], value: "platform" | "own" = "platform") {
+function originOptions(refs: string[], value: "platform" | "own" = "platform") {
   return render(
-    <ClientSourceOptions
+    <ClientOriginOptions
       authKey="primary"
       value={value}
       onValueChange={() => {}}
@@ -66,29 +66,29 @@ describe("OAuth client modal redirect URI", () => {
   });
 });
 
-describe("OAuth client modal source choice", () => {
+describe("OAuth client modal origin choice", () => {
   it("shows no tiles when the platform offers no client", () => {
-    expect(sourceOptions([])).toBe("");
+    expect(originOptions([])).toBe("");
   });
 
   it("offers the platform tile and own tile, naming both costs of adopting", () => {
-    const html = sourceOptions(["sys_a"]);
-    expect(html).toContain("oauth-client-source-platform-primary");
-    expect(html).toContain("oauth-client-source-own-primary");
+    const html = originOptions(["sys_a"]);
+    expect(html).toContain("oauth-client-origin-platform-primary");
+    expect(html).toContain("oauth-client-origin-own-primary");
     for (const key of ["platform.quota", "platform.consent"]) {
       expect(html).toContain(
-        i18nModule.default.t(`integration.oauthClient.source.${key}`, { ns: "settings" }),
+        i18nModule.default.t(`integration.oauthClient.origin.${key}`, { ns: "settings" }),
       );
     }
   });
 
   it("shows no selector for a single platform client, one from two", () => {
-    expect(sourceOptions(["sys_a"])).not.toContain("oauth-client-system-ref-primary");
-    expect(sourceOptions(["sys_a", "sys_b"])).toContain("oauth-client-system-ref-primary");
+    expect(originOptions(["sys_a"])).not.toContain("oauth-client-system-ref-primary");
+    expect(originOptions(["sys_a", "sys_b"])).toContain("oauth-client-system-ref-primary");
   });
 
   it("hides the selector once the own client is chosen", () => {
-    expect(sourceOptions(["sys_a", "sys_b"], "own")).not.toContain(
+    expect(originOptions(["sys_a", "sys_b"], "own")).not.toContain(
       "oauth-client-system-ref-primary",
     );
   });

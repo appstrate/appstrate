@@ -17,6 +17,7 @@
  */
 
 import { Badge } from "@appstrate/ui/components/badge";
+import { InfoTip } from "@appstrate/ui/components/info-tip";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpFromLine, Building2, CircleCheck, Pencil, Trash2 } from "lucide-react";
@@ -132,14 +133,16 @@ export function useIntegrationClientColumns({
               {name}
             </CellText>
             {!client.available && (
-              <Badge
-                variant="failed"
-                className="shrink-0"
-                title={t("integration.clients.unavailableHint")}
-                data-testid={`oauth-client-unavailable-${client.client_ref}`}
-              >
-                {t("integration.clients.unavailable")}
-              </Badge>
+              <>
+                <Badge
+                  variant="failed"
+                  className="shrink-0"
+                  data-testid={`oauth-client-unavailable-${client.client_ref}`}
+                >
+                  {t("integration.clients.unavailable")}
+                </Badge>
+                <InfoTip>{t("integration.clients.unavailableHint")}</InfoTip>
+              </>
             )}
           </span>
         );
@@ -163,7 +166,7 @@ export function useIntegrationClientColumns({
     {
       id: "use",
       header: t("integration.clients.col.use"),
-      width: 200,
+      width: 168,
       cell: (row) =>
         row.usedHere ? (
           <Badge variant="success">
@@ -348,7 +351,7 @@ export function useConnectionColumns({
     {
       id: "shared",
       header: t("integration.connection.col.shared"),
-      width: 200,
+      width: 168,
       // Share menus: the column scrolls into reach rather than waiting for room.
       control: true,
       cell: (c) => <SharingCell connection={c} packageId={packageId} isAdmin={isAdminOf(c)} />,

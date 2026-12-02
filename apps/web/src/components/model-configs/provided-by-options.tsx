@@ -8,13 +8,9 @@
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Building2, Check, Users, X, type LucideIcon } from "lucide-react";
-import {
-  FieldDescription,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from "@appstrate/ui/components/field";
-import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
+import { FieldLegend, FieldSet } from "@appstrate/ui/components/field";
+import { RadioGroup } from "@appstrate/ui/components/radio-group";
+import { ChoiceTile } from "../app-ui/choice-tile";
 import type { ModelConfigInfo } from "../../lib/model-configs";
 
 type ProvidedBy = ModelConfigInfo["provided_by"];
@@ -78,22 +74,14 @@ export function ProvidedByOptions({
           const id = `${idPrefix}-provided-by-${side}`;
           const Mark = serves ? Check : X;
           return (
-            <FieldLabel
+            <ChoiceTile
               key={side}
-              htmlFor={id}
-              className="group/tile hover:bg-muted/40 relative w-full flex-col items-start gap-3 rounded-lg border p-4 transition-colors"
+              id={id}
+              value={side}
+              icon={Icon}
+              title={t(label)}
+              description={t(description)}
             >
-              <RadioGroupItem value={side} id={id} className="absolute top-4 right-4" />
-              <span
-                aria-hidden="true"
-                className="bg-muted text-muted-foreground group-has-data-checked/tile:bg-primary/10 group-has-data-checked/tile:text-primary flex size-9 items-center justify-center rounded-md transition-colors"
-              >
-                <Icon className="size-5" />
-              </span>
-              <span className="flex flex-col gap-1 pr-6">
-                <span className="text-foreground text-sm leading-snug font-medium">{t(label)}</span>
-                <FieldDescription className="text-xs">{t(description)}</FieldDescription>
-              </span>
               <ul className="flex flex-col gap-1">
                 {consequences.map((line) => (
                   <li
@@ -112,7 +100,7 @@ export function ProvidedByOptions({
                   </li>
                 ))}
               </ul>
-            </FieldLabel>
+            </ChoiceTile>
           );
         })}
       </RadioGroup>
