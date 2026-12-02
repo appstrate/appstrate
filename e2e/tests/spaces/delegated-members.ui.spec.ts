@@ -226,10 +226,10 @@ test("a pending guest invitation shows in the space and a second invite for the 
   expect(created.status()).toBe(201);
   const invitation = await created.json();
   await page.goto("/workspace-settings/members");
-  // The invitation sits in the « Invitations en attente » table, with the role it
+  // The invitation sits in the « Invitations » table, with the role it
   // gives here, and is not a row of the members table: it is not a member yet.
   const pendingRow = page
-    .getByRole("table", { name: /Invitations en attente|Pending invitations/ })
+    .getByRole("table", { name: /^Invitations$/ })
     .getByRole("row")
     .filter({ hasText: address });
   await expect(pendingRow).toBeVisible();

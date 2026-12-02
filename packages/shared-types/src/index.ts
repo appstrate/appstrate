@@ -533,6 +533,8 @@ export interface OrgInvitation {
   /** Space memberships applied when the invitation is accepted (RBAC spec §5). */
   space_assignments: SpaceAssignment[];
   token: string;
+  /** `declined`: the invitee turned it down; listed until it would have expired. */
+  status: "pending" | "declined";
   expiresAt: string;
   createdAt: string;
 }

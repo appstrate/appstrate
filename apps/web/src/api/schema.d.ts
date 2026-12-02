@@ -2429,11 +2429,31 @@ export interface paths {
         };
         /**
          * List the pending invitations addressed to the caller
-         * @description The pending, unexpired organization invitations addressed to the caller's email, newest first. Only a **verified** email lists any: without the invitation link, verification is the proof that the caller reads the invited mailbox. Each item carries the `token` that `POST /invite/{token}/accept` takes, so it answers a dashboard session only (any other credential: `403 dashboard_session_required`). **Does NOT require `X-Org-Id`**: the list belongs to the account and crosses organizations.
+         * @description The pending, unexpired organization invitations addressed to the caller's email, newest first. Only a **verified** email lists any: without the invitation link, verification is the proof that the caller reads the invited mailbox. Each item carries the `token` that `POST /invite/{token}/accept` takes, so it answers a dashboard session only (any other credential: `403 dashboard_session_required`), as does `POST /api/me/invitations/{token}/decline`, which turns one down. **Does NOT require `X-Org-Id`**: the list belongs to the account and crosses organizations.
          */
         get: operations["listMyInvitations"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/invitations/{token}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline a pending invitation addressed to the caller
+         * @description Turns down one of the invitations `GET /api/me/invitations` lists, by its `token`. The invitation becomes `declined`, a terminal state: its link no longer joins (`410 invitation_declined`) and its inviter sees it declined in the organization's invitations, from where the address can be invited again. Same rule as the listing: a dashboard session only (any other credential: `403 dashboard_session_required`), whose account holds the invited address, verified. **Does NOT require `X-Org-Id`**.
+         */
+        post: operations["declineMyInvitation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7360,6 +7380,11 @@ export interface components {
             /** @description Space memberships applied when the invitation is accepted. */
             space_assignments: components["schemas"]["SpaceAssignment"][];
             token: string;
+            /**
+             * @description `declined`: the invitee turned it down (`POST /api/me/invitations/{token}/decline`). Listed until the date it would have expired, or until the same address is invited again; its token joins nothing, and it is not edited.
+             * @enum {string}
+             */
+            status: "pending" | "declined";
             /** Format: date-time */
             expiresAt: string;
             /** Format: date-time */
@@ -19370,6 +19395,86 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    declineMyInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Declined */
+            204: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not the dashboard's session (`dashboard_session_required`), an unverified address (`email_not_verified`), or an invitation sent to another address (`email_mismatch`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Email mismatch",
+                     *       "status": 403,
+                     *       "detail": "This invitation is for newuser@example.com",
+                     *       "code": "email_mismatch",
+                     *       "request_id": "req_stu901"
+                     *     }
+                     */
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Invitation not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Not Found",
+                     *       "status": 404,
+                     *       "detail": "Invitation not found",
+                     *       "code": "invitation_not_found",
+                     *       "request_id": "req_mno345"
+                     *     }
+                     */
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Invitation already accepted, cancelled, declined, or expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Gone",
+                     *       "status": 410,
+                     *       "detail": "Invitation already accepted",
+                     *       "code": "invitation_accepted",
+                     *       "request_id": "req_pqr678"
+                     *     }
+                     */
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     listMyOrgs: {
         parameters: {
             query?: never;
@@ -23736,6 +23841,7 @@ export interface operations {
                      *       "role": "admin",
                      *       "space_assignments": [],
                      *       "token": "tok_xyz789",
+                     *       "status": "pending",
                      *       "expiresAt": "2026-02-01T00:00:00Z",
                      *       "createdAt": "2026-01-25T00:00:00Z"
                      *     }
@@ -23828,6 +23934,7 @@ export interface operations {
                      *         }
                      *       ],
                      *       "token": "inv_abc123def456",
+                     *       "status": "pending",
                      *       "expiresAt": "2026-02-01T00:00:00Z",
                      *       "createdAt": "2026-01-25T00:00:00Z"
                      *     }
@@ -33518,7 +33625,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Invitation already accepted, cancelled, or expired */
+            /** @description Invitation already accepted, cancelled, declined, or expired */
             410: {
                 headers: {
                     [name: string]: unknown;
@@ -33607,7 +33714,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Invitation already accepted, cancelled, or expired */
+            /** @description Invitation already accepted, cancelled, declined, or expired */
             410: {
                 headers: {
                     [name: string]: unknown;

@@ -1061,7 +1061,16 @@ export const schemas = {
   },
   OrgInvitationInfo: {
     type: "object",
-    required: ["id", "email", "role", "space_assignments", "token", "expiresAt", "createdAt"],
+    required: [
+      "id",
+      "email",
+      "role",
+      "space_assignments",
+      "token",
+      "status",
+      "expiresAt",
+      "createdAt",
+    ],
     properties: {
       id: { type: "string" },
       email: { type: "string" },
@@ -1072,6 +1081,12 @@ export const schemas = {
         description: "Space memberships applied when the invitation is accepted.",
       },
       token: { type: "string" },
+      status: {
+        type: "string",
+        enum: ["pending", "declined"],
+        description:
+          "`declined`: the invitee turned it down (`POST /api/me/invitations/{token}/decline`). Listed until the date it would have expired, or until the same address is invited again; its token joins nothing, and it is not edited.",
+      },
       expiresAt: { type: "string", format: "date-time" },
       createdAt: { type: "string", format: "date-time" },
     },

@@ -27,7 +27,7 @@ import { requestScopeChange } from "../hooks/use-unsaved-changes";
 import { useEnterSpace } from "../hooks/use-enter-space";
 import { useCanCreateOrg } from "../hooks/use-auth";
 import {
-  useInvitationJoin,
+  useInvitationAnswers,
   usePendingInvitationCount,
   usePendingInvitations,
 } from "../hooks/use-invitations";
@@ -179,7 +179,9 @@ function SpaceRowsSkeleton() {
 /**
  * The invitations waiting for the signed-in account, under the organizations it already has:
  * drawn only when there is one, each with the role offered and who sent it. Joining is a click,
- * and opens the organization as picking it does (`onJoined`).
+ * and opens the organization as picking it does (`onJoined`); declining, the quieter action
+ * before it, takes the invitation off the list. One answer at a time. The two actions go under
+ * the name where the row is too narrow to keep them beside it (a phone).
  */
 export function SwitcherInvitations({
   query,
@@ -190,7 +192,7 @@ export function SwitcherInvitations({
 }) {
   const { t } = useTranslation();
   const invitations = usePendingInvitations().data ?? [];
-  const { joining, join } = useInvitationJoin(onJoined);
+  const { joining, declining, busy, join, decline } = useInvitationAnswers(onJoined);
 
   const shown = invitations.filter(({ org }) => matchesSearch(query, [org.name]));
   if (shown.length === 0) return null;
@@ -199,28 +201,43 @@ export function SwitcherInvitations({
       <ColumnHeader label={t("switcher.invitations")} />
       <ul aria-label={t("switcher.invitations")} className="flex flex-col gap-1">
         {shown.map(({ token, org, role, inviter_name }) => (
-          <li key={token} className="flex items-center gap-2.5 px-2 py-1">
-            <IdentityTile {...orgTile(org)} className="size-6" />
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-sm font-medium">{org.name}</span>
-              {/* Wraps instead of truncating: who invites is not repeated anywhere else. */}
-              <span className="text-muted-foreground text-xs">
-                {t(`switcher.role.${role}`)}
-                {inviter_name &&
-                  ` · ${t("invite.from", { ns: "settings", inviter: inviter_name })}`}
+          <li key={token} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-2 py-1">
+            <span className="flex min-w-32 flex-1 items-center gap-2.5">
+              <IdentityTile {...orgTile(org)} className="size-6" />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-sm font-medium">{org.name}</span>
+                {/* Wraps instead of truncating: who invites is not repeated anywhere else. */}
+                <span className="text-muted-foreground text-xs">
+                  {t(`switcher.role.${role}`)}
+                  {inviter_name &&
+                    ` · ${t("invite.from", { ns: "settings", inviter: inviter_name })}`}
+                </span>
               </span>
             </span>
-            <PendingButton
-              variant="outline"
-              size="sm"
-              className="desktop-pointer:h-7 h-11 shrink-0 px-2.5 text-xs"
-              pending={joining === token}
-              disabled={joining !== null}
-              aria-label={t("invite.joinOrg", { ns: "settings", org: org.name })}
-              onClick={() => join(token)}
-            >
-              {t("invite.join", { ns: "settings" })}
-            </PendingButton>
+            <span className="ml-auto flex shrink-0 items-center gap-1">
+              <PendingButton
+                variant="ghost"
+                size="sm"
+                className="desktop-pointer:h-7 text-muted-foreground h-11 px-2.5 text-xs"
+                pending={declining === token}
+                disabled={busy}
+                aria-label={t("invite.declineOrg", { ns: "settings", org: org.name })}
+                onClick={() => decline(token)}
+              >
+                {t("invite.decline", { ns: "settings" })}
+              </PendingButton>
+              <PendingButton
+                variant="outline"
+                size="sm"
+                className="desktop-pointer:h-7 h-11 px-2.5 text-xs"
+                pending={joining === token}
+                disabled={busy}
+                aria-label={t("invite.joinOrg", { ns: "settings", org: org.name })}
+                onClick={() => join(token)}
+              >
+                {t("invite.join", { ns: "settings" })}
+              </PendingButton>
+            </span>
           </li>
         ))}
       </ul>
