@@ -416,15 +416,15 @@ function formatFrom(override: SmtpOverride): string {
 // rebuild the BA singleton per request; instead the `socialProviders` entries
 // below expose `clientId` / `clientSecret` as **getters** that look up an
 // AsyncLocalStorage override before falling back to env. The OIDC module's
-// BA `before` hook calls `enterSocialOverride()` after reading the pending-
-// client cookie and resolving per-space creds — all subsequent BA property
+// BA `before` hook calls `enterSocialOverride()` after deciding which OIDC
+// client the transaction serves and resolving per-space creds — all subsequent BA property
 // accesses (in Google/GitHub provider factories, validate-authorization-code,
 // create-authorization-url) see the tenant's creds.
 //
 // BA calls its social provider factories once at init with the `options`
 // object (see `@better-auth/core/social-providers/google.mjs`). Each method
 // on the returned provider reads `options.clientId` / `options.clientSecret`
-// lazily via property access — confirmed in the 1.6.2 source. That's why the
+// lazily via property access — confirmed in the 1.7.28 source. That's why the
 // getters fire at request time rather than boot time.
 
 export interface SocialOverride {
@@ -435,27 +435,31 @@ export interface SocialOverride {
 const socialOverrideStore = new AsyncLocalStorage<SocialOverride>();
 
 /**
- * Set the active social-provider override for the CURRENT async context.
- * Uses `enterWith` (not `run`) because the BA `before` hook returns void
- * and cannot wrap downstream execution — the override must persist until
- * the async context naturally unwinds.
+ * Run one Better Auth request inside its own, empty social-override scope.
+ * The HTTP mount wraps every `/api/auth/*` request in it.
  *
- * Isolation contract (IMPORTANT):
- *   - The override is scoped to the async chain of the BA route handler
- *     (one chain per HTTP request in Hono + Bun).
- *   - Callers MUST NOT invoke `enterSocialOverride` outside a BA social/
- *     callback route — reusing the same async context across two logical
- *     operations would leak the first override into the second.
- *   - Each new BA request enters through `createAuthMiddleware` which Bun
- *     wraps in a fresh async context, so per-request isolation holds as
- *     long as we only call this from the OIDC module's social `before`
- *     hook (see `apps/api/src/modules/oidc/services/ba-social-override-plugin.ts`).
- *   - Tested by `apps/api/src/modules/oidc/test/unit/social-override-isolation.test.ts`
- *     which exercises two concurrent requests with distinct per-space creds
- *     and asserts no cross-contamination.
+ * The scope is a mutable object, not a value entered later: the OIDC
+ * module's `before` hook resolves the tenant's creds after `await`s, and an
+ * `AsyncLocalStorage.enterWith` made there does not reach the continuation
+ * Better Auth runs the endpoint in. Mutating the object this `run` installed
+ * does, and the object dies with the request, so two requests never share it
+ * (`apps/api/src/modules/oidc/test/unit/social-override-isolation.test.ts`).
+ */
+export function runWithSocialOverrideScope<T>(fn: () => Promise<T>): Promise<T> {
+  return socialOverrideStore.run({}, fn);
+}
+
+/**
+ * Set the tenant's creds for the current Better Auth request. Throws outside
+ * `runWithSocialOverrideScope`: a social sign-in reached without the scope
+ * would otherwise run on the instance's creds without anyone noticing.
+ * Called only from the OIDC module's social `before` hook
+ * (`apps/api/src/modules/oidc/services/ba-social-override-plugin.ts`).
  */
 export function enterSocialOverride(override: SocialOverride): void {
-  socialOverrideStore.enterWith(override);
+  const scope = socialOverrideStore.getStore();
+  if (!scope) throw new Error("enterSocialOverride called outside a social override scope");
+  Object.assign(scope, override);
 }
 
 /** Return the active social override, if any. Called from the getters below. */
@@ -806,9 +810,9 @@ function buildAuth(options: CreateAuthOptions) {
   // live provider factory to flow through — even when the env vars are
   // absent. At the call site the getter returns the override's value if
   // present, else the env value, else the empty string (which makes the
-  // provider's own guard throw `CLIENT_ID_AND_SECRET_REQUIRED`). A
-  // `level=space` flow never reaches the env value: the OIDC plugin refuses a
-  // provider the space has not configured before BA gets here.
+  // provider's own guard throw `CLIENT_ID_AND_SECRET_REQUIRED`). For a
+  // transaction serving a `level=space` OIDC client the OIDC plugin either
+  // sets the override or refuses the request before BA reads these.
   //
   // `anySocialEnabled` still gates account-linking on
   // env-configured providers only: per-space social applies exclusively to

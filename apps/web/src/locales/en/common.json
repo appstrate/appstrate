@@ -204,7 +204,6 @@
   "apiError.tool_definition_unavailable": "This tool's definition was too large to keep: it cannot be reviewed, so it cannot be approved.",
   "apiError.spaces_not_recorded": "The spaces this answer read could not be recorded on the conversation, so it was withheld. Try again.",
   "apiError.signup_disabled": "Sign-ups are closed on this instance: an administrator must invite you.",
-  "apiError.social_provider_not_configured": "This sign-in provider is not configured for this space.",
   "apiError.signup_domain_not_allowed": "Sign-ups are not open to email addresses of this domain.",
   "apiError.email_change_refused": "This email address cannot be used.",
   "apiError.password_already_set": "This account already has a password.",

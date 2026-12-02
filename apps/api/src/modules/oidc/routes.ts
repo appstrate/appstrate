@@ -447,6 +447,8 @@ function mapLoginErrorCode(code: string): string {
   switch (code) {
     case "signup_disabled":
       return "L'inscription n'est pas ouverte sur cet espace. Contactez un administrateur pour être ajouté à l'organisation.";
+    case "social_provider_not_configured":
+      return "Ce fournisseur de connexion n'est pas configuré pour cet espace. Utilisez une autre méthode de connexion.";
     case "new_user_signup_disabled":
       return "Aucun compte n'existe pour cette adresse email. Créez un compte ou utilisez un autre fournisseur de connexion.";
     case "email_not_found":
