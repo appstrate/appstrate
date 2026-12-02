@@ -12,6 +12,7 @@ import {
   type IntegrationManifestAuth,
 } from "../../hooks/use-integrations";
 import { ClientsTable } from "./clients-table";
+import { ScopeSetsSection } from "./scope-sets-section";
 
 /** The redirect URI an admin registers at the provider, once per auth. */
 function AuthTechnicalSettings({ packageId, authKey }: { packageId: string; authKey: string }) {
@@ -46,7 +47,7 @@ function AuthTechnicalSettings({ packageId, authKey }: { packageId: string; auth
   );
 }
 
-/** Per-auth admin configuration: manifest pins, the OAuth clients table and the redirect URI to register. */
+/** Per-auth admin configuration: manifest pins, the OAuth clients table, the permission sets and the redirect URI to register. */
 export function ConfigAuthBlock({
   packageId,
   status,
@@ -94,6 +95,9 @@ export function ConfigAuthBlock({
           authDecl={authDecl}
           autoProvisioned={status.client_auto_provisioned}
         />
+      )}
+      {isOAuth && (
+        <ScopeSetsSection packageId={packageId} authKey={status.auth_key} authDecl={authDecl} />
       )}
       {/* A token acquired by connect.login is never redirected: no redirect URI to register. */}
       {isOAuth && !acquiresByConnectLogin(authDecl) && (

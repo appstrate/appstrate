@@ -12,6 +12,9 @@ import {
   isToolIncluded,
   missingScopes,
   scopeChoiceFor,
+  scopeSetSource,
+  scopeSetSourceId,
+  selectionFromScopes,
   tickedScopes,
   toggleScope,
   toggleSource,
@@ -282,5 +285,47 @@ describe("scope selection", () => {
     expect(isToolIncluded(START, tool)).toBe(false);
     expect(isToolIncluded(pick(START, WRITER), tool)).toBe(true);
     expect(isToolIncluded(toggleTool(pick(START, WRITER), tool), tool)).toBe(false);
+  });
+});
+
+describe("scopeSetSource", () => {
+  const set = {
+    id: "9f2c",
+    name: "Lecture seule",
+    // `openid` is baseline, `gmail.gone` left the catalog: neither can be ticked.
+    scopes: ["gmail.send", "openid", "gmail.gone", "gmail.compose"],
+  };
+
+  it("keeps the set's selectable scopes, in catalog order, under the set's id and name", () => {
+    expect(scopeSetSource(choice(), set)).toEqual({
+      id: scopeSetSourceId(set.id),
+      label: "Lecture seule",
+      scopes: ["gmail.compose", "gmail.send"],
+    });
+    expect(scopeSetSourceId(set.id)).toBe("set:9f2c");
+  });
+
+  it("is empty for a set whose scopes the dialog no longer offers", () => {
+    expect(scopeSetSource(choice(), { ...set, scopes: ["openid", "gmail.gone"] }).scopes).toEqual(
+      [],
+    );
+  });
+
+  it("ticks its scopes through toggleSource and unticks them with it", () => {
+    const start: ScopeSelection = { manual: [], dropped: [], sources: [] };
+    const source = scopeSetSource(choice(), set);
+    const ticked = toggleSource(start, source);
+    expect(tickedScopes(ticked).sort()).toEqual(["gmail.compose", "gmail.send"]);
+    expect(tickedScopes(toggleSource(ticked, source))).toEqual([]);
+  });
+});
+
+describe("selectionFromScopes", () => {
+  it("ticks by hand the selectable scopes among those given, without any source", () => {
+    expect(selectionFromScopes(choice(), ["gmail.send", "openid", "gmail.gone"])).toEqual({
+      manual: ["gmail.send"],
+      dropped: [],
+      sources: [],
+    });
   });
 });

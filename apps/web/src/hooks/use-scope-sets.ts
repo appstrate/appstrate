@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Permission sets: the organization's named lists of an auth's scopes. The connect dialog reads
+ * them through the space route; the integration's admins read and write them through the org routes.
+ */
+
+import { useQueryClient } from "@tanstack/react-query";
+import { $api, type components } from "../api/client";
+import { invalidatePaths } from "../lib/query-keys";
+import { splitPackageRef } from "../lib/package-paths";
+import { useOrgOnlyScope, useSpaceReadScope } from "./use-org-scope";
+
+export type IntegrationScopeSet = components["schemas"]["IntegrationScopeSet"];
+
+const SPACE_SCOPE_SETS = "/api/integrations/{packageId}/auths/{authKey}/scope-sets";
+const ORG_SCOPE_SETS = "/api/org-integrations/{scope}/{name}/auths/{authKey}/scope-sets";
+const ORG_SCOPE_SET = "/api/org-integrations/{scope}/{name}/scope-sets/{scopeSetId}";
+
+const select = (envelope: { data: IntegrationScopeSet[] }) => envelope.data;
+
+/** The sets a person connecting can tick, from the space's view of the organization's list. */
+export function useScopeSets(packageId: string | undefined, authKey: string | undefined) {
+  const scope = useSpaceReadScope("integrations:read");
+  return $api.useQuery(
+    "get",
+    SPACE_SCOPE_SETS,
+    {
+      params: {
+        path: { packageId: packageId ?? "", authKey: authKey ?? "" },
+        header: scope.header,
+      },
+    },
+    { enabled: scope.enabled && !!packageId && !!authKey, select },
+  );
+}
+
+/** The organization's own list of an auth, for its admins (`org-integrations:configure`). */
+export function useOrgScopeSets(packageId: string, authKey: string) {
+  const scope = useOrgOnlyScope();
+  return $api.useQuery(
+    "get",
+    ORG_SCOPE_SETS,
+    {
+      params: {
+        path: { ...splitPackageRef(packageId), authKey },
+        header: scope.header,
+      },
+    },
+    { enabled: scope.enabled, select },
+  );
+}
+
+/** A write moves both lists: the admin's and the one the connect dialog reads. */
+function useInvalidateScopeSets() {
+  const qc = useQueryClient();
+  return () => {
+    void invalidatePaths(qc, [SPACE_SCOPE_SETS, ORG_SCOPE_SETS]);
+  };
+}
+
+export function useCreateScopeSet() {
+  return $api.useMutation("post", ORG_SCOPE_SETS, {
+    // The editor shows a taken name under the field.
+    meta: { errorHandledByCaller: true },
+    onSuccess: useInvalidateScopeSets(),
+  });
+}
+
+export function useUpdateScopeSet() {
+  return $api.useMutation("patch", ORG_SCOPE_SET, {
+    meta: { errorHandledByCaller: true },
+    onSuccess: useInvalidateScopeSets(),
+  });
+}
+
+export function useDeleteScopeSet() {
+  return $api.useMutation("delete", ORG_SCOPE_SET, { onSuccess: useInvalidateScopeSets() });
+}

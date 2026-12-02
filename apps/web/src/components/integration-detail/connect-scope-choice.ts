@@ -98,15 +98,17 @@ export function toolOptions(target: Omit<ScopeTarget, "packageId">): ToolOption[
     .filter((tool) => tool.scopes.length > 0);
 }
 
-/** What ticks scopes in the dialog besides the person: a chosen tool or agent. */
+/** What ticks scopes in the dialog besides the person: a chosen tool, agent or permission set. */
 export interface ScopeSource {
-  /** Unique in the dialog: {@link toolSourceId} for a tool, the package id for an agent. */
+  /** Unique in the dialog: {@link toolSourceId} for a tool, {@link scopeSetSourceId} for a set, the package id for an agent. */
   id: string;
   label: string;
   scopes: string[];
 }
 
 export const toolSourceId = (toolName: string) => `tool:${toolName}`;
+
+export const scopeSetSourceId = (scopeSetId: string) => `set:${scopeSetId}`;
 
 const toolSource = (tool: ToolOption): ScopeSource => ({
   id: toolSourceId(tool.name),
@@ -140,6 +142,30 @@ export function initialSelection(target: Omit<ScopeTarget, "packageId">): ScopeS
       .filter((s) => defaults.includes(s) && !held.has(s)),
     dropped: [],
     sources,
+  };
+}
+
+/** The selectable scopes a permission set holds, as a source; its unknown or baseline scopes cannot be ticked. */
+export function scopeSetSource(
+  choice: ScopeChoice,
+  set: { id: string; name: string; scopes: readonly string[] },
+): ScopeSource {
+  return {
+    id: scopeSetSourceId(set.id),
+    label: set.name,
+    scopes: choice.selectable.filter((e) => set.scopes.includes(e.value)).map((e) => e.value),
+  };
+}
+
+/** A selection of exactly these scopes, by hand: what the permission set editor opens on. */
+export function selectionFromScopes(
+  choice: ScopeChoice,
+  scopes: readonly string[],
+): ScopeSelection {
+  return {
+    manual: choice.selectable.filter((e) => scopes.includes(e.value)).map((e) => e.value),
+    dropped: [],
+    sources: [],
   };
 }
 
