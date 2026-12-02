@@ -13,20 +13,48 @@ import { invalidateNotificationQueries } from "./use-notifications";
 
 export type ConnectionRequest = components["schemas"]["ConnectionRequest"];
 export type ConnectionRequestRecipient = ConnectionRequest["recipients"][number];
+export type ConnectionRequestCandidate = components["schemas"]["ConnectionRequestCandidate"];
 
-const LIST = "/api/connection-requests";
-const RECEIVED = "/api/connection-requests/received";
+/** The request paths, named once: a permission set write also moves them (`use-scope-sets.ts`). */
+export const CONNECTION_REQUESTS_PATH = "/api/connection-requests";
+export const RECEIVED_CONNECTION_REQUESTS_PATH = "/api/connection-requests/received";
+const RECIPIENTS = "/api/connection-requests/recipients";
+
+/** The most recent requests the admin table asks for; past it the table says so. */
+export const CONNECTION_REQUESTS_LIMIT = 200;
 
 const select = (envelope: { data: ConnectionRequest[] }) => envelope.data;
 
-/** The space's requests for one integration, for its admins. */
+/** The space's most recent requests for one integration, for its admins, and whether older ones exist. */
 export function useConnectionRequests(packageId: string) {
   const scope = useSpaceReadScope("connection-requests:read");
   return $api.useQuery(
     "get",
-    LIST,
-    { params: { query: { integration_package_id: packageId }, header: scope.header } },
-    { enabled: scope.enabled, select },
+    CONNECTION_REQUESTS_PATH,
+    {
+      params: {
+        query: { integration_package_id: packageId, limit: CONNECTION_REQUESTS_LIMIT },
+        header: scope.header,
+      },
+    },
+    {
+      enabled: scope.enabled,
+      select: (envelope) => ({ requests: envelope.data, hasMore: envelope.hasMore }),
+    },
+  );
+}
+
+/** The members the server accepts as recipients of a request in the working space. */
+export function useConnectionRequestRecipients() {
+  const scope = useSpaceReadScope("connection-requests:write");
+  return $api.useQuery(
+    "get",
+    RECIPIENTS,
+    { params: { header: scope.header } },
+    {
+      enabled: scope.enabled,
+      select: (envelope: { data: ConnectionRequestCandidate[] }) => envelope.data,
+    },
   );
 }
 
@@ -35,7 +63,7 @@ export function useReceivedConnectionRequests() {
   const scope = useSpaceReadScope("integrations:connect");
   return $api.useQuery(
     "get",
-    RECEIVED,
+    RECEIVED_CONNECTION_REQUESTS_PATH,
     { params: { header: scope.header } },
     { enabled: scope.enabled, select },
   );
@@ -45,7 +73,7 @@ export function useReceivedConnectionRequests() {
 function useInvalidateRequests() {
   const qc = useQueryClient();
   return () => {
-    void invalidatePaths(qc, [LIST, RECEIVED]);
+    void invalidatePaths(qc, [CONNECTION_REQUESTS_PATH, RECEIVED_CONNECTION_REQUESTS_PATH]);
   };
 }
 
@@ -60,7 +88,7 @@ function useInvalidateRequestsAndNotices() {
 }
 
 export function useCreateConnectionRequest() {
-  return $api.useMutation("post", LIST, {
+  return $api.useMutation("post", CONNECTION_REQUESTS_PATH, {
     // The form shows a recipient the server refuses under the field.
     meta: { errorHandledByCaller: true },
     onSuccess: useInvalidateRequests(),

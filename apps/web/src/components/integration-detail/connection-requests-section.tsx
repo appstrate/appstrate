@@ -9,6 +9,7 @@ import { DataTable } from "../data-table";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { EmptyState } from "../page-states";
 import {
+  CONNECTION_REQUESTS_LIMIT,
   useCancelConnectionRequest,
   useConnectionRequests,
   type ConnectionRequest,
@@ -17,6 +18,8 @@ import type { IntegrationDetailWire } from "../../hooks/use-integrations";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useScopeSetsByAuth } from "../../hooks/use-scope-sets";
 import { authMethodLabel } from "../../lib/integration-presentation";
+import { errorMessage } from "../../lib/mutation-error";
+import { TOOLBAR_ACTION } from "../../lib/toolbar-button";
 import { scopeChoiceFor } from "./connect-scope-choice";
 import { useConnectionRequestColumns } from "./connection-request-columns";
 import { ConnectionRequestModal, type RequestAuthOption } from "./connection-request-modal";
@@ -81,59 +84,64 @@ function ConnectionRequestsTable({
     onCancel: setCancelling,
   });
 
-  // The header's button and the empty list's are the same action; only the header's carries the
-  // test id and the compact size.
-  const request = (inEmpty: boolean) => {
-    const reason = sets.isLoading
+  // A failed read of the sets is shown as it is, never as « create a set first ».
+  const reason =
+    sets.isLoading || sets.error || offered.length > 0
       ? undefined
-      : offered.length === 0
-        ? t(
-            can("org-integrations:configure")
-              ? "integration.connectionRequests.noSetHintConfigure"
-              : "integration.connectionRequests.noSetHint",
-          )
-        : undefined;
-    return (
-      <DisabledReasonTooltip reason={reason}>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className={inEmpty ? undefined : "h-7 text-xs"}
-          disabled={sets.isLoading || offered.length === 0}
-          data-testid={inEmpty ? undefined : "connection-request-new"}
-          onClick={() => setRequesting(true)}
-        >
-          <Plus />
-          {t("integration.connectionRequests.new")}
-        </Button>
-      </DisabledReasonTooltip>
-    );
-  };
+      : t(
+          can("org-integrations:configure")
+            ? "integration.connectionRequests.noSetHintConfigure"
+            : "integration.connectionRequests.noSetHint",
+        );
 
   return (
     <div className="mt-8" data-testid="connection-requests-list">
       <div className="mb-2 flex items-center justify-between gap-2">
         <h4 className="text-sm font-medium">{t("integration.connectionRequests.title")}</h4>
-        {canWrite && request(false)}
+        {canWrite && (
+          <DisabledReasonTooltip reason={reason}>
+            <Button
+              type="button"
+              variant="outline"
+              className={TOOLBAR_ACTION}
+              disabled={sets.isLoading || offered.length === 0}
+              data-testid="connection-request-new"
+              onClick={() => setRequesting(true)}
+            >
+              <Plus />
+              {t("integration.connectionRequests.new")}
+            </Button>
+          </DisabledReasonTooltip>
+        )}
       </div>
       <p className="text-muted-foreground mb-3 text-sm">
         {t("integration.connectionRequests.help")}
       </p>
+      {sets.error && (
+        <p className="text-destructive mb-3 text-xs" data-testid="connection-request-sets-error">
+          {errorMessage(sets.error)}
+        </p>
+      )}
       <DataTable
         tableId="integration-connection-requests"
         label={t("integration.connectionRequests.title")}
         columns={columns}
-        rows={list.data ?? []}
+        rows={list.data?.requests ?? []}
         rowKey={(row) => row.id}
         isLoading={list.isLoading}
         failure={list.error}
         empty={
-          <EmptyState message={t("integration.connectionRequests.empty")} icon={Send} compact>
-            {canWrite && request(true)}
-          </EmptyState>
+          <EmptyState message={t("integration.connectionRequests.empty")} icon={Send} compact />
         }
       />
+      {list.data?.hasMore && (
+        <p
+          className="text-muted-foreground mt-2 text-xs"
+          data-testid="connection-requests-truncated"
+        >
+          {t("integration.connectionRequests.truncated", { max: CONNECTION_REQUESTS_LIMIT })}
+        </p>
+      )}
       {requesting && (
         <ConnectionRequestModal
           packageId={packageId}
@@ -145,9 +153,9 @@ function ConnectionRequestsTable({
       <ConfirmModal
         open={cancelling !== null}
         onClose={() => setCancelling(null)}
-        title={t("integration.connectionRequests.cancelTitle")}
-        description={t("integration.connectionRequests.cancelConfirm")}
-        confirmLabel={t("integration.connectionRequests.cancel")}
+        title={t("integration.connectionRequests.withdrawTitle")}
+        description={t("integration.connectionRequests.withdrawConfirm")}
+        confirmLabel={t("integration.connectionRequests.withdraw")}
         isPending={cancel.isPending}
         onConfirm={() => {
           if (!cancelling) return;

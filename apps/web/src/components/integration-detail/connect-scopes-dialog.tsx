@@ -14,10 +14,13 @@ import {
   useReceivedConnectionRequests,
 } from "../../hooks/use-connection-requests";
 import { useScopeSets } from "../../hooks/use-scope-sets";
-import { isQueryInFlight } from "../../lib/query-state";
 import {
   CONNECT_SCOPES_COMPANIONS,
+  CONNECT_SCOPES_PARAM,
   CONNECTION_REQUEST_PARAM,
+} from "../../lib/connect-request-params";
+import { isQueryInFlight } from "../../lib/query-state";
+import {
   connectPopupInput,
   initialSelection,
   initialSelectionForRequest,
@@ -29,9 +32,6 @@ import {
 } from "./connect-scope-choice";
 import { ConnectionRequestNotice } from "./connection-request-notice";
 import { ScopeComposer } from "./scope-composer";
-
-/** The modal parameter of {@link ConnectScopesModal}: its value is the auth key. */
-export const CONNECT_SCOPES_PARAM = "connectScopes";
 
 /**
  * The request named in the URL when it is still waiting for the caller on this integration auth,
@@ -98,10 +98,20 @@ export function ConnectScopesModal({
               {t("integration.connectionRequests.decline")}
             </PendingButton>
           )}
-          <Button variant="outline" type="button" onClick={modal.close}>
+          <Button
+            variant="outline"
+            type="button"
+            onClick={modal.close}
+            disabled={decline.isPending}
+          >
             {t("common:btn.cancel")}
           </Button>
-          <Button type="submit" form={formId} disabled={pending} data-testid={`${formId}-submit`}>
+          <Button
+            type="submit"
+            form={formId}
+            disabled={pending || decline.isPending}
+            data-testid={`${formId}-submit`}
+          >
             {t("agents:detail.integrationConnect")}
           </Button>
         </>
@@ -111,7 +121,7 @@ export function ConnectScopesModal({
         <TextSkeleton lines={4} />
       ) : (
         <>
-          {request && <ConnectionRequestNotice request={request} />}
+          {request && <ConnectionRequestNotice request={request} className="mb-4" />}
           <ConnectScopesForm
             formId={formId}
             options={options}

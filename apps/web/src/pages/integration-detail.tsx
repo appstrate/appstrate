@@ -63,6 +63,7 @@ import { PackageOwnershipNotice } from "../components/package-detail/package-own
 import { ConfigAuthBlock } from "../components/integration-detail/config-auth-block";
 import { AccessRulesSection } from "../components/integration-detail/access-rules-section";
 import { ConnectionsTable } from "../components/integration-detail/connections-table";
+import { ConnectionRequestInvites } from "../components/integration-detail/connection-request-invites";
 import { ConnectionRequestsSection } from "../components/integration-detail/connection-requests-section";
 import { DefaultConnectionLine } from "../components/integration-detail/default-connection-section";
 import { IntegrationActivateButton } from "../components/integration-detail/integration-activate-button";
@@ -599,6 +600,10 @@ export function IntegrationDetailPage() {
 
       {/* One connected-accounts table, with each row retaining its auth context. */}
       <DetailTabPanel value="connections">
+        {/* A request waiting for the caller opens the connect dialog the table's « Ajouter » owns. */}
+        {connectionsFromWorkingSpace && active && (
+          <ConnectionRequestInvites packageId={packageId} />
+        )}
         {/* The working space's list, or in « Tous les espaces » one list spanning every space the
             integration is active in where the reader reads it; active nowhere, the hint. */}
         {overview && (pkgLoading || across.isLoading) ? (

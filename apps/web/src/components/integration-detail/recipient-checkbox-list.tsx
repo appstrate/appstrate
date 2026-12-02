@@ -2,11 +2,10 @@
 
 import { useTranslation } from "react-i18next";
 import { CheckboxField } from "@/components/app-ui/checkbox-field";
-import type { SpaceMemberObject } from "../../hooks/use-space-members";
+import type { ConnectionRequestCandidate } from "../../hooks/use-connection-requests";
 import { CONNECTION_REQUEST_RECIPIENTS_MAX } from "../../lib/connection-request-body";
-import { memberLabel } from "../../lib/members";
 
-/** The members of the space a request can name, as plain boxes, capped at what one request holds. */
+/** The members the server accepts as recipients, as plain boxes, capped at what one request holds. */
 export function RecipientCheckboxList({
   idPrefix,
   members,
@@ -16,7 +15,7 @@ export function RecipientCheckboxList({
 }: {
   /** Each box's id and test id read `<idPrefix>-<user id>`. */
   idPrefix: string;
-  members: readonly SpaceMemberObject[];
+  members: readonly ConnectionRequestCandidate[];
   value: readonly string[];
   onChange: (next: string[]) => void;
   "aria-labelledby"?: string;
@@ -26,27 +25,26 @@ export function RecipientCheckboxList({
   return (
     <div role="group" aria-labelledby={labelledBy} className="flex flex-col gap-3">
       {members.map((member) => {
-        const checked = value.includes(member.userId);
+        const checked = value.includes(member.user_id);
+        const label = member.name || member.email;
         return (
           <CheckboxField
-            key={member.userId}
-            id={`${idPrefix}-${member.userId}`}
-            data-testid={`${idPrefix}-${member.userId}`}
-            label={memberLabel(member)}
-            description={
-              member.email && member.email !== memberLabel(member) ? member.email : undefined
-            }
+            key={member.user_id}
+            id={`${idPrefix}-${member.user_id}`}
+            data-testid={`${idPrefix}-${member.user_id}`}
+            label={label}
+            description={member.email !== label ? member.email : undefined}
             checked={checked}
             disabled={!checked && atCap}
             onCheckedChange={() =>
               onChange(
-                checked ? value.filter((id) => id !== member.userId) : [...value, member.userId],
+                checked ? value.filter((id) => id !== member.user_id) : [...value, member.user_id],
               )
             }
           />
         );
       })}
-      {atCap && members.some((m) => !value.includes(m.userId)) && (
+      {atCap && members.some((m) => !value.includes(m.user_id)) && (
         <p className="text-muted-foreground text-xs">
           {t("integration.connectionRequests.recipientsMax", {
             max: CONNECTION_REQUEST_RECIPIENTS_MAX,

@@ -257,7 +257,3 @@ export function connectPopupInput(
     ...(forceAccountSelect ? { forceAccountSelect: true as const } : {}),
   };
 }
-
-/** The request a member answers (`?connectionRequest=<id>`): it leaves the URL with the dialog. */
-export const CONNECTION_REQUEST_PARAM = "connectionRequest";
-export const CONNECT_SCOPES_COMPANIONS: readonly string[] = [CONNECTION_REQUEST_PARAM];

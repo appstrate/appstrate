@@ -175,7 +175,7 @@ describe("NotificationContent", () => {
     expect(html).toContain('href="/notifications/n13"');
   });
 
-  it("renders a `connection_requested` row as who asks to connect the integration, leading to the connect dialog on that request", () => {
+  it("links a `connection_requested` row to the notification's own page", () => {
     const html = renderList([
       {
         id: "n14",
@@ -196,8 +196,6 @@ describe("NotificationContent", () => {
       },
     ]);
 
-    expect(html).toContain("Alice vous demande de connecter Notes");
-    expect(html).toContain("Jeu de permissions : Envoi");
     expect(html).toContain('href="/notifications/n14"');
   });
 

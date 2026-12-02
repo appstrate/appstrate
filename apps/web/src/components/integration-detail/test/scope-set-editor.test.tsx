@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The permission set editor's form: the connect dialog's panes without the sets group, the
+ * The permission set editor's fields: the connect dialog's panes without the sets group, the
  * stored scopes ticked on an edition, the baseline locked.
  */
 
@@ -11,8 +11,13 @@ import { installFakeStorage } from "../../../test/fake-storage.ts";
 import { render } from "../../../test/render.tsx";
 import type { IntegrationManifestView } from "../../../hooks/use-integrations.ts";
 import type { IntegrationScopeSet } from "../../../hooks/use-scope-sets.ts";
-import { scopeChoiceFor, toolOptions, type ScopeTarget } from "../connect-scope-choice.ts";
-import { ScopeSetForm } from "../scope-set-editor.tsx";
+import {
+  scopeChoiceFor,
+  selectionFromScopes,
+  toolOptions,
+  type ScopeTarget,
+} from "../connect-scope-choice.ts";
+import { ScopeSetFields } from "../scope-set-editor.tsx";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -58,29 +63,37 @@ const checked = (html: string, id: string) =>
     `aria-checked="true"[^>]*(id|data-testid)="${id}"|(id|data-testid)="${id}"[^>]*aria-checked="true"`,
   ).test(html);
 
-function renderForm(set?: IntegrationScopeSet): string {
+function renderFields(
+  set?: IntegrationScopeSet,
+  props: Partial<Parameters<typeof ScopeSetFields>[0]> = {},
+): string {
   return render(
-    <ScopeSetForm
+    <ScopeSetFields
       formId="f"
       target={TARGET}
       options={toolOptions(TARGET)}
-      set={set}
-      onSubmit={() => {}}
+      name={set?.name ?? ""}
+      description={set?.description ?? ""}
+      selection={selectionFromScopes(TARGET.choice, set?.scopes ?? [])}
+      onNameChange={() => {}}
+      onDescriptionChange={() => {}}
+      onSelectionChange={() => {}}
+      {...props}
     />,
   );
 }
 
-describe("ScopeSetForm", () => {
+describe("ScopeSetFields", () => {
   it("opens empty on a creation: nothing ticked beyond the locked baseline", () => {
-    const html = renderForm();
+    const html = renderFields();
     expect(html).toContain(i18n.t("settings:integration.scopeSets.editor.help"));
     expect(checked(html, "f-gmail\\.send")).toBe(false);
     expect(checked(html, "f-openid")).toBe(true);
     expect(html).toContain(i18n.t("settings:integration.auth.scopeChoice.always"));
   });
 
-  it("opens on the stored name, description and scopes on an edition, a lost scope dropped", () => {
-    const html = renderForm(SET);
+  it("shows the stored name, description and scopes on an edition, a lost scope dropped", () => {
+    const html = renderFields(SET);
     expect(html).toContain('value="Envoi"');
     expect(html).toContain("Pour les relances");
     expect(checked(html, "f-gmail\\.send")).toBe(true);
@@ -88,13 +101,13 @@ describe("ScopeSetForm", () => {
   });
 
   it("composes from tools and agents, never from the sets", () => {
-    const html = renderForm();
+    const html = renderFields();
     expect(html).not.toContain("connect-scopes-set-google");
     expect(html).not.toContain(i18n.t("settings:integration.auth.scopeChoice.groupScopeSets"));
   });
 
-  it("does not refuse an empty choice before a submission", () => {
-    expect(renderForm()).not.toContain(i18n.t("settings:integration.scopeSets.noScope"));
+  it("shows the server's refusal of the name under the name field", () => {
+    expect(renderFields(SET, { nameError: "Nom déjà pris" })).toContain("Nom déjà pris");
   });
 
   it("does not tell the person a connection would request nothing", () => {
@@ -105,7 +118,17 @@ describe("ScopeSetForm", () => {
     if (!choice) throw new Error("expected a choice");
     const target = { ...TARGET, manifest, choice };
     const html = render(
-      <ScopeSetForm formId="f" target={target} options={toolOptions(target)} onSubmit={() => {}} />,
+      <ScopeSetFields
+        formId="f"
+        target={target}
+        options={toolOptions(target)}
+        name=""
+        description=""
+        selection={selectionFromScopes(choice, [])}
+        onNameChange={() => {}}
+        onDescriptionChange={() => {}}
+        onSelectionChange={() => {}}
+      />,
     );
     expect(html).not.toContain("f-nothing-requested");
   });

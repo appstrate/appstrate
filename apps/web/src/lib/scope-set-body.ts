@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { components } from "../api/client";
+import type { paths } from "../api/client";
 import type { ScopeChoice } from "../components/integration-detail/connect-scope-choice";
 
-type CreateBody = Pick<components["schemas"]["IntegrationScopeSet"], "name" | "scopes"> & {
-  description?: string;
-};
-type UpdateBody = Partial<Pick<components["schemas"]["IntegrationScopeSet"], "name" | "scopes">> & {
-  description?: string | null;
-};
+type CreateBody =
+  paths["/api/org-integrations/{scope}/{name}/auths/{authKey}/scope-sets"]["post"]["requestBody"]["content"]["application/json"];
+type UpdateBody =
+  paths["/api/org-integrations/{scope}/{name}/scope-sets/{scopeSetId}"]["patch"]["requestBody"]["content"]["application/json"];
 
 /** What the permission set editor holds when it is submitted. */
 export interface ScopeSetDraft {

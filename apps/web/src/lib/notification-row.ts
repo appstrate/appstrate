@@ -5,6 +5,7 @@ import { formatDateField } from "./format-date";
 import { packageDetailPath, runDetailPath } from "./package-paths";
 import { integrationSettingsHref } from "./settings-section-href";
 import { linkedSpacePath } from "./across-spaces";
+import { connectRequestParams } from "./connect-request-params";
 import type { paths } from "../api/client";
 
 /** One notification as returned by `GET /api/notifications`. */
@@ -72,10 +73,7 @@ export function notificationRow(
     // The integration's Connexions tab holds the connect dialog: it opens on the requested set.
     const asked = notification.payload;
     const href = asked
-      ? `${packageDetailPath("integration", asked.packageId)}?${new URLSearchParams({
-          connectScopes: asked.auth_key,
-          connectionRequest: asked.request_id,
-        }).toString()}#connections`
+      ? `${packageDetailPath("integration", asked.packageId)}?${connectRequestParams("", asked.auth_key, asked.request_id).toString()}#connections`
       : null;
     return {
       title: t("notifications.connectionRequested", {

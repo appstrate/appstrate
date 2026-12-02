@@ -19,15 +19,9 @@ import { isConnectionOwnedBy } from "./connection-ownership";
 import { useHostedConnectPopup } from "./use-hosted-connect-popup";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
-import {
-  CONNECT_SCOPES_COMPANIONS,
-  connectPopupInput,
-  scopeChoiceFor,
-} from "../integration-detail/connect-scope-choice";
-import {
-  CONNECT_SCOPES_PARAM,
-  ConnectScopesModal,
-} from "../integration-detail/connect-scopes-dialog";
+import { connectPopupInput, scopeChoiceFor } from "../integration-detail/connect-scope-choice";
+import { ConnectScopesModal } from "../integration-detail/connect-scopes-dialog";
+import { CONNECT_SCOPES_COMPANIONS, CONNECT_SCOPES_PARAM } from "../../lib/connect-request-params";
 
 type AddProps = {
   packageId: string;

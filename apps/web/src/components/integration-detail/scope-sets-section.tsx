@@ -8,6 +8,7 @@ import { ConfirmModal } from "../confirm-modal";
 import { DataTable } from "../data-table";
 import { EmptyState } from "../page-states";
 import { splitPackageRef } from "../../lib/package-paths";
+import { TOOLBAR_ACTION } from "../../lib/toolbar-button";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useIntegrationDetail, type IntegrationManifestAuth } from "../../hooks/use-integrations";
 import {
@@ -66,27 +67,20 @@ function ScopeSetsTable({ target }: { target: ScopeTarget }) {
     onDelete: setDeleting,
   });
 
-  // The header's button and the empty list's are the same action; only the header's carries the
-  // test id and the compact size.
-  const newSet = (inEmpty: boolean) => (
-    <Button
-      type="button"
-      size="sm"
-      variant="outline"
-      className={inEmpty ? undefined : "h-7 text-xs"}
-      data-testid={inEmpty ? undefined : `scope-set-new-${authKey}`}
-      onClick={() => setEditing("new")}
-    >
-      <Plus />
-      {t("integration.scopeSets.new")}
-    </Button>
-  );
-
   return (
     <div className="mt-6 mb-3" data-testid={`scope-sets-list-${authKey}`}>
       <div className="mb-2 flex items-center justify-between gap-2">
         <h4 className="text-sm font-medium">{t("integration.scopeSets.title")}</h4>
-        {newSet(false)}
+        <Button
+          type="button"
+          variant="outline"
+          className={TOOLBAR_ACTION}
+          data-testid={`scope-set-new-${authKey}`}
+          onClick={() => setEditing("new")}
+        >
+          <Plus />
+          {t("integration.scopeSets.new")}
+        </Button>
       </div>
       <p className="text-muted-foreground mb-3 text-sm">{t("integration.scopeSets.help")}</p>
       <DataTable
@@ -95,13 +89,10 @@ function ScopeSetsTable({ target }: { target: ScopeTarget }) {
         columns={columns}
         rows={list.data ?? []}
         rowKey={(set) => set.id}
+        rowAction={setEditing}
         isLoading={list.isLoading}
         failure={list.error}
-        empty={
-          <EmptyState message={t("integration.scopeSets.empty")} icon={ListChecks} compact>
-            {newSet(true)}
-          </EmptyState>
-        }
+        empty={<EmptyState message={t("integration.scopeSets.empty")} icon={ListChecks} compact />}
       />
       {editing && (
         <ScopeSetEditorModal

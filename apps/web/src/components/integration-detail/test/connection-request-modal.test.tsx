@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The connection request form: the auth is asked only when several offer sets, the set names the
- * permissions it requests, the members are boxes, and the server's refusal of a recipient reads
- * under them.
+ * The connection request fields: the auth is asked only when several offer sets, the chosen set
+ * names the permissions it requests, the recipients are the boxes the server offered, and what
+ * the recipients' read or the submission says is shown under them.
  */
 
 import { describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import { render } from "../../../test/render.tsx";
+import { ApiError } from "../../../api/errors";
+import type { ConnectionRequestCandidate } from "../../../hooks/use-connection-requests.ts";
 import type { IntegrationManifestView } from "../../../hooks/use-integrations.ts";
-import type { SpaceMemberObject } from "../../../hooks/use-space-members.ts";
-import { ConnectionRequestForm, type RequestAuthOption } from "../connection-request-modal.tsx";
+import { errorMessage } from "../../../lib/mutation-error";
+import { ConnectionRequestFields, type RequestAuthOption } from "../connection-request-modal.tsx";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -40,79 +42,102 @@ const SET = {
 
 const AUTHS: RequestAuthOption[] = [{ authKey: "google", label: "OAuth2", sets: [SET] }];
 
-const member = (userId: string, name: string): SpaceMemberObject => ({
-  object: "space_member",
-  userId,
+const candidate = (userId: string, name: string): ConnectionRequestCandidate => ({
+  user_id: userId,
   name,
   email: `${name.toLowerCase()}@acme.test`,
-  org_role: "member",
-  source: "explicit",
-  role: { preset_role: "runner", name: "Runner" },
-  createdAt: null,
 });
 
-const MEMBERS = [member("u1", "Bob"), member("u2", "Carol")];
+const CANDIDATES = [candidate("u1", "Bob"), candidate("u2", "Carol")];
 
 const T = (key: string) => i18n.t(`settings:integration.connectionRequests.${key}`);
 
-function renderForm(props: Partial<Parameters<typeof ConnectionRequestForm>[0]> = {}): string {
+const VALUES = { authKey: "google", scopeSetId: "s1", recipientIds: [] as string[], message: "" };
+
+function renderFields(props: Partial<Parameters<typeof ConnectionRequestFields>[0]> = {}): string {
   return render(
-    <ConnectionRequestForm
+    <ConnectionRequestFields
       formId="f"
-      packageId="@acme/gmail"
       manifest={MANIFEST}
       auths={AUTHS}
-      members={MEMBERS}
-      membersPending={false}
-      onSubmit={() => {}}
+      values={VALUES}
+      attempted={false}
+      recipients={{ candidates: CANDIDATES, isLoading: false, error: null }}
+      onChange={() => {}}
+      onRecipientsChange={() => {}}
+      onAuthChange={() => {}}
       {...props}
     />,
   );
 }
 
-describe("ConnectionRequestForm", () => {
+const ticked = (html: string, id: string) =>
+  new RegExp(
+    `aria-checked="true"[^>]*data-testid="${id}"|data-testid="${id}"[^>]*aria-checked="true"`,
+  ).test(html);
+
+describe("ConnectionRequestFields", () => {
   it("does not ask the auth when only one offers sets", () => {
-    const html = renderForm();
-    expect(html).not.toContain(T("auth"));
-    expect(html).toContain(T("set"));
+    expect(renderFields()).not.toContain(T("auth"));
   });
 
   it("asks the auth when several offer sets", () => {
-    const html = renderForm({
+    const html = renderFields({
       auths: [...AUTHS, { authKey: "other", label: "Clé API", sets: [SET] }],
     });
     expect(html).toContain(T("auth"));
   });
 
-  it("lists the members as unticked boxes under the recipients", () => {
-    const html = renderForm();
+  it("names the permissions the chosen set requests under the set", () => {
+    expect(renderFields()).toContain("Envoyer des courriels");
+  });
+
+  it("lists the members the server offered as boxes, ticking the chosen ones", () => {
+    const html = renderFields({ values: { ...VALUES, recipientIds: ["u1"] } });
     expect(html).toContain("Bob");
     expect(html).toContain("carol@acme.test");
-    expect(html).toContain('data-testid="f-recipient-u1"');
-    expect(html).not.toMatch(/aria-checked="true"[^>]*data-testid="f-recipient-u1"/);
+    expect(ticked(html, "f-recipient-u1")).toBe(true);
+    expect(ticked(html, "f-recipient-u2")).toBe(false);
   });
 
-  it("says when no member can connect, and shows a skeleton while they load", () => {
-    expect(renderForm({ members: [] })).toContain(T("noMembers"));
-    const loading = renderForm({ members: [], membersPending: true });
-    expect(loading).not.toContain(T("noMembers"));
-    expect(loading).not.toContain('data-testid="f-recipient-u1"');
+  it("says when the server offers no member", () => {
+    expect(
+      renderFields({ recipients: { candidates: [], isLoading: false, error: null } }),
+    ).toContain(T("noMembers"));
   });
 
-  it("blames nothing before a submission", () => {
-    const html = renderForm();
-    expect(html).not.toContain(T("noSet"));
-    expect(html).not.toContain(T("noRecipients"));
+  it("draws the skeleton while the members load", () => {
+    const html = renderFields({
+      recipients: { candidates: undefined, isLoading: true, error: null },
+    });
+    expect(html).toContain('aria-busy="true"');
+    expect(html).not.toContain("f-recipient-u1");
+    expect(html).not.toContain(T("noMembers"));
   });
 
-  it("shows no refusal for recipients that were not submitted", () => {
-    // The refusal belongs to the recipients last sent; a form that was not submitted holds none.
-    expect(renderForm({ recipientError: "Refusé par le serveur" })).not.toContain(
+  it("shows the failure of the members' read, never the empty sentence", () => {
+    const error = new ApiError("forbidden", "no", 403);
+    const html = renderFields({ recipients: { candidates: undefined, isLoading: false, error } });
+    expect(html).toContain(errorMessage(error));
+    expect(html).not.toContain(T("noMembers"));
+  });
+
+  it("blames what a tried submission lacks", () => {
+    const html = renderFields({
+      attempted: true,
+      values: { ...VALUES, scopeSetId: "" },
+    });
+    expect(html).toContain(T("noSet"));
+    expect(html).toContain(T("noRecipients"));
+  });
+
+  it("shows the server's refusal of the recipients under them", () => {
+    expect(renderFields({ recipientError: "Refusé par le serveur" })).toContain(
       "Refusé par le serveur",
     );
   });
 
   it("holds the message to the server's limit", () => {
-    expect(renderForm()).toContain('maxLength="500"');
+    expect(renderFields()).toContain('maxLength="500"');
   });
 });

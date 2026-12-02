@@ -3,7 +3,6 @@
 import { useTranslation } from "react-i18next";
 import { Pencil, Trash2, TriangleAlert } from "lucide-react";
 import type { DataColumn } from "../data-table";
-import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { rowActionsColumn } from "../row-actions-column";
 import { TableRowActions } from "../table-row-actions";
 import { CellText } from "../table-cells";
@@ -13,7 +12,7 @@ import type { IntegrationScopeSet } from "../../hooks/use-scope-sets";
 
 /**
  * The permission set column set: its name over its description, the permissions it suggests
- * (a mark when the integration no longer offers some of them) and the row's menu.
+ * (a line when the integration no longer offers some of them) and the row's menu.
  */
 export function useScopeSetColumns({
   manifest,
@@ -54,16 +53,17 @@ export function useScopeSetColumns({
       cell: (set) => {
         const text = scopeLabels(manifest, authKey, set.scopes).join(", ");
         return (
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div className="min-w-0">
             <CellText title={text}>{text}</CellText>
             {set.unknown_scopes.length > 0 && (
-              <DisabledReasonTooltip reason={t("integration.scopeSets.unknownScopes")}>
-                <TriangleAlert
-                  className="text-warning size-3.5 shrink-0"
-                  data-testid={`scope-set-unknown-${set.id}`}
-                  aria-hidden
-                />
-              </DisabledReasonTooltip>
+              // Said in text beside its icon, like a model's unpriced mark: no hover needed.
+              <span
+                className="text-warning flex min-w-0 items-center gap-1 text-xs"
+                data-testid={`scope-set-unknown-${set.id}`}
+              >
+                <TriangleAlert className="size-3.5 shrink-0" aria-hidden />
+                <span className="truncate">{t("integration.scopeSets.unknownScopes")}</span>
+              </span>
             )}
           </div>
         );

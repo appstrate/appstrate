@@ -12,7 +12,7 @@ import { RecipientStatus } from "./recipient-status";
 /**
  * The connection request column set: the permission set (over its auth when the integration has
  * several), each recipient with their status, who asked, when, and the row's menu when the reader
- * may cancel.
+ * may withdraw.
  */
 export function useConnectionRequestColumns({
   authLabel,
@@ -23,7 +23,7 @@ export function useConnectionRequestColumns({
   /** The label of an auth under the set's name; `undefined` when the integration has one auth. */
   authLabel: (authKey: string) => string | undefined;
   canCancel: boolean;
-  /** The row with a cancellation in flight. */
+  /** The row with a withdrawal in flight. */
   pendingId: string | null;
   onCancel: (request: ConnectionRequest) => void;
 }): DataColumn<ConnectionRequest>[] {
@@ -88,7 +88,7 @@ export function useConnectionRequestColumns({
         actions={[
           {
             id: "cancel",
-            label: t("integration.connectionRequests.cancel"),
+            label: t("integration.connectionRequests.withdraw"),
             icon: Trash2,
             onSelect: () => onCancel(request),
             destructive: true,

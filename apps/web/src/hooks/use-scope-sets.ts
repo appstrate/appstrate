@@ -11,6 +11,11 @@ import { invalidatePaths } from "../lib/query-keys";
 import { isQueryInFlight } from "../lib/query-state";
 import { splitPackageRef } from "../lib/package-paths";
 import { useOrgOnlyScope, useSpaceReadScope } from "./use-org-scope";
+import {
+  CONNECTION_REQUESTS_PATH,
+  RECEIVED_CONNECTION_REQUESTS_PATH,
+} from "./use-connection-requests";
+import { invalidateNotificationQueries } from "./use-notifications";
 
 export type IntegrationScopeSet = components["schemas"]["IntegrationScopeSet"];
 
@@ -50,6 +55,7 @@ export function useScopeSetsByAuth(packageId: string, authKeys: readonly string[
     ),
     combine: (results) => ({
       isLoading: results.some(isQueryInFlight),
+      error: results.find((result) => result.error)?.error ?? null,
       byAuth: Object.fromEntries(authKeys.map((key, i) => [key, results[i]?.data ?? []])),
     }),
   });
@@ -71,11 +77,21 @@ export function useOrgScopeSets(packageId: string, authKey: string) {
   );
 }
 
-/** A write moves both lists: the admin's and the one the connect dialog reads. */
-function useInvalidateScopeSets() {
+/**
+ * A write moves both lists (the admin's and the one the connect dialog reads) and the connection
+ * requests, which show the set's name and derive their status from its scopes; a deletion also
+ * removes the requests' notifications.
+ */
+function useInvalidateScopeSets({ notices }: { notices: boolean }) {
   const qc = useQueryClient();
   return () => {
-    void invalidatePaths(qc, [SPACE_SCOPE_SETS, ORG_SCOPE_SETS]);
+    void invalidatePaths(qc, [
+      SPACE_SCOPE_SETS,
+      ORG_SCOPE_SETS,
+      CONNECTION_REQUESTS_PATH,
+      RECEIVED_CONNECTION_REQUESTS_PATH,
+    ]);
+    if (notices) invalidateNotificationQueries(qc);
   };
 }
 
@@ -83,17 +99,19 @@ export function useCreateScopeSet() {
   return $api.useMutation("post", ORG_SCOPE_SETS, {
     // The editor shows a taken name under the field.
     meta: { errorHandledByCaller: true },
-    onSuccess: useInvalidateScopeSets(),
+    onSuccess: useInvalidateScopeSets({ notices: false }),
   });
 }
 
 export function useUpdateScopeSet() {
   return $api.useMutation("patch", ORG_SCOPE_SET, {
     meta: { errorHandledByCaller: true },
-    onSuccess: useInvalidateScopeSets(),
+    onSuccess: useInvalidateScopeSets({ notices: false }),
   });
 }
 
 export function useDeleteScopeSet() {
-  return $api.useMutation("delete", ORG_SCOPE_SET, { onSuccess: useInvalidateScopeSets() });
+  return $api.useMutation("delete", ORG_SCOPE_SET, {
+    onSuccess: useInvalidateScopeSets({ notices: true }),
+  });
 }
