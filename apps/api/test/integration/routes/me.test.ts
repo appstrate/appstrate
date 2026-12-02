@@ -238,7 +238,12 @@ describe("Me API (/api/me)", () => {
     async function list(headers: Record<string, string>) {
       const res = await app.request("/api/me/invitations", { headers });
       const body = (await res.json()) as {
-        data: Array<{ token: string; org_name: string; role: string; inviter_name: string | null }>;
+        data: Array<{
+          token: string;
+          org: { id: string; name: string; icon: string | null; color: string | null };
+          role: string;
+          inviter_name: string | null;
+        }>;
       };
       return { status: res.status, data: body.data };
     }
@@ -249,6 +254,10 @@ describe("Me API (/api/me)", () => {
         .update(profiles)
         .set({ displayName: "Inviter Display" })
         .where(eq(profiles.id, ctx.user.id));
+      await db
+        .update(organizations)
+        .set({ name: "Inviting Org", icon: "emoji:🚀", color: "blue" })
+        .where(eq(organizations.id, ctx.orgId));
       const inv = await seedInvitation({
         orgId: ctx.orgId,
         email: invitee.email,
@@ -259,9 +268,13 @@ describe("Me API (/api/me)", () => {
       const { status, data } = await list({ Cookie: invitee.cookie });
 
       expect(status).toBe(200);
-      const [org] = await db.select().from(organizations).where(eq(organizations.id, ctx.orgId));
       expect(data).toEqual([
-        { token: inv.token, org_name: org!.name, role: "admin", inviter_name: "Inviter Display" },
+        {
+          token: inv.token,
+          org: { id: ctx.orgId, name: "Inviting Org", icon: "emoji:🚀", color: "blue" },
+          role: "admin",
+          inviter_name: "Inviter Display",
+        },
       ]);
     });
 

@@ -171,11 +171,9 @@ router.get("/invitations", async (c) => {
   const invitations = await listPendingInvitationsForUser(c.get("user").id);
   return c.json(
     listResponse(
-      invitations.map((inv) => ({
-        token: inv.token,
-        org_name: inv.orgName,
-        role: inv.role,
-        inviter_name: inv.inviterName,
+      invitations.map(({ inviterName, ...invitation }) => ({
+        ...invitation,
+        inviter_name: inviterName,
       })),
     ),
   );

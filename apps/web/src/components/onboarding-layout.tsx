@@ -9,6 +9,7 @@ import { useOrg } from "../hooks/use-org";
 import { useTheme } from "../stores/theme-store";
 import { useAppConfig } from "../hooks/use-app-config";
 import { NavUser } from "./nav-user";
+import { SkeletonLine } from "./skeleton-line";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 
 type StepKey = "create" | "plan" | "model" | "members" | "complete";
@@ -78,7 +79,8 @@ export function useOnboardingGuard() {
 
 interface OnboardingLayoutProps {
   step: StepKey;
-  title: string;
+  /** Omitted while the step is still reading what it will show: a skeleton stands for the heading. */
+  title?: string;
   subtitle?: string;
   children: React.ReactNode;
   onNext?: () => void;
@@ -150,8 +152,17 @@ export function OnboardingLayout({
         </div>
 
         <div className="mb-6">
-          <h1 className="text-xl font-bold">{title}</h1>
-          {subtitle && <p className="text-muted-foreground mt-1 text-sm">{subtitle}</p>}
+          {title ? (
+            <>
+              <h1 className="text-xl font-bold">{title}</h1>
+              {subtitle && <p className="text-muted-foreground mt-1 text-sm">{subtitle}</p>}
+            </>
+          ) : (
+            <>
+              <SkeletonLine className="w-56 text-xl font-bold" />
+              <SkeletonLine className="mt-1 w-72 text-sm" />
+            </>
+          )}
         </div>
 
         <div className="mb-6 max-h-[40dvh] overflow-y-auto">{children}</div>

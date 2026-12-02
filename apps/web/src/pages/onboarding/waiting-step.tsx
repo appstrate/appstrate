@@ -12,7 +12,7 @@ import { useOrg } from "../../hooks/use-org";
 import { usePendingInvitations } from "../../hooks/use-invitations";
 import { waitingStepRedirect } from "../../lib/onboarding-entry";
 import { OrgLessScreen, OrgLessScreenSkeleton } from "./org-less-screen";
-import { PendingInvitationsScreen } from "./pending-invitations";
+import { PendingInvitationList } from "./pending-invitations";
 import { RetryAlert } from "../../components/retry-alert";
 
 export function OnboardingWaitingStep() {
@@ -24,7 +24,15 @@ export function OnboardingWaitingStep() {
   const invitations = usePendingInvitations(!loading && !redirect);
 
   if (redirect) return <Navigate to={redirect} replace />;
-  if (invitations.data?.length) return <PendingInvitationsScreen invitations={invitations.data} />;
+  if (invitations.data?.length)
+    return (
+      <OrgLessScreen
+        title={t("onboarding.invitationsTitle", { count: invitations.data.length })}
+        subtitle={t("onboarding.invitationsSubtitle", { count: invitations.data.length })}
+      >
+        <PendingInvitationList invitations={invitations.data} />
+      </OrgLessScreen>
+    );
   // The page's own frame while the organizations and the invitations load, not a blank screen.
   if (loading || invitations.isLoading) return <OrgLessScreenSkeleton />;
 

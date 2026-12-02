@@ -28,7 +28,7 @@ await i18nModule.default.changeLanguage("fr");
 
 const INVITATION: PendingInvitation = {
   token: "tok_acme",
-  org_name: "Acme",
+  org: { id: "org_acme", name: "Acme", icon: "emoji:🚀", color: null },
   role: "member",
   inviter_name: "Ada Lovelace",
 };
@@ -80,17 +80,26 @@ describe("org creation step of an account with no organization", () => {
 
     expect(html).toContain(settingsFr["onboarding.invitationsTitle_one"]);
     expect(html).toContain("Acme");
+    // The organization is drawn as everywhere else: its own icon.
+    expect(html).toContain("🚀");
     expect(html).toContain(settingsFr["orgSettings.roleMember"]);
     expect(html).toContain("Invitation de Ada Lovelace");
     expect(html).toContain('aria-label="Rejoindre Acme"');
     expect(html).toContain(settingsFr["onboarding.invitationsCreateOwn"]);
     expect(html).not.toContain(settingsFr["onboarding.createTitle"]);
+    // Inside the onboarding frame, as the skeleton before it and the form after it.
+    expect(html).toContain("Étape 1 sur");
   });
 
   it("counts several invitations and names no inviter it does not know", () => {
     const html = page(<OnboardingCreateStep />, [
       INVITATION,
-      { token: "tok_globex", org_name: "Globex", role: "admin", inviter_name: null },
+      {
+        token: "tok_globex",
+        org: { id: "org_globex", name: "Globex", icon: null, color: null },
+        role: "admin",
+        inviter_name: null,
+      },
     ]);
 
     expect(html).toContain("Vous avez 2 invitations en attente");
@@ -111,6 +120,9 @@ describe("org creation step of an account with no organization", () => {
 
     expect(html).toContain("animate-pulse");
     expect(html).not.toContain('id="org-name"');
+    // Neither heading is known yet: none is drawn from a default.
+    expect(html).not.toContain(settingsFr["onboarding.createTitle"]);
+    expect(html).toContain("Étape 1 sur");
   });
 
   it("shows the form at once to an unverified address, whose invitations are not read", () => {

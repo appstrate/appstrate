@@ -19330,7 +19330,12 @@ export interface operations {
                      *       "data": [
                      *         {
                      *           "token": "8f2c…",
-                     *           "org_name": "Acme Corp",
+                     *           "org": {
+                     *             "id": "org_abc123",
+                     *             "name": "Acme Corp",
+                     *             "icon": null,
+                     *             "color": null
+                     *           },
                      *           "role": "member",
                      *           "inviter_name": "Alice Martin"
                      *         }
@@ -19343,9 +19348,17 @@ export interface operations {
                         data: {
                             /** @description The invitation's token, as `/invite/{token}` takes it. */
                             token: string;
-                            org_name: string;
+                            /** @description The inviting organization, as a client draws it. */
+                            org: {
+                                id: string;
+                                name: string;
+                                /** @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse. */
+                                icon: string | null;
+                                /** @description The colour, a palette key: `neutral`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral`); `neutral` is an explicit choice. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
+                                color: string | null;
+                            };
                             /** @enum {string} */
-                            role: "owner" | "admin" | "member" | "guest";
+                            role: "guest" | "member" | "admin";
                             /** @description Null once the inviter's account no longer exists. */
                             inviter_name: string | null;
                         }[];

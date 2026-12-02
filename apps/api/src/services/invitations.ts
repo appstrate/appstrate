@@ -119,7 +119,7 @@ export async function createInvitation({
       email: normalizedEmail,
       inviteUrl,
       orgName,
-      inviterName,
+      inviterName: inviterName ?? "Un membre",
       role,
       locale: "fr",
     });
@@ -175,9 +175,14 @@ export async function listPendingInvitationsForUser(userId: string) {
     .select({
       token: orgInvitations.token,
       role: orgInvitations.role,
-      orgName: organizations.name,
-      inviterDisplayName: profiles.displayName,
-      inviterAccountName: inviter.name,
+      org: {
+        id: organizations.id,
+        name: organizations.name,
+        icon: organizations.icon,
+        color: organizations.color,
+      },
+      displayName: profiles.displayName,
+      name: inviter.name,
     })
     .from(orgInvitations)
     .innerJoin(
@@ -194,12 +199,9 @@ export async function listPendingInvitationsForUser(userId: string) {
     .leftJoin(profiles, eq(profiles.id, inviter.id))
     .where(and(eq(orgInvitations.status, "pending"), gt(orgInvitations.expiresAt, new Date())))
     .orderBy(desc(orgInvitations.createdAt));
-  return rows.map((row) => ({
-    token: row.token,
-    role: row.role,
-    orgName: row.orgName,
-    // Null once the inviter's account is gone (`invited_by` is SET NULL).
-    inviterName: row.inviterDisplayName || row.inviterAccountName || null,
+  return rows.map(({ displayName, name, ...invitation }) => ({
+    ...invitation,
+    inviterName: inviterNameOf({ displayName, name }),
   }));
 }
 
@@ -276,14 +278,20 @@ export async function getOrgName(orgId: string): Promise<string> {
   return row?.name ?? "Organisation";
 }
 
-export async function getInviterName(userId: string): Promise<string> {
+/** The name an inviter is shown under: their display name, else their account's. */
+function inviterNameOf(row?: { displayName: string | null; name: string | null }): string | null {
+  return row?.displayName || row?.name || null;
+}
+
+/** Null once the inviter's account is gone (`invited_by` is SET NULL): each caller words that. */
+export async function getInviterName(userId: string): Promise<string | null> {
   const [row] = await db
     .select({ displayName: profiles.displayName, name: user.name })
     .from(user)
     .leftJoin(profiles, eq(profiles.id, user.id))
     .where(eq(user.id, userId))
     .limit(1);
-  return row?.displayName || row?.name || "Un membre";
+  return inviterNameOf(row);
 }
 
 export async function expireOldInvitations() {

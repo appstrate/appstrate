@@ -2,6 +2,7 @@
 
 import { packageSourceValues } from "@appstrate/db/schema";
 import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
+import { ASSIGNABLE_ORG_ROLES } from "@appstrate/shared-types";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
 import { APPEARANCE_PROPERTIES, INACTIVE_REQUIRED_INTEGRATIONS } from "../schemas.ts";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
@@ -271,14 +272,23 @@ export const mePaths = {
                     type: "array",
                     items: {
                       type: "object",
-                      required: ["token", "org_name", "role", "inviter_name"],
+                      required: ["token", "org", "role", "inviter_name"],
                       properties: {
                         token: {
                           type: "string",
                           description: "The invitation's token, as `/invite/{token}` takes it.",
                         },
-                        org_name: { type: "string" },
-                        role: { type: "string", enum: ["owner", "admin", "member", "guest"] },
+                        org: {
+                          type: "object",
+                          description: "The inviting organization, as a client draws it.",
+                          required: ["id", "name", "icon", "color"],
+                          properties: {
+                            id: { type: "string" },
+                            name: { type: "string" },
+                            ...APPEARANCE_PROPERTIES,
+                          },
+                        },
+                        role: { type: "string", enum: [...ASSIGNABLE_ORG_ROLES] },
                         inviter_name: {
                           type: ["string", "null"],
                           description: "Null once the inviter's account no longer exists.",
@@ -295,7 +305,7 @@ export const mePaths = {
                 data: [
                   {
                     token: "8f2c…",
-                    org_name: "Acme Corp",
+                    org: { id: "org_abc123", name: "Acme Corp", icon: null, color: null },
                     role: "member",
                     inviter_name: "Alice Martin",
                   },

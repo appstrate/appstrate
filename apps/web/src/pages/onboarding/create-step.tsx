@@ -23,7 +23,7 @@ import { orgKeys } from "../../lib/query-keys";
 import { errorMessage, errorField } from "../../lib/mutation-error";
 import { TextSkeleton } from "../../components/loading-skeletons";
 import { RetryAlert } from "../../components/retry-alert";
-import { PendingInvitationsScreen } from "./pending-invitations";
+import { PendingInvitationList } from "./pending-invitations";
 
 function suggestOrgDefaults(
   user: { email: string; name?: string },
@@ -146,18 +146,21 @@ export function OnboardingCreateStep() {
   if (redirect) return <Navigate to={redirect} replace />;
   if (view === "invitations")
     return (
-      <PendingInvitationsScreen
-        invitations={invitations}
-        onCreateOwn={() => setCreateInstead(true)}
-      />
-    );
-  if (view === "skeleton")
-    return (
       <OnboardingLayout
         step="create"
-        title={t("onboarding.createTitle")}
-        subtitle={t("onboarding.createSubtitle")}
+        title={t("onboarding.invitationsTitle", { count: invitations.length })}
+        subtitle={t("onboarding.invitationsSubtitle", { count: invitations.length })}
       >
+        <PendingInvitationList
+          invitations={invitations}
+          onCreateOwn={() => setCreateInstead(true)}
+        />
+      </OnboardingLayout>
+    );
+  // No heading yet: the step opens on the invitations or on the form, each under its own.
+  if (view === "skeleton")
+    return (
+      <OnboardingLayout step="create">
         <TextSkeleton lines={3} className="py-4" />
       </OnboardingLayout>
     );

@@ -56,7 +56,7 @@ router.get("/:token/info", async (c) => {
 
   const [orgName, inviterName, [existingUser]] = await Promise.all([
     getOrgName(invitation.orgId),
-    invitation.invitedBy ? getInviterName(invitation.invitedBy) : Promise.resolve("A member"),
+    invitation.invitedBy ? getInviterName(invitation.invitedBy) : null,
     db.select({ id: user.id }).from(user).where(eq(user.email, invitation.email)).limit(1),
   ]);
 
@@ -65,7 +65,7 @@ router.get("/:token/info", async (c) => {
     org_name: orgName,
     role: invitation.role,
     space_assignments: invitation.spaceAssignments,
-    inviter_name: inviterName,
+    inviter_name: inviterName ?? "A member",
     expiresAt: invitation.expiresAt.toISOString(),
     is_new_user: !existingUser,
   });
