@@ -824,6 +824,8 @@
   "integration.auth.scopeChoice.help": "The ticked permissions are requested from the provider. The connection is not reserved for any agent.",
   "integration.auth.scopeChoice.helpTools": "Choose what the connection must allow: the permissions to request follow from it. The connection is not reserved for any tool or agent.",
   "integration.auth.scopeChoice.groupRequested": "Requested permissions",
+  "integration.auth.scopeChoice.requestedCount_one": "{{count}} requested permission",
+  "integration.auth.scopeChoice.requestedCount_other": "{{count}} requested permissions",
   "integration.auth.scopeChoice.always": "Always requested",
   "integration.auth.scopeChoice.forSources": "For {{sources}}",
   "integration.auth.scopeChoice.groupDefaultTools": "Default tools",

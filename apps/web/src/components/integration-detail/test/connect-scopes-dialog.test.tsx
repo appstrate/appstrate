@@ -109,6 +109,11 @@ describe("ConnectScopesForm", () => {
     expect(html).toContain(`Envoi depuis votre compte · ${reason}`);
   });
 
+  it("counts the requested permissions beside the tools, for a phone", () => {
+    expect(renderForm(WITH_TOOLS)).toContain(T("requestedCount", { count: 3 }));
+    expect(renderForm()).not.toContain('data-testid="f-requested-count"');
+  });
+
   it("shows a locked row's description before the always label", () => {
     expect(renderForm()).toContain(`Qui vous êtes · ${T("always")}`);
   });

@@ -193,6 +193,17 @@ export function ConnectScopesForm({
           </p>
         )}
       </div>
+      {twoPanes && (
+        // On a phone the requested pane sits under the tools: this line keeps its count in view.
+        <p
+          className="bg-background text-muted-foreground sticky -bottom-6 border-t pt-2 pb-6 text-xs sm:hidden"
+          data-testid={`${formId}-requested-count`}
+        >
+          {t("integration.auth.scopeChoice.requestedCount", {
+            count: choice.baseline.length + ticked.length,
+          })}
+        </p>
+      )}
       {!twoPanes && agents}
     </form>
   );

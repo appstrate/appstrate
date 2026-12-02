@@ -825,6 +825,8 @@
   "integration.auth.scopeChoice.help": "Les permissions cochées sont demandées au fournisseur. La connexion n'est réservée à aucun agent.",
   "integration.auth.scopeChoice.helpTools": "Choisissez ce que la connexion doit permettre : les permissions à demander s'en déduisent. La connexion n'est réservée à aucun outil ni agent.",
   "integration.auth.scopeChoice.groupRequested": "Permissions demandées",
+  "integration.auth.scopeChoice.requestedCount_one": "{{count}} permission demandée",
+  "integration.auth.scopeChoice.requestedCount_other": "{{count}} permissions demandées",
   "integration.auth.scopeChoice.always": "Toujours demandée",
   "integration.auth.scopeChoice.forSources": "Pour {{sources}}",
   "integration.auth.scopeChoice.groupDefaultTools": "Outils par défaut",
