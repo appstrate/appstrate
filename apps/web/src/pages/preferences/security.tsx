@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Card } from "@appstrate/ui/components/card";
+import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { useState } from "react";
+import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -21,6 +23,7 @@ import { NewPasswordFields } from "../../components/auth-fields";
 import { ReauthModal } from "../../components/reauth-modal";
 import { SessionNotFreshError } from "../../lib/auth-errors";
 import { availableReauthMethods } from "../../lib/reauth-methods";
+import { socialErrorCallbackURL } from "../../lib/social-auth-error";
 import { errorMessage, toastError } from "../../lib/mutation-error";
 import { ApiError } from "../../api/errors";
 import { SettingsSkeleton } from "../../components/loading-skeletons";
@@ -40,9 +43,10 @@ function LinkedAccountsSection({
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const { features } = useAppConfig();
-  const { linkGoogle, linkGithub, unlinkAccount } = useAuth();
-  // A refused link (or social re-login) comes back to this page with `?error=`.
-  const socialError = useSocialAuthError();
+  const { linkSocial, unlinkAccount } = useAuth();
+  const location = useLocation();
+  // A refused link, or a refused social re-login of the step-up modal, comes back to this page.
+  const socialError = useSocialAuthError("preferences.socialFailed");
   const [unlinking, setUnlinking] = useState<string | false>(false);
   const [linking, setLinking] = useState<string | false>(false);
   // Account row id (`LinkedAccount["id"]`) awaiting a step-up re-login, not a
@@ -85,11 +89,10 @@ function LinkedAccountsSection({
     ...(features.googleAuth
       ? [
           {
-            id: "google",
+            id: "google" as const,
             name: "Google",
             icon: GoogleIcon,
             account: googleAccount,
-            link: linkGoogle,
             linkKey: "preferences.linkGoogle" as const,
           },
         ]
@@ -97,11 +100,10 @@ function LinkedAccountsSection({
     ...(features.githubAuth
       ? [
           {
-            id: "github",
+            id: "github" as const,
             name: "GitHub",
             icon: GitHubIcon,
             account: githubAccount,
-            link: linkGithub,
             linkKey: "preferences.linkGithub" as const,
           },
         ]
@@ -116,7 +118,11 @@ function LinkedAccountsSection({
       <p className="text-muted-foreground mb-4 text-sm">
         {t("preferences.linkedAccountsDescription")}
       </p>
-      <FieldError className="mb-4">{socialError}</FieldError>
+      {socialError && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertDescription>{socialError}</AlertDescription>
+        </Alert>
+      )}
       {accounts === undefined ? (
         <SettingsSkeleton rows={2} />
       ) : (
@@ -180,7 +186,10 @@ function LinkedAccountsSection({
                   onClick={async () => {
                     setLinking(provider.id);
                     try {
-                      await provider.link();
+                      await linkSocial(
+                        provider.id,
+                        socialErrorCallbackURL(location.pathname, location.search),
+                      );
                     } finally {
                       setLinking(false);
                     }

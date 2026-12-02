@@ -157,6 +157,13 @@ const EMITTED_OUT_OF_SIGHT = [
   "unrenderable_authorized_uri",
   // Thrown as `CREDENTIAL_CHANGE_REVOCATION_FAILED` (`@appstrate/db/auth`).
   "credential_change_revocation_failed",
+  // Better Auth's OAuth callback refusals, appended as `?error=` to a social sign-in's or link's
+  // `errorCallbackURL` (`useSocialAuthError`).
+  "state_mismatch",
+  "email_not_found",
+  "account_not_linked",
+  "account_already_linked_to_different_user",
+  "unable_to_link_account",
 ];
 
 /** Codes that never reach a sentence in the dashboard, by reason. */
@@ -165,8 +172,8 @@ const NOT_SURFACED = new Set([
   "custom",
   "starting",
   "shutting_down",
-  // RFC 8628 device-flow / token-endpoint answers, read by the CLI.
-  "access_denied",
+  // RFC 8628 device-flow / token-endpoint answers, read by the CLI. (`access_denied` is not one
+  // here: a provider's answer to a declined consent reaches a social sign-in's error page.)
   "authorization_pending",
   "expired_token",
   "invalid_grant",

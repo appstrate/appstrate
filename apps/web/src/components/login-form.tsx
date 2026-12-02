@@ -48,7 +48,7 @@ export function LoginForm({
   const { resolvedTheme } = useTheme();
   const { login } = useAuth();
   const { features } = useAppConfig();
-  const socialError = useSocialAuthError();
+  const socialError = useSocialAuthError("login.socialFailed");
 
   const {
     register,

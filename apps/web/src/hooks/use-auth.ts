@@ -7,7 +7,6 @@ import { client } from "../api/client";
 import { authStore, type AuthProfile } from "../stores/auth-store";
 import { toAuthError, toLoginError, toUnlinkError } from "../lib/auth-errors";
 import { EMAIL_CHANGE_CALLBACK_URL, emailWasChanged } from "../lib/auth-flow";
-import { socialErrorCallbackURL } from "../lib/social-auth-error";
 import { clearSession } from "../lib/clear-session";
 import { readSession, rememberSignedIn, sessionExpected } from "../lib/session-read";
 import { registerSessionCheck } from "../lib/stale-authority";
@@ -55,15 +54,6 @@ async function syncAuth(expected: boolean) {
   });
   if (session) setAuthenticatedUser(session.user, session.profile);
   else clearSession();
-}
-
-/**
- * A refused social sign-in or link comes back to the page whose button was clicked (login,
- * register, invitation, preferences), which shows the refusal, instead of Better Auth's own error
- * page.
- */
-function currentPageErrorCallbackURL(): string {
-  return socialErrorCallbackURL(window.location.pathname, window.location.search);
 }
 
 let initialized = false;
@@ -200,29 +190,22 @@ export function useAuth() {
     if (result.error) throw toAuthError(result.error);
   }, []);
 
+  // `errorCallbackURL`: where Better Auth sends a refusal (`?error=<code>`), the page that shows it
+  // (`useSocialAuthError`) — without one, its own raw error page.
   const signInWithSocial = useCallback(
-    async (provider: "google" | "github", callbackURL?: string) => {
+    async (provider: "google" | "github", callbackURL: string, errorCallbackURL: string) => {
       rememberSignedIn(true);
-      await authClient.signIn.social({
-        provider,
-        callbackURL: callbackURL ?? "/",
-        errorCallbackURL: currentPageErrorCallbackURL(),
-      });
+      await authClient.signIn.social({ provider, callbackURL, errorCallbackURL });
     },
     [],
   );
 
-  const linkSocial = useCallback(async (provider: "google" | "github") => {
-    await authClient.linkSocial({
-      provider,
-      callbackURL: "/preferences",
-      errorCallbackURL: currentPageErrorCallbackURL(),
-    });
-  }, []);
-
-  const linkGoogle = useCallback(() => linkSocial("google"), [linkSocial]);
-
-  const linkGithub = useCallback(() => linkSocial("github"), [linkSocial]);
+  const linkSocial = useCallback(
+    async (provider: "google" | "github", errorCallbackURL: string) => {
+      await authClient.linkSocial({ provider, callbackURL: "/preferences", errorCallbackURL });
+    },
+    [],
+  );
 
   /**
    * Unlink ONE account by the `id` of its `listAccounts()` row (Better Auth's primary key). The
@@ -302,8 +285,6 @@ export function useAuth() {
     updatePassword,
     signInWithSocial,
     linkSocial,
-    linkGoogle,
-    linkGithub,
     unlinkAccount,
     resendVerificationEmail,
     requestPasswordReset,

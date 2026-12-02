@@ -1,9 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect } from "bun:test";
-import fr from "../../locales/fr/settings.json";
-import en from "../../locales/en/settings.json";
-import { socialAuthErrorKey, socialErrorCallbackURL } from "../social-auth-error";
+import { afterAll, describe, it, expect } from "bun:test";
+import i18n, { i18nReady } from "../../i18n.ts";
+import {
+  socialAuthErrorCode,
+  socialAuthErrorMessage,
+  socialErrorCallbackURL,
+  withoutSocialAuthError,
+} from "../social-auth-error";
+
+await i18nReady;
+
+afterAll(async () => {
+  await i18n.changeLanguage("fr");
+});
 
 describe("socialErrorCallbackURL", () => {
   it("returns to the page the flow started from", () => {
@@ -21,56 +31,79 @@ describe("socialErrorCallbackURL", () => {
     expect(
       socialErrorCallbackURL(
         "/login",
-        "?redirect=%2Fagents&error=state_mismatch&error_description=Expired",
+        "?redirect=%2Fagents&error=state_mismatch&error_description=x",
       ),
     ).toBe("/login?redirect=%2Fagents");
     expect(socialErrorCallbackURL("/register", "?error=email_not_found")).toBe("/register");
   });
 });
 
-describe("socialAuthErrorKey", () => {
-  it("is null when the page carries no error", () => {
-    expect(socialAuthErrorKey("")).toBeNull();
-    expect(socialAuthErrorKey("?redirect=%2F")).toBeNull();
-    expect(socialAuthErrorKey("?error=")).toBeNull();
-  });
-
-  it("names a known refusal by its own sentence", () => {
-    expect(socialAuthErrorKey("?error=email_not_found")).toBe("socialAuthError.emailNotFound");
-    expect(socialAuthErrorKey("?error=signup_domain_not_allowed")).toBe(
-      "socialAuthError.signupDomainNotAllowed",
+describe("withoutSocialAuthError", () => {
+  it("removes the code and its description, and nothing else", () => {
+    expect(withoutSocialAuthError("?error=signup_disabled&error_description=signup_disabled")).toBe(
+      "",
     );
-    expect(socialAuthErrorKey("?error=account_already_linked_to_different_user")).toBe(
-      "socialAuthError.accountLinkedToOtherUser",
+    expect(withoutSocialAuthError("?redirect=%2F&error=access_denied")).toBe("?redirect=%2F");
+    expect(withoutSocialAuthError("?redirect=%2F")).toBe("?redirect=%2F");
+  });
+});
+
+describe("socialAuthErrorCode", () => {
+  it("is the `error` parameter", () => {
+    expect(socialAuthErrorCode("?redirect=%2F&error=signup_disabled")).toBe("signup_disabled");
+  });
+
+  it("is null when the page carries none", () => {
+    expect(socialAuthErrorCode("")).toBeNull();
+    expect(socialAuthErrorCode("?redirect=%2F")).toBeNull();
+    expect(socialAuthErrorCode("?error=")).toBeNull();
+  });
+
+  it("leaves a verification link's error to its own screen", () => {
+    expect(socialAuthErrorCode("?error=INVALID_TOKEN")).toBeNull();
+    expect(socialAuthErrorCode("?error=TOKEN_EXPIRED")).toBeNull();
+  });
+});
+
+describe("socialAuthErrorMessage", () => {
+  it("is the refusal's own sentence", () => {
+    expect(socialAuthErrorMessage("signup_domain_not_allowed", "login.socialFailed")).toBe(
+      i18n.t("apiError.signup_domain_not_allowed", { ns: "common" }),
+    );
+    expect(socialAuthErrorMessage("state_mismatch", "login.socialFailed")).toBe(
+      i18n.t("apiError.state_mismatch", { ns: "common" }),
     );
   });
 
-  it("names an expired OAuth transaction", () => {
-    expect(socialAuthErrorKey("?error=state_mismatch")).toBe("socialAuthError.state");
+  it("is the page's generic sentence for a code without one", () => {
+    const generic = i18n.t("login.socialFailed", { ns: "settings" });
+    expect(socialAuthErrorMessage("unable_to_create_user", "login.socialFailed")).toBe(generic);
   });
 
-  it("falls back to the generic sentence for a code it does not know", () => {
-    expect(socialAuthErrorKey("?error=unable_to_create_user")).toBe("socialAuthError.unknown");
-    expect(socialAuthErrorKey("?error=internal_server_error")).toBe("socialAuthError.unknown");
+  it("reads a crafted code naming an object property as an unknown code", () => {
+    const generic = i18n.t("login.socialFailed", { ns: "settings" });
+    for (const code of ["toString", "valueOf", "hasOwnProperty", "constructor", "__proto__"]) {
+      expect(socialAuthErrorMessage(code, "login.socialFailed")).toBe(generic);
+    }
   });
 
-  it("has a sentence in both locales for every key it can return", () => {
+  it("has a sentence in both locales for every code it names", async () => {
     const codes = [
       "access_denied",
-      "email_not_found",
-      "email_not_verified",
       "state_mismatch",
+      "email_not_found",
       "signup_disabled",
       "signup_domain_not_allowed",
       "account_not_linked",
       "account_already_linked_to_different_user",
-      "email_does_not_match",
-      "something_else",
+      "unable_to_link_account",
     ];
-    for (const code of codes) {
-      const key = socialAuthErrorKey(`?error=${code}`)!;
-      expect((fr as Record<string, string>)[key]).toBeString();
-      expect((en as Record<string, string>)[key]).toBeString();
+    for (const lang of ["fr", "en"]) {
+      await i18n.changeLanguage(lang);
+      const generic = i18n.t("login.socialFailed", { ns: "settings" });
+      for (const code of codes) {
+        expect(socialAuthErrorMessage(code, "login.socialFailed")).not.toBe(generic);
+      }
     }
   });
 });

@@ -52,7 +52,7 @@ export function RegisterForm({
   const { resolvedTheme } = useTheme();
   const { signup } = useAuth();
   const { features } = useAppConfig();
-  const socialError = useSocialAuthError();
+  const socialError = useSocialAuthError("login.socialFailed");
   const navigate = useNavigate();
 
   const {
