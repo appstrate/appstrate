@@ -110,7 +110,7 @@ import {
   resolveOrCreateEndUser,
   loadSpaceById,
 } from "./services/enduser-mapping.ts";
-import { envSocialProviders, getEnv } from "@appstrate/env";
+import { envSocialProviders, getEnv, type SocialProviderFlags } from "@appstrate/env";
 import { renderLoginPage } from "./pages/login.ts";
 import { renderRegisterPage } from "./pages/register.ts";
 import { renderMagicLinkPage } from "./pages/magic-link.ts";
@@ -125,7 +125,7 @@ import {
   renderActivateConsentPage,
   renderActivateResultPage,
 } from "./pages/activate.ts";
-import { SOCIAL_SIGN_IN_SCRIPT, type SocialProviderFlags } from "./pages/social-sign-in-script.ts";
+import { SOCIAL_SIGN_IN_SCRIPT } from "./pages/social-sign-in-script.ts";
 import { LOGIN_EXPIRY_SCRIPT } from "./pages/login-expiry-script.ts";
 import { oauthClient, deviceCode } from "@appstrate/db/schema";
 
@@ -450,7 +450,7 @@ function mapLoginErrorCode(code: string): string {
     case "new_user_signup_disabled":
       return "Aucun compte n'existe pour cette adresse email. Créez un compte ou utilisez un autre fournisseur de connexion.";
     case "email_not_found":
-      return "Le fournisseur n'a pas retourné d'adresse email. Veuillez réessayer avec un autre compte.";
+      return "Le fournisseur n'a pas fourni d'adresse email vérifiée. Veuillez réessayer avec un autre compte.";
     case "account_already_linked_to_different_user":
       return "Ce compte est déjà lié à un autre utilisateur.";
     case "unable_to_link_account":

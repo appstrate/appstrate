@@ -129,7 +129,7 @@ function LinkedAccountsSection({
                     })
                   }
                 >
-                  {t("preferences.unlinkGoogle")}
+                  {t("preferences.unlink")}
                 </PendingButton>
               </Card>
             ) : (
@@ -166,7 +166,7 @@ function LinkedAccountsSection({
         onClose={() => setConfirmUnlink(null)}
         title={t("preferences.unlinkConfirmTitle", { provider: confirmUnlink?.name ?? "" })}
         description={t("preferences.unlinkConfirm", { provider: confirmUnlink?.name ?? "" })}
-        confirmLabel={t("preferences.unlinkGoogle")}
+        confirmLabel={t("preferences.unlink")}
         isPending={unlinking !== false}
         onConfirm={() => {
           if (!confirmUnlink) return;

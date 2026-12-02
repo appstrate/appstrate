@@ -20,10 +20,8 @@
  * or per-request nonces.
  */
 
+import type { SocialProviderFlags } from "@appstrate/env";
 import { html, raw, type RawHtml } from "./html.ts";
-
-/** Which social providers a page offers, keyed by Better Auth provider id. */
-export type SocialProviderFlags = Record<"google" | "github" | "microsoft", boolean>;
 
 interface SocialButtonsOptions {
   socialProviders?: SocialProviderFlags;

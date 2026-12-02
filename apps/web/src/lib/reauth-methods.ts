@@ -3,10 +3,11 @@
 import {
   enabledSocialProviders,
   type SocialProvider,
-  type SocialProviderId,
+  type InstanceSocialProviderId,
 } from "./social-providers";
 
-export type ReauthMethod = { kind: "social"; provider: SocialProviderId } | { kind: "password" };
+export type ReauthMethod =
+  { kind: "social"; provider: InstanceSocialProviderId } | { kind: "password" };
 
 /**
  * Which re-authentication methods to offer for a step-up re-login. Password

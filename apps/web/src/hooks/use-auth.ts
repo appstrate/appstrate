@@ -10,7 +10,7 @@ import { EMAIL_CHANGE_CALLBACK_URL, emailWasChanged } from "../lib/auth-flow";
 import { clearSession } from "../lib/clear-session";
 import { readSession, rememberSignedIn, sessionExpected } from "../lib/session-read";
 import { registerSessionCheck } from "../lib/stale-authority";
-import type { SocialProviderId } from "../lib/social-providers";
+import type { InstanceSocialProviderId } from "../lib/social-providers";
 import i18n from "../i18n";
 
 async function fetchProfile(): Promise<AuthProfile | null> {
@@ -191,15 +191,18 @@ export function useAuth() {
     if (result.error) throw toAuthError(result.error);
   }, []);
 
-  const signInWithSocial = useCallback(async (provider: SocialProviderId, callbackURL?: string) => {
-    rememberSignedIn(true);
-    await authClient.signIn.social({
-      provider,
-      callbackURL: callbackURL ?? "/",
-    });
-  }, []);
+  const signInWithSocial = useCallback(
+    async (provider: InstanceSocialProviderId, callbackURL?: string) => {
+      rememberSignedIn(true);
+      await authClient.signIn.social({
+        provider,
+        callbackURL: callbackURL ?? "/",
+      });
+    },
+    [],
+  );
 
-  const linkSocial = useCallback(async (provider: SocialProviderId) => {
+  const linkSocial = useCallback(async (provider: InstanceSocialProviderId) => {
     await authClient.linkSocial({
       provider,
       callbackURL: "/preferences",

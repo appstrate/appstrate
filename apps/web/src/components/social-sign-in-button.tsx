@@ -5,14 +5,14 @@ import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { Button } from "@appstrate/ui/components/button";
 import { useAuth } from "../hooks/use-auth";
-import { SOCIAL_PROVIDERS, type SocialProviderId } from "../lib/social-providers";
+import { SOCIAL_PROVIDERS, type InstanceSocialProviderId } from "../lib/social-providers";
 
 export function SocialSignInButton({
   provider,
   callbackURL: callbackURLProp,
   disabled,
 }: {
-  provider: SocialProviderId;
+  provider: InstanceSocialProviderId;
   callbackURL?: string;
   disabled?: boolean;
 }) {

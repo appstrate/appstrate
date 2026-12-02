@@ -100,7 +100,7 @@
   "preferences.linkGoogle": "Lier Google",
   "preferences.linkGithub": "Lier GitHub",
   "preferences.linkMicrosoft": "Lier Microsoft",
-  "preferences.unlinkGoogle": "Délier",
+  "preferences.unlink": "Délier",
   "preferences.unlinkConfirmTitle": "Délier {{provider}} ?",
   "preferences.unlinkConfirm": "Vous ne pourrez plus vous connecter avec {{provider}} tant que vous ne l'aurez pas lié à nouveau.",
   "preferences.linkedVia": "Connecté via {{provider}}",

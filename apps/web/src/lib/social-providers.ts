@@ -36,7 +36,7 @@ export const SOCIAL_PROVIDERS = [
 ] as const;
 
 export type SocialProvider = (typeof SOCIAL_PROVIDERS)[number];
-export type SocialProviderId = SocialProvider["id"];
+export type InstanceSocialProviderId = SocialProvider["id"];
 
 /** The providers the instance has switched on, in display order. */
 export function enabledSocialProviders(

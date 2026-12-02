@@ -1072,12 +1072,11 @@ export const envSchema = z
 
 export type Env = z.infer<typeof envSchema>;
 
+/** Which social sign-in providers are on, keyed by Better Auth provider id. */
+export type SocialProviderFlags = Record<"google" | "github" | "microsoft", boolean>;
+
 /** The instance-level social sign-in providers: each is on when both halves of its env pair are set. */
-export function envSocialProviders(env: Env): {
-  google: boolean;
-  github: boolean;
-  microsoft: boolean;
-} {
+export function envSocialProviders(env: Env): SocialProviderFlags {
   return {
     google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
     github: !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),

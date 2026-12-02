@@ -100,7 +100,7 @@
   "preferences.linkGoogle": "Link Google",
   "preferences.linkGithub": "Link GitHub",
   "preferences.linkMicrosoft": "Link Microsoft",
-  "preferences.unlinkGoogle": "Unlink",
+  "preferences.unlink": "Unlink",
   "preferences.unlinkConfirmTitle": "Unlink {{provider}}?",
   "preferences.unlinkConfirm": "You will no longer be able to sign in with {{provider}} until you link it again.",
   "preferences.linkedVia": "Connected via {{provider}}",

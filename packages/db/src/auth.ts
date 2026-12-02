@@ -705,37 +705,34 @@ function buildBasePlugins(env: ReturnType<typeof getEnv>, smtpTransport: Transpo
   ];
 }
 
-/** Microsoft's fixed tenant id for personal Microsoft accounts. */
-const MICROSOFT_CONSUMER_TENANT_ID = "9188040d-6c67-4c5b-b112-36a304b66dad";
-
 /**
  * An Entra tenant admin can put ANY address in a user's `email` claim, a
  * domain the tenant does not own included ("nOAuth"). Microsoft's answer is
  * `xms_edov` (email domain owner verified), an optional ID-token claim the
  * app registration must request. It vouches for a member of the tenant only,
  * so a guest (`idp` names another issuer) is refused whatever `xms_edov`
- * says. A personal account has no tenant admin: its address is the one
- * Microsoft verified for the account, so it is accepted on its tenant alone
- * (`tid` is the consumer tenant, which Better Auth has already checked
- * against the token's issuer). Its `xms_edov` is not read: Microsoft sends
- * it there as the string "1", not the boolean a tenant member gets.
- * Whether personal accounts reach this point at all is the operator's call
- * (`MICROSOFT_TENANT_ID`). A refused identity carries no email, so Better
- * Auth stops the sign-in (`email_not_found`) before creating or linking any
- * user, and the signup gate, the invitation match and account linking can
- * all trust the address of a Microsoft account that got through.
+ * says. A personal account is a member of Microsoft's consumer tenant and
+ * gets the claim too, as the string "1" where a work account gets `true`
+ * (Better Auth types it boolean). A refused identity carries no email, so
+ * Better Auth stops the sign-in (`email_not_found`) before creating or
+ * linking any user, and the signup gate, the invitation match and account
+ * linking can all trust the address of a Microsoft account that got through.
+ *
+ * In the redirect flow Better Auth decodes the id_token without verifying
+ * it: its claims are trusted because the token comes straight from
+ * Microsoft's token endpoint over TLS (OIDC Core §3.1.3.7).
  */
 function mapMicrosoftProfile(
   profile: MicrosoftEntraIDProfile,
 ): { emailVerified: true } | { email: undefined; emailVerified: false } {
-  if (profile.tid === MICROSOFT_CONSUMER_TENANT_ID) return { emailVerified: true };
   // `idp` is absent for a member, or names the tenant itself, in its v1 or
   // v2 issuer form.
   const member =
     !profile.idp ||
     profile.idp === `https://sts.windows.net/${profile.tid}/` ||
     profile.idp === `https://login.microsoftonline.com/${profile.tid}/v2.0`;
-  if (member && profile.xms_edov === true) return { emailVerified: true };
+  const xmsEdov: unknown = profile.xms_edov;
+  if (member && (xmsEdov === true || xmsEdov === "1")) return { emailVerified: true };
   logger.warn("auth: Microsoft sign-in refused", {
     tenantId: profile.tid,
     reason: member ? "email_domain_not_verified" : "guest_account",
@@ -823,8 +820,7 @@ function buildAuth(options: CreateAuthOptions) {
         disableDefaultScope: true,
         scope: ["openid", "profile", "email"],
         disableProfilePhoto: true,
-        // The SPA uses the redirect flow only. Better Auth checks the issuer and
-        // tenant of a client-supplied id_token, not the `xms_edov` rule above.
+        // The SPA uses the redirect flow only: no client-supplied id_token door.
         disableIdTokenSignIn: true,
         mapProfileToUser: mapMicrosoftProfile,
       },

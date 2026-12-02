@@ -168,6 +168,7 @@ delete process.env.GOOGLE_CLIENT_ID;
 delete process.env.GOOGLE_CLIENT_SECRET;
 delete process.env.MICROSOFT_CLIENT_ID;
 delete process.env.MICROSOFT_CLIENT_SECRET;
+delete process.env.MICROSOFT_TENANT_ID;
 
 // Clear env-driven system provider keys — local dev configurations
 // shouldn't leak into the test suite (they'd populate the registry

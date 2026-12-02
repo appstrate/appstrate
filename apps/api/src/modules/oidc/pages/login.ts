@@ -13,7 +13,8 @@
 
 import { html, type RawHtml } from "./html.ts";
 import { renderLayout } from "./layout.ts";
-import { renderSocialButtons, type SocialProviderFlags } from "./social-sign-in-script.ts";
+import type { SocialProviderFlags } from "@appstrate/env";
+import { renderSocialButtons } from "./social-sign-in-script.ts";
 import { renderExpiryWarning, renderLoginExpiryScript } from "./login-expiry-script.ts";
 import type { ResolvedSpaceBranding } from "../services/branding.ts";
 

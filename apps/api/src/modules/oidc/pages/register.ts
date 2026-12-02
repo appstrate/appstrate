@@ -11,7 +11,8 @@
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@appstrate/db/password-policy";
 import { html, type RawHtml } from "./html.ts";
 import { renderLayout } from "./layout.ts";
-import { renderSocialButtons, type SocialProviderFlags } from "./social-sign-in-script.ts";
+import type { SocialProviderFlags } from "@appstrate/env";
+import { renderSocialButtons } from "./social-sign-in-script.ts";
 import type { ResolvedSpaceBranding } from "../services/branding.ts";
 
 interface RegisterPageProps {

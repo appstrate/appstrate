@@ -34,8 +34,6 @@ const SOCIAL_TEST_VARS = {
   GITHUB_CLIENT_SECRET: "test-github-client-secret",
   MICROSOFT_CLIENT_ID: "test-microsoft-client-id",
   MICROSOFT_CLIENT_SECRET: "test-microsoft-client-secret",
-  // Unset so the schema default applies, whatever the developer's .env says.
-  MICROSOFT_TENANT_ID: undefined,
 } as const;
 
 describe("auth social provider config — emailVerified comes from the provider", () => {
@@ -85,10 +83,21 @@ describe("auth social provider config — Microsoft", () => {
     ).toEqual({ emailVerified: true });
   });
 
-  it("keeps a personal account's address, verified, without xms_edov", () => {
-    // A personal account's address is the one Microsoft verified for it;
-    // its token carries xms_edov as the string "1", which the rule ignores.
-    expect(mapProfile({ tid: "9188040d-6c67-4c5b-b112-36a304b66dad" })).toEqual({
+  it("keeps it in the v2 issuer form of idp", () => {
+    expect(
+      mapProfile({
+        xms_edov: true,
+        idp: "https://login.microsoftonline.com/00000000-0000-0000-0000-0000000000aa/v2.0",
+      }),
+    ).toEqual({ emailVerified: true });
+  });
+
+  // Microsoft sends a personal account's xms_edov as the string "1"
+  // (observed on a live token), where a work account gets `true`.
+  const PERSONAL = { tid: "9188040d-6c67-4c5b-b112-36a304b66dad" };
+
+  it('keeps a personal account\'s address when xms_edov is "1"', () => {
+    expect(mapProfile({ ...PERSONAL, xms_edov: "1" as unknown as boolean })).toEqual({
       emailVerified: true,
     });
   });
@@ -96,6 +105,8 @@ describe("auth social provider config — Microsoft", () => {
   it.each([
     ["xms_edov is false", { xms_edov: false }],
     ["xms_edov is absent", {}],
+    ["a personal account has no xms_edov", PERSONAL],
+    ["xms_edov is another string", { xms_edov: "0" as unknown as boolean }],
     ["the user is a guest", { xms_edov: true, idp: "https://sts.windows.net/other-tenant/" }],
     [
       "idp only contains the tenant",
@@ -124,7 +135,7 @@ describe("auth social provider config — Microsoft", () => {
   });
 
   it("signs a personal account in through Better Auth with the address verified", async () => {
-    expect(await userInfo({ tid: "9188040d-6c67-4c5b-b112-36a304b66dad" })).toMatchObject({
+    expect(await userInfo({ ...PERSONAL, xms_edov: "1" as unknown as boolean })).toMatchObject({
       email: "ada@example.com",
       emailVerified: true,
     });
