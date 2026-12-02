@@ -1559,7 +1559,7 @@ export interface paths {
         };
         /**
          * List the OAuth clients registered for an integration auth
-         * @description Returns this space's own custom (BYO-app) clients (`space`, oldest first) plus the ONE default it inherits — the org default (`org`), else the system client (`system`) — when that is not one of its own. Other org and system clients are not listed: a space either uses its own clients or inherits the org's choice. `is_default` marks the client new connections use (no per-connect picker). Secrets are never returned. Org-level clients are managed on `/api/org-integrations`.
+         * @description Returns this space's own clients (`space`, oldest first) plus the ONE default it inherits, the org default (`org`). Other org clients are not listed: a space either uses its own clients or inherits the org's choice. `is_default` marks the client new connections use (no per-connect picker). Secrets are never returned. Org-level clients are managed on `/api/org-integrations`.
          */
         get: operations["listIntegrationClients"];
         put?: never;
@@ -1642,7 +1642,7 @@ export interface paths {
         get?: never;
         /**
          * Set the default OAuth client for an integration auth
-         * @description Choose which client mints NEW connections when none is picked explicitly (the model-provider `setDefaultModel` analogue). Selecting one of the space's own clients flags it default; selecting the default the space inherits (the org default, else the system client) un-flags the space's clients so the space inherits it again. Any other `client_ref` is a 400. Existing connections are bound to the client that minted them and are unaffected. Returns the refreshed clients list. Requires `integrations:configure`, which is never granted to an API key.
+         * @description Choose which client mints NEW connections when none is picked explicitly (the model-provider `setDefaultModel` analogue). Selecting one of the space's own clients flags it default; selecting the default the space inherits (the org default) un-flags the space's clients so the space inherits it again. Any other `client_ref` is a 400. Existing connections are bound to the client that minted them and are unaffected. Returns the refreshed clients list. Requires `integrations:configure`, which is never granted to an API key.
          */
         put: operations["setDefaultIntegrationClient"];
         post?: never;
@@ -1663,7 +1663,7 @@ export interface paths {
         put?: never;
         /**
          * Register a custom OAuth client for an integration auth
-         * @description Registers a NEW custom (BYO-app) client for this auth, in this space — it overrides the org-level clients here. Repeatable — a space may hold N clients per auth (model-provider pattern). The first registered client becomes the default; later ones are non-default until promoted via PUT .../default-client. Rejected for auto-provisioned (client metadata document or DCR) auths. Requires `integrations:configure`, which is never granted to an API key.
+         * @description Registers a NEW client for this auth, in this space — with its own credentials (BYO-app), or by adopting a client the platform provides (`system_client_ref`, from the auth's `system_clients`), in which case it holds none. It overrides the org-level clients here. Repeatable — a space may hold N clients per auth (model-provider pattern). The first registered client becomes the default; later ones are non-default until promoted via PUT .../default-client. Rejected for auto-provisioned (client metadata document or DCR) auths. Requires `integrations:configure`, which is never granted to an API key.
          */
         post: operations["createIntegrationOAuthClient"];
         delete?: never;
@@ -1836,7 +1836,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a custom OAuth client
-         * @description Deletes one of this space's custom clients by id (an org-level client id is a 404 here), with the connections it minted. If it was the default, the cascade re-resolves (org default, else system client) with no auto-promotion. Refused with 409 `connection_pinned` while an admin pin or an org default (enforced or soft) names one of the connections it minted; a member pin does not block it. Each deleted connection is dropped from its owner's member pins (a pin left empty is removed) and from its owner's schedules' `connection_overrides` (a schedule whose set for an integration is left empty is disabled); another member's pin keeps the id, and that member's next run fails with `pinned_connection_unavailable`. Another actor's enabled schedules naming a deleted connection are disabled (`disabled_reason: connection_deleted`), their overrides kept. A member pin the delete empties is removed in the delete's transaction, which disables (`disabled_reason: connection_deleted`) its owner's enabled schedules on that pin's agent, in its space, whose fired version uses the integration and whose set nothing else names; their jobs are removed once it commits. Requires `integrations:configure`, which is never granted to an API key.
+         * @description Deletes one of this space's custom clients by id (an org-level client id is a 404 here), with the connections it minted. If it was the default, the cascade re-resolves (the org default) with no auto-promotion. Refused with 409 `connection_pinned` while an admin pin or an org default (enforced or soft) names one of the connections it minted; a member pin does not block it. Each deleted connection is dropped from its owner's member pins (a pin left empty is removed) and from its owner's schedules' `connection_overrides` (a schedule whose set for an integration is left empty is disabled); another member's pin keeps the id, and that member's next run fails with `pinned_connection_unavailable`. Another actor's enabled schedules naming a deleted connection are disabled (`disabled_reason: connection_deleted`), their overrides kept. A member pin the delete empties is removed in the delete's transaction, which disables (`disabled_reason: connection_deleted`) its owner's enabled schedules on that pin's agent, in its space, whose fired version uses the integration and whose set nothing else names; their jobs are removed once it commits. Requires `integrations:configure`, which is never granted to an API key.
          */
         delete: operations["deleteIntegrationOAuthClient"];
         options?: never;
@@ -3077,7 +3077,7 @@ export interface paths {
         };
         /**
          * List the org-level OAuth clients of an integration auth
-         * @description Returns the org's own clients (`org`, oldest first) plus the default it inherits, the platform-provided system client (`system`), if any. `is_default` marks the org-tier default. Secrets are never returned. Only oauth2 auths whose client is not auto-provisioned (client metadata document or DCR) are listed here — the org's machine client of an auto-provisioned auth is not chosen by an admin; any other auth is a 400. Requires `org-integrations:configure`, which is never granted to an API key.
+         * @description Returns the org's own clients (`org`, oldest first): an org inherits none. `is_default` marks the org-tier default. Secrets are never returned. Only oauth2 auths whose client is not auto-provisioned (client metadata document or DCR) are listed here — the org's machine client of an auto-provisioned auth is not chosen by an admin; any other auth is a 400. Requires `org-integrations:configure`, which is never granted to an API key.
          */
         get: operations["listOrgIntegrationClients"];
         put?: never;
@@ -3098,7 +3098,7 @@ export interface paths {
         get?: never;
         /**
          * Set the org-level default OAuth client of an integration auth
-         * @description Selecting an org client flags it default for every space that has not flagged one of its own; selecting the system client un-flags the org's clients. Any other `client_ref` is a 400. Returns the refreshed org clients list. Requires `org-integrations:configure`, which is never granted to an API key.
+         * @description Selecting an org client flags it default for every space that has not flagged one of its own. Any other `client_ref` is a 400. Returns the refreshed org clients list. Requires `org-integrations:configure`, which is never granted to an API key.
          */
         put: operations["setOrgDefaultIntegrationClient"];
         post?: never;
@@ -3119,7 +3119,7 @@ export interface paths {
         put?: never;
         /**
          * Register an org-level OAuth client for an integration auth
-         * @description Registers a custom (BYO-app) client at the org level (`spaceId: null`), inherited by every space of the org. The first one becomes the org default. Rejected (400) for auto-provisioned auths, whose client the platform provisions itself at connect time (its client metadata document, else an org-level client registered by DCR at the first connect from any space). Requires `org-integrations:configure`, which is never granted to an API key.
+         * @description Registers a client at the org level (`spaceId: null`), with its own credentials (BYO-app) or by adopting a client the platform provides (`system_client_ref`), inherited by every space of the org. The first one becomes the org default. Rejected (400) for auto-provisioned auths, whose client the platform provisions itself at connect time (its client metadata document, else an org-level client registered by DCR at the first connect from any space). Requires `org-integrations:configure`, which is never granted to an API key.
          */
         post: operations["createOrgIntegrationOAuthClient"];
         delete?: never;
@@ -7055,7 +7055,7 @@ export interface components {
             org_offer: "available" | "on_by_default" | null;
             /** @description Whether THIS caller may offer it, or withdraw the offer, through `PUT|DELETE /api/packages/{scope}/{name}/org-offer`: an owner or admin user credential unconfined to spaces whose scope ceiling leaves the type's `share`, and for a package homed in a space the type's `share` permission in that home. Creating an offer also requires a published version for a homed package. The route stays the authority; this is its verdict served in advance. */
             org_offerable: boolean;
-            /** @description Active in every space by the deployment's default alone (a system-source package the deployment switches on; an organization-published integration named in `SYSTEM_INTEGRATIONS` is not): an offer would change nothing, so `PUT …/org-offer` refuses to create one (400) while an existing offer can still be withdrawn. */
+            /** @description Active in every space by the deployment's default alone (a system-source package the deployment switches on: an agent or a skill it ships, or an integration bound to the runtime): an offer would change nothing, so `PUT …/org-offer` refuses to create one (400) while an existing offer can still be withdrawn. */
             active_by_default: boolean;
             /** @description What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_offered` — `activate` only, in a personal space: the package is not the space's own, is not offered to the organization and is not on by the deployment's default, so a personal space cannot switch it on (an organization owner or admin can offer it); `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance. */
             activation: {
@@ -14948,10 +14948,19 @@ export interface operations {
                             }[];
                             /** @description Server-authoritative usability: true when ≥1 connection here is not flagged for reconnection. Single source so clients never re-derive connection state. Agent-agnostic — a run's authoritative readiness still comes from validateInlineRun. */
                             ready: boolean;
-                            /** @description True when a custom OAuth client is registered for this auth, in this space or at the org level (inherited). */
+                            /** @description True when an OAuth client is registered for this auth, in this space or at the org level (inherited) — with its own credentials or by adopting a platform client. */
                             has_oauth_client: boolean;
-                            /** @description True when the platform provides a shared system OAuth client for this auth via `SYSTEM_INTEGRATIONS`. Connect falls back to it when neither the space nor the org has flagged a default client of its own, so the auth is connectable without a pre-registered client. */
-                            has_system_client: boolean;
+                            /** @description The shared OAuth clients the platform provides for this auth (`SYSTEM_INTEGRATIONS`), which an administrator may adopt by registering a client with `system_client_ref` (`POST .../auths/{authKey}/oauth-clients`). They are offered, never used on their own: an auth with one and no registered client is not connectable. Empty for a non-oauth2 or auto-provisioned auth. */
+                            system_clients: {
+                                system_client_ref: string;
+                                /** @description False for a public client (PKCE alone). */
+                                has_client_secret: boolean;
+                                /**
+                                 * @description The method the platform declares for it; `null`: the manifest's.
+                                 * @enum {string|null}
+                                 */
+                                token_endpoint_auth_method: "client_secret_post" | "client_secret_basic" | "none" | null;
+                            }[];
                             /** @description True for an oauth2 auth declaring `token_endpoint_auth_method: "none"` on a remote MCP integration (`source.kind: "remote"`) or with an authorization server chosen per connection. Its OAuth client is provisioned automatically at connect time — discovery of the authorization server (RFC 9728 → RFC 8414), then this instance's Client ID Metadata Document of that server as a public client (`GET /oauth/client-metadata/{document}`) when the server accepts one and the instance can serve it (see `INTEGRATION_OAUTH_CIMD` in docs/ENV.md), else RFC 7591 dynamic registration of a public client — so no pre-registered client is required. */
                             client_auto_provisioned: boolean;
                         }[];
@@ -15066,13 +15075,18 @@ export interface operations {
                         object: "list";
                         hasMore: boolean;
                         data: {
+                            /** Format: uuid */
                             client_ref: string;
                             /**
-                             * @description The tier that owns the client: `space` = the space's own client, `org` = an org-level client, `system` = a platform-provided system client.
+                             * @description The tier that owns the client: `space` = the space's own client, `org` = an org-level client.
                              * @enum {string}
                              */
-                            source: "system" | "org" | "space";
-                            /** @description For `space` / `org` clients, the registered OAuth client_id. For `system` clients, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real system client_id, which is a deployment secret. Display-only; the connect/refresh keyspace is `client_ref`. */
+                            source: "org" | "space";
+                            /** @description The id of the platform client this client adopts (one of the auth's `system_clients`), or `null` for a client registered with its own credentials. */
+                            system_client_ref: string | null;
+                            /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
+                            available: boolean;
+                            /** @description The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string;
                             /** @description True for the client that mints new connections at the listed tier, chosen among the manual clients. Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
                             is_default: boolean;
@@ -15422,7 +15436,10 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Client to make default — a `client_ref` from GET .../clients. */
+                    /**
+                     * Format: uuid
+                     * @description Client to make default — a `client_ref` from GET .../clients.
+                     */
                     client_ref: string;
                 };
             };
@@ -15441,13 +15458,18 @@ export interface operations {
                         object: "list";
                         hasMore: boolean;
                         data: {
+                            /** Format: uuid */
                             client_ref: string;
                             /**
-                             * @description The tier that owns the client: `space` = the space's own client, `org` = an org-level client, `system` = a platform-provided system client.
+                             * @description The tier that owns the client: `space` = the space's own client, `org` = an org-level client.
                              * @enum {string}
                              */
-                            source: "system" | "org" | "space";
-                            /** @description For `space` / `org` clients, the registered OAuth client_id. For `system` clients, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real system client_id, which is a deployment secret. Display-only; the connect/refresh keyspace is `client_ref`. */
+                            source: "org" | "space";
+                            /** @description The id of the platform client this client adopts (one of the auth's `system_clients`), or `null` for a client registered with its own credentials. */
+                            system_client_ref: string | null;
+                            /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
+                            available: boolean;
+                            /** @description The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string;
                             /** @description True for the client that mints new connections at the listed tier, chosen among the manual clients. Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
                             is_default: boolean;
@@ -15488,6 +15510,9 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description One of the `system_client_ref` listed in the auth's `system_clients` (`GET /api/integrations/{packageId}`). Any other value is a 400; one this tier already adopted is a 409 `system_client_already_adopted`. */
+                    system_client_ref: string;
+                } | {
                     client_id: string;
                     /** @description REQUIRED unless `token_endpoint_auth_method` is `none`. A public client is declared, never inferred: omitting the secret under any other method is rejected with 400 rather than silently registering a public client. */
                     client_secret?: string;
@@ -15520,6 +15545,9 @@ export interface operations {
                         spaceId: string | null;
                         integration_package_id: string;
                         auth_key: string;
+                        /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
+                        system_client_ref: string | null;
+                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint. */
                         client_id: string;
                         has_client_secret: boolean;
                         /**
@@ -15538,6 +15566,17 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description This tier already adopted that platform client (`system_client_already_adopted`). */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
         };
     };
     listIntegrationConnections: {
@@ -16322,6 +16361,9 @@ export interface operations {
                         spaceId: string | null;
                         integration_package_id: string;
                         auth_key: string;
+                        /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
+                        system_client_ref: string | null;
+                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint. */
                         client_id: string;
                         has_client_secret: boolean;
                         /**
@@ -16379,6 +16421,9 @@ export interface operations {
                         spaceId: string | null;
                         integration_package_id: string;
                         auth_key: string;
+                        /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
+                        system_client_ref: string | null;
+                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint. */
                         client_id: string;
                         has_client_secret: boolean;
                         /**
@@ -16667,10 +16712,19 @@ export interface operations {
                             }[];
                             /** @description Server-authoritative usability: true when ≥1 connection here is not flagged for reconnection. Single source so clients never re-derive connection state. Agent-agnostic — a run's authoritative readiness still comes from validateInlineRun. */
                             ready: boolean;
-                            /** @description True when a custom OAuth client is registered for this auth, in this space or at the org level (inherited). */
+                            /** @description True when an OAuth client is registered for this auth, in this space or at the org level (inherited) — with its own credentials or by adopting a platform client. */
                             has_oauth_client: boolean;
-                            /** @description True when the platform provides a shared system OAuth client for this auth via `SYSTEM_INTEGRATIONS`. Connect falls back to it when neither the space nor the org has flagged a default client of its own, so the auth is connectable without a pre-registered client. */
-                            has_system_client: boolean;
+                            /** @description The shared OAuth clients the platform provides for this auth (`SYSTEM_INTEGRATIONS`), which an administrator may adopt by registering a client with `system_client_ref` (`POST .../auths/{authKey}/oauth-clients`). They are offered, never used on their own: an auth with one and no registered client is not connectable. Empty for a non-oauth2 or auto-provisioned auth. */
+                            system_clients: {
+                                system_client_ref: string;
+                                /** @description False for a public client (PKCE alone). */
+                                has_client_secret: boolean;
+                                /**
+                                 * @description The method the platform declares for it; `null`: the manifest's.
+                                 * @enum {string|null}
+                                 */
+                                token_endpoint_auth_method: "client_secret_post" | "client_secret_basic" | "none" | null;
+                            }[];
                             /** @description True for an oauth2 auth declaring `token_endpoint_auth_method: "none"` on a remote MCP integration (`source.kind: "remote"`) or with an authorization server chosen per connection. Its OAuth client is provisioned automatically at connect time — discovery of the authorization server (RFC 9728 → RFC 8414), then this instance's Client ID Metadata Document of that server as a public client (`GET /oauth/client-metadata/{document}`) when the server accepts one and the instance can serve it (see `INTEGRATION_OAUTH_CIMD` in docs/ENV.md), else RFC 7591 dynamic registration of a public client — so no pre-registered client is required. */
                             client_auto_provisioned: boolean;
                         }[];
@@ -21710,7 +21764,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Org-level and system OAuth clients */
+            /** @description Org-level OAuth clients */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -21723,13 +21777,18 @@ export interface operations {
                         object: "list";
                         hasMore: boolean;
                         data: {
+                            /** Format: uuid */
                             client_ref: string;
                             /**
-                             * @description The tier that owns the client: `space` = the space's own client, `org` = an org-level client, `system` = a platform-provided system client.
+                             * @description The tier that owns the client: `space` = the space's own client, `org` = an org-level client.
                              * @enum {string}
                              */
-                            source: "system" | "org" | "space";
-                            /** @description For `space` / `org` clients, the registered OAuth client_id. For `system` clients, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real system client_id, which is a deployment secret. Display-only; the connect/refresh keyspace is `client_ref`. */
+                            source: "org" | "space";
+                            /** @description The id of the platform client this client adopts (one of the auth's `system_clients`), or `null` for a client registered with its own credentials. */
+                            system_client_ref: string | null;
+                            /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
+                            available: boolean;
+                            /** @description The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string;
                             /** @description True for the client that mints new connections at the listed tier, chosen among the manual clients. Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
                             is_default: boolean;
@@ -21770,13 +21829,16 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Client to make default — a `client_ref` from GET .../clients. */
+                    /**
+                     * Format: uuid
+                     * @description Client to make default — a `client_ref` from GET .../clients.
+                     */
                     client_ref: string;
                 };
             };
         };
         responses: {
-            /** @description Default set; org-level and system OAuth clients (re-badged) */
+            /** @description Default set; org-level OAuth clients (re-badged) */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -21789,13 +21851,18 @@ export interface operations {
                         object: "list";
                         hasMore: boolean;
                         data: {
+                            /** Format: uuid */
                             client_ref: string;
                             /**
-                             * @description The tier that owns the client: `space` = the space's own client, `org` = an org-level client, `system` = a platform-provided system client.
+                             * @description The tier that owns the client: `space` = the space's own client, `org` = an org-level client.
                              * @enum {string}
                              */
-                            source: "system" | "org" | "space";
-                            /** @description For `space` / `org` clients, the registered OAuth client_id. For `system` clients, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real system client_id, which is a deployment secret. Display-only; the connect/refresh keyspace is `client_ref`. */
+                            source: "org" | "space";
+                            /** @description The id of the platform client this client adopts (one of the auth's `system_clients`), or `null` for a client registered with its own credentials. */
+                            system_client_ref: string | null;
+                            /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
+                            available: boolean;
+                            /** @description The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string;
                             /** @description True for the client that mints new connections at the listed tier, chosen among the manual clients. Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
                             is_default: boolean;
@@ -21836,6 +21903,9 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description One of the `system_client_ref` listed in the auth's `system_clients` (`GET /api/integrations/{packageId}`). Any other value is a 400; one this tier already adopted is a 409 `system_client_already_adopted`. */
+                    system_client_ref: string;
+                } | {
                     client_id: string;
                     /** @description REQUIRED unless `token_endpoint_auth_method` is `none`. A public client is declared, never inferred: omitting the secret under any other method is rejected with 400 rather than silently registering a public client. */
                     client_secret?: string;
@@ -21868,6 +21938,9 @@ export interface operations {
                         spaceId: string | null;
                         integration_package_id: string;
                         auth_key: string;
+                        /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
+                        system_client_ref: string | null;
+                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint. */
                         client_id: string;
                         has_client_secret: boolean;
                         /**
@@ -21886,6 +21959,17 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description This tier already adopted that platform client (`system_client_already_adopted`). */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
         };
     };
     deleteOrgIntegrationOAuthClient: {
@@ -21985,6 +22069,9 @@ export interface operations {
                         spaceId: string | null;
                         integration_package_id: string;
                         auth_key: string;
+                        /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
+                        system_client_ref: string | null;
+                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint. */
                         client_id: string;
                         has_client_secret: boolean;
                         /**
@@ -30837,7 +30924,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Already active here — nothing changed. A package the deployment switches on without any placement row (a system package, an integration named by `SYSTEM_INTEGRATIONS`) was active before this call, so its first activation answers `200` too and writes no audit entry. */
+            /** @description Already active here — nothing changed. A package the deployment switches on without any placement row (a system agent or skill, an integration bound to the runtime) was active before this call, so its first activation answers `200` too and writes no audit entry. */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];

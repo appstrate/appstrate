@@ -444,6 +444,8 @@ export const integrationClientsListSchema = {
         required: [
           "client_ref",
           "source",
+          "system_client_ref",
+          "available",
           "client_id",
           "is_default",
           "auto_provisioned",
@@ -452,17 +454,27 @@ export const integrationClientsListSchema = {
           "redirect_uri",
         ],
         properties: {
-          client_ref: { type: "string" },
+          client_ref: { type: "string", format: "uuid" },
           source: {
             type: "string",
-            enum: ["system", "org", "space"],
+            enum: ["org", "space"],
             description:
-              "The tier that owns the client: `space` = the space's own client, `org` = an org-level client, `system` = a platform-provided system client.",
+              "The tier that owns the client: `space` = the space's own client, `org` = an org-level client.",
+          },
+          system_client_ref: {
+            type: ["string", "null"],
+            description:
+              "The id of the platform client this client adopts (one of the auth's `system_clients`), or `null` for a client registered with its own credentials.",
+          },
+          available: {
+            type: "boolean",
+            description:
+              "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise.",
           },
           client_id: {
             type: "string",
             description:
-              "For `space` / `org` clients, the registered OAuth client_id. For `system` clients, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real system client_id, which is a deployment secret. Display-only; the connect/refresh keyspace is `client_ref`.",
+              "The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`.",
           },
           is_default: {
             type: "boolean",
@@ -491,6 +503,7 @@ export const oauthClientSchema = {
     "spaceId",
     "integration_package_id",
     "auth_key",
+    "system_client_ref",
     "client_id",
     "has_client_secret",
     "token_endpoint_auth_method",
@@ -511,7 +524,16 @@ export const oauthClientSchema = {
     },
     integration_package_id: { type: "string" },
     auth_key: { type: "string" },
-    client_id: { type: "string" },
+    system_client_ref: {
+      type: ["string", "null"],
+      description:
+        "The id of the platform client this client adopts, or `null` for a client registered with its own credentials.",
+    },
+    client_id: {
+      type: "string",
+      description:
+        "The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint.",
+    },
     has_client_secret: { type: "boolean" },
     token_endpoint_auth_method: {
       type: ["string", "null"],
@@ -525,8 +547,25 @@ export const oauthClientSchema = {
   },
 } as const;
 
-export const oauthClientCreateBodySchema = {
+const oauthClientAdoptBodySchema = {
   type: "object",
+  description:
+    "Adopt a client the platform provides: the registered client holds no credential of its own and uses the platform's.",
+  required: ["system_client_ref"],
+  properties: {
+    system_client_ref: {
+      type: "string",
+      pattern: "^[\\w.-]+$",
+      description:
+        "One of the `system_client_ref` listed in the auth's `system_clients` (`GET /api/integrations/{packageId}`). Any other value is a 400; one this tier already adopted is a 409 `system_client_already_adopted`.",
+    },
+  },
+  additionalProperties: false,
+} as const;
+
+const oauthClientOwnBodySchema = {
+  type: "object",
+  description: "Register a client with its own credentials (BYO-app).",
   required: ["client_id"],
   properties: {
     client_id: { type: "string", minLength: 1 },
@@ -545,6 +584,10 @@ export const oauthClientCreateBodySchema = {
     redirect_uri: { type: "string", format: "uri" },
   },
   additionalProperties: false,
+} as const;
+
+export const oauthClientCreateBodySchema = {
+  anyOf: [oauthClientAdoptBodySchema, oauthClientOwnBodySchema],
 } as const;
 
 export const oauthClientUpdateBodySchema = {
@@ -579,6 +622,7 @@ export const setDefaultClientBodySchema = {
   properties: {
     client_ref: {
       type: "string",
+      format: "uuid",
       description: "Client to make default — a `client_ref` from GET .../clients.",
     },
   },
@@ -596,7 +640,7 @@ const authStatusSchema = {
     "connections",
     "ready",
     "has_oauth_client",
-    "has_system_client",
+    "system_clients",
     "client_auto_provisioned",
   ],
   properties: {
@@ -632,12 +676,28 @@ const authStatusSchema = {
     has_oauth_client: {
       type: "boolean",
       description:
-        "True when a custom OAuth client is registered for this auth, in this space or at the org level (inherited).",
+        "True when an OAuth client is registered for this auth, in this space or at the org level (inherited) — with its own credentials or by adopting a platform client.",
     },
-    has_system_client: {
-      type: "boolean",
+    system_clients: {
+      type: "array",
       description:
-        "True when the platform provides a shared system OAuth client for this auth via `SYSTEM_INTEGRATIONS`. Connect falls back to it when neither the space nor the org has flagged a default client of its own, so the auth is connectable without a pre-registered client.",
+        "The shared OAuth clients the platform provides for this auth (`SYSTEM_INTEGRATIONS`), which an administrator may adopt by registering a client with `system_client_ref` (`POST .../auths/{authKey}/oauth-clients`). They are offered, never used on their own: an auth with one and no registered client is not connectable. Empty for a non-oauth2 or auto-provisioned auth.",
+      items: {
+        type: "object",
+        required: ["system_client_ref", "has_client_secret", "token_endpoint_auth_method"],
+        properties: {
+          system_client_ref: { type: "string" },
+          has_client_secret: {
+            type: "boolean",
+            description: "False for a public client (PKCE alone).",
+          },
+          token_endpoint_auth_method: {
+            type: ["string", "null"],
+            enum: ["client_secret_post", "client_secret_basic", "none", null],
+            description: "The method the platform declares for it; `null`: the manifest's.",
+          },
+        },
+      },
     },
     client_auto_provisioned: {
       type: "boolean",
@@ -1906,8 +1966,10 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Register a custom OAuth client for an integration auth",
       description:
-        "Registers a NEW custom (BYO-app) client for this auth, in this space — " +
-        "it overrides the org-level clients here. Repeatable — a " +
+        "Registers a NEW client for this auth, in this space — with its own " +
+        "credentials (BYO-app), or by adopting a client the platform provides " +
+        "(`system_client_ref`, from the auth's `system_clients`), in which case it " +
+        "holds none. It overrides the org-level clients here. Repeatable — a " +
         "space may hold N clients per auth (model-provider pattern). The first " +
         "registered client becomes the default; later ones are non-default until " +
         "promoted via PUT .../default-client. Rejected for auto-provisioned " +
@@ -1935,6 +1997,16 @@ export const integrationsPaths = {
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "This tier already adopted that platform client (`system_client_already_adopted`).",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
       },
     },
   },
@@ -1980,7 +2052,7 @@ export const integrationsPaths = {
       description:
         "Deletes one of this space's custom clients by id (an org-level client " +
         "id is a 404 here), with the connections it minted. If it was the " +
-        "default, the cascade re-resolves (org default, else system client) " +
+        "default, the cascade re-resolves (the org default) " +
         "with no auto-promotion. Refused with 409 `connection_pinned` while an admin pin or an org default " +
         "(enforced or soft) names one of the connections it minted; a member pin does not block it. " +
         "Each deleted connection is dropped from its owner's member pins (a pin left empty is removed) " +
@@ -2062,10 +2134,9 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "List the OAuth clients registered for an integration auth",
       description:
-        "Returns this space's own custom (BYO-app) clients (`space`, oldest " +
-        "first) plus the ONE default it inherits — the org default (`org`), else " +
-        "the system client (`system`) — when that is not one of its own. Other " +
-        "org and system clients are not listed: a space either uses its own " +
+        "Returns this space's own clients (`space`, oldest first) plus the ONE " +
+        "default it inherits, the org default (`org`). Other " +
+        "org clients are not listed: a space either uses its own " +
         "clients or inherits the org's choice. `is_default` marks the client new " +
         "connections use (no per-connect picker). Secrets are never returned. " +
         "Org-level clients are managed on `/api/org-integrations`.",
@@ -2095,7 +2166,7 @@ export const integrationsPaths = {
         "Choose which client mints NEW connections when none is picked explicitly " +
         "(the model-provider `setDefaultModel` analogue). Selecting one of the " +
         "space's own clients flags it default; selecting the default the space " +
-        "inherits (the org default, else the system client) un-flags the space's " +
+        "inherits (the org default) un-flags the space's " +
         "clients so the space inherits it again. Any other `client_ref` is a 400. " +
         "Existing connections are bound " +
         "to the client that minted them and are unaffected. Returns the refreshed " +

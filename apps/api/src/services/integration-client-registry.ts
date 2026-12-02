@@ -47,7 +47,6 @@ import { CREDENTIAL_KEY_RE } from "@appstrate/core/naming";
 import type { TokenEndpointAuthMethod } from "@appstrate/connect";
 import { logger } from "../lib/logger.ts";
 import { formatZodIssues } from "../lib/zod-format.ts";
-import { systemIdSchema } from "../lib/system-registry.ts";
 import {
   CLIENT_SECRET_REQUIRED_MESSAGE,
   PUBLIC_CLIENT_WITH_SECRET_MESSAGE,
@@ -108,7 +107,7 @@ const rawSystemIntegrationClientSchema = z
   .object({
     // The charset the wire `system_client_ref` accepts, so every configured client
     // is adoptable through the API.
-    id: systemIdSchema.regex(/^[\w.-]+$/, "id must match ^[\\w.-]+$"),
+    id: z.string().regex(/^[\w.-]+$/, "id must match ^[\\w.-]+$"),
     // AFPS §7.2: auth keys match `^[a-z][a-z0-9_]*$` — mirror the manifest gate
     // via the canonical `CREDENTIAL_KEY_RE` (@appstrate/core/naming).
     auth_key: z.string().regex(CREDENTIAL_KEY_RE, "auth_key must match ^[a-z][a-z0-9_]*$"),
@@ -337,9 +336,8 @@ export function getSystemIntegrationClientById(
 }
 
 /**
- * System clients registered for a given `(integrationId, authKey)`. Multiple
- * may exist (rare); the connect default picks the first. Returned in stable
- * insertion order (env order).
+ * System clients registered for a given `(integrationId, authKey)`: what an
+ * administrator may adopt for it. Returned in stable insertion order (env order).
  */
 export function listSystemIntegrationClientsFor(
   integrationId: string,
@@ -354,22 +352,10 @@ export function listSystemIntegrationClientsFor(
 }
 
 /**
- * The default system client for `(integrationId, authKey)` — the first
- * registered — or `null` when none. Used as the connect fallback when an org
- * has not registered its own client.
- */
-export function getDefaultSystemIntegrationClient(
-  integrationId: string,
-  authKey: string,
-): SystemIntegrationClientDefinition | null {
-  return listSystemIntegrationClientsFor(integrationId, authKey)[0] ?? null;
-}
-
-/**
  * Resolve a system client by id AND re-validate it still serves this exact
  * `(integrationId, authKey)`. Single source of truth for that security-critical
- * guard — shared by the connect resolver (`resolveConnectClient`) and the
- * refresh resolver (`resolveIntegrationClientById`). Returns `null`
+ * guard — every reader of an adopting row goes through it, the connect and
+ * refresh resolvers included (`integration-connections.ts`). Returns `null`
  * when the id is unknown OR was remapped to a different integration/auth: an
  * operator reshuffling `SYSTEM_INTEGRATIONS` must never let one integration's
  * connection resolve another's credentials.
