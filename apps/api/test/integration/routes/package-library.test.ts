@@ -40,6 +40,7 @@ import {
   __resetSystemIntegrationsForTest,
   initSystemIntegrations,
 } from "../../../src/services/integration-client-registry.ts";
+import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { isIntegrationActive } from "../../../src/services/integration-connections.ts";
 
 const app = getTestApp();
@@ -438,41 +439,49 @@ describe("integrations take their state from the activation resolver", () => {
     // the run gate reads it. The map used to drop that placement, so the SPA
     // listed an integration the run would use as missing, and the owner had
     // no switch to turn off one running on their own connections.
-    const SYSTEM_INTEGRATION = "@appstrate/system-gmail";
-    await seedPackage({
-      id: SYSTEM_INTEGRATION,
-      orgId: null,
-      source: "system",
-      type: "integration",
-      homeSpaceId: null,
-      draftManifest: { name: SYSTEM_INTEGRATION, version: "1.0.0", type: "integration" },
-    });
-    initSystemIntegrations([{ id: SYSTEM_INTEGRATION }]);
+    // Runtime-bound: the one kind of system integration on by default (naming an
+    // integration in SYSTEM_INTEGRATIONS activates nothing).
+    const SYSTEM_INTEGRATION = "@appstrate/platform";
+    const restore = await installRuntimeBoundSystemPackages();
+    try {
+      const listed = await app.request("/api/spaces", { headers: owner(alphaId) });
+      const mine = ((await listed.json()) as { data: { id: string; personal: boolean }[] }).data;
+      const personalId = mine.find((space) => space.personal)!.id;
 
-    const listed = await app.request("/api/spaces", { headers: owner(alphaId) });
-    const mine = ((await listed.json()) as { data: { id: string; personal: boolean }[] }).data;
-    const personalId = mine.find((space) => space.personal)!.id;
+      const placementIn = async () =>
+        placementOf(
+          rowOf(
+            await spaceLibrary(owner(personalId), personalId),
+            "integration",
+            SYSTEM_INTEGRATION,
+          ),
+          personalId,
+        );
 
-    const placementIn = async () =>
-      placementOf(
-        rowOf(await spaceLibrary(owner(personalId), personalId), "integration", SYSTEM_INTEGRATION),
-        personalId,
-      );
+      // No row: the deployment's default, active — the run gate's own answer.
+      expect(await placementIn()).toMatchObject({ via: "system", state: "active" });
+      expect(await isIntegrationActive(SYSTEM_INTEGRATION, personalId)).toBe(true);
 
-    // No row: the deployment's default, active — the run gate's own answer.
-    expect(await placementIn()).toMatchObject({ via: "system", state: "active" });
-    expect(await isIntegrationActive(SYSTEM_INTEGRATION, personalId)).toBe(true);
-
-    // The owner's sticky opt-out is on the map too, and both readers agree.
-    await seedSpacePackage(personalId, SYSTEM_INTEGRATION, { enabled: false });
-    expect(await placementIn()).toMatchObject({ via: "system", state: "inactive" });
-    expect(await isIntegrationActive(SYSTEM_INTEGRATION, personalId)).toBe(false);
+      // The owner's sticky opt-out is on the map too, and both readers agree.
+      await seedSpacePackage(personalId, SYSTEM_INTEGRATION, { enabled: false });
+      expect(await placementIn()).toMatchObject({ via: "system", state: "inactive" });
+      expect(await isIntegrationActive(SYSTEM_INTEGRATION, personalId)).toBe(false);
+    } finally {
+      restore();
+    }
   });
 
   it("lists a system integration the deployment does not offer as `none` in a personal space", async () => {
     // Placed everywhere, switched on nowhere without a row: the same answer a
     // team space gets, so a personal space is no exception to the rule.
     const CATALOG_INTEGRATION = "@appstrate/system-catalog-only";
+    // Naming it in SYSTEM_INTEGRATIONS changes nothing: it only offers a platform client.
+    initSystemIntegrations([
+      {
+        id: CATALOG_INTEGRATION,
+        clients: [{ id: "catalog-sys", auth_key: "oauth", client_id: "cid", client_secret: "sec" }],
+      },
+    ]);
     await seedPackage({
       id: CATALOG_INTEGRATION,
       orgId: null,

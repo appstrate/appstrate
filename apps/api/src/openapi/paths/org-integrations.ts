@@ -67,8 +67,7 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "List the org-level OAuth clients of an integration auth",
       description:
-        "Returns the org's own clients (`org`, oldest first) plus the default it " +
-        "inherits, the platform-provided system client (`system`), if any. " +
+        "Returns the org's own clients (`org`, oldest first): an org inherits none. " +
         "`is_default` marks the org-tier default. Secrets are never returned. Only oauth2 auths " +
         "whose client is not auto-provisioned (client metadata document or DCR) are listed here — the org's machine " +
         "client of an auto-provisioned auth is not chosen by an admin; " +
@@ -76,7 +75,7 @@ export const orgIntegrationsPaths = {
       parameters: [...packageParams, authKeyParam],
       responses: {
         "200": {
-          description: "Org-level and system OAuth clients",
+          description: "Org-level OAuth clients",
           headers: STD_RESPONSE_HEADERS,
           content: { "application/json": { schema: integrationClientsListSchema } },
         },
@@ -94,20 +93,29 @@ export const orgIntegrationsPaths = {
       summary: "Set the org-level default OAuth client of an integration auth",
       description:
         "Selecting an org client flags it default for every space that has not " +
-        "flagged one of its own; selecting the system client un-flags the org's " +
-        "clients. Any other `client_ref` is a 400. Returns the refreshed org clients list. " +
+        "flagged one of its own. Any other `client_ref` is a 400. Returns the refreshed org clients list. " +
         PERMISSION_NOTE,
       parameters: [...packageParams, authKeyParam],
       requestBody: jsonBody(setDefaultClientBodySchema),
       responses: {
         "200": {
-          description: "Default set; org-level and system OAuth clients (re-badged)",
+          description: "Default set; org-level OAuth clients (re-badged)",
           headers: STD_RESPONSE_HEADERS,
           content: { "application/json": { schema: integrationClientsListSchema } },
         },
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
       },
     },
   },
@@ -118,8 +126,9 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Register an org-level OAuth client for an integration auth",
       description:
-        "Registers a custom (BYO-app) client at the org level (`spaceId: null`), " +
-        "inherited by every space of the org. The first one becomes the org " +
+        "Registers a client at the org level (`spaceId: null`), with its own " +
+        "credentials (BYO-app) or by adopting a client the platform provides " +
+        "(`system_client_ref`), inherited by every space of the org. The first one becomes the org " +
         "default. Rejected (400) for auto-provisioned auths, whose client the platform " +
         "provisions itself at connect time (its client metadata document, else an org-level " +
         "client registered by DCR at the first connect from any space). " +
@@ -135,6 +144,16 @@ export const orgIntegrationsPaths = {
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "This tier already adopted that platform client (`system_client_already_adopted`).",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
       },
     },
   },

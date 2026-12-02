@@ -192,6 +192,8 @@
   "apiError.invalid_token": "This link is not valid. Request a new one.",
   "apiError.token_expired": "This link has expired. Request a new one.",
   "apiError.session_expired": "Your session has expired. Sign in again to perform this action.",
+  "apiError.system_client_unavailable": "The platform OAuth client adopted here is no longer provided by this deployment. Delete it and register another.",
+  "apiError.system_client_already_adopted": "This platform client is already adopted at this level.",
   "apiError.failed_to_unlink_last_account": "You cannot unlink your last sign-in method.",
   "apiError.social_account_already_linked": "This account is already linked to another user.",
   "apiError.credential_account_not_found": "This account has no password.",

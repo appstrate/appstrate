@@ -369,10 +369,12 @@ async function resolveOne(
   const wildcardSelection = isToolsWildcard(effectiveSelection);
   const exposesTools = wildcardSelection || !!effectiveSelection?.length;
 
+  // Inert (no verdict from the cascade, no tool): nothing would start, switched on or off. A marked
+  // absence — a run told to call one of its tools would otherwise look like one that never tried.
+  if (!boundConnections && !exposesTools) return drop("no_tools_selected");
+
   // (b) Active in the space
   if (!(await isIntegrationActive(integrationId, spaceId))) {
-    // Inert (no verdict, no tool): nothing would start, switched on or off.
-    if (!boundConnections && !exposesTools) return { specs: [], drops: [], unavailable: [] };
     logger.info("integration not active in space; skipping", {
       integrationId,
       spaceId,
@@ -613,7 +615,6 @@ async function resolveOne(
 
   // AFPS §7.2 — an unauthenticated integration binds no connection: one spec, nothing injected.
   if (isUnauthenticatedIntegration(manifest)) {
-    if (!exposesTools) return { specs: [], drops: [], unavailable: [] };
     return {
       specs: [
         {
@@ -628,8 +629,7 @@ async function resolveOne(
   }
 
   if (!boundConnections) {
-    // No verdict ⇔ the cascade judged it inert: no tool to expose, nothing to spawn.
-    if (!exposesTools) return { specs: [], drops: [], unavailable: [] };
+    // The inert case left above: tools to expose and no verdict is a broken snapshot.
     throw new Error(
       `integration '${integrationId}' exposes tools but the run's connection snapshot binds no connection to it`,
     );

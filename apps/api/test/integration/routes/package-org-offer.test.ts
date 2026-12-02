@@ -728,7 +728,14 @@ describe("offering an agent names the integrations it leaves behind", () => {
     });
 
   beforeEach(async () => {
-    initSystemIntegrations([{ id: LISTED, clients: [] }]);
+    initSystemIntegrations([
+      {
+        id: LISTED,
+        clients: [
+          { id: "listed-sys", auth_key: "primary", client_id: "cid", client_secret: "sec" },
+        ],
+      },
+    ]);
     for (const id of [NOT_OFFERED, OFFERED, LISTED]) {
       await seedPackage({
         id,
@@ -766,18 +773,20 @@ describe("offering an agent names the integrations it leaves behind", () => {
     });
   });
 
-  it("names only the integration that is neither offered nor active by default", async () => {
+  it("names the integrations that are neither offered nor active by default, one named in SYSTEM_INTEGRATIONS included", async () => {
     const res = await offer(admin.headers(teamId), DEPS_AGENT);
     expect(res.status, await res.clone().text()).toBe(201);
     const body = (await res.json()) as Warnings;
-    expect(body.warnings).toEqual([
-      expect.objectContaining({
-        field: `integrations.${NOT_OFFERED}`,
-        code: "integration_not_offered",
-        required: true,
-      }),
-    ]);
+    // Naming an integration in SYSTEM_INTEGRATIONS only offers a platform client: it is no
+    // more active by default than a plain catalogue entry, so it is named too.
+    expect(body.warnings.map((w) => w.field).sort()).toEqual(
+      [`integrations.${NOT_OFFERED}`, `integrations.${LISTED}`].sort(),
+    );
+    for (const warning of body.warnings) {
+      expect(warning).toMatchObject({ code: "integration_not_offered", required: true });
+    }
     expect(await offerRows(NOT_OFFERED)).toHaveLength(0);
+    expect(await offerRows(LISTED)).toHaveLength(0);
   });
 
   it("carries no warning for a skill", async () => {
@@ -799,6 +808,7 @@ describe("offering an agent names the integrations it leaves behind", () => {
     const res = await offer(admin.headers(teamId), DEPS_AGENT, "on_by_default");
     expect(res.status, await res.clone().text()).toBe(200);
     expect(((await res.json()) as Warnings).warnings).toEqual([
+      expect.objectContaining({ code: "integration_not_offered" }),
       expect.objectContaining({ code: "integration_not_offered" }),
     ]);
   });

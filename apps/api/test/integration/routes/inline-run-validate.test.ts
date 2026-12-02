@@ -688,6 +688,11 @@ describe("an inline run selecting no tool of @appstrate/platform", () => {
       agentManifest: manifest,
       resolvedConnections: {},
     });
-    expect(spawns).toEqual({ specs: [], dropped: [], unavailable: [] });
+    // No server, and the absence is marked: a prompt asking for `log` would otherwise fail silently.
+    expect(spawns).toEqual({
+      specs: [],
+      dropped: [{ integrationId: PLATFORM, reason: "no_tools_selected" }],
+      unavailable: [],
+    });
   });
 });

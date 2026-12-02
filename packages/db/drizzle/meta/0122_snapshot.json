@@ -1,5 +1,5 @@
 {
-  "id": "86d8f8ca-1f79-4de4-a09b-10c8483a71d6",
+  "id": "a454a12c-08aa-41a8-95c0-ccb22c994ae3",
   "prevId": "e255438f-dbf7-41c6-a4d1-49abe1d9262a",
   "version": "7",
   "dialect": "postgresql",
@@ -6491,6 +6491,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "system_client_ref": {
+          "name": "system_client_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "client_id": {
           "name": "client_id",
           "type": "text",
@@ -6647,6 +6653,46 @@
           "method": "btree",
           "with": {}
         },
+        "idx_ioc_one_adoption": {
+          "name": "idx_ioc_one_adoption",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "coalesce(\"space_id\", '')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "integration_package_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "auth_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "system_client_ref",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"integration_oauth_clients\".\"system_client_ref\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "idx_integration_oauth_clients_package": {
           "name": "idx_integration_oauth_clients_package",
           "columns": [
@@ -6756,7 +6802,11 @@
         },
         "ioc_public_iff_no_secret": {
           "name": "ioc_public_iff_no_secret",
-          "value": "(\"integration_oauth_clients\".\"token_endpoint_auth_method\" = 'none' AND \"integration_oauth_clients\".\"client_secret_encrypted\" = '') OR (\"integration_oauth_clients\".\"token_endpoint_auth_method\" IS DISTINCT FROM 'none' AND \"integration_oauth_clients\".\"client_secret_encrypted\" <> '')"
+          "value": "\"integration_oauth_clients\".\"system_client_ref\" IS NOT NULL OR (\"integration_oauth_clients\".\"token_endpoint_auth_method\" = 'none' AND \"integration_oauth_clients\".\"client_secret_encrypted\" = '') OR (\"integration_oauth_clients\".\"token_endpoint_auth_method\" IS DISTINCT FROM 'none' AND \"integration_oauth_clients\".\"client_secret_encrypted\" <> '')"
+        },
+        "ioc_system_xor_own": {
+          "name": "ioc_system_xor_own",
+          "value": "(\"integration_oauth_clients\".\"system_client_ref\" IS NULL AND \"integration_oauth_clients\".\"client_id\" <> '') OR (\"integration_oauth_clients\".\"system_client_ref\" IS NOT NULL AND \"integration_oauth_clients\".\"client_id\" = '' AND \"integration_oauth_clients\".\"client_secret_encrypted\" = '' AND \"integration_oauth_clients\".\"token_endpoint_auth_method\" IS NULL AND \"integration_oauth_clients\".\"redirect_uri\" IS NULL AND NOT \"integration_oauth_clients\".\"auto_provisioned\")"
         },
         "ioc_issuer_is_auto": {
           "name": "ioc_issuer_is_auto",
@@ -7466,148 +7516,6 @@
           "name": "uq_integration_tool_snapshots_target",
           "nullsNotDistinct": true,
           "columns": ["org_id", "package_id", "connection_id"]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.integration_scope_sets": {
-      "name": "integration_scope_sets",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "package_id": {
-          "name": "package_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "auth_key": {
-          "name": "auth_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "scopes": {
-          "name": "scopes",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "idx_integration_scope_sets_package": {
-          "name": "idx_integration_scope_sets_package",
-          "columns": [
-            {
-              "expression": "package_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_integration_scope_sets_created_by": {
-          "name": "idx_integration_scope_sets_created_by",
-          "columns": [
-            {
-              "expression": "created_by",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"integration_scope_sets\".\"created_by\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "integration_scope_sets_org_id_organizations_id_fk": {
-          "name": "integration_scope_sets_org_id_organizations_id_fk",
-          "tableFrom": "integration_scope_sets",
-          "tableTo": "organizations",
-          "columnsFrom": ["org_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "integration_scope_sets_package_id_packages_id_fk": {
-          "name": "integration_scope_sets_package_id_packages_id_fk",
-          "tableFrom": "integration_scope_sets",
-          "tableTo": "packages",
-          "columnsFrom": ["package_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "integration_scope_sets_created_by_user_id_fk": {
-          "name": "integration_scope_sets_created_by_user_id_fk",
-          "tableFrom": "integration_scope_sets",
-          "tableTo": "user",
-          "columnsFrom": ["created_by"],
-          "columnsTo": ["id"],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "uq_integration_scope_sets_name": {
-          "name": "uq_integration_scope_sets_name",
-          "nullsNotDistinct": false,
-          "columns": ["org_id", "package_id", "auth_key", "name"]
         }
       },
       "policies": {},

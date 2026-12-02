@@ -94,6 +94,7 @@ export function ConfigAuthBlock({
           authKey={status.auth_key}
           authDecl={authDecl}
           autoProvisioned={status.client_auto_provisioned}
+          systemClients={status.system_clients}
         />
       )}
       {isOAuth && (

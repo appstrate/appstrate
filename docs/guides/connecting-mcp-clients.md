@@ -683,7 +683,8 @@ tool selected in `integrations_configuration` unless either table names it (the
 dependency alone keeps its `default_tools`). The caller's own entries are never
 changed, so a caller selects the platform tools it wants in its
 `integrations_configuration["@appstrate/platform"]` entry; an empty selection
-(`{ tools: [] }`) gives a run without the platform tools. Clients can therefore provide
+(`{ tools: [] }`) gives a run without the platform tools: it cannot call `log`, and its
+run log records the integration as not started (`no_tools_selected`). Clients can therefore provide
 a complete deterministic manifest and override every field, including a strict
 `output.schema`. The run has the `output` tool exactly when its manifest
 declares a non-empty `output.schema`.

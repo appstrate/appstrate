@@ -329,8 +329,7 @@ services:
       - MODEL_CATALOG_URL
       - SYSTEM_PROVIDER_KEYS
       - SYSTEM_PROXIES
-      # System integrations offered out of the box (shared OAuth clients, or an
-      # entry with no client for DCR-based remote MCP integrations). Passthrough,
+      # Shared OAuth clients the deployment offers for adoption. Passthrough,
       # not `${VAR:-[]}` — the Zod schema owns the `[]` default. Missing this line
       # meant the operator's SYSTEM_INTEGRATIONS never reached the container and
       # every deployment silently saw an empty list.

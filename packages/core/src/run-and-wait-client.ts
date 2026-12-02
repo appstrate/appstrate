@@ -179,9 +179,10 @@ export const INLINE_MANIFEST_RULE =
   "adds the `@appstrate/platform` dependency unless `dependencies.integrations` already names " +
   "it, and selects its `log` tool in `integrations_configuration` unless either " +
   "`dependencies.integrations` or `integrations_configuration` names it (the dependency alone " +
-  "keeps its `default_tools`). It never changes your entries, and " +
-  '`integrations_configuration["@appstrate/platform"] = { tools: [] }` gives a run without ' +
-  "the platform tools. A complete deterministic manifest may override every field, including " +
+  "keeps its `default_tools`). It never changes your entries: leave `@appstrate/platform` out " +
+  "of both tables unless the run needs another of its tools, and then list `log` with them — a " +
+  "run whose selection omits `log` cannot report progress, whatever its `prompt` asks. " +
+  "A complete deterministic manifest may override every field, including " +
   "a strict `output.schema`; the run has the `output` tool exactly when its manifest declares " +
   "a non-empty `output.schema`.";
 

@@ -144,6 +144,7 @@ import {
   assertIsIntegration,
   connectTarget,
   createIntegrationOAuthClient,
+  adoptSystemIntegrationClient,
   deleteIntegrationOAuthClient,
   getIntegrationAuthStatuses,
   getIntegrationConnectionCredentialFields,
@@ -300,9 +301,8 @@ export const connectSubmitSchema = z
 
 export const setDefaultClientSchema = z
   .object({
-    // The client to make default — a flat client id (system env id or custom
-    // `integration_oauth_clients.id`) from `GET .../auths/:authKey/clients`.
-    client_ref: z.string().regex(/^[\w.-]+$/, "client_ref must be a client id"),
+    // The client to make default: a `client_ref` of `GET .../auths/:authKey/clients`.
+    client_ref: z.uuid(),
   })
   .strict();
 
@@ -446,7 +446,7 @@ const noSecretWithPublicClient = (b: {
  *     admin who declared `client_secret_basic` and forgot the secret got a
  *     PUBLIC client back and a token endpoint answering HTTP 400 later.
  */
-export const oauthClientCreateSchema = oauthClientSchema
+const ownOAuthClientCreateSchema = oauthClientSchema
   .refine(noSecretWithPublicClient, {
     message: PUBLIC_CLIENT_WITH_SECRET_MESSAGE,
     path: ["client_secret"],
@@ -455,6 +455,21 @@ export const oauthClientCreateSchema = oauthClientSchema
     message: CLIENT_SECRET_REQUIRED_MESSAGE,
     path: ["client_secret"],
   });
+
+/**
+ * Adoption body: the client is one the platform provides (`system_clients` of the
+ * auth's status), named by its id. It carries nothing else: the credentials stay
+ * the deployment's.
+ */
+const adoptedOAuthClientCreateSchema = z
+  .object({ system_client_ref: z.string().regex(/^[\w.-]+$/, "must be a platform client id") })
+  .strict();
+
+/** A client is registered with its own credentials, or by adopting a platform client. */
+export const oauthClientCreateSchema = z.union([
+  adoptedOAuthClientCreateSchema,
+  ownOAuthClientCreateSchema,
+]);
 
 /**
  * Update body, merge semantics: absent = unchanged, `null` clears `redirect_uri`.
@@ -477,7 +492,7 @@ export const oauthClientUpdateSchema = oauthClientSchema
     path: ["client_secret"],
   });
 
-function toOAuthClientCreateInput(body: z.infer<typeof oauthClientCreateSchema>) {
+function toOAuthClientCreateInput(body: z.infer<typeof ownOAuthClientCreateSchema>) {
   return {
     clientId: body.client_id,
     // `?? ""` is reachable only for a declared public client: the schema
@@ -504,7 +519,9 @@ function toOAuthClientUpdateInput(body: z.infer<typeof oauthClientUpdateSchema>)
 /** The audited view of a client: never the secret, only whether one is stored. */
 function auditedClient(client: IntegrationOAuthClient) {
   return {
-    clientId: client.client_id,
+    // An adopted platform client's `client_id` is a deployment secret: its id stands for it.
+    clientId: client.system_client_ref === null ? client.client_id : null,
+    systemClientRef: client.system_client_ref,
     tokenEndpointAuthMethod: client.token_endpoint_auth_method,
     redirectUri: client.redirect_uri,
     hasClientSecret: client.has_client_secret,
@@ -557,12 +574,20 @@ export function oauthClientHandlers(
       const packageId = packageIdOf(c);
       const authKey = c.req.param("authKey")!;
       const body = await readJsonBody(c, oauthClientCreateSchema);
-      const client = await createIntegrationOAuthClient(
-        scopeOf(c),
-        packageId,
-        authKey,
-        toOAuthClientCreateInput(body),
-      );
+      const client =
+        "system_client_ref" in body
+          ? await adoptSystemIntegrationClient(
+              scopeOf(c),
+              packageId,
+              authKey,
+              body.system_client_ref,
+            )
+          : await createIntegrationOAuthClient(
+              scopeOf(c),
+              packageId,
+              authKey,
+              toOAuthClientCreateInput(body),
+            );
       await recordAuditFromContext(c, {
         action: "integration.oauth_client.created",
         resourceType: "integration",
@@ -966,7 +991,7 @@ export function createIntegrationsRouter() {
     // Decorate with `active` + `block_user_connections` flags for the current
     // space via the shared resolver — the single source of truth, also
     // used by the agent-editor detail endpoint, so the two surfaces can never
-    // diverge (env-backed SYSTEM integrations stay active on both).
+    // diverge.
     const activations = await resolveIntegrationActivations(
       summaries.map((s) => s.id),
       scope.spaceId,

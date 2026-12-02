@@ -41,7 +41,7 @@ type RawIntegrationDetail =
 export type IntegrationDetailWire = Omit<RawIntegrationDetail, "manifest"> & {
   manifest: IntegrationManifestView;
 };
-/** One OAuth client offered for an integration auth: a space/org custom (BYO-app) or system client. Secrets never present. */
+/** One OAuth client offered for an integration auth: an org or space client, own credentials or an adopted platform client. Secrets never present. */
 export type IntegrationClient = NonNullable<
   paths["/api/integrations/{packageId}/auths/{authKey}/clients"]["get"]["responses"]["200"]["content"]["application/json"]["data"]
 >[number];
@@ -533,7 +533,7 @@ function useClientMutationSuccess() {
   };
 }
 
-/** A tier's own clients plus the default it inherits (org or system). New connections always use the default. */
+/** A tier's own clients plus the org client the space inherits and uses. New connections always use the default. */
 export function useIntegrationClients(
   tier: IntegrationClientTier,
   packageId: string | undefined,

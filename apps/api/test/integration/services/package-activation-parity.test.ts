@@ -55,6 +55,16 @@ const OFFERS = [
   { label: "offered on by default", offer: "on_by_default" },
 ] as const;
 
+/** Ship one platform client for the integration: it offers a client, it activates nothing. */
+function seedSystemClient(integrationId: string): void {
+  initSystemIntegrations([
+    {
+      id: integrationId,
+      clients: [{ id: "parity-sys", auth_key: "oauth", client_id: "cid", client_secret: "sec" }],
+    },
+  ]);
+}
+
 /**
  * The SQL half, asked about ONE package in ONE space — with the join
  * `activeHereSql` documents.
@@ -105,12 +115,9 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
               homeSpaceId: source === "system" ? null : elsewhere,
               draftManifest: { name: id, version: "0.1.0", type },
             });
-            // A system-provenance INTEGRATION is only ON by default where the
-            // deployment offers it: the platform ships ~65 integration packages
-            // and `SYSTEM_INTEGRATIONS` names the subset that is auto-active.
-            if (type === "integration" && source === "system") {
-              initSystemIntegrations([{ id, clients: [] }]);
-            }
+            // Naming the integration in SYSTEM_INTEGRATIONS (it OFFERS a client) must
+            // change nothing: both twins ignore it, so seed it in every integration cell.
+            if (type === "integration") seedSystemClient(id);
             if (offer) await seedOrgOffer(ctx.orgId, id, offer);
             if (row) await seedSpacePackage(ctx.defaultSpaceId, id, { enabled: row.enabled });
 
@@ -127,9 +134,10 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
 
             // And the rule itself: the row wins, and the default or an
             // `on_by_default` offer only decide where the space has said nothing.
-            expect(fromSql).toBe(
-              row ? row.enabled : source === "system" || offer === "on_by_default",
-            );
+            // A system integration is NOT on by default (only the runtime-bound ones
+            // are, none here): the catalog entries a space activates deliberately.
+            const onByDefault = source === "system" && type !== "integration";
+            expect(fromSql).toBe(row ? row.enabled : onByDefault || offer === "on_by_default");
           });
         }
       }
@@ -149,6 +157,28 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
     await seedOrgOffer(ctx.orgId, id, "on_by_default");
     expect(await sqlSaysActive(ctx.defaultSpaceId, id)).toBe(true);
     expect(await sqlSaysActive(other.defaultSpaceId, id)).toBe(false);
+  });
+
+  it("leaves a system integration named in SYSTEM_INTEGRATIONS inactive without a row, until an on_by_default offer or a row", async () => {
+    const id = "@parity/named-in-env";
+    await seedPackage({
+      id,
+      orgId: null,
+      type: "integration",
+      source: "system",
+      draftManifest: { name: id, version: "0.1.0", type: "integration" },
+    });
+    seedSystemClient(id);
+    expect(await sqlSaysActive(ctx.defaultSpaceId, id)).toBe(false);
+    expect(isActiveHere({ id, type: "integration", source: "system", orgOffer: null }, null)).toBe(
+      false,
+    );
+
+    await seedOrgOffer(ctx.orgId, id, "on_by_default");
+    expect(await sqlSaysActive(ctx.defaultSpaceId, id)).toBe(true);
+    expect(
+      isActiveHere({ id, type: "integration", source: "system", orgOffer: "on_by_default" }, null),
+    ).toBe(true);
   });
 
   it("leaves a system-provenance integration the deployment does NOT offer inactive without a row", async () => {

@@ -34,7 +34,13 @@ import {
   addOrgMember,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedPackage, seedApiKey, seedEndUser, seedSpace } from "../../helpers/seed.ts";
+import {
+  seedPackage,
+  seedApiKey,
+  seedEndUser,
+  seedOrgOffer,
+  seedSpace,
+} from "../../helpers/seed.ts";
 import { orgPermissions, presetPermissions, validateScopes } from "../../../src/lib/permissions.ts";
 import { and, eq } from "drizzle-orm";
 import {
@@ -311,10 +317,10 @@ describe("block_user_connections workflow", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────
-// 1b. block_user_connections on an auto-active system integration (no row yet)
+// 1b. block_user_connections on a system integration active with no row (org offer)
 // ─────────────────────────────────────────────────────────────────────────
 
-describe("block_user_connections — auto-active system integration", () => {
+describe("block_user_connections — system integration active without a row", () => {
   let ctx: TestContext;
 
   beforeEach(async () => {
@@ -323,7 +329,7 @@ describe("block_user_connections — auto-active system integration", () => {
     // Seed gmail but DO NOT activate it — no space_packages row exists.
     // `source: "system"` because that is what an integration the DEPLOYMENT
     // offers actually is: `system-packages/` imports them that way, and
-    // `SYSTEM_INTEGRATIONS` names that subset. It matters here because
+    // `SYSTEM_INTEGRATIONS` offers clients for that subset. It matters here because
     // materializing the placement row now goes through the activation door,
     // which asks the placement rule — and a `local` package homed nowhere is
     // placed nowhere, so a fixture spelling it that way would be asserting
@@ -336,7 +342,8 @@ describe("block_user_connections — auto-active system integration", () => {
       draftManifest: gmailManifest("@myorg/gmail"),
     });
     await seedIntegration(ctx.orgId, gmailManifest("@myorg/clickup"));
-    // gmail ships a system client → auto-active. clickup does not.
+    // gmail ships a platform client: that activates NOTHING, so each test says how it is active
+    // (an `on_by_default` org offer, below) or that it is not. clickup ships none.
     initSystemIntegrations([
       {
         id: "@myorg/gmail",
@@ -354,7 +361,20 @@ describe("block_user_connections — auto-active system integration", () => {
 
   afterEach(() => __resetSystemIntegrationsForTest());
 
+  it("404s when toggling block on a system integration named in SYSTEM_INTEGRATIONS that nothing activates", async () => {
+    const res = await app.request("/api/integrations/@myorg/gmail/settings", {
+      method: "PATCH",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ block_user_connections: true }),
+    });
+    expect(res.status).toBe(404);
+    expect(
+      await db.select().from(spacePackages).where(eq(spacePackages.packageId, "@myorg/gmail")),
+    ).toHaveLength(0);
+  });
+
   it("materializes a row (enabled stays true) when toggling block on a system integration with no row", async () => {
+    await seedOrgOffer(ctx.orgId, "@myorg/gmail", "on_by_default");
     const res = await app.request("/api/integrations/@myorg/gmail/settings", {
       method: "PATCH",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
@@ -379,7 +399,7 @@ describe("block_user_connections — auto-active system integration", () => {
 
     // …written through the ONE door that creates placement rows
     // (`activatePackageWithin`), and audited as what it is: nothing. The
-    // integration was already on by the deployment's default, so the row
+    // integration was already on by the org's offer, so the row
     // records no decision and `package.activated` has nothing to say.
     const activated = await db
       .select({ id: auditEvents.id })

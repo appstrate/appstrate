@@ -281,8 +281,7 @@ services:
       # Live model catalog channel, or `off` (docs/ENV.md). Passthrough: the schema owns the default.
       - MODEL_CATALOG_URL
       - SYSTEM_PROVIDER_KEYS
-      # System integrations offered out of the box (shared OAuth clients, or a
-      # client-less entry for DCR-based remote MCP integrations).
+      # Shared OAuth clients the deployment offers for adoption.
       - SYSTEM_INTEGRATIONS
       # Separate origin for agent-generated HTML previews. Unset => previews are
       # served same-origin on APP_URL (hardened, but a weaker XSS posture). It
