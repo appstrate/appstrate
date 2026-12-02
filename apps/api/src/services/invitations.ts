@@ -4,7 +4,8 @@ import { db } from "@appstrate/db/client";
 import { orgInvitations, organizations, user, profiles } from "@appstrate/db/schema";
 import type { SpaceAssignment } from "@appstrate/core/permissions";
 import type { AssignableOrgRole } from "@appstrate/shared-types";
-import { eq, and, lt, lte, gt, desc } from "drizzle-orm";
+import { eq, and, lt, lte, gt, desc, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { getEnv } from "@appstrate/env";
 import { getAppConfig } from "../lib/app-config.ts";
 import { sendEmail } from "./email.ts";
@@ -158,6 +159,48 @@ export async function getOrgInvitations(orgId: string) {
     .from(orgInvitations)
     .where(scopedWhere(orgInvitations, { orgId, extra: [eq(orgInvitations.status, "pending")] }))
     .orderBy(desc(orgInvitations.createdAt));
+}
+
+/**
+ * The pending, unexpired invitations addressed to `userId`'s email, newest
+ * first — and none unless that address is VERIFIED. An invitation link proves
+ * its bearer reads the invited mailbox; here there is no link, so verification
+ * is the only such proof. It crosses organizations by design: the caller is a
+ * member of none of them yet. `token` is the handle `POST /invite/:token/accept`
+ * takes, the one door that joins.
+ */
+export async function listPendingInvitationsForUser(userId: string) {
+  const inviter = alias(user, "inviter");
+  const rows = await db
+    .select({
+      token: orgInvitations.token,
+      role: orgInvitations.role,
+      orgName: organizations.name,
+      inviterDisplayName: profiles.displayName,
+      inviterAccountName: inviter.name,
+    })
+    .from(orgInvitations)
+    .innerJoin(
+      user,
+      and(
+        eq(user.id, userId),
+        eq(user.emailVerified, true),
+        // `createInvitation` stores the address lower-cased and trimmed.
+        eq(sql`lower(${user.email})`, orgInvitations.email),
+      ),
+    )
+    .innerJoin(organizations, eq(organizations.id, orgInvitations.orgId))
+    .leftJoin(inviter, eq(inviter.id, orgInvitations.invitedBy))
+    .leftJoin(profiles, eq(profiles.id, inviter.id))
+    .where(and(eq(orgInvitations.status, "pending"), gt(orgInvitations.expiresAt, new Date())))
+    .orderBy(desc(orgInvitations.createdAt));
+  return rows.map((row) => ({
+    token: row.token,
+    role: row.role,
+    orgName: row.orgName,
+    // Null once the inviter's account is gone (`invited_by` is SET NULL).
+    inviterName: row.inviterDisplayName || row.inviterAccountName || null,
+  }));
 }
 
 /**

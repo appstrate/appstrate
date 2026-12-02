@@ -2420,6 +2420,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the pending invitations addressed to the caller
+         * @description The pending, unexpired organization invitations addressed to the caller's email, newest first, for an account that signed up without opening its invitation link. Only a **verified** email lists any: without the link, verification is the proof that the caller reads the invited mailbox. Each item carries the `token` that `POST /invite/{token}/accept` takes. The user's own credential only (cookie session, CLI or instance token) — a delegated or end-user credential is refused. **Does NOT require `X-Org-Id`**: the caller typically belongs to no organization yet.
+         */
+        get: operations["listMyInvitations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/orgs": {
         parameters: {
             query?: never;
@@ -19219,6 +19239,57 @@ export interface operations {
             /** @description The credential's scope ceiling lacks `integrations:connect`, or the caller is an end-user — end-users have no member pins (`forbidden`). */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listMyInvitations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending invitations */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "object": "list",
+                     *       "hasMore": false,
+                     *       "data": [
+                     *         {
+                     *           "token": "8f2c…",
+                     *           "org_name": "Acme Corp",
+                     *           "role": "member",
+                     *           "inviter_name": "Alice Martin"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        data: {
+                            /** @description The invitation's token, as `/invite/{token}` takes it. */
+                            token: string;
+                            org_name: string;
+                            /** @enum {string} */
+                            role: "owner" | "admin" | "member" | "guest";
+                            /** @description Null once the inviter's account no longer exists. */
+                            inviter_name: string | null;
+                        }[];
+                        hasMore: boolean;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listMyOrgs: {

@@ -19364,6 +19364,89 @@
         }
       }
     },
+    "/api/me/invitations": {
+      "get": {
+        "operationId": "listMyInvitations",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Invitations"],
+        "summary": "List the pending invitations addressed to the caller",
+        "description": "The pending, unexpired organization invitations addressed to the caller's email, newest first, for an account that signed up without opening its invitation link. Only a **verified** email lists any: without the link, verification is the proof that the caller reads the invited mailbox. Each item carries the `token` that `POST /invite/{token}/accept` takes. The user's own credential only (cookie session, CLI or instance token) — a delegated or end-user credential is refused. **Does NOT require `X-Org-Id`**: the caller typically belongs to no organization yet.",
+        "responses": {
+          "200": {
+            "description": "Pending invitations",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["object", "data", "hasMore"],
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": ["list"]
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["token", "org_name", "role", "inviter_name"],
+                        "properties": {
+                          "token": {
+                            "type": "string",
+                            "description": "The invitation's token, as `/invite/{token}` takes it."
+                          },
+                          "org_name": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": ["owner", "admin", "member", "guest"]
+                          },
+                          "inviter_name": {
+                            "type": ["string", "null"],
+                            "description": "Null once the inviter's account no longer exists."
+                          }
+                        }
+                      }
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "object": "list",
+                  "hasMore": false,
+                  "data": [
+                    {
+                      "token": "8f2c…",
+                      "org_name": "Acme Corp",
+                      "role": "member",
+                      "inviter_name": "Alice Martin"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/api/me/connections": {
       "get": {
         "operationId": "listMyConnections",

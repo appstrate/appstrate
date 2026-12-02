@@ -28,6 +28,7 @@
  * catch-all user-profile endpoint; adding a capability means adding a
  * named route here):
  *   - GET    /orgs                      — orgs the caller belongs to
+ *   - GET    /invitations               — pending invitations addressed to the caller's verified email
  *   - GET    /connections               — the caller's integration connections
  *   - PATCH  /connections/:connectionId — rename it
  *   - PUT    /connections/:connectionId/shares/:spaceId — share it into a space
@@ -46,6 +47,8 @@ import type { Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
 import { getOrgById, getUserOrganizations } from "../services/organizations.ts";
+import { listPendingInvitationsForUser } from "../services/invitations.ts";
+import { isUserPrincipal } from "../lib/principal.ts";
 import { db } from "@appstrate/db/client";
 import { integrationConnections } from "@appstrate/db/schema";
 import { and, eq } from "drizzle-orm";
@@ -153,6 +156,31 @@ router.get("/orgs", async (c) => {
 
   const orgs = await listCallerOrganizations(c);
   return c.json(listResponse(orgs.map(({ deleting_at: _deletingAt, ...org }) => org)));
+});
+
+/**
+ * GET /api/me/invitations — the pending invitations addressed to the caller's
+ * verified email, for an account that signed up without opening its link.
+ *
+ * The person's own credential only: an invitation is addressed to a person,
+ * and each item carries the token that joins. Skips `requireOrgContext` — the
+ * caller typically belongs to no organization yet.
+ */
+router.get("/invitations", async (c) => {
+  if (!isUserPrincipal(c)) {
+    throw forbidden("Only the user's own credential can read their invitations");
+  }
+  const invitations = await listPendingInvitationsForUser(c.get("user").id);
+  return c.json(
+    listResponse(
+      invitations.map((inv) => ({
+        token: inv.token,
+        org_name: inv.orgName,
+        role: inv.role,
+        inviter_name: inv.inviterName,
+      })),
+    ),
+  );
 });
 
 /**
