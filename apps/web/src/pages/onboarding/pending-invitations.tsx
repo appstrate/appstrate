@@ -77,7 +77,7 @@ export function PendingInvitationsScreen({
         ))}
       </ul>
       {onCreateOwn && (
-        <Button variant="link" className="h-auto p-0" onClick={onCreateOwn}>
+        <Button variant="link" onClick={onCreateOwn}>
           {t("onboarding.invitationsCreateOwn")}
         </Button>
       )}
