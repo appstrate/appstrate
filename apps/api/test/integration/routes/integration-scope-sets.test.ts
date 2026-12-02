@@ -20,48 +20,24 @@ import { seedPackage } from "../../helpers/seed.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
 import { auditEvents, integrationScopeSets, packages } from "@appstrate/db/schema";
 import type { IntegrationManifest } from "@appstrate/core/integration";
+import {
+  GMAIL_SCOPE_CATALOG,
+  googleOAuthAuth,
+  httpHeaderDelivery,
+  localIntegrationManifest,
+} from "../../helpers/integration-manifests.ts";
 
 const app = getTestApp();
 
-const delivery = {
-  http: { in: "header", name: "Authorization", prefix: "Bearer ", value: "{$credential.x}" },
-};
+const CATALOG = GMAIL_SCOPE_CATALOG;
 
-const CATALOG = [
-  { value: "read", label: "Read" },
-  { value: "write", label: "Write" },
-  { value: "admin", label: "Admin" },
-];
-
-function manifestWith(auths: Record<string, unknown>): IntegrationManifest {
-  return {
-    type: "integration",
-    schema_version: "0.1",
+const manifestWith = (auths: Parameters<typeof localIntegrationManifest>[0]["auths"]) =>
+  localIntegrationManifest({
     name: "@myorg/gmail",
-    version: "0.1.0",
-    display_name: "Gmail",
+    displayName: "Gmail",
     description: "Gmail integration",
-    source: {
-      kind: "local",
-      server: {
-        type: "node",
-        entry_point: "server/index.js",
-        mcp_config: { command: "node", args: ["server/index.js"] },
-      },
-    },
     auths,
-  } as unknown as IntegrationManifest;
-}
-
-const oauthAuth = (catalog: typeof CATALOG | undefined) => ({
-  type: "oauth2",
-  authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
-  token_endpoint: "https://oauth2.googleapis.com/token",
-  required_scopes: ["read"],
-  ...(catalog ? { scope_catalog: catalog } : {}),
-  authorized_uris: ["https://www.googleapis.com/**"],
-  delivery,
-});
+  });
 
 const ORG_BASE = "/api/org-integrations/@myorg/gmail";
 const SPACE_BASE = "/api/integrations/@myorg/gmail";
@@ -102,15 +78,14 @@ describe("scope sets", () => {
     json = orgOnlyHeaders(ctx, { "Content-Type": "application/json" });
     await seedGmail(
       manifestWith({
-        google: oauthAuth(CATALOG),
-        nocatalog: oauthAuth(undefined),
+        google: googleOAuthAuth(CATALOG),
+        nocatalog: googleOAuthAuth(),
         key: {
           type: "api_key",
-          credentials: {
-            schema: { type: "object", properties: { x: { type: "string" } }, required: ["x"] },
-          },
-          authorized_uris: ["https://api.example.com/**"],
-          delivery,
+          credentialFields: ["x"],
+          requiredCredentialFields: ["x"],
+          authorizedUris: ["https://api.example.com/**"],
+          delivery: httpHeaderDelivery({ name: "Authorization", prefix: "Bearer ", field: "x" }),
         },
       }),
     );
@@ -284,27 +259,6 @@ describe("scope sets", () => {
     expect(row?.name).toBe("Mine");
   });
 
-  it("reports unknown_scopes once the catalog loses a scope", async () => {
-    const created = await create({ name: "Wide", scopes: ["read", "admin"] });
-    expect(created.status).toBe(201);
-
-    await db
-      .update(packages)
-      .set({
-        draftManifest: manifestWith({
-          google: oauthAuth(CATALOG.filter((s) => s.value !== "admin")),
-        }),
-      })
-      .where(eq(packages.id, "@myorg/gmail"));
-
-    const res = await app.request(`${SPACE_BASE}/auths/google/scope-sets`, {
-      headers: authHeaders(ctx),
-    });
-    expect(res.status).toBe(200);
-    const [set] = ((await res.json()) as { data: ScopeSetBody[] }).data;
-    expect(set).toMatchObject({ scopes: ["read", "admin"], unknown_scopes: ["admin"] });
-  });
-
   describe("after the catalog loses a scope", () => {
     let id: string;
 
@@ -316,7 +270,7 @@ describe("scope sets", () => {
         .update(packages)
         .set({
           draftManifest: manifestWith({
-            google: oauthAuth(CATALOG.filter((s) => s.value !== "admin")),
+            google: googleOAuthAuth(CATALOG.filter((s) => s.value !== "admin")),
           }),
         })
         .where(eq(packages.id, "@myorg/gmail"));
@@ -328,6 +282,15 @@ describe("scope sets", () => {
         headers: json,
         body: JSON.stringify(body),
       });
+
+    it("reports unknown_scopes on the space read", async () => {
+      const res = await app.request(`${SPACE_BASE}/auths/google/scope-sets`, {
+        headers: authHeaders(ctx),
+      });
+      expect(res.status).toBe(200);
+      const [set] = ((await res.json()) as { data: ScopeSetBody[] }).data;
+      expect(set).toMatchObject({ scopes: ["read", "admin"], unknown_scopes: ["admin"] });
+    });
 
     it("renames the set and keeps reporting the unknown scope", async () => {
       const res = await patch({ name: "Renamed" });

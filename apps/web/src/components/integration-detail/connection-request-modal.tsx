@@ -13,17 +13,16 @@ import { scopeLabels } from "../integration-connect/scope-labels";
 import {
   useConnectionRequestRecipients,
   useCreateConnectionRequest,
-  type ConnectionRequestCandidate,
 } from "../../hooks/use-connection-requests";
 import type { IntegrationManifestView } from "../../hooks/use-integrations";
 import type { IntegrationScopeSet } from "../../hooks/use-scope-sets";
 import {
   CONNECTION_REQUEST_MESSAGE_MAX,
   connectionRequestBody,
-  type ConnectionRequestDraft,
+  recipientRefusal,
+  type ConnectionRequestValues,
 } from "../../lib/connection-request-body";
-import { recipientRefusal } from "../../lib/connection-request-refusal";
-import { errorMessage, toastError } from "../../lib/mutation-error";
+import { errorMessage } from "../../lib/mutation-error";
 import { isQueryInFlight } from "../../lib/query-state";
 import { RecipientCheckboxList } from "./recipient-checkbox-list";
 
@@ -32,21 +31,6 @@ export interface RequestAuthOption {
   authKey: string;
   label: string;
   sets: readonly IntegrationScopeSet[];
-}
-
-/** What the request form holds. */
-interface RequestValues {
-  authKey: string;
-  scopeSetId: string;
-  recipientIds: string[];
-  message: string;
-}
-
-/** The recipients' read, as the form shows it. */
-interface RecipientsList {
-  candidates: readonly ConnectionRequestCandidate[] | undefined;
-  isLoading: boolean;
-  error: unknown;
 }
 
 /** An auth with a single set leaves nothing to choose: that set's id, else none. */
@@ -73,68 +57,46 @@ export function ConnectionRequestModal({
 }) {
   const { t } = useTranslation("settings");
   const create = useCreateConnectionRequest();
-  const recipients = useConnectionRequestRecipients();
-  const [values, setValues] = useState<RequestValues>(() => {
+  const [values, setValues] = useState<ConnectionRequestValues>(() => {
     const authKey = auths[0]?.authKey ?? "";
     return { authKey, scopeSetId: onlySetId(auths, authKey), recipientIds: [], message: "" };
   });
   const [attempted, setAttempted] = useState(false);
   const formId = `connection-request-${packageId}`;
-  const chosen = auths
-    .find((auth) => auth.authKey === values.authKey)
-    ?.sets.find((set) => set.id === values.scopeSetId);
+  const sets = auths.find((auth) => auth.authKey === values.authKey)?.sets ?? [];
+  const chosen = sets.find((set) => set.id === values.scopeSetId);
+  // A refused recipient is shown under the recipients; any other refusal under the fields.
+  const recipientError = recipientRefusal(create.error);
 
   return (
     <FormModal
-      title={t("integration.connectionRequests.createTitle")}
+      title={t("integration.connectionRequests.new")}
       submitLabel={t("integration.connectionRequests.send")}
       submitTestId={`${formId}-submit`}
       isPending={create.isPending}
+      error={create.error && !recipientError ? errorMessage(create.error) : null}
       onClose={onClose}
       onSubmit={(e) => {
         e.preventDefault();
         setAttempted(true);
         if (!chosen || values.recipientIds.length === 0) return;
-        const draft: ConnectionRequestDraft = {
-          packageId,
-          authKey: values.authKey,
-          scopeSetId: chosen.id,
-          recipientIds: values.recipientIds,
-          message: values.message,
-        };
-        create.mutate(
-          { body: connectionRequestBody(draft) },
-          {
-            onSuccess: onClose,
-            // A refused recipient is shown under the recipients; any other refusal is a toast.
-            onError: (err: unknown) => {
-              if (!recipientRefusal(err)) toastError(err);
-            },
-          },
-        );
+        create.mutate({ body: connectionRequestBody(packageId, values) }, { onSuccess: onClose });
       }}
     >
       <ConnectionRequestFields
         formId={formId}
         manifest={manifest}
         auths={auths}
+        sets={sets}
+        chosen={chosen}
         values={values}
         attempted={attempted}
-        recipients={{
-          candidates: recipients.data,
-          isLoading: isQueryInFlight(recipients),
-          error: recipients.error,
-        }}
         // The refusal belongs to the recipients last sent: it goes once they change.
-        recipientError={recipientRefusal(create.error)}
-        onChange={(patch) => setValues((prev) => ({ ...prev, ...patch }))}
-        onRecipientsChange={(recipientIds) => {
-          create.reset();
-          setValues((prev) => ({ ...prev, recipientIds }));
+        recipientError={recipientError}
+        onChange={(patch) => {
+          if (patch.recipientIds) create.reset();
+          setValues((prev) => ({ ...prev, ...patch }));
         }}
-        onAuthChange={(authKey) =>
-          setValues((prev) => ({ ...prev, authKey, scopeSetId: onlySetId(auths, authKey) }))
-        }
       />
     </FormModal>
   );
@@ -145,31 +107,30 @@ export function ConnectionRequestFields({
   formId,
   manifest,
   auths,
+  sets,
+  chosen,
   values,
   attempted,
-  recipients,
   recipientError,
   onChange,
-  onRecipientsChange,
-  onAuthChange,
 }: {
   formId: string;
   manifest: IntegrationManifestView;
   auths: readonly RequestAuthOption[];
-  values: RequestValues;
+  /** The sets of the chosen auth, and the one chosen among them. */
+  sets: readonly IntegrationScopeSet[];
+  chosen: IntegrationScopeSet | undefined;
+  values: ConnectionRequestValues;
   /** The submission was tried: what it lacks is blamed. */
   attempted: boolean;
-  recipients: RecipientsList;
   /** The server's refusal of the recipients last submitted. */
   recipientError?: string;
-  onChange: (patch: Partial<Pick<RequestValues, "scopeSetId" | "message">>) => void;
-  onRecipientsChange: (recipientIds: string[]) => void;
-  onAuthChange: (authKey: string) => void;
+  onChange: (patch: Partial<ConnectionRequestValues>) => void;
 }) {
   const { t } = useTranslation("settings");
-  const sets = auths.find((auth) => auth.authKey === values.authKey)?.sets ?? [];
-  const chosen = sets.find((set) => set.id === values.scopeSetId);
+  const recipients = useConnectionRequestRecipients();
   const recipientsLabelId = `${formId}-recipients-label`;
+  const recipientsErrorId = `${formId}-recipients-error`;
   const recipientsError =
     recipientError ??
     (attempted && values.recipientIds.length === 0
@@ -182,7 +143,9 @@ export function ConnectionRequestFields({
         <FormItem id={`${formId}-auth`} label={t("integration.connectionRequests.auth")}>
           <OptionSelect
             value={values.authKey}
-            onValueChange={onAuthChange}
+            onValueChange={(authKey) =>
+              onChange({ authKey, scopeSetId: onlySetId(auths, authKey) })
+            }
             options={auths.map((auth) => ({ value: auth.authKey, label: auth.label }))}
           />
         </FormItem>
@@ -202,26 +165,29 @@ export function ConnectionRequestFields({
       </FormItem>
       <div className="flex flex-col gap-2" data-testid={`${formId}-recipients`}>
         <Label id={recipientsLabelId}>{t("integration.connectionRequests.recipients")}</Label>
-        {recipients.isLoading ? (
+        {isQueryInFlight(recipients) ? (
           <TextSkeleton lines={3} />
         ) : recipients.error ? (
           <p className="text-destructive text-xs" data-testid={`${formId}-recipients-load-error`}>
             {errorMessage(recipients.error)}
           </p>
-        ) : !recipients.candidates || recipients.candidates.length === 0 ? (
+        ) : !recipients.data || recipients.data.length === 0 ? (
           <p className="text-muted-foreground text-sm">
             {t("integration.connectionRequests.noMembers")}
           </p>
         ) : (
           <RecipientCheckboxList
             idPrefix={`${formId}-recipient`}
-            members={recipients.candidates}
+            members={recipients.data}
             value={values.recipientIds}
-            onChange={onRecipientsChange}
+            onChange={(recipientIds) => onChange({ recipientIds })}
             aria-labelledby={recipientsLabelId}
+            aria-describedby={recipientsError ? recipientsErrorId : undefined}
           />
         )}
-        <FieldError data-testid={`${formId}-recipients-error`}>{recipientsError}</FieldError>
+        <FieldError id={recipientsErrorId} data-testid={recipientsErrorId}>
+          {recipientsError}
+        </FieldError>
       </div>
       <FormItem id={`${formId}-message`} label={t("integration.connectionRequests.message")}>
         <Textarea

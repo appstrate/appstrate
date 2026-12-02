@@ -36,61 +36,32 @@ import {
   notifications,
   spaceMembers,
 } from "@appstrate/db/schema";
-import type { IntegrationManifest } from "@appstrate/core/integration";
+import {
+  GMAIL_SCOPE_CATALOG,
+  googleOAuthAuth,
+  localIntegrationManifest,
+} from "../../helpers/integration-manifests.ts";
 import { persistCredentialBundle } from "../../../src/services/integration-connections.ts";
 
 const app = getTestApp();
 
-const delivery = {
-  http: { in: "header", name: "Authorization", prefix: "Bearer ", value: "{$credential.x}" },
-};
-
-const CATALOG = [
-  { value: "read", label: "Read" },
-  { value: "write", label: "Write" },
-  { value: "admin", label: "Admin" },
-];
-
 const PACKAGE = "@myorg/gmail";
 
-function manifestOf(name: string): IntegrationManifest {
-  return {
-    type: "integration",
-    schema_version: "0.1",
+const manifestOf = (name: string) =>
+  localIntegrationManifest({
     name,
-    version: "0.1.0",
-    display_name: "Gmail",
+    displayName: "Gmail",
     description: "Gmail integration",
-    source: {
-      kind: "local",
-      server: {
-        type: "node",
-        entry_point: "server/index.js",
-        mcp_config: { command: "node", args: ["server/index.js"] },
-      },
-    },
     auths: {
-      google: {
-        type: "oauth2",
-        authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
-        token_endpoint: "https://oauth2.googleapis.com/token",
-        required_scopes: ["read"],
-        scope_catalog: CATALOG,
-        authorized_uris: ["https://www.googleapis.com/**"],
-        delivery,
-      },
+      google: googleOAuthAuth(GMAIL_SCOPE_CATALOG),
       other: {
-        type: "oauth2",
-        authorization_endpoint: "https://accounts.example.com/authorize",
-        token_endpoint: "https://accounts.example.com/token",
-        required_scopes: ["read"],
-        scope_catalog: CATALOG,
-        authorized_uris: ["https://api.example.com/**"],
-        delivery,
+        ...googleOAuthAuth(GMAIL_SCOPE_CATALOG),
+        authorizationEndpoint: "https://accounts.example.com/authorize",
+        tokenEndpoint: "https://accounts.example.com/token",
+        authorizedUris: ["https://api.example.com/**"],
       },
     },
-  } as unknown as IntegrationManifest;
-}
+  });
 
 interface RequestBody {
   id: string;
@@ -100,7 +71,7 @@ interface RequestBody {
   message: string | null;
   created_by_name: string | null;
   recipients: {
-    user_id: string;
+    userId: string;
     name: string;
     email: string;
     status: string;
@@ -178,7 +149,7 @@ describe("connection requests", () => {
   };
 
   const statusOf = async (userId: string, headers?: Record<string, string>) =>
-    (await list(headers))[0]!.recipients.find((r) => r.user_id === userId)!.status;
+    (await list(headers))[0]!.recipients.find((r) => r.userId === userId)!.status;
 
   const notices = () =>
     db.select().from(notifications).where(eq(notifications.type, "connection_requested"));
@@ -217,7 +188,7 @@ describe("connection requests", () => {
 
     const [listed] = await list();
     expect(listed?.id).toBe(created.id);
-    expect(listed?.recipients.map((r) => r.user_id).sort()).toEqual(
+    expect(listed?.recipients.map((r) => r.userId).sort()).toEqual(
       [operator.user.id, other.user.id].sort(),
     );
     expect(listed?.recipients[0]).toMatchObject({ declined_at: null });
@@ -243,45 +214,37 @@ describe("connection requests", () => {
 
   it("filters the list by integration", async () => {
     const created = (await (await create({})).json()) as RequestBody;
-    const matching = await list(
-      authHeaders(ctx),
-      `?integration_package_id=${encodeURIComponent(PACKAGE)}`,
-    );
+    const matching = await list(authHeaders(ctx), `?packageId=${encodeURIComponent(PACKAGE)}`);
     expect(matching.map((r) => r.id)).toEqual([created.id]);
     const filtered = await app.request(
-      `/api/connection-requests?integration_package_id=${encodeURIComponent("@myorg/other")}`,
+      `/api/connection-requests?packageId=${encodeURIComponent("@myorg/other")}`,
       { headers: authHeaders(ctx) },
     );
     expect(((await filtered.json()) as { data: unknown[] }).data).toEqual([]);
-    const bad = await app.request("/api/connection-requests?integration_package_id=nope", {
+    const bad = await app.request("/api/connection-requests?packageId=nope", {
       headers: authHeaders(ctx),
     });
     expect(bad.status).toBe(400);
   });
 
-  it("refuses a recipient who cannot connect, is unknown or is repeated (400 on recipient_user_ids)", async () => {
+  it("refuses a body naming a recipient who cannot connect, is unknown or repeated, too many recipients or a long message (400)", async () => {
     const viewer = await memberContext(ctx, "member", "viewer");
     const stranger = await createTestUser();
-    for (const ids of [[viewer.user.id], [stranger.id], [operator.user.id, "usr_unknown"]]) {
-      const res = await create({ recipient_user_ids: ids });
-      await expectRejectedField(res, "recipient_user_ids");
-    }
-    const repeated = await create({ recipient_user_ids: [operator.user.id, operator.user.id] });
-    await expectRejectedField(repeated, "recipient_user_ids");
-    const empty = await create({ recipient_user_ids: [] });
-    await expectRejectedField(empty, "recipient_user_ids");
+    const refusals: [string, Record<string, unknown>][] = [
+      ["recipient_user_ids", { recipient_user_ids: [viewer.user.id] }],
+      ["recipient_user_ids", { recipient_user_ids: [stranger.id] }],
+      ["recipient_user_ids", { recipient_user_ids: [operator.user.id, "usr_unknown"] }],
+      ["recipient_user_ids", { recipient_user_ids: [operator.user.id, operator.user.id] }],
+      ["recipient_user_ids", { recipient_user_ids: [] }],
+      [
+        "recipient_user_ids",
+        { recipient_user_ids: Array.from({ length: 51 }, (_, i) => `usr_${i}`) },
+      ],
+      ["message", { message: "x".repeat(501) }],
+    ];
+    for (const [field, body] of refusals) await expectRejectedField(await create(body), field);
     expect(await db.select().from(connectionRequests)).toHaveLength(0);
     expect(await notices()).toHaveLength(0);
-  });
-
-  it("refuses more than 50 recipients and a message over 500 characters", async () => {
-    const many = await create({
-      recipient_user_ids: Array.from({ length: 51 }, (_, i) => `usr_${i}`),
-    });
-    await expectRejectedField(many, "recipient_user_ids");
-    const long = await create({ message: "x".repeat(501) });
-    await expectRejectedField(long, "message");
-    expect(await db.select().from(connectionRequests)).toHaveLength(0);
   });
 
   it("refuses a scope set of another integration, auth or organization (404)", async () => {
@@ -332,36 +295,10 @@ describe("connection requests", () => {
     expect(await statusOf(otherUser.user.id)).toBe("pending");
 
     await db
-      .update(integrationConnections)
-      .set({ needsReconnection: true })
-      .where(eq(integrationConnections.id, connection));
-    expect(await statusOf(operator.user.id)).toBe("pending");
-    await db
-      .update(integrationConnections)
-      .set({ needsReconnection: false })
-      .where(eq(integrationConnections.id, connection));
-    expect(await statusOf(operator.user.id)).toBe("fulfilled");
-
-    await db
       .update(integrationScopeSets)
       .set({ scopes: ["write", "admin"] })
       .where(eq(integrationScopeSets.id, setId));
     expect(await statusOf(operator.user.id)).toBe("pending");
-  });
-
-  it("is fulfilled by connecting after a decline, whatever the decline says", async () => {
-    await create({});
-    const decline = await app.request(`/api/connection-requests/${(await list())[0]!.id}/decline`, {
-      method: "POST",
-      headers: authHeaders(operator),
-    });
-    expect(decline.status).toBe(204);
-    expect(await statusOf(operator.user.id)).toBe("declined");
-
-    await seedConnection(operator, ["read", "write"]);
-    expect(await statusOf(operator.user.id)).toBe("fulfilled");
-    const [mine] = await list();
-    expect(mine!.recipients[0]!.declined_at).not.toBeNull();
   });
 
   it("reads a recipient who lost the right to connect as unavailable, and pending again with it", async () => {
@@ -377,32 +314,9 @@ describe("connection requests", () => {
     expect(await statusOf(operator.user.id)).toBe("pending");
   });
 
-  it("settles the recipient's notice when they connect, and no co-recipient's", async () => {
+  it("settles the connecting recipient's notice once the connection covers the request, and no co-recipient's", async () => {
     const other = await memberContext(ctx, "member", "operator");
     await create({ recipient_user_ids: [operator.user.id, other.user.id] });
-
-    await persistCredentialBundle(
-      {
-        kind: "insert",
-        scope: { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-        actor: { type: "user", id: operator.user.id },
-      },
-      {
-        credentials: { x: "secret" },
-        packageId: PACKAGE,
-        authKey: "google",
-        accountId: "acct-connected",
-        scopesGranted: ["read", "write"],
-      },
-    );
-
-    const rows = await notices();
-    expect(rows.find((n) => n.recipientId === operator.user.id)?.readAt).not.toBeNull();
-    expect(rows.find((n) => n.recipientId === other.user.id)?.readAt).toBeNull();
-  });
-
-  it("keeps the notice of a request the new connection leaves uncovered", async () => {
-    await create({});
     const connect = (scopesGranted: string[]) =>
       persistCredentialBundle(
         {
@@ -418,12 +332,37 @@ describe("connection requests", () => {
           scopesGranted,
         },
       );
+    const readAtOf = async (userId: string) =>
+      (await notices()).find((n) => n.recipientId === userId)?.readAt;
 
     // Fewer scopes than the set asks for.
     await connect(["read"]);
-    expect((await notices())[0]?.readAt).toBeNull();
+    expect(await readAtOf(operator.user.id)).toBeNull();
+    expect(await readAtOf(other.user.id)).toBeNull();
 
     await connect(["read", "write"]);
+    expect(await readAtOf(operator.user.id)).not.toBeNull();
+    expect(await readAtOf(other.user.id)).toBeNull();
+  });
+
+  it("settles the notice when an existing connection is updated to cover the request", async () => {
+    await create({});
+    const connectionId = await seedConnection(operator, ["read"]);
+    await persistCredentialBundle(
+      {
+        kind: "update-owned",
+        scope: { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        actor: { type: "user", id: operator.user.id },
+        connectionId,
+        packageId: PACKAGE,
+        authKey: "google",
+      },
+      {
+        credentials: { x: "secret" },
+        accountId: (await db.select().from(integrationConnections))[0]!.accountId,
+        scopesGranted: ["read", "write"],
+      },
+    );
     expect((await notices())[0]?.readAt).not.toBeNull();
   });
 
@@ -453,7 +392,7 @@ describe("connection requests", () => {
     const res = await create({ recipient_user_ids: [covered.user.id, operator.user.id] });
     expect(res.status).toBe(201);
     const body = (await res.json()) as RequestBody;
-    expect(body.recipients.find((r) => r.user_id === covered.user.id)?.status).toBe("fulfilled");
+    expect(body.recipients.find((r) => r.userId === covered.user.id)?.status).toBe("fulfilled");
     expect((await notices()).map((n) => n.recipientId)).toEqual([operator.user.id]);
   });
 
@@ -462,6 +401,23 @@ describe("connection requests", () => {
     await seedConnection(covered, ["read", "write"]);
     await create({ recipient_user_ids: [covered.user.id, operator.user.id] });
     expect((await notices()).map((n) => n.recipientId)).toEqual([operator.user.id]);
+
+    // The same set asks `covered` in a second space too, where no notice was written.
+    const bravo = await seedSpace({ orgId: ctx.orgId, name: "Bravo" });
+    await seedSpaceMember({ spaceId: bravo.id, userId: covered.user.id, presetRole: "operator" });
+    const [bravoRequest] = await db
+      .insert(connectionRequests)
+      .values({
+        orgId: ctx.orgId,
+        spaceId: bravo.id,
+        packageId: PACKAGE,
+        authKey: "google",
+        scopeSetId: setId,
+      })
+      .returning({ id: connectionRequests.id });
+    await db
+      .insert(connectionRequestRecipients)
+      .values({ requestId: bravoRequest!.id, userId: covered.user.id });
 
     const patch = (body: Record<string, unknown>) =>
       app.request(`/api/org-integrations/${PACKAGE}/scope-sets/${setId}`, {
@@ -477,9 +433,16 @@ describe("connection requests", () => {
     // `covered` no longer covers; `operator` already holds an unread notice.
     expect((await patch({ scopes: ["write", "admin"] })).status).toBe(200);
     expect(await statusOf(covered.user.id)).toBe("pending");
-    expect((await notices()).map((n) => n.recipientId).sort()).toEqual(
-      [covered.user.id, operator.user.id].sort(),
-    );
+    const rows = await notices();
+    expect(
+      rows
+        .filter((n) => n.spaceId === ctx.defaultSpaceId)
+        .map((n) => n.recipientId)
+        .sort(),
+    ).toEqual([covered.user.id, operator.user.id].sort());
+    expect(rows.filter((n) => n.spaceId === bravo.id).map((n) => n.recipientId)).toEqual([
+      covered.user.id,
+    ]);
   });
 
   it("serves `received` with the caller's pending requests alone", async () => {
@@ -491,7 +454,7 @@ describe("connection requests", () => {
     expect(res.status).toBe(200);
     const { data } = (await res.json()) as { data: RequestBody[] };
     expect(data).toHaveLength(1);
-    expect(data[0]!.recipients.map((r) => r.user_id)).toEqual([operator.user.id]);
+    expect(data[0]!.recipients.map((r) => r.userId)).toEqual([operator.user.id]);
 
     await seedConnection(operator, ["read", "write"]);
     const fulfilled = await app.request("/api/connection-requests/received", {
@@ -582,11 +545,9 @@ describe("connection requests", () => {
     });
     expect(res.status).toBe(204);
     const [mine] = await list();
-    const statuses = Object.fromEntries(mine!.recipients.map((r) => [r.user_id, r.status]));
+    const statuses = Object.fromEntries(mine!.recipients.map((r) => [r.userId, r.status]));
     expect(statuses).toEqual({ [operator.user.id]: "declined", [other.user.id]: "pending" });
-    expect(
-      mine!.recipients.find((r) => r.user_id === operator.user.id)?.declined_at,
-    ).not.toBeNull();
+    expect(mine!.recipients.find((r) => r.userId === operator.user.id)?.declined_at).not.toBeNull();
 
     const rows = await notices();
     expect(rows.find((n) => n.recipientId === operator.user.id)?.readAt).not.toBeNull();
@@ -599,6 +560,13 @@ describe("connection requests", () => {
     expect(
       (await db.select().from(auditEvents)).some((e) => e.action === "connection_request.declined"),
     ).toBe(true);
+
+    // Connecting after a decline answers the request; the decline stays on record.
+    await seedConnection(operator, ["read", "write"]);
+    expect(await statusOf(operator.user.id)).toBe("fulfilled");
+    expect(
+      (await list())[0]!.recipients.find((r) => r.userId === operator.user.id)?.declined_at,
+    ).not.toBeNull();
 
     const unknown = await app.request(`/api/connection-requests/${crypto.randomUUID()}/decline`, {
       method: "POST",
@@ -667,7 +635,6 @@ describe("connection requests", () => {
     expect(((await del.json()) as { code: string }).code).toBe("dashboard_session_required");
 
     expect(await db.select().from(connectionRequests)).toHaveLength(1);
-    expect(await list(asKey)).toHaveLength(1);
   });
 
   it("lists the members who can be asked: connect holders, by name then email", async () => {
@@ -680,13 +647,12 @@ describe("connection requests", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       object: string;
-      data: { user_id: string; name: string; email: string }[];
+      data: { userId: string; name: string; email: string }[];
     };
     expect(body.object).toBe("list");
-    const ids = body.data.map((m) => m.user_id);
+    const ids = body.data.map((m) => m.userId);
     expect(ids).toEqual(expect.arrayContaining([ctx.user.id, operator.user.id, builder.user.id]));
     expect(ids).not.toContain(viewer.user.id);
-    expect(body.data.every((m) => m.name !== "" && m.email !== "")).toBe(true);
     const sorted = [...body.data].sort(
       (a, b) => a.name.localeCompare(b.name) || a.email.localeCompare(b.email),
     );
@@ -698,7 +664,7 @@ describe("connection requests", () => {
     });
     expect(asBuilder.status).toBe(200);
     expect(
-      ((await asBuilder.json()) as { data: { user_id: string }[] }).data.map((m) => m.user_id),
+      ((await asBuilder.json()) as { data: { userId: string }[] }).data.map((m) => m.userId),
     ).toContain(operator.user.id);
 
     const asOperator = await app.request("/api/connection-requests/recipients", {

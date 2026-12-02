@@ -19,7 +19,7 @@ Upgrading applies drizzle `0122` and needs two data scripts the boot waits for (
 - **BREAKING (operators)**: every `SYSTEM_INTEGRATIONS` entry must declare at least one client. An entry without `clients` (it used to mean "active by default, client provisioned by DCR") aborts boot, with a message naming the entry: remove it.
 - **BREAKING (operators)**: a `SYSTEM_INTEGRATIONS` client is offered, never used on its own. An administrator adopts it per space or per organization when registering an OAuth client ("Client provided by the platform"); until then the auth is not connectable. Nothing is adopted on upgrade: adopt each client you rely on after the release, then have each owner reconnect the connections script `0064` flagged, once. Removing a client from the variable makes its adoptions unavailable (the auth is no longer connectable; connect and `PUT …/default-client` answer `409 system_client_unavailable`) and their connections ask to be reconnected.
 
-Drizzle `0123` and `0124` add three tables (`integration_scope_sets`, `connection_requests`, `connection_request_recipients`) and re-state `notifications_type_valid` with the `connection_requested` kind.
+Drizzle `0123` adds three tables (`integration_scope_sets`, `connection_requests`, `connection_request_recipients`) and re-state `notifications_type_valid` with the `connection_requested` kind.
 
 ### Upgrade and client changes
 

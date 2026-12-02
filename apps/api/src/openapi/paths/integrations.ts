@@ -547,15 +547,17 @@ export const oauthClientSchema = {
   },
 } as const;
 
-export const integrationScopeSetsListSchema = {
-  type: "object",
-  required: ["object", "data", "hasMore"],
-  properties: {
-    object: { type: "string", enum: ["list"] },
-    hasMore: { type: "boolean" },
-    data: { type: "array", items: { $ref: "#/components/schemas/IntegrationScopeSet" } },
-  },
-} as const;
+/** The list envelope of `listResponse`, its `data` items the component schema `item`. */
+export const listSchemaOf = (item: string) =>
+  ({
+    type: "object",
+    required: ["object", "data", "hasMore"],
+    properties: {
+      object: { type: "string", enum: ["list"] },
+      hasMore: { type: "boolean" },
+      data: { type: "array", items: { $ref: `#/components/schemas/${item}` } },
+    },
+  }) as const;
 
 export const scopeSetIdParam = {
   name: "scopeSetId",
@@ -2199,7 +2201,7 @@ export const integrationsPaths = {
         "200": {
           description: "Scope sets of the auth",
           headers: STD_RESPONSE_HEADERS,
-          content: { "application/json": { schema: integrationScopeSetsListSchema } },
+          content: { "application/json": { schema: listSchemaOf("IntegrationScopeSet") } },
         },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },

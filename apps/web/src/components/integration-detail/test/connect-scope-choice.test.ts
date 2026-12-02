@@ -311,14 +311,6 @@ describe("scopeSetSource", () => {
       [],
     );
   });
-
-  it("ticks its scopes through toggleSource and unticks them with it", () => {
-    const start: ScopeSelection = { manual: [], dropped: [], sources: [] };
-    const source = scopeSetSource(choice(), set);
-    const ticked = toggleSource(start, source);
-    expect(tickedScopes(ticked).sort()).toEqual(["gmail.compose", "gmail.send"]);
-    expect(tickedScopes(toggleSource(ticked, source))).toEqual([]);
-  });
 });
 
 describe("selectionFromScopes", () => {

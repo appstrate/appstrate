@@ -33,7 +33,7 @@ export function useConnectionRequests(packageId: string) {
     CONNECTION_REQUESTS_PATH,
     {
       params: {
-        query: { integration_package_id: packageId, limit: CONNECTION_REQUESTS_LIMIT },
+        query: { packageId, limit: CONNECTION_REQUESTS_LIMIT },
         header: scope.header,
       },
     },
@@ -69,21 +69,12 @@ export function useReceivedConnectionRequests() {
   );
 }
 
-/** A write moves both lists. */
-function useInvalidateRequests() {
+/** A cancellation or a refusal (`notices`) also removes the recipient's notice. */
+function useInvalidateRequests({ notices }: { notices: boolean }) {
   const qc = useQueryClient();
   return () => {
     void invalidatePaths(qc, [CONNECTION_REQUESTS_PATH, RECEIVED_CONNECTION_REQUESTS_PATH]);
-  };
-}
-
-/** A cancellation or a refusal also removes the recipient's notice. */
-function useInvalidateRequestsAndNotices() {
-  const qc = useQueryClient();
-  const invalidate = useInvalidateRequests();
-  return () => {
-    invalidate();
-    invalidateNotificationQueries(qc);
+    if (notices) invalidateNotificationQueries(qc);
   };
 }
 
@@ -91,18 +82,18 @@ export function useCreateConnectionRequest() {
   return $api.useMutation("post", CONNECTION_REQUESTS_PATH, {
     // The form shows a recipient the server refuses under the field.
     meta: { errorHandledByCaller: true },
-    onSuccess: useInvalidateRequests(),
+    onSuccess: useInvalidateRequests({ notices: false }),
   });
 }
 
 export function useCancelConnectionRequest() {
   return $api.useMutation("delete", "/api/connection-requests/{id}", {
-    onSuccess: useInvalidateRequestsAndNotices(),
+    onSuccess: useInvalidateRequests({ notices: true }),
   });
 }
 
 export function useDeclineConnectionRequest() {
   return $api.useMutation("post", "/api/connection-requests/{id}/decline", {
-    onSuccess: useInvalidateRequestsAndNotices(),
+    onSuccess: useInvalidateRequests({ notices: true }),
   });
 }

@@ -1169,7 +1169,6 @@ index CREATE INDEX idx_connection_requests_created_by ON public.connection_reque
 index CREATE INDEX idx_connection_requests_list ON public.connection_requests USING btree (org_id, space_id, package_id)
 index CREATE INDEX idx_connection_requests_package ON public.connection_requests USING btree (package_id)
 index CREATE INDEX idx_connection_requests_scope_set ON public.connection_requests USING btree (scope_set_id)
-index CREATE INDEX idx_connection_requests_space ON public.connection_requests USING btree (space_id)
 index CREATE INDEX idx_end_users_org_id ON public.end_users USING btree (org_id)
 index CREATE INDEX idx_end_users_space_id ON public.end_users USING btree (space_id)
 index CREATE INDEX idx_file_links_consumer_run ON public.file_links USING btree (consumer_run_id)

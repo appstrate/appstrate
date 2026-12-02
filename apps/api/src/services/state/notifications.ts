@@ -128,16 +128,21 @@ export async function createAgentMessageNotifications(
 }
 
 /**
- * Writes one `integration_tools_review` notice per recipient in `spaceId`; the partial unique
- * index (one unread notice per space, recipient and integration) absorbs the rest. Who to ask, and
- * whether to, is `services/integration-tool-review.ts`'s judgement.
+ * Writes one notice of `type` per recipient in `spaceId`; the partial unique index (one unread
+ * notice per space, recipient and subject) absorbs a repeat. Who to ask, and whether to, is the
+ * caller's judgement (`services/integration-tool-review.ts`, `services/connection-requests.ts`).
  */
-export async function insertToolReviewNotifications(params: {
-  orgId: string;
-  spaceId: string;
-  recipientUserIds: readonly string[];
-  payload: NotificationPayloads["integration_tools_review"];
-}): Promise<void> {
+export async function insertUserNotifications<
+  K extends "integration_tools_review" | "connection_requested",
+>(
+  type: K,
+  params: {
+    orgId: string;
+    spaceId: string;
+    recipientUserIds: readonly string[];
+    payload: NotificationPayloads[K];
+  },
+): Promise<void> {
   if (params.recipientUserIds.length === 0) return;
   await db
     .insert(notifications)
@@ -147,7 +152,7 @@ export async function insertToolReviewNotifications(params: {
         spaceId: params.spaceId,
         recipientType: "user" as const,
         recipientId: userId,
-        type: "integration_tools_review" as const,
+        type,
         payload: toPgSafe(params.payload),
       })),
     )
@@ -206,31 +211,6 @@ export async function settleScopeRequestNotices(
     );
 }
 
-/** One `connection_requested` notice per recipient of a connection request. */
-export async function notifyConnectionRequested(params: {
-  orgId: string;
-  spaceId: string;
-  recipientUserIds: readonly string[];
-  payload: NotificationPayloads["connection_requested"];
-}): Promise<void> {
-  if (params.recipientUserIds.length === 0) return;
-  await db
-    .insert(notifications)
-    .values(
-      params.recipientUserIds.map((userId) => ({
-        orgId: params.orgId,
-        spaceId: params.spaceId,
-        recipientType: "user" as const,
-        recipientId: userId,
-        type: "connection_requested" as const,
-        payload: toPgSafe(params.payload),
-      })),
-    )
-    // The unique index (one unread notice per recipient and request) makes a double fan-out of
-    // one request insert nothing the second time.
-    .onConflictDoNothing();
-}
-
 /** The notices of the requests whose payload `key` is `value`, optionally one recipient's only. */
 function connectionRequestNotices(
   orgId: string,
@@ -240,33 +220,20 @@ function connectionRequestNotices(
   return and(
     eq(notifications.orgId, orgId),
     eq(notifications.type, "connection_requested"),
-    sql`${notifications.payload}->>${sql.raw(`'${match.key}'`)} = ${match.value}`,
+    sql`${notifications.payload}->>${match.key} = ${match.value}`,
     userId === undefined
       ? undefined
       : and(eq(notifications.recipientType, "user"), eq(notifications.recipientId, userId)),
   )!;
 }
 
-/** Remove every notice of a cancelled request, read or not. */
+/** Remove every notice of the requests whose payload `key` is `value` (a cancelled request, a deleted scope set), read or not. */
 export async function deleteConnectionRequestNotices(
   executor: DbOrTx,
   orgId: string,
-  requestId: string,
+  match: { key: "request_id" | "scope_set_id"; value: string },
 ): Promise<void> {
-  await executor
-    .delete(notifications)
-    .where(connectionRequestNotices(orgId, { key: "request_id", value: requestId }));
-}
-
-/** Remove every notice of the requests a deleted scope set takes with it, read or not. */
-export async function deleteScopeSetRequestNotices(
-  executor: DbOrTx,
-  orgId: string,
-  scopeSetId: string,
-): Promise<void> {
-  await executor
-    .delete(notifications)
-    .where(connectionRequestNotices(orgId, { key: "scope_set_id", value: scopeSetId }));
+  await executor.delete(notifications).where(connectionRequestNotices(orgId, match));
 }
 
 /** The recipient answered (declined, or connected what it asks): their notice of the request stops asking. */
@@ -278,8 +245,13 @@ export async function readConnectionRequestNotice(
 ): Promise<void> {
   await executor
     .update(notifications)
-    .set({ readAt: sql`COALESCE(${notifications.readAt}, now())` })
-    .where(connectionRequestNotices(orgId, { key: "request_id", value: requestId }, userId));
+    .set({ readAt: new Date() })
+    .where(
+      and(
+        connectionRequestNotices(orgId, { key: "request_id", value: requestId }, userId),
+        isNull(notifications.readAt),
+      ),
+    );
 }
 
 // --- The feed ---

@@ -23,7 +23,6 @@ import {
   listScopeSets,
   updateScopeSet,
 } from "../services/integration-scope-sets.ts";
-import { renotifyScopeSetRequests } from "../services/connection-requests.ts";
 import { oauthClientHandlers, toolPolicyHandlers, toolPolicyWriteGuards } from "./integrations.ts";
 
 const scopeSetNameSchema = z.string().trim().min(1).max(80);
@@ -106,10 +105,6 @@ export function createOrgIntegrationsRouter() {
       description: body.description === undefined ? undefined : descriptionOrNull(body.description),
       scopes: body.scopes,
     });
-    // What the set's requests expect moved: their recipients who no longer cover it are asked again.
-    if (previous.scopes.join(" ") !== updated.scopes.join(" ")) {
-      await renotifyScopeSetRequests(getOrgScope(c).orgId, scopeSetId);
-    }
     await recordAuditFromContext(c, {
       action: "integration.scope_set.updated",
       resourceType: "integration_scope_set",

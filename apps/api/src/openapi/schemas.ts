@@ -3042,9 +3042,9 @@ export const schemas = {
   ConnectionRequestCandidate: {
     type: "object",
     description: "A member a connection request can be addressed to.",
-    required: ["user_id", "name", "email"],
+    required: ["userId", "name", "email"],
     properties: {
-      user_id: { type: "string" },
+      userId: { type: "string" },
       name: { type: "string" },
       email: { type: "string" },
     },
@@ -3082,9 +3082,9 @@ export const schemas = {
         type: "array",
         items: {
           type: "object",
-          required: ["user_id", "name", "email", "status", "declined_at"],
+          required: ["userId", "name", "email", "status", "declined_at"],
           properties: {
-            user_id: { type: "string" },
+            userId: { type: "string" },
             name: { type: "string" },
             email: { type: "string" },
             status: {

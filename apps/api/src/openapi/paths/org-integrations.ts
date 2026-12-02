@@ -14,7 +14,7 @@ import {
   clientIdParam,
   droppedPinEffect,
   integrationClientsListSchema,
-  integrationScopeSetsListSchema,
+  listSchemaOf,
   oauthClientCreateBodySchema,
   oauthClientSchema,
   oauthClientUpdateBodySchema,
@@ -218,7 +218,7 @@ export const orgIntegrationsPaths = {
         "200": {
           description: "Scope sets of the auth",
           headers: STD_RESPONSE_HEADERS,
-          content: { "application/json": { schema: integrationScopeSetsListSchema } },
+          content: { "application/json": { schema: listSchemaOf("IntegrationScopeSet") } },
         },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },

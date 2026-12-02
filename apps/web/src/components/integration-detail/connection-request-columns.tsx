@@ -54,7 +54,7 @@ export function useConnectionRequestColumns({
       cell: (request) => (
         <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
           {request.recipients.map((recipient) => (
-            <RecipientStatus key={recipient.user_id} recipient={recipient} />
+            <RecipientStatus key={recipient.userId} recipient={recipient} />
           ))}
         </div>
       ),

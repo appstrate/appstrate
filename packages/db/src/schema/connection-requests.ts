@@ -40,10 +40,8 @@ export const connectionRequests = pgTable(
       columns: [table.spaceId, table.orgId],
       foreignColumns: [spaces.id, spaces.orgId],
     }).onDelete("cascade"),
-    // The space's list, narrowed by integration; org-leading, so it also backs the org FK cascade.
+    // The space's list, narrowed by integration; also backs the org and space FK cascades.
     index("idx_connection_requests_list").on(table.orgId, table.spaceId, table.packageId),
-    // FK cascade on space delete (the composite FK's referencing side leads with space_id).
-    index("idx_connection_requests_space").on(table.spaceId),
     // FK cascade on package delete.
     index("idx_connection_requests_package").on(table.packageId),
     // FK cascade on scope set delete.

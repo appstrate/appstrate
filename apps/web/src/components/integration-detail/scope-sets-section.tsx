@@ -10,7 +10,7 @@ import { EmptyState } from "../page-states";
 import { splitPackageRef } from "../../lib/package-paths";
 import { TOOLBAR_ACTION } from "../../lib/toolbar-button";
 import { usePermissions } from "../../hooks/use-permissions";
-import { useIntegrationDetail, type IntegrationManifestAuth } from "../../hooks/use-integrations";
+import type { IntegrationDetailWire, IntegrationManifestAuth } from "../../hooks/use-integrations";
 import {
   useDeleteScopeSet,
   useOrgScopeSets,
@@ -26,18 +26,18 @@ import { useScopeSetColumns } from "./scope-set-columns";
  */
 export function ScopeSetsSection({
   packageId,
+  detail,
   authKey,
   authDecl,
 }: {
   packageId: string;
+  detail: IntegrationDetailWire;
   authKey: string;
   authDecl: IntegrationManifestAuth;
 }) {
   const { can } = usePermissions();
-  const allowed = can("org-integrations:configure");
-  const { data: detail } = useIntegrationDetail(allowed ? packageId : undefined);
   const choice = scopeChoiceFor(authDecl);
-  if (!allowed || !choice || !detail) return null;
+  if (!can("org-integrations:configure") || !choice) return null;
   return (
     <ScopeSetsTable
       target={{

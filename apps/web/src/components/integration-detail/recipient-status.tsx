@@ -20,10 +20,10 @@ export function RecipientStatus({ recipient }: { recipient: ConnectionRequestRec
   const badge = STATUS_BADGE[recipient.status];
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
-      <span className="relative z-10 truncate text-sm" title={recipient.email}>
+      <span className="truncate text-sm" title={recipient.email}>
         {recipient.name || recipient.email}
       </span>
-      <Badge variant={badge.variant} data-testid={`connection-request-status-${recipient.user_id}`}>
+      <Badge variant={badge.variant} data-testid={`connection-request-status-${recipient.userId}`}>
         {t(badge.label)}
       </Badge>
     </span>

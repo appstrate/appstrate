@@ -7,7 +7,7 @@ import { Textarea } from "@appstrate/ui/components/textarea";
 import { FormItem } from "../app-ui/form-item";
 import { FormModal } from "../form-modal";
 import { ApiError } from "../../api/errors";
-import { errorMessage, toastError } from "../../lib/mutation-error";
+import { errorMessage } from "../../lib/mutation-error";
 import {
   scopeSetCreateBody,
   scopeSetUpdateBody,
@@ -32,6 +32,8 @@ import { ScopeComposer } from "./scope-composer";
 const SCOPE_SET_NAME_MAX = 80;
 const SCOPE_SET_DESCRIPTION_MAX = 300;
 
+type Texts = Pick<ScopeSetDraft, "name" | "description">;
+
 const isNameTaken = (err: unknown) =>
   err instanceof ApiError && err.code === "scope_set_name_taken";
 
@@ -55,8 +57,10 @@ export function ScopeSetEditorModal({
   const mutation = set ? update : create;
   const formId = `scope-set-editor-${target.authKey}`;
   const options = toolOptions(target);
-  const [name, setName] = useState(set?.name ?? "");
-  const [description, setDescription] = useState(set?.description ?? "");
+  const [texts, setTexts] = useState<Texts>({
+    name: set?.name ?? "",
+    description: set?.description ?? "",
+  });
   const [selection, setSelection] = useState(() =>
     selectionFromScopes(target.choice, set?.scopes ?? []),
   );
@@ -64,14 +68,8 @@ export function ScopeSetEditorModal({
   const ticked = tickedScopes(selection);
 
   const submit = () => {
-    const draft: ScopeSetDraft = { name, description, ticked };
-    const settle = {
-      onSuccess: onClose,
-      // A taken name is shown on its field; any other refusal is a toast.
-      onError: (err: unknown) => {
-        if (!isNameTaken(err)) toastError(err);
-      },
-    };
+    const draft: ScopeSetDraft = { ...texts, ticked };
+    const settle = { onSuccess: onClose };
     const path = splitPackageRef(target.packageId);
     if (set) {
       update.mutate(
@@ -99,7 +97,14 @@ export function ScopeSetEditorModal({
       submitLabel={t(set ? "common:btn.save" : "common:btn.create")}
       submitTestId={`${formId}-submit`}
       isPending={mutation.isPending}
-      error={attempted && ticked.length === 0 ? t("integration.scopeSets.noScope") : null}
+      // A taken name is shown on its field; any other refusal under the fields.
+      error={
+        attempted && ticked.length === 0
+          ? t("integration.scopeSets.noScope")
+          : mutation.error && !isNameTaken(mutation.error)
+            ? errorMessage(mutation.error)
+            : null
+      }
       onClose={onClose}
       onSubmit={(e) => {
         e.preventDefault();
@@ -111,16 +116,14 @@ export function ScopeSetEditorModal({
         formId={formId}
         target={target}
         options={options}
-        name={name}
-        description={description}
+        draft={texts}
         selection={selection}
         // A taken name is blamed until it is edited.
         nameError={isNameTaken(mutation.error) ? errorMessage(mutation.error) : undefined}
-        onNameChange={(next) => {
-          mutation.reset();
-          setName(next);
+        onChange={(patch) => {
+          if (patch.name !== undefined) mutation.reset();
+          setTexts((prev) => ({ ...prev, ...patch }));
         }}
-        onDescriptionChange={setDescription}
         onSelectionChange={setSelection}
       />
       {set && (
@@ -137,24 +140,20 @@ export function ScopeSetFields({
   formId,
   target,
   options,
-  name,
-  description,
+  draft,
   selection,
   nameError,
-  onNameChange,
-  onDescriptionChange,
+  onChange,
   onSelectionChange,
 }: {
   formId: string;
   target: ScopeTarget;
   options: ToolOption[];
-  name: string;
-  description: string;
+  draft: Texts;
   selection: ScopeSelection;
   /** The server's refusal of the name. */
   nameError?: string;
-  onNameChange: (name: string) => void;
-  onDescriptionChange: (description: string) => void;
+  onChange: (patch: Partial<Texts>) => void;
   onSelectionChange: (update: (prev: ScopeSelection) => ScopeSelection) => void;
 }) {
   const { t } = useTranslation("settings");
@@ -162,8 +161,8 @@ export function ScopeSetFields({
     <>
       <FormItem id={`${formId}-name`} label={t("integration.scopeSets.name")} error={nameError}>
         <Input
-          value={name}
-          onChange={(e) => onNameChange(e.target.value)}
+          value={draft.name}
+          onChange={(e) => onChange({ name: e.target.value })}
           maxLength={SCOPE_SET_NAME_MAX}
           required
           data-testid={`${formId}-name`}
@@ -171,8 +170,8 @@ export function ScopeSetFields({
       </FormItem>
       <FormItem id={`${formId}-description`} label={t("integration.scopeSets.description")}>
         <Textarea
-          value={description}
-          onChange={(e) => onDescriptionChange(e.target.value)}
+          value={draft.description}
+          onChange={(e) => onChange({ description: e.target.value })}
           maxLength={SCOPE_SET_DESCRIPTION_MAX}
           rows={2}
           data-testid={`${formId}-description`}

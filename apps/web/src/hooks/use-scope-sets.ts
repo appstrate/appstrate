@@ -26,18 +26,13 @@ const ORG_SCOPE_SET = "/api/org-integrations/{scope}/{name}/scope-sets/{scopeSet
 const select = (envelope: { data: IntegrationScopeSet[] }) => envelope.data;
 
 /** The sets a person connecting can tick, from the space's view of the organization's list. */
-export function useScopeSets(packageId: string | undefined, authKey: string | undefined) {
+export function useScopeSets(packageId: string, authKey: string) {
   const scope = useSpaceReadScope("integrations:read");
   return $api.useQuery(
     "get",
     SPACE_SCOPE_SETS,
-    {
-      params: {
-        path: { packageId: packageId ?? "", authKey: authKey ?? "" },
-        header: scope.header,
-      },
-    },
-    { enabled: scope.enabled && !!packageId && !!authKey, select },
+    { params: { path: { packageId, authKey }, header: scope.header } },
+    { enabled: scope.enabled, select },
   );
 }
 

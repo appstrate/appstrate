@@ -72,11 +72,9 @@ function renderFields(
       formId="f"
       target={TARGET}
       options={toolOptions(TARGET)}
-      name={set?.name ?? ""}
-      description={set?.description ?? ""}
+      draft={{ name: set?.name ?? "", description: set?.description ?? "" }}
       selection={selectionFromScopes(TARGET.choice, set?.scopes ?? [])}
-      onNameChange={() => {}}
-      onDescriptionChange={() => {}}
+      onChange={() => {}}
       onSelectionChange={() => {}}
       {...props}
     />,
@@ -84,12 +82,10 @@ function renderFields(
 }
 
 describe("ScopeSetFields", () => {
-  it("opens empty on a creation: nothing ticked beyond the locked baseline", () => {
+  it("opens empty on a creation: nothing ticked", () => {
     const html = renderFields();
     expect(html).toContain(i18n.t("settings:integration.scopeSets.editor.help"));
     expect(checked(html, "f-gmail\\.send")).toBe(false);
-    expect(checked(html, "f-openid")).toBe(true);
-    expect(html).toContain(i18n.t("settings:integration.auth.scopeChoice.always"));
   });
 
   it("shows the stored name, description and scopes on an edition, a lost scope dropped", () => {
@@ -103,7 +99,7 @@ describe("ScopeSetFields", () => {
   it("composes from tools and agents, never from the sets", () => {
     const html = renderFields();
     expect(html).not.toContain("connect-scopes-set-google");
-    expect(html).not.toContain(i18n.t("settings:integration.auth.scopeChoice.groupScopeSets"));
+    expect(html).not.toContain(i18n.t("settings:integration.scopeSets.title"));
   });
 
   it("shows the server's refusal of the name under the name field", () => {
@@ -122,11 +118,9 @@ describe("ScopeSetFields", () => {
         formId="f"
         target={target}
         options={toolOptions(target)}
-        name=""
-        description=""
+        draft={{ name: "", description: "" }}
         selection={selectionFromScopes(choice, [])}
-        onNameChange={() => {}}
-        onDescriptionChange={() => {}}
+        onChange={() => {}}
         onSelectionChange={() => {}}
       />,
     );

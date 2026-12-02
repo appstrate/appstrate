@@ -1304,7 +1304,6 @@ export function createIntegrationsRouter() {
     async (c) => {
       const scope = getSpaceScope(c);
       const packageId = c.req.param("packageId")!;
-      await assertIsIntegration(scope, packageId);
       return c.json(listResponse(await listScopeSets(scope, packageId, c.req.param("authKey")!)));
     },
   );

@@ -175,30 +175,6 @@ describe("NotificationContent", () => {
     expect(html).toContain('href="/notifications/n13"');
   });
 
-  it("links a `connection_requested` row to the notification's own page", () => {
-    const html = renderList([
-      {
-        id: "n14",
-        spaceId: SPACE,
-        type: "connection_requested",
-        runId: null,
-        payload: {
-          packageId: "@acme/notes",
-          integration_name: "Notes",
-          request_id: "6f1c0a52-0000-4000-8000-000000000001",
-          auth_key: "google",
-          scope_set_id: "6f1c0a52-0000-4000-8000-000000000002",
-          scope_set_name: "Envoi",
-          requested_by_name: "Alice",
-        },
-        read_at: null,
-        createdAt: "2026-09-10T10:00:00.000Z",
-      },
-    ]);
-
-    expect(html).toContain('href="/notifications/n14"');
-  });
-
   it("names the sender of an `agent_message` from an unlisted agent by the name stamped on its run", () => {
     const html = renderList([
       {

@@ -14756,13 +14756,13 @@
             "$ref": "#/components/parameters/Offset"
           },
           {
-            "name": "integration_package_id",
+            "name": "packageId",
             "in": "query",
-            "required": false,
-            "description": "Only the requests of this integration (`@scope/name`).",
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "pattern": "^@[a-z0-9]([a-z0-9-]*[a-z0-9])?\\/[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+            },
+            "description": "Return only the requests of this agent (`@scope/name`). A package the caller cannot read yields an empty page, not a refusal. A value that is not a package id is rejected with `400`; an empty value reads as absent."
           }
         ],
         "responses": {
@@ -44370,9 +44370,9 @@
       "ConnectionRequestCandidate": {
         "type": "object",
         "description": "A member a connection request can be addressed to.",
-        "required": ["user_id", "name", "email"],
+        "required": ["userId", "name", "email"],
         "properties": {
-          "user_id": {
+          "userId": {
             "type": "string"
           },
           "name": {
@@ -44437,9 +44437,9 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["user_id", "name", "email", "status", "declined_at"],
+              "required": ["userId", "name", "email", "status", "declined_at"],
               "properties": {
-                "user_id": {
+                "userId": {
                   "type": "string"
                 },
                 "name": {

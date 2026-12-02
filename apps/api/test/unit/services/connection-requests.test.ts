@@ -88,55 +88,58 @@ describe("missingScopesOfRequest", () => {
 });
 
 describe("recipientStatus", () => {
-  it("is unavailable once the recipient can no longer connect in the space", () => {
-    expect(status({ canConnect: false })).toBe("unavailable");
-  });
-
-  it("keeps a decline and a covering connection over the lost right", () => {
-    expect(status({ canConnect: false, declinedAt: new Date() })).toBe("declined");
-    expect(status({ canConnect: false, connections: [{ scopesGranted: ["read", "write"] }] })).toBe(
+  const covering = { scopesGranted: ["read", "write"] };
+  const declinedAt = new Date();
+  const cases: [string, Parameters<typeof status>[0], ReturnType<typeof status>][] = [
+    ["unavailable once the recipient can no longer connect", { canConnect: false }, "unavailable"],
+    ["declined over the lost right", { canConnect: false, declinedAt }, "declined"],
+    [
+      "fulfilled by a covering connection over the lost right",
+      { canConnect: false, connections: [covering] },
       "fulfilled",
-    );
-  });
-
-  it("is pending with no connection", () => {
-    expect(status({})).toBe("pending");
-  });
-
-  it("is fulfilled by one connection covering the request", () => {
-    expect(
-      status({
-        connections: [{ scopesGranted: ["read"] }, { scopesGranted: ["read", "write"] }],
-      }),
-    ).toBe("fulfilled");
-  });
-
-  it("is pending when every connection covers less, or needs reconnection", () => {
-    expect(status({ connections: [{ scopesGranted: ["read"] }] })).toBe("pending");
-    expect(
-      status({ connections: [{ scopesGranted: ["read", "write"], needsReconnection: true }] }),
-    ).toBe("pending");
-  });
-
-  it("is declined when they declined and no connection covers the request", () => {
-    expect(status({ declinedAt: new Date() })).toBe("declined");
-    expect(status({ declinedAt: new Date(), connections: [{ scopesGranted: ["read"] }] })).toBe(
+    ],
+    ["pending with no connection", {}, "pending"],
+    [
+      "fulfilled by one of several connections covering the request",
+      { connections: [{ scopesGranted: ["read"] }, covering] },
+      "fulfilled",
+    ],
+    [
+      "pending when every connection covers less",
+      { connections: [{ scopesGranted: ["read"] }] },
+      "pending",
+    ],
+    [
+      "pending when the covering connection needs reconnection",
+      { connections: [{ ...covering, needsReconnection: true }] },
+      "pending",
+    ],
+    ["declined when no connection covers the request", { declinedAt }, "declined"],
+    [
+      "declined when the connection covers less",
+      { declinedAt, connections: [{ scopesGranted: ["read"] }] },
       "declined",
-    );
-  });
+    ],
+    [
+      "fulfilled by a covering connection whatever the decline says",
+      { declinedAt, connections: [covering] },
+      "fulfilled",
+    ],
+    [
+      "pending with no manifest to judge against",
+      { manifest: null, connections: [covering] },
+      "pending",
+    ],
+    [
+      "declined with no manifest when they declined",
+      { manifest: null, connections: [covering], declinedAt },
+      "declined",
+    ],
+  ];
 
-  it("is fulfilled by a covering connection whatever the decline says", () => {
-    expect(
-      status({
-        declinedAt: new Date(),
-        connections: [{ scopesGranted: ["read", "write"] }],
-      }),
-    ).toBe("fulfilled");
-  });
-
-  it("is pending with no manifest to judge against, declined if they declined", () => {
-    const connections = [{ scopesGranted: ["read", "write"] }];
-    expect(status({ manifest: null, connections })).toBe("pending");
-    expect(status({ manifest: null, connections, declinedAt: new Date() })).toBe("declined");
+  it("derives the status of each case", () => {
+    for (const [name, input, expected] of cases) {
+      expect({ name, status: status(input) }).toEqual({ name, status: expected });
+    }
   });
 });

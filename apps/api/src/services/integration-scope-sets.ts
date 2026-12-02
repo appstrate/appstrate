@@ -21,7 +21,8 @@ import { isUniqueViolation, isUuid } from "../lib/db-helpers.ts";
 import { toISORequired } from "../lib/date-helpers.ts";
 import type { OrgScope } from "../lib/scope.ts";
 import { loadManifestOrThrow } from "./integration-connections.ts";
-import { deleteScopeSetRequestNotices } from "./state/notifications.ts";
+import { renotifyScopeSetRequests } from "./connection-requests.ts";
+import { deleteConnectionRequestNotices } from "./state/notifications.ts";
 
 const SCOPE_SETS_PER_AUTH_MAX = 50;
 const NAME_TAKEN_CONSTRAINT = "uq_integration_scope_sets_name";
@@ -29,7 +30,7 @@ const NAME_TAKEN_CONSTRAINT = "uq_integration_scope_sets_name";
 type ManifestAuth = NonNullable<IntegrationManifest["auths"]>[string];
 type ScopeSetRow = typeof integrationScopeSets.$inferSelect;
 
-export interface ScopeSetWire {
+interface ScopeSetWire {
   id: string;
   auth_key: string;
   name: string;
@@ -96,7 +97,9 @@ function toWire(row: ScopeSetRow, auth: ManifestAuth | undefined): ScopeSetWire 
 }
 
 /** The audited view of a set. */
-export function auditedScopeSet(set: ScopeSetWire) {
+export function auditedScopeSet(
+  set: Pick<ScopeSetWire, "auth_key" | "name" | "description" | "scopes">,
+) {
   return {
     authKey: set.auth_key,
     name: set.name,
@@ -176,7 +179,7 @@ export async function createScopeSet(
 }
 
 /** A PATCH body: absent = unchanged, `description: null` clears. */
-export interface ScopeSetPatch {
+interface ScopeSetPatch {
   name?: string;
   description?: string | null;
   scopes?: string[];
@@ -193,13 +196,14 @@ export async function updateScopeSet(
   const auth = manifest.auths?.[row.authKey];
   // Only a change of scopes is judged against the catalog; a rename leaves stored scopes alone.
   if (patch.scopes !== undefined) {
-    if (!auth) throw notFound(`Integration '${manifest.name}' has no auth '${row.authKey}'`);
-    assertScopeSetAuth(auth, row.authKey);
-    assertScopesInAuthCatalog(auth, row.authKey, patch.scopes);
+    const declared = lookupAuth(manifest, row.authKey);
+    assertScopeSetAuth(declared, row.authKey);
+    assertScopesInAuthCatalog(declared, row.authKey, patch.scopes);
   }
 
+  let updated: ScopeSetRow;
   try {
-    const [updated] = await db
+    const [written] = await db
       .update(integrationScopeSets)
       .set({
         ...(patch.name !== undefined ? { name: patch.name } : {}),
@@ -209,29 +213,45 @@ export async function updateScopeSet(
       })
       .where(rowFilter(scope, packageId, scopeSetId))
       .returning();
-    if (!updated) throw notFound("Scope set not found");
-    return { previous: toWire(row, auth), updated: toWire(updated, auth) };
+    if (!written) throw notFound("Scope set not found");
+    updated = written;
   } catch (err) {
     if (patch.name !== undefined && isUniqueViolation(err, NAME_TAKEN_CONSTRAINT)) {
       throw nameTaken(patch.name);
     }
     throw err;
   }
+  // What the set's requests expect moved: their recipients who no longer cover it are asked again.
+  if (row.scopes.join(" ") !== updated.scopes.join(" ")) {
+    await renotifyScopeSetRequests(scope.orgId, scopeSetId);
+  }
+  return { previous: toWire(row, auth), updated: toWire(updated, auth) };
 }
 
 export async function deleteScopeSet(
   scope: OrgScope,
   packageId: string,
   scopeSetId: string,
-): Promise<ScopeSetWire> {
-  const manifest = await loadManifestOrThrow(scope, packageId);
-  const row = await readRow(scope, packageId, scopeSetId);
+): Promise<Pick<ScopeSetWire, "auth_key" | "name" | "description" | "scopes">> {
+  if (!isUuid(scopeSetId)) throw notFound("Scope set not found");
   // The FK cascade takes the requests; their notices carry no FK, so go in the same transaction.
-  await db.transaction(async (tx) => {
-    await tx.delete(integrationScopeSets).where(rowFilter(scope, packageId, scopeSetId));
-    await deleteScopeSetRequestNotices(tx, scope.orgId, scopeSetId);
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .delete(integrationScopeSets)
+      .where(rowFilter(scope, packageId, scopeSetId))
+      .returning();
+    if (!row) throw notFound("Scope set not found");
+    await deleteConnectionRequestNotices(tx, scope.orgId, {
+      key: "scope_set_id",
+      value: scopeSetId,
+    });
+    return {
+      auth_key: row.authKey,
+      name: row.name,
+      description: row.description,
+      scopes: row.scopes,
+    };
   });
-  return toWire(row, manifest.auths?.[row.authKey]);
 }
 
 function nameTaken(name: string) {

@@ -53,7 +53,7 @@ export const connectionRequestCreateSchema = z
 
 const listQuerySchema = z
   .object({
-    integration_package_id: packageIdFilter,
+    packageId: packageIdFilter,
     // Checked by `parseListPagination`.
     limit: z.string().optional(),
     offset: z.string().optional(),
@@ -69,24 +69,23 @@ export function createConnectionRequestsRouter() {
   const recipientId = (c: Context<AppEnv>) => (c.get("endUser") ? null : c.get("user").id);
 
   router.get("/", read, async (c) => {
-    const { integration_package_id } = parseStrictQuery(c, listQuerySchema);
+    const { packageId } = parseStrictQuery(c, listQuerySchema);
     const { limit, offset } = parseListPagination(c, { defaultLimit: 50, maxLimit: 200 });
     const { data, hasMore } = await listConnectionRequests(getSpaceScope(c), {
-      packageId: integration_package_id,
+      packageId,
       limit,
       offset,
     });
     return c.json(listResponse(data, { hasMore }));
   });
 
-  // Before `/:id`, as `/received`.
   router.get("/recipients", write, async (c) => {
     parseEmptyQuery(c);
     return c.json(listResponse(await listConnectionRequestCandidates(getSpaceScope(c).spaceId)));
   });
 
-  // Before `/:id`, which would read "received" as an id.
   router.get("/received", connect, async (c) => {
+    parseEmptyQuery(c);
     const userId = recipientId(c);
     if (userId === null) return c.json(listResponse([]));
     return c.json(listResponse(await listReceivedConnectionRequests(getSpaceScope(c), userId)));
@@ -95,7 +94,7 @@ export function createConnectionRequestsRouter() {
   // Creating and cancelling are a person's act on the dashboard, as the tool-policy writes.
   router.post("/", write, requireDashboardSession, rateLimit(20), async (c) => {
     const body = await readJsonBody(c, connectionRequestCreateSchema);
-    const request = await createConnectionRequest(getSpaceScope(c), c.get("user")?.id ?? null, {
+    const request = await createConnectionRequest(getSpaceScope(c), c.get("user").id, {
       packageId: body.integration_package_id,
       authKey: body.auth_key,
       scopeSetId: body.scope_set_id,
@@ -110,7 +109,7 @@ export function createConnectionRequestsRouter() {
         packageId: request.integration_package_id,
         authKey: request.auth_key,
         scopeSetId: request.scope_set.id,
-        recipientUserIds: request.recipients.map((r) => r.user_id),
+        recipientUserIds: request.recipients.map((r) => r.userId),
       },
     });
     return c.json(request, 201);

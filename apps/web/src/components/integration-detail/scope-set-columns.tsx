@@ -29,7 +29,7 @@ export function useScopeSetColumns({
   onEdit: (set: IntegrationScopeSet) => void;
   onDelete: (set: IntegrationScopeSet) => void;
 }): DataColumn<IntegrationScopeSet>[] {
-  const { t } = useTranslation("settings");
+  const { t } = useTranslation(["settings", "common"]);
   return [
     {
       id: "name",
@@ -76,14 +76,14 @@ export function useScopeSetColumns({
         actions={[
           {
             id: "edit",
-            label: t("integration.scopeSets.edit"),
+            label: t("common:btn.edit"),
             icon: Pencil,
             onSelect: () => onEdit(set),
             testId: `scope-set-edit-${set.id}`,
           },
           {
             id: "delete",
-            label: t("integration.scopeSets.delete"),
+            label: t("common:btn.delete"),
             icon: Trash2,
             onSelect: () => onDelete(set),
             destructive: true,

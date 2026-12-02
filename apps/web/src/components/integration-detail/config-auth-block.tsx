@@ -9,6 +9,7 @@ import {
   useIntegrationClients,
   useIntegrationDetail,
   type IntegrationAuthStatus,
+  type IntegrationDetailWire,
   type IntegrationManifestAuth,
 } from "../../hooks/use-integrations";
 import { ClientsTable } from "./clients-table";
@@ -50,10 +51,12 @@ function AuthTechnicalSettings({ packageId, authKey }: { packageId: string; auth
 /** Per-auth admin configuration: manifest pins, the OAuth clients table, the permission sets and the redirect URI to register. */
 export function ConfigAuthBlock({
   packageId,
+  detail,
   status,
   authDecl,
 }: {
   packageId: string;
+  detail: IntegrationDetailWire;
   status: IntegrationAuthStatus;
   authDecl: IntegrationManifestAuth;
 }) {
@@ -89,16 +92,21 @@ export function ConfigAuthBlock({
         </dl>
       )}
       {isOAuth && (
-        <ClientsTable
-          packageId={packageId}
-          authKey={status.auth_key}
-          authDecl={authDecl}
-          autoProvisioned={status.client_auto_provisioned}
-          systemClients={status.system_clients}
-        />
-      )}
-      {isOAuth && (
-        <ScopeSetsSection packageId={packageId} authKey={status.auth_key} authDecl={authDecl} />
+        <>
+          <ClientsTable
+            packageId={packageId}
+            authKey={status.auth_key}
+            authDecl={authDecl}
+            autoProvisioned={status.client_auto_provisioned}
+            systemClients={status.system_clients}
+          />
+          <ScopeSetsSection
+            packageId={packageId}
+            detail={detail}
+            authKey={status.auth_key}
+            authDecl={authDecl}
+          />
+        </>
       )}
       {/* A token acquired by connect.login is never redirected: no redirect URI to register. */}
       {isOAuth && !acquiresByConnectLogin(authDecl) && (

@@ -16,7 +16,7 @@ import {
   loadToolSpacePoliciesForSpaces,
 } from "./integration-tool-catalog.ts";
 import { readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
-import { insertToolReviewNotifications } from "./state/notifications.ts";
+import { insertUserNotifications } from "./state/notifications.ts";
 import { spacesActiveForAll } from "./space-packages.ts";
 
 /**
@@ -100,7 +100,7 @@ export async function scheduleToolReviewNotifications(params: {
         });
         continue;
       }
-      await insertToolReviewNotifications({
+      await insertUserNotifications("integration_tools_review", {
         orgId,
         spaceId,
         recipientUserIds: [...recipients],

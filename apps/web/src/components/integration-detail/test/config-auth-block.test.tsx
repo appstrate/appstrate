@@ -10,6 +10,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import type {
   IntegrationAuthStatus,
+  IntegrationDetailWire,
   IntegrationManifestAuth,
 } from "../../../hooks/use-integrations.ts";
 
@@ -41,6 +42,7 @@ function block(status: Partial<IntegrationAuthStatus>, authDecl: Partial<Integra
   return render(
     <ConfigAuthBlock
       packageId={PACKAGE_ID}
+      detail={{} as IntegrationDetailWire}
       status={{ auth_key: "primary", type: "oauth2", ...status } as IntegrationAuthStatus}
       authDecl={authDecl as IntegrationManifestAuth}
     />,

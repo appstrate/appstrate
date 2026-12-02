@@ -580,13 +580,13 @@ surface that picks a model uses this component.
   the header's is visible. A **connection request** is a space admin asking members to connect an
   integration with a set. `ConnectionRequestsSection` (readers of `connection-requests:read`, the
   working space only) is a `DataTable` of the last 200 requests (a muted line says when there are
-  more), each recipient with `RecipientStatus` (En attente, Connecté, Refusé), « Retirer la
+  more), each recipient with `RecipientStatus` (En attente, Connecté, Refusé, Ne peut plus connecter), « Retirer la
   demande » in the row's « … » behind a `ConfirmModal`; its header button « Demander une
   connexion » is disabled, with the failure shown inline, when the sets cannot be read, and opens
   `ConnectionRequestModal` (a `FormModal`, fields in `ConnectionRequestFields`): the auth when
   several offer sets, the set, the recipients as boxes (the members
   `GET /api/connection-requests/recipients` returns, never re-derived from roles; a refused
-  recipient is said under them, any other refusal is the toast), an optional message. **A
+  recipient is said under them, any other refusal is shown under the fields), an optional message. **A
   recipient sees their request without the bell**: `ConnectionRequestInvites` draws each
   request of the integration as `ConnectionRequestNotice` above the connections list, with
   « Connecter » opening the connect dialog on it (`connectScopes=<auth>&connectionRequest=<id>`,

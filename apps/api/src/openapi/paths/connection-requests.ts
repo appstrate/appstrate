@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
+import { packageIdFilterParameter } from "../parameters.ts";
+import { listSchemaOf } from "./integrations.ts";
 
 /**
  * Connection requests (space context): a governor asks members to connect an integration auth with
@@ -33,19 +35,7 @@ const RECIPIENT_NOTE =
 const listOf = (description: string, item = "ConnectionRequest") => ({
   description,
   headers: STD_RESPONSE_HEADERS,
-  content: {
-    "application/json": {
-      schema: {
-        type: "object",
-        required: ["object", "data", "hasMore"],
-        properties: {
-          object: { type: "string", enum: ["list"] },
-          hasMore: { type: "boolean" },
-          data: { type: "array", items: { $ref: `#/components/schemas/${item}` } },
-        },
-      },
-    },
-  },
+  content: { "application/json": { schema: listSchemaOf(item) } },
 });
 
 export const connectionRequestsPaths = {
@@ -63,13 +53,7 @@ export const connectionRequestsPaths = {
           schema: { type: "integer", minimum: 1, maximum: 200, default: 50 },
         },
         { $ref: "#/components/parameters/Offset" },
-        {
-          name: "integration_package_id",
-          in: "query",
-          required: false,
-          description: "Only the requests of this integration (`@scope/name`).",
-          schema: { type: "string" },
-        },
+        packageIdFilterParameter("requests", "page"),
       ],
       responses: {
         "200": listOf("Connection requests"),

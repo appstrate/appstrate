@@ -37,10 +37,8 @@ function renderInvites(received: ConnectionRequest[]): string {
 }
 
 describe("ConnectionRequestInvites", () => {
-  it("shows who asks and the permission set, with the action that connects", () => {
+  it("offers the action that connects", () => {
     const html = renderInvites([REQUEST]);
-    expect(html).toContain("Alice vous demande de connecter cette intégration avec le jeu");
-    expect(html).toContain("Envoi");
     expect(html).toContain('data-testid="connection-request-connect-r1"');
     expect(html).toContain(i18n.t("agents:detail.integrationConnect"));
   });

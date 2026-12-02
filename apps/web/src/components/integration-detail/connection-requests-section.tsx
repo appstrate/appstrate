@@ -48,7 +48,7 @@ function ConnectionRequestsTable({
   packageId: string;
   detail: IntegrationDetailWire;
 }) {
-  const { t } = useTranslation(["settings", "common"]);
+  const { t } = useTranslation("settings");
   const { can } = usePermissions();
   const canWrite = can("connection-requests:write");
   const list = useConnectionRequests(packageId);
@@ -63,10 +63,12 @@ function ConnectionRequestsTable({
     packageId,
     choiceAuths.map((auth) => auth.auth_key),
   );
+  const labelOf = (auth: (typeof detail.auths)[number]) =>
+    authMethodLabel(auth, detail.auths, t(`integration.auth.type.${auth.type}`));
   const offered: RequestAuthOption[] = choiceAuths
     .map((auth) => ({
       authKey: auth.auth_key,
-      label: authMethodLabel(auth, detail.auths, t(`integration.auth.type.${auth.type}`)),
+      label: labelOf(auth),
       sets: sets.byAuth[auth.auth_key] ?? [],
     }))
     .filter((auth) => auth.sets.length > 0);
@@ -75,9 +77,7 @@ function ConnectionRequestsTable({
   const columns = useConnectionRequestColumns({
     authLabel: (authKey) => {
       const auth = detail.auths.find((candidate) => candidate.auth_key === authKey);
-      return several && auth
-        ? authMethodLabel(auth, detail.auths, t(`integration.auth.type.${auth.type}`))
-        : undefined;
+      return several && auth ? labelOf(auth) : undefined;
     },
     canCancel: canWrite,
     pendingId: cancel.isPending ? (cancelling?.id ?? null) : null,

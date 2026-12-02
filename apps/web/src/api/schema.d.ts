@@ -6972,7 +6972,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             recipients: {
-                user_id: string;
+                userId: string;
                 name: string;
                 email: string;
                 /**
@@ -6986,7 +6986,7 @@ export interface components {
         };
         /** @description A member a connection request can be addressed to. */
         ConnectionRequestCandidate: {
-            user_id: string;
+            userId: string;
             name: string;
             email: string;
         };
@@ -12248,8 +12248,8 @@ export interface operations {
                 limit?: number;
                 /** @description Number of items to skip before the first returned item. A value that is not a non-negative integer is refused with 400 (`param: offset`). */
                 offset?: components["parameters"]["Offset"];
-                /** @description Only the requests of this integration (`@scope/name`). */
-                integration_package_id?: string;
+                /** @description Return only the requests of this agent (`@scope/name`). A package the caller cannot read yields an empty page, not a refusal. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
+                packageId?: string;
             };
             header?: {
                 /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */

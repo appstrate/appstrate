@@ -1351,16 +1351,58 @@ describe("Organizations API", () => {
       await insertRequest([leaver.id]);
       const shared = await insertRequest([leaver.id, other.id]);
 
+      // The same user is a recipient in a second organization: nothing there is touched.
+      const elsewhere = await createTestContext({ orgSlug: "delreqorg2" });
+      await addOrgMember(elsewhere.orgId, leaver.id, "member");
+      const elsewherePkg = await seedPackage({
+        orgId: elsewhere.orgId,
+        id: `@${elsewhere.org.slug}/gmail`,
+        type: "integration",
+        source: "local",
+      });
+      const [elsewhereSet] = await db
+        .insert(integrationScopeSets)
+        .values({
+          orgId: elsewhere.orgId,
+          packageId: elsewherePkg.id,
+          authKey: "google",
+          name: "Écriture",
+          scopes: ["write"],
+        })
+        .returning({ id: integrationScopeSets.id });
+      const [elsewhereRequest] = await db
+        .insert(connectionRequests)
+        .values({
+          orgId: elsewhere.orgId,
+          spaceId: elsewhere.defaultSpaceId,
+          packageId: elsewherePkg.id,
+          authKey: "google",
+          scopeSetId: elsewhereSet!.id,
+        })
+        .returning({ id: connectionRequests.id });
+      await db
+        .insert(connectionRequestRecipients)
+        .values({ requestId: elsewhereRequest!.id, userId: leaver.id });
+
       const res = await app.request(`/api/orgs/${ctx.orgId}/members/${leaver.id}`, {
         method: "DELETE",
         headers: orgOnlyHeaders(ctx),
       });
       expect(res.status).toBe(204);
 
-      expect((await db.select().from(connectionRequests)).map((r) => r.id)).toEqual([shared]);
+      expect((await db.select().from(connectionRequests)).map((r) => r.id).sort()).toEqual(
+        [shared, elsewhereRequest!.id].sort(),
+      );
       expect(
-        (await db.select().from(connectionRequestRecipients)).map((r) => [r.requestId, r.userId]),
-      ).toEqual([[shared, other.id]]);
+        (await db.select().from(connectionRequestRecipients))
+          .map((r) => [r.requestId, r.userId])
+          .sort(),
+      ).toEqual(
+        [
+          [shared, other.id],
+          [elsewhereRequest!.id, leaver.id],
+        ].sort(),
+      );
     });
   });
 

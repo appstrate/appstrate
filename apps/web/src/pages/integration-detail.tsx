@@ -378,6 +378,7 @@ export function IntegrationSettings({
                             </div>
                             <ConfigAuthBlock
                               packageId={packageId}
+                              detail={detail}
                               status={status}
                               authDecl={authDecl}
                             />
