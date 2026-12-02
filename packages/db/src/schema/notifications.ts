@@ -56,6 +56,7 @@ export const notificationTypeValues = [
   "credential_needs_reconnection",
   "integration_tools_review",
   "connection_scopes_requested",
+  "connection_requested",
 ] as const;
 export type NotificationType = (typeof notificationTypeValues)[number];
 
@@ -101,6 +102,18 @@ export interface NotificationPayloads {
     integration_name: string;
     connection_id: string;
     label: string;
+  };
+  /** A space governor asked the recipient to connect an integration with a scope set. */
+  connection_requested: {
+    packageId: string;
+    /** The integration's display name stamped at write time. */
+    integration_name: string;
+    request_id: string;
+    auth_key: string;
+    scope_set_id: string;
+    /** The scope set's name stamped at write time. */
+    scope_set_name: string;
+    requested_by_name: string;
   };
 }
 
@@ -228,6 +241,10 @@ export const notifications = pgTable(
     uniqueIndex("uq_notifications_scopes_requested_unread")
       .on(table.recipientType, table.recipientId, sql`(${table.payload}->>'connection_id')`)
       .where(sql`${table.type} = 'connection_scopes_requested' AND ${table.readAt} IS NULL`),
+    // One unread connection-request notice per (recipient, request).
+    uniqueIndex("uq_notifications_connection_requested_unread")
+      .on(table.recipientType, table.recipientId, sql`(${table.payload}->>'request_id')`)
+      .where(sql`${table.type} = 'connection_requested' AND ${table.readAt} IS NULL`),
     // DB-level guard mirroring the `$type` union above and the
     // `pkp_actor_type_valid` CHECK on `package_persistence`. A raw insert with
     // an unknown recipient kind is rejected (the TS union only guards the ORM

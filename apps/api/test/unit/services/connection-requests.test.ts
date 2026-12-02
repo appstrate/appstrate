@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, it, expect } from "bun:test";
+import type { IntegrationManifest } from "@appstrate/core/integration";
+import {
+  missingScopesOfRequest,
+  recipientStatus,
+} from "../../../src/services/connection-requests.ts";
+
+const delivery = {
+  http: { in: "header", name: "Authorization", prefix: "Bearer ", value: "{$credential.x}" },
+};
+
+const manifest = {
+  type: "integration",
+  schema_version: "0.1",
+  name: "@myorg/gmail",
+  version: "0.1.0",
+  display_name: "Gmail",
+  description: "Gmail",
+  source: { kind: "none" },
+  auths: {
+    google: {
+      type: "oauth2",
+      authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+      token_endpoint: "https://oauth2.googleapis.com/token",
+      required_scopes: ["read"],
+      scope_catalog: [
+        { value: "read", label: "Read" },
+        { value: "write", label: "Write" },
+      ],
+      authorized_uris: ["https://www.googleapis.com/**"],
+      delivery,
+    },
+    key: {
+      type: "api_key",
+      credentials: { schema: { type: "object", properties: { x: { type: "string" } } } },
+      authorized_uris: ["https://api.example.com/**"],
+      delivery,
+    },
+  },
+} as unknown as IntegrationManifest;
+
+const status = (
+  overrides: Partial<Omit<Parameters<typeof recipientStatus>[0], "connections">> & {
+    connections?: { scopesGranted: string[]; needsReconnection?: boolean }[];
+  },
+) =>
+  recipientStatus({
+    declinedAt: null,
+    manifest,
+    authKey: "google",
+    setScopes: ["write"],
+    ...overrides,
+    connections: (overrides.connections ?? []).map((c) => ({
+      needsReconnection: false,
+      ...c,
+    })),
+  });
+
+describe("missingScopesOfRequest", () => {
+  it("expects the auth's required scopes and the set's scopes", () => {
+    const input = { manifest, authKey: "google", setScopes: ["write"] };
+    expect(missingScopesOfRequest({ ...input, granted: [] })).toEqual(["read", "write"]);
+    expect(missingScopesOfRequest({ ...input, granted: ["read"] })).toEqual(["write"]);
+    expect(missingScopesOfRequest({ ...input, granted: ["read", "write"] })).toEqual([]);
+  });
+
+  it("ignores a set scope the catalog no longer lists", () => {
+    expect(
+      missingScopesOfRequest({
+        manifest,
+        authKey: "google",
+        setScopes: ["write", "retired"],
+        granted: ["read", "write"],
+      }),
+    ).toEqual([]);
+  });
+
+  it("expects no scope of a non-oauth2 auth", () => {
+    expect(
+      missingScopesOfRequest({ manifest, authKey: "key", setScopes: [], granted: [] }),
+    ).toEqual([]);
+  });
+});
+
+describe("recipientStatus", () => {
+  it("is pending with no connection", () => {
+    expect(status({})).toBe("pending");
+  });
+
+  it("is fulfilled by one connection covering the request", () => {
+    expect(
+      status({
+        connections: [{ scopesGranted: ["read"] }, { scopesGranted: ["read", "write"] }],
+      }),
+    ).toBe("fulfilled");
+  });
+
+  it("is pending when every connection covers less, or needs reconnection", () => {
+    expect(status({ connections: [{ scopesGranted: ["read"] }] })).toBe("pending");
+    expect(
+      status({ connections: [{ scopesGranted: ["read", "write"], needsReconnection: true }] }),
+    ).toBe("pending");
+  });
+
+  it("is declined whatever they hold", () => {
+    expect(
+      status({
+        declinedAt: new Date(),
+        connections: [{ scopesGranted: ["read", "write"] }],
+      }),
+    ).toBe("declined");
+  });
+
+  it("is pending with no manifest to judge against", () => {
+    expect(status({ manifest: null, connections: [{ scopesGranted: ["read", "write"] }] })).toBe(
+      "pending",
+    );
+  });
+});

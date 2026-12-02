@@ -116,6 +116,15 @@ export function usableByAnyUserInSpace(spaceId: string, userIds: readonly string
   )!;
 }
 
+/** {@link ownUsableInSpace} for any of `userIds` (non-empty): the rows one of them owns and may bind there. */
+export function ownUsableByAnyUserInSpace(spaceId: string, userIds: readonly string[]): SQL {
+  return and(
+    connectionInSpace(spaceId),
+    inArray(c.userId, [...userIds]),
+    or(sharedInto(spaceId), ownRowBindableIn(spaceId)),
+  )!;
+}
+
 /**
  * The rows of {@link usableInSpace} the actor owns: what a run of theirs could bind there, minus
  * the colleagues' shared rows. An own row a block keeps out is back in once shared into the space.

@@ -862,6 +862,13 @@
       "when": 1796219500300,
       "tag": "0122_integration_scope_sets",
       "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1796220674455,
+      "tag": "0123_connection_requests",
+      "breakpoints": true
     }
   ]
 }

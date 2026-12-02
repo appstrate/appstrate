@@ -206,6 +206,91 @@ export async function settleScopeRequestNotices(
     );
 }
 
+/**
+ * One `connection_requested` notice per recipient of a connection request; its partial unique
+ * index (one unread notice per recipient and request) absorbs a repeat.
+ */
+export async function notifyConnectionRequested(params: {
+  orgId: string;
+  spaceId: string;
+  recipientUserIds: readonly string[];
+  payload: NotificationPayloads["connection_requested"];
+}): Promise<void> {
+  if (params.recipientUserIds.length === 0) return;
+  await db
+    .insert(notifications)
+    .values(
+      params.recipientUserIds.map((userId) => ({
+        orgId: params.orgId,
+        spaceId: params.spaceId,
+        recipientType: "user" as const,
+        recipientId: userId,
+        type: "connection_requested" as const,
+        payload: toPgSafe(params.payload),
+      })),
+    )
+    .onConflictDoNothing();
+}
+
+function connectionRequestNotices(orgId: string, requestId: string, userId?: string): SQL {
+  return and(
+    eq(notifications.orgId, orgId),
+    eq(notifications.type, "connection_requested"),
+    sql`${notifications.payload}->>'request_id' = ${requestId}`,
+    userId === undefined
+      ? undefined
+      : and(eq(notifications.recipientType, "user"), eq(notifications.recipientId, userId)),
+  )!;
+}
+
+/** Remove every notice of a cancelled request, read or not. */
+export async function deleteConnectionRequestNotices(
+  executor: DbOrTx,
+  orgId: string,
+  requestId: string,
+): Promise<void> {
+  await executor.delete(notifications).where(connectionRequestNotices(orgId, requestId));
+}
+
+/** The recipient answered (declined): their notice of the request stops asking. */
+export async function readConnectionRequestNotice(
+  executor: DbOrTx,
+  orgId: string,
+  requestId: string,
+  userId: string,
+): Promise<void> {
+  await executor
+    .update(notifications)
+    .set({ readAt: sql`COALESCE(${notifications.readAt}, now())` })
+    .where(connectionRequestNotices(orgId, requestId, userId));
+}
+
+/**
+ * The recipient connected the auth a request asked for: their notices about it stop asking. The
+ * request's own state stays derived from what the connection grants.
+ */
+export async function settleConnectionRequestNotices(params: {
+  orgId: string;
+  userId: string;
+  packageId: string;
+  authKey: string;
+}): Promise<void> {
+  await db
+    .update(notifications)
+    .set({ readAt: sql`now()` })
+    .where(
+      and(
+        eq(notifications.orgId, params.orgId),
+        eq(notifications.recipientType, "user"),
+        eq(notifications.recipientId, params.userId),
+        eq(notifications.type, "connection_requested"),
+        isNull(notifications.readAt),
+        sql`${notifications.payload}->>'packageId' = ${params.packageId}`,
+        sql`${notifications.payload}->>'auth_key' = ${params.authKey}`,
+      ),
+    );
+}
+
 // --- The feed ---
 //
 // The bell: every notification of the caller, newest first. What reaches it was

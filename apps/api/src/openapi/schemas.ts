@@ -3039,6 +3039,56 @@ export const schemas = {
       updatedAt: { type: "string", format: "date-time" },
     },
   },
+  ConnectionRequest: {
+    type: "object",
+    description:
+      "A governor's request that members connect an integration auth with a scope set. It references the set: editing the set changes what the request expects, deleting it deletes the request. A recipient's `status` is derived when read from their own connections reachable in the space.",
+    required: [
+      "id",
+      "integration_package_id",
+      "auth_key",
+      "scope_set",
+      "message",
+      "created_by_name",
+      "createdAt",
+      "recipients",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      integration_package_id: { type: "string", description: "The integration (`@scope/name`)." },
+      auth_key: { type: "string" },
+      scope_set: {
+        type: "object",
+        required: ["id", "name"],
+        properties: { id: { type: "string", format: "uuid" }, name: { type: "string" } },
+      },
+      message: { type: ["string", "null"], maxLength: 500 },
+      created_by_name: {
+        type: ["string", "null"],
+        description: "Null once the requester's account is gone.",
+      },
+      createdAt: { type: "string", format: "date-time" },
+      recipients: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["user_id", "name", "email", "status", "declined_at"],
+          properties: {
+            user_id: { type: "string" },
+            name: { type: "string" },
+            email: { type: "string" },
+            status: {
+              type: "string",
+              enum: ["pending", "fulfilled", "declined"],
+              description:
+                "`declined` once the recipient declined; else `fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists; else `pending`.",
+            },
+            declined_at: { type: ["string", "null"], format: "date-time" },
+          },
+        },
+      },
+    },
+  },
   OrgProxy: {
     type: "object",
     required: [

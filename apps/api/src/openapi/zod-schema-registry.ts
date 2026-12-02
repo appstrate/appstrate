@@ -145,6 +145,7 @@ import {
   connectionIdBodySchema,
 } from "../routes/integrations.ts";
 import { scopeSetCreateSchema, scopeSetUpdateSchema } from "../routes/org-integrations.ts";
+import { connectionRequestCreateSchema } from "../routes/connection-requests.ts";
 
 // ---------------------------------------------------------------------------
 // Registry type and entries
@@ -774,6 +775,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/org-integrations/{scope}/{name}/scope-sets/{scopeSetId}",
     jsonSchema: toJsonSchema(scopeSetUpdateSchema),
     description: "Update a scope set",
+  },
+  {
+    method: "POST",
+    path: "/api/connection-requests",
+    jsonSchema: toJsonSchema(connectionRequestCreateSchema),
+    description: "Ask members of the space to connect an integration auth with a scope set",
   },
 
   // ─── Member integration pins (routes/me.ts) ─────────────────────────────

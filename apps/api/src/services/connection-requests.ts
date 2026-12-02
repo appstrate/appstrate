@@ -1,0 +1,445 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Connection requests: a space governor asks members to connect an integration auth, with a scope
+ * set as the expected permissions. A recipient's state is derived, never stored
+ * ({@link recipientStatus}); only a decline is a row.
+ */
+
+import { and, desc, eq, exists, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
+import {
+  connectionRequestRecipients,
+  connectionRequests,
+  integrationConnections,
+  integrationScopeSets,
+  user,
+} from "@appstrate/db/schema";
+import {
+  authRequiredScopes,
+  missingScopesForConnection,
+  scopesNotCovered,
+  type IntegrationManifest,
+} from "@appstrate/core/integration";
+import { ApiError, notFound, validationFailed } from "../lib/errors.ts";
+import { isUuid } from "../lib/db-helpers.ts";
+import { toISO, toISORequired } from "../lib/date-helpers.ts";
+import { listSpacePermissionHolders } from "../lib/space-role.ts";
+import type { SpaceScope } from "../lib/scope.ts";
+import { ownUsableByAnyUserInSpace } from "./connection-reach.ts";
+import { assertIsIntegration, loadManifestOrThrow } from "./integration-connections.ts";
+import {
+  deleteConnectionRequestNotices,
+  notifyConnectionRequested,
+  readConnectionRequestNotice,
+} from "./state/notifications.ts";
+
+/** The most requests one listing returns, newest first. */
+const REQUESTS_LISTED_MAX = 200;
+
+type RecipientStatus = "pending" | "fulfilled" | "declined";
+
+interface ConnectionRequestRecipientWire {
+  user_id: string;
+  name: string;
+  email: string;
+  status: RecipientStatus;
+  declined_at: string | null;
+}
+
+interface ConnectionRequestWire {
+  id: string;
+  integration_package_id: string;
+  auth_key: string;
+  scope_set: { id: string; name: string };
+  message: string | null;
+  created_by_name: string | null;
+  createdAt: string;
+  recipients: ConnectionRequestRecipientWire[];
+}
+
+interface ConnectionHealth {
+  scopesGranted: readonly string[];
+  needsReconnection: boolean;
+}
+
+/**
+ * The scopes `granted` lacks of what a request expects: the auth's `required_scopes` and the set's
+ * scopes the catalog still lists. A non-oauth2 auth carries no scopes, so nothing is missing.
+ */
+export function missingScopesOfRequest(input: {
+  manifest: IntegrationManifest;
+  authKey: string;
+  setScopes: readonly string[];
+  granted: readonly string[];
+}): string[] {
+  const { manifest, authKey, granted } = input;
+  if (manifest.auths?.[authKey]?.type !== "oauth2") return [];
+  return [
+    ...scopesNotCovered(authRequiredScopes(manifest, authKey), granted, manifest, authKey),
+    ...missingScopesForConnection({
+      manifest,
+      authKey,
+      granted,
+      agentTools: [],
+      agentScopes: input.setScopes,
+    }),
+  ];
+}
+
+/**
+ * The one rule of a recipient's state, for every reader. `connections` are the recipient's OWN
+ * connections of the request's integration and auth, reachable in the request's space. With no
+ * manifest to judge them against (the integration is no longer usable here) nothing fulfils.
+ */
+export function recipientStatus(input: {
+  declinedAt: Date | null;
+  manifest: IntegrationManifest | null;
+  authKey: string;
+  setScopes: readonly string[];
+  connections: readonly ConnectionHealth[];
+}): RecipientStatus {
+  if (input.declinedAt !== null) return "declined";
+  const { manifest } = input;
+  if (manifest === null) return "pending";
+  const covered = input.connections.some(
+    (connection) =>
+      !connection.needsReconnection &&
+      missingScopesOfRequest({
+        manifest,
+        authKey: input.authKey,
+        setScopes: input.setScopes,
+        granted: connection.scopesGranted,
+      }).length === 0,
+  );
+  return covered ? "fulfilled" : "pending";
+}
+
+interface RequestView {
+  wire: ConnectionRequestWire;
+  /** The manifest's display name, for the notice. */
+  integrationName: string;
+}
+
+interface ViewFilter {
+  packageId?: string;
+  ids?: readonly string[];
+  /** Only the requests this user still has to answer (not declined), and only their own recipient row. */
+  recipientUserId?: string;
+}
+
+async function manifestOrNull(scope: SpaceScope, packageId: string) {
+  try {
+    return await loadManifestOrThrow(scope, packageId);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
+  }
+}
+
+/** Requests of the space with their recipients' derived state: four reads, whatever their number. */
+async function loadViews(
+  scope: SpaceScope,
+  filter: ViewFilter,
+): Promise<{ views: RequestView[]; hasMore: boolean }> {
+  const { orgId, spaceId } = scope;
+  const rows = await db
+    .select({
+      id: connectionRequests.id,
+      packageId: connectionRequests.packageId,
+      authKey: connectionRequests.authKey,
+      message: connectionRequests.message,
+      createdAt: connectionRequests.createdAt,
+      scopeSetId: integrationScopeSets.id,
+      scopeSetName: integrationScopeSets.name,
+      scopeSetScopes: integrationScopeSets.scopes,
+      createdByName: user.name,
+    })
+    .from(connectionRequests)
+    .innerJoin(integrationScopeSets, eq(integrationScopeSets.id, connectionRequests.scopeSetId))
+    .leftJoin(user, eq(user.id, connectionRequests.createdBy))
+    .where(
+      and(
+        eq(connectionRequests.orgId, orgId),
+        eq(connectionRequests.spaceId, spaceId),
+        filter.packageId === undefined
+          ? undefined
+          : eq(connectionRequests.packageId, filter.packageId),
+        filter.ids === undefined ? undefined : inArray(connectionRequests.id, [...filter.ids]),
+        filter.recipientUserId === undefined
+          ? undefined
+          : exists(
+              db
+                .select({ one: sql`1` })
+                .from(connectionRequestRecipients)
+                .where(
+                  and(
+                    eq(connectionRequestRecipients.requestId, connectionRequests.id),
+                    eq(connectionRequestRecipients.userId, filter.recipientUserId),
+                    isNull(connectionRequestRecipients.declinedAt),
+                  ),
+                ),
+            ),
+      ),
+    )
+    .orderBy(desc(connectionRequests.createdAt), desc(connectionRequests.id))
+    .limit(REQUESTS_LISTED_MAX + 1);
+  const hasMore = rows.length > REQUESTS_LISTED_MAX;
+  const page = hasMore ? rows.slice(0, REQUESTS_LISTED_MAX) : rows;
+  if (page.length === 0) return { views: [], hasMore };
+
+  const recipientRows = await db
+    .select({
+      requestId: connectionRequestRecipients.requestId,
+      userId: connectionRequestRecipients.userId,
+      declinedAt: connectionRequestRecipients.declinedAt,
+      name: user.name,
+      email: user.email,
+    })
+    .from(connectionRequestRecipients)
+    .innerJoin(user, eq(user.id, connectionRequestRecipients.userId))
+    .where(
+      and(
+        inArray(
+          connectionRequestRecipients.requestId,
+          page.map((r) => r.id),
+        ),
+        filter.recipientUserId === undefined
+          ? undefined
+          : eq(connectionRequestRecipients.userId, filter.recipientUserId),
+      ),
+    )
+    .orderBy(user.name, user.email);
+
+  const undeclinedUserIds = [
+    ...new Set(recipientRows.filter((r) => r.declinedAt === null).map((r) => r.userId)),
+  ];
+  const packageIds = [...new Set(page.map((r) => r.packageId))];
+  const connections =
+    undeclinedUserIds.length === 0
+      ? []
+      : await db
+          .select({
+            userId: integrationConnections.userId,
+            integrationId: integrationConnections.integrationId,
+            authKey: integrationConnections.authKey,
+            scopesGranted: integrationConnections.scopesGranted,
+            needsReconnection: integrationConnections.needsReconnection,
+          })
+          .from(integrationConnections)
+          .where(
+            and(
+              inArray(integrationConnections.integrationId, packageIds),
+              ownUsableByAnyUserInSpace(spaceId, undeclinedUserIds),
+            ),
+          );
+  const manifests = new Map(
+    await Promise.all(packageIds.map(async (id) => [id, await manifestOrNull(scope, id)] as const)),
+  );
+
+  const views = page.map((row): RequestView => {
+    const manifest = manifests.get(row.packageId) ?? null;
+    const recipients = recipientRows
+      .filter((r) => r.requestId === row.id)
+      .map((r): ConnectionRequestRecipientWire => ({
+        user_id: r.userId,
+        name: r.name,
+        email: r.email,
+        status: recipientStatus({
+          declinedAt: r.declinedAt,
+          manifest,
+          authKey: row.authKey,
+          setScopes: row.scopeSetScopes,
+          connections: connections.filter(
+            (c) =>
+              c.userId === r.userId &&
+              c.integrationId === row.packageId &&
+              c.authKey === row.authKey,
+          ),
+        }),
+        declined_at: toISO(r.declinedAt),
+      }));
+    return {
+      integrationName: manifest?.display_name ?? row.packageId,
+      wire: {
+        id: row.id,
+        integration_package_id: row.packageId,
+        auth_key: row.authKey,
+        scope_set: { id: row.scopeSetId, name: row.scopeSetName },
+        message: row.message,
+        created_by_name: row.createdByName,
+        createdAt: toISORequired(row.createdAt),
+        recipients,
+      },
+    };
+  });
+  return { views, hasMore };
+}
+
+export async function listConnectionRequests(
+  scope: SpaceScope,
+  packageId?: string,
+): Promise<{ data: ConnectionRequestWire[]; hasMore: boolean }> {
+  const { views, hasMore } = await loadViews(scope, { packageId });
+  return { data: views.map((v) => v.wire), hasMore };
+}
+
+/** The caller's own requests still waiting for them, each holding only the caller as recipient. */
+export async function listReceivedConnectionRequests(
+  scope: SpaceScope,
+  userId: string,
+): Promise<ConnectionRequestWire[]> {
+  const { views } = await loadViews(scope, { recipientUserId: userId });
+  return views.map((v) => v.wire).filter((w) => w.recipients.every((r) => r.status === "pending"));
+}
+
+interface ConnectionRequestInput {
+  packageId: string;
+  authKey: string;
+  scopeSetId: string;
+  recipientUserIds: readonly string[];
+  message: string | null;
+}
+
+export async function createConnectionRequest(
+  scope: SpaceScope,
+  actorUserId: string | null,
+  input: ConnectionRequestInput,
+): Promise<ConnectionRequestWire> {
+  const { orgId, spaceId } = scope;
+  await assertIsIntegration(scope, input.packageId);
+  const manifest = await loadManifestOrThrow(scope, input.packageId);
+  if (!manifest.auths?.[input.authKey]) {
+    throw notFound(`Integration '${manifest.name}' has no auth '${input.authKey}'`);
+  }
+  const [set] = isUuid(input.scopeSetId)
+    ? await db
+        .select({ id: integrationScopeSets.id })
+        .from(integrationScopeSets)
+        .where(
+          and(
+            eq(integrationScopeSets.id, input.scopeSetId),
+            eq(integrationScopeSets.orgId, orgId),
+            eq(integrationScopeSets.packageId, input.packageId),
+            eq(integrationScopeSets.authKey, input.authKey),
+          ),
+        )
+        .limit(1)
+    : [];
+  if (!set) throw notFound("Scope set not found");
+
+  // One refusal for a stranger, a non-member and a member who cannot connect: the body does not
+  // tell who belongs to the organization.
+  const holders = new Set(await listSpacePermissionHolders(spaceId, "integrations", "connect"));
+  const refused = input.recipientUserIds.filter((id) => !holders.has(id));
+  if (refused.length > 0) {
+    throw validationFailed([
+      {
+        field: "recipient_user_ids",
+        code: "recipient_cannot_connect",
+        title: "Recipient Cannot Connect",
+        message: "Every recipient must be a member of this space allowed to connect integrations",
+      },
+    ]);
+  }
+
+  const requestId = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(connectionRequests)
+      .values({
+        orgId,
+        spaceId,
+        packageId: input.packageId,
+        authKey: input.authKey,
+        scopeSetId: set.id,
+        message: input.message,
+        createdBy: actorUserId,
+      })
+      .returning({ id: connectionRequests.id });
+    await tx
+      .insert(connectionRequestRecipients)
+      .values(input.recipientUserIds.map((userId) => ({ requestId: row!.id, userId })));
+    return row!.id;
+  });
+
+  const {
+    views: [view],
+  } = await loadViews(scope, { ids: [requestId] });
+  if (!view) throw notFound("Connection request not found");
+  await notifyConnectionRequested({
+    orgId,
+    spaceId,
+    recipientUserIds: view.wire.recipients
+      .filter((r) => r.status === "pending")
+      .map((r) => r.user_id),
+    payload: {
+      packageId: input.packageId,
+      integration_name: view.integrationName,
+      request_id: requestId,
+      auth_key: input.authKey,
+      scope_set_id: set.id,
+      scope_set_name: view.wire.scope_set.name,
+      requested_by_name: view.wire.created_by_name ?? "",
+    },
+  });
+  return view.wire;
+}
+
+function requestFilter(scope: SpaceScope, requestId: string): SQL {
+  return and(
+    eq(connectionRequests.id, requestId),
+    eq(connectionRequests.orgId, scope.orgId),
+    eq(connectionRequests.spaceId, scope.spaceId),
+  )!;
+}
+
+/** Delete a request of the space with its notices; returns what it was, for the audit. */
+export async function cancelConnectionRequest(
+  scope: SpaceScope,
+  requestId: string,
+): Promise<{ packageId: string; authKey: string; scopeSetId: string }> {
+  if (!isUuid(requestId)) throw notFound("Connection request not found");
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .delete(connectionRequests)
+      .where(requestFilter(scope, requestId))
+      .returning({
+        packageId: connectionRequests.packageId,
+        authKey: connectionRequests.authKey,
+        scopeSetId: connectionRequests.scopeSetId,
+      });
+    if (!row) throw notFound("Connection request not found");
+    await deleteConnectionRequestNotices(tx, scope.orgId, requestId);
+    return row;
+  });
+}
+
+/** The caller turns a request down. A request they are not a recipient of is a 404. */
+export async function declineConnectionRequest(
+  scope: SpaceScope,
+  requestId: string,
+  userId: string,
+): Promise<void> {
+  if (!isUuid(requestId)) throw notFound("Connection request not found");
+  await db.transaction(async (tx) => {
+    const declined = await tx
+      .update(connectionRequestRecipients)
+      .set({ declinedAt: sql`COALESCE(${connectionRequestRecipients.declinedAt}, now())` })
+      .where(
+        and(
+          eq(connectionRequestRecipients.requestId, requestId),
+          eq(connectionRequestRecipients.userId, userId),
+          inArray(
+            connectionRequestRecipients.requestId,
+            tx
+              .select({ id: connectionRequests.id })
+              .from(connectionRequests)
+              .where(requestFilter(scope, requestId)),
+          ),
+        ),
+      )
+      .returning({ userId: connectionRequestRecipients.userId });
+    if (declined.length === 0) throw notFound("Connection request not found");
+    await readConnectionRequestNotice(tx, scope.orgId, requestId, userId);
+  });
+}

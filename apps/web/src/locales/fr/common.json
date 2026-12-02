@@ -347,6 +347,7 @@
   "apiError.schedule_actor_invalid": "L'identité d'exécution choisie n'existe plus dans cet espace ou ne peut pas y lancer d'agents.",
   "apiError.schedule_modified_concurrently": "La planification a été modifiée entre-temps. Rechargez-la puis réessayez.",
   "apiError.schedule_governance_changed": "Les connexions imposées à cette intégration ont changé pendant l’enregistrement. Rechargez et réessayez.",
+  "apiError.recipient_cannot_connect": "Chaque destinataire doit être un membre de cet espace autorisé à connecter des intégrations.",
   "apiError.scope_set_name_taken": "Un jeu de permissions porte déjà ce nom pour cette authentification. Choisissez un autre nom.",
   "apiError.scope_sets_limit": "Cette authentification compte déjà 50 jeux de permissions, le maximum. Supprimez-en un avant d'en créer un autre.",
   "apiError.connection_blocked_by_admin": "L'administrateur a désactivé les connexions personnelles pour cette intégration : utilisez la connexion partagée.",
