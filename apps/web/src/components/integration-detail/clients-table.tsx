@@ -31,6 +31,7 @@ import {
   EDIT_OAUTH_CLIENT_PARAM,
   integrationClientModalRef,
   integrationClientModalValue,
+  clientDisplayName,
   mergeClientTiers,
   oauthClientCreateBody,
   type ClientRow,
@@ -475,12 +476,21 @@ export function ClientsTable({
 
       {/* The one answer the table exists for, then the rule in one line. */}
       {loading && <Skeleton className="mb-1 h-5 w-64 max-w-full" />}
-      {inUse && (
+      {inUse && inUse.client.available && (
         <p className="mb-1 text-sm" data-testid={`oauth-client-in-use-${authKey}`}>
           {spaceWording("integration.clients.inUse", "integration.clients.inUseIn", {
-            client: inUse.client.client_id,
+            client: clientDisplayName(inUse.client),
             level: t(clientLevelKey(inUse)),
           })}
+        </p>
+      )}
+      {/* The client new connections would use mints nothing: say so instead of naming it as in use. */}
+      {inUse && !inUse.client.available && (
+        <p
+          className="text-destructive mb-1 text-sm"
+          data-testid={`oauth-client-in-use-unavailable-${authKey}`}
+        >
+          {t("integration.clients.inUseUnavailable", { client: clientDisplayName(inUse.client) })}
         </p>
       )}
       {!autoProvisioned && (

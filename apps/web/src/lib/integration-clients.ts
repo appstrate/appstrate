@@ -74,6 +74,14 @@ export function mergeClientTiers(
   return [...rows.values()].sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level]);
 }
 
+/**
+ * The name a client is shown under: its `client_id`, or for an adopted platform client the
+ * platform's name for it (its `client_id` is an opaque fingerprint, empty once unavailable).
+ */
+export function clientDisplayName(client: IntegrationClient): string {
+  return client.system_client_ref ?? client.client_id;
+}
+
 export type OAuthClientCreateInput =
   | { source: "platform"; systemClientRef: string }
   | {

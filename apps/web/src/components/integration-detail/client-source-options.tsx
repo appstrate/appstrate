@@ -81,7 +81,7 @@ export function ClientSourceOptions({
         value={value}
         disabled={disabled}
         onValueChange={(next) => onValueChange(next as ClientSource)}
-        className="grid-cols-1 gap-3 @md:grid-cols-2"
+        className="grid-cols-1 gap-3 @sm:grid-cols-2"
       >
         {OPTIONS.map(({ value: source, icon: Icon, label, description, notes }) => {
           const id = `${idPrefix}-client-source-${source}`;

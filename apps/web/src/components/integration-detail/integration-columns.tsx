@@ -31,7 +31,7 @@ import type { ConnectionRow } from "../../lib/connection-rows";
 import { useRowSpacesColumn } from "../space-column";
 import { useWorkingSpaceWording } from "../../hooks/use-overview-mode";
 import { ScopeSummaryText } from "../integration-connect/scope-summary-text";
-import type { ClientRow } from "../../lib/integration-clients";
+import { clientDisplayName, type ClientRow } from "../../lib/integration-clients";
 import {
   AccountCell,
   ConnectionActionsCell,
@@ -125,7 +125,7 @@ export function useIntegrationClientColumns({
       width: 200,
       elastic: true,
       cell: ({ client }) => {
-        const name = client.client_id || client.system_client_ref || "";
+        const name = clientDisplayName(client);
         return (
           <span className="flex items-center gap-2">
             <CellText title={name} className="min-w-0 text-sm">
@@ -148,7 +148,7 @@ export function useIntegrationClientColumns({
     {
       id: "level",
       header: t("integration.clients.col.level"),
-      width: 168,
+      width: 200,
       cell: (row) => (
         <span className="flex items-center gap-2">
           <CellText>{t(clientLevelKey(row))}</CellText>
@@ -163,7 +163,7 @@ export function useIntegrationClientColumns({
     {
       id: "use",
       header: t("integration.clients.col.use"),
-      width: 168,
+      width: 200,
       cell: (row) =>
         row.usedHere ? (
           <Badge variant="success">
@@ -185,7 +185,7 @@ export function useIntegrationClientColumns({
       const useForOrg = choosable && canChooseOrgDefault && row.inOrgList && !row.orgDefault;
       return (
         <TableRowActions
-          menuLabel={t("providers.moreActions", { name: client.client_id })}
+          menuLabel={t("providers.moreActions", { name: clientDisplayName(client) })}
           isPending={pendingClientRef === client.client_ref}
           actions={[
             {
@@ -348,7 +348,7 @@ export function useConnectionColumns({
     {
       id: "shared",
       header: t("integration.connection.col.shared"),
-      width: 168,
+      width: 200,
       // Share menus: the column scrolls into reach rather than waiting for room.
       control: true,
       cell: (c) => <SharingCell connection={c} packageId={packageId} isAdmin={isAdminOf(c)} />,

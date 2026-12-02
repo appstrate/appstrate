@@ -1470,6 +1470,7 @@
   "integration.clients.platformBadge": "Platform",
   "integration.clients.unavailable": "Unavailable",
   "integration.clients.unavailableHint": "The platform no longer provides this client. Delete it and register another.",
+  "integration.clients.inUseUnavailable": "No new connection is possible: the platform no longer provides the client {{client}}. Delete it and register another.",
   "integration.connection.lock.orgDefaultAsk": "Connection used by default in the space. Ask an admin to pick another one before deleting it or stopping sharing it.",
   "integration.connection.lock.adminPinAsk": "Connection an admin requires for an agent. Ask them to remove it before deleting it or stopping sharing it.",
   "integration.connection.deleteTitle": "Delete “{{name}}”?",

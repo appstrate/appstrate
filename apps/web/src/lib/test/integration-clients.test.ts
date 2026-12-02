@@ -3,7 +3,7 @@
 import { integrationClientModalRef, integrationClientModalValue } from "../integration-clients";
 import { describe, expect, it } from "bun:test";
 import type { IntegrationClient } from "../../hooks/use-integrations";
-import { mergeClientTiers, oauthClientCreateBody } from "../integration-clients";
+import { clientDisplayName, mergeClientTiers, oauthClientCreateBody } from "../integration-clients";
 
 function client(
   ref: string,
@@ -51,6 +51,20 @@ it("addresses only the exact auth key when restoring a client editor URL", () =>
   expect(integrationClientModalRef("key:extended", value)).toBe("icl_1");
   expect(integrationClientModalRef("key", value)).toBeNull();
   expect(integrationClientModalRef("key", "key:icl_2")).toBe("icl_2");
+});
+
+describe("clientDisplayName", () => {
+  it("names an own client by its client_id", () => {
+    expect(clientDisplayName(client("a", "space"))).toBe("a.apps.example.com");
+  });
+
+  it("names an adopted client by the platform's reference, available or not", () => {
+    const adopted = { ...client("a", "org"), system_client_ref: "gmail-platform" };
+    expect(clientDisplayName({ ...adopted, client_id: "sys_9f2c" })).toBe("gmail-platform");
+    expect(clientDisplayName({ ...adopted, client_id: "", available: false })).toBe(
+      "gmail-platform",
+    );
+  });
 });
 
 describe("oauthClientCreateBody", () => {
