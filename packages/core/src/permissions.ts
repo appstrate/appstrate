@@ -135,9 +135,10 @@ export interface CoreResources {
   // Org-wide integration OAuth clients (+ the org-tier default), inherited by every
   // space; the org half of `integrations:configure`, session-only for the same reason.
   "org-integrations": "configure";
-  // Asking members of the space to connect an integration, and following the answers. Session-only:
-  // a request notifies people, so it stays a human's act. A recipient answers with
-  // `integrations:connect`.
+  // Asking members of the space to connect an integration, and following the answers. Never
+  // API-key-grantable, and creating or cancelling a request takes the dashboard session
+  // (`requireDashboardSession`, outside the MCP catalog): a request notifies people, so it stays a
+  // human's act. A recipient answers with `integrations:connect`.
   "connection-requests": "read" | "write";
 }
 

@@ -3039,6 +3039,16 @@ export const schemas = {
       updatedAt: { type: "string", format: "date-time" },
     },
   },
+  ConnectionRequestCandidate: {
+    type: "object",
+    description: "A member a connection request can be addressed to.",
+    required: ["user_id", "name", "email"],
+    properties: {
+      user_id: { type: "string" },
+      name: { type: "string" },
+      email: { type: "string" },
+    },
+  },
   ConnectionRequest: {
     type: "object",
     description:
@@ -3081,7 +3091,7 @@ export const schemas = {
               type: "string",
               enum: ["pending", "fulfilled", "declined"],
               description:
-                "`declined` once the recipient declined; else `fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists; else `pending`.",
+                "`fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists, even after a decline; else `declined` once the recipient declined; else `pending`.",
             },
             declined_at: { type: ["string", "null"], format: "date-time" },
           },

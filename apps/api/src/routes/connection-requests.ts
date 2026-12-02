@@ -8,20 +8,22 @@
 
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { listResponse } from "@appstrate/core/list-query";
+import { listResponse, parseListPagination } from "@appstrate/core/list-query";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { scopedNameRegex } from "@appstrate/core/validation";
 import type { AppEnv } from "../types/index.ts";
 import { getSpaceScope } from "../lib/scope.ts";
 import { notFound } from "../lib/errors.ts";
-import { parseStrictQuery } from "../lib/list-query.ts";
+import { packageIdFilter, parseEmptyQuery, parseStrictQuery } from "../lib/list-query.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
+import { requireDashboardSession } from "../middleware/require-dashboard-session.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
 import {
   cancelConnectionRequest,
   createConnectionRequest,
   declineConnectionRequest,
+  listConnectionRequestCandidates,
   listConnectionRequests,
   listReceivedConnectionRequests,
 } from "../services/connection-requests.ts";
@@ -51,10 +53,10 @@ export const connectionRequestCreateSchema = z
 
 const listQuerySchema = z
   .object({
-    integration_package_id: z.preprocess(
-      (value) => (value === "" ? undefined : value),
-      packageIdSchema.optional(),
-    ),
+    integration_package_id: packageIdFilter,
+    // Checked by `parseListPagination`.
+    limit: z.string().optional(),
+    offset: z.string().optional(),
   })
   .strict();
 
@@ -68,11 +70,19 @@ export function createConnectionRequestsRouter() {
 
   router.get("/", read, async (c) => {
     const { integration_package_id } = parseStrictQuery(c, listQuerySchema);
-    const { data, hasMore } = await listConnectionRequests(
-      getSpaceScope(c),
-      integration_package_id,
-    );
+    const { limit, offset } = parseListPagination(c, { defaultLimit: 50, maxLimit: 200 });
+    const { data, hasMore } = await listConnectionRequests(getSpaceScope(c), {
+      packageId: integration_package_id,
+      limit,
+      offset,
+    });
     return c.json(listResponse(data, { hasMore }));
+  });
+
+  // Before `/:id`, as `/received`.
+  router.get("/recipients", write, async (c) => {
+    parseEmptyQuery(c);
+    return c.json(listResponse(await listConnectionRequestCandidates(getSpaceScope(c).spaceId)));
   });
 
   // Before `/:id`, which would read "received" as an id.
@@ -82,7 +92,8 @@ export function createConnectionRequestsRouter() {
     return c.json(listResponse(await listReceivedConnectionRequests(getSpaceScope(c), userId)));
   });
 
-  router.post("/", write, rateLimit(20), async (c) => {
+  // Creating and cancelling are a person's act on the dashboard, as the tool-policy writes.
+  router.post("/", write, requireDashboardSession, rateLimit(20), async (c) => {
     const body = await readJsonBody(c, connectionRequestCreateSchema);
     const request = await createConnectionRequest(getSpaceScope(c), c.get("user")?.id ?? null, {
       packageId: body.integration_package_id,
@@ -105,7 +116,7 @@ export function createConnectionRequestsRouter() {
     return c.json(request, 201);
   });
 
-  router.delete("/:id", write, async (c) => {
+  router.delete("/:id", write, requireDashboardSession, async (c) => {
     const id = c.req.param("id");
     const removed = await cancelConnectionRequest(getSpaceScope(c), id);
     await recordAuditFromContext(c, {

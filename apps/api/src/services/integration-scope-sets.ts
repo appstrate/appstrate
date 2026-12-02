@@ -21,6 +21,7 @@ import { isUniqueViolation, isUuid } from "../lib/db-helpers.ts";
 import { toISORequired } from "../lib/date-helpers.ts";
 import type { OrgScope } from "../lib/scope.ts";
 import { loadManifestOrThrow } from "./integration-connections.ts";
+import { deleteScopeSetRequestNotices } from "./state/notifications.ts";
 
 const SCOPE_SETS_PER_AUTH_MAX = 50;
 const NAME_TAKEN_CONSTRAINT = "uq_integration_scope_sets_name";
@@ -225,7 +226,11 @@ export async function deleteScopeSet(
 ): Promise<ScopeSetWire> {
   const manifest = await loadManifestOrThrow(scope, packageId);
   const row = await readRow(scope, packageId, scopeSetId);
-  await db.delete(integrationScopeSets).where(rowFilter(scope, packageId, scopeSetId));
+  // The FK cascade takes the requests; their notices carry no FK, so go in the same transaction.
+  await db.transaction(async (tx) => {
+    await tx.delete(integrationScopeSets).where(rowFilter(scope, packageId, scopeSetId));
+    await deleteScopeSetRequestNotices(tx, scope.orgId, scopeSetId);
+  });
   return toWire(row, manifest.auths?.[row.authKey]);
 }
 

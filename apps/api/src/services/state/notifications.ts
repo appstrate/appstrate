@@ -206,10 +206,7 @@ export async function settleScopeRequestNotices(
     );
 }
 
-/**
- * One `connection_requested` notice per recipient of a connection request; its partial unique
- * index (one unread notice per recipient and request) absorbs a repeat.
- */
+/** One `connection_requested` notice per recipient of a connection request. */
 export async function notifyConnectionRequested(params: {
   orgId: string;
   spaceId: string;
@@ -229,14 +226,21 @@ export async function notifyConnectionRequested(params: {
         payload: toPgSafe(params.payload),
       })),
     )
+    // The unique index (one unread notice per recipient and request) makes a double fan-out of
+    // one request insert nothing the second time.
     .onConflictDoNothing();
 }
 
-function connectionRequestNotices(orgId: string, requestId: string, userId?: string): SQL {
+/** The notices of the requests whose payload `key` is `value`, optionally one recipient's only. */
+function connectionRequestNotices(
+  orgId: string,
+  match: { key: "request_id" | "scope_set_id"; value: string },
+  userId?: string,
+): SQL {
   return and(
     eq(notifications.orgId, orgId),
     eq(notifications.type, "connection_requested"),
-    sql`${notifications.payload}->>'request_id' = ${requestId}`,
+    sql`${notifications.payload}->>${sql.raw(`'${match.key}'`)} = ${match.value}`,
     userId === undefined
       ? undefined
       : and(eq(notifications.recipientType, "user"), eq(notifications.recipientId, userId)),
@@ -249,7 +253,20 @@ export async function deleteConnectionRequestNotices(
   orgId: string,
   requestId: string,
 ): Promise<void> {
-  await executor.delete(notifications).where(connectionRequestNotices(orgId, requestId));
+  await executor
+    .delete(notifications)
+    .where(connectionRequestNotices(orgId, { key: "request_id", value: requestId }));
+}
+
+/** Remove every notice of the requests a deleted scope set takes with it, read or not. */
+export async function deleteScopeSetRequestNotices(
+  executor: DbOrTx,
+  orgId: string,
+  scopeSetId: string,
+): Promise<void> {
+  await executor
+    .delete(notifications)
+    .where(connectionRequestNotices(orgId, { key: "scope_set_id", value: scopeSetId }));
 }
 
 /** The recipient answered (declined): their notice of the request stops asking. */
@@ -262,7 +279,7 @@ export async function readConnectionRequestNotice(
   await executor
     .update(notifications)
     .set({ readAt: sql`COALESCE(${notifications.readAt}, now())` })
-    .where(connectionRequestNotices(orgId, requestId, userId));
+    .where(connectionRequestNotices(orgId, { key: "request_id", value: requestId }, userId));
 }
 
 /**

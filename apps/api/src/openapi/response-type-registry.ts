@@ -264,6 +264,8 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   ProblemDetail: "RFC 9457 error envelope; never read through a shared-type",
   IntegrationScopeSet:
     "organization scope set of an integration auth; the SPA consumes the generated spec type",
+  ConnectionRequestCandidate:
+    "member a connection request can be addressed to; the SPA consumes the generated spec type",
   ConnectionRequest:
     "connection request with its recipients' derived state; the SPA consumes the generated spec type",
   RoleObject:

@@ -195,7 +195,7 @@ describe("scope sets", () => {
     expect((await create({ name: "A", scopes: ["read"] }, "unknown")).status).toBe(404);
   });
 
-  it("refuses a duplicate name (409) and a 51st set (409)", async () => {
+  it("refuses a duplicate name (409)", async () => {
     expect((await create({ name: "Same", scopes: ["read"] })).status).toBe(201);
     const dup = await create({ name: "Same", scopes: ["write"] });
     expect(dup.status).toBe(409);
@@ -209,9 +209,11 @@ describe("scope sets", () => {
       body: JSON.stringify({ name: "Same" }),
     });
     expect(renamed.status).toBe(409);
+  });
 
+  it("accepts the 50th set of an auth and refuses the 51st (409)", async () => {
     await db.insert(integrationScopeSets).values(
-      Array.from({ length: 48 }, (_, i) => ({
+      Array.from({ length: 49 }, (_, i) => ({
         orgId: ctx.orgId,
         packageId: "@myorg/gmail",
         authKey: "google",
@@ -219,6 +221,7 @@ describe("scope sets", () => {
         scopes: ["read"],
       })),
     );
+    expect((await create({ name: "Fiftieth", scopes: ["read"] })).status).toBe(201);
     const over = await create({ name: "Over", scopes: ["read"] });
     expect(over.status).toBe(409);
     expect(((await over.json()) as { code: string }).code).toBe("scope_sets_limit");
@@ -300,5 +303,44 @@ describe("scope sets", () => {
     expect(res.status).toBe(200);
     const [set] = ((await res.json()) as { data: ScopeSetBody[] }).data;
     expect(set).toMatchObject({ scopes: ["read", "admin"], unknown_scopes: ["admin"] });
+  });
+
+  describe("after the catalog loses a scope", () => {
+    let id: string;
+
+    beforeEach(async () => {
+      id = (
+        (await (await create({ name: "Wide", scopes: ["read", "admin"] })).json()) as ScopeSetBody
+      ).id;
+      await db
+        .update(packages)
+        .set({
+          draftManifest: manifestWith({
+            google: oauthAuth(CATALOG.filter((s) => s.value !== "admin")),
+          }),
+        })
+        .where(eq(packages.id, "@myorg/gmail"));
+    });
+
+    const patch = (body: unknown) =>
+      app.request(`${ORG_BASE}/scope-sets/${id}`, {
+        method: "PATCH",
+        headers: json,
+        body: JSON.stringify(body),
+      });
+
+    it("renames the set and keeps reporting the unknown scope", async () => {
+      const res = await patch({ name: "Renamed" });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        name: "Renamed",
+        scopes: ["read", "admin"],
+        unknown_scopes: ["admin"],
+      });
+    });
+
+    it("refuses a patch whose scopes name the unknown scope (400)", async () => {
+      await expectRejectedField(await patch({ scopes: ["read", "admin"] }), "scopes");
+    });
   });
 });

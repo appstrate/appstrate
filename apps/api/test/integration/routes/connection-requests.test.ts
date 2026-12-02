@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
@@ -15,9 +15,16 @@ import {
   createTestContext,
   createTestUser,
   memberContext,
+  orgOnlyHeaders,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedPackage, seedSpace } from "../../helpers/seed.ts";
+import {
+  seedApiKey,
+  seedEndUser,
+  seedPackage,
+  seedSpace,
+  seedSpaceMember,
+} from "../../helpers/seed.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
 import {
@@ -29,6 +36,7 @@ import {
   notifications,
 } from "@appstrate/db/schema";
 import type { IntegrationManifest } from "@appstrate/core/integration";
+import { persistCredentialBundle } from "../../../src/services/integration-connections.ts";
 
 const app = getTestApp();
 
@@ -70,6 +78,15 @@ function manifestOf(name: string): IntegrationManifest {
         authorized_uris: ["https://www.googleapis.com/**"],
         delivery,
       },
+      other: {
+        type: "oauth2",
+        authorization_endpoint: "https://accounts.example.com/authorize",
+        token_endpoint: "https://accounts.example.com/token",
+        required_scopes: ["read"],
+        scope_catalog: CATALOG,
+        authorized_uris: ["https://api.example.com/**"],
+        delivery,
+      },
     },
   } as unknown as IntegrationManifest;
 }
@@ -98,14 +115,14 @@ describe("connection requests", () => {
 
   async function seedSet(
     scopes: string[],
-    opts: { packageId?: string; orgId?: string; name?: string } = {},
+    opts: { packageId?: string; orgId?: string; name?: string; authKey?: string } = {},
   ) {
     const [row] = await db
       .insert(integrationScopeSets)
       .values({
         orgId: opts.orgId ?? ctx.orgId,
         packageId: opts.packageId ?? PACKAGE,
-        authKey: "google",
+        authKey: opts.authKey ?? "google",
         name: opts.name ?? `set-${crypto.randomUUID().slice(0, 6)}`,
         scopes,
       })
@@ -153,10 +170,10 @@ describe("connection requests", () => {
       }),
     });
 
-  const list = async (headers: Record<string, string> = authHeaders(ctx)) => {
-    const res = await app.request("/api/connection-requests", { headers });
+  const list = async (headers: Record<string, string> = authHeaders(ctx), query = "") => {
+    const res = await app.request(`/api/connection-requests${query}`, { headers });
     expect(res.status).toBe(200);
-    return ((await res.json()) as { data: RequestBody[] }).data;
+    return ((await res.json()) as { data: RequestBody[]; hasMore: boolean }).data;
   };
 
   const statusOf = async (userId: string, headers?: Record<string, string>) =>
@@ -224,7 +241,12 @@ describe("connection requests", () => {
   });
 
   it("filters the list by integration", async () => {
-    await create({});
+    const created = (await (await create({})).json()) as RequestBody;
+    const matching = await list(
+      authHeaders(ctx),
+      `?integration_package_id=${encodeURIComponent(PACKAGE)}`,
+    );
+    expect(matching.map((r) => r.id)).toEqual([created.id]);
     const filtered = await app.request(
       `/api/connection-requests?integration_package_id=${encodeURIComponent("@myorg/other")}`,
       { headers: authHeaders(ctx) },
@@ -251,6 +273,16 @@ describe("connection requests", () => {
     expect(await notices()).toHaveLength(0);
   });
 
+  it("refuses more than 50 recipients and a message over 500 characters", async () => {
+    const many = await create({
+      recipient_user_ids: Array.from({ length: 51 }, (_, i) => `usr_${i}`),
+    });
+    await expectRejectedField(many, "recipient_user_ids");
+    const long = await create({ message: "x".repeat(501) });
+    await expectRejectedField(long, "message");
+    expect(await db.select().from(connectionRequests)).toHaveLength(0);
+  });
+
   it("refuses a scope set of another integration, auth or organization (404)", async () => {
     await seedPackage({
       id: "@myorg/other",
@@ -272,6 +304,8 @@ describe("connection requests", () => {
       orgId: foreign.orgId,
       packageId: "@foreignorg/gmail",
     });
+    const otherAuth = await seedSet(["read"], { authKey: "other" });
+    expect((await create({ scope_set_id: otherAuth })).status).toBe(404);
     expect((await create({ scope_set_id: otherIntegration })).status).toBe(404);
     expect((await create({ scope_set_id: foreignSet })).status).toBe(404);
     expect((await create({ scope_set_id: crypto.randomUUID() })).status).toBe(404);
@@ -314,27 +348,62 @@ describe("connection requests", () => {
     expect(await statusOf(operator.user.id)).toBe("pending");
   });
 
+  it("is fulfilled by connecting after a decline, whatever the decline says", async () => {
+    await create({});
+    const decline = await app.request(`/api/connection-requests/${(await list())[0]!.id}/decline`, {
+      method: "POST",
+      headers: authHeaders(operator),
+    });
+    expect(decline.status).toBe(204);
+    expect(await statusOf(operator.user.id)).toBe("declined");
+
+    await seedConnection(operator, ["read", "write"]);
+    expect(await statusOf(operator.user.id)).toBe("fulfilled");
+    const [mine] = await list();
+    expect(mine!.recipients[0]!.declined_at).not.toBeNull();
+  });
+
+  it("settles the recipient's notice when they connect, and no co-recipient's", async () => {
+    const other = await memberContext(ctx, "member", "operator");
+    await create({ recipient_user_ids: [operator.user.id, other.user.id] });
+
+    await persistCredentialBundle(
+      {
+        kind: "insert",
+        scope: { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        actor: { type: "user", id: operator.user.id },
+      },
+      {
+        credentials: { x: "secret" },
+        packageId: PACKAGE,
+        authKey: "google",
+        accountId: "acct-connected",
+        scopesGranted: ["read", "write"],
+      },
+    );
+
+    const rows = await notices();
+    expect(rows.find((n) => n.recipientId === operator.user.id)?.readAt).not.toBeNull();
+    expect(rows.find((n) => n.recipientId === other.user.id)?.readAt).toBeNull();
+  });
+
   it("does not count a colleague's shared connection, nor one in another space", async () => {
     await create({});
     const colleague = await memberContext(ctx, "member", "operator");
     await seedConnection(colleague, ["read", "write"], { shared: true });
     expect(await statusOf(operator.user.id)).toBe("pending");
 
-    const [other] = await db
-      .insert(integrationConnections)
-      .values({
-        integrationId: PACKAGE,
-        authKey: "google",
-        accountId: "acct-elsewhere",
-        orgId: ctx.orgId,
-        spaceId: (await seedSpace({ orgId: ctx.orgId, name: "Bravo" })).id,
-        userId: operator.user.id,
-        credentialsEncrypted: encryptCredentialEnvelope({ outputs: { x: "secret" } }),
-        scopesGranted: ["read", "write"],
-        label: "Ailleurs",
-      })
-      .returning({ id: integrationConnections.id });
-    expect(other).toBeDefined();
+    await db.insert(integrationConnections).values({
+      integrationId: PACKAGE,
+      authKey: "google",
+      accountId: "acct-elsewhere",
+      orgId: ctx.orgId,
+      spaceId: (await seedSpace({ orgId: ctx.orgId, name: "Bravo" })).id,
+      userId: operator.user.id,
+      credentialsEncrypted: encryptCredentialEnvelope({ outputs: { x: "secret" } }),
+      scopesGranted: ["read", "write"],
+      label: "Ailleurs",
+    });
     expect(await statusOf(operator.user.id)).toBe("pending");
   });
 
@@ -370,6 +439,46 @@ describe("connection requests", () => {
       headers: authHeaders(stranger),
     });
     expect(((await none.json()) as { data: unknown[] }).data).toEqual([]);
+  });
+
+  it("refuses `received` and `decline` to a member who cannot connect (403)", async () => {
+    const created = (await (await create({})).json()) as RequestBody;
+    const viewer = await memberContext(ctx, "member", "viewer");
+    const received = await app.request("/api/connection-requests/received", {
+      headers: authHeaders(viewer),
+    });
+    expect(received.status).toBe(403);
+    const decline = await app.request(`/api/connection-requests/${created.id}/decline`, {
+      method: "POST",
+      headers: authHeaders(viewer),
+    });
+    expect(decline.status).toBe(403);
+  });
+
+  it("serves an end-user acting through a key nothing: no requests, no decline", async () => {
+    const created = (await (await create({})).json()) as RequestBody;
+    const endUser = await seedEndUser({ spaceId: ctx.defaultSpaceId, orgId: ctx.orgId });
+    // The key's creator is the recipient; the end-user acting through it is nobody's recipient.
+    const key = await seedApiKey({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      createdBy: operator.user.id,
+      scopes: ["integrations:connect"],
+    });
+    const asEndUser = { Authorization: `Bearer ${key.rawKey}`, "Appstrate-User": endUser.id };
+
+    const received = await app.request("/api/connection-requests/received", {
+      headers: asEndUser,
+    });
+    expect(received.status).toBe(200);
+    expect(((await received.json()) as { data: unknown[] }).data).toEqual([]);
+    const decline = await app.request(`/api/connection-requests/${created.id}/decline`, {
+      method: "POST",
+      headers: asEndUser,
+    });
+    expect(decline.status).toBe(404);
+    const [row] = await db.select().from(connectionRequestRecipients);
+    expect(row?.declinedAt).toBeNull();
   });
 
   it("declines: marks the caller declined, reads their notice, 404s a non-recipient", async () => {
@@ -442,10 +551,98 @@ describe("connection requests", () => {
     expect(again.status).toBe(404);
   });
 
-  it("deletes the request with its scope set", async () => {
+  it("deletes the requests, recipients and notices of a scope set deleted through the org route", async () => {
     await create({});
-    await db.delete(integrationScopeSets).where(eq(integrationScopeSets.id, setId));
+    expect(await notices()).toHaveLength(1);
+
+    const res = await app.request(`/api/org-integrations/${PACKAGE}/scope-sets/${setId}`, {
+      method: "DELETE",
+      headers: orgOnlyHeaders(ctx),
+    });
+    expect(res.status).toBe(204);
     expect(await db.select().from(connectionRequests)).toHaveLength(0);
+    expect(await db.select().from(connectionRequestRecipients)).toHaveLength(0);
+    expect(await notices()).toHaveLength(0);
+  });
+
+  it("refuses to create or cancel with a credential that is not a dashboard session", async () => {
+    const created = (await (await create({})).json()) as RequestBody;
+    const { rawKey } = await seedApiKey({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      createdBy: ctx.user.id,
+      scopes: ["connection-requests:read", "connection-requests:write"],
+    });
+    const asKey = { Authorization: `Bearer ${rawKey}`, "Content-Type": "application/json" };
+
+    const post = await create({}, asKey);
+    expect(post.status).toBe(403);
+    expect(((await post.json()) as { code: string }).code).toBe("dashboard_session_required");
+    const del = await app.request(`/api/connection-requests/${created.id}`, {
+      method: "DELETE",
+      headers: asKey,
+    });
+    expect(del.status).toBe(403);
+    expect(((await del.json()) as { code: string }).code).toBe("dashboard_session_required");
+
+    expect(await db.select().from(connectionRequests)).toHaveLength(1);
+    expect(await list(asKey)).toHaveLength(1);
+  });
+
+  it("lists the members who can be asked: connect holders, by name then email", async () => {
+    const builder = await memberContext(ctx, "member", "builder");
+    const viewer = await memberContext(ctx, "member", "viewer");
+
+    const res = await app.request("/api/connection-requests/recipients", {
+      headers: authHeaders(ctx),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      object: string;
+      data: { user_id: string; name: string; email: string }[];
+    };
+    expect(body.object).toBe("list");
+    const ids = body.data.map((m) => m.user_id);
+    expect(ids).toEqual(expect.arrayContaining([ctx.user.id, operator.user.id, builder.user.id]));
+    expect(ids).not.toContain(viewer.user.id);
+    expect(body.data.every((m) => m.name !== "" && m.email !== "")).toBe(true);
+    const sorted = [...body.data].sort(
+      (a, b) => a.name.localeCompare(b.name) || a.email.localeCompare(b.email),
+    );
+    expect(body.data.map((m) => m.name)).toEqual(sorted.map((m) => m.name));
+
+    // A builder lacks `space-members:read` and still gets the list it picks recipients from.
+    const asBuilder = await app.request("/api/connection-requests/recipients", {
+      headers: authHeaders(builder),
+    });
+    expect(asBuilder.status).toBe(200);
+    expect(
+      ((await asBuilder.json()) as { data: { user_id: string }[] }).data.map((m) => m.user_id),
+    ).toContain(operator.user.id);
+
+    const asOperator = await app.request("/api/connection-requests/recipients", {
+      headers: authHeaders(operator),
+    });
+    expect(asOperator.status).toBe(403);
+  });
+
+  it("paginates the list: limit and offset, hasMore while rows remain", async () => {
+    const first = (await (await create({})).json()) as RequestBody;
+    const second = (await (await create({})).json()) as RequestBody;
+
+    const page = await app.request("/api/connection-requests?limit=1", {
+      headers: authHeaders(ctx),
+    });
+    const head = (await page.json()) as { data: RequestBody[]; hasMore: boolean };
+    expect(head.data.map((r) => r.id)).toEqual([second.id]);
+    expect(head.hasMore).toBe(true);
+
+    const next = await app.request("/api/connection-requests?limit=1&offset=1", {
+      headers: authHeaders(ctx),
+    });
+    const tail = (await next.json()) as { data: RequestBody[]; hasMore: boolean };
+    expect(tail.data.map((r) => r.id)).toEqual([first.id]);
+    expect(tail.hasMore).toBe(false);
   });
 
   it("holds the governor routes behind connection-requests:read and :write", async () => {
@@ -479,16 +676,18 @@ describe("connection requests", () => {
       headers,
     });
     expect(cancel.status).toBe(404);
+    // A recipient who can connect in Bravo too still finds nothing of the other space's request.
+    await seedSpaceMember({ spaceId: bravo.id, userId: operator.user.id, presetRole: "operator" });
     const decline = await app.request(`/api/connection-requests/${id}/decline`, {
       method: "POST",
       headers: { ...authHeaders(operator), "X-Space-Id": bravo.id },
     });
-    expect([403, 404]).toContain(decline.status);
-    expect(
-      await db
-        .select()
-        .from(connectionRequestRecipients)
-        .where(and(eq(connectionRequestRecipients.requestId, id))),
-    ).toHaveLength(1);
+    expect(decline.status).toBe(404);
+    const recipients = await db
+      .select()
+      .from(connectionRequestRecipients)
+      .where(eq(connectionRequestRecipients.requestId, id));
+    expect(recipients).toHaveLength(1);
+    expect(recipients[0]!.declinedAt).toBeNull();
   });
 });

@@ -14496,13 +14496,26 @@
         "operationId": "listConnectionRequests",
         "tags": ["Integrations"],
         "summary": "List the connection requests of the space",
-        "description": "Newest first, at most 200. Each recipient's `status` is derived at read time. Requires `connection-requests:read` (space presets `admin` and `builder`), never granted to an API key.",
+        "description": "Newest first, paginated with `limit` (default 50, at most 200) and `offset`. Each recipient's `status` is derived at read time. Requires `connection-requests:read` (space presets `admin` and `builder`), never granted to an API key.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
           },
           {
             "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
           },
           {
             "name": "integration_package_id",
@@ -14564,7 +14577,7 @@
         "operationId": "createConnectionRequest",
         "tags": ["Integrations"],
         "summary": "Ask members to connect an integration",
-        "description": "Notifies every recipient that has not already connected. The integration must be placed in the space and the scope set must belong to this integration auth (404 otherwise). Each recipient must be a member holding `integrations:connect` in the space: a 400 on `recipient_user_ids` otherwise. Requires `connection-requests:write` (space presets `admin` and `builder`), never granted to an API key.",
+        "description": "Notifies every recipient that has not already connected. The integration must be placed in the space and the scope set must belong to this integration auth (404 otherwise). Each recipient must be a member holding `integrations:connect` in the space: a 400 on `recipient_user_ids` otherwise (`GET /api/connection-requests/recipients` lists them). Requires `connection-requests:write` (space presets `admin` and `builder`), never granted to an API key. Made from the dashboard, signed in as a person: any other credential is a 403 `dashboard_session_required`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -14656,6 +14669,67 @@
         }
       }
     },
+    "/api/connection-requests/recipients": {
+      "get": {
+        "operationId": "listConnectionRequestRecipients",
+        "tags": ["Integrations"],
+        "summary": "List the members a connection request can be addressed to",
+        "description": "The members holding `integrations:connect` in the space, ordered by name then email: exactly the recipients `createConnectionRequest` accepts. Requires `connection-requests:write` (space presets `admin` and `builder`), never granted to an API key.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Members who can be asked",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["object", "data", "hasMore"],
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": ["list"]
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ConnectionRequestCandidate"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/api/connection-requests/received": {
       "get": {
         "operationId": "listReceivedConnectionRequests",
@@ -14719,7 +14793,7 @@
         "operationId": "cancelConnectionRequest",
         "tags": ["Integrations"],
         "summary": "Cancel a connection request",
-        "description": "Deletes the request and its notifications. Requires `connection-requests:write` (space presets `admin` and `builder`), never granted to an API key.",
+        "description": "Deletes the request and its notifications. Requires `connection-requests:write` (space presets `admin` and `builder`), never granted to an API key. Made from the dashboard, signed in as a person: any other credential is a 403 `dashboard_session_required`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -44055,6 +44129,22 @@
           }
         }
       },
+      "ConnectionRequestCandidate": {
+        "type": "object",
+        "description": "A member a connection request can be addressed to.",
+        "required": ["user_id", "name", "email"],
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          }
+        }
+      },
       "ConnectionRequest": {
         "type": "object",
         "description": "A governor's request that members connect an integration auth with a scope set. It references the set: editing the set changes what the request expects, deleting it deletes the request. A recipient's `status` is derived when read from their own connections reachable in the space.",
@@ -44123,7 +44213,7 @@
                 "status": {
                   "type": "string",
                   "enum": ["pending", "fulfilled", "declined"],
-                  "description": "`declined` once the recipient declined; else `fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists; else `pending`."
+                  "description": "`fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists, even after a decline; else `declined` once the recipient declined; else `pending`."
                 },
                 "declined_at": {
                   "type": ["string", "null"],

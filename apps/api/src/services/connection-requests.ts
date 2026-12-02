@@ -34,8 +34,8 @@ import {
   readConnectionRequestNotice,
 } from "./state/notifications.ts";
 
-/** The most requests one listing returns, newest first. */
-const REQUESTS_LISTED_MAX = 200;
+/** The most pending requests `/received` returns for one caller, newest first. */
+const RECEIVED_REQUESTS_MAX = 200;
 
 type RecipientStatus = "pending" | "fulfilled" | "declined";
 
@@ -88,7 +88,9 @@ export function missingScopesOfRequest(input: {
 }
 
 /**
- * The one rule of a recipient's state, for every reader. `connections` are the recipient's OWN
+ * The one rule of a recipient's state, for every reader: `fulfilled` when one of their connections
+ * covers the request, whatever `declinedAt` says (connecting after a decline answers the request);
+ * else `declined` when `declinedAt` is set; else `pending`. `connections` are the recipient's OWN
  * connections of the request's integration and auth, reachable in the request's space. With no
  * manifest to judge them against (the integration is no longer usable here) nothing fulfils.
  */
@@ -99,20 +101,21 @@ export function recipientStatus(input: {
   setScopes: readonly string[];
   connections: readonly ConnectionHealth[];
 }): RecipientStatus {
-  if (input.declinedAt !== null) return "declined";
   const { manifest } = input;
-  if (manifest === null) return "pending";
-  const covered = input.connections.some(
-    (connection) =>
-      !connection.needsReconnection &&
-      missingScopesOfRequest({
-        manifest,
-        authKey: input.authKey,
-        setScopes: input.setScopes,
-        granted: connection.scopesGranted,
-      }).length === 0,
-  );
-  return covered ? "fulfilled" : "pending";
+  const covered =
+    manifest !== null &&
+    input.connections.some(
+      (connection) =>
+        !connection.needsReconnection &&
+        missingScopesOfRequest({
+          manifest,
+          authKey: input.authKey,
+          setScopes: input.setScopes,
+          granted: connection.scopesGranted,
+        }).length === 0,
+    );
+  if (covered) return "fulfilled";
+  return input.declinedAt !== null ? "declined" : "pending";
 }
 
 interface RequestView {
@@ -137,10 +140,14 @@ async function manifestOrNull(scope: SpaceScope, packageId: string) {
   }
 }
 
-/** Requests of the space with their recipients' derived state: four reads, whatever their number. */
+/**
+ * Requests of the space with their recipients' derived state: three reads for the page, plus one
+ * manifest load per distinct integration it holds.
+ */
 async function loadViews(
   scope: SpaceScope,
   filter: ViewFilter,
+  page: { limit: number; offset: number },
 ): Promise<{ views: RequestView[]; hasMore: boolean }> {
   const { orgId, spaceId } = scope;
   const rows = await db
@@ -183,10 +190,11 @@ async function loadViews(
       ),
     )
     .orderBy(desc(connectionRequests.createdAt), desc(connectionRequests.id))
-    .limit(REQUESTS_LISTED_MAX + 1);
-  const hasMore = rows.length > REQUESTS_LISTED_MAX;
-  const page = hasMore ? rows.slice(0, REQUESTS_LISTED_MAX) : rows;
-  if (page.length === 0) return { views: [], hasMore };
+    .limit(page.limit + 1)
+    .offset(page.offset);
+  const hasMore = rows.length > page.limit;
+  const pageRows = hasMore ? rows.slice(0, page.limit) : rows;
+  if (pageRows.length === 0) return { views: [], hasMore };
 
   const recipientRows = await db
     .select({
@@ -202,7 +210,7 @@ async function loadViews(
       and(
         inArray(
           connectionRequestRecipients.requestId,
-          page.map((r) => r.id),
+          pageRows.map((r) => r.id),
         ),
         filter.recipientUserId === undefined
           ? undefined
@@ -211,12 +219,11 @@ async function loadViews(
     )
     .orderBy(user.name, user.email);
 
-  const undeclinedUserIds = [
-    ...new Set(recipientRows.filter((r) => r.declinedAt === null).map((r) => r.userId)),
-  ];
-  const packageIds = [...new Set(page.map((r) => r.packageId))];
-  const connections =
-    undeclinedUserIds.length === 0
+  // A connection made after a decline answers the request, so every recipient's are read.
+  const recipientUserIds = [...new Set(recipientRows.map((r) => r.userId))];
+  const packageIds = [...new Set(pageRows.map((r) => r.packageId))];
+  const connectionRows =
+    recipientUserIds.length === 0
       ? []
       : await db
           .select({
@@ -230,18 +237,23 @@ async function loadViews(
           .where(
             and(
               inArray(integrationConnections.integrationId, packageIds),
-              ownUsableByAnyUserInSpace(spaceId, undeclinedUserIds),
+              ownUsableByAnyUserInSpace(spaceId, recipientUserIds),
             ),
           );
   const manifests = new Map(
     await Promise.all(packageIds.map(async (id) => [id, await manifestOrNull(scope, id)] as const)),
   );
 
-  const views = page.map((row): RequestView => {
+  const recipientsByRequest = Map.groupBy(recipientRows, (r) => r.requestId);
+  const connectionsByOwner = Map.groupBy(
+    connectionRows,
+    (c) => `${c.userId}|${c.integrationId}|${c.authKey}`,
+  );
+
+  const views = pageRows.map((row): RequestView => {
     const manifest = manifests.get(row.packageId) ?? null;
-    const recipients = recipientRows
-      .filter((r) => r.requestId === row.id)
-      .map((r): ConnectionRequestRecipientWire => ({
+    const recipients = (recipientsByRequest.get(row.id) ?? []).map(
+      (r): ConnectionRequestRecipientWire => ({
         user_id: r.userId,
         name: r.name,
         email: r.email,
@@ -250,15 +262,11 @@ async function loadViews(
           manifest,
           authKey: row.authKey,
           setScopes: row.scopeSetScopes,
-          connections: connections.filter(
-            (c) =>
-              c.userId === r.userId &&
-              c.integrationId === row.packageId &&
-              c.authKey === row.authKey,
-          ),
+          connections: connectionsByOwner.get(`${r.userId}|${row.packageId}|${row.authKey}`) ?? [],
         }),
         declined_at: toISO(r.declinedAt),
-      }));
+      }),
+    );
     return {
       integrationName: manifest?.display_name ?? row.packageId,
       wire: {
@@ -278,9 +286,13 @@ async function loadViews(
 
 export async function listConnectionRequests(
   scope: SpaceScope,
-  packageId?: string,
+  filter: { packageId?: string; limit: number; offset: number },
 ): Promise<{ data: ConnectionRequestWire[]; hasMore: boolean }> {
-  const { views, hasMore } = await loadViews(scope, { packageId });
+  const { views, hasMore } = await loadViews(
+    scope,
+    { packageId: filter.packageId },
+    { limit: filter.limit, offset: filter.offset },
+  );
   return { data: views.map((v) => v.wire), hasMore };
 }
 
@@ -289,8 +301,35 @@ export async function listReceivedConnectionRequests(
   scope: SpaceScope,
   userId: string,
 ): Promise<ConnectionRequestWire[]> {
-  const { views } = await loadViews(scope, { recipientUserId: userId });
+  const { views } = await loadViews(
+    scope,
+    { recipientUserId: userId },
+    { limit: RECEIVED_REQUESTS_MAX, offset: 0 },
+  );
   return views.map((v) => v.wire).filter((w) => w.recipients.every((r) => r.status === "pending"));
+}
+
+interface ConnectionRequestCandidate {
+  user_id: string;
+  name: string;
+  email: string;
+}
+
+/**
+ * The members a request can be addressed to: the holders of `integrations:connect` in the space.
+ * The one list, offered by the picker and enforced on create.
+ */
+export async function listConnectionRequestCandidates(
+  spaceId: string,
+): Promise<ConnectionRequestCandidate[]> {
+  const holderIds = await listSpacePermissionHolders(spaceId, "integrations", "connect");
+  if (holderIds.length === 0) return [];
+  const rows = await db
+    .select({ user_id: user.id, name: user.name, email: user.email })
+    .from(user)
+    .where(inArray(user.id, holderIds))
+    .orderBy(user.name, user.email);
+  return rows;
 }
 
 interface ConnectionRequestInput {
@@ -312,25 +351,23 @@ export async function createConnectionRequest(
   if (!manifest.auths?.[input.authKey]) {
     throw notFound(`Integration '${manifest.name}' has no auth '${input.authKey}'`);
   }
-  const [set] = isUuid(input.scopeSetId)
-    ? await db
-        .select({ id: integrationScopeSets.id })
-        .from(integrationScopeSets)
-        .where(
-          and(
-            eq(integrationScopeSets.id, input.scopeSetId),
-            eq(integrationScopeSets.orgId, orgId),
-            eq(integrationScopeSets.packageId, input.packageId),
-            eq(integrationScopeSets.authKey, input.authKey),
-          ),
-        )
-        .limit(1)
-    : [];
+  const [set] = await db
+    .select({ id: integrationScopeSets.id })
+    .from(integrationScopeSets)
+    .where(
+      and(
+        eq(integrationScopeSets.id, input.scopeSetId),
+        eq(integrationScopeSets.orgId, orgId),
+        eq(integrationScopeSets.packageId, input.packageId),
+        eq(integrationScopeSets.authKey, input.authKey),
+      ),
+    )
+    .limit(1);
   if (!set) throw notFound("Scope set not found");
 
   // One refusal for a stranger, a non-member and a member who cannot connect: the body does not
   // tell who belongs to the organization.
-  const holders = new Set(await listSpacePermissionHolders(spaceId, "integrations", "connect"));
+  const holders = new Set((await listConnectionRequestCandidates(spaceId)).map((m) => m.user_id));
   const refused = input.recipientUserIds.filter((id) => !holders.has(id));
   if (refused.length > 0) {
     throw validationFailed([
@@ -364,7 +401,7 @@ export async function createConnectionRequest(
 
   const {
     views: [view],
-  } = await loadViews(scope, { ids: [requestId] });
+  } = await loadViews(scope, { ids: [requestId] }, { limit: 1, offset: 0 });
   if (!view) throw notFound("Connection request not found");
   await notifyConnectionRequested({
     orgId,

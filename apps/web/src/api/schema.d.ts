@@ -1037,13 +1037,13 @@ export interface paths {
         };
         /**
          * List the connection requests of the space
-         * @description Newest first, at most 200. Each recipient's `status` is derived at read time. Requires `connection-requests:read` (space presets `admin` and `builder`), never granted to an API key.
+         * @description Newest first, paginated with `limit` (default 50, at most 200) and `offset`. Each recipient's `status` is derived at read time. Requires `connection-requests:read` (space presets `admin` and `builder`), never granted to an API key.
          */
         get: operations["listConnectionRequests"];
         put?: never;
         /**
          * Ask members to connect an integration
-         * @description Notifies every recipient that has not already connected. The integration must be placed in the space and the scope set must belong to this integration auth (404 otherwise). Each recipient must be a member holding `integrations:connect` in the space: a 400 on `recipient_user_ids` otherwise. Requires `connection-requests:write` (space presets `admin` and `builder`), never granted to an API key.
+         * @description Notifies every recipient that has not already connected. The integration must be placed in the space and the scope set must belong to this integration auth (404 otherwise). Each recipient must be a member holding `integrations:connect` in the space: a 400 on `recipient_user_ids` otherwise (`GET /api/connection-requests/recipients` lists them). Requires `connection-requests:write` (space presets `admin` and `builder`), never granted to an API key. Made from the dashboard, signed in as a person: any other credential is a 403 `dashboard_session_required`.
          */
         post: operations["createConnectionRequest"];
         delete?: never;
@@ -1072,6 +1072,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/connection-requests/recipients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the members a connection request can be addressed to
+         * @description The members holding `integrations:connect` in the space, ordered by name then email: exactly the recipients `createConnectionRequest` accepts. Requires `connection-requests:write` (space presets `admin` and `builder`), never granted to an API key.
+         */
+        get: operations["listConnectionRequestRecipients"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/connection-requests/{id}": {
         parameters: {
             query?: never;
@@ -1084,7 +1104,7 @@ export interface paths {
         post?: never;
         /**
          * Cancel a connection request
-         * @description Deletes the request and its notifications. Requires `connection-requests:write` (space presets `admin` and `builder`), never granted to an API key.
+         * @description Deletes the request and its notifications. Requires `connection-requests:write` (space presets `admin` and `builder`), never granted to an API key. Made from the dashboard, signed in as a person: any other credential is a 403 `dashboard_session_required`.
          */
         delete: operations["cancelConnectionRequest"];
         options?: never;
@@ -6956,13 +6976,19 @@ export interface components {
                 name: string;
                 email: string;
                 /**
-                 * @description `declined` once the recipient declined; else `fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists; else `pending`.
+                 * @description `fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists, even after a decline; else `declined` once the recipient declined; else `pending`.
                  * @enum {string}
                  */
                 status: "pending" | "fulfilled" | "declined";
                 /** Format: date-time */
                 declined_at: string | null;
             }[];
+        };
+        /** @description A member a connection request can be addressed to. */
+        ConnectionRequestCandidate: {
+            user_id: string;
+            name: string;
+            email: string;
         };
         ConnectionResolutionItem: components["schemas"]["ResolutionFieldError"] & {
             /** @enum {string} */
@@ -12219,6 +12245,9 @@ export interface operations {
     listConnectionRequests: {
         parameters: {
             query?: {
+                limit?: number;
+                /** @description Number of items to skip before the first returned item. A value that is not a non-negative integer is refused with 400 (`param: offset`). */
+                offset?: components["parameters"]["Offset"];
                 /** @description Only the requests of this integration (`@scope/name`). */
                 integration_package_id?: string;
             };
@@ -12329,6 +12358,41 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listConnectionRequestRecipients: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Members who can be asked */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        hasMore: boolean;
+                        data: components["schemas"]["ConnectionRequestCandidate"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };

@@ -34,6 +34,8 @@ const manifest = {
     },
     key: {
       type: "api_key",
+      // Scopes a non-oauth2 auth should never be asked for: only the type guard keeps them out.
+      required_scopes: ["read"],
       credentials: { schema: { type: "object", properties: { x: { type: "string" } } } },
       authorized_uris: ["https://api.example.com/**"],
       delivery,
@@ -104,18 +106,25 @@ describe("recipientStatus", () => {
     ).toBe("pending");
   });
 
-  it("is declined whatever they hold", () => {
+  it("is declined when they declined and no connection covers the request", () => {
+    expect(status({ declinedAt: new Date() })).toBe("declined");
+    expect(status({ declinedAt: new Date(), connections: [{ scopesGranted: ["read"] }] })).toBe(
+      "declined",
+    );
+  });
+
+  it("is fulfilled by a covering connection whatever the decline says", () => {
     expect(
       status({
         declinedAt: new Date(),
         connections: [{ scopesGranted: ["read", "write"] }],
       }),
-    ).toBe("declined");
+    ).toBe("fulfilled");
   });
 
-  it("is pending with no manifest to judge against", () => {
-    expect(status({ manifest: null, connections: [{ scopesGranted: ["read", "write"] }] })).toBe(
-      "pending",
-    );
+  it("is pending with no manifest to judge against, declined if they declined", () => {
+    const connections = [{ scopesGranted: ["read", "write"] }];
+    expect(status({ manifest: null, connections })).toBe("pending");
+    expect(status({ manifest: null, connections, declinedAt: new Date() })).toBe("declined");
   });
 });
