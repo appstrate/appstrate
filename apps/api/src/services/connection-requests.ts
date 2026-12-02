@@ -34,7 +34,7 @@ import {
   readConnectionRequestNotice,
 } from "./state/notifications.ts";
 
-/** The most requests one unpaginated read takes (`/received`, a set's re-notification), newest first. */
+/** The most requests one unpaginated read takes (`/received`, a set's re-notification, a connection's settling), newest first. */
 const RECEIVED_REQUESTS_MAX = 200;
 
 type RecipientStatus = "pending" | "fulfilled" | "declined" | "unavailable";
@@ -453,6 +453,46 @@ export async function renotifyScopeSetRequests(orgId: string, scopeSetId: string
       { limit: RECEIVED_REQUESTS_MAX, offset: 0 },
     );
     for (const view of views) await notifyPendingRecipients(scope, view);
+  }
+}
+
+/**
+ * A member connected an integration auth: the notices of the requests that connection fulfils for
+ * them are read. A request it leaves uncovered (fewer scopes than the set asks for) keeps asking.
+ */
+export async function settleFulfilledRequestNotices(params: {
+  orgId: string;
+  userId: string;
+  packageId: string;
+  authKey: string;
+}): Promise<void> {
+  const { orgId, userId, packageId, authKey } = params;
+  const spaces = await db
+    .selectDistinct({ spaceId: connectionRequests.spaceId })
+    .from(connectionRequests)
+    .innerJoin(
+      connectionRequestRecipients,
+      eq(connectionRequestRecipients.requestId, connectionRequests.id),
+    )
+    .where(
+      and(
+        eq(connectionRequests.orgId, orgId),
+        eq(connectionRequests.packageId, packageId),
+        eq(connectionRequests.authKey, authKey),
+        eq(connectionRequestRecipients.userId, userId),
+      ),
+    );
+  for (const { spaceId } of spaces) {
+    const { views } = await loadViews(
+      { orgId, spaceId },
+      { packageId, recipientUserId: userId },
+      { limit: RECEIVED_REQUESTS_MAX, offset: 0 },
+    );
+    for (const { wire } of views) {
+      if (wire.auth_key === authKey && wire.recipients[0]?.status === "fulfilled") {
+        await readConnectionRequestNotice(db, orgId, wire.id, userId);
+      }
+    }
   }
 }
 

@@ -401,6 +401,32 @@ describe("connection requests", () => {
     expect(rows.find((n) => n.recipientId === other.user.id)?.readAt).toBeNull();
   });
 
+  it("keeps the notice of a request the new connection leaves uncovered", async () => {
+    await create({});
+    const connect = (scopesGranted: string[]) =>
+      persistCredentialBundle(
+        {
+          kind: "insert",
+          scope: { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+          actor: { type: "user", id: operator.user.id },
+        },
+        {
+          credentials: { x: "secret" },
+          packageId: PACKAGE,
+          authKey: "google",
+          accountId: `acct-${crypto.randomUUID().slice(0, 8)}`,
+          scopesGranted,
+        },
+      );
+
+    // Fewer scopes than the set asks for.
+    await connect(["read"]);
+    expect((await notices())[0]?.readAt).toBeNull();
+
+    await connect(["read", "write"]);
+    expect((await notices())[0]?.readAt).not.toBeNull();
+  });
+
   it("does not count a colleague's shared connection, nor one in another space", async () => {
     await create({});
     const colleague = await memberContext(ctx, "member", "operator");

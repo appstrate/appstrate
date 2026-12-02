@@ -269,7 +269,7 @@ export async function deleteScopeSetRequestNotices(
     .where(connectionRequestNotices(orgId, { key: "scope_set_id", value: scopeSetId }));
 }
 
-/** The recipient answered (declined): their notice of the request stops asking. */
+/** The recipient answered (declined, or connected what it asks): their notice of the request stops asking. */
 export async function readConnectionRequestNotice(
   executor: DbOrTx,
   orgId: string,
@@ -280,32 +280,6 @@ export async function readConnectionRequestNotice(
     .update(notifications)
     .set({ readAt: sql`COALESCE(${notifications.readAt}, now())` })
     .where(connectionRequestNotices(orgId, { key: "request_id", value: requestId }, userId));
-}
-
-/**
- * The recipient connected the auth a request asked for: their notices about it stop asking. The
- * request's own state stays derived from what the connection grants.
- */
-export async function settleConnectionRequestNotices(params: {
-  orgId: string;
-  userId: string;
-  packageId: string;
-  authKey: string;
-}): Promise<void> {
-  await db
-    .update(notifications)
-    .set({ readAt: sql`now()` })
-    .where(
-      and(
-        eq(notifications.orgId, params.orgId),
-        eq(notifications.recipientType, "user"),
-        eq(notifications.recipientId, params.userId),
-        eq(notifications.type, "connection_requested"),
-        isNull(notifications.readAt),
-        sql`${notifications.payload}->>'packageId' = ${params.packageId}`,
-        sql`${notifications.payload}->>'auth_key' = ${params.authKey}`,
-      ),
-    );
 }
 
 // --- The feed ---
