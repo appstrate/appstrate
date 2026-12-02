@@ -69,9 +69,12 @@ function table({ loaded }: { loaded: boolean }): string {
     id: SPACE_ID,
   });
   try {
-    return render(<ClientsTable packageId={PACKAGE} authKey="primary" autoProvisioned />, {
-      queryClient: qc,
-    });
+    return render(
+      <ClientsTable packageId={PACKAGE} authKey="primary" autoProvisioned systemClients={[]} />,
+      {
+        queryClient: qc,
+      },
+    );
   } finally {
     orgSpy.mockRestore();
     spaceSpy.mockRestore();

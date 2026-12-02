@@ -6,9 +6,10 @@
  * with the auth's default client — the token request every later refresh sends — and persists an
  * ordinary oauth2 connection, or refuses before anything is stored.
  *
- * A Bun.serve stands in for the token endpoint and the userinfo endpoint; a public system client
- * (`token_endpoint_auth_method: "none"`) serves the auth, as for a mobile-app SSO, and a
- * confidential one (`client_secret_basic`) checks the other client authentication.
+ * A Bun.serve stands in for the token endpoint and the userinfo endpoint; an org adoption of a
+ * public platform client (`token_endpoint_auth_method: "none"`) serves the auth, as for a
+ * mobile-app SSO, and a confidential one (`client_secret_basic`) checks the other client
+ * authentication. A platform client is only used through an adopting row, which `seed` inserts.
  */
 
 import { readCredentialRevision } from "../../helpers/refresh-fixtures.ts";
@@ -49,6 +50,17 @@ const JWT_CLIENT = "@orga/oauth2-login-jwt";
 /** The auth whose grant names its refresh token from a field called `token`, and asks a scope. */
 const RENAMED_FIELD = "@orga/oauth2-login-renamed";
 const SYSTEM_CLIENT = "oauth2-login-sys";
+/** Platform client id adopted by each integration `seed` places (when the env declares one). */
+const SYSTEM_CLIENT_OF: Record<string, string> = {
+  [INTEGRATION]: SYSTEM_CLIENT,
+  [MISDIRECTED]: "oauth2-login-elsewhere-sys",
+  [BLOCKED]: "oauth2-login-blocked-sys",
+  [REQUIRES_EMAIL]: "oauth2-login-email-sys",
+  [ISSUER_BOUND]: "oauth2-login-issuer-sys",
+  [RENAMED_FIELD]: "oauth2-login-renamed-sys",
+  [JWT_CLIENT]: "oauth2-login-jwt-sys",
+  [CONFIDENTIAL]: "oauth2-login-basic-sys",
+};
 const PUBLIC_CLIENT_ID = "PUBLIC_MOBILE_CLIENT";
 
 interface Upstream {
@@ -171,18 +183,40 @@ describe("OAuth2Strategy — connect.login acquisition", () => {
   let upstream: Upstream;
   const strategy = new OAuth2Strategy();
 
+  /** The adopting row's id per integration: what a connection through it pins as `client_ref`. */
+  const adoptionIds = new Map<string, string>();
+
+  /** Place the integration, with an org-tier adoption of its platform client (no credential on it). */
   async function seed(draftManifest: Record<string, unknown>) {
+    const id = draftManifest.name as string;
     await seedPackage({
-      id: draftManifest.name as string,
+      id,
       orgId: ctx.orgId,
       type: "integration",
       source: "local",
       draftManifest,
     });
+    const systemClientRef = SYSTEM_CLIENT_OF[id];
+    if (systemClientRef === undefined) return;
+    const [row] = await db
+      .insert(integrationOauthClients)
+      .values({
+        orgId: ctx.orgId,
+        spaceId: null,
+        integrationId: id,
+        authKey: "primary",
+        clientId: "",
+        clientSecretEncrypted: "",
+        systemClientRef,
+        isDefault: true,
+      })
+      .returning({ id: integrationOauthClients.id });
+    adoptionIds.set(id, row!.id);
   }
 
   beforeEach(async () => {
     await truncateAll();
+    adoptionIds.clear();
     upstream = startUpstream();
     ctx = await createTestContext({ orgSlug: "orga" });
     actor = { type: "user", id: ctx.user.id };
@@ -281,7 +315,7 @@ describe("OAuth2Strategy — connect.login acquisition", () => {
     expect(creds.access_token).toBe("at-fresh");
     expect(creds.refresh_token).toBe("rt-rotated");
     expect(creds.token_type).toBe("Bearer");
-    expect(row.clientRef).toBe(SYSTEM_CLIENT);
+    expect(row.clientRef).toBe(adoptionIds.get(INTEGRATION)!);
     expect(row.needsReconnection).toBe(false);
     expect(row.expiresAt!.getTime()).toBeGreaterThan(Date.now() + 3500_000);
   });
@@ -438,7 +472,7 @@ describe("OAuth2Strategy — connect.login acquisition", () => {
     expect(upstream.lastTokenRequest()!.form.refresh_token).toBe("rt-resubmitted");
     const row = await storedRow(first.id);
     expect(decryptCredentialsToStringMap(row.credentialsEncrypted).refresh_token).toBe("rt-2");
-    expect(row.clientRef).toBe(SYSTEM_CLIENT);
+    expect(row.clientRef).toBe(adoptionIds.get(INTEGRATION)!);
   });
 
   it("refuses a reconnect whose userinfo read fails: the connection keeps its identity and tokens", async () => {

@@ -263,8 +263,7 @@ export async function bootCritical(): Promise<void> {
   );
   logger.info("System provider keys loaded");
 
-  // Load system integrations (auto-active policy + shared OAuth clients) from
-  // the SYSTEM_INTEGRATIONS env var
+  // Load the shared OAuth clients the deployment offers (SYSTEM_INTEGRATIONS)
   await bootStep("critical", "init-system-integrations", () => initSystemIntegrations());
 
   // Read the `.afps` archives off disk into the in-memory registry. Cheap

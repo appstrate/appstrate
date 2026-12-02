@@ -5,26 +5,30 @@ import { db } from "@appstrate/db/client";
 import { integrationOauthClients as clients } from "@appstrate/db/schema";
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import {
-  getDefaultSystemIntegrationClient,
   listSystemIntegrationClientsFor,
+  resolveSystemClientForAuth,
 } from "./integration-client-registry.ts";
 import {
   usesAutoProvisionedClient,
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
 
-/** Client tiers visible in these spaces, without reading any client secrets. */
-export function readOAuthClientRegistrations(
+/**
+ * Client tiers usable in these spaces, without reading any client secrets: an adoption of a
+ * platform client the deployment does not provide serves no connect, so it is left out.
+ */
+export async function readOAuthClientRegistrations(
   orgId: string,
   packageIds: string[],
   spaceIds: string[],
 ) {
-  return db
+  const rows = await db
     .selectDistinct({
       packageId: clients.integrationId,
       authKey: clients.authKey,
       spaceId: clients.spaceId,
       autoProvisioned: clients.autoProvisioned,
+      systemClientRef: clients.systemClientRef,
     })
     .from(clients)
     .where(
@@ -34,6 +38,11 @@ export function readOAuthClientRegistrations(
         or(isNull(clients.spaceId), inArray(clients.spaceId, spaceIds)),
       ),
     );
+  return rows.filter(
+    (r) =>
+      r.systemClientRef === null ||
+      resolveSystemClientForAuth(r.systemClientRef, r.packageId, r.authKey) !== null,
+  );
 }
 
 /**
@@ -49,12 +58,7 @@ export function reconnectMethods(
     const auths = new Map<string, Set<string | null>>();
     for (const [key, auth] of Object.entries(manifest.auths ?? {})) {
       const scopes = new Set<string | null>();
-      if (
-        auth.type !== "oauth2" ||
-        usesAutoProvisionedClient(manifest, auth) ||
-        getDefaultSystemIntegrationClient(packageId, key) !== null
-      )
-        scopes.add(null);
+      if (auth.type !== "oauth2" || usesAutoProvisionedClient(manifest, auth)) scopes.add(null);
       auths.set(key, scopes);
     }
     methods.set(packageId, auths);
@@ -68,7 +72,7 @@ export function reconnectMethods(
   };
 }
 
-/** What a connect of one auth can use: the three flags the integration sheet reports. */
+/** What a connect of one auth can use, and the platform clients an administrator may adopt for it. */
 export function authClientFlags(
   packageId: string,
   manifest: IntegrationManifest,
@@ -87,9 +91,15 @@ export function authClientFlags(
         r.authKey === authKey &&
         (autoProvisioned || !r.autoProvisioned),
     ),
-    // A shared platform client (SYSTEM_INTEGRATIONS) also serves connect.
-    has_system_client: listSystemIntegrationClientsFor(packageId, authKey).length > 0,
     client_auto_provisioned: autoProvisioned,
+    // Offered, not used: none serves a connect until a tier adopts it (it is then a registration).
+    system_clients: autoProvisioned
+      ? []
+      : listSystemIntegrationClientsFor(packageId, authKey).map((c) => ({
+          system_client_ref: c.id,
+          has_client_secret: c.clientSecret !== undefined,
+          token_endpoint_auth_method: c.tokenEndpointAuthMethod ?? null,
+        })),
   };
 }
 
@@ -103,5 +113,5 @@ export function isAuthConnectable(
 ): boolean {
   if (auth.type !== "oauth2") return true;
   const flags = authClientFlags(packageId, manifest, authKey, auth, registrations);
-  return flags.has_oauth_client || flags.has_system_client || flags.client_auto_provisioned;
+  return flags.has_oauth_client || flags.client_auto_provisioned;
 }

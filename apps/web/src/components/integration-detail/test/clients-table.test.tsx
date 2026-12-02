@@ -12,11 +12,25 @@ import type { IntegrationManifestAuth } from "../../../hooks/use-integrations.ts
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { OAuthClientRedirectFields } = await import("../clients-table.tsx");
+const { ClientOriginOptions } = await import("../client-origin-options.tsx");
 const { render } = await import("../../../test/render.tsx");
 const i18nModule = await import("../../../i18n.ts");
 
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
+
+function originOptions(refs: string[], value: "platform" | "own" = "platform") {
+  return render(
+    <ClientOriginOptions
+      authKey="primary"
+      value={value}
+      onValueChange={() => {}}
+      systemClientRefs={refs}
+      systemClientRef={refs[0] ?? ""}
+      onSystemClientRefChange={() => {}}
+    />,
+  );
+}
 
 const PLATFORM_REDIRECT_URI = "https://appstrate.example.test/api/integrations/callback";
 
@@ -49,5 +63,33 @@ describe("OAuth client modal redirect URI", () => {
   it("is absent for a connect.login auth", () => {
     const login = { request: { url: "https://idp.example.test/token" } };
     expect(redirectFields({ type: "oauth2", connect: { login } })).toBe("");
+  });
+});
+
+describe("OAuth client modal origin choice", () => {
+  it("shows no tiles when the platform offers no client", () => {
+    expect(originOptions([])).toBe("");
+  });
+
+  it("offers the platform tile and own tile, naming both costs of adopting", () => {
+    const html = originOptions(["sys_a"]);
+    expect(html).toContain("oauth-client-origin-platform-primary");
+    expect(html).toContain("oauth-client-origin-own-primary");
+    for (const key of ["platform.quota", "platform.consent"]) {
+      expect(html).toContain(
+        i18nModule.default.t(`integration.oauthClient.origin.${key}`, { ns: "settings" }),
+      );
+    }
+  });
+
+  it("shows no selector for a single platform client, one from two", () => {
+    expect(originOptions(["sys_a"])).not.toContain("oauth-client-system-ref-primary");
+    expect(originOptions(["sys_a", "sys_b"])).toContain("oauth-client-system-ref-primary");
+  });
+
+  it("hides the selector once the own client is chosen", () => {
+    expect(originOptions(["sys_a", "sys_b"], "own")).not.toContain(
+      "oauth-client-system-ref-primary",
+    );
   });
 });
