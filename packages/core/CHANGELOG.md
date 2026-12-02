@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `INLINE_MANIFEST_RULE` (`@appstrate/core/run-and-wait-client`) no longer gives `integrations_configuration["@appstrate/platform"] = { tools: [] }` as a recipe: it tells the composer to leave the platform out of both tables, and to list `log` whenever it selects other platform tools.
 - **BREAKING** — `default_scopes` is no longer part of the integration manifest; auths declare `required_scopes` instead (`@afps-spec/schema` `^0.14.0`).
 - **BREAKING** — `resolveScopeToolSelection` is removed from `@appstrate/core/integration`. The functions below resolve the selection themselves.
 - `requiredScopesForAgent` and `scopesContributedByTools` read an absent selection as the integration's `default_tools` and count `"*"` as every `tools_policy` entry. Neither function returns the auth's `required_scopes`: callers add them (`authRequiredScopes`) to the selected tools' scopes and the agent's `scopes`.

@@ -440,7 +440,7 @@ export async function recordDroppedIntegrations(
         ...(entry.connectionLabel !== undefined ? { connectionLabel: entry.connectionLabel } : {}),
       },
       // A chosen absence, not a failure to start.
-      code === "integration_unbound" ? "info" : "warn",
+      code === "integration_unbound" || entry.reason === "no_tools_selected" ? "info" : "warn",
     );
   }
 }

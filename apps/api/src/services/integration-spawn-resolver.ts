@@ -613,7 +613,9 @@ async function resolveOne(
 
   // AFPS §7.2 — an unauthenticated integration binds no connection: one spec, nothing injected.
   if (isUnauthenticatedIntegration(manifest)) {
-    if (!exposesTools) return { specs: [], drops: [], unavailable: [] };
+    // Declared and switched on, with an empty selection: nothing to spawn, and a marked absence —
+    // a run told to call one of its tools would otherwise look like one that never tried.
+    if (!exposesTools) return drop("no_tools_selected");
     return {
       specs: [
         {
@@ -629,7 +631,7 @@ async function resolveOne(
 
   if (!boundConnections) {
     // No verdict ⇔ the cascade judged it inert: no tool to expose, nothing to spawn.
-    if (!exposesTools) return { specs: [], drops: [], unavailable: [] };
+    if (!exposesTools) return drop("no_tools_selected");
     throw new Error(
       `integration '${integrationId}' exposes tools but the run's connection snapshot binds no connection to it`,
     );

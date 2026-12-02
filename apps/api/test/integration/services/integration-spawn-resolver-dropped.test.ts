@@ -274,6 +274,20 @@ describe("resolveIntegrationSpawns — dropped[] degradation marker", () => {
     expect(dropped).toEqual([]);
   });
 
+  it("reports `no_tools_selected` for an active integration whose selection is empty", async () => {
+    await seedIntegration();
+
+    const { specs, dropped } = await resolveIntegrationSpawns({
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      agentManifest: agentManifest({ tools: [] }),
+      resolvedConnections: null,
+    });
+
+    expect(specs).toHaveLength(0);
+    expect(dropped).toEqual([{ integrationId: INTEG, reason: "no_tools_selected" }]);
+  });
+
   it("reports `resolve_error` — never a live pick — when the snapshot has no entry for an integration that exposes tools", async () => {
     await seedIntegration();
     // A connection the actor COULD use: picking it here is exactly what the
@@ -378,6 +392,21 @@ describe("recordDroppedIntegrations — run_logs marker", () => {
     expect(second!.data!.reason).toBe("resolve_error");
     expect(second!.data!.detail).toBe("boom");
     expect(second!.message).toContain("boom");
+  });
+
+  it("writes a `no_tools_selected` drop at `info`: the manifest chose it", async () => {
+    const runId = await seedPendingRun();
+
+    await recordDroppedIntegrations({ orgId: ctx.orgId }, runId, [
+      { integrationId: INTEG, reason: "no_tools_selected" },
+    ]);
+
+    const [row] = await db
+      .select()
+      .from(runLogs)
+      .where(and(eq(runLogs.runId, runId), eq(runLogs.event, INTEGRATION_DROPPED_EVENT)));
+    expect(row!.level).toBe("info");
+    expect(row!.data!.reason).toBe("no_tools_selected");
   });
 
   it("words an `unbound` drop as a missing binding, at `info` only when a layer chose none", async () => {
