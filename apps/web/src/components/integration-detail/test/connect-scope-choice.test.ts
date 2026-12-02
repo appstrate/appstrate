@@ -161,8 +161,8 @@ describe("connectPopupInput", () => {
 
 describe("scope selection", () => {
   const START: ScopeSelection = { manual: ["read"], dropped: [], agents: [] };
-  const WRITER = { id: "@acme/writer", name: "Rédaction", scopes: ["read", "write"] };
-  const CLEANER = { id: "@acme/cleaner", name: "Ménage", scopes: ["write", "delete"] };
+  const WRITER = { id: "@acme/writer", scopes: ["read", "write"] };
+  const CLEANER = { id: "@acme/cleaner", scopes: ["write", "delete"] };
 
   it("ticks what a chosen agent needs, and unticks only what it alone brought on removal", () => {
     const withWriter = addAgent(START, WRITER);

@@ -4,7 +4,7 @@
  * The scope form of "+ Ajouter": one checklist in groups. The `required_scopes`
  * baseline is locked under "always requested", the scopes of the default tools
  * start ticked in their own group, the rest of the catalog follows. The agent
- * quick-fill view lists the space's agents as boxes naming what each needs or
+ * group lists the space's agents as boxes naming what each needs or
  * is missing, and says how the list loads or fails.
  */
 
@@ -14,7 +14,7 @@ import { installFakeStorage } from "../../../test/fake-storage.ts";
 import { render } from "../../../test/render.tsx";
 import type { IntegrationManifestView } from "../../../hooks/use-integrations.ts";
 import { ConnectScopesForm } from "../connect-scopes-dialog.tsx";
-import { AgentQuickFillList } from "../agent-quick-fill.tsx";
+import { AgentScopeList } from "../agent-scope-group.tsx";
 import { scopeChoiceFor } from "../connect-scope-choice.ts";
 
 await i18nReady;
@@ -107,8 +107,8 @@ describe("ConnectScopesForm", () => {
   });
 });
 
-describe("AgentQuickFillList", () => {
-  type Props = Parameters<typeof AgentQuickFillList>[0];
+describe("AgentScopeList", () => {
+  type Props = Parameters<typeof AgentScopeList>[0];
   const ROW: Props["rows"][number] = {
     id: "@acme/triage",
     name: "Tri",
@@ -120,7 +120,7 @@ describe("AgentQuickFillList", () => {
 
   function renderList(rows: Props["rows"] = [ROW], list: Partial<Props["list"]> = {}): string {
     return render(
-      <AgentQuickFillList
+      <AgentScopeList
         authKey="google"
         list={{ isLoading: false, error: null, ...list }}
         rows={rows}

@@ -38,7 +38,7 @@ export function scopeChoiceFor(auth: IntegrationManifestAuth | undefined): Scope
   return { baseline: required.filter((scope) => !implied.has(scope)), selectable };
 }
 
-/** The selectable scopes an agent's declaration needs on `authKey` (quick-fill); none if pinned to another auth. */
+/** The selectable scopes an agent's declaration needs on `authKey`; none if pinned to another auth. */
 export function agentScopes(
   choice: ScopeChoice,
   manifest: IntegrationManifestView,
@@ -60,7 +60,6 @@ export function agentScopes(
 /** An agent chosen in the dialog, with the selectable scopes it needs (`agentScopes`). */
 export interface SelectedAgent {
   id: string;
-  name: string;
   scopes: string[];
 }
 

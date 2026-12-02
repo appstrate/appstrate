@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { useQueries } from "@tanstack/react-query";
 import { TriangleAlert } from "lucide-react";
 import { packageSightPermissions } from "@appstrate/core/permissions";
-import type { ConsumingAgentSummary } from "@appstrate/shared-types";
 import { Separator } from "@appstrate/ui/components/separator";
 import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { useAgentsConsumingIntegration } from "../../hooks/use-integrations";
@@ -21,7 +20,9 @@ import {
   type ScopeSelection,
   type ScopeTarget,
 } from "./connect-scope-choice";
+import { scopeLabels } from "../integration-connect/scope-labels";
 import { TextSkeleton } from "../loading-skeletons";
+import { ScopeGroup } from "./scope-group";
 
 /** One agent of the list: what it needs on this auth once its declaration is read. */
 interface AgentRow {
@@ -40,15 +41,13 @@ interface AgentRow {
  * this auth, read from its `integrations_configuration`. Ticking one ticks those scopes;
  * unticking it unticks what it alone brought. The connection is not pinned to any of them.
  */
-export function AgentQuickFill({
+export function AgentScopeGroup({
   selection,
   onChange,
-  scopeLabel,
   ...target
 }: ScopeTarget & {
   selection: ScopeSelection;
   onChange: (update: (prev: ScopeSelection) => ScopeSelection) => void;
-  scopeLabel: (scope: string) => string;
 }) {
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
@@ -62,6 +61,7 @@ export function AgentQuickFill({
     ),
   });
 
+  const labels = (scopes: string[]) => scopeLabels(target.manifest, target.authKey, scopes);
   const scopesOf = (index: number): string[] | undefined => {
     const detail = details[index]?.data;
     if (!detail) return undefined;
@@ -71,38 +71,37 @@ export function AgentQuickFill({
 
   const rows = agents.map((a, index): AgentRow => {
     const chosen = selection.agents.find((s) => s.id === a.agent_package_id);
+    const scopes = scopesOf(index);
     return {
       id: a.agent_package_id,
       name: a.display_name,
-      needs: scopesOf(index)?.map(scopeLabel),
+      needs: scopes && labels(scopes),
       error: details[index]?.error ?? undefined,
       checked: chosen !== undefined,
-      missing: chosen ? missingScopes(selection, chosen).map(scopeLabel) : [],
+      missing: chosen ? labels(missingScopes(selection, chosen)) : [],
     };
   });
 
   return (
-    <AgentQuickFillList
+    <AgentScopeList
       authKey={target.authKey}
       list={list}
       rows={rows}
       onToggle={(id) => {
-        const index = agents.findIndex((a) => a.agent_package_id === id);
-        const scopes = scopesOf(index);
-        const agent: ConsumingAgentSummary | undefined = agents[index];
-        if (!agent || !scopes) return;
+        const scopes = scopesOf(agents.findIndex((a) => a.agent_package_id === id));
+        if (!scopes) return;
         onChange((prev) =>
           prev.agents.some((s) => s.id === id)
             ? removeAgent(prev, id)
-            : addAgent(prev, { id, name: agent.display_name, scopes }),
+            : addAgent(prev, { id, scopes }),
         );
       }}
     />
   );
 }
 
-/** The quick-fill's view: one checkbox per agent, saying what it needs or what it is missing. */
-export function AgentQuickFillList({
+/** The group's view: one checkbox per agent, saying what it needs or what it is missing. */
+export function AgentScopeList({
   authKey,
   list,
   rows,
@@ -120,10 +119,7 @@ export function AgentQuickFillList({
   return (
     <>
       <Separator />
-      <fieldset className="flex min-w-0 flex-col gap-2" data-testid={id}>
-        <legend className="mb-2 text-xs font-medium">
-          {t("integration.auth.scopeChoice.groupAgents")}
-        </legend>
+      <ScopeGroup legend={t("integration.auth.scopeChoice.groupAgents")} data-testid={id}>
         {list.isLoading ? (
           <TextSkeleton lines={2} />
         ) : list.error ? (
@@ -144,7 +140,7 @@ export function AgentQuickFillList({
             />
           ))
         )}
-      </fieldset>
+      </ScopeGroup>
     </>
   );
 }

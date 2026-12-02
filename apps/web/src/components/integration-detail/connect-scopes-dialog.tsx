@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { defaultConnectionScopes } from "@appstrate/core/integration";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { CheckboxField } from "@/components/app-ui/checkbox-field";
@@ -15,7 +15,8 @@ import {
   type ScopeSelection,
   type ScopeTarget,
 } from "./connect-scope-choice";
-import { AgentQuickFill } from "./agent-quick-fill";
+import { AgentScopeGroup } from "./agent-scope-group";
+import { ScopeGroup } from "./scope-group";
 
 /** The modal parameter of {@link ConnectScopesModal}: its value is the auth key. */
 export const CONNECT_SCOPES_PARAM = "connectScopes";
@@ -154,29 +155,7 @@ export function ConnectScopesForm({
           {t("integration.auth.scopeChoice.nothingRequested")}
         </p>
       )}
-      <AgentQuickFill
-        {...target}
-        selection={selection}
-        onChange={setSelection}
-        scopeLabel={(scope) => catalog.find((e) => e.value === scope)?.label ?? scope}
-      />
+      <AgentScopeGroup {...target} selection={selection} onChange={setSelection} />
     </form>
-  );
-}
-
-function ScopeGroup({
-  legend,
-  children,
-  ...props
-}: {
-  legend: string;
-  children: ReactNode;
-  "data-testid"?: string;
-}) {
-  return (
-    <fieldset className="flex min-w-0 flex-col gap-2" {...props}>
-      <legend className="mb-2 text-xs font-medium">{legend}</legend>
-      {children}
-    </fieldset>
   );
 }
