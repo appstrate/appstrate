@@ -32,9 +32,10 @@ export function createStepRedirect(state: {
 /**
  * What the creation step draws: `next` is the step after it (an organization
  * exists already), drawn as the form until the page has moved on. The
- * invitations are read for an account that arrived with no organization, and
- * stay drawn while a join completes: the organization a join adds opens the
- * app, not the next step.
+ * invitations are read for an account that arrived with no organization. A join
+ * adds one, which stops that read without dropping what it returned: the list
+ * stays drawn (`invitationCount` is tested before `hasOrg`) while the app opens,
+ * in place of the next step.
  */
 export function createStepView(state: {
   loading: boolean;

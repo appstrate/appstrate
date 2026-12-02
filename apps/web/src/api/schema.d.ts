@@ -2429,7 +2429,7 @@ export interface paths {
         };
         /**
          * List the pending invitations addressed to the caller
-         * @description The pending, unexpired organization invitations addressed to the caller's email, newest first, for an account that signed up without opening its invitation link. Only a **verified** email lists any: without the link, verification is the proof that the caller reads the invited mailbox. Each item carries the `token` that `POST /invite/{token}/accept` takes, and like that operation it answers the dashboard's cookie session only: every other credential is refused. **Does NOT require `X-Org-Id`**: the caller typically belongs to no organization yet.
+         * @description The pending, unexpired organization invitations addressed to the caller's email, newest first. Only a **verified** email lists any: without the invitation link, verification is the proof that the caller reads the invited mailbox. Each item carries the `token` that `POST /invite/{token}/accept` takes, so it answers a dashboard session only (any other credential: `403 dashboard_session_required`). **Does NOT require `X-Org-Id`**: the list belongs to the account and crosses organizations.
          */
         get: operations["listMyInvitations"];
         put?: never;

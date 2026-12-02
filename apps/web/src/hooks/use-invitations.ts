@@ -2,14 +2,14 @@
 
 import { useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { $api, client, type paths } from "../api/client";
+import i18n from "../i18n";
 import { useAuth } from "./use-auth";
 import { roleI18nKey } from "./use-permissions";
 import { orgStore } from "../stores/org-store";
-import { orgKeys } from "../lib/query-keys";
+import { invalidatePaths, orgKeys } from "../lib/query-keys";
 
 /** One item of `GET /api/me/invitations`. */
 export type PendingInvitation =
@@ -18,7 +18,8 @@ export type PendingInvitation =
 /**
  * The pending invitations addressed to the signed-in account, for the screens of
  * an account with no organization. Asked only for a verified address (the
- * server lists none otherwise) and never cached: each arrival reads them again.
+ * server lists none otherwise), never cached, and read again when the window
+ * comes back: an invitation is sent from somewhere else.
  */
 export function usePendingInvitations(enabled: boolean) {
   const { user } = useAuth();
@@ -30,34 +31,81 @@ export function usePendingInvitations(enabled: boolean) {
       enabled: enabled && !!user?.emailVerified,
       staleTime: 0,
       gcTime: 0,
+      refetchOnWindowFocus: true,
       select: (list) => list.data,
     },
   );
 }
 
-/** Join the organization of an invitation and open it; throws the refusal for the caller to show. */
-export function useAcceptInvitation() {
-  const { t } = useTranslation("settings");
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
+/**
+ * Join the organization of an invitation: it is in the org list when this
+ * resolves with its id (`useAutoSelect` picks from that list). Throws the refusal.
+ */
+async function joinOrganization(queryClient: QueryClient, token: string) {
+  const { data } = await client.POST("/invite/{token}/accept", { params: { path: { token } } });
+  await queryClient.invalidateQueries({ queryKey: orgKeys.all });
+  // An existing member keeps their role, whatever the invitation offered.
+  if (data && !data.created) {
+    toast.info(
+      i18n.t("invite.roleUnchanged", {
+        ns: "settings",
+        role: i18n.t(roleI18nKey(data.role), { ns: "settings" }),
+      }),
+    );
+  }
+  return data?.id;
+}
 
+/**
+ * A join asked from a list of invitations. A refusal is toasted like any failed
+ * mutation and usually means the invitation is gone, or was accepted from
+ * another window: the organizations are read again then, and the invitations
+ * after every outcome, the join staying in flight until they are.
+ */
+export function invitationJoinMutation(
+  queryClient: QueryClient,
+  onJoined: (orgId: string) => void,
+) {
+  return {
+    mutationFn: (token: string) => joinOrganization(queryClient, token),
+    onSuccess: (orgId: string | undefined) => {
+      if (orgId) onJoined(orgId);
+    },
+    onError: () => queryClient.invalidateQueries({ queryKey: orgKeys.all }),
+    onSettled: () => invalidatePaths(queryClient, ["/api/me/invitations"]),
+  };
+}
+
+/** One join at a time over a list of invitations: `joining` is the token in flight. */
+export function useInvitationJoin(onJoined: (orgId: string) => void) {
+  const { mutate, isPending, variables } = useMutation(
+    invitationJoinMutation(useQueryClient(), onJoined),
+  );
+  return { joining: isPending ? variables : null, join: mutate };
+}
+
+/** Open a joined organization from a screen outside the app's shell. */
+export function useOpenJoinedOrganization() {
+  const navigate = useNavigate();
   return useCallback(
-    async (token: string) => {
-      const { data } = await client.POST("/invite/{token}/accept", {
-        params: { path: { token } },
-      });
-      // Refetch orgs so the new org is in the cache BEFORE setId triggers useAutoSelect.
-      await queryClient.invalidateQueries({ queryKey: orgKeys.all });
-      if (data?.id) {
-        orgStore.getState().setId(data.id);
-      }
-      // An existing member keeps their role, whatever the invitation offered.
-      if (data && !data.created) {
-        toast.info(t("invite.roleUnchanged", { role: t(roleI18nKey(data.role)) }));
-      }
+    (orgId: string) => {
+      orgStore.getState().setId(orgId);
       // Replaces the screen that joined: going back must not offer the invitation again.
       navigate("/", { replace: true });
     },
-    [navigate, queryClient, t],
+    [navigate],
+  );
+}
+
+/** Join the organization of an invitation and open it; throws the refusal for the caller to show. */
+export function useAcceptInvitation() {
+  const queryClient = useQueryClient();
+  const open = useOpenJoinedOrganization();
+  return useCallback(
+    async (token: string) => {
+      const orgId = await joinOrganization(queryClient, token);
+      if (orgId) open(orgId);
+    },
+    [queryClient, open],
   );
 }

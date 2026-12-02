@@ -8,6 +8,7 @@ import { useWatch } from "react-hook-form";
 import { useAppForm } from "../../hooks/use-app-form";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
+import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { FieldError } from "@appstrate/ui/components/field";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { FormItem } from "@/components/app-ui/form-item";
@@ -21,7 +22,8 @@ import { toSlug, toLiveSlug } from "../../lib/strings";
 import { OnboardingLayout, useOnboardingNav } from "../../components/onboarding-layout";
 import { orgKeys } from "../../lib/query-keys";
 import { errorMessage, errorField } from "../../lib/mutation-error";
-import { TextSkeleton } from "../../components/loading-skeletons";
+import { Waiting } from "../../components/loading-skeletons";
+import { SkeletonLine } from "../../components/skeleton-line";
 import { RetryAlert } from "../../components/retry-alert";
 import { PendingInvitationList } from "./pending-invitations";
 
@@ -150,6 +152,7 @@ export function OnboardingCreateStep() {
         step="create"
         title={t("onboarding.invitationsTitle", { count: invitations.length })}
         subtitle={t("onboarding.invitationsSubtitle", { count: invitations.length })}
+        nav={false}
       >
         <PendingInvitationList
           invitations={invitations}
@@ -157,11 +160,23 @@ export function OnboardingCreateStep() {
         />
       </OnboardingLayout>
     );
-  // No heading yet: the step opens on the invitations or on the form, each under its own.
+  // The form's frame, which most accounts get. No heading yet: the step opens on
+  // the invitations or on the form, each under its own.
   if (view === "skeleton")
     return (
-      <OnboardingLayout step="create">
-        <TextSkeleton lines={3} className="py-4" />
+      <OnboardingLayout
+        step="create"
+        onNext={() => {}}
+        nextDisabled
+        nextLabel={t("common:btn.create")}
+      >
+        <Waiting className="flex flex-col gap-4">
+          <div className="flex flex-col gap-2">
+            <SkeletonLine className="w-12 text-sm leading-none font-medium" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+          <SkeletonLine className="w-56 text-sm" />
+        </Waiting>
       </OnboardingLayout>
     );
 
@@ -185,6 +200,7 @@ export function OnboardingCreateStep() {
           )}
           {createInstead && invitations.length > 0 && (
             <Alert
+              role="note"
               variant="info"
               size="sm"
               action={
@@ -194,7 +210,7 @@ export function OnboardingCreateStep() {
                   size="sm"
                   onClick={() => setCreateInstead(false)}
                 >
-                  {t("onboarding.invitationsNoticeView")}
+                  {t("onboarding.invitationsNoticeView", { count: invitations.length })}
                 </Button>
               }
             >

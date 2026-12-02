@@ -88,6 +88,8 @@ interface OnboardingLayoutProps {
   nextDisabled?: boolean;
   nextPending?: boolean;
   nextLabel?: string;
+  /** False where the step moves on from its own content (a list of invitations): no Back/Next row. */
+  nav?: boolean;
 }
 
 export function OnboardingLayout({
@@ -100,6 +102,7 @@ export function OnboardingLayout({
   nextDisabled = false,
   nextPending = false,
   nextLabel,
+  nav = true,
 }: OnboardingLayoutProps) {
   const { t } = useTranslation(["settings", "common"]);
   const { resolvedTheme } = useTheme();
@@ -167,24 +170,26 @@ export function OnboardingLayout({
 
         <div className="mb-6 max-h-[40dvh] overflow-y-auto">{children}</div>
 
-        <div className="border-border flex items-center gap-2 border-t pt-4">
-          {onBack ? (
-            <Button variant="ghost" size="sm" onClick={onBack}>
-              <ArrowLeft className="mr-1" />
-              {t("btn.back")}
-            </Button>
-          ) : (
-            <div />
-          )}
-          <div className="ml-auto flex items-center gap-2">
-            {onNext && (
-              <Button onClick={onNext} disabled={nextDisabled || nextPending}>
-                {nextPending ? t("onboarding.saving") : nextLabel || t("onboarding.next")}
-                {!nextPending && <ArrowRight className="ml-1" />}
+        {nav && (
+          <div className="border-border flex items-center gap-2 border-t pt-4">
+            {onBack ? (
+              <Button variant="ghost" size="sm" onClick={onBack}>
+                <ArrowLeft className="mr-1" />
+                {t("btn.back")}
               </Button>
+            ) : (
+              <div />
             )}
+            <div className="ml-auto flex items-center gap-2">
+              {onNext && (
+                <Button onClick={onNext} disabled={nextDisabled || nextPending}>
+                  {nextPending ? t("onboarding.saving") : nextLabel || t("onboarding.next")}
+                  {!nextPending && <ArrowRight className="ml-1" />}
+                </Button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

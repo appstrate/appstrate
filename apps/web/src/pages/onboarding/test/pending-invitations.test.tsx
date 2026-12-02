@@ -33,24 +33,26 @@ const INVITATION: PendingInvitation = {
   inviter_name: "Ada Lovelace",
 };
 
+const INVITATIONS_KEY = ["get", "/api/me/invitations", {}];
+
 /**
  * The page of a signed-in account with no organization, its invitations already
- * read (`undefined`: not read yet). A static render reads each store's INITIAL
- * state, hence the spy.
+ * read (`undefined`: not read yet, `"refused"`: the read failed). A static
+ * render reads each store's INITIAL state, hence the spy.
  */
 function page(
   node: React.ReactElement,
-  invitations: PendingInvitation[] | undefined,
+  invitations: PendingInvitation[] | "refused" | undefined,
   account: { emailVerified?: boolean; canCreateOrg?: boolean } = {},
 ): string {
-  const qc = new QueryClient();
+  // A static render never fetches: a failed read stays failed instead of reading as pending.
+  const qc = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
   qc.setQueryData(["orgs"], []);
-  if (invitations) {
-    qc.setQueryData(["get", "/api/me/invitations", {}], {
-      object: "list",
-      data: invitations,
-      hasMore: false,
-    });
+  if (invitations === "refused") {
+    const query = qc.getQueryCache().build(qc, { queryKey: INVITATIONS_KEY });
+    query.setState({ ...query.state, status: "error", error: new Error("offline") });
+  } else if (invitations) {
+    qc.setQueryData(INVITATIONS_KEY, { object: "list", data: invitations, hasMore: false });
   }
   const spy = spyOn(authStore, "getInitialState").mockReturnValue({
     user: {
@@ -83,12 +85,14 @@ describe("org creation step of an account with no organization", () => {
     // The organization is drawn as everywhere else: its own icon.
     expect(html).toContain("🚀");
     expect(html).toContain(settingsFr["orgSettings.roleMember"]);
-    expect(html).toContain("Invitation de Ada Lovelace");
+    expect(html).toContain("Ada Lovelace vous invite");
     expect(html).toContain('aria-label="Rejoindre Acme"');
     expect(html).toContain(settingsFr["onboarding.invitationsCreateOwn"]);
     expect(html).not.toContain(settingsFr["onboarding.createTitle"]);
-    // Inside the onboarding frame, as the skeleton before it and the form after it.
+    // Inside the onboarding frame, as the skeleton before it and the form after it,
+    // without the frame's Back/Next row: the list is what moves on.
     expect(html).toContain("Étape 1 sur");
+    expect(html).not.toContain("border-t pt-4");
   });
 
   it("counts several invitations and names no inviter it does not know", () => {
@@ -104,7 +108,7 @@ describe("org creation step of an account with no organization", () => {
 
     expect(html).toContain("Vous avez 2 invitations en attente");
     expect(html).toContain("Globex");
-    expect(html.match(/Invitation de /g)).toHaveLength(1);
+    expect(html.match(/ vous invite/g)).toHaveLength(1);
   });
 
   it("shows the form when no invitation is pending", () => {
@@ -123,6 +127,17 @@ describe("org creation step of an account with no organization", () => {
     // Neither heading is known yet: none is drawn from a default.
     expect(html).not.toContain(settingsFr["onboarding.createTitle"]);
     expect(html).toContain("Étape 1 sur");
+    // The form's frame: its field as a box, its « Créer » not yet usable.
+    expect(html).toContain("h-10 w-full");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Créer/);
+  });
+
+  it("shows the form when the invitations cannot be read, and says so with a way to retry", () => {
+    const html = page(<OnboardingCreateStep />, "refused");
+
+    expect(html).toContain('id="org-name"');
+    expect(html).toContain(settingsFr["onboarding.invitationsLoadError"]);
+    expect(html).toContain("Réessayer");
   });
 
   it("shows the form at once to an unverified address, whose invitations are not read", () => {
@@ -151,6 +166,14 @@ describe("waiting screen of a closed instance", () => {
     expect(html).not.toContain(settingsFr["onboarding.waitingTitle"]);
     expect(html).toContain("new@example.test");
     expect(html).toContain(settingsFr["onboarding.logout"]);
+  });
+
+  it("keeps waiting when the invitations cannot be read, and says so with a way to retry", () => {
+    const html = page(<OnboardingWaitingStep />, "refused", { canCreateOrg: false });
+
+    expect(html).toContain(settingsFr["onboarding.waitingTitle"]);
+    expect(html).toContain(settingsFr["onboarding.invitationsLoadError"]);
+    expect(html).toContain("Réessayer");
   });
 
   it("keeps waiting when no invitation is pending", () => {

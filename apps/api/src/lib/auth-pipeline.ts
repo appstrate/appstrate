@@ -553,8 +553,8 @@ function skipOrgContext(path: string): boolean {
   // resolved. Other `/api/me/*` routes (e.g. `/api/me/integration-pins`) DO
   // require org context and are intentionally not listed here.
   if (path === "/api/me/orgs" || path === "/api/me/orgs/") return true;
-  // `/api/me/invitations` lists what the caller may join: they typically
-  // belong to no organization yet, so there is no `X-Org-Id` to send.
+  // `/api/me/invitations` lists what the caller may join: it belongs to the
+  // account and crosses organizations, so no `X-Org-Id` selects it.
   if (path === "/api/me/invitations" || path === "/api/me/invitations/") return true;
   // `/api/me/connections` is the unified user-scope connection view: it
   // crosses orgs/spaces by design, so requiring `X-Org-Id` would be
