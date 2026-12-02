@@ -7,17 +7,16 @@
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0063-rename-default-scopes.ts [--apply]
  *
- * Run in the release window, before the app serves traffic (backup first). Nothing reads
- * `default_scopes`: until the script runs, a connection on such an auth is requested without the
- * scopes the field listed, and the next save of the draft is refused (`findRetiredDefaultScopes`).
- * Dry run by default (rolled back); `--apply` commits. One transaction. Targets `DATABASE_URL` or
+ * Run in the release window, before the app starts (backup first): the release refuses to boot
+ * while a row remains (`PENDING_DATA_SCRIPTS`). Nothing reads `default_scopes`, so a connection on
+ * such an auth would be requested without the scopes the field listed, and the next save of the
+ * draft is refused (`findRetiredDefaultScopes`). Dry run by default (rolled back); `--apply` commits. One transaction. Targets `DATABASE_URL` or
  * `PGLITE_DATA_DIR`, exits 2 with neither (`lib/database-target.ts`).
  *
  * In `packages.draft_manifest` and `package_versions.manifest` of every integration that is not a
  * system package (the image ships those already migrated), each auth carrying `default_scopes`
- * loses the key and gains `required_scopes` with the same list, so every connection keeps
- * requesting exactly what it requested. An auth that already declares `required_scopes` keeps it,
- * and an empty `default_scopes` is dropped. A rewritten draft's `lock_version` is incremented, as
+ * loses the key and gains `required_scopes` with the same list, so a connection requested for no
+ * agent keeps asking for what it asked. An empty `default_scopes` is dropped. A rewritten draft's `lock_version` is incremented, as
  * every draft write does, so an editor tab opened before the window is refused instead of writing
  * the old manifest back.
  *
@@ -59,11 +58,10 @@ const carriesDefaultScopes = (m: string): string =>
      SELECT 1 FROM jsonb_each(${m} -> 'auths') AS a(key, auth)
       WHERE jsonb_typeof(auth) = 'object' AND auth ? 'default_scopes'))`;
 
-/** One auth without `default_scopes`, its list moved to `required_scopes` unless that is declared. */
+/** One auth without `default_scopes`, its list moved to `required_scopes`. */
 const RENAMED_AUTH = `CASE
     WHEN jsonb_typeof(auth) <> 'object' OR NOT auth ? 'default_scopes' THEN auth
-    WHEN auth ? 'required_scopes'
-      OR jsonb_typeof(auth -> 'default_scopes') <> 'array'
+    WHEN jsonb_typeof(auth -> 'default_scopes') <> 'array'
       OR jsonb_array_length(auth -> 'default_scopes') = 0 THEN auth - 'default_scopes'
     ELSE (auth - 'default_scopes') || jsonb_build_object('required_scopes', auth -> 'default_scopes')
   END`;

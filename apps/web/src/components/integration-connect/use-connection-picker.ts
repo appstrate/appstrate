@@ -22,7 +22,6 @@ import { scopeLabels } from "./scope-labels";
 import {
   MAX_CONNECTIONS_PER_INTEGRATION,
   requiredScopesForAgent,
-  resolveEffectiveToolSelection,
 } from "@appstrate/core/integration";
 import {
   type ConnectionSet,
@@ -144,9 +143,8 @@ export function useConnectionPicker(
   const authKeys = Object.keys(auths).filter(
     (k) => connectable.has(k) && (requiredAuthKey === null || k === requiredAuthKey),
   );
-  const scopeTools = resolveEffectiveToolSelection(agentTools, manifest);
   const requiredScopesFor = (authKey: string) =>
-    requiredScopesForAgent({ manifest, authKey, agentTools: scopeTools, agentScopes });
+    requiredScopesForAgent({ manifest, authKey, agentTools, agentScopes });
 
   // `required` is unknown before the entry: "no connection" must not be offered for a required one.
   if (isPending || !entry) return null;
@@ -330,7 +328,7 @@ export function useConnectionPicker(
     const settled = await openPopup({
       packageId: integrationId,
       authKey,
-      ...(scopes.length ? { scopes } : {}),
+      scopes,
       forceAccountSelect: true,
     });
     // A settled popup has refetched the verdict: read it, never ask again.

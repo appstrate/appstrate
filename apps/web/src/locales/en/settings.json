@@ -827,7 +827,6 @@
   "integration.auth.scopeChoice.forAgentPlaceholder": "Tick an agent's permissions…",
   "integration.auth.scopeChoice.nothingToAdd": "Nothing to add for this agent.",
   "integration.auth.scopeChoice.extra": "Additional permissions",
-  "integration.auth.scopeChoice.defaultsOnly": "Nothing ticked: the connection also gets those of the integration's default tools ({{scopes}}).",
   "integration.auth.scopeChoice.baselineOnly": "Nothing ticked: the connection gets only the always-requested ones.",
   "integration.admin.access.title": "Connection management",
   "integration.connection.replace": "Create a replacement connection",

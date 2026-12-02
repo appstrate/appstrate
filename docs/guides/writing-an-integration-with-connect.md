@@ -383,7 +383,7 @@ The scopes of a connection are the auth's `required_scopes` ∪ the scopes of th
 selected tools (`tools_policy[t].required_scopes[authKey]`, `api_call` included)
 ∪ the agent's own `scopes`. The selection counts however it is written: a list,
 the `default_tools` an agent inherits, or `tools: "*"` (every `tools_policy`
-entry). A new connection requested with no scopes gets `required_scopes` ∪ the
+entry). A new connection whose kickoff sends no `scopes` gets `required_scopes` ∪ the
 scopes of the integration's `default_tools`; a reconnect keeps what the
 connection already holds. An existing connection is never widened
 on its own when an agent asks for more: the run answers `insufficient_scopes`, and
@@ -943,7 +943,7 @@ OPTIONAL tool selection an agent inherits when it declares the integration witho
   starts without the integration.
 - A declared default is what an agent that chooses nothing can call. List what such an
   agent should have, and declare each tool's scopes in `tools_policy`: a new connection
-  made with no scopes requests the auth's `required_scopes` plus the scopes of the
+  whose kickoff sends no `scopes` requests the auth's `required_scopes` plus the scopes of the
   default tools, so it can serve every default tool.
 - An entry the platform judges unexposed is refused when the manifest is written
   (`400 validation_failed`, carrying an `invalid_manifest` error on

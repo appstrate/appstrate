@@ -489,7 +489,7 @@ export const schemas = {
         type: "array",
         items: { type: "string" },
         description:
-          "Populated on `not_connected`, `auth_key_mismatch` and `insufficient_scopes` (never on `needs_reconnection`, whose reconnect re-consents what the connection holds plus the auth's manifest `required_scopes`). OAuth scopes the run's selected tools require on `auth_key`. Forward as `scopes` when starting a new connection so the consent covers them.",
+          "Populated on `not_connected`, `auth_key_mismatch` and `insufficient_scopes` (never on `needs_reconnection`, whose reconnect re-consents what the connection holds plus the auth's manifest `required_scopes`). OAuth scopes the run's selected tools require on `auth_key`, empty when they require none. Forward as `scopes`, the empty list included, when starting a new connection so the consent covers them and no more.",
       },
       auth_key: {
         type: "string",

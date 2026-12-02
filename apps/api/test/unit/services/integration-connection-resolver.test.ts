@@ -2172,7 +2172,7 @@ describe("resolveConnections — connect-flow relay (auth_key + requiredScopes)"
     expect(err.requiredScopes).toBeUndefined();
   });
 
-  it("not_connected emits auth_key but omits requiredScopes when the selection needs no scopes", () => {
+  it("not_connected emits auth_key and an empty requiredScopes when the selection needs no scopes", () => {
     const result = resolveConnections({
       requirements: [requiredReq(scopedManifest(), [], [])],
       accessibleConnections: [],
@@ -2183,7 +2183,8 @@ describe("resolveConnections — connect-flow relay (auth_key + requiredScopes)"
     const err = result.errors[0]!;
     expect(err.code).toBe("not_connected");
     expect(err.authKey).toBe("oauth");
-    expect(err.requiredScopes).toBeUndefined();
+    // Empty, not absent: forwarded, it keeps the consent to the auth's required scopes.
+    expect(err.requiredScopes).toEqual([]);
   });
 
   it("not_connected on an api_key-only integration names that auth, with no scopes", () => {
@@ -2627,6 +2628,7 @@ describe("resolveConnections — auth_serves_no_selected_tool", () => {
         integrationId: INTEG,
         code: "not_connected",
         authKey: "oauth",
+        requiredScopes: [],
         message: `Integration '${INTEG}' has no connection accessible to this actor on an auth that exposes the agent's selected tools; the run proceeds without it.`,
       },
     ]);

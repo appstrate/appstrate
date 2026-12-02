@@ -108,8 +108,16 @@ describe("agentScopes", () => {
 describe("connectPopupInput", () => {
   const target = { packageId: "@acme/gmail", authKey: "google", choice: choice() };
 
-  it("sends no scopes when nothing is ticked: the baseline alone", () => {
+  it("sends an empty list when nothing is ticked: the baseline alone", () => {
     expect(connectPopupInput(target, [], false)).toEqual({
+      packageId: "@acme/gmail",
+      authKey: "google",
+      scopes: [],
+    });
+  });
+
+  it("sends no scopes without a choice: the integration's default connection", () => {
+    expect(connectPopupInput({ ...target, choice: null }, [], false)).toEqual({
       packageId: "@acme/gmail",
       authKey: "google",
     });

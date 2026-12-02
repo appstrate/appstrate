@@ -122,6 +122,7 @@ describe("IntegrationToolPicker — inferred scopes", () => {
           },
         },
         ...(defaultTools !== undefined ? { default_tools: defaultTools } : {}),
+        tools_policy: { search: { required_scopes: { primary: ["search.read"] } } },
       },
       allow_undeclared_tools: true,
       tool_catalog: [{ name: "search", policy: { required_scopes: { primary: ["search.read"] } } }],

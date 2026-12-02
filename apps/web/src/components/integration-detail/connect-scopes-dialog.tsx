@@ -66,12 +66,12 @@ export function ConnectScopesForm({
   ...target
 }: ScopeTarget & { formId: string; onSubmit: (ticked: string[]) => void }) {
   const { t } = useTranslation("settings");
-  const [ticked, setTicked] = useState<string[]>([]);
   const { choice } = target;
-  // What an unticked connect gets beyond the baseline: the scopes of the integration's default tools.
-  const defaultToolScopes = defaultConnectionScopes(target.manifest, target.authKey).filter((s) =>
-    choice.selectable.some((entry) => entry.value === s),
-  );
+  // Starts on the integration's default connection: the scopes its default tools require.
+  const [ticked, setTicked] = useState<string[]>(() => {
+    const defaults = defaultConnectionScopes(target.manifest, target.authKey);
+    return choice.selectable.map((entry) => entry.value).filter((s) => defaults.includes(s));
+  });
   const toggle = (value: string) => setTicked((prev) => toggleValue(prev, value));
 
   return (
@@ -117,14 +117,8 @@ export function ConnectScopesForm({
           );
         })}
         {ticked.length === 0 && (
-          <p className="text-muted-foreground text-xs" data-testid={`${formId}-defaults-only`}>
-            {defaultToolScopes.length > 0
-              ? t("integration.auth.scopeChoice.defaultsOnly", {
-                  scopes: scopeLabels(target.manifest, target.authKey, defaultToolScopes).join(
-                    ", ",
-                  ),
-                })
-              : t("integration.auth.scopeChoice.baselineOnly")}
+          <p className="text-muted-foreground text-xs" data-testid={`${formId}-baseline-only`}>
+            {t("integration.auth.scopeChoice.baselineOnly")}
           </p>
         )}
       </fieldset>

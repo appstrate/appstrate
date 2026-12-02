@@ -23,7 +23,7 @@ import {
   expandScopesGranted,
   getApiCallConfigs,
   readDefaultTools,
-  resolveEffectiveToolSelection,
+  scopesContributedByTools,
 } from "@appstrate/core/integration";
 import {
   isApiCallToolSelectionEnabled,
@@ -189,15 +189,18 @@ function IntegrationToolPanel({ packageId, spaceId, entry, onChange }: Integrati
   // Mirrors `selectsNoCallableTool` on the API side: the whole selection, api_call rows included.
   const selectsNothing = !wildcardSelected && arrayTools.length === 0;
 
-  // Inferred OAuth scopes: the union of `required_scopes` of the effective tool selection, inherited
-  // `default_tools` included (the server's rule). The map keeps attribution for "required by: …".
-  // Under the wildcard every `tools_policy` entry counts.
-  const catalogByName = new Map(fullCatalog.map((t) => [t.name, t]));
+  // Inferred OAuth scopes, each with the tools that require it ("required by: …"): what
+  // `scopesContributedByTools` infers from the effective selection, asked one tool at a time. Under
+  // the wildcard every `tools_policy` entry counts.
   const inferredScopes = new Map<string, string[]>();
-  const scopeTools = resolveEffectiveToolSelection(entry.tools, detail.manifest) ?? [];
-  for (const toolName of scopeTools === "*" ? catalogByName.keys() : scopeTools) {
-    const meta = catalogByName.get(toolName);
-    for (const scope of Object.values(meta?.policy?.required_scopes ?? {}).flat()) {
+  const scopeTools = wildcardSelected
+    ? Object.keys(detail.manifest.tools_policy ?? {})
+    : arrayTools;
+  for (const toolName of scopeTools) {
+    const scopes = authEntries.flatMap(([authKey]) =>
+      scopesContributedByTools({ manifest: detail.manifest, authKey, agentTools: [toolName] }),
+    );
+    for (const scope of scopes) {
       const existing = inferredScopes.get(scope) ?? [];
       if (!existing.includes(toolName)) existing.push(toolName);
       inferredScopes.set(scope, existing);

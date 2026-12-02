@@ -55,7 +55,7 @@ export function useHostedConnectPopup() {
               ? { headers: { "X-Org-Id": input.space.orgId, "X-Space-Id": input.space.spaceId } }
               : {}),
             body: {
-              scopes: input.scopes ?? [],
+              ...(input.scopes ? { scopes: input.scopes } : {}),
               ...(input.forceAccountSelect ? { force_account_select: true } : {}),
               ...(input.connectionId ? { connection_id: input.connectionId } : {}),
             },

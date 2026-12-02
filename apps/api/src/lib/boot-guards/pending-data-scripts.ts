@@ -193,6 +193,38 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "and add the drizzle migration that makes both `config_id` columns NOT NULL and drops " +
       "`model_provider_credentials.base_url_override`, `org_models.provider_id` and `org_models.credential_id`.",
   },
+  {
+    script: "scripts/migration/0063-rename-default-scopes.ts",
+    // No migration opens this window, the release does: `0121` is the newest one it applies.
+    after: "0121",
+    // EXACTLY what `0063` rewrites: a draft or a published manifest of an organization integration
+    // with an auth carrying `default_scopes`.
+    pending: (database) =>
+      count(
+        database,
+        sql`
+      WITH manifests AS (
+        SELECT id AS package_id, draft_manifest AS manifest FROM packages
+        UNION ALL
+        SELECT package_id, manifest FROM package_versions
+      )
+      SELECT count(*)::int AS pending
+      FROM manifests m
+      JOIN packages p ON p.id = m.package_id
+      WHERE p.type = 'integration' AND p.source <> 'system'
+        AND jsonb_typeof(m.manifest -> 'auths') = 'object'
+        AND EXISTS (
+          SELECT 1 FROM jsonb_each(m.manifest -> 'auths') AS a(key, auth)
+          WHERE jsonb_typeof(auth) = 'object' AND auth ? 'default_scopes')
+    `,
+      ),
+    consequence:
+      "Integration scopes not renamed: organization integration manifests still declare " +
+      "`auths.<key>.default_scopes` (`0063` not run). Nothing reads that field, so every new " +
+      "connection on such an auth is requested without the scopes it lists, and saving such a " +
+      "draft is refused.",
+    removeWhen: "the release after the one that ships `0063`: delete this entry and its test case.",
+  },
 ];
 
 function commandFor(script: string, embeddedDataDir: string | null): string {

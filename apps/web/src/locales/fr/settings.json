@@ -828,7 +828,6 @@
   "integration.auth.scopeChoice.forAgentPlaceholder": "Cocher les permissions d'un agent…",
   "integration.auth.scopeChoice.nothingToAdd": "Rien à ajouter pour cet agent.",
   "integration.auth.scopeChoice.extra": "Permissions supplémentaires",
-  "integration.auth.scopeChoice.defaultsOnly": "Aucune permission cochée : la connexion reçoit aussi celles des outils par défaut de l'intégration ({{scopes}}).",
   "integration.auth.scopeChoice.baselineOnly": "Aucune permission cochée : la connexion reçoit seulement celles toujours demandées.",
   "integration.admin.access.title": "Gestion des connexions",
   "integration.connection.replace": "Créer une connexion de remplacement",

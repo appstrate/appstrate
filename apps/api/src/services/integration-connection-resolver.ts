@@ -755,8 +755,11 @@ type ConnectTargetArgs = Pick<ResolveOneArgs, "manifest" | "auth" | "agentTools"
 function connectTarget(args: ConnectTargetArgs): { authKey?: string; requiredScopes?: string[] } {
   const authKey = connectTargetAuthKey(args);
   if (authKey === null) return {};
-  const requiredScopes = oauthScopesForAuth(args, authKey);
-  return requiredScopes.length > 0 ? { authKey, requiredScopes } : { authKey };
+  // An oauth2 auth always names its scopes, `[]` included: a kickoff sent none requests the
+  // integration's default connection instead.
+  return args.manifest.auths?.[authKey]?.type === "oauth2"
+    ? { authKey, requiredScopes: oauthScopesForAuth(args, authKey) }
+    : { authKey };
 }
 
 /** The rows a requirement may bind or offer — the 409's candidates and the picker's alike. */
@@ -899,7 +902,7 @@ function checkHealth(
       ...(!identified && { remedy: connectionRemedy(source, false) }),
       // Identifies the failing binding. Forward the id to reconnect only for a verifiable account.
       connectionId: conn.id,
-      // No `requiredScopes`: the reconnect re-consents what the row holds plus the auth's own,
+      // No `requiredScopes`: the reconnect re-consents what the row holds plus the auth's `required_scopes`,
       // adding no agent's scopes; a row still short afterwards answers `insufficient_scopes`.
       ...(authKey !== null ? { authKey } : {}),
       ownedByActor,
@@ -1175,9 +1178,7 @@ export function translateResolutionError(e: ResolutionItem): ResolutionFieldErro
     ...(connectFlowCodes.has(e.code)
       ? {
           ...(e.authKey ? { auth_key: e.authKey } : {}),
-          ...(e.requiredScopes && e.requiredScopes.length > 0
-            ? { required_scopes: e.requiredScopes }
-            : {}),
+          ...(e.requiredScopes ? { required_scopes: e.requiredScopes } : {}),
         }
       : {}),
     ...(e.code === "insufficient_scopes"

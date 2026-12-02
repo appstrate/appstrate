@@ -12,6 +12,7 @@ import { packages, packageVersions } from "@appstrate/db/schema";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedPackage, seedPackageVersion } from "../../helpers/seed.ts";
 import { createTestContext } from "../../helpers/auth.ts";
+import { PENDING_DATA_SCRIPTS } from "../../../src/lib/boot-guards/pending-data-scripts.ts";
 import {
   parseArguments,
   runRenameDefaultScopes,
@@ -53,6 +54,10 @@ async function storedOf(id: string): Promise<{ draft: Manifest; version: Manifes
 
 const run = (apply: boolean) => runRenameDefaultScopes({ apply, out: () => {} });
 
+/** The boot guard's own count of what the script has left to do. */
+const pending = () =>
+  PENDING_DATA_SCRIPTS.find((entry) => entry.script.includes("/0063-"))!.pending(db);
+
 describe("0063 — default_scopes becomes required_scopes", () => {
   beforeEach(async () => {
     await truncateAll();
@@ -69,9 +74,12 @@ describe("0063 — default_scopes becomes required_scopes", () => {
       }),
     );
     const before = await storedOf(id);
+    // The guard counts the draft and the published version.
+    expect(await pending()).toBe(2);
 
     const result = await run(true);
 
+    expect(await pending()).toBe(0);
     const after = await storedOf(id);
     const expected = {
       oauth: { type: "oauth2", required_scopes: ["openid", "read"], issuer: "https://idp.test" },
@@ -85,22 +93,13 @@ describe("0063 — default_scopes becomes required_scopes", () => {
     expect(await run(true)).toEqual({ package_versions: [], packages: [] });
   });
 
-  it("keeps a declared required_scopes and drops an empty default_scopes", async () => {
-    const id = "@testorg/kept";
-    await seedBoth(
-      id,
-      integration(id, {
-        both: { type: "oauth2", default_scopes: ["old"], required_scopes: ["openid"] },
-        empty: { type: "oauth2", default_scopes: [] },
-      }),
-    );
+  it("drops an empty default_scopes", async () => {
+    const id = "@testorg/empty";
+    await seedBoth(id, integration(id, { oauth: { type: "oauth2", default_scopes: [] } }));
 
     await run(true);
 
-    expect((await storedOf(id)).draft.auths).toEqual({
-      both: { type: "oauth2", required_scopes: ["openid"] },
-      empty: { type: "oauth2" },
-    });
+    expect((await storedOf(id)).draft.auths).toEqual({ oauth: { type: "oauth2" } });
   });
 
   it("writes nothing on a dry run", async () => {
@@ -125,6 +124,7 @@ describe("0063 — default_scopes becomes required_scopes", () => {
     await seedBoth(clean, integration(clean, { oauth: { type: "oauth2" } }));
     const before = await Promise.all([system, agent, clean].map(storedOf));
 
+    expect(await pending()).toBe(0);
     expect(await run(true)).toEqual({ package_versions: [], packages: [] });
     expect(await Promise.all([system, agent, clean].map(storedOf))).toEqual(before);
   });

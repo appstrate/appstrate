@@ -1835,8 +1835,9 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
     expect(await asked({ manifest: defaulting("*") })).toEqual(send);
     expect(await asked({ manifest: defaulting(["send_mail"]) })).toEqual(send);
     expect(await asked({ manifest: defaulting("*"), agentTools: ["send_mail"] })).toEqual(send);
-    // No tool selected anywhere: the required scopes alone, which the connect adds by itself.
-    expect(await asked({})).toEqual({ scopes: undefined, named: false });
+    // No tool selected anywhere: an empty list, so the connect requests the required scopes alone
+    // and not the integration's default connection.
+    expect(await asked({})).toEqual({ scopes: [], named: false });
   });
 
   it("shows each row's grant against the agent, and offers a connection with its scopes", () => {

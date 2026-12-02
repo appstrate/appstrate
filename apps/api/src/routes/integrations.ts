@@ -759,7 +759,8 @@ type ConnectSessionClaims = NonNullable<ReturnType<typeof readConnectToken>>;
 /**
  * The scopes a connect requests: the auth's `required_scopes`, the caller's, and — on a reconnect —
  * those already granted on the target connection, so an upgrade never silently shrinks. A new
- * connection whose caller names no scopes takes those the integration's `default_tools` require.
+ * connection whose caller sends no `scopes` takes those the integration's `default_tools` require;
+ * an empty list asks for the required ones alone.
  */
 function connectScopes(
   manifest: IntegrationManifestDef,
@@ -768,7 +769,7 @@ function connectScopes(
   target: ReconnectTarget | null,
 ): string[] {
   const baseline =
-    target || requested?.length
+    target || requested
       ? authRequiredScopes(manifest, authKey)
       : defaultConnectionScopes(manifest, authKey);
   return [...new Set([...baseline, ...(requested ?? []), ...(target?.scopesGranted ?? [])])];

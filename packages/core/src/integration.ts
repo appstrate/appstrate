@@ -379,8 +379,8 @@ export function findInvalidScopeTokens(manifest: unknown): AuthManifestIssue[] {
 }
 
 /**
- * The auths that still carry `default_scopes`, which AFPS §7.4 no longer declares: a WRITE-path
- * policy. The schema keeps unknown fields, so without it the key would be stored and read by nothing.
+ * The auths that carry `default_scopes`, which is not an AFPS field (§7.4): a WRITE-path policy.
+ * The schema keeps unknown fields, so without it the key would be stored and read by nothing.
  */
 export function findRetiredDefaultScopes(manifest: unknown): AuthManifestIssue[] {
   if (typeof manifest !== "object" || manifest === null) return [];
@@ -1609,9 +1609,9 @@ export function connectableAuthKeysForAgent(
 
 /**
  * The oauth scopes an agent's use of (integration, authKey) requires: those its tool selection
- * contributes ({@link scopesContributedByTools}) and the ones it selects explicitly. Pass the
- * EFFECTIVE selection ({@link resolveEffectiveToolSelection}). The auth's own `required_scopes`
- * are not an agent's: every connect requests them ({@link authRequiredScopes}).
+ * contributes ({@link scopesContributedByTools}, which reads an absent selection as the
+ * integration's `default_tools`) and the ones it selects explicitly. The auth's own
+ * `required_scopes` are not an agent's: every connect requests them ({@link authRequiredScopes}).
  *
  * `agentScopes` are filtered to what `authKey`'s own `scope_catalog` declares,
  * because the two ends of that selection are validated against DIFFERENT sets.
@@ -1645,15 +1645,11 @@ export function authRequiredScopes(manifest: IntegrationManifest, authKey: strin
 }
 
 /**
- * The scopes a connection of `authKey` requests when nothing says which: the auth's
+ * The scopes a connection of `authKey` requests when its caller names none: the auth's
  * `required_scopes` and those the integration's `default_tools` require.
  */
 export function defaultConnectionScopes(manifest: IntegrationManifest, authKey: string): string[] {
-  const viaDefaultTools = scopesContributedByTools({
-    manifest,
-    authKey,
-    agentTools: readDefaultTools(manifest),
-  });
+  const viaDefaultTools = scopesContributedByTools({ manifest, authKey, agentTools: undefined });
   return [...new Set([...authRequiredScopes(manifest, authKey), ...viaDefaultTools])];
 }
 
@@ -2105,9 +2101,10 @@ export interface ConnectionResolutionError {
    * can be built from. Never on `needs_reconnection`: a reconnect re-consents
    * what the row holds plus the auth's `required_scopes`, adding no agent's scopes. The caller
    * forwards it as the connect kickoff's `scopes` body field, which unions it with the
-   * auth's `required_scopes` and anything already granted. Omitted when the
-   * auth is not `oauth2`, when the agent's selection requires no scopes, or
-   * when no auth key could be determined.
+   * auth's `required_scopes` and anything already granted. Empty when the agent's
+   * selection requires no scopes: forwarded as such, it keeps the consent to the
+   * auth's `required_scopes`. Omitted when the auth is not `oauth2` or when no
+   * auth key could be determined.
    */
   requiredScopes?: string[];
   /**

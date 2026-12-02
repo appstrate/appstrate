@@ -27,15 +27,15 @@ export interface ScopeChoice {
 /** `null` when there is nothing to choose: not oauth2, no catalog, or an all-baseline catalog. */
 export function scopeChoiceFor(auth: IntegrationManifestAuth | undefined): ScopeChoice | null {
   if (auth?.type !== "oauth2" || !auth.scope_catalog) return null;
-  const defaults = auth.required_scopes ?? [];
-  const selectable = auth.scope_catalog.filter((entry) => !defaults.includes(entry.value));
+  const required = auth.required_scopes ?? [];
+  const selectable = auth.scope_catalog.filter((entry) => !required.includes(entry.value));
   if (selectable.length === 0) return null;
   const implied = new Set(
     auth.scope_catalog
-      .filter((entry) => defaults.includes(entry.value))
+      .filter((entry) => required.includes(entry.value))
       .flatMap((entry) => entry.implies ?? []),
   );
-  return { baseline: defaults.filter((scope) => !implied.has(scope)), selectable };
+  return { baseline: required.filter((scope) => !implied.has(scope)), selectable };
 }
 
 /** The selectable scopes an agent's declaration needs on `authKey` (quick-fill); none if pinned to another auth. */
@@ -57,19 +57,22 @@ export function agentScopes(
   return choice.selectable.filter((e) => required.has(e.value)).map((e) => e.value);
 }
 
-/** The hosted connect input: ticked scopes in catalog order, none at all for the baseline alone. */
+/**
+ * The hosted connect input. With a choice, the ticked scopes in catalog order, an empty list
+ * asking for the baseline alone; without one, no `scopes`: the integration's default connection.
+ */
 export function connectPopupInput(
   target: { packageId: string; authKey: string; choice: ScopeChoice | null },
   ticked: readonly string[],
   forceAccountSelect: boolean,
 ): { packageId: string; authKey: string; scopes?: string[]; forceAccountSelect?: true } {
-  const scopes = (target.choice?.selectable ?? [])
+  const scopes = target.choice?.selectable
     .filter((e) => ticked.includes(e.value))
     .map((e) => e.value);
   return {
     packageId: target.packageId,
     authKey: target.authKey,
-    ...(scopes.length > 0 ? { scopes } : {}),
+    ...(scopes ? { scopes } : {}),
     ...(forceAccountSelect ? { forceAccountSelect: true as const } : {}),
   };
 }

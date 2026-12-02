@@ -72,6 +72,8 @@ function manifest(): IntegrationManifest {
       ]),
       open: oauth(),
     },
+    default_tools: ["read_mail"],
+    tools_policy: { read_mail: { required_scopes: { catalogued: ["gmail.readonly"] } } },
   } as unknown as IntegrationManifest;
 }
 
@@ -204,11 +206,37 @@ describe.each(["oauth2", "session"] as const)("connect/%s — scope catalog", (s
   it("accepts a kickoff that requests no scopes at all", async () => {
     const res = await kickoff(ctx, surface, "catalogued", {});
     expect(res.status).toBe(200);
-    // Nothing invented on the caller's behalf: the token carries no `scopes`
-    // claim at all (omitted, never `[]`), and the redirect asks for the auth's
-    // `required_scopes` and nothing more.
+    // The token carries no `scopes` claim at all (omitted, never `[]`), and the
+    // redirect asks for the integration's default connection.
     expect(await requestedScopes(surface, res)).toEqual(
-      surface === "session" ? undefined : ["openid"],
+      surface === "session" ? undefined : ["openid", "gmail.readonly"],
     );
+  });
+});
+
+describe("connect/oauth2 — scopes of a new connection", () => {
+  let ctx: TestContext;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "myorg" });
+    await seedPackage({
+      id: INTEGRATION,
+      orgId: ctx.orgId,
+      type: "integration",
+      source: "local",
+      draftManifest: manifest(),
+    });
+    await registerClient(ctx, "catalogued");
+  });
+
+  const asked = async (body: Record<string, unknown>) =>
+    requestedScopes("oauth2", await kickoff(ctx, "oauth2", "catalogued", body));
+
+  it("adds the scopes of the default tools only when the kickoff sends no scopes", async () => {
+    expect(await asked({})).toEqual(["openid", "gmail.readonly"]);
+    // An empty list is a statement: the required scopes alone.
+    expect(await asked({ scopes: [] })).toEqual(["openid"]);
+    expect(await asked({ scopes: ["gmail.send"] })).toEqual(["openid", "gmail.send"]);
   });
 });
