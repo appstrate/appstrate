@@ -1411,6 +1411,41 @@ describe("runPiChat against a stub provider", () => {
     expect(JSON.parse(capture.bodies[0]!)).toMatchObject({ reasoning_effort: "high" });
   }, 30_000);
 
+  it("keeps the prompt in the leading system block on a later turn", async () => {
+    // The history is rebuilt from stored messages, which carry no system
+    // message. On a model that takes mid-conversation system messages, Pi
+    // would otherwise send the whole prompt after the user's message as an
+    // "Updated system prompt section", with no leading system block.
+    capture.bodies.length = 0;
+    const record = getPiModel("anthropic", "claude-sonnet-5-5", "anthropic-messages");
+    expect(record).toBeDefined();
+    const binding = createPiProxyModelBinding({
+      model: {
+        ...orgModel(),
+        modelId: "claude-sonnet-5-5",
+        apiShape: "anthropic-messages",
+        providerId: "anthropic",
+        pi_provider: "anthropic",
+        pi_dialect: piModelDialect(record!),
+      },
+      origin: ORIGIN,
+      mintBearer: () => "bearer",
+    })!;
+    // Proves nothing unless the bound model still takes mid-conversation system messages.
+    expect(binding.model.compat).toMatchObject({ supportsMidConvoSystemMessages: true });
+    const messages: UIMessage[] = [
+      { id: "u0", role: "user", parts: [{ type: "text", text: "Bonjour" }] },
+      { id: "a0", role: "assistant", parts: [{ type: "text", text: "Salut" }] },
+      ...userTurn("dis bonjour"),
+    ];
+    await runTurn(() => "bearer", undefined, undefined, { binding, messages });
+    const body = JSON.parse(capture.bodies[0]!) as { system?: Array<{ text: string }> };
+    expect(body.system ?? []).toContainEqual(
+      expect.objectContaining({ text: expect.stringContaining("You are a helpful assistant.") }),
+    );
+    expect(capture.bodies[0]).not.toContain("Updated system prompt section");
+  }, 30_000);
+
   it("mints a NEW bearer per provider request rather than reusing one", async () => {
     // The guard against the 60 s loopback token outliving a multi-step turn. If
     // the auth extension were dropped, the header would be the inert runtime
