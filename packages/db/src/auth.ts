@@ -820,6 +820,9 @@ function buildAuth(options: CreateAuthOptions) {
         disableDefaultScope: true,
         scope: ["openid", "profile", "email"],
         disableProfilePhoto: true,
+        // Let the user pick the account: without it Microsoft silently reuses
+        // whichever account the browser is already signed in with.
+        prompt: "select_account",
         // The SPA uses the redirect flow only: no client-supplied id_token door.
         disableIdTokenSignIn: true,
         mapProfileToUser: mapMicrosoftProfile,

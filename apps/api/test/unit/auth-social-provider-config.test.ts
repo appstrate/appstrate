@@ -153,6 +153,16 @@ describe("auth social provider config — Microsoft", () => {
     expect(config.scope).toEqual(["openid", "profile", "email"]);
     expect(config.disableIdTokenSignIn).toBe(true);
   });
+
+  it("asks Microsoft to show its account picker", async () => {
+    const config = socialProviderOptions("microsoft") as MicrosoftOptions;
+    const url = await microsoft(config).createAuthorizationURL({
+      state: "state",
+      codeVerifier: "verifier",
+      redirectURI: "http://localhost/api/auth/callback/microsoft",
+    });
+    expect(url.searchParams.get("prompt")).toBe("select_account");
+  });
 });
 
 describe("auth social provider config — Microsoft unset", () => {
