@@ -21,6 +21,7 @@
  *   - `DELETE /:packageId/tool-policy/approvals/:toolName` — admin, dashboard session: withdraw a tool's approvals
  *   - `POST   /:packageId/tool-policy/blocks`        — admin, dashboard session: block tools in the space
  *   - `DELETE /:packageId/tool-policy/blocks/:toolName`    — admin, dashboard session: lift a block
+ *   - `GET    /:packageId/auths/:authKey/scope-sets` — the organization's scope sets of one auth
  *   - `GET    /:packageId/auths/:authKey/clients`    — admin: list available OAuth clients
  *   - `PUT    /:packageId/auths/:authKey/default-client` — admin: choose the default client
  *   - `POST   /:packageId/auths/:authKey/oauth-clients`  — admin: register a custom OAuth client
@@ -64,14 +65,7 @@ import {
 import type { AppEnv } from "../types/index.ts";
 import type { IntegrationOAuthClient } from "@appstrate/shared-types";
 import { logger } from "../lib/logger.ts";
-import {
-  ApiError,
-  badGateway,
-  invalidRequest,
-  internalError,
-  notFound,
-  validationFailed,
-} from "../lib/errors.ts";
+import { ApiError, badGateway, invalidRequest, internalError, notFound } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { listResponse } from "@appstrate/core/list-query";
 import { parseListPagination } from "@appstrate/core/list-query";
@@ -122,6 +116,7 @@ import {
 import { discoverRemoteIntegration } from "../services/integration-discovery.ts";
 import { syncIntegrationFromServer } from "../services/integration-server-sync.ts";
 import { levelName } from "../services/integration-tool-catalog.ts";
+import { assertScopesInAuthCatalog, listScopeSets } from "../services/integration-scope-sets.ts";
 import { readToolSnapshots } from "../services/integration-tool-snapshot-reads.ts";
 import {
   approveTools,
@@ -195,7 +190,6 @@ import {
   authRequiredScopes,
   defaultConnectionScopes,
   displayAccountId,
-  partitionScopesByAuthCatalog,
   scopesNotCovered,
   scopeTokenSchema,
 } from "@appstrate/core/integration";
@@ -637,31 +631,6 @@ function orgDefaultAudit(
   def: { connection_ids: string[]; enforce: boolean } | null,
 ): AuditPayload | null {
   return def ? { connectionIds: def.connection_ids, enforce: def.enforce } : null;
-}
-
-/**
- * Guard the caller-supplied `scopes` on both caller-facing kickoffs against the
- * auth's `scope_catalog` (§7.4). `body.scopes` is the ONLY delta the caller
- * contributes to the consent request (required and already-granted scopes are
- * computed server-side), so a typo there is otherwise carried all the way to
- * the provider's consent screen, where it fails as an opaque `invalid_scope`.
- * Membership (and the no-catalog carve-out) is `partitionScopesByAuthCatalog`.
- */
-function assertScopesInAuthCatalog(
-  auth: { scope_catalog?: readonly { value: string }[] },
-  authKey: string,
-  scopes: readonly string[] | undefined,
-): void {
-  const { undeclared } = partitionScopesByAuthCatalog(auth, scopes);
-  if (undeclared.length === 0) return;
-  throw validationFailed([
-    {
-      field: "scopes",
-      code: "scope_not_in_catalog",
-      title: "Scope Not in Catalog",
-      message: `Scopes not declared in scope_catalog of auth '${authKey}': ${undeclared.join(", ")}`,
-    },
-  ]);
 }
 
 type ConnectAudit = Parameters<typeof recordAuditAs>[2];
@@ -1302,6 +1271,18 @@ export function createIntegrationsRouter() {
     await assertIsIntegration(scope, packageId);
     return c.json(await integrationDetail(c, scope, packageId, "read"));
   });
+
+  // The organization's scope sets of one auth, for the person connecting.
+  router.get(
+    "/:packageId{@[^/]+/[^/]+}/auths/:authKey/scope-sets",
+    requirePermission("integrations", "read"),
+    async (c) => {
+      const scope = getSpaceScope(c);
+      const packageId = c.req.param("packageId")!;
+      await assertIsIntegration(scope, packageId);
+      return c.json(listResponse(await listScopeSets(scope, packageId, c.req.param("authKey")!)));
+    },
+  );
 
   // ─── OAuth client registration (admin) ─────
 

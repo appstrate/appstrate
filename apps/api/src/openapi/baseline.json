@@ -9667,6 +9667,84 @@
         }
       }
     },
+    "/api/integrations/{packageId}/auths/{authKey}/scope-sets": {
+      "get": {
+        "operationId": "listIntegrationScopeSets",
+        "tags": ["Integrations"],
+        "summary": "List the organization's scope sets of an integration auth",
+        "description": "The named scope lists the organization defined for this auth (by name), offered by the connect dialog as suggestions. Each set reports in `unknown_scopes` the scopes the auth's current catalog no longer lists. Managed on `/api/org-integrations`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "name": "packageId",
+            "in": "path",
+            "required": true,
+            "description": "Integration package id (e.g. `@official/gmail`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^@[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$"
+            }
+          },
+          {
+            "name": "authKey",
+            "in": "path",
+            "required": true,
+            "description": "Auth key as declared in the manifest's `auths` map.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scope sets of the auth",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["object", "data", "hasMore"],
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": ["list"]
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/IntegrationScopeSet"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/api/integrations/{packageId}/auths/{authKey}/clients": {
       "get": {
         "operationId": "listIntegrationClients",
@@ -13559,6 +13637,353 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/org-integrations/{scope}/{name}/auths/{authKey}/scope-sets": {
+      "get": {
+        "operationId": "listOrgIntegrationScopeSets",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Integrations"],
+        "summary": "List the scope sets of an integration auth",
+        "description": "The organization's named scope lists for this auth, by name. `unknown_scopes` lists the scopes the auth's current catalog no longer lists. Requires `org-integrations:configure`, which is never granted to an API key.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          },
+          {
+            "name": "authKey",
+            "in": "path",
+            "required": true,
+            "description": "Auth key as declared in the manifest's `auths` map.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scope sets of the auth",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["object", "data", "hasMore"],
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": ["list"]
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/IntegrationScopeSet"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createOrgIntegrationScopeSet",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Integrations"],
+        "summary": "Create a scope set for an integration auth",
+        "description": "Refused with 400 unless the auth is `oauth2` with a `scope_catalog` and every scope is a catalog value; 409 `scope_set_name_taken` for a duplicate name, 409 `scope_sets_limit` past 50 sets per auth. Requires `org-integrations:configure`, which is never granted to an API key.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          },
+          {
+            "name": "authKey",
+            "in": "path",
+            "required": true,
+            "description": "Auth key as declared in the manifest's `auths` map.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "scopes"],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "description": "Trimmed; unique per auth."
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 300,
+                    "description": "Trimmed; empty means none."
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "OAuth scope tokens, every one a value of the auth's `scope_catalog` (a 400 otherwise)."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationScopeSet"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`scope_set_name_taken`, or `scope_sets_limit` on a create",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/org-integrations/{scope}/{name}/scope-sets/{scopeSetId}": {
+      "patch": {
+        "operationId": "updateOrgIntegrationScopeSet",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Integrations"],
+        "summary": "Update a scope set",
+        "description": "Merges the fields sent; absent is unchanged, `description: null` clears it. Only a change of `scopes` is checked against the catalog. Requires `org-integrations:configure`, which is never granted to an API key.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          },
+          {
+            "name": "scopeSetId",
+            "in": "path",
+            "required": true,
+            "description": "Scope set id (`integration_scope_sets.id`, UUID).",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "description": "Trimmed; unique per auth."
+                  },
+                  "description": {
+                    "type": ["string", "null"],
+                    "maxLength": 300,
+                    "description": "`null` clears it."
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "OAuth scope tokens, every one a value of the auth's `scope_catalog` (a 400 otherwise)."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationScopeSet"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`scope_set_name_taken`, or `scope_sets_limit` on a create",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteOrgIntegrationScopeSet",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Integrations"],
+        "summary": "Delete a scope set",
+        "description": "Requires `org-integrations:configure`, which is never granted to an API key.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          },
+          {
+            "name": "scopeSetId",
+            "in": "path",
+            "required": true,
+            "description": "Scope set id (`integration_scope_sets.id`, UUID).",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Scope set deleted",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         }
       }
@@ -42919,6 +43344,59 @@
           "agent_active": {
             "type": "boolean",
             "description": "Whether the pin's agent is active in this space — placed here and switched on, or on by the deployment's default. A pin of an inactive agent still stands and names its connections, but the agent runs nowhere here. Always true on a write's response: a pin is written only for an active agent."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "IntegrationScopeSet": {
+        "type": "object",
+        "required": [
+          "id",
+          "auth_key",
+          "name",
+          "description",
+          "scopes",
+          "unknown_scopes",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "auth_key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "description": {
+            "type": ["string", "null"],
+            "maxLength": 300
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The scopes the set suggests at connect time, in the order written. A suggestion, never a ceiling."
+          },
+          "unknown_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The subset of `scopes` the auth's current `scope_catalog` no longer lists, computed at read time. Such a set stays readable; a write must name catalog scopes only."
           },
           "createdAt": {
             "type": "string",

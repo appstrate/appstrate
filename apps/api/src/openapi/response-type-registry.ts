@@ -262,6 +262,8 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   UIHintsMap: "AFPS schema-wrapper sub-schema (structural map)",
   // Error + auth/credential wire with no SPA shared-type consumer.
   ProblemDetail: "RFC 9457 error envelope; never read through a shared-type",
+  IntegrationScopeSet:
+    "organization scope set of an integration auth; the SPA consumes the generated spec type",
   RoleObject:
     "space-role listing wire (presets from code + `space_roles` rows projected onto one shape); the roles page consumes the generated spec type",
   RoleVocabularyGroup:

@@ -104,6 +104,7 @@ const CORE_TABLES = [
   "integration_tool_snapshots",
   "integration_tool_approvals",
   "integration_tool_blocks",
+  "integration_scope_sets",
   "integration_connections",
   "integration_oauth_clients",
   "package_schedules",

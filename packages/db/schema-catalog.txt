@@ -199,6 +199,16 @@ column integration_pins.package_id text not null
 column integration_pins.space_id text not null
 column integration_pins.updated_at timestamp with time zone not null default now()
 column integration_pins.user_id text
+column integration_scope_sets.auth_key text not null
+column integration_scope_sets.created_at timestamp with time zone not null default now()
+column integration_scope_sets.created_by text
+column integration_scope_sets.description text
+column integration_scope_sets.id uuid not null default gen_random_uuid()
+column integration_scope_sets.name text not null
+column integration_scope_sets.org_id uuid not null
+column integration_scope_sets.package_id text not null
+column integration_scope_sets.scopes text[] not null
+column integration_scope_sets.updated_at timestamp with time zone not null default now()
 column integration_tool_approvals.approved_at timestamp with time zone not null default now()
 column integration_tool_approvals.approved_by text
 column integration_tool_approvals.definition jsonb not null
@@ -854,6 +864,11 @@ constraint integration_pins integration_pins_package_id_packages_id_fk FOREIGN K
 constraint integration_pins integration_pins_pkey PRIMARY KEY (id)
 constraint integration_pins integration_pins_space_id_spaces_id_fk FOREIGN KEY (space_id) REFERENCES spaces(id) ON DELETE CASCADE
 constraint integration_pins integration_pins_user_id_user_id_fk FOREIGN KEY (user_id) REFERENCES "user"(id) ON DELETE CASCADE
+constraint integration_scope_sets integration_scope_sets_created_by_user_id_fk FOREIGN KEY (created_by) REFERENCES "user"(id) ON DELETE SET NULL
+constraint integration_scope_sets integration_scope_sets_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint integration_scope_sets integration_scope_sets_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE CASCADE
+constraint integration_scope_sets integration_scope_sets_pkey PRIMARY KEY (id)
+constraint integration_scope_sets uq_integration_scope_sets_name UNIQUE (org_id, package_id, auth_key, name)
 constraint integration_tool_approvals integration_tool_approvals_approved_by_user_id_fk FOREIGN KEY (approved_by) REFERENCES "user"(id) ON DELETE SET NULL
 constraint integration_tool_approvals integration_tool_approvals_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint integration_tool_approvals integration_tool_approvals_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE CASCADE
@@ -1149,6 +1164,8 @@ index CREATE INDEX idx_integration_oauth_clients_package ON public.integration_o
 index CREATE INDEX idx_integration_org_defaults_connection_ids ON public.integration_org_defaults USING gin (connection_ids)
 index CREATE INDEX idx_integration_pins_connection_ids ON public.integration_pins USING gin (connection_ids)
 index CREATE INDEX idx_integration_pins_user ON public.integration_pins USING btree (user_id) WHERE (user_id IS NOT NULL)
+index CREATE INDEX idx_integration_scope_sets_created_by ON public.integration_scope_sets USING btree (created_by) WHERE (created_by IS NOT NULL)
+index CREATE INDEX idx_integration_scope_sets_package ON public.integration_scope_sets USING btree (package_id)
 index CREATE INDEX idx_integration_tool_approvals_approved_by ON public.integration_tool_approvals USING btree (approved_by) WHERE (approved_by IS NOT NULL)
 index CREATE INDEX idx_integration_tool_approvals_package ON public.integration_tool_approvals USING btree (package_id)
 index CREATE INDEX idx_integration_tool_blocks_blocked_by ON public.integration_tool_blocks USING btree (blocked_by) WHERE (blocked_by IS NOT NULL)
@@ -1294,6 +1311,7 @@ index CREATE UNIQUE INDEX integration_connections_pkey ON public.integration_con
 index CREATE UNIQUE INDEX integration_oauth_clients_pkey ON public.integration_oauth_clients USING btree (id)
 index CREATE UNIQUE INDEX integration_org_defaults_pkey ON public.integration_org_defaults USING btree (id)
 index CREATE UNIQUE INDEX integration_pins_pkey ON public.integration_pins USING btree (id)
+index CREATE UNIQUE INDEX integration_scope_sets_pkey ON public.integration_scope_sets USING btree (id)
 index CREATE UNIQUE INDEX integration_tool_approvals_pkey ON public.integration_tool_approvals USING btree (id)
 index CREATE UNIQUE INDEX integration_tool_blocks_pkey ON public.integration_tool_blocks USING btree (id)
 index CREATE UNIQUE INDEX integration_tool_snapshots_pkey ON public.integration_tool_snapshots USING btree (id)
@@ -1355,6 +1373,7 @@ index CREATE UNIQUE INDEX uq_connection_calls_run_call ON public.connection_call
 index CREATE UNIQUE INDEX uq_files_id_org_id ON public.files USING btree (id, org_id)
 index CREATE UNIQUE INDEX uq_files_run_output_dedup ON public.files USING btree (run_id, sha256, name) WHERE (purpose = 'agent_output'::file_purpose)
 index CREATE UNIQUE INDEX uq_integration_conn_id_org_id ON public.integration_connections USING btree (id, org_id)
+index CREATE UNIQUE INDEX uq_integration_scope_sets_name ON public.integration_scope_sets USING btree (org_id, package_id, auth_key, name)
 index CREATE UNIQUE INDEX uq_integration_tool_approvals ON public.integration_tool_approvals USING btree (org_id, space_id, package_id, tool_name, fingerprint) NULLS NOT DISTINCT
 index CREATE UNIQUE INDEX uq_integration_tool_blocks ON public.integration_tool_blocks USING btree (org_id, space_id, package_id, tool_name) NULLS NOT DISTINCT
 index CREATE UNIQUE INDEX uq_integration_tool_snapshots_target ON public.integration_tool_snapshots USING btree (org_id, package_id, connection_id) NULLS NOT DISTINCT

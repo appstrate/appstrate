@@ -855,6 +855,13 @@
       "when": 1795981370760,
       "tag": "0121_integration_tools_and_scopes",
       "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1796219500300,
+      "tag": "0122_integration_scope_sets",
+      "breakpoints": true
     }
   ]
 }

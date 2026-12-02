@@ -144,6 +144,7 @@ import {
   discoverIntegrationSchema,
   connectionIdBodySchema,
 } from "../routes/integrations.ts";
+import { scopeSetCreateSchema, scopeSetUpdateSchema } from "../routes/org-integrations.ts";
 
 // ---------------------------------------------------------------------------
 // Registry type and entries
@@ -761,6 +762,18 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/org-integrations/{scope}/{name}/tool-policy/blocks",
     jsonSchema: toJsonSchema(blockToolsSchema),
     description: "Block tools of the integration in every space of the organization",
+  },
+  {
+    method: "POST",
+    path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/scope-sets",
+    jsonSchema: toJsonSchema(scopeSetCreateSchema),
+    description: "Create a scope set of an integration auth",
+  },
+  {
+    method: "PATCH",
+    path: "/api/org-integrations/{scope}/{name}/scope-sets/{scopeSetId}",
+    jsonSchema: toJsonSchema(scopeSetUpdateSchema),
+    description: "Update a scope set",
   },
 
   // ─── Member integration pins (routes/me.ts) ─────────────────────────────

@@ -1672,6 +1672,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/integrations/{packageId}/auths/{authKey}/scope-sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the organization's scope sets of an integration auth
+         * @description The named scope lists the organization defined for this auth (by name), offered by the connect dialog as suggestions. Each set reports in `unknown_scopes` the scopes the auth's current catalog no longer lists. Managed on `/api/org-integrations`.
+         */
+        get: operations["listIntegrationScopeSets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/integrations/{packageId}/connections": {
         parameters: {
             query?: never;
@@ -3128,6 +3148,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/org-integrations/{scope}/{name}/auths/{authKey}/scope-sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the scope sets of an integration auth
+         * @description The organization's named scope lists for this auth, by name. `unknown_scopes` lists the scopes the auth's current catalog no longer lists. Requires `org-integrations:configure`, which is never granted to an API key.
+         */
+        get: operations["listOrgIntegrationScopeSets"];
+        put?: never;
+        /**
+         * Create a scope set for an integration auth
+         * @description Refused with 400 unless the auth is `oauth2` with a `scope_catalog` and every scope is a catalog value; 409 `scope_set_name_taken` for a duplicate name, 409 `scope_sets_limit` past 50 sets per auth. Requires `org-integrations:configure`, which is never granted to an API key.
+         */
+        post: operations["createOrgIntegrationScopeSet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/org-integrations/{scope}/{name}/oauth-clients/{clientId}": {
         parameters: {
             query?: never;
@@ -3150,6 +3194,30 @@ export interface paths {
          * @description Updates one org-level client in place, by its id (a space client id is a 404 here). Its `client_id` cannot change. Requires `org-integrations:configure`, which is never granted to an API key.
          */
         patch: operations["updateOrgIntegrationOAuthClient"];
+        trace?: never;
+    };
+    "/api/org-integrations/{scope}/{name}/scope-sets/{scopeSetId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a scope set
+         * @description Requires `org-integrations:configure`, which is never granted to an API key.
+         */
+        delete: operations["deleteOrgIntegrationScopeSet"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a scope set
+         * @description Merges the fields sent; absent is unchanged, `description: null` clears it. Only a change of `scopes` is checked against the catalog. Requires `org-integrations:configure`, which is never granted to an API key.
+         */
+        patch: operations["updateOrgIntegrationScopeSet"];
         trace?: never;
     };
     "/api/org-integrations/{scope}/{name}/tool-policy": {
@@ -7019,6 +7087,21 @@ export interface components {
             allow_additional_connections: boolean;
             /** @description Whether the pin's agent is active in this space — placed here and switched on, or on by the deployment's default. A pin of an inactive agent still stands and names its connections, but the agent runs nowhere here. Always true on a write's response: a pin is written only for an active agent. */
             agent_active: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        IntegrationScopeSet: {
+            /** Format: uuid */
+            id: string;
+            auth_key: string;
+            name: string;
+            description: string | null;
+            /** @description The scopes the set suggests at connect time, in the order written. A suggestion, never a ceiling. */
+            scopes: string[];
+            /** @description The subset of `scopes` the auth's current `scope_catalog` no longer lists, computed at read time. Such a set stays readable; a write must name catalog scopes only. */
+            unknown_scopes: string[];
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -15540,6 +15623,45 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listIntegrationScopeSets: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path: {
+                /** @description Integration package id (e.g. `@official/gmail`). */
+                packageId: string;
+                /** @description Auth key as declared in the manifest's `auths` map. */
+                authKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scope sets of the auth */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        hasMore: boolean;
+                        data: components["schemas"]["IntegrationScopeSet"][];
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listIntegrationConnections: {
         parameters: {
             query?: never;
@@ -21888,6 +22010,102 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listOrgIntegrationScopeSets: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+                /** @description Auth key as declared in the manifest's `auths` map. */
+                authKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scope sets of the auth */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        hasMore: boolean;
+                        data: components["schemas"]["IntegrationScopeSet"][];
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createOrgIntegrationScopeSet: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+                /** @description Auth key as declared in the manifest's `auths` map. */
+                authKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Trimmed; unique per auth. */
+                    name: string;
+                    /** @description Trimmed; empty means none. */
+                    description?: string;
+                    /** @description OAuth scope tokens, every one a value of the auth's `scope_catalog` (a 400 otherwise). */
+                    scopes: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationScopeSet"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `scope_set_name_taken`, or `scope_sets_limit` on a create */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     deleteOrgIntegrationOAuthClient: {
         parameters: {
             query?: never;
@@ -22003,6 +22221,95 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    deleteOrgIntegrationScopeSet: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+                /** @description Scope set id (`integration_scope_sets.id`, UUID). */
+                scopeSetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scope set deleted */
+            204: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateOrgIntegrationScopeSet: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+                /** @description Scope set id (`integration_scope_sets.id`, UUID). */
+                scopeSetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Trimmed; unique per auth. */
+                    name?: string;
+                    /** @description `null` clears it. */
+                    description?: string | null;
+                    /** @description OAuth scope tokens, every one a value of the auth's `scope_catalog` (a 400 otherwise). */
+                    scopes?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationScopeSet"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `scope_set_name_taken`, or `scope_sets_limit` on a create */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
         };
     };
     getOrgIntegrationToolPolicy: {

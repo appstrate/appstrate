@@ -3006,6 +3006,39 @@ export const schemas = {
       updatedAt: { type: "string", format: "date-time" },
     },
   },
+  IntegrationScopeSet: {
+    type: "object",
+    required: [
+      "id",
+      "auth_key",
+      "name",
+      "description",
+      "scopes",
+      "unknown_scopes",
+      "createdAt",
+      "updatedAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      auth_key: { type: "string" },
+      name: { type: "string", minLength: 1, maxLength: 80 },
+      description: { type: ["string", "null"], maxLength: 300 },
+      scopes: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "The scopes the set suggests at connect time, in the order written. A suggestion, never a ceiling.",
+      },
+      unknown_scopes: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "The subset of `scopes` the auth's current `scope_catalog` no longer lists, computed at read time. Such a set stays readable; a write must name catalog scopes only.",
+      },
+      createdAt: { type: "string", format: "date-time" },
+      updatedAt: { type: "string", format: "date-time" },
+    },
+  },
   OrgProxy: {
     type: "object",
     required: [
