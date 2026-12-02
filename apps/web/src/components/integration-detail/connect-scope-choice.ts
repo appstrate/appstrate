@@ -157,6 +157,15 @@ export function scopeSetSource(
   };
 }
 
+/** The default connection with the requested permission set chosen, as a request opens the dialog; without the set (lost, or not offered any more) the plain default. */
+export function initialSelectionForRequest(
+  target: Omit<ScopeTarget, "packageId">,
+  set: { id: string; name: string; scopes: readonly string[] } | undefined,
+): ScopeSelection {
+  const base = initialSelection(target);
+  return set ? toggleSource(base, scopeSetSource(target.choice, set)) : base;
+}
+
 /** A selection of exactly these scopes, by hand: what the permission set editor opens on. */
 export function selectionFromScopes(
   choice: ScopeChoice,

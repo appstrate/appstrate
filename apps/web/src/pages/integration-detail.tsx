@@ -63,6 +63,7 @@ import { PackageOwnershipNotice } from "../components/package-detail/package-own
 import { ConfigAuthBlock } from "../components/integration-detail/config-auth-block";
 import { AccessRulesSection } from "../components/integration-detail/access-rules-section";
 import { ConnectionsTable } from "../components/integration-detail/connections-table";
+import { ConnectionRequestsSection } from "../components/integration-detail/connection-requests-section";
 import { DefaultConnectionLine } from "../components/integration-detail/default-connection-section";
 import { IntegrationActivateButton } from "../components/integration-detail/integration-activate-button";
 import { ConfigurationSpace } from "../components/configuration-space";
@@ -626,6 +627,10 @@ export function IntegrationDetailPage() {
               canConfigure ? integrationSettingsHref(location.pathname, "access") : undefined
             }
           />
+        )}
+        {/* Asking members to connect is the working space's act: not offered across spaces. */}
+        {!overview && active && detail.auths.length > 0 && (
+          <ConnectionRequestsSection packageId={packageId} detail={detail} />
         )}
       </DetailTabPanel>
 

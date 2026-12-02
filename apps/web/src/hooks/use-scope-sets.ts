@@ -5,9 +5,10 @@
  * them through the space route; the integration's admins read and write them through the org routes.
  */
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { $api, type components } from "../api/client";
 import { invalidatePaths } from "../lib/query-keys";
+import { isQueryInFlight } from "../lib/query-state";
 import { splitPackageRef } from "../lib/package-paths";
 import { useOrgOnlyScope, useSpaceReadScope } from "./use-org-scope";
 
@@ -33,6 +34,25 @@ export function useScopeSets(packageId: string | undefined, authKey: string | un
     },
     { enabled: scope.enabled && !!packageId && !!authKey, select },
   );
+}
+
+/** The sets of several auths at once (the request form's), under the keys {@link useScopeSets} reads. */
+export function useScopeSetsByAuth(packageId: string, authKeys: readonly string[]) {
+  const scope = useSpaceReadScope("integrations:read");
+  return useQueries({
+    queries: authKeys.map((authKey) =>
+      $api.queryOptions(
+        "get",
+        SPACE_SCOPE_SETS,
+        { params: { path: { packageId, authKey }, header: scope.header } },
+        { enabled: scope.enabled, select },
+      ),
+    ),
+    combine: (results) => ({
+      isLoading: results.some(isQueryInFlight),
+      byAuth: Object.fromEntries(authKeys.map((key, i) => [key, results[i]?.data ?? []])),
+    }),
+  });
 }
 
 /** The organization's own list of an auth, for its admins (`org-integrations:configure`). */

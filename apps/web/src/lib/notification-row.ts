@@ -68,6 +68,29 @@ export function notificationRow(
       targetLabel: "notifications.grantScopes",
     };
   }
+  if (notification.type === "connection_requested") {
+    // The integration's page opens the connect dialog on the requested permission set.
+    const asked = notification.payload;
+    const href = asked
+      ? `${packageDetailPath("integration", asked.packageId)}?${new URLSearchParams({
+          connectScopes: asked.auth_key,
+          connectionRequest: asked.request_id,
+        }).toString()}`
+      : null;
+    return {
+      title: t("notifications.connectionRequested", {
+        name: asked?.requested_by_name ?? "",
+        integration: asked?.integration_name ?? "",
+      }),
+      status: null,
+      message: asked
+        ? t("notifications.connectionRequestedSet", { name: asked.scope_set_name })
+        : null,
+      meta: date,
+      target: href && canReach(href) ? href : null,
+      targetLabel: "notifications.connectIntegration",
+    };
+  }
   if (notification.type === "integration_tools_review") {
     // The tools wait in the integration's Outils section, where they are settled.
     const review = notification.payload;

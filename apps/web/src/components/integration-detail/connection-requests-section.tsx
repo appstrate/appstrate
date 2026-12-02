@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Plus, Send } from "lucide-react";
+import { Button } from "@appstrate/ui/components/button";
+import { ConfirmModal } from "../confirm-modal";
+import { DataTable } from "../data-table";
+import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
+import { EmptyState } from "../page-states";
+import {
+  useCancelConnectionRequest,
+  useConnectionRequests,
+  type ConnectionRequest,
+} from "../../hooks/use-connection-requests";
+import type { IntegrationDetailWire } from "../../hooks/use-integrations";
+import { usePermissions } from "../../hooks/use-permissions";
+import { useScopeSetsByAuth } from "../../hooks/use-scope-sets";
+import { authMethodLabel } from "../../lib/integration-presentation";
+import { scopeChoiceFor } from "./connect-scope-choice";
+import { useConnectionRequestColumns } from "./connection-request-columns";
+import { ConnectionRequestModal, type RequestAuthOption } from "./connection-request-modal";
+
+/**
+ * The working space's connection requests for one integration, for the readers of
+ * `connection-requests:read`: who was asked to connect with which permission set, and where each
+ * answer stands. A request names a set, so an auth without a choice of scopes has none.
+ */
+export function ConnectionRequestsSection({
+  packageId,
+  detail,
+}: {
+  packageId: string;
+  detail: IntegrationDetailWire;
+}) {
+  const { can } = usePermissions();
+  if (!can("connection-requests:read")) return null;
+  return <ConnectionRequestsTable packageId={packageId} detail={detail} />;
+}
+
+function ConnectionRequestsTable({
+  packageId,
+  detail,
+}: {
+  packageId: string;
+  detail: IntegrationDetailWire;
+}) {
+  const { t } = useTranslation(["settings", "common"]);
+  const { can } = usePermissions();
+  const canWrite = can("connection-requests:write");
+  const list = useConnectionRequests(packageId);
+  const cancel = useCancelConnectionRequest();
+  const [requesting, setRequesting] = useState(false);
+  const [cancelling, setCancelling] = useState<ConnectionRequest | null>(null);
+
+  const choiceAuths = detail.auths.filter((auth) =>
+    scopeChoiceFor(detail.manifest.auths?.[auth.auth_key]),
+  );
+  const sets = useScopeSetsByAuth(
+    packageId,
+    choiceAuths.map((auth) => auth.auth_key),
+  );
+  const offered: RequestAuthOption[] = choiceAuths
+    .map((auth) => ({
+      authKey: auth.auth_key,
+      label: authMethodLabel(auth, detail.auths, t(`integration.auth.type.${auth.type}`)),
+      sets: sets.byAuth[auth.auth_key] ?? [],
+    }))
+    .filter((auth) => auth.sets.length > 0);
+  // The auth under a set's name tells apart several oauth2 methods; one method needs no mention.
+  const several = detail.auths.filter((auth) => auth.type === "oauth2").length > 1;
+  const columns = useConnectionRequestColumns({
+    authLabel: (authKey) => {
+      const auth = detail.auths.find((candidate) => candidate.auth_key === authKey);
+      return several && auth
+        ? authMethodLabel(auth, detail.auths, t(`integration.auth.type.${auth.type}`))
+        : undefined;
+    },
+    canCancel: canWrite,
+    pendingId: cancel.isPending ? (cancelling?.id ?? null) : null,
+    onCancel: setCancelling,
+  });
+
+  // The header's button and the empty list's are the same action; only the header's carries the
+  // test id and the compact size.
+  const request = (inEmpty: boolean) => {
+    const reason = sets.isLoading
+      ? undefined
+      : offered.length === 0
+        ? t(
+            can("org-integrations:configure")
+              ? "integration.connectionRequests.noSetHintConfigure"
+              : "integration.connectionRequests.noSetHint",
+          )
+        : undefined;
+    return (
+      <DisabledReasonTooltip reason={reason}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className={inEmpty ? undefined : "h-7 text-xs"}
+          disabled={sets.isLoading || offered.length === 0}
+          data-testid={inEmpty ? undefined : "connection-request-new"}
+          onClick={() => setRequesting(true)}
+        >
+          <Plus />
+          {t("integration.connectionRequests.new")}
+        </Button>
+      </DisabledReasonTooltip>
+    );
+  };
+
+  return (
+    <div className="mt-8" data-testid="connection-requests-list">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h4 className="text-sm font-medium">{t("integration.connectionRequests.title")}</h4>
+        {canWrite && request(false)}
+      </div>
+      <p className="text-muted-foreground mb-3 text-sm">
+        {t("integration.connectionRequests.help")}
+      </p>
+      <DataTable
+        tableId="integration-connection-requests"
+        label={t("integration.connectionRequests.title")}
+        columns={columns}
+        rows={list.data ?? []}
+        rowKey={(row) => row.id}
+        isLoading={list.isLoading}
+        failure={list.error}
+        empty={
+          <EmptyState message={t("integration.connectionRequests.empty")} icon={Send} compact>
+            {canWrite && request(true)}
+          </EmptyState>
+        }
+      />
+      {requesting && (
+        <ConnectionRequestModal
+          packageId={packageId}
+          manifest={detail.manifest}
+          auths={offered}
+          onClose={() => setRequesting(false)}
+        />
+      )}
+      <ConfirmModal
+        open={cancelling !== null}
+        onClose={() => setCancelling(null)}
+        title={t("integration.connectionRequests.cancelTitle")}
+        description={t("integration.connectionRequests.cancelConfirm")}
+        confirmLabel={t("integration.connectionRequests.cancel")}
+        isPending={cancel.isPending}
+        onConfirm={() => {
+          if (!cancelling) return;
+          cancel.mutate(
+            { params: { path: { id: cancelling.id } } },
+            { onSuccess: () => setCancelling(null) },
+          );
+        }}
+      />
+    </div>
+  );
+}

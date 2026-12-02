@@ -9,6 +9,7 @@ import {
   agentScopes,
   connectPopupInput,
   initialSelection,
+  initialSelectionForRequest,
   isToolIncluded,
   missingScopes,
   scopeChoiceFor,
@@ -327,5 +328,28 @@ describe("selectionFromScopes", () => {
       dropped: [],
       sources: [],
     });
+  });
+});
+
+describe("initialSelectionForRequest", () => {
+  const target = {
+    authKey: "google",
+    manifest: { ...MANIFEST, default_tools: ["send_email"] } as IntegrationManifestView,
+    choice: choice(),
+    tools: [{ name: "send_email" }],
+  };
+  const set = { id: "9f2c", name: "Brouillons", scopes: ["gmail.compose", "openid"] };
+
+  it("adds the requested set to the default connection, its scopes ticked and attributed to it", () => {
+    const start = initialSelectionForRequest(target, set);
+    expect(start.sources.map((s) => s.id)).toEqual([
+      toolSourceId("send_email"),
+      scopeSetSourceId(set.id),
+    ]);
+    expect(tickedScopes(start).sort()).toEqual(["gmail.compose", "gmail.send"]);
+  });
+
+  it("is the plain default connection when the set is not there", () => {
+    expect(initialSelectionForRequest(target, undefined)).toEqual(initialSelection(target));
   });
 });

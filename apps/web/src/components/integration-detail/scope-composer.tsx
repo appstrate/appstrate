@@ -47,8 +47,14 @@ export function ScopeComposer({
   const catalog = target.manifest.auths?.[target.authKey]?.scope_catalog ?? [];
   const included = tools.filter((tool) => isToolIncluded(selection, tool)).length;
   const twoPanes = tools.length > 0;
-  const helpKey =
-    mode === "connect" ? "integration.auth.scopeChoice" : "integration.scopeSets.editor";
+  const help =
+    mode === "connect"
+      ? twoPanes
+        ? t("integration.auth.scopeChoice.helpTools")
+        : t("integration.auth.scopeChoice.help")
+      : twoPanes
+        ? t("integration.scopeSets.editor.helpTools")
+        : t("integration.scopeSets.editor.help");
   const choose = (
     <>
       {mode === "connect" && (
@@ -74,9 +80,7 @@ export function ScopeComposer({
         twoPanes && "sm:grid sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] sm:gap-x-6",
       )}
     >
-      <p className="text-muted-foreground col-span-full text-xs">
-        {t(twoPanes ? `${helpKey}.helpTools` : `${helpKey}.help`)}
-      </p>
+      <p className="text-muted-foreground col-span-full text-xs">{help}</p>
       {twoPanes && <div className="flex min-w-0 flex-col gap-4">{choose}</div>}
       <div
         className={cn(

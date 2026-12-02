@@ -21,6 +21,7 @@ import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { connectPopupInput, scopeChoiceFor } from "../integration-detail/connect-scope-choice";
 import {
+  CONNECT_SCOPES_COMPANIONS,
   CONNECT_SCOPES_PARAM,
   ConnectScopesModal,
 } from "../integration-detail/connect-scopes-dialog";
@@ -45,7 +46,9 @@ type AddProps = {
  */
 export function AddIntegrationConnection(props: AddProps) {
   const { packageId, detail, userId } = props;
-  const modal = useUrlModalTarget(CONNECT_SCOPES_PARAM, detail.auths, (auth) => auth.auth_key);
+  const modal = useUrlModalTarget(CONNECT_SCOPES_PARAM, detail.auths, (auth) => auth.auth_key, {
+    companions: CONNECT_SCOPES_COMPANIONS,
+  });
   const { openPopup, isPending } = useHostedConnectPopup();
   const forceAccountSelect = (auth: IntegrationAuthStatus) =>
     auth.connections.some((connection) => isConnectionOwnedBy(connection, userId));
