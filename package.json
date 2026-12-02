@@ -20,7 +20,7 @@
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
-    "@earendil-works/pi-ai": "1.6.0",
+    "@earendil-works/pi-ai": "1.7.0",
     "@eslint/js": "^10.0.1",
     "@readme/openapi-parser": "^11.0.0",
     "@redocly/openapi-core": "^2.83.0",
