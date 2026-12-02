@@ -5,7 +5,17 @@ import type {
   IntegrationManifestAuth,
   IntegrationManifestView,
 } from "../../../hooks/use-integrations";
-import { agentScopes, connectPopupInput, scopeChoiceFor } from "../connect-scope-choice";
+import {
+  addAgent,
+  agentScopes,
+  connectPopupInput,
+  missingScopes,
+  removeAgent,
+  scopeChoiceFor,
+  tickedScopes,
+  toggleScope,
+  type ScopeSelection,
+} from "../connect-scope-choice";
 
 const GOOGLE = {
   type: "oauth2",
@@ -146,5 +156,52 @@ describe("connectPopupInput", () => {
       authKey: "google",
       forceAccountSelect: true,
     });
+  });
+});
+
+describe("scope selection", () => {
+  const START: ScopeSelection = { manual: ["read"], dropped: [], agents: [] };
+  const WRITER = { id: "@acme/writer", name: "Rédaction", scopes: ["read", "write"] };
+  const CLEANER = { id: "@acme/cleaner", name: "Ménage", scopes: ["write", "delete"] };
+
+  it("ticks what a chosen agent needs, and unticks only what it alone brought on removal", () => {
+    const withWriter = addAgent(START, WRITER);
+    expect(tickedScopes(withWriter).sort()).toEqual(["read", "write"]);
+    expect(tickedScopes(removeAgent(withWriter, WRITER.id))).toEqual(["read"]);
+  });
+
+  it("keeps a scope another chosen agent still needs", () => {
+    const both = addAgent(addAgent(START, WRITER), CLEANER);
+    expect(tickedScopes(removeAgent(both, CLEANER.id)).sort()).toEqual(["read", "write"]);
+    expect(tickedScopes(removeAgent(removeAgent(both, CLEANER.id), WRITER.id))).toEqual(["read"]);
+  });
+
+  it("lets a scope an agent needs be unticked by hand, and names it as missing", () => {
+    const unticked = toggleScope(addAgent(START, WRITER), "write");
+    expect(tickedScopes(unticked)).toEqual(["read"]);
+    expect(missingScopes(unticked, WRITER)).toEqual(["write"]);
+    expect(missingScopes(toggleScope(unticked, "write"), WRITER)).toEqual([]);
+  });
+
+  it("hands a scope ticked from the start over to the agent once unticked by hand", () => {
+    const unticked = toggleScope(addAgent(START, WRITER), "read");
+    expect(missingScopes(unticked, WRITER)).toEqual(["read"]);
+    expect(tickedScopes(removeAgent(toggleScope(unticked, "read"), WRITER.id))).toEqual([]);
+  });
+
+  it("forgets a hand-unticked scope with the last agent needing it", () => {
+    const removed = removeAgent(toggleScope(addAgent(START, WRITER), "write"), WRITER.id);
+    expect(removed.dropped).toEqual([]);
+    expect(tickedScopes(toggleScope(removed, "write")).sort()).toEqual(["read", "write"]);
+  });
+
+  it("ticks again what a newly chosen agent needs", () => {
+    const unticked = toggleScope(addAgent(START, WRITER), "write");
+    expect(tickedScopes(addAgent(unticked, CLEANER)).sort()).toEqual(["delete", "read", "write"]);
+  });
+
+  it("toggles a scope no agent needs by hand alone", () => {
+    expect(tickedScopes(toggleScope(START, "delete")).sort()).toEqual(["delete", "read"]);
+    expect(tickedScopes(toggleScope(START, "read"))).toEqual([]);
   });
 });

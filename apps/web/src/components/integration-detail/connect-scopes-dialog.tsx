@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { defaultConnectionScopes } from "@appstrate/core/integration";
-import { toggleValue } from "../../lib/toggle-value";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
@@ -9,7 +8,13 @@ import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { Modal } from "../modal";
 import { useHostedConnectPopup } from "../integration-connect/use-hosted-connect-popup";
 import { useUrlModal } from "../../hooks/use-url-modal";
-import { connectPopupInput, type ScopeTarget } from "./connect-scope-choice";
+import {
+  connectPopupInput,
+  tickedScopes,
+  toggleScope,
+  type ScopeSelection,
+  type ScopeTarget,
+} from "./connect-scope-choice";
 import { AgentQuickFill } from "./agent-quick-fill";
 
 /** The modal parameter of {@link ConnectScopesModal}: its value is the auth key. */
@@ -21,7 +26,8 @@ export const CONNECT_SCOPES_PARAM = "connectScopes";
  * connects at once, with the defaults, on an auth that has nothing to choose.
  *
  * One checklist in up to three groups: the always-requested scopes (locked), those the
- * integration's default tools require (pre-ticked), and the rest of the catalog.
+ * integration's default tools require (pre-ticked), and the rest of the catalog. Below it, the
+ * agents the checklist is filled for.
  */
 export function ConnectScopesModal({
   forceAccountSelect,
@@ -73,36 +79,38 @@ export function ConnectScopesForm({
   const forDefaultTools = choice.selectable.filter((entry) => defaults.includes(entry.value));
   const others = choice.selectable.filter((entry) => !defaults.includes(entry.value));
   // Starts on the integration's default connection: the scopes its default tools require.
-  const [ticked, setTicked] = useState<string[]>(() => forDefaultTools.map((entry) => entry.value));
-  // The agents whose quick-fill asked for each scope, shown beside it until it is toggled by hand.
-  const [agentsOf, setAgentsOf] = useState<Record<string, string[]>>({});
+  const [selection, setSelection] = useState<ScopeSelection>(() => ({
+    manual: forDefaultTools.map((entry) => entry.value),
+    dropped: [],
+    agents: [],
+  }));
+  const ticked = tickedScopes(selection);
   const catalog = target.manifest.auths?.[target.authKey]?.scope_catalog ?? [];
   const grouped = choice.baseline.length > 0 || forDefaultTools.length > 0;
 
   const option = (entry: (typeof choice.selectable)[number]) => {
     const id = `${formId}-${entry.value}`;
-    const agents = agentsOf[entry.value];
+    const isTicked = ticked.includes(entry.value);
+    const agents = selection.agents.filter((a) => isTicked && a.scopes.includes(entry.value));
     return (
       <CheckboxField
         key={entry.value}
         id={id}
         label={<span title={entry.value}>{entry.label}</span>}
         description={
-          agents ? (
+          agents.length > 0 ? (
             <>
               {entry.description && `${entry.description} · `}
-              {t("integration.auth.scopeChoice.forAgents", { agents: agents.join(", ") })}
+              {t("integration.auth.scopeChoice.forAgents", {
+                agents: agents.map((a) => a.name).join(", "),
+              })}
             </>
           ) : (
             entry.description
           )
         }
-        checked={ticked.includes(entry.value)}
-        onCheckedChange={() => {
-          setTicked((prev) => toggleValue(prev, entry.value));
-          // A manual change ends the agents' claim on the scope.
-          setAgentsOf(({ [entry.value]: _, ...rest }) => rest);
-        }}
+        checked={isTicked}
+        onCheckedChange={() => setSelection((prev) => toggleScope(prev, entry.value))}
         data-testid={id}
       />
     );
@@ -161,16 +169,9 @@ export function ConnectScopesForm({
       )}
       <AgentQuickFill
         {...target}
-        ticked={ticked}
-        onAdd={(scopes, agent) => {
-          setTicked((prev) => [...prev, ...scopes.filter((s) => !prev.includes(s))]);
-          setAgentsOf((prev) => ({
-            ...prev,
-            ...Object.fromEntries(
-              scopes.map((s) => [s, [...(prev[s] ?? []).filter((a) => a !== agent), agent]]),
-            ),
-          }));
-        }}
+        selection={selection}
+        onChange={setSelection}
+        scopeLabel={(scope) => catalog.find((e) => e.value === scope)?.label ?? scope}
       />
     </form>
   );

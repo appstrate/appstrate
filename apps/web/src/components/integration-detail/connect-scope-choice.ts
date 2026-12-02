@@ -57,6 +57,67 @@ export function agentScopes(
   return choice.selectable.filter((e) => required.has(e.value)).map((e) => e.value);
 }
 
+/** An agent chosen in the dialog, with the selectable scopes it needs (`agentScopes`). */
+export interface SelectedAgent {
+  id: string;
+  name: string;
+  scopes: string[];
+}
+
+/**
+ * What the dialog holds. A scope is ticked when the person or a chosen agent holds it and the
+ * person has not unticked it against an agent: removing an agent then unticks only what it
+ * alone brought, and an agent missing a scope it needs is known as such.
+ */
+export interface ScopeSelection {
+  /** Ticked by hand, or from the start (the default tools' scopes). */
+  manual: string[];
+  /** Unticked by hand while a chosen agent needs them. */
+  dropped: string[];
+  agents: SelectedAgent[];
+}
+
+const needs = (selection: ScopeSelection, scope: string) =>
+  selection.agents.some((agent) => agent.scopes.includes(scope));
+
+export function tickedScopes(selection: ScopeSelection): string[] {
+  const held = new Set([...selection.manual, ...selection.agents.flatMap((a) => a.scopes)]);
+  return [...held].filter((scope) => !selection.dropped.includes(scope));
+}
+
+export function toggleScope(selection: ScopeSelection, scope: string): ScopeSelection {
+  const without = (list: string[]) => list.filter((s) => s !== scope);
+  if (tickedScopes(selection).includes(scope)) {
+    return {
+      ...selection,
+      manual: without(selection.manual),
+      dropped: needs(selection, scope) ? [...selection.dropped, scope] : selection.dropped,
+    };
+  }
+  return needs(selection, scope)
+    ? { ...selection, dropped: without(selection.dropped) }
+    : { ...selection, manual: [...selection.manual, scope] };
+}
+
+/** Choosing an agent ticks everything it needs, a scope unticked earlier included. */
+export function addAgent(selection: ScopeSelection, agent: SelectedAgent): ScopeSelection {
+  return {
+    ...selection,
+    dropped: selection.dropped.filter((s) => !agent.scopes.includes(s)),
+    agents: [...selection.agents.filter((a) => a.id !== agent.id), agent],
+  };
+}
+
+export function removeAgent(selection: ScopeSelection, agentId: string): ScopeSelection {
+  const next = { ...selection, agents: selection.agents.filter((a) => a.id !== agentId) };
+  return { ...next, dropped: next.dropped.filter((s) => needs(next, s)) };
+}
+
+/** The scopes a chosen agent needs that are no longer ticked. */
+export function missingScopes(selection: ScopeSelection, agent: SelectedAgent): string[] {
+  return agent.scopes.filter((s) => selection.dropped.includes(s));
+}
+
 /**
  * The hosted connect input. With a choice, the ticked scopes in catalog order, an empty list
  * asking for the baseline alone; without one, no `scopes`: the integration's default connection.

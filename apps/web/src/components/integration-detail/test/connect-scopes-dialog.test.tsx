@@ -4,8 +4,8 @@
  * The scope form of "+ Ajouter": one checklist in groups. The `required_scopes`
  * baseline is locked under "always requested", the scopes of the default tools
  * start ticked in their own group, the rest of the catalog follows. The agent
- * quick-fill view says when a pick added nothing, and how its agent list loads
- * or fails.
+ * quick-fill view shows the chosen agents as chips, names what one is missing,
+ * and says how its agent list loads or fails.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -112,27 +112,45 @@ describe("AgentQuickFillMenu", () => {
 
   type Props = Parameters<typeof AgentQuickFillMenu>[0];
 
-  function renderMenu(list: Partial<Props["list"]> = {}, state: Props["state"] = "idle"): string {
+  function renderMenu(list: Partial<Props["list"]> = {}, selected: Props["selected"] = []): string {
     return render(
       <AgentQuickFillMenu
         authKey="google"
         list={{ data: AGENTS, isLoading: false, error: null, ...list }}
-        state={state}
-        onPick={() => {}}
+        picking={false}
+        selected={selected}
+        onAdd={() => {}}
+        onRemove={() => {}}
       />,
     );
   }
 
-  it("offers the agents behind an action button", () => {
+  it("offers the agents behind an action button, with no chip before a choice", () => {
     const html = renderMenu();
     expect(html).toContain('data-testid="connect-scopes-agent-google"');
-    expect(html).toContain(i18n.t("settings:integration.auth.scopeChoice.fillForAgent"));
-    expect(html).not.toContain(i18n.t("settings:integration.auth.scopeChoice.nothingToAdd"));
+    expect(html).toContain(T("fillForAgent"));
+    expect(html).not.toContain("connect-scopes-agent-google-chip");
   });
 
-  it("says when the last pick added nothing", () => {
-    expect(renderMenu({}, "nothing")).toContain(
-      i18n.t("settings:integration.auth.scopeChoice.nothingToAdd"),
+  it("shows a chosen agent as a chip that can be removed", () => {
+    const html = renderMenu({}, [{ id: "@acme/triage", name: "Tri", missing: [] }]);
+    expect(html).toContain('data-testid="connect-scopes-agent-google-chip-@acme/triage"');
+    expect(html).toContain(
+      i18n.t("settings:integration.auth.scopeChoice.removeAgent", { agent: "Tri" }),
+    );
+    expect(html).not.toContain("connect-scopes-agent-google-missing");
+  });
+
+  it("names the scopes a chosen agent is missing", () => {
+    const html = renderMenu({}, [
+      { id: "@acme/triage", name: "Tri", missing: ["Envoyer des courriels"] },
+    ]);
+    expect(html).toContain(
+      i18n.t("settings:integration.auth.scopeChoice.agentMissing", {
+        agent: "Tri",
+        scopes: "Envoyer des courriels",
+        interpolation: { escapeValue: false },
+      }),
     );
   });
 
