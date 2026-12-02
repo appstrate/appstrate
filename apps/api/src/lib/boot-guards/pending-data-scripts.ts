@@ -228,6 +228,26 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "them `findRetiredDefaultScopes` (`@appstrate/core/integration`), its tests, its two callers " +
       "(`checkManifest`, the bundle import preflight) and its sentence in `AGENTS.md`.",
   },
+  {
+    script: "scripts/migration/0064-flag-system-client-connections.ts",
+    after: "0122",
+    // EXACTLY `0064`'s `WHERE`: an unflagged connection whose `client_ref` is neither a client
+    // row's UUID nor a client metadata document's URL, i.e. a `SYSTEM_INTEGRATIONS` client id.
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT count(*)::int AS pending FROM integration_connections
+          WHERE client_ref IS NOT NULL
+            AND NOT needs_reconnection
+            AND client_ref !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            AND client_ref !~ '^https?://'`,
+      ),
+    consequence:
+      "Connections minted by a platform client not flagged for reconnection: they are pinned to a " +
+      "`SYSTEM_INTEGRATIONS` client id, which no longer names a client (`0064` not run). They would " +
+      "read as healthy until their token expires, then fail every refresh.",
+    removeWhen: "the release after the one that ships `0064`: delete this entry and its test case.",
+  },
 ];
 
 function commandFor(script: string, embeddedDataDir: string | null): string {

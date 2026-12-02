@@ -1709,6 +1709,7 @@ Rollback: restore the `pg_dump`; merged models are deleted.
 | 0061 | not yet             | stored chat tool parts brought to the current stamps: `output.actedSpaceIds` moved into `resultProviderMetadata.appstrate.actedSpaceIds` (merged, never overwriting), and the trailing `[turn budget]` text block of a tool result given its `_meta` marker (`turnBudgetNoteBlock`) — **display only, not a boot guard**: until it has run an old conversation loses the space badge of its calls and shows the budget note text in old results; `.ts`, dry run by default, `--apply` to commit                                                                                                                                                                                              | dry run prints `messages scanned`, `parts rewritten (actedSpaceIds)`, `dropped (malformed actedSpaceIds)`, `blocks marked (turn budget)` and `rows changed`; `--apply` commits per page, exits 1 unless none is left; a second run finds nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                             |
 | 0062 | not yet             | every model connection and organization model joined to a model configuration, duplicates merged, `personal_model_credentials` removed (#2451) — **run after drizzle `0119`, BEFORE the app starts** (boot guard); dry run by default                                                                                                                                                                                                                                                                                                                                                                                                                                                        | per-organization report; `--apply` exits 1 unless none is left. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 0063 | not yet             | `auths.<key>.default_scopes` renamed to `required_scopes` in the draft and the published manifests of every organization integration (#2499) — **run BEFORE the app starts** (boot guard); dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                                                                                                            | the dry run lists the rows per store; a second `--apply` rewrites none. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 0064 | not yet             | connections pinned to a `SYSTEM_INTEGRATIONS` client id flagged `needs_reconnection` (cause `unrefreshable`): a platform client is used through the row that adopts it, so that id names no client any more (#2505) — **run after drizzle `0122` and BEFORE the app starts**: the release refuses to boot while one is unflagged; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                              | each connection printed with its integration and the platform client id, in one transaction rolled back on a dry run; a second `--apply` writes nothing. Count them on a replica before the release and record the number here                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 ## Detail — `default_scopes` becomes `required_scopes` (script `0063`)
 
@@ -1740,3 +1741,32 @@ agent may answer `insufficient_scopes` at its next run; reconnecting it with the
 refusal names clears it. To narrow consent, move the scopes that only some tools need from
 `required_scopes` to `tools_policy.<tool>.required_scopes.<auth>` (`tools_policy.api_call…` for an
 `api_call`), and publish a new version.
+
+## Detail — Connections minted by a platform client flagged for reconnection (script `0064`, drizzle `0122`)
+
+**Run after drizzle `0122` has applied, before the platform serves: the release refuses to boot
+while a connection is pending (the `0064` entry of `PENDING_DATA_SCRIPTS`). Sequence: migrate, boot
+refused by the guard, run the script, restart.** A client declared in `SYSTEM_INTEGRATIONS` is no
+longer used on its own (#2505): an administrator adopts it by registering an OAuth client that
+references it, and the connections it mints are pinned to that row. A connection minted before is
+pinned to the platform client's id, which names no client any more: its refresh cannot resolve.
+
+`0064` sets `needs_reconnection = true` (cause `unrefreshable`) on every unflagged connection whose
+`client_ref` is neither a client row's UUID nor a client metadata document's URL. Tokens,
+`client_ref` and `updated_at` are left alone. One transaction, dry run by default (each connection
+is printed with its integration and the platform client id), `--apply` commits, a second `--apply`
+writes nothing.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0064-flag-system-client-connections.ts [--apply]`;
+under PGlite, the database named and the app stopped (`lib/database-target.ts`).
+
+What it does not do: it activates no integration and adopts no client. After the release, an
+integration named in `SYSTEM_INTEGRATIONS` is inactive in every space that holds no row for it, and
+its platform client mints nothing until an administrator adopts it (integration page, "Register an
+OAuth client"). Each flagged connection is then reconnected once by its owner, which pins it to the
+adopting row. Before the release, count on a replica the connections the dry run lists and check
+that every `SYSTEM_INTEGRATIONS` entry declares at least one client (an entry without one is
+refused at boot).
+
+Rollback: restore the backup, or set `needs_reconnection` back to `false` (and the cause and date
+to NULL) on the listed ids under the previous release.
