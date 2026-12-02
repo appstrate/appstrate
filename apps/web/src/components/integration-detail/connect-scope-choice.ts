@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { requiredScopesForAgent } from "@appstrate/core/integration";
+import {
+  defaultConnectionScopes,
+  getApiCallConfigs,
+  readDefaultTools,
+  requiredScopesForAgent,
+  scopesContributedByTools,
+} from "@appstrate/core/integration";
 import type {
   AgentIntegrationEntry,
   IntegrationManifestAuth,
@@ -15,7 +21,11 @@ export interface ScopeTarget {
   authKey: string;
   manifest: IntegrationManifestView;
   choice: ScopeChoice;
+  /** The integration's resolved tool catalog (`tool_catalog` of its detail). */
+  tools: readonly CatalogTool[];
 }
+
+type CatalogTool = { name: string; description?: string | null };
 
 /** Every connect requests `required_scopes ∪ requested`: the required ones are a fixed baseline, the rest of `scope_catalog` is the choice. */
 export interface ScopeChoice {
@@ -57,30 +67,87 @@ export function agentScopes(
   return choice.selectable.filter((e) => required.has(e.value)).map((e) => e.value);
 }
 
-/** An agent chosen in the dialog, with the selectable scopes it needs (`agentScopes`). */
-export interface SelectedAgent {
-  id: string;
+/** A tool the dialog offers: one whose use needs selectable scopes on this auth. */
+export interface ToolOption {
+  name: string;
+  description?: string;
   scopes: string[];
+  /** One of the integration's `default_tools`. */
+  isDefault: boolean;
 }
 
 /**
- * What the dialog holds. A scope is ticked when the person or a chosen agent holds it and the
- * person has not unticked it against an agent: removing an agent then unticks only what it
- * alone brought, and an agent missing a scope it needs is known as such.
+ * The catalog tools that need a selectable scope on `authKey`. A tool needing none is always
+ * usable, so it is no choice; an `api_upload` companion goes with its `api_call`.
+ */
+export function toolOptions(target: Omit<ScopeTarget, "packageId">): ToolOption[] {
+  const { manifest, authKey, choice } = target;
+  const selectable = new Set(choice.selectable.map((e) => e.value));
+  const companions = new Set(getApiCallConfigs(manifest).map((c) => c.uploadToolName));
+  const defaults = readDefaultTools(manifest);
+  return target.tools
+    .filter((tool) => !companions.has(tool.name))
+    .map((tool) => ({
+      name: tool.name,
+      ...(tool.description ? { description: tool.description } : {}),
+      scopes: scopesContributedByTools({ manifest, authKey, agentTools: [tool.name] }).filter((s) =>
+        selectable.has(s),
+      ),
+      isDefault: defaults === "*" || (defaults?.includes(tool.name) ?? false),
+    }))
+    .filter((tool) => tool.scopes.length > 0);
+}
+
+/** What ticks scopes in the dialog besides the person: a chosen tool or agent. */
+export interface ScopeSource {
+  /** Unique in the dialog: {@link toolSourceId} for a tool, the package id for an agent. */
+  id: string;
+  label: string;
+  scopes: string[];
+}
+
+export const toolSourceId = (toolName: string) => `tool:${toolName}`;
+
+const toolSource = (tool: ToolOption): ScopeSource => ({
+  id: toolSourceId(tool.name),
+  label: tool.name,
+  scopes: tool.scopes,
+});
+
+/**
+ * What the dialog holds. A scope is ticked when the person or a chosen source holds it and the
+ * person has not unticked it against a source: removing a source then unticks only what it
+ * alone brought, and a source missing a scope it needs is known as such.
  */
 export interface ScopeSelection {
-  /** Ticked by hand, or from the start (the default tools' scopes). */
+  /** Ticked by hand, or from the start without a tool of the list behind them. */
   manual: string[];
-  /** Unticked by hand while a chosen agent needs them. */
+  /** Unticked by hand while a chosen source needs them. */
   dropped: string[];
-  agents: SelectedAgent[];
+  sources: ScopeSource[];
+}
+
+/** The integration's default connection: its default tools chosen, their scopes ticked. */
+export function initialSelection(target: Omit<ScopeTarget, "packageId">): ScopeSelection {
+  const sources = toolOptions(target)
+    .filter((tool) => tool.isDefault)
+    .map(toolSource);
+  const held = new Set(sources.flatMap((source) => source.scopes));
+  const defaults = defaultConnectionScopes(target.manifest, target.authKey);
+  return {
+    manual: target.choice.selectable
+      .map((e) => e.value)
+      .filter((s) => defaults.includes(s) && !held.has(s)),
+    dropped: [],
+    sources,
+  };
 }
 
 const needs = (selection: ScopeSelection, scope: string) =>
-  selection.agents.some((agent) => agent.scopes.includes(scope));
+  selection.sources.some((source) => source.scopes.includes(scope));
 
 export function tickedScopes(selection: ScopeSelection): string[] {
-  const held = new Set([...selection.manual, ...selection.agents.flatMap((a) => a.scopes)]);
+  const held = new Set([...selection.manual, ...selection.sources.flatMap((a) => a.scopes)]);
   return [...held].filter((scope) => !selection.dropped.includes(scope));
 }
 
@@ -98,23 +165,42 @@ export function toggleScope(selection: ScopeSelection, scope: string): ScopeSele
     : { ...selection, manual: [...selection.manual, scope] };
 }
 
-/** Choosing an agent ticks everything it needs, a scope unticked earlier included. */
-export function addAgent(selection: ScopeSelection, agent: SelectedAgent): ScopeSelection {
+/** Choosing a source ticks everything it needs, a scope unticked earlier included. */
+function addSource(selection: ScopeSelection, source: ScopeSource): ScopeSelection {
   return {
     ...selection,
-    dropped: selection.dropped.filter((s) => !agent.scopes.includes(s)),
-    agents: [...selection.agents.filter((a) => a.id !== agent.id), agent],
+    dropped: selection.dropped.filter((s) => !source.scopes.includes(s)),
+    sources: [...selection.sources.filter((a) => a.id !== source.id), source],
   };
 }
 
-export function removeAgent(selection: ScopeSelection, agentId: string): ScopeSelection {
-  const next = { ...selection, agents: selection.agents.filter((a) => a.id !== agentId) };
+function removeSource(selection: ScopeSelection, sourceId: string): ScopeSelection {
+  const next = { ...selection, sources: selection.sources.filter((a) => a.id !== sourceId) };
   return { ...next, dropped: next.dropped.filter((s) => needs(next, s)) };
 }
 
-/** The scopes a chosen agent needs that are no longer ticked. */
-export function missingScopes(selection: ScopeSelection, agent: SelectedAgent): string[] {
-  return agent.scopes.filter((s) => selection.dropped.includes(s));
+export function toggleSource(selection: ScopeSelection, source: ScopeSource): ScopeSelection {
+  return selection.sources.some((s) => s.id === source.id)
+    ? removeSource(selection, source.id)
+    : addSource(selection, source);
+}
+
+export const toggleTool = (selection: ScopeSelection, tool: ToolOption) =>
+  toggleSource(selection, toolSource(tool));
+
+/** The scopes a chosen source needs that are no longer ticked. */
+export function missingScopes(selection: ScopeSelection, sourceId: string): string[] {
+  const source = selection.sources.find((s) => s.id === sourceId);
+  return source ? source.scopes.filter((s) => selection.dropped.includes(s)) : [];
+}
+
+/** A tool the person did not choose that the ticked scopes make usable all the same. */
+export function isToolIncluded(selection: ScopeSelection, tool: ToolOption): boolean {
+  const ticked = tickedScopes(selection);
+  return (
+    !selection.sources.some((s) => s.id === toolSourceId(tool.name)) &&
+    tool.scopes.every((s) => ticked.includes(s))
+  );
 }
 
 /**

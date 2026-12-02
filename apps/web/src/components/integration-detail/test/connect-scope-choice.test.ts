@@ -6,14 +6,18 @@ import type {
   IntegrationManifestView,
 } from "../../../hooks/use-integrations";
 import {
-  addAgent,
   agentScopes,
   connectPopupInput,
+  initialSelection,
+  isToolIncluded,
   missingScopes,
-  removeAgent,
   scopeChoiceFor,
   tickedScopes,
   toggleScope,
+  toggleSource,
+  toggleTool,
+  toolOptions,
+  toolSourceId,
   type ScopeSelection,
 } from "../connect-scope-choice";
 
@@ -159,49 +163,94 @@ describe("connectPopupInput", () => {
   });
 });
 
+describe("toolOptions", () => {
+  const target = {
+    authKey: "google",
+    manifest: { ...MANIFEST, default_tools: ["send_email"] } as IntegrationManifestView,
+    choice: choice(),
+    tools: [
+      { name: "send_email", description: "Envoie un courriel" },
+      { name: "read_email" },
+      { name: "ping" },
+    ],
+  };
+
+  it("keeps the tools needing a selectable scope, and marks the default ones", () => {
+    // read_email needs only a baseline scope and ping none: neither is a choice.
+    expect(toolOptions(target)).toEqual([
+      {
+        name: "send_email",
+        description: "Envoie un courriel",
+        scopes: ["gmail.send"],
+        isDefault: true,
+      },
+    ]);
+  });
+
+  it("starts on the default tools, their scopes ticked", () => {
+    const start = initialSelection(target);
+    expect(start.sources.map((s) => s.id)).toEqual([toolSourceId("send_email")]);
+    expect(tickedScopes(start)).toEqual(["gmail.send"]);
+  });
+
+  it("ticks by hand a default scope no listed tool stands for", () => {
+    const start = initialSelection({ ...target, tools: [] });
+    expect(start).toEqual({ manual: ["gmail.send"], dropped: [], sources: [] });
+  });
+});
+
 describe("scope selection", () => {
-  const START: ScopeSelection = { manual: ["read"], dropped: [], agents: [] };
-  const WRITER = { id: "@acme/writer", scopes: ["read", "write"] };
-  const CLEANER = { id: "@acme/cleaner", scopes: ["write", "delete"] };
+  const START: ScopeSelection = { manual: ["read"], dropped: [], sources: [] };
+  const WRITER = { id: "@acme/writer", label: "Rédaction", scopes: ["read", "write"] };
+  const CLEANER = { id: "@acme/cleaner", label: "Ménage", scopes: ["write", "delete"] };
+  const pick = (selection: ScopeSelection, ...sources: (typeof WRITER)[]) =>
+    sources.reduce(toggleSource, selection);
 
-  it("ticks what a chosen agent needs, and unticks only what it alone brought on removal", () => {
-    const withWriter = addAgent(START, WRITER);
+  it("ticks what a chosen source needs, and unticks only what it alone brought on removal", () => {
+    const withWriter = pick(START, WRITER);
     expect(tickedScopes(withWriter).sort()).toEqual(["read", "write"]);
-    expect(tickedScopes(removeAgent(withWriter, WRITER.id))).toEqual(["read"]);
+    expect(tickedScopes(pick(withWriter, WRITER))).toEqual(["read"]);
   });
 
-  it("keeps a scope another chosen agent still needs", () => {
-    const both = addAgent(addAgent(START, WRITER), CLEANER);
-    expect(tickedScopes(removeAgent(both, CLEANER.id)).sort()).toEqual(["read", "write"]);
-    expect(tickedScopes(removeAgent(removeAgent(both, CLEANER.id), WRITER.id))).toEqual(["read"]);
+  it("keeps a scope another chosen source still needs", () => {
+    const both = pick(START, WRITER, CLEANER);
+    expect(tickedScopes(pick(both, CLEANER)).sort()).toEqual(["read", "write"]);
+    expect(tickedScopes(pick(both, CLEANER, WRITER))).toEqual(["read"]);
   });
 
-  it("lets a scope an agent needs be unticked by hand, and names it as missing", () => {
-    const unticked = toggleScope(addAgent(START, WRITER), "write");
+  it("lets a scope a source needs be unticked by hand, and names it as missing", () => {
+    const unticked = toggleScope(pick(START, WRITER), "write");
     expect(tickedScopes(unticked)).toEqual(["read"]);
-    expect(missingScopes(unticked, WRITER)).toEqual(["write"]);
-    expect(missingScopes(toggleScope(unticked, "write"), WRITER)).toEqual([]);
+    expect(missingScopes(unticked, WRITER.id)).toEqual(["write"]);
+    expect(missingScopes(toggleScope(unticked, "write"), WRITER.id)).toEqual([]);
   });
 
-  it("hands a scope ticked from the start over to the agent once unticked by hand", () => {
-    const unticked = toggleScope(addAgent(START, WRITER), "read");
-    expect(missingScopes(unticked, WRITER)).toEqual(["read"]);
-    expect(tickedScopes(removeAgent(toggleScope(unticked, "read"), WRITER.id))).toEqual([]);
+  it("hands a scope ticked from the start over to the source once unticked by hand", () => {
+    const unticked = toggleScope(pick(START, WRITER), "read");
+    expect(missingScopes(unticked, WRITER.id)).toEqual(["read"]);
+    expect(tickedScopes(pick(toggleScope(unticked, "read"), WRITER))).toEqual([]);
   });
 
-  it("forgets a hand-unticked scope with the last agent needing it", () => {
-    const removed = removeAgent(toggleScope(addAgent(START, WRITER), "write"), WRITER.id);
+  it("forgets a hand-unticked scope with the last source needing it", () => {
+    const removed = pick(toggleScope(pick(START, WRITER), "write"), WRITER);
     expect(removed.dropped).toEqual([]);
     expect(tickedScopes(toggleScope(removed, "write")).sort()).toEqual(["read", "write"]);
   });
 
-  it("ticks again what a newly chosen agent needs", () => {
-    const unticked = toggleScope(addAgent(START, WRITER), "write");
-    expect(tickedScopes(addAgent(unticked, CLEANER)).sort()).toEqual(["delete", "read", "write"]);
+  it("ticks again what a newly chosen source needs", () => {
+    const unticked = toggleScope(pick(START, WRITER), "write");
+    expect(tickedScopes(pick(unticked, CLEANER)).sort()).toEqual(["delete", "read", "write"]);
   });
 
-  it("toggles a scope no agent needs by hand alone", () => {
+  it("toggles a scope no source needs by hand alone", () => {
     expect(tickedScopes(toggleScope(START, "delete")).sort()).toEqual(["delete", "read"]);
     expect(tickedScopes(toggleScope(START, "read"))).toEqual([]);
+  });
+
+  it("says a tool left unticked is usable once its scopes are ticked", () => {
+    const tool = { name: "update", scopes: ["write"], isDefault: false };
+    expect(isToolIncluded(START, tool)).toBe(false);
+    expect(isToolIncluded(pick(START, WRITER), tool)).toBe(true);
+    expect(isToolIncluded(toggleTool(pick(START, WRITER), tool), tool)).toBe(false);
   });
 });

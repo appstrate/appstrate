@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The scope form of "+ Ajouter": one checklist in groups. The `required_scopes`
- * baseline is locked under "always requested", the scopes of the default tools
- * start ticked in their own group, the rest of the catalog follows. The agent
+ * The scope form of "+ Ajouter": the requested permissions, the `required_scopes`
+ * baseline locked among them, and beside them the tools that need a scope, the
+ * default ones ticked from the start. The agent
  * group lists the space's agents as boxes naming what each needs or
  * is missing, and says how the list loads or fails.
  */
@@ -15,7 +15,7 @@ import { render } from "../../../test/render.tsx";
 import type { IntegrationManifestView } from "../../../hooks/use-integrations.ts";
 import { ConnectScopesForm } from "../connect-scopes-dialog.tsx";
 import { AgentScopeList } from "../agent-scope-group.tsx";
-import { scopeChoiceFor } from "../connect-scope-choice.ts";
+import { scopeChoiceFor, type ScopeTarget } from "../connect-scope-choice.ts";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -38,67 +38,81 @@ const MANIFEST = {
 
 const CHOICE = scopeChoiceFor(MANIFEST.auths?.google);
 if (!CHOICE) throw new Error("expected a choice");
-const TARGET = { packageId: "@acme/gmail", authKey: "google", manifest: MANIFEST, choice: CHOICE };
+const TARGET: ScopeTarget = {
+  packageId: "@acme/gmail",
+  authKey: "google",
+  manifest: MANIFEST,
+  choice: CHOICE,
+  tools: [],
+};
 
-function renderForm(): string {
-  return render(<ConnectScopesForm formId="f" onSubmit={() => {}} {...TARGET} />);
+const WITH_TOOLS = {
+  ...TARGET,
+  manifest: {
+    ...MANIFEST,
+    default_tools: ["send_email"],
+    tools_policy: {
+      send_email: { required_scopes: { google: ["gmail.send"] } },
+      forward_email: { required_scopes: { google: ["gmail.send"] } },
+      draft_email: { required_scopes: { google: ["gmail.compose"] } },
+    },
+  } as unknown as IntegrationManifestView,
+  tools: [{ name: "send_email" }, { name: "forward_email" }, { name: "draft_email" }],
+};
+
+function renderForm(target: ScopeTarget = TARGET): string {
+  return render(<ConnectScopesForm formId="f" onSubmit={() => {}} {...target} />);
 }
 
-const T = (key: string) => i18n.t(`settings:integration.auth.scopeChoice.${key}`);
+const T = (key: string, options: Record<string, unknown> = {}) =>
+  i18n.t(`settings:integration.auth.scopeChoice.${key}`, options);
 const checked = (html: string, id: string) =>
   new RegExp(
     `aria-checked="true"[^>]*(id|data-testid)="${id}"|(id|data-testid)="${id}"[^>]*aria-checked="true"`,
   ).test(html);
 
 describe("ConnectScopesForm", () => {
-  it("shows the baseline as locked, ticked rows under their own heading", () => {
+  it("shows the baseline as locked, ticked rows of the requested permissions", () => {
     const html = renderForm();
-    expect(html).toContain(T("groupAlways"));
-    expect(html).toContain("Lire les courriels");
+    expect(html).toContain(T("groupRequested"));
+    expect(html).toContain(T("always"));
     expect(checked(html, "f-openid")).toBe(true);
     // Not a choice: the locked rows carry no option test id.
     expect(html).not.toContain('data-testid="f-openid"');
   });
 
-  it("lists the rest of the catalog as the other permissions, unticked", () => {
+  it("offers the scopes alone, unticked, when no tool needs one", () => {
     const html = renderForm();
-    expect(html).toContain(T("groupOther"));
+    expect(html).toContain(T("help"));
     expect(html).not.toContain(T("groupDefaultTools"));
-    expect(html).toContain('data-testid="f-gmail.send"');
     expect(checked(html, "f-gmail\\.send")).toBe(false);
   });
 
-  it("groups the scopes of the integration's default tools, ticked from the start", () => {
-    const manifest = {
-      ...MANIFEST,
-      default_tools: ["send_email"],
-      tools_policy: { send_email: { required_scopes: { google: ["gmail.send"] } } },
-    } as typeof MANIFEST;
-    const html = render(
-      <ConnectScopesForm formId="f" onSubmit={() => {}} {...TARGET} manifest={manifest} />,
-    );
+  it("starts on the default tools: each ticked, its scope requested and attributed", () => {
+    const html = renderForm(WITH_TOOLS);
+    expect(html).toContain(T("helpTools"));
     expect(html).toContain(T("groupDefaultTools"));
+    expect(checked(html, "f-tool-send_email")).toBe(true);
     expect(checked(html, "f-gmail\\.send")).toBe(true);
-    expect(html.indexOf(T("groupDefaultTools"))).toBeLessThan(html.indexOf(T("groupOther")));
+    expect(html).toContain(T("forSources", { sources: "send_email" }));
   });
 
-  it("names the single group plainly, and says an empty choice requests nothing", () => {
+  it("says a tool left unticked is included once its scopes are requested", () => {
+    const html = renderForm(WITH_TOOLS);
+    expect(checked(html, "f-tool-forward_email")).toBe(false);
+    expect(html).toContain('data-testid="f-tool-forward_email-included"');
+    expect(html).not.toContain('data-testid="f-tool-draft_email-included"');
+    expect(html).toContain(T("alsoUnlocks", { count: 1 }));
+  });
+
+  it("says an empty choice requests nothing when no scope is always requested", () => {
     const manifest = {
       auths: { google: { ...MANIFEST.auths!.google, required_scopes: undefined } },
     } as unknown as IntegrationManifestView;
     const choice = scopeChoiceFor(manifest.auths?.google);
     if (!choice) throw new Error("expected a choice");
-    const html = render(
-      <ConnectScopesForm
-        formId="f"
-        onSubmit={() => {}}
-        {...TARGET}
-        manifest={manifest}
-        choice={choice}
-      />,
-    );
-    expect(html).toContain(T("groupAll"));
-    expect(html).not.toContain(T("groupAlways"));
+    const html = renderForm({ ...TARGET, manifest, choice });
+    expect(html).not.toContain(T("always"));
     expect(html).toContain(T("nothingRequested"));
   });
 

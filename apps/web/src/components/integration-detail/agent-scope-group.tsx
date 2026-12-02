@@ -2,9 +2,7 @@
 
 import { useTranslation } from "react-i18next";
 import { useQueries } from "@tanstack/react-query";
-import { TriangleAlert } from "lucide-react";
 import { packageSightPermissions } from "@appstrate/core/permissions";
-import { Separator } from "@appstrate/ui/components/separator";
 import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { useAgentsConsumingIntegration } from "../../hooks/use-integrations";
 import { packageDetailQueryOptions } from "../../hooks/use-packages";
@@ -13,16 +11,15 @@ import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { usePermissions } from "../../hooks/use-permissions";
 import { errorMessage } from "../../lib/mutation-error";
 import {
-  addAgent,
   agentScopes,
   missingScopes,
-  removeAgent,
+  toggleSource,
   type ScopeSelection,
   type ScopeTarget,
 } from "./connect-scope-choice";
 import { scopeLabels } from "../integration-connect/scope-labels";
 import { TextSkeleton } from "../loading-skeletons";
-import { ScopeGroup } from "./scope-group";
+import { MissingScopes, ScopeGroup } from "./scope-group";
 
 /** One agent of the list: what it needs on this auth once its declaration is read. */
 interface AgentRow {
@@ -70,15 +67,14 @@ export function AgentScopeGroup({
   };
 
   const rows = agents.map((a, index): AgentRow => {
-    const chosen = selection.agents.find((s) => s.id === a.agent_package_id);
     const scopes = scopesOf(index);
     return {
       id: a.agent_package_id,
       name: a.display_name,
       needs: scopes && labels(scopes),
       error: details[index]?.error ?? undefined,
-      checked: chosen !== undefined,
-      missing: chosen ? labels(missingScopes(selection, chosen)) : [],
+      checked: selection.sources.some((s) => s.id === a.agent_package_id),
+      missing: labels(missingScopes(selection, a.agent_package_id)),
     };
   });
 
@@ -88,13 +84,10 @@ export function AgentScopeGroup({
       list={list}
       rows={rows}
       onToggle={(id) => {
-        const scopes = scopesOf(agents.findIndex((a) => a.agent_package_id === id));
-        if (!scopes) return;
-        onChange((prev) =>
-          prev.agents.some((s) => s.id === id)
-            ? removeAgent(prev, id)
-            : addAgent(prev, { id, scopes }),
-        );
+        const index = agents.findIndex((a) => a.agent_package_id === id);
+        const scopes = scopesOf(index);
+        const label = agents[index]?.display_name;
+        if (scopes && label) onChange((prev) => toggleSource(prev, { id, label, scopes }));
       }}
     />
   );
@@ -117,31 +110,28 @@ export function AgentScopeList({
   const id = `connect-scopes-agent-${authKey}`;
 
   return (
-    <>
-      <Separator />
-      <ScopeGroup legend={t("integration.auth.scopeChoice.groupAgents")} data-testid={id}>
-        {list.isLoading ? (
-          <TextSkeleton lines={2} />
-        ) : list.error ? (
-          <p className="text-destructive text-xs" data-testid={`${id}-error`}>
-            {errorMessage(list.error)}
-          </p>
-        ) : (
-          rows.map((row) => (
-            <CheckboxField
-              key={row.id}
-              id={`${id}-${row.id}`}
-              label={row.name}
-              description={<AgentNeeds row={row} testId={`${id}-${row.id}`} />}
-              checked={row.checked}
-              disabled={!row.needs}
-              onCheckedChange={() => onToggle(row.id)}
-              data-testid={`${id}-${row.id}`}
-            />
-          ))
-        )}
-      </ScopeGroup>
-    </>
+    <ScopeGroup legend={t("integration.auth.scopeChoice.groupAgents")} data-testid={id}>
+      {list.isLoading ? (
+        <TextSkeleton lines={2} />
+      ) : list.error ? (
+        <p className="text-destructive text-xs" data-testid={`${id}-error`}>
+          {errorMessage(list.error)}
+        </p>
+      ) : (
+        rows.map((row) => (
+          <CheckboxField
+            key={row.id}
+            id={`${id}-${row.id}`}
+            label={row.name}
+            description={<AgentNeeds row={row} testId={`${id}-${row.id}`} />}
+            checked={row.checked}
+            disabled={!row.needs}
+            onCheckedChange={() => onToggle(row.id)}
+            data-testid={`${id}-${row.id}`}
+          />
+        ))
+      )}
+    </ScopeGroup>
   );
 }
 
@@ -150,15 +140,7 @@ function AgentNeeds({ row, testId }: { row: AgentRow; testId: string }) {
   if (row.error) return <span className="text-destructive">{errorMessage(row.error)}</span>;
   if (!row.needs) return null;
   if (row.missing.length > 0) {
-    return (
-      <span
-        className="text-warning inline-flex items-center gap-1"
-        data-testid={`${testId}-missing`}
-      >
-        <TriangleAlert className="size-3 shrink-0" aria-hidden />
-        {t("integration.auth.scopeChoice.agentMissing", { scopes: row.missing.join(", ") })}
-      </span>
-    );
+    return <MissingScopes labels={row.missing} testId={`${testId}-missing`} />;
   }
   return row.needs.length > 0
     ? row.needs.join(", ")

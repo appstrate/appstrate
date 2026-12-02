@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { defaultConnectionScopes } from "@appstrate/core/integration";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
@@ -8,13 +7,19 @@ import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { Modal } from "../modal";
 import { useHostedConnectPopup } from "../integration-connect/use-hosted-connect-popup";
 import { useUrlModal } from "../../hooks/use-url-modal";
+import { cn } from "@appstrate/ui/cn";
 import {
   connectPopupInput,
+  initialSelection,
+  isToolIncluded,
   tickedScopes,
   toggleScope,
-  type ScopeSelection,
+  toggleTool,
+  toolOptions,
   type ScopeTarget,
 } from "./connect-scope-choice";
+import { scopeLabels } from "../integration-connect/scope-labels";
+import { ToolScopeGroups } from "./tool-scope-groups";
 import { AgentScopeGroup } from "./agent-scope-group";
 import { ScopeGroup } from "./scope-group";
 
@@ -26,9 +31,9 @@ export const CONNECT_SCOPES_PARAM = "connectScopes";
  * Its URL is `?connectScopes=<authKey>`; the caller opens it with the same parameter and
  * connects at once, with the defaults, on an auth that has nothing to choose.
  *
- * One checklist in up to three groups: the always-requested scopes (locked), those the
- * integration's default tools require (pre-ticked), and the rest of the catalog. Below it, the
- * agents the checklist is filled for.
+ * Two panes when the integration has tools that need scopes: what the connection must allow
+ * (its tools, the space's agents) and, beside it, the scopes that will be requested, which the
+ * person can still tick by hand. Without such a tool, the scopes alone, then the agents.
  */
 export function ConnectScopesModal({
   forceAccountSelect,
@@ -43,6 +48,7 @@ export function ConnectScopesModal({
 
   return (
     <Modal
+      className={toolOptions(target).length > 0 ? "sm:max-w-3xl" : undefined}
       onClose={modal.close}
       title={t("integration.auth.scopeChoice.title")}
       actions={
@@ -76,48 +82,52 @@ export function ConnectScopesForm({
 }: ScopeTarget & { formId: string; onSubmit: (ticked: string[]) => void }) {
   const { t } = useTranslation("settings");
   const { choice } = target;
-  const defaults = defaultConnectionScopes(target.manifest, target.authKey);
-  const forDefaultTools = choice.selectable.filter((entry) => defaults.includes(entry.value));
-  const others = choice.selectable.filter((entry) => !defaults.includes(entry.value));
-  // Starts on the integration's default connection: the scopes its default tools require.
-  const [selection, setSelection] = useState<ScopeSelection>(() => ({
-    manual: forDefaultTools.map((entry) => entry.value),
-    dropped: [],
-    agents: [],
-  }));
+  const tools = toolOptions(target);
+  const [selection, setSelection] = useState(() => initialSelection(target));
   const ticked = tickedScopes(selection);
   const catalog = target.manifest.auths?.[target.authKey]?.scope_catalog ?? [];
-  const grouped = choice.baseline.length > 0 || forDefaultTools.length > 0;
-
-  const option = (entry: (typeof choice.selectable)[number]) => {
-    const id = `${formId}-${entry.value}`;
-    return (
-      <CheckboxField
-        key={entry.value}
-        id={id}
-        label={<span title={entry.value}>{entry.label}</span>}
-        description={entry.description}
-        checked={ticked.includes(entry.value)}
-        onCheckedChange={() => setSelection((prev) => toggleScope(prev, entry.value))}
-        data-testid={id}
-      />
-    );
-  };
+  const included = tools.filter((tool) => isToolIncluded(selection, tool)).length;
+  const twoPanes = tools.length > 0;
+  const agents = <AgentScopeGroup {...target} selection={selection} onChange={setSelection} />;
 
   return (
     <form
       id={formId}
-      className="flex flex-col gap-4"
+      className={cn(
+        "flex flex-col gap-4",
+        twoPanes && "sm:grid sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] sm:gap-x-6",
+      )}
       onSubmit={(e) => {
         e.preventDefault();
         onSubmit(ticked);
       }}
     >
-      <p className="text-muted-foreground text-xs">{t("integration.auth.scopeChoice.help")}</p>
-      {choice.baseline.length > 0 && (
+      <p className="text-muted-foreground col-span-full text-xs">
+        {t(
+          twoPanes ? "integration.auth.scopeChoice.helpTools" : "integration.auth.scopeChoice.help",
+        )}
+      </p>
+      {twoPanes && (
+        <div className="flex min-w-0 flex-col gap-4">
+          <ToolScopeGroups
+            formId={formId}
+            tools={tools}
+            selection={selection}
+            onToggle={(tool) => setSelection((prev) => toggleTool(prev, tool))}
+            scopeLabels={(scopes) => scopeLabels(target.manifest, target.authKey, scopes)}
+          />
+          {agents}
+        </div>
+      )}
+      <div
+        className={cn(
+          "flex min-w-0 flex-col gap-2",
+          twoPanes && "bg-muted/40 self-start rounded-lg p-3 sm:sticky sm:top-0",
+        )}
+      >
         <ScopeGroup
-          legend={t("integration.auth.scopeChoice.groupAlways")}
-          data-testid={`${formId}-baseline`}
+          legend={t("integration.auth.scopeChoice.groupRequested")}
+          data-testid={`${formId}-requested`}
         >
           {choice.baseline.map((scope) => {
             const entry = catalog.find((e) => e.value === scope);
@@ -126,36 +136,49 @@ export function ConnectScopesForm({
                 key={scope}
                 id={`${formId}-${scope}`}
                 label={<span title={scope}>{entry?.label ?? scope}</span>}
-                description={entry?.description}
+                description={t("integration.auth.scopeChoice.always")}
                 checked
                 disabled
               />
             );
           })}
+          {choice.selectable.map((entry) => {
+            const id = `${formId}-${entry.value}`;
+            const isTicked = ticked.includes(entry.value);
+            const sources = selection.sources.filter(
+              (source) => isTicked && source.scopes.includes(entry.value),
+            );
+            return (
+              <CheckboxField
+                key={entry.value}
+                id={id}
+                label={<span title={entry.value}>{entry.label}</span>}
+                description={
+                  sources.length > 0
+                    ? t("integration.auth.scopeChoice.forSources", {
+                        sources: sources.map((source) => source.label).join(", "),
+                      })
+                    : entry.description
+                }
+                checked={isTicked}
+                onCheckedChange={() => setSelection((prev) => toggleScope(prev, entry.value))}
+                data-testid={id}
+              />
+            );
+          })}
         </ScopeGroup>
-      )}
-      {forDefaultTools.length > 0 && (
-        <ScopeGroup legend={t("integration.auth.scopeChoice.groupDefaultTools")}>
-          {forDefaultTools.map(option)}
-        </ScopeGroup>
-      )}
-      {others.length > 0 && (
-        <ScopeGroup
-          legend={t(
-            grouped
-              ? "integration.auth.scopeChoice.groupOther"
-              : "integration.auth.scopeChoice.groupAll",
-          )}
-        >
-          {others.map(option)}
-        </ScopeGroup>
-      )}
-      {choice.baseline.length === 0 && ticked.length === 0 && (
-        <p className="text-muted-foreground text-xs" data-testid={`${formId}-nothing-requested`}>
-          {t("integration.auth.scopeChoice.nothingRequested")}
-        </p>
-      )}
-      <AgentScopeGroup {...target} selection={selection} onChange={setSelection} />
+        {choice.baseline.length === 0 && ticked.length === 0 && (
+          <p className="text-muted-foreground text-xs" data-testid={`${formId}-nothing-requested`}>
+            {t("integration.auth.scopeChoice.nothingRequested")}
+          </p>
+        )}
+        {included > 0 && (
+          <p className="text-muted-foreground text-xs" data-testid={`${formId}-also-unlocks`}>
+            {t("integration.auth.scopeChoice.alsoUnlocks", { count: included })}
+          </p>
+        )}
+      </div>
+      {!twoPanes && agents}
     </form>
   );
 }
