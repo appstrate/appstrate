@@ -34,7 +34,7 @@ import {
   readConnectionRequestNotice,
 } from "./state/notifications.ts";
 
-/** The most pending requests `/received` returns for one caller, newest first. */
+/** The most requests one unpaginated read takes (`/received`, a set's re-notification), newest first. */
 const RECEIVED_REQUESTS_MAX = 200;
 
 type RecipientStatus = "pending" | "fulfilled" | "declined" | "unavailable";
@@ -130,6 +130,7 @@ interface RequestView {
 interface ViewFilter {
   packageId?: string;
   ids?: readonly string[];
+  scopeSetId?: string;
   /** Only the requests this user still has to answer (not declined), and only their own recipient row. */
   recipientUserId?: string;
 }
@@ -176,6 +177,9 @@ async function loadViews(
           ? undefined
           : eq(connectionRequests.packageId, filter.packageId),
         filter.ids === undefined ? undefined : inArray(connectionRequests.id, [...filter.ids]),
+        filter.scopeSetId === undefined
+          ? undefined
+          : eq(connectionRequests.scopeSetId, filter.scopeSetId),
         filter.recipientUserId === undefined
           ? undefined
           : exists(
@@ -408,23 +412,48 @@ export async function createConnectionRequest(
     views: [view],
   } = await loadViews(scope, { ids: [requestId] }, { limit: 1, offset: 0 });
   if (!view) throw notFound("Connection request not found");
+  await notifyPendingRecipients(scope, view);
+  return view.wire;
+}
+
+/** Notify the recipients a request still waits for; one already holding an unread notice gets none. */
+async function notifyPendingRecipients(scope: SpaceScope, view: RequestView): Promise<void> {
+  const { wire } = view;
   await notifyConnectionRequested({
-    orgId,
-    spaceId,
-    recipientUserIds: view.wire.recipients
-      .filter((r) => r.status === "pending")
-      .map((r) => r.user_id),
+    orgId: scope.orgId,
+    spaceId: scope.spaceId,
+    recipientUserIds: wire.recipients.filter((r) => r.status === "pending").map((r) => r.user_id),
     payload: {
-      packageId: input.packageId,
+      packageId: wire.integration_package_id,
       integration_name: view.integrationName,
-      request_id: requestId,
-      auth_key: input.authKey,
-      scope_set_id: set.id,
-      scope_set_name: view.wire.scope_set.name,
-      requested_by_name: view.wire.created_by_name ?? "",
+      request_id: wire.id,
+      auth_key: wire.auth_key,
+      scope_set_id: wire.scope_set.id,
+      scope_set_name: wire.scope_set.name,
+      requested_by_name: wire.created_by_name ?? "",
     },
   });
-  return view.wire;
+}
+
+/**
+ * The scopes of a set changed, and with them what each of its requests expects: the recipients
+ * who no longer cover theirs are asked again, in every space holding one (the newest
+ * {@link RECEIVED_REQUESTS_MAX} of each).
+ */
+export async function renotifyScopeSetRequests(orgId: string, scopeSetId: string): Promise<void> {
+  const spaces = await db
+    .selectDistinct({ spaceId: connectionRequests.spaceId })
+    .from(connectionRequests)
+    .where(and(eq(connectionRequests.orgId, orgId), eq(connectionRequests.scopeSetId, scopeSetId)));
+  for (const { spaceId } of spaces) {
+    const scope = { orgId, spaceId };
+    const { views } = await loadViews(
+      scope,
+      { scopeSetId },
+      { limit: RECEIVED_REQUESTS_MAX, offset: 0 },
+    );
+    for (const view of views) await notifyPendingRecipients(scope, view);
+  }
 }
 
 function requestFilter(scope: SpaceScope, requestId: string): SQL {

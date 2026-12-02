@@ -861,6 +861,7 @@
   "integration.scopeSets.noScope": "Cochez au moins une permission.",
   "integration.scopeSets.editor.help": "Les permissions cochées forment le jeu. Il est proposé aux personnes qui se connectent, qui peuvent le modifier.",
   "integration.scopeSets.editor.helpTools": "Choisissez ce que le jeu doit permettre : les permissions s'en déduisent. Les permissions cochées forment le jeu, proposé aux personnes qui se connectent.",
+  "integration.scopeSets.editor.requestsNote": "Changer les permissions modifie ce qu'attendent les demandes de connexion en cours : les personnes qui ne les couvrent plus sont notifiées à nouveau.",
   "integration.connectionRequests.title": "Demandes de connexion",
   "integration.connectionRequests.help": "Demandez à des membres de cet espace de connecter cette intégration avec un jeu de permissions, puis suivez leurs réponses.",
   "integration.connectionRequests.empty": "Aucune demande de connexion pour cette intégration.",

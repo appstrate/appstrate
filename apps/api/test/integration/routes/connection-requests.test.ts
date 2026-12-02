@@ -431,6 +431,31 @@ describe("connection requests", () => {
     expect((await notices()).map((n) => n.recipientId)).toEqual([operator.user.id]);
   });
 
+  it("asks again the recipients a change of the set's scopes leaves uncovered, and only them", async () => {
+    const covered = await memberContext(ctx, "member", "operator");
+    await seedConnection(covered, ["read", "write"]);
+    await create({ recipient_user_ids: [covered.user.id, operator.user.id] });
+    expect((await notices()).map((n) => n.recipientId)).toEqual([operator.user.id]);
+
+    const patch = (body: Record<string, unknown>) =>
+      app.request(`/api/org-integrations/${PACKAGE}/scope-sets/${setId}`, {
+        method: "PATCH",
+        headers: { ...orgOnlyHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    // A rename moves nothing.
+    expect((await patch({ name: "Écriture étendue" })).status).toBe(200);
+    expect(await notices()).toHaveLength(1);
+
+    // `covered` no longer covers; `operator` already holds an unread notice.
+    expect((await patch({ scopes: ["write", "admin"] })).status).toBe(200);
+    expect(await statusOf(covered.user.id)).toBe("pending");
+    expect((await notices()).map((n) => n.recipientId).sort()).toEqual(
+      [covered.user.id, operator.user.id].sort(),
+    );
+  });
+
   it("serves `received` with the caller's pending requests alone", async () => {
     const other = await memberContext(ctx, "member", "operator");
     await create({ recipient_user_ids: [operator.user.id, other.user.id] });

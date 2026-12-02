@@ -860,6 +860,7 @@
   "integration.scopeSets.noScope": "Tick at least one permission.",
   "integration.scopeSets.editor.help": "The ticked permissions make up the set. It is offered to people who connect, who can change it.",
   "integration.scopeSets.editor.helpTools": "Choose what the set must allow: the permissions follow from it. The ticked permissions make up the set, offered to people who connect.",
+  "integration.scopeSets.editor.requestsNote": "Changing the permissions changes what pending connection requests expect: people who no longer cover them are notified again.",
   "integration.connectionRequests.title": "Connection requests",
   "integration.connectionRequests.help": "Ask members of this space to connect this integration with a permission set, then follow their answers.",
   "integration.connectionRequests.empty": "No connection requests for this integration.",

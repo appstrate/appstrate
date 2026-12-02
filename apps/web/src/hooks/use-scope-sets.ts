@@ -79,8 +79,8 @@ export function useOrgScopeSets(packageId: string, authKey: string) {
 
 /**
  * A write moves both lists (the admin's and the one the connect dialog reads) and the connection
- * requests, which show the set's name and derive their status from its scopes; a deletion also
- * removes the requests' notifications.
+ * requests, which show the set's name and derive their status from its scopes; a change of
+ * scopes sends notifications again and a deletion removes them.
  */
 function useInvalidateScopeSets({ notices }: { notices: boolean }) {
   const qc = useQueryClient();
@@ -106,7 +106,7 @@ export function useCreateScopeSet() {
 export function useUpdateScopeSet() {
   return $api.useMutation("patch", ORG_SCOPE_SET, {
     meta: { errorHandledByCaller: true },
-    onSuccess: useInvalidateScopeSets({ notices: false }),
+    onSuccess: useInvalidateScopeSets({ notices: true }),
   });
 }
 

@@ -3319,7 +3319,7 @@ export interface paths {
         head?: never;
         /**
          * Update a scope set
-         * @description Merges the fields sent; absent is unchanged, `description: null` clears it. Only a change of `scopes` is checked against the catalog. Requires `org-integrations:configure`, which is never granted to an API key.
+         * @description Merges the fields sent; absent is unchanged, `description: null` clears it. Only a change of `scopes` is checked against the catalog; it also notifies again the recipients of the set's connection requests it leaves uncovered. Requires `org-integrations:configure`, which is never granted to an API key.
          */
         patch: operations["updateOrgIntegrationScopeSet"];
         trace?: never;

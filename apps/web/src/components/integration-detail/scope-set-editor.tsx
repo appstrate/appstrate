@@ -123,6 +123,11 @@ export function ScopeSetEditorModal({
         onDescriptionChange={setDescription}
         onSelectionChange={setSelection}
       />
+      {set && (
+        <p className="text-muted-foreground text-xs" data-testid={`${formId}-requests-note`}>
+          {t("integration.scopeSets.editor.requestsNote")}
+        </p>
+      )}
     </FormModal>
   );
 }

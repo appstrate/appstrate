@@ -237,7 +237,7 @@ export const orgIntegrationsPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
       summary: "Update a scope set",
-      description: `Merges the fields sent; absent is unchanged, \`description: null\` clears it. Only a change of \`scopes\` is checked against the catalog. ${PERMISSION_NOTE}`,
+      description: `Merges the fields sent; absent is unchanged, \`description: null\` clears it. Only a change of \`scopes\` is checked against the catalog; it also notifies again the recipients of the set's connection requests it leaves uncovered. ${PERMISSION_NOTE}`,
       parameters: [...packageParams, scopeSetIdParam],
       requestBody: jsonBody(scopeSetUpdateBodySchema),
       responses: {
