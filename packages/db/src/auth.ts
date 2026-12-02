@@ -705,21 +705,30 @@ function buildBasePlugins(env: ReturnType<typeof getEnv>, smtpTransport: Transpo
   ];
 }
 
+/** Microsoft's fixed tenant id for personal Microsoft accounts. */
+const MICROSOFT_CONSUMER_TENANT_ID = "9188040d-6c67-4c5b-b112-36a304b66dad";
+
 /**
  * An Entra tenant admin can put ANY address in a user's `email` claim, a
  * domain the tenant does not own included ("nOAuth"). Microsoft's answer is
  * `xms_edov` (email domain owner verified), an optional ID-token claim the
  * app registration must request. It vouches for a member of the tenant only,
  * so a guest (`idp` names another issuer) is refused whatever `xms_edov`
- * says. Personal accounts never reach this point: `MICROSOFT_TENANT_ID` is
- * `organizations` or one tenant. A refused identity carries no email, so
- * Better Auth stops the sign-in (`email_not_found`) before creating or
- * linking any user, and the signup gate, the invitation match and account
- * linking can all trust the address of a Microsoft account that got through.
+ * says. A personal account has no tenant admin: its address is the one
+ * Microsoft verified for the account, so it is accepted on its tenant alone
+ * (`tid` is the consumer tenant, which Better Auth has already checked
+ * against the token's issuer). Its `xms_edov` is not read: Microsoft sends
+ * it there as the string "1", not the boolean a tenant member gets.
+ * Whether personal accounts reach this point at all is the operator's call
+ * (`MICROSOFT_TENANT_ID`). A refused identity carries no email, so Better
+ * Auth stops the sign-in (`email_not_found`) before creating or linking any
+ * user, and the signup gate, the invitation match and account linking can
+ * all trust the address of a Microsoft account that got through.
  */
 function mapMicrosoftProfile(
   profile: MicrosoftEntraIDProfile,
 ): { emailVerified: true } | { email: undefined; emailVerified: false } {
+  if (profile.tid === MICROSOFT_CONSUMER_TENANT_ID) return { emailVerified: true };
   // `idp` is absent for a member, or names the tenant itself, in its v1 or
   // v2 issuer form.
   const member =

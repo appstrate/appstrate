@@ -779,9 +779,12 @@ export const envSchema = z
     GITHUB_CLIENT_SECRET: z.string().optional(),
     MICROSOFT_CLIENT_ID: z.string().optional(),
     MICROSOFT_CLIENT_SECRET: z.string().optional(),
-    // Entra tenant the Microsoft sign-in accepts: `organizations` (any work or
-    // school account) or one tenant's GUID.
-    MICROSOFT_TENANT_ID: z.union([z.literal("organizations"), z.guid()]).default("organizations"),
+    // Audience of the Microsoft sign-in, chosen by the operator: `organizations`
+    // (any work or school account), `common` (those plus personal Microsoft
+    // accounts), `consumers` (personal accounts only) or one tenant's GUID.
+    MICROSOFT_TENANT_ID: z
+      .union([z.enum(["organizations", "common", "consumers"]), z.guid()])
+      .default("organizations"),
 
     // Legal URLs (optional — displayed in footer when set)
     LEGAL_TERMS_URL: z.string().optional(),

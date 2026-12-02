@@ -34,6 +34,8 @@ const SOCIAL_TEST_VARS = {
   GITHUB_CLIENT_SECRET: "test-github-client-secret",
   MICROSOFT_CLIENT_ID: "test-microsoft-client-id",
   MICROSOFT_CLIENT_SECRET: "test-microsoft-client-secret",
+  // Unset so the schema default applies, whatever the developer's .env says.
+  MICROSOFT_TENANT_ID: undefined,
 } as const;
 
 describe("auth social provider config — emailVerified comes from the provider", () => {
@@ -83,6 +85,14 @@ describe("auth social provider config — Microsoft", () => {
     ).toEqual({ emailVerified: true });
   });
 
+  it("keeps a personal account's address, verified, without xms_edov", () => {
+    // A personal account's address is the one Microsoft verified for it;
+    // its token carries xms_edov as the string "1", which the rule ignores.
+    expect(mapProfile({ tid: "9188040d-6c67-4c5b-b112-36a304b66dad" })).toEqual({
+      emailVerified: true,
+    });
+  });
+
   it.each([
     ["xms_edov is false", { xms_edov: false }],
     ["xms_edov is absent", {}],
@@ -108,6 +118,13 @@ describe("auth social provider config — Microsoft", () => {
 
   it("signs in through Better Auth with the address verified", async () => {
     expect(await userInfo({ xms_edov: true })).toMatchObject({
+      email: "ada@example.com",
+      emailVerified: true,
+    });
+  });
+
+  it("signs a personal account in through Better Auth with the address verified", async () => {
+    expect(await userInfo({ tid: "9188040d-6c67-4c5b-b112-36a304b66dad" })).toMatchObject({
       email: "ada@example.com",
       emailVerified: true,
     });
