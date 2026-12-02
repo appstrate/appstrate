@@ -7,6 +7,7 @@ import { client } from "../api/client";
 import { authStore, type AuthProfile } from "../stores/auth-store";
 import { toAuthError, toLoginError, toUnlinkError } from "../lib/auth-errors";
 import { EMAIL_CHANGE_CALLBACK_URL, emailWasChanged } from "../lib/auth-flow";
+import { socialErrorCallbackURL } from "../lib/social-auth-error";
 import { clearSession } from "../lib/clear-session";
 import { readSession, rememberSignedIn, sessionExpected } from "../lib/session-read";
 import { registerSessionCheck } from "../lib/stale-authority";
@@ -54,6 +55,15 @@ async function syncAuth(expected: boolean) {
   });
   if (session) setAuthenticatedUser(session.user, session.profile);
   else clearSession();
+}
+
+/**
+ * A refused social sign-in or link comes back to the page whose button was clicked (login,
+ * register, invitation, preferences), which shows the refusal, instead of Better Auth's own error
+ * page.
+ */
+function currentPageErrorCallbackURL(): string {
+  return socialErrorCallbackURL(window.location.pathname, window.location.search);
 }
 
 let initialized = false;
@@ -196,6 +206,7 @@ export function useAuth() {
       await authClient.signIn.social({
         provider,
         callbackURL: callbackURL ?? "/",
+        errorCallbackURL: currentPageErrorCallbackURL(),
       });
     },
     [],
@@ -205,6 +216,7 @@ export function useAuth() {
     await authClient.linkSocial({
       provider,
       callbackURL: "/preferences",
+      errorCallbackURL: currentPageErrorCallbackURL(),
     });
   }, []);
 

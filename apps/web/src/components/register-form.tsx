@@ -12,6 +12,7 @@ import { Input } from "@appstrate/ui/components/input";
 import { useTheme } from "../stores/theme-store";
 import { useAuth } from "../hooks/use-auth";
 import { useAppConfig } from "../hooks/use-app-config";
+import { useSocialAuthError } from "../hooks/use-social-auth-error";
 import { SocialSignInButton } from "./social-sign-in-button";
 import { EmailField, PasswordField } from "./auth-fields";
 import { AuthLink } from "./auth-message";
@@ -51,6 +52,7 @@ export function RegisterForm({
   const { resolvedTheme } = useTheme();
   const { signup } = useAuth();
   const { features } = useAppConfig();
+  const socialError = useSocialAuthError();
   const navigate = useNavigate();
 
   const {
@@ -145,7 +147,7 @@ export function RegisterForm({
             error={errors.password?.message}
             autoComplete="new-password"
           />
-          <FieldError>{errors.root?.message}</FieldError>
+          <FieldError>{errors.root?.message ?? socialError}</FieldError>
         </div>
         <PendingButton size="lg" className="w-full" type="submit" pending={isSubmitting}>
           {t("login.signup")}

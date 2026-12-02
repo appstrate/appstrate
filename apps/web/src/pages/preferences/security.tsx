@@ -14,6 +14,7 @@ import { FieldError } from "@appstrate/ui/components/field";
 import { FormItem } from "@/components/app-ui/form-item";
 import { useAuth } from "../../hooks/use-auth";
 import { useAppConfig } from "../../hooks/use-app-config";
+import { useSocialAuthError } from "../../hooks/use-social-auth-error";
 import { client } from "../../api/client";
 import { GoogleIcon, GitHubIcon } from "../../components/icons";
 import { NewPasswordFields } from "../../components/auth-fields";
@@ -40,6 +41,8 @@ function LinkedAccountsSection({
   const { t } = useTranslation(["settings", "common"]);
   const { features } = useAppConfig();
   const { linkGoogle, linkGithub, unlinkAccount } = useAuth();
+  // A refused link (or social re-login) comes back to this page with `?error=`.
+  const socialError = useSocialAuthError();
   const [unlinking, setUnlinking] = useState<string | false>(false);
   const [linking, setLinking] = useState<string | false>(false);
   // Account row id (`LinkedAccount["id"]`) awaiting a step-up re-login, not a
@@ -113,6 +116,7 @@ function LinkedAccountsSection({
       <p className="text-muted-foreground mb-4 text-sm">
         {t("preferences.linkedAccountsDescription")}
       </p>
+      <FieldError className="mb-4">{socialError}</FieldError>
       {accounts === undefined ? (
         <SettingsSkeleton rows={2} />
       ) : (

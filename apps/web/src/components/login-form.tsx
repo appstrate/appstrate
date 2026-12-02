@@ -11,6 +11,7 @@ import { FieldError } from "@appstrate/ui/components/field";
 import { useTheme } from "../stores/theme-store";
 import { useAuth } from "../hooks/use-auth";
 import { useAppConfig } from "../hooks/use-app-config";
+import { useSocialAuthError } from "../hooks/use-social-auth-error";
 import { Mail } from "lucide-react";
 import { SocialSignInButton } from "./social-sign-in-button";
 import { EmailField, PasswordField } from "./auth-fields";
@@ -47,6 +48,7 @@ export function LoginForm({
   const { resolvedTheme } = useTheme();
   const { login } = useAuth();
   const { features } = useAppConfig();
+  const socialError = useSocialAuthError();
 
   const {
     register,
@@ -135,7 +137,7 @@ export function LoginForm({
               )
             }
           />
-          {errors.root && <FieldError>{errors.root.message}</FieldError>}
+          <FieldError>{errors.root?.message ?? socialError}</FieldError>
         </div>
         <PendingButton size="lg" className="w-full" type="submit" pending={isSubmitting}>
           {t("login.login")}
