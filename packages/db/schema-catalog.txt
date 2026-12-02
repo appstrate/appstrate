@@ -815,7 +815,7 @@ constraint connection_calls connection_calls_no_connection_no_owner CHECK (((con
 constraint connection_calls connection_calls_one_context CHECK (((run_id IS NULL) OR (chat_session_id IS NULL)))
 constraint connection_calls connection_calls_owner_type_valid CHECK (((owner_type IS NULL) OR (owner_type = ANY (ARRAY['user'::text, 'end_user'::text]))))
 constraint connection_calls connection_calls_pkey PRIMARY KEY (id)
-constraint connection_request_recipients connection_request_recipients_request_id_connection_requests_id FOREIGN KEY (request_id) REFERENCES connection_requests(id) ON DELETE CASCADE
+constraint connection_request_recipients connection_request_recipients_request_fk FOREIGN KEY (request_id) REFERENCES connection_requests(id) ON DELETE CASCADE
 constraint connection_request_recipients connection_request_recipients_request_id_user_id_pk PRIMARY KEY (request_id, user_id)
 constraint connection_request_recipients connection_request_recipients_user_id_user_id_fk FOREIGN KEY (user_id) REFERENCES "user"(id) ON DELETE CASCADE
 constraint connection_requests connection_requests_created_by_user_id_fk FOREIGN KEY (created_by) REFERENCES "user"(id) ON DELETE SET NULL

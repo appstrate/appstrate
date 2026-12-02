@@ -56,9 +56,7 @@ export const connectionRequests = pgTable(
 export const connectionRequestRecipients = pgTable(
   "connection_request_recipients",
   {
-    requestId: uuid("request_id")
-      .notNull()
-      .references(() => connectionRequests.id, { onDelete: "cascade" }),
+    requestId: uuid("request_id").notNull(),
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
@@ -66,6 +64,12 @@ export const connectionRequestRecipients = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.requestId, table.userId] }),
+    // Named: the derived name overflows Postgres' 63-byte identifier limit.
+    foreignKey({
+      name: "connection_request_recipients_request_fk",
+      columns: [table.requestId],
+      foreignColumns: [connectionRequests.id],
+    }).onDelete("cascade"),
     // The recipient's own requests, and the FK cascade on user delete.
     index("idx_connection_request_recipients_user").on(table.userId),
   ],

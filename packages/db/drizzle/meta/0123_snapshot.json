@@ -7733,8 +7733,8 @@
         }
       },
       "foreignKeys": {
-        "connection_request_recipients_request_id_connection_requests_id_fk": {
-          "name": "connection_request_recipients_request_id_connection_requests_id_fk",
+        "connection_request_recipients_request_fk": {
+          "name": "connection_request_recipients_request_fk",
           "tableFrom": "connection_request_recipients",
           "tableTo": "connection_requests",
           "columnsFrom": ["request_id"],
