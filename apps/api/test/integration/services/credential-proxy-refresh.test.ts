@@ -124,10 +124,11 @@ async function setup(
 }
 
 /**
- * Seed an integration + a connection pinned to a SYSTEM client (no custom
- * per-space client row). Refresh can only succeed by resolving the env system
- * client — proving the `client_ref` pin threads from the connection SELECT
- * through `selectAccessibleConnection` into `buildIntegrationOAuthRefreshContext`.
+ * Seed an integration + a connection pinned to a row ADOPTING a platform client
+ * (no credential on the row, no custom client). Refresh can only succeed by
+ * resolving the registry's client through that row — proving the `client_ref` pin
+ * threads from the connection SELECT through `selectAccessibleConnection` into
+ * `buildIntegrationOAuthRefreshContext`.
  */
 async function setupSystemPinned(
   ctx: TestContext,
@@ -151,6 +152,19 @@ async function setupSystemPinned(
     spaceId: ctx.defaultSpaceId,
     packageId,
   });
+  const [adoption] = await db
+    .insert(integrationOauthClients)
+    .values({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      integrationId: packageId,
+      authKey: "google",
+      clientId: "",
+      clientSecretEncrypted: "",
+      systemClientRef: systemId,
+      isDefault: true,
+    })
+    .returning({ id: integrationOauthClients.id });
   await db.insert(integrationConnections).values({
     integrationId: packageId,
     authKey: "google",
@@ -161,7 +175,7 @@ async function setupSystemPinned(
     userId: ctx.user.id,
     credentialsEncrypted: encryptCredentialEnvelope({ outputs: fields }),
     scopesGranted: ["openid", "email"],
-    clientRef: systemId,
+    clientRef: adoption!.id,
     expiresAt: new Date(Date.now() + 60 * 60_000),
   });
   initSystemIntegrations([
@@ -569,9 +583,9 @@ describe("proxyCall — 401 refresh-retry on buffered bodies (integration-backed
     expect(tokenReqs).toHaveLength(1);
   });
 
-  it("refreshes a SYSTEM-pinned connection using the env system client (end-to-end)", async () => {
-    // No custom per-space client row exists — refresh can ONLY succeed by resolving
-    // the system client via the connection's `client_ref` (the system id). Proves
+  it("refreshes a connection pinned to an adopting row using the platform client (end-to-end)", async () => {
+    // No credential-bearing client row exists — refresh can ONLY succeed by resolving
+    // the platform client via the adopting row the connection's `client_ref` names. Proves
     // the pin threads from the connection SELECT through selectAccessibleConnection
     // into buildIntegrationOAuthRefreshContext.
     const packageId = "@cprefreshorg/gmail-system";
@@ -617,7 +631,7 @@ describe("proxyCall — 401 refresh-retry on buffered bodies (integration-backed
     expect(captured).toHaveLength(2);
     expect(captured[1]!.authorization).toBe("Bearer fresh_token");
 
-    // The refresh POST authenticated as the SYSTEM client (default auth method
+    // The refresh POST authenticated as the PLATFORM client (default auth method
     // client_secret_basic → Authorization: Basic base64(client_id:secret)).
     const tokenReqs = mockServer.tokenRequests();
     expect(tokenReqs).toHaveLength(1);

@@ -1937,6 +1937,14 @@ export async function setDefaultIntegrationClient(
     );
   }
 
+  // New connections would be refused on it (`assertConnectClientUsable`): it is only deleted.
+  if (target?.systemClientUnavailable) {
+    throw conflict(
+      "system_client_unavailable",
+      `OAuth client '${clientRef}' uses the platform's client '${target.system_client_ref}', which this deployment no longer provides: it cannot be the default.`,
+    );
+  }
+
   if (own.length === 0) return; // inherited default with no own rows — nothing to persist.
 
   const authScope = tierAuthFilter(owner, integrationId, authKey);

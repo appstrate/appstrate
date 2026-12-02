@@ -1258,6 +1258,8 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       autoProvisioned: true,
       issuer: "https://honest-x.example.com",
       secretKeyUnavailable: false,
+      system_client_ref: null,
+      systemClientUnavailable: false,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
