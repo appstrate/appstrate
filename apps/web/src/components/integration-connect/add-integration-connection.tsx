@@ -19,9 +19,12 @@ import { isConnectionOwnedBy } from "./connection-ownership";
 import { useHostedConnectPopup } from "./use-hosted-connect-popup";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
-import { connectPopupInput, scopeChoiceFor } from "../integration-detail/connect-scope-choice";
 import {
   CONNECT_SCOPES_COMPANIONS,
+  connectPopupInput,
+  scopeChoiceFor,
+} from "../integration-detail/connect-scope-choice";
+import {
   CONNECT_SCOPES_PARAM,
   ConnectScopesModal,
 } from "../integration-detail/connect-scopes-dialog";

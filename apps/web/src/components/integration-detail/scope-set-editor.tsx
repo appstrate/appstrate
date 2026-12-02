@@ -31,8 +31,8 @@ import {
 } from "./connect-scope-choice";
 import { ScopeComposer } from "./scope-composer";
 
-export const SCOPE_SET_NAME_MAX = 80;
-export const SCOPE_SET_DESCRIPTION_MAX = 300;
+const SCOPE_SET_NAME_MAX = 80;
+const SCOPE_SET_DESCRIPTION_MAX = 300;
 
 /**
  * Creates a permission set (no `set`) or edits one: its name, its description and the scopes

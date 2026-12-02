@@ -16,6 +16,8 @@ import {
 import { useScopeSets } from "../../hooks/use-scope-sets";
 import { isQueryInFlight } from "../../lib/query-state";
 import {
+  CONNECT_SCOPES_COMPANIONS,
+  CONNECTION_REQUEST_PARAM,
   connectPopupInput,
   initialSelection,
   initialSelectionForRequest,
@@ -30,10 +32,6 @@ import { ScopeComposer } from "./scope-composer";
 
 /** The modal parameter of {@link ConnectScopesModal}: its value is the auth key. */
 export const CONNECT_SCOPES_PARAM = "connectScopes";
-
-/** The request a member answers (`?connectionRequest=<id>`): it leaves the URL with the dialog. */
-const CONNECTION_REQUEST_PARAM = "connectionRequest";
-export const CONNECT_SCOPES_COMPANIONS: readonly string[] = [CONNECTION_REQUEST_PARAM];
 
 /**
  * The request named in the URL when it is still waiting for the caller on this integration auth,
