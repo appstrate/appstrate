@@ -17,8 +17,8 @@ export type PendingInvitation =
 
 /**
  * The pending invitations addressed to the signed-in account, for the screens of
- * an account with no organization. Asked only for a verified address: the
- * server lists none otherwise, so an unverified account spares the request.
+ * an account with no organization. Asked only for a verified address (the
+ * server lists none otherwise) and never cached: each arrival reads them again.
  */
 export function usePendingInvitations(enabled: boolean) {
   const { user } = useAuth();
@@ -26,7 +26,12 @@ export function usePendingInvitations(enabled: boolean) {
     "get",
     "/api/me/invitations",
     {},
-    { enabled: enabled && !!user?.emailVerified, select: (list) => list.data },
+    {
+      enabled: enabled && !!user?.emailVerified,
+      staleTime: 0,
+      gcTime: 0,
+      select: (list) => list.data,
+    },
   );
 }
 
@@ -50,7 +55,8 @@ export function useAcceptInvitation() {
       if (data && !data.created) {
         toast.info(t("invite.roleUnchanged", { role: t(roleI18nKey(data.role)) }));
       }
-      navigate("/");
+      // Replaces the screen that joined: going back must not offer the invitation again.
+      navigate("/", { replace: true });
     },
     [navigate, queryClient, t],
   );

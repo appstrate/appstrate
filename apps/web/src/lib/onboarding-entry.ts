@@ -28,3 +28,27 @@ export function createStepRedirect(state: {
   if (!state.hasOrg) return orgLessEntry(false);
   return state.fromSwitcher ? "/" : null;
 }
+
+/**
+ * What the creation step draws: `next` is the step after it (an organization
+ * exists already), drawn as the form until the page has moved on. The
+ * invitations are read for an account that arrived with no organization, and
+ * stay drawn while a join completes: the organization a join adds opens the
+ * app, not the next step.
+ */
+export function createStepView(state: {
+  loading: boolean;
+  hasOrg: boolean;
+  fromSwitcher: boolean;
+  canCreateOrg: boolean;
+  invitationsLoading: boolean;
+  invitationCount: number;
+  createInstead: boolean;
+}): "skeleton" | "invitations" | "next" | "form" {
+  // The switcher asks for another organization; only a closed instance's redirect is awaited.
+  if (state.fromSwitcher) return state.loading && !state.canCreateOrg ? "skeleton" : "form";
+  if (state.loading) return "skeleton";
+  if (state.invitationCount > 0 && !state.createInstead) return "invitations";
+  if (state.hasOrg) return "next";
+  return state.invitationsLoading ? "skeleton" : "form";
+}

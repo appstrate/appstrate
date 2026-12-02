@@ -6,33 +6,14 @@
  * wait for one (closed instance), and nothing changes for an account without one.
  */
 
-import { afterAll, describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
-import { installFakeStorage } from "../../../test/fake-storage.ts";
+import { installThemeEnv } from "../../../test/theme-env.ts";
 import type { PendingInvitation } from "../../../hooks/use-invitations.ts";
 
-installFakeStorage({
+installThemeEnv({
   __APP_CONFIG__: { features: {}, trustedOrigins: [] },
   location: { origin: "https://app.example.test" },
-  matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
-});
-
-// The layout pulls in the theme store (paints `<html>` at import) and sonner (injects a
-// `<style>` at import): a stub keeps both inert.
-const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
-Object.defineProperty(globalThis, "document", {
-  configurable: true,
-  value: {
-    documentElement: { classList: { add() {}, remove() {} } },
-    querySelector: () => null,
-    head: { appendChild() {} },
-    createElement: () => ({ appendChild() {} }),
-    createTextNode: () => ({}),
-  },
-});
-afterAll(() => {
-  if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
-  else delete (globalThis as { document?: unknown }).document;
 });
 
 const { OnboardingCreateStep } = await import("../create-step.tsx");
@@ -132,7 +113,7 @@ describe("org creation step of an account with no organization", () => {
     expect(html).not.toContain('id="org-name"');
   });
 
-  it("asks nothing for an unverified address and shows the form at once", () => {
+  it("shows the form at once to an unverified address, whose invitations are not read", () => {
     const html = page(<OnboardingCreateStep />, undefined, { emailVerified: false });
 
     expect(html).toContain('id="org-name"');
@@ -148,7 +129,16 @@ describe("waiting screen of a closed instance", () => {
     expect(html).toContain('aria-label="Rejoindre Acme"');
     expect(html).not.toContain(settingsFr["onboarding.invitationsCreateOwn"]);
     expect(html).not.toContain(settingsFr["onboarding.waitingTitle"]);
-    expect(html).toContain(settingsFr["onboarding.waitingLogout"]);
+    expect(html).toContain(settingsFr["onboarding.logout"]);
+  });
+
+  it("keeps the account and the way out on screen while the invitations are read", () => {
+    const html = page(<OnboardingWaitingStep />, undefined, { canCreateOrg: false });
+
+    expect(html).toContain("animate-pulse");
+    expect(html).not.toContain(settingsFr["onboarding.waitingTitle"]);
+    expect(html).toContain("new@example.test");
+    expect(html).toContain(settingsFr["onboarding.logout"]);
   });
 
   it("keeps waiting when no invitation is pending", () => {

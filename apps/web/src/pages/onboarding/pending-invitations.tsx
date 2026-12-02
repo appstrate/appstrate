@@ -5,10 +5,12 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
+import { Card } from "@appstrate/ui/components/card";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useAcceptInvitation, type PendingInvitation } from "../../hooks/use-invitations";
 import { roleI18nKey } from "../../hooks/use-permissions";
 import { toastError } from "../../lib/mutation-error";
+import { invalidatePaths } from "../../lib/query-keys";
 import { OrgLessScreen } from "./org-less-screen";
 
 /**
@@ -36,7 +38,7 @@ export function PendingInvitationsScreen({
     } catch (err) {
       toastError(err);
       // The refusal usually means the invitation is gone (expired, cancelled): read the list again.
-      void queryClient.invalidateQueries({ queryKey: ["get", "/api/me/invitations"] });
+      void invalidatePaths(queryClient, ["/api/me/invitations"]);
       setAccepting(null);
     }
   };
@@ -48,36 +50,35 @@ export function PendingInvitationsScreen({
     >
       <ul className="flex w-full flex-col gap-2 text-left">
         {invitations.map((invitation) => (
-          <li
-            key={invitation.token}
-            className="bg-card flex items-center gap-3 rounded-lg border p-3"
-          >
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <div className="flex items-center gap-2">
-                <span className="truncate text-sm font-medium">{invitation.org_name}</span>
-                <Badge variant="secondary" className="shrink-0">
-                  {t(roleI18nKey(invitation.role))}
-                </Badge>
+          <li key={invitation.token}>
+            <Card className="flex items-center gap-3 p-3">
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-sm font-medium">{invitation.org_name}</span>
+                  <Badge variant="pending" className="shrink-0">
+                    {t(roleI18nKey(invitation.role))}
+                  </Badge>
+                </div>
+                {invitation.inviter_name && (
+                  <p className="text-muted-foreground truncate text-xs">
+                    {t("onboarding.invitationFrom", { inviter: invitation.inviter_name })}
+                  </p>
+                )}
               </div>
-              {invitation.inviter_name && (
-                <p className="text-muted-foreground truncate text-xs">
-                  {t("onboarding.invitationFrom", { inviter: invitation.inviter_name })}
-                </p>
-              )}
-            </div>
-            <PendingButton
-              pending={accepting === invitation.token}
-              disabled={accepting !== null}
-              aria-label={t("invite.joinOrg", { org: invitation.org_name })}
-              onClick={() => void join(invitation.token)}
-            >
-              {t("onboarding.invitationJoin")}
-            </PendingButton>
+              <PendingButton
+                pending={accepting === invitation.token}
+                disabled={accepting !== null}
+                aria-label={t("invite.joinOrg", { org: invitation.org_name })}
+                onClick={() => void join(invitation.token)}
+              >
+                {t("onboarding.invitationJoin")}
+              </PendingButton>
+            </Card>
           </li>
         ))}
       </ul>
       {onCreateOwn && (
-        <Button variant="link" onClick={onCreateOwn}>
+        <Button variant="link" disabled={accepting !== null} onClick={onCreateOwn}>
           {t("onboarding.invitationsCreateOwn")}
         </Button>
       )}

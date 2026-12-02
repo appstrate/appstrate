@@ -16,12 +16,13 @@ import { useOrg } from "../../hooks/use-org";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useAuth, useCanCreateOrg } from "../../hooks/use-auth";
 import { usePendingInvitations } from "../../hooks/use-invitations";
-import { createStepRedirect } from "../../lib/onboarding-entry";
+import { createStepRedirect, createStepView } from "../../lib/onboarding-entry";
 import { toSlug, toLiveSlug } from "../../lib/strings";
 import { OnboardingLayout, useOnboardingNav } from "../../components/onboarding-layout";
 import { orgKeys } from "../../lib/query-keys";
 import { errorMessage, errorField } from "../../lib/mutation-error";
 import { TextSkeleton } from "../../components/loading-skeletons";
+import { RetryAlert } from "../../components/retry-alert";
 import { PendingInvitationsScreen } from "./pending-invitations";
 
 function suggestOrgDefaults(
@@ -54,21 +55,26 @@ export function OnboardingCreateStep() {
 
   // A first organization is not always one to create: an account that signed up
   // without opening its invitation link is shown the invitation before the form.
-  const invitationsQuery = usePendingInvitations(!fromSwitcher);
+  const invitationsQuery = usePendingInvitations(
+    !fromSwitcher && canCreateOrg && !loading && orgs.length === 0,
+  );
   const invitations = invitationsQuery.data ?? [];
   const [createInstead, setCreateInstead] = useState(false);
-  const showInvitations = !fromSwitcher && invitations.length > 0 && !createInstead;
+  const view = createStepView({
+    loading,
+    hasOrg: orgs.length > 0,
+    fromSwitcher: !!fromSwitcher,
+    canCreateOrg,
+    invitationsLoading: invitationsQuery.isLoading,
+    invitationCount: invitations.length,
+    createInstead,
+  });
 
-  // If org already created (back navigation), skip to next step
-  // Use currentOrg (resolved from API) instead of raw localStorage orgId
-  // to avoid redirect loops with stale IDs from deleted orgs
-  // When arriving from the org switcher, let the user create a new org
-  // Joining an invited organization is not creating one: it opens the app, not the next step.
+  // Organization already created (back navigation): skip to the next step. Waits for
+  // `currentOrg` (resolved from the API), not the stored id of a deleted organization.
   useEffect(() => {
-    if (!loading && currentOrg && !fromSwitcher && !showInvitations && nextRoute) {
-      navigate(nextRoute, { replace: true });
-    }
-  }, [currentOrg, loading, navigate, fromSwitcher, showInvitations, nextRoute]);
+    if (view === "next" && currentOrg && nextRoute) navigate(nextRoute, { replace: true });
+  }, [view, currentOrg, navigate, nextRoute]);
 
   const {
     register,
@@ -138,16 +144,14 @@ export function OnboardingCreateStep() {
     ? null
     : createStepRedirect({ canCreateOrg, hasOrg: orgs.length > 0, fromSwitcher: !!fromSwitcher });
   if (redirect) return <Navigate to={redirect} replace />;
-  if (showInvitations && !loading)
+  if (view === "invitations")
     return (
       <PendingInvitationsScreen
         invitations={invitations}
         onCreateOwn={() => setCreateInstead(true)}
       />
     );
-  // No form before the redirect of a closed instance is known, nor before the
-  // choice between the form and the invitations is: both reads answer first.
-  if (loading ? !canCreateOrg || !fromSwitcher : invitationsQuery.isLoading)
+  if (view === "skeleton")
     return (
       <OnboardingLayout
         step="create"
@@ -170,6 +174,12 @@ export function OnboardingCreateStep() {
     >
       <form onSubmit={handleSubmit(onSubmit)}>
         <div className="flex flex-col gap-4">
+          {invitationsQuery.isError && (
+            <RetryAlert
+              message={t("onboarding.invitationsLoadError")}
+              onRetry={() => void invitationsQuery.refetch()}
+            />
+          )}
           {createInstead && invitations.length > 0 && (
             <Alert
               variant="info"
