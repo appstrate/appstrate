@@ -55,7 +55,8 @@ Existing users continue to log in normally. Closed mode only prevents the
 
 When `true`, only platform admins may call `POST /api/orgs`.
 Org-less users see a **"Waiting for invitation"** page in the dashboard
-instead of the org-creation onboarding step. Pair this with
+instead of the org-creation onboarding step, or their pending invitations
+once their email is verified. Pair this with
 `AUTH_PLATFORM_ADMIN_EMAILS` so at least one human can create the root org
 (or use the bootstrap path below).
 

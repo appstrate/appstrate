@@ -33,6 +33,7 @@ import {
 } from "../../helpers/seed.ts";
 import { db } from "../../helpers/db.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
+import { loopbackHeaders } from "../../helpers/loopback.ts";
 import {
   seedProxyConnection,
   seedProxyIntegration,
@@ -53,6 +54,7 @@ import {
   integrationOauthClients,
   integrationPins,
   organizations,
+  profiles,
   user,
 } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
@@ -243,6 +245,10 @@ describe("Me API (/api/me)", () => {
 
     it("lists the pending invitation of a verified, org-less account, without X-Org-Id", async () => {
       const invitee = await createTestUser({ emailVerified: true });
+      await db
+        .update(profiles)
+        .set({ displayName: "Inviter Display" })
+        .where(eq(profiles.id, ctx.user.id));
       const inv = await seedInvitation({
         orgId: ctx.orgId,
         email: invitee.email,
@@ -255,7 +261,7 @@ describe("Me API (/api/me)", () => {
       expect(status).toBe(200);
       const [org] = await db.select().from(organizations).where(eq(organizations.id, ctx.orgId));
       expect(data).toEqual([
-        { token: inv.token, org_name: org!.name, role: "admin", inviter_name: ctx.user.name },
+        { token: inv.token, org_name: org!.name, role: "admin", inviter_name: "Inviter Display" },
       ]);
     });
 
@@ -286,7 +292,7 @@ describe("Me API (/api/me)", () => {
       expect(data).toEqual([]);
     });
 
-    it("matches the address whatever its case, as the accept door does", async () => {
+    it("matches the address whatever its case", async () => {
       const invitee = await createTestUser({ emailVerified: true, email: "mixed-case@test.com" });
       await db.update(user).set({ email: "Mixed-Case@Test.com" }).where(eq(user.id, invitee.id));
       const inv = await seedInvitation({ orgId: ctx.orgId, email: "mixed-case@test.com" });
@@ -294,6 +300,21 @@ describe("Me API (/api/me)", () => {
       const { data } = await list({ Cookie: invitee.cookie });
 
       expect(data.map((item) => item.token)).toEqual([inv.token]);
+    });
+
+    it("lists the newest invitation first", async () => {
+      const invitee = await createTestUser({ emailVerified: true });
+      const other = await createTestOrg(ctx.user.id, { slug: "older-inviting-org" });
+      const older = await seedInvitation({
+        orgId: other.org.id,
+        email: invitee.email,
+        createdAt: new Date(Date.now() - 60_000),
+      });
+      const newer = await seedInvitation({ orgId: ctx.orgId, email: invitee.email });
+
+      const { data } = await list({ Cookie: invitee.cookie });
+
+      expect(data.map((item) => item.token)).toEqual([newer.token, older.token]);
     });
 
     it("names no inviter once that account is gone", async () => {
@@ -319,7 +340,7 @@ describe("Me API (/api/me)", () => {
       expect((await list({ Cookie: invitee.cookie })).data).toEqual([]);
     });
 
-    it("refuses a delegated credential, which carries the user's authority and not their identity", async () => {
+    it("answers the dashboard session alone: an API key and the user's own loopback bearer are refused", async () => {
       await db.update(user).set({ emailVerified: true }).where(eq(user.id, ctx.user.id));
       const elsewhere = await createTestContext({ orgSlug: "elsewhere-org" });
       await seedInvitation({ orgId: elsewhere.orgId, email: ctx.user.email });
@@ -330,11 +351,17 @@ describe("Me API (/api/me)", () => {
         scopes: [],
       });
 
-      const res = await app.request("/api/me/invitations", {
-        headers: { Authorization: `Bearer ${apiKey.rawKey}` },
-      });
-
-      expect(res.status).toBe(403);
+      for (const headers of [
+        { Authorization: `Bearer ${apiKey.rawKey}` },
+        loopbackHeaders(ctx, ctx.orgId, { orgRole: "owner", permissions: [] }),
+      ]) {
+        const res = await app.request("/api/me/invitations", { headers });
+        expect(res.status).toBe(403);
+        expect(((await res.json()) as { detail: string }).detail).toBe(
+          "Reading your invitations requires signing in to the dashboard",
+        );
+      }
+      expect((await list({ Cookie: ctx.cookie })).data).toHaveLength(1);
     });
 
     it("returns 401 without authentication", async () => {

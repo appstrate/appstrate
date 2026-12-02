@@ -28,7 +28,7 @@
  * catch-all user-profile endpoint; adding a capability means adding a
  * named route here):
  *   - GET    /orgs                      — orgs the caller belongs to
- *   - GET    /invitations               — pending invitations addressed to the caller's verified email
+ *   - GET    /invitations               — pending invitations addressed to the caller's verified email (dashboard session only)
  *   - GET    /connections               — the caller's integration connections
  *   - PATCH  /connections/:connectionId — rename it
  *   - PUT    /connections/:connectionId/shares/:spaceId — share it into a space
@@ -48,7 +48,6 @@ import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
 import { getOrgById, getUserOrganizations } from "../services/organizations.ts";
 import { listPendingInvitationsForUser } from "../services/invitations.ts";
-import { isUserPrincipal } from "../lib/principal.ts";
 import { db } from "@appstrate/db/client";
 import { integrationConnections } from "@appstrate/db/schema";
 import { and, eq } from "drizzle-orm";
@@ -160,15 +159,14 @@ router.get("/orgs", async (c) => {
 
 /**
  * GET /api/me/invitations — the pending invitations addressed to the caller's
- * verified email, for an account that signed up without opening its link.
- *
- * The person's own credential only: an invitation is addressed to a person,
- * and each item carries the token that joins. Skips `requireOrgContext` — the
- * caller typically belongs to no organization yet.
+ * verified email. Skips `requireOrgContext`: the caller typically belongs to no
+ * organization yet.
  */
 router.get("/invitations", async (c) => {
-  if (!isUserPrincipal(c)) {
-    throw forbidden("Only the user's own credential can read their invitations");
+  // Each item carries the token that joins, and the door that takes it reads the
+  // dashboard session alone: no other transport is handed what it cannot use.
+  if (c.get("authMethod") !== "session") {
+    throw forbidden("Reading your invitations requires signing in to the dashboard");
   }
   const invitations = await listPendingInvitationsForUser(c.get("user").id);
   return c.json(
