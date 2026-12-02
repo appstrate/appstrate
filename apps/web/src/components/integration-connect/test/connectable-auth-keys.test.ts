@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Unit tests for the connect gate. An oauth2 auth is connectable when a usable
- * client exists — org-registered (`has_oauth_client`), the shared platform
- * client (`has_system_client`, SYSTEM_INTEGRATIONS), or auto-provisioned
- * at connect time (`client_auto_provisioned`, remote MCP CIMD/DCR). Without any,
- * the server refuses connect with 403, so the UI must not offer it. Pins the
- * single source of truth both the agent surfaces and the detail page consume.
+ * The connect gate: an oauth2 auth is connectable when a usable client exists, either registered
+ * by an administrator (`has_oauth_client`, own credentials or an adopted platform client) or
+ * auto-provisioned at connect time (`client_auto_provisioned`, remote MCP CIMD/DCR). Without one
+ * the server refuses connect with 403, so the UI does not offer it.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -26,7 +24,7 @@ function status(over: Partial<IntegrationAuthStatus>): IntegrationAuthStatus {
     connections: [],
     ready: false,
     has_oauth_client: false,
-    has_system_client: false,
+    system_clients: [],
     client_auto_provisioned: false,
     ...over,
   };
@@ -41,8 +39,11 @@ describe("isOauthAuthConnectable", () => {
     expect(isOauthAuthConnectable(status({ has_oauth_client: true }))).toBe(true);
   });
 
-  it("is true with a shared system client (the unblock fix)", () => {
-    expect(isOauthAuthConnectable(status({ has_system_client: true }))).toBe(true);
+  it("is false when the platform only OFFERS a client nobody adopted", () => {
+    const offered = [
+      { system_client_ref: "sys_a", has_client_secret: true, token_endpoint_auth_method: null },
+    ];
+    expect(isOauthAuthConnectable(status({ system_clients: offered }))).toBe(false);
   });
 
   it("is true with an auto-provisioned client (remote MCP)", () => {
@@ -62,9 +63,9 @@ describe("connectableAuthKeys", () => {
     },
   } as unknown as IntegrationManifestView;
 
-  it("includes an oauth2 auth served only by a system client", () => {
+  it("includes an oauth2 auth with a registered client", () => {
     const out = connectableAuthKeys(manifest, [
-      status({ auth_key: "google", has_system_client: true }),
+      status({ auth_key: "google", has_oauth_client: true }),
     ]);
     expect(out.has("google")).toBe(true);
   });

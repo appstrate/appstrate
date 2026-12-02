@@ -29,6 +29,7 @@ import {
 } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope, encryptCredentials } from "@appstrate/connect";
 import { eq } from "drizzle-orm";
+import { getEnv } from "@appstrate/env";
 import {
   initSystemIntegrations,
   __resetSystemIntegrationsForTest,
@@ -124,10 +125,11 @@ async function setup(
 }
 
 /**
- * Seed an integration + a connection pinned to a SYSTEM client (no custom
- * per-space client row). Refresh can only succeed by resolving the env system
- * client — proving the `client_ref` pin threads from the connection SELECT
- * through `selectAccessibleConnection` into `buildIntegrationOAuthRefreshContext`.
+ * Seed an integration + a connection pinned to a row ADOPTING a platform client
+ * (no credential on the row, no custom client). Refresh can only succeed by
+ * resolving the registry's client through that row — proving the `client_ref` pin
+ * threads from the connection SELECT through `selectAccessibleConnection` into
+ * `buildIntegrationOAuthRefreshContext`.
  */
 async function setupSystemPinned(
   ctx: TestContext,
@@ -151,6 +153,19 @@ async function setupSystemPinned(
     spaceId: ctx.defaultSpaceId,
     packageId,
   });
+  const [adoption] = await db
+    .insert(integrationOauthClients)
+    .values({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      integrationId: packageId,
+      authKey: "google",
+      clientId: "",
+      clientSecretEncrypted: "",
+      systemClientRef: systemId,
+      isDefault: true,
+    })
+    .returning({ id: integrationOauthClients.id });
   await db.insert(integrationConnections).values({
     integrationId: packageId,
     authKey: "google",
@@ -161,7 +176,7 @@ async function setupSystemPinned(
     userId: ctx.user.id,
     credentialsEncrypted: encryptCredentialEnvelope({ outputs: fields }),
     scopesGranted: ["openid", "email"],
-    clientRef: systemId,
+    clientRef: adoption!.id,
     expiresAt: new Date(Date.now() + 60 * 60_000),
   });
   initSystemIntegrations([
@@ -569,9 +584,9 @@ describe("proxyCall — 401 refresh-retry on buffered bodies (integration-backed
     expect(tokenReqs).toHaveLength(1);
   });
 
-  it("refreshes a SYSTEM-pinned connection using the env system client (end-to-end)", async () => {
-    // No custom per-space client row exists — refresh can ONLY succeed by resolving
-    // the system client via the connection's `client_ref` (the system id). Proves
+  it("refreshes a connection pinned to an adopting row using the platform client (end-to-end)", async () => {
+    // No credential-bearing client row exists — refresh can ONLY succeed by resolving
+    // the platform client via the adopting row the connection's `client_ref` names. Proves
     // the pin threads from the connection SELECT through selectAccessibleConnection
     // into buildIntegrationOAuthRefreshContext.
     const packageId = "@cprefreshorg/gmail-system";
@@ -617,7 +632,7 @@ describe("proxyCall — 401 refresh-retry on buffered bodies (integration-backed
     expect(captured).toHaveLength(2);
     expect(captured[1]!.authorization).toBe("Bearer fresh_token");
 
-    // The refresh POST authenticated as the SYSTEM client (default auth method
+    // The refresh POST authenticated as the PLATFORM client (default auth method
     // client_secret_basic → Authorization: Basic base64(client_id:secret)).
     const tokenReqs = mockServer.tokenRequests();
     expect(tokenReqs).toHaveLength(1);
@@ -626,6 +641,41 @@ describe("proxyCall — 401 refresh-retry on buffered bodies (integration-backed
       ? Buffer.from(authHeader.slice("Basic ".length), "base64").toString("utf8")
       : "";
     expect(decoded).toBe("system_client_id:system_secret");
+  });
+});
+
+describe("proxyCall — a connection pinned to an adopting row the deployment stopped providing", () => {
+  it("is flagged needs_reconnection once the rejections reach the threshold", async () => {
+    await truncateAll();
+    mockServer.clearRequests();
+    const ctx = await createTestContext({ orgSlug: "cprefreshorg" });
+    const packageId = "@cprefreshorg/gmail-dangling";
+    await setupSystemPinned(ctx, packageId, "gmail-dangling", {
+      access_token: "stale_token",
+      refresh_token: "rt_valid",
+    });
+    // One rejection short of the threshold, so the single 401 below tips it.
+    await db
+      .update(integrationConnections)
+      .set({ refreshFailureCount: getEnv().INTEGRATION_REFRESH_MAX_FAILURES - 1 });
+    __resetSystemIntegrationsForTest();
+
+    await proxyCall({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      reach: "own",
+      integrationId: packageId,
+      method: "GET",
+      target: "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+      headers: {},
+      fetch: (async () => new Response("expired", { status: 401 })) as unknown as typeof fetch,
+    }).catch(() => undefined);
+
+    const [row] = await db.select().from(integrationConnections);
+    expect(row!.needsReconnection).toBe(true);
+    // No token request: the platform client that would authenticate it is gone.
+    expect(mockServer.tokenRequests()).toHaveLength(0);
   });
 });
 

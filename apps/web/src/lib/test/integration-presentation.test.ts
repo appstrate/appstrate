@@ -14,7 +14,7 @@ function auth(overrides: Partial<IntegrationAuthStatus> = {}): IntegrationAuthSt
     resource: null,
     connections: [],
     has_oauth_client: true,
-    has_system_client: false,
+    system_clients: [],
     client_auto_provisioned: false,
     ...overrides,
   };

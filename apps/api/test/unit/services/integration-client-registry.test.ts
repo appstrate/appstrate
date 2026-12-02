@@ -4,10 +4,8 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import {
   initSystemIntegrations,
   __resetSystemIntegrationsForTest,
-  listSystemIntegrationIds,
   getSystemIntegrationClientById,
   listSystemIntegrationClientsFor,
-  getDefaultSystemIntegrationClient,
   resolveSystemClientForAuth,
 } from "../../../src/services/integration-client-registry.ts";
 
@@ -45,9 +43,6 @@ describe("integration-client-registry", () => {
         },
       ]);
 
-      // Membership = both integrations are system (auto-active).
-      expect(listSystemIntegrationIds()).toEqual([GMAIL, DRIVE]);
-
       const gmail = getSystemIntegrationClientById("gmail-system");
       expect(gmail).not.toBeNull();
       expect(gmail!.clientId).toBe("gm-client.apps.googleusercontent.com");
@@ -60,18 +55,24 @@ describe("integration-client-registry", () => {
       expect(listSystemIntegrationClientsFor(DRIVE, "google").map((d) => d.id)).toEqual([
         "drive-system",
       ]);
-
-      expect(getDefaultSystemIntegrationClient(GMAIL, "google")!.id).toBe("gmail-system");
-      expect(getDefaultSystemIntegrationClient(GMAIL, "nope")).toBeNull();
-      expect(getDefaultSystemIntegrationClient("@x/none", "google")).toBeNull();
+      expect(listSystemIntegrationClientsFor(GMAIL, "nope")).toEqual([]);
+      expect(listSystemIntegrationClientsFor("@x/none", "google")).toEqual([]);
     });
 
-    it("offers a clientless (DCR) integration: member but no client", () => {
-      initSystemIntegrations([{ id: MCP }]);
-      // Auto-active by membership, even though it ships no static client.
-      expect(listSystemIntegrationIds()).toEqual([MCP]);
-      expect(getDefaultSystemIntegrationClient(MCP, "oauth")).toBeNull();
-      expect(listSystemIntegrationClientsFor(MCP, "oauth")).toEqual([]);
+    it("throws on an entry without clients, naming the entry", () => {
+      expect(() => initSystemIntegrations([{ id: MCP }])).toThrow(
+        `SYSTEM_INTEGRATIONS entry #0 ("${MCP}") is invalid`,
+      );
+      expect(() => initSystemIntegrations([{ id: MCP }])).toThrow(/clients/);
+    });
+
+    it("throws on an entry with an empty clients array, naming the entry", () => {
+      expect(() => initSystemIntegrations([{ id: MCP, clients: [] }])).toThrow(
+        `SYSTEM_INTEGRATIONS entry #0 ("${MCP}") is invalid`,
+      );
+      expect(() => initSystemIntegrations([{ id: MCP, clients: [] }])).toThrow(
+        /at least one client/,
+      );
     });
 
     it("aborts boot on a client with no secret and no declared auth method", () => {
@@ -180,17 +181,13 @@ describe("integration-client-registry", () => {
           },
         ]),
       ).toThrow(/SYSTEM_INTEGRATIONS entry #1 is invalid: id:/);
-      // A clientless member is still VALID (DCR) — membership only.
       initSystemIntegrations([
         {
           id: GMAIL,
           clients: [{ id: "good", auth_key: "google", client_id: "c1", client_secret: "s1" }],
         },
-        { id: MCP },
       ]);
-      expect(listSystemIntegrationIds()).toEqual([GMAIL, MCP]);
       expect(listSystemIntegrationClientsFor(GMAIL, "google").map((d) => d.id)).toEqual(["good"]);
-      expect(listSystemIntegrationClientsFor(MCP, "oauth")).toEqual([]);
     });
 
     it("throws on a bad nested client, naming the entry AND the offending client", () => {
@@ -222,13 +219,32 @@ describe("integration-client-registry", () => {
       expect(message).not.toContain("c2");
     });
 
-    it("throws on a UUID-shaped client id, which would shadow a custom client", () => {
-      const id = "0b9d6f0e-3a51-4c1e-9f55-2f6d8c1a7e42";
-      expect(() =>
-        initSystemIntegrations([
-          { id: GMAIL, clients: [{ id, auth_key: "google", client_id: "c", client_secret: "s" }] },
-        ]),
-      ).toThrow("clients[0].id: id must not be UUID-shaped");
+    it("accepts a UUID-shaped client id and ids with dots, dashes and underscores", () => {
+      const uuid = "0b9d6f0e-3a51-4c1e-9f55-2f6d8c1a7e42";
+      initSystemIntegrations([
+        {
+          id: GMAIL,
+          clients: [
+            { id: uuid, auth_key: "google", client_id: "c", client_secret: "s" },
+            { id: "a.b_c-d", auth_key: "google", client_id: "c2", client_secret: "s2" },
+          ],
+        },
+      ]);
+      expect(getSystemIntegrationClientById(uuid)?.clientId).toBe("c");
+      expect(getSystemIntegrationClientById("a.b_c-d")?.clientId).toBe("c2");
+    });
+
+    it("throws on a client id outside ^[\\w.-]+$", () => {
+      for (const id of ["has space", "sl/ash", "", "@scope"]) {
+        expect(() =>
+          initSystemIntegrations([
+            {
+              id: GMAIL,
+              clients: [{ id, auth_key: "google", client_id: "c", client_secret: "s" }],
+            },
+          ]),
+        ).toThrow("clients[0].id:");
+      }
     });
 
     it("throws on a duplicate integration id instead of keeping the first", () => {
@@ -275,8 +291,6 @@ describe("integration-client-registry", () => {
         },
       ]);
       expect(listSystemIntegrationClientsFor(GMAIL, "google").map((d) => d.id)).toEqual(["a", "b"]);
-      // The default is the first registered.
-      expect(getDefaultSystemIntegrationClient(GMAIL, "google")!.id).toBe("a");
     });
   });
 
@@ -287,8 +301,6 @@ describe("integration-client-registry", () => {
       // empty/null/false, they do not trip the access-before-init guard.
       expect(listSystemIntegrationClientsFor("@x/y", "google")).toEqual([]);
       expect(getSystemIntegrationClientById("x")).toBeNull();
-      expect(getDefaultSystemIntegrationClient("@x/y", "google")).toBeNull();
-      expect(listSystemIntegrationIds()).toEqual([]);
     });
   });
 

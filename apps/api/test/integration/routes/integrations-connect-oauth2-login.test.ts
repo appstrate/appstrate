@@ -9,7 +9,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
-import { integrationConnections } from "@appstrate/db/schema";
+import { integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
 import { truncateAll, db } from "../../helpers/db.ts";
 import { flushRedis } from "../../helpers/redis.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
@@ -28,6 +28,8 @@ let origin: string;
 let exchanged: string[] = [];
 /** The token endpoint's next answer status: a 503 is a failure after the grant arrived. */
 let tokenStatus = 200;
+/** The org adoption of the platform client serving the auth: a connection pins ITS id. */
+let adoptionId = "";
 
 beforeAll(() => {
   restoreEgress = allowLoopbackOAuthEgress();
@@ -165,6 +167,21 @@ describe("oauth2 acquired by connect.login — connect routes", () => {
         },
       },
     });
+    // The platform client is only used through an adopting row (no credential on it).
+    const [adoption] = await db
+      .insert(integrationOauthClients)
+      .values({
+        orgId: ctx.orgId,
+        spaceId: null,
+        integrationId: INTEGRATION_ID,
+        authKey: "account",
+        clientId: "",
+        clientSecretEncrypted: "",
+        systemClientRef: "mobile-sso-sys",
+        isDefault: true,
+      })
+      .returning({ id: integrationOauthClients.id });
+    adoptionId = adoption!.id;
   });
 
   it.each([
@@ -182,7 +199,7 @@ describe("oauth2 acquired by connect.login — connect routes", () => {
       })
       .from(integrationConnections)
       .where(eq(integrationConnections.integrationId, INTEGRATION_ID));
-    expect(rows).toEqual([{ accountId: "acct-42", clientRef: "mobile-sso-sys" }]);
+    expect(rows).toEqual([{ accountId: "acct-42", clientRef: adoptionId }]);
   });
 
   it("the hosted form presents its grant once: a concurrent second submission is refused", async () => {

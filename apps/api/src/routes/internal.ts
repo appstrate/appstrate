@@ -426,8 +426,8 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
       throw notFound(`Integration '${packageId}' is not a dependency of the running agent`);
     }
     // Same activation rule as the spawn resolver / agent readiness (single
-    // source of truth): an enabled row OR a system integration
-    // auto-active with no row. A disabled row stays inactive.
+    // source of truth): an enabled row, or with no row the deployment's
+    // default or an `on_by_default` offer. A disabled row stays inactive.
     if (!(await isIntegrationActive(packageId, run.spaceId))) {
       throw notFound(`Integration '${packageId}' is not active in this space`);
     }

@@ -498,7 +498,7 @@ export const spacesPaths = {
       responses: {
         "200": {
           description:
-            "Already active here — nothing changed. A package the deployment switches on without any placement row (a system package, an integration named by `SYSTEM_INTEGRATIONS`) was active before this call, so its first activation answers `200` too and writes no audit entry.",
+            "Already active here — nothing changed. A package the deployment switches on without any placement row (a system agent or skill, an integration bound to the runtime) was active before this call, so its first activation answers `200` too and writes no audit entry.",
           headers: REQUEST_ID_ONLY_HEADERS,
           content: {
             "application/json": {

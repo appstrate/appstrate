@@ -93,6 +93,7 @@ export function ConfigAuthBlock({
           authKey={status.auth_key}
           authDecl={authDecl}
           autoProvisioned={status.client_auto_provisioned}
+          systemClients={status.system_clients}
         />
       )}
       {/* A token acquired by connect.login is never redirected: no redirect URI to register. */}

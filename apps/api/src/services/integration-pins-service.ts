@@ -99,8 +99,8 @@ type PinSummary = IntegrationPin;
  * this transaction, rather than spelling the INSERT a second time.
  *
  * That door reports whether the package was ALREADY active, and only that case
- * may proceed: an integration `SYSTEM_INTEGRATIONS` offers is active with no
- * row, so materializing one records the flag and changes no verdict — hence no
+ * may proceed: an integration the organization offers `on_by_default` is active
+ * with no row, so materializing one records the flag and changes no verdict — hence no
  * `package.activated` audit and no activation grant. Anything else would be
  * switched ON by the row, and recording a connection lock is not a decision to
  * switch an integration on, so the throw rolls the transaction back. The same

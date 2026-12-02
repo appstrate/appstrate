@@ -640,7 +640,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     method: "POST",
     path: "/api/integrations/{packageId}/auths/{authKey}/oauth-clients",
     jsonSchema: toJsonSchema(oauthClientCreateSchema),
-    description: "Register a custom integration OAuth client",
+    description: "Register an integration OAuth client",
   },
   {
     method: "PATCH",

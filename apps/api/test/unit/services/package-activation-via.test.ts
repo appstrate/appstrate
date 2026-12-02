@@ -16,6 +16,18 @@ const SPACE = "spc_here";
 const OTHER = "spc_other";
 const OFFERED_SYSTEM_INTEGRATION = "@appstrate/integration-offered";
 
+/** Ship one platform client for the integration: it OFFERS a client, it activates nothing. */
+function seedSystemIntegration(): void {
+  initSystemIntegrations([
+    {
+      id: OFFERED_SYSTEM_INTEGRATION,
+      clients: [
+        { id: "offered-sys", auth_key: "oauth", client_id: "cid", client_secret: "csecret" },
+      ],
+    },
+  ]);
+}
+
 type Pkg = Parameters<typeof placementVia>[0];
 type Row = Parameters<typeof placementVia>[2];
 
@@ -64,10 +76,17 @@ const CELLS: Array<[string, Pkg, Row, PlacementVia | null]> = [
     undefined,
     "system",
   ],
-  // System integration in SYSTEM_INTEGRATIONS: on by default, offer or not.
+  // System integration named in SYSTEM_INTEGRATIONS: an ordinary catalog entry, the env
+  // activates nothing, so it reports exactly like the unlisted one above.
   [
     "listed system integration, offered, no row",
     system({ type: "integration", id: OFFERED_SYSTEM_INTEGRATION, orgOffer: "on_by_default" }),
+    undefined,
+    "organization",
+  ],
+  [
+    "listed system integration, not offered, no row",
+    system({ type: "integration", id: OFFERED_SYSTEM_INTEGRATION }),
     undefined,
     "system",
   ],
@@ -115,7 +134,7 @@ const CELLS: Array<[string, Pkg, Row, PlacementVia | null]> = [
 describe("placementVia", () => {
   beforeEach(() => {
     __resetSystemIntegrationsForTest();
-    initSystemIntegrations([{ id: OFFERED_SYSTEM_INTEGRATION, clients: [] }]);
+    seedSystemIntegration();
   });
   afterEach(() => __resetSystemIntegrationsForTest());
 
@@ -129,14 +148,15 @@ describe("placementVia", () => {
 describe("isActiveByDefault", () => {
   beforeEach(() => {
     __resetSystemIntegrationsForTest();
-    initSystemIntegrations([{ id: OFFERED_SYSTEM_INTEGRATION, clients: [] }]);
+    seedSystemIntegration();
   });
   afterEach(() => __resetSystemIntegrationsForTest());
 
   it("is the deployment default alone, an offer not counting", () => {
     expect(isActiveByDefault(system())).toBe(true);
+    // Naming an integration in SYSTEM_INTEGRATIONS does not activate it.
     expect(isActiveByDefault(system({ type: "integration", id: OFFERED_SYSTEM_INTEGRATION }))).toBe(
-      true,
+      false,
     );
     expect(isActiveByDefault(system({ type: "integration" }))).toBe(false);
     expect(isActiveByDefault(local({ orgOffer: "on_by_default" }))).toBe(false);

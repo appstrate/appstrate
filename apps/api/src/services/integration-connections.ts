@@ -51,11 +51,7 @@ import {
   announceRequestedScopes,
 } from "./credential-reconnection.ts";
 import { issuerOfClientMetadataDocumentRef } from "../lib/integration-client-metadata.ts";
-import {
-  resolveSystemClientForAuth,
-  getDefaultSystemIntegrationClient,
-  type SystemIntegrationClientDefinition,
-} from "./integration-client-registry.ts";
+import { resolveSystemClientForAuth } from "./integration-client-registry.ts";
 import { isActiveHere, placementVia, type PlacementVia } from "./package-activation.ts";
 import {
   listOfferedToSpaceOrg,
@@ -205,12 +201,16 @@ import type {
   IntegrationOAuthClient,
 } from "@appstrate/shared-types";
 
-/** A client record with its decrypted secret: project with {@link toPublicClient} before responding. */
+/**
+ * A client record with its credentials: project with {@link toPublicClient} before responding. On a
+ * row that adopted a system client, `client_id` and `clientSecret` are that client's, read from the
+ * registry, and `client_id` is a deployment secret: it never leaves through this shape.
+ */
 export interface IntegrationOAuthClientWithSecret extends IntegrationOAuthClient {
-  /** Row PK — the connection's `client_ref` when this custom client mints it. */
+  /** Row PK — the connection's `client_ref` when this client mints it. */
   id: string;
   clientSecret: string;
-  /** Whether this custom client is the default for new connections (else system). */
+  /** Whether this client is its tier's default for new connections. */
   isDefault: boolean;
   /** `true` for a DCR-minted machine client (remote MCP public client). */
   autoProvisioned: boolean;
@@ -218,6 +218,8 @@ export interface IntegrationOAuthClientWithSecret extends IntegrationOAuthClient
   issuer: string | null;
   /** The secret is under a key id the keyring lacks: connecting answers a 503. */
   secretKeyUnavailable: boolean;
+  /** The row adopts a system client the deployment no longer declares for this auth. */
+  systemClientUnavailable: boolean;
 }
 
 // ─────────────────────────────────────────────
@@ -876,7 +878,8 @@ interface IntegrationActivation {
  * The activation of each integration of `packageIds` in the space, in one SELECT, by the rule
  * {@link isActiveHere} states for every package type: a `space_packages` row's `enabled` wins (a
  * deactivated system integration keeps an `enabled = false` row: the opt-out is sticky); without a
- * row, a system integration (`SYSTEM_INTEGRATIONS`) is active and any other is not. Beside it, the
+ * row, an integration bound to the runtime or offered `on_by_default` is active and any other is
+ * not. Beside it, the
  * provenance of the placement ({@link placementVia}), read off the same rows. Every requested id is
  * in the map, a package the catalogue does not hold included.
  */
@@ -961,6 +964,7 @@ type IntegrationOAuthClientRow = typeof integrationOauthClients.$inferSelect;
  * acting on the client is refused by `assertConnectClientUsable` (503 or 403).
  */
 function projectClientWithSecret(row: IntegrationOAuthClientRow): IntegrationOAuthClientWithSecret {
+  if (row.systemClientRef !== null) return projectAdoptedClient(row, row.systemClientRef);
   // A public client stores no ciphertext at all, so there is nothing to decrypt.
   const stored =
     row.clientSecretEncrypted === ""
@@ -989,12 +993,50 @@ function projectClientWithSecret(row: IntegrationOAuthClientRow): IntegrationOAu
     autoProvisioned: row.autoProvisioned,
     issuer: row.issuer,
     secretKeyUnavailable,
+    system_client_ref: null,
+    systemClientUnavailable: false,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
 
-/** Project a `…WithSecret` record into the public wire shape (drops the secret). */
+/**
+ * Project a row that adopted a system client: its credentials are the registry's, re-validated
+ * against the row's own `(integration, auth)` so an operator reshuffling `SYSTEM_INTEGRATIONS`
+ * never lends one integration another's client. An id the registry no longer serves for this auth
+ * leaves the row listed and unusable (`assertConnectClientUsable`).
+ */
+function projectAdoptedClient(
+  row: IntegrationOAuthClientRow,
+  systemClientRef: string,
+): IntegrationOAuthClientWithSecret {
+  const system = resolveSystemClientForAuth(systemClientRef, row.integrationId, row.authKey);
+  return {
+    id: row.id,
+    spaceId: row.spaceId,
+    integration_package_id: row.integrationId,
+    auth_key: row.authKey,
+    client_id: system?.clientId ?? "",
+    clientSecret: system?.clientSecret ?? "",
+    has_client_secret: system?.clientSecret !== undefined,
+    // The entry's declaration, `null` when it defers to the manifest; never inferred.
+    token_endpoint_auth_method: system?.tokenEndpointAuthMethod ?? null,
+    redirect_uri: null,
+    isDefault: row.isDefault,
+    autoProvisioned: false,
+    issuer: null,
+    secretKeyUnavailable: false,
+    system_client_ref: systemClientRef,
+    systemClientUnavailable: system === null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/**
+ * Project a `…WithSecret` record into the public wire shape: drops the secret, and shows an
+ * adopted system client's `client_id` as its fingerprint.
+ */
 export function toPublicClient(client: IntegrationOAuthClientWithSecret): IntegrationOAuthClient {
   const {
     clientSecret: _clientSecret,
@@ -1002,9 +1044,16 @@ export function toPublicClient(client: IntegrationOAuthClientWithSecret): Integr
     autoProvisioned: _auto,
     issuer: _issuer,
     secretKeyUnavailable: _secretKeyUnavailable,
+    systemClientUnavailable: _systemClientUnavailable,
     ...rest
   } = client;
-  return rest;
+  return { ...rest, client_id: publicClientId(client) };
+}
+
+/** The `client_id` a response may carry: a system client's is a deployment secret, shown as a fingerprint. */
+function publicClientId(client: IntegrationOAuthClientWithSecret): string {
+  if (client.system_client_ref === null) return client.client_id;
+  return client.systemClientUnavailable ? "" : fingerprintSystemClientId(client.client_id);
 }
 
 /** A client row's tier: a space, or its org (stored as `space_id IS NULL`). */
@@ -1106,19 +1155,13 @@ export async function loadClientTiers(
   };
 }
 
-/** The effective default: flagged space ?? flagged org ?? system ?? first space ?? first org client. */
-function pickDefault<C extends { isDefault: boolean }, S>(
+/** The effective default: flagged space ?? flagged org ?? first space ?? first org client. */
+function pickDefault<C extends { isDefault: boolean }>(
   space: readonly C[],
   org: readonly C[],
-  system: S | null,
-): C | S | null {
+): C | null {
   return (
-    space.find((c) => c.isDefault) ??
-    org.find((c) => c.isDefault) ??
-    system ??
-    space[0] ??
-    org[0] ??
-    null
+    space.find((c) => c.isDefault) ?? org.find((c) => c.isDefault) ?? space[0] ?? org[0] ?? null
   );
 }
 
@@ -1127,16 +1170,18 @@ function unflagged<C extends { isDefault: boolean }>(clients: readonly C[]): C[]
   return clients.map((c) => ({ ...c, isDefault: false }));
 }
 
-/** The {@link pickDefault} of `owner`'s tier with its own clients unflagged; compare by `.id`. */
-function inheritedDefault<C extends { isDefault: boolean }, S>(
+/**
+ * The client a space's connections use when none of its own is flagged: its org's default, or
+ * `null` when a client of its own serves first. An org inherits from nobody. Compare by `.id`.
+ */
+function inheritedDefault<C extends { isDefault: boolean; spaceId: string | null }>(
   owner: ClientOwner,
   space: readonly C[],
   org: readonly C[],
-  system: S | null,
-): C | S | null {
-  return isSpaceOwner(owner)
-    ? pickDefault(unflagged(space), org, system)
-    : pickDefault([], unflagged(org), system);
+): C | null {
+  if (!isSpaceOwner(owner)) return null;
+  const picked = pickDefault(unflagged(space), org);
+  return picked && picked.spaceId === null ? picked : null;
 }
 
 /** The auto-provisioned client of `(packageId, authKey, issuer)` (at most one, `idx_ioc_one_auto`). */
@@ -1163,7 +1208,28 @@ export async function getAutoProvisionedClient(
   return row ? projectClientWithSecret(row) : null;
 }
 
-/** Whether any custom client for this auth is currently flagged default. */
+/** Whether the org tier already adopted `systemClientRef` for this auth. */
+async function orgAdopted(
+  executor: DbOrTx,
+  orgId: string,
+  packageId: string,
+  authKey: string,
+  systemClientRef: string,
+): Promise<boolean> {
+  const [row] = await executor
+    .select({ id: integrationOauthClients.id })
+    .from(integrationOauthClients)
+    .where(
+      and(
+        tierAuthFilter({ orgId }, packageId, authKey),
+        eq(integrationOauthClients.systemClientRef, systemClientRef),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+/** Whether any client for this auth is currently flagged default. */
 async function hasTierDefault(
   owner: ClientOwner,
   packageId: string,
@@ -1248,38 +1314,91 @@ export async function createIntegrationOAuthClient(
   const isDefault = !autoProvisioned && !(await hasTierDefault(owner, packageId, authKey));
 
   const clientAuth = encodeClientAuthForStorage(input)!;
+  const row = await insertTierClient(owner, packageId, authKey, isDefault, {
+    clientId: input.clientId,
+    clientSecretEncrypted: clientAuth.clientSecretEncrypted,
+    tokenEndpointAuthMethod: clientAuth.tokenEndpointAuthMethod,
+    redirectUri: input.redirectUri ?? null,
+    autoProvisioned,
+    issuer,
+  });
+  return projectClientWithSecret(row);
+}
+
+/** The unique indexes holding one default per tier and auth (space rows, org rows). */
+const DEFAULT_INDEXES = ["idx_ioc_one_default", "idx_ioc_one_org_default"];
+
+/** Insert a client row of `owner`'s tier, flagged default when `isDefault` and no concurrent create took the flag. */
+async function insertTierClient(
+  owner: ClientOwner,
+  packageId: string,
+  authKey: string,
+  isDefault: boolean,
+  values: Omit<
+    typeof integrationOauthClients.$inferInsert,
+    "orgId" | "spaceId" | "integrationId" | "authKey" | "isDefault" | "createdAt" | "updatedAt"
+  >,
+): Promise<IntegrationOAuthClientRow> {
   const now = new Date();
   const insert = (asDefault: boolean) =>
     db
       .insert(integrationOauthClients)
       .values({
+        ...values,
         orgId: owner.orgId,
         spaceId: isSpaceOwner(owner) ? owner.spaceId : null,
         integrationId: packageId,
         authKey,
-        clientId: input.clientId,
-        clientSecretEncrypted: clientAuth.clientSecretEncrypted,
-        tokenEndpointAuthMethod: clientAuth.tokenEndpointAuthMethod,
-        redirectUri: input.redirectUri ?? null,
         isDefault: asDefault,
-        autoProvisioned,
-        issuer,
         createdAt: now,
         updatedAt: now,
       })
       .returning();
   const [row] = await insert(isDefault).catch((err: unknown) => {
-    // A concurrent create took the tier's first default since `hasTierDefault` read it: land as
-    // non-default (`pickDefault` falls back to the tier's first client anyway).
-    if (!isDefault || !isUniqueViolation(err)) throw err;
+    // `pickDefault` falls back to the tier's first client, so losing the flag changes no verdict.
+    if (!isDefault || !DEFAULT_INDEXES.some((index) => isUniqueViolation(err, index))) throw err;
     return insert(false);
   });
+  if (!row) throw new Error("insertTierClient: insert returned no row");
+  return row;
+}
 
-  if (!row) {
-    throw new Error("createIntegrationOAuthClient: insert returned no row");
+/**
+ * Adopt a client the deployment ships (`SYSTEM_INTEGRATIONS`) for `owner`'s tier: a row naming it
+ * and holding no credential, the default when its tier has none. A tier adopts a given client
+ * once (`idx_ioc_one_adoption`).
+ */
+export async function adoptSystemIntegrationClient(
+  owner: ClientOwner,
+  packageId: string,
+  authKey: string,
+  systemClientRef: string,
+): Promise<IntegrationOAuthClientWithSecret> {
+  if (isSpaceOwner(owner)) await assertSpaceInScope(owner);
+  assertClientAuth(await loadManifestOrThrow(owner, packageId), authKey, false);
+  if (!resolveSystemClientForAuth(systemClientRef, packageId, authKey)) {
+    throw invalidRequest(
+      `The platform provides no OAuth client '${systemClientRef}' for '${packageId}' auth '${authKey}'`,
+      "system_client_ref",
+    );
   }
+  const isDefault = !(await hasTierDefault(owner, packageId, authKey));
+  const row = await insertTierClient(owner, packageId, authKey, isDefault, {
+    systemClientRef,
+    clientId: "",
+    clientSecretEncrypted: "",
+  }).catch((err: unknown) => {
+    if (!isUniqueViolation(err, ADOPTION_INDEX)) throw err;
+    throw conflict(
+      "system_client_already_adopted",
+      `The platform's OAuth client '${systemClientRef}' is already registered here for '${packageId}' auth '${authKey}'`,
+    );
+  });
   return projectClientWithSecret(row);
 }
+
+/** The unique index that holds one adoption of a system client per tier. */
+const ADOPTION_INDEX = "idx_ioc_one_adoption";
 
 /**
  * Update a custom client of `owner`'s tier in place (any other id: 404); an absent field is
@@ -1308,6 +1427,12 @@ export async function updateIntegrationOAuthClient(
   const [existing] = await db.select().from(integrationOauthClients).where(byId).limit(1);
   if (!existing) {
     throw notFound(`OAuth client '${clientId}' not found`);
+  }
+  // Nothing of its own to edit: its credentials are the deployment's.
+  if (existing.systemClientRef !== null) {
+    throw invalidRequest(
+      `OAuth client '${clientId}' uses the platform's client '${existing.systemClientRef}' and holds no setting of its own; delete it and register another to change it.`,
+    );
   }
   // Machine-managed: a manual edit would point DCR's find-or-create at hand-entered credentials.
   if (existing.autoProvisioned) {
@@ -1411,6 +1536,15 @@ function moveClientToOrg(
         `OAuth client '${clientId}' is auto-provisioned (DCR), and the organization already holds the auto-provisioned client of this auth${existing.issuer ? ` for ${existing.issuer}` : ""}. Reconnect this space's connections to move them onto it, then delete this client.`,
       );
     }
+    if (
+      existing.systemClientRef !== null &&
+      (await orgAdopted(tx, scope.orgId, packageId, existing.authKey, existing.systemClientRef))
+    ) {
+      throw conflict(
+        "system_client_already_adopted",
+        `The organization already uses the platform's OAuth client '${existing.systemClientRef}' for this auth. Delete this space's client: its connections reconnect through the organization's.`,
+      );
+    }
     // An auto-provisioned client is found by its issuer, never the default.
     const isDefault =
       mayDefault &&
@@ -1440,7 +1574,7 @@ function moveClientToOrg(
   });
 }
 
-/** A connect-time client (system or custom); its `clientRef` is pinned on the connection. */
+/** A connect-time client; its `clientRef` is pinned on the connection. */
 export interface ResolvedConnectClient {
   clientId: string;
   /** Pre-registered redirect URI override, or null to use the platform default. */
@@ -1450,21 +1584,17 @@ export interface ResolvedConnectClient {
   clientRef: string;
 }
 
-/** Project a registered system client into the connect-time resolved shape. */
-function systemConnectClient(def: SystemIntegrationClientDefinition): ResolvedConnectClient {
-  return {
-    clientId: def.clientId,
-    // System clients use the platform default redirect URI (no per-client override).
-    redirectUri: null,
-    clientRef: def.id,
-  };
-}
-
 /**
  * Refuse, before the user consents, a client whose secret cannot be decrypted: sent on, it would
  * fail at the token exchange, or under a "none" manifest go out as public — a silent downgrade.
  */
 function assertConnectClientUsable(client: IntegrationOAuthClientWithSecret): void {
+  if (client.systemClientUnavailable) {
+    throw conflict(
+      "system_client_unavailable",
+      `OAuth client '${client.id}' for '${client.integration_package_id}' auth '${client.auth_key}' uses the platform's client '${client.system_client_ref}', which this deployment no longer provides. An administrator removes this client and registers another.`,
+    );
+  }
   if (client.secretKeyUnavailable) {
     throw encryptionKeyUnavailable(null, {
       packageId: client.integration_package_id,
@@ -1537,7 +1667,7 @@ function assertRedirectUriNotReserved(
   }
 }
 
-/** Project a custom (space or org) client into the resolved shape. */
+/** Project a space or org client into the resolved shape. */
 function customConnectClient(
   client: IntegrationOAuthClientWithSecret,
   flowIssuer: string | undefined,
@@ -1579,7 +1709,7 @@ export interface ResolvedOAuthConnect {
 
 /**
  * Which OAuth client a connect flow uses: the default ({@link pickDefault}); for an auto-provisioned
- * auth its machine client or metadata document, never a system entry. The `clientRef` is pinned.
+ * auth its machine client or metadata document. The `clientRef` is pinned.
  */
 export function resolveConnectClient(
   integrationId: string,
@@ -1590,19 +1720,12 @@ export function resolveConnectClient(
   reconnectsOrgRow = false,
 ): ResolvedConnectClient {
   const autoProvisioned = usesAutoProvisionedClient(manifest, auth);
-  const system = autoProvisioned ? null : getDefaultSystemIntegrationClient(integrationId, authKey);
   // An org-scoped row is never narrowed onto a space client.
-  const picked = pickDefault(
-    reconnectsOrgRow ? [] : resolved.spaceClients,
-    resolved.orgClients,
-    system,
-  );
+  const picked = pickDefault(reconnectsOrgRow ? [] : resolved.spaceClients, resolved.orgClients);
   if (picked) {
     // The server a per-server redirect URI may name: this flow's, when its client is provisioned.
     const flowIssuer = autoProvisioned ? resolved.authorizationServer?.issuer : undefined;
-    return "isDefault" in picked
-      ? customConnectClient(picked, flowIssuer)
-      : systemConnectClient(picked);
+    return customConnectClient(picked, flowIssuer);
   }
   if (resolved.metadataDocumentClient) return resolved.metadataDocumentClient;
   if (reconnectsOrgRow && resolved.spaceClients.length > 0) {
@@ -1618,12 +1741,14 @@ export function resolveConnectClient(
 }
 
 /**
- * Resolve a pinned `client_ref` to the credentials that mint and refresh a connection's tokens: the
- * system registry, then this instance's metadata documents (public, bound to the server their URL
- * names), then `integration_oauth_clients` of the connection's own scope: its space's tier, and its
- * org's (the only one an org-level connection has), by integration and auth. The
- * method comes back coherent with the secret; the row's declaration wins over the manifest's.
- * `null`: no such client here, or an unreadable ciphertext; a missing key id throws the 503.
+ * Resolve a pinned `client_ref` to the credentials that mint and refresh a connection's tokens:
+ * this instance's metadata documents (public, bound to the server their URL names), then
+ * `integration_oauth_clients` of the connection's own scope: its space's tier, and its org's (the
+ * only one an org-level connection has), by integration and auth. A row that adopted a system
+ * client resolves to that client's credentials, read from the registry. The method comes back
+ * coherent with the secret; the client's declaration wins over the manifest's.
+ * `null`: no such client here, an adopted system client the deployment no longer provides, or an
+ * unreadable ciphertext; a missing key id throws the 503.
  */
 export async function resolveIntegrationClientById(
   clientRef: string,
@@ -1641,27 +1766,19 @@ export async function resolveIntegrationClientById(
       ...(tokenEndpointAuthMethod ? { tokenEndpointAuthMethod } : {}),
     };
   };
-  // 1) System client (env), validated against this (integrationId, authKey).
-  const sys = resolveSystemClientForAuth(clientRef, integrationId, authKey);
-  if (sys) {
-    // The entry's declaration wins, the manifest's stands in; `SYSTEM_INTEGRATIONS` refuses to
-    // boot on a client omitting its secret without declaring "none".
-    const method = sys.tokenEndpointAuthMethod ?? manifestAuthMethod;
-    return resolved(sys.clientId, method === "none" ? "" : (sys.clientSecret ?? ""), method);
-  }
-
-  // 2) A metadata document of this instance: public by construction, whatever the manifest says.
+  // 1) A metadata document of this instance: public by construction, whatever the manifest says.
   const documentIssuer = issuerOfClientMetadataDocumentRef(clientRef);
   if (documentIssuer !== null) {
     return { ...resolved(clientRef, "", "none"), issuer: documentIssuer };
   }
 
-  // A custom id is the row's UUID: anything else names no row (and would fail the `uuid` cast).
+  // A row's id is a UUID: anything else names no row (and would fail the `uuid` cast).
   if (!isUuid(clientRef)) return null;
 
-  // 3) Custom client of this space or its org, by id AND fully scoped.
+  // 2) A client of this space or its org, by id AND fully scoped.
   const [row] = await db
     .select({
+      systemClientRef: integrationOauthClients.systemClientRef,
       clientId: integrationOauthClients.clientId,
       clientSecretEncrypted: integrationOauthClients.clientSecretEncrypted,
       tokenEndpointAuthMethod: integrationOauthClients.tokenEndpointAuthMethod,
@@ -1684,6 +1801,15 @@ export async function resolveIntegrationClientById(
     )
     .limit(1);
   if (!row) return null;
+  if (row.systemClientRef !== null) {
+    // Re-validated against this (integrationId, authKey): the registry may have been reshuffled.
+    const sys = resolveSystemClientForAuth(row.systemClientRef, integrationId, authKey);
+    if (!sys) return null;
+    // The entry's declaration wins, the manifest's stands in; `SYSTEM_INTEGRATIONS` refuses to
+    // boot on a client omitting its secret without declaring "none".
+    const method = sys.tokenEndpointAuthMethod ?? manifestAuthMethod;
+    return resolved(sys.clientId, method === "none" ? "" : (sys.clientSecret ?? ""), method);
+  }
   const bound = (client: ResolvedOAuthClient | null): ResolvedOAuthClient | null =>
     client && row.issuer !== null ? { ...client, issuer: row.issuer } : client;
 
@@ -1709,9 +1835,13 @@ export async function resolveIntegrationClientById(
 interface IntegrationClientDescriptor {
   /** `client_ref` to pass back at connect time. */
   client_ref: string;
-  /** The owning tier: `"system"` (env system client), `"org"` (org-level) or `"space"`. */
-  source: "system" | "org" | "space";
-  /** The registered `client_id`; for a system client an opaque fingerprint (display only). */
+  /** The owning tier: `"org"` (org-level) or `"space"`. */
+  source: "org" | "space";
+  /** The id of the platform's client this one adopts, or `null` for a client with its own credentials. */
+  system_client_ref: string | null;
+  /** False when the adopted platform client is no longer provided: the client can be deleted, not used. */
+  available: boolean;
+  /** The registered `client_id`; for an adopted platform client an opaque fingerprint (display only). */
   client_id: string;
   /** True for the client used when no explicit `client_ref` is given at connect. */
   is_default: boolean;
@@ -1724,7 +1854,7 @@ interface IntegrationClientDescriptor {
    * `!has_client_secret`, false too for a confidential client whose secret was not re-entered.
    */
   token_endpoint_auth_method: string | null;
-  /** Pre-registered redirect URI override, or null (custom only; system → null). */
+  /** Pre-registered redirect URI override, or null. */
   redirect_uri: string | null;
 }
 
@@ -1735,8 +1865,8 @@ function fingerprintSystemClientId(clientId: string): string {
 }
 
 /**
- * The OAuth clients of `owner`'s tier, secrets omitted: its {@link inheritedDefault} when not its
- * own, then its own clients oldest-first. Auto-provisioned clients are listed for deletion, never
+ * The OAuth clients of `owner`'s tier, secrets omitted: its {@link inheritedDefault} when it has
+ * one, then its own clients oldest-first. Auto-provisioned clients are listed for deletion, never
  * as the default.
  */
 export async function listIntegrationClients(
@@ -1748,40 +1878,26 @@ export async function listIntegrationClients(
   const all = await loadClientTiers(owner, packageId, authKey, "all");
   const space = all.space.filter((c) => !c.autoProvisioned);
   const org = all.org.filter((c) => !c.autoProvisioned);
-  const system = getDefaultSystemIntegrationClient(packageId, authKey);
   // A space also sees the org's machine clients it uses (an auto-provisioned row lives at the org).
   const own = isSpaceOwner(owner)
     ? [...all.space, ...all.org.filter((c) => c.autoProvisioned)]
     : all.org;
-  const defaultRef = pickDefault(space, org, system)?.id;
-  const inherited = inheritedDefault(owner, space, org, system);
-  const listed: Array<IntegrationOAuthClientWithSecret | SystemIntegrationClientDefinition> =
-    inherited && !own.some((c) => c.id === inherited.id) ? [inherited, ...own] : own;
+  const defaultRef = pickDefault(space, org)?.id;
+  const inherited = inheritedDefault(owner, space, org);
+  const listed = inherited ? [inherited, ...own] : own;
   return listed.map((c) => describeClient(c, c.id === defaultRef));
 }
 
 function describeClient(
-  client: IntegrationOAuthClientWithSecret | SystemIntegrationClientDefinition,
+  client: IntegrationOAuthClientWithSecret,
   isDefault: boolean,
 ): IntegrationClientDescriptor {
-  if (!("isDefault" in client)) {
-    return {
-      client_ref: client.id,
-      source: "system",
-      // Never the real system client_id (a deployment secret).
-      client_id: fingerprintSystemClientId(client.clientId),
-      is_default: isDefault,
-      auto_provisioned: false,
-      has_client_secret: client.clientSecret !== undefined,
-      // The entry's declaration, `null` when it defers to the manifest; never inferred.
-      token_endpoint_auth_method: client.tokenEndpointAuthMethod ?? null,
-      redirect_uri: null,
-    };
-  }
   return {
     client_ref: client.id,
     source: client.spaceId === null ? "org" : "space",
-    client_id: client.client_id,
+    system_client_ref: client.system_client_ref,
+    available: !client.systemClientUnavailable,
+    client_id: publicClientId(client),
     is_default: isDefault,
     auto_provisioned: client.autoProvisioned,
     has_client_secret: client.has_client_secret,
@@ -1804,11 +1920,17 @@ export async function setDefaultIntegrationClient(
   const { space, org } = await loadClientTiers(owner, integrationId, authKey);
   const own = isSpaceOwner(owner) ? space : org;
   const target = own.find((c) => c.id === clientRef);
-  const system = getDefaultSystemIntegrationClient(integrationId, authKey);
-  const inherits = inheritedDefault(owner, space, org, system)?.id === clientRef;
-  if (!target && !inherits) {
+  const inherited = inheritedDefault(owner, space, org);
+  const chosen = target ?? (inherited?.id === clientRef ? inherited : undefined);
+  if (!chosen) {
     throw invalidRequest(
       `OAuth client '${clientRef}' cannot be the default for '${integrationId}' auth '${authKey}' here`,
+    );
+  }
+  if (chosen.systemClientUnavailable) {
+    throw conflict(
+      "system_client_unavailable",
+      `OAuth client '${clientRef}' uses the platform's client '${chosen.system_client_ref}', which this deployment no longer provides: it cannot be the default.`,
     );
   }
 

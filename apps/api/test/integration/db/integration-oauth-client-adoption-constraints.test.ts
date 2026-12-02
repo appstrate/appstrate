@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Constraints of `integration_oauth_clients` that make an adoption of a platform client
+ * representable only as a credential-less row: `ioc_system_xor_own` (an adopting row carries no
+ * client id, secret, method, redirect nor auto-provisioning; any other row carries a client id) and
+ * `idx_ioc_one_adoption` (one adoption of a ref per tier).
+ */
+
+import { beforeEach, describe, expect, it } from "bun:test";
+import { findCause } from "@appstrate/core/error-cause";
+import { integrationOauthClients } from "@appstrate/db/schema";
+import { db, truncateAll } from "../../helpers/db.ts";
+import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { seedPackage, seedSpace } from "../../helpers/seed.ts";
+
+/** Resolves to the violated constraint's SQLSTATE and name (both drivers wrap the error). */
+async function violation(run: Promise<unknown>): Promise<{ code: string; name: string }> {
+  try {
+    await run;
+  } catch (error) {
+    const cause = findCause(error, (c) => typeof c.code === "string" && c.code.startsWith("23"));
+    if (cause)
+      return {
+        code: cause.code as string,
+        name: (cause.constraint_name ?? cause.constraint) as string,
+      };
+    throw error;
+  }
+  throw new Error("expected a constraint violation");
+}
+
+const INTEGRATION = "@testorg/gmail";
+
+describe("integration OAuth client adoption constraints", () => {
+  let ctx: TestContext;
+  let base: {
+    orgId: string;
+    spaceId: string | null;
+    integrationId: string;
+    authKey: string;
+  };
+
+  const insert = (values: Partial<typeof integrationOauthClients.$inferInsert>) =>
+    db
+      .insert(integrationOauthClients)
+      .values({
+        ...base,
+        clientId: "",
+        clientSecretEncrypted: "",
+        systemClientRef: "gmail-sys",
+        ...values,
+      } as typeof integrationOauthClients.$inferInsert)
+      .returning({ id: integrationOauthClients.id });
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext();
+    await seedPackage({ id: INTEGRATION, orgId: ctx.orgId, type: "integration", source: "local" });
+    base = {
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      integrationId: INTEGRATION,
+      authKey: "google",
+    };
+  });
+
+  it("accepts a credential-less adopting row", async () => {
+    const [row] = await insert({});
+    expect(row?.id).toBeString();
+  });
+
+  it("refuses an adopting row that carries a client_id", async () => {
+    expect(await violation(insert({ clientId: "own-client" }))).toEqual({
+      code: "23514",
+      name: "ioc_system_xor_own",
+    });
+  });
+
+  it("refuses an adopting row that carries a secret", async () => {
+    expect(await violation(insert({ clientSecretEncrypted: "enc-secret" }))).toEqual({
+      code: "23514",
+      name: "ioc_system_xor_own",
+    });
+  });
+
+  it("refuses an adopting row that carries a method, a redirect or auto-provisioning", async () => {
+    for (const extra of [
+      { tokenEndpointAuthMethod: "none" as const },
+      { redirectUri: "https://example.test/cb" },
+      { autoProvisioned: true },
+    ]) {
+      expect(await violation(insert(extra))).toEqual({ code: "23514", name: "ioc_system_xor_own" });
+    }
+  });
+
+  it("refuses an own row with an empty client_id", async () => {
+    expect(
+      await violation(
+        insert({ systemClientRef: null, clientId: "", clientSecretEncrypted: "enc" }),
+      ),
+    ).toEqual({ code: "23514", name: "ioc_system_xor_own" });
+  });
+
+  it("accepts an own row with a client_id", async () => {
+    const [row] = await insert({
+      systemClientRef: null,
+      clientId: "own-client",
+      clientSecretEncrypted: "enc",
+    });
+    expect(row?.id).toBeString();
+  });
+
+  it("holds one adoption of a ref per tier", async () => {
+    await insert({});
+    expect(await violation(insert({}))).toEqual({ code: "23505", name: "idx_ioc_one_adoption" });
+    await insert({ spaceId: null });
+    expect(await violation(insert({ spaceId: null }))).toEqual({
+      code: "23505",
+      name: "idx_ioc_one_adoption",
+    });
+  });
+
+  it("lets the org and a space adopt the same ref, and one tier adopt two refs", async () => {
+    const other = await seedSpace({ orgId: ctx.orgId, name: "Other" });
+    await insert({});
+    await insert({ spaceId: null });
+    await insert({ spaceId: other.id });
+    await insert({ systemClientRef: "gmail-sys-2" });
+    const rows = await db.select().from(integrationOauthClients);
+    expect(rows).toHaveLength(4);
+  });
+});

@@ -493,10 +493,22 @@ describe("Me API (/api/me)", () => {
         ).toEqual([["@ctx/twilio", true]]);
       });
 
-      it("follows a system integration's activation: active without a row, inactive when switched off", async () => {
-        initSystemIntegrations([{ id: "@ctx/system-mail" }]);
+      it("follows an activation row, never SYSTEM_INTEGRATIONS: inactive without a row, active once switched on, inactive when switched off", async () => {
+        initSystemIntegrations([
+          {
+            id: "@ctx/system-mail",
+            clients: [{ id: "mail-sys", auth_key: "oauth", client_id: "c", client_secret: "s" }],
+          },
+        ]);
         await seedOrgConnection("@ctx/system-mail");
 
+        // Naming it in the env activates nothing.
+        expect(await listedIntegrations()).toEqual([]);
+        expect((await listedEntries()).map((c) => [c.integration_package_id, c.active])).toEqual([
+          ["@ctx/system-mail", false],
+        ]);
+
+        await seedSpacePackage(ctx.defaultSpaceId, "@ctx/system-mail");
         expect(await listedIntegrations()).toEqual(["@ctx/system-mail"]);
 
         await seedSpacePackage(ctx.defaultSpaceId, "@ctx/system-mail", { enabled: false });
