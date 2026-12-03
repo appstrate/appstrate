@@ -86,6 +86,37 @@ const notificationObject = {
         label: { type: "string" },
       },
     }),
+    notificationOf("connection_requested", {
+      required: [
+        "packageId",
+        "integration_name",
+        "request_id",
+        "auth_key",
+        "scope_set_id",
+        "scope_set_name",
+        "requested_by_name",
+      ],
+      properties: {
+        packageId: { type: "string" },
+        integration_name: {
+          type: "string",
+          description: "The integration's display name when the notice was written.",
+        },
+        request_id: {
+          type: "string",
+          format: "uuid",
+          description:
+            "The connection request (`GET /api/connection-requests/received`). One unread notice per recipient and request.",
+        },
+        auth_key: { type: "string" },
+        scope_set_id: { type: "string", format: "uuid" },
+        scope_set_name: {
+          type: "string",
+          description: "The scope set's name when the notice was written.",
+        },
+        requested_by_name: { type: "string" },
+      },
+    }),
     notificationOf("agent_message", {
       required: ["packageId", "agent_name", "title", "message"],
       properties: {

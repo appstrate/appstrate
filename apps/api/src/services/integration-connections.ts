@@ -27,6 +27,7 @@ import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { MAX_REQUIRED_SCOPES, sanitiseRequiredScopes } from "@appstrate/core/www-authenticate";
 import { settleScopeRequestNotices } from "./state/notifications.ts";
+import { settleFulfilledRequestNotices } from "./connection-requests.ts";
 import { recordRunScopeRequest } from "./state/runs.ts";
 import {
   spacePackages,
@@ -2481,6 +2482,14 @@ export async function persistCredentialBundle(
     if (!row) {
       throw new Error("persistCredentialBundle: insert returned no row");
     }
+    if (userId) {
+      await settleFulfilledRequestNotices({
+        orgId: target.scope.orgId,
+        userId,
+        packageId: insertPackageId,
+        authKey: insertAuthKey,
+      });
+    }
     return serializeIntegrationConnection(row, {
       here: target.scope.spaceId,
       shares: [],
@@ -2605,6 +2614,14 @@ export async function persistCredentialBundle(
       throw notFound(`Connection '${target.connectionId}' not found or not owned by caller`);
     }
     if (row.widened) target.onScopeWidened?.(row.widened);
+    if (target.actor.type === "user") {
+      await settleFulfilledRequestNotices({
+        orgId: target.scope.orgId,
+        userId: target.actor.id,
+        packageId: target.packageId,
+        authKey: target.authKey,
+      });
+    }
     return serializeIntegrationConnection(row.updated, {
       here: target.scope.spaceId,
       shares: row.shares,

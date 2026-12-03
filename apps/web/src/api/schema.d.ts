@@ -1028,6 +1028,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/connection-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the connection requests of the space
+         * @description Newest first, paginated with `limit` (default 50, at most 200) and `offset`. Each recipient's `status` is derived at read time. Requires `connection-requests:read` (space presets `admin` and `builder`), never granted to an API key.
+         */
+        get: operations["listConnectionRequests"];
+        put?: never;
+        /**
+         * Ask members to connect an integration
+         * @description Notifies every recipient that has not already connected. The integration must be placed in the space and the scope set must belong to this integration auth (404 otherwise). Each recipient must be a member holding `integrations:connect` in the space: a 400 on `recipient_user_ids` otherwise (`GET /api/connection-requests/recipients` lists them). Requires `connection-requests:write` (space presets `admin` and `builder`), never granted to an API key. Made from the dashboard, signed in as a person: any other credential is a 403 `dashboard_session_required`.
+         */
+        post: operations["createConnectionRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connection-requests/received": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the requests waiting for the caller in this space
+         * @description The caller's own pending requests: `recipients` holds the caller alone. A declined or fulfilled request is not listed. Requires `integrations:connect`; only the caller's own requests are served, and any other id is a 404. An API key acts as the member who created it; an end-user is nobody's recipient.
+         */
+        get: operations["listReceivedConnectionRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connection-requests/recipients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the members a connection request can be addressed to
+         * @description The members holding `integrations:connect` in the space, ordered by name then email: exactly the recipients `createConnectionRequest` accepts. Requires `connection-requests:write` (space presets `admin` and `builder`), never granted to an API key.
+         */
+        get: operations["listConnectionRequestRecipients"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connection-requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Cancel a connection request
+         * @description Deletes the request and its notifications. Requires `connection-requests:write` (space presets `admin` and `builder`), never granted to an API key. Made from the dashboard, signed in as a person: any other credential is a 403 `dashboard_session_required`.
+         */
+        delete: operations["cancelConnectionRequest"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connection-requests/{id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline a connection request
+         * @description Marks the caller's part declined and reads their notification. Requires `integrations:connect`; only the caller's own requests are served, and any other id is a 404. An API key acts as the member who created it; an end-user is nobody's recipient.
+         */
+        post: operations["declineConnectionRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/credential-proxy/connections": {
         parameters: {
             query?: never;
@@ -1666,6 +1770,26 @@ export interface paths {
          * @description Registers a NEW client for this auth, in this space — with its own credentials (BYO-app), or by adopting a client the platform provides (`system_client_ref`, from the auth's `system_clients`), in which case it holds none. It overrides the org-level clients here. Repeatable — a space may hold N clients per auth (model-provider pattern). The first registered client becomes the default; later ones are non-default until promoted via PUT .../default-client. Rejected for auto-provisioned (client metadata document or DCR) auths. Requires `integrations:configure`, which is never granted to an API key.
          */
         post: operations["createIntegrationOAuthClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/{packageId}/auths/{authKey}/scope-sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the organization's scope sets of an integration auth
+         * @description The named scope lists the organization defined for this auth (by name), offered by the connect dialog as suggestions. Each set reports in `unknown_scopes` the scopes the auth's current catalog no longer lists. Managed on `/api/org-integrations`.
+         */
+        get: operations["listIntegrationScopeSets"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3168,6 +3292,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/org-integrations/{scope}/{name}/auths/{authKey}/scope-sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the scope sets of an integration auth
+         * @description The organization's named scope lists for this auth, by name. `unknown_scopes` lists the scopes the auth's current catalog no longer lists. Requires `org-integrations:configure`, which is never granted to an API key.
+         */
+        get: operations["listOrgIntegrationScopeSets"];
+        put?: never;
+        /**
+         * Create a scope set for an integration auth
+         * @description Refused with 400 unless the auth is `oauth2` with a `scope_catalog` and every scope is a catalog value; 409 `scope_set_name_taken` for a duplicate name, 409 `scope_sets_limit` past 50 sets per auth. Requires `org-integrations:configure`, which is never granted to an API key.
+         */
+        post: operations["createOrgIntegrationScopeSet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/org-integrations/{scope}/{name}/oauth-clients/{clientId}": {
         parameters: {
             query?: never;
@@ -3190,6 +3338,30 @@ export interface paths {
          * @description Updates one org-level client in place, by its id (a space client id is a 404 here). Its `client_id` cannot change. Requires `org-integrations:configure`, which is never granted to an API key.
          */
         patch: operations["updateOrgIntegrationOAuthClient"];
+        trace?: never;
+    };
+    "/api/org-integrations/{scope}/{name}/scope-sets/{scopeSetId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a scope set
+         * @description Requires `org-integrations:configure`, which is never granted to an API key.
+         */
+        delete: operations["deleteOrgIntegrationScopeSet"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a scope set
+         * @description Merges the fields sent; absent is unchanged, `description: null` clears it. Only a change of `scopes` is checked against the catalog; it also notifies again the recipients of the set's connection requests it leaves uncovered. Requires `org-integrations:configure`, which is never granted to an API key.
+         */
+        patch: operations["updateOrgIntegrationScopeSet"];
         trace?: never;
     };
     "/api/org-integrations/{scope}/{name}/tool-policy": {
@@ -6822,6 +6994,42 @@ export interface components {
             /** @description The integration manifest's `icon` (an Iconify id or an image URL); null when it declares none or the package is gone. */
             icon: string | null;
         };
+        /** @description A governor's request that members connect an integration auth with a scope set. It references the set: editing the set changes what the request expects, deleting it deletes the request. A recipient's `status` is derived when read from their own connections reachable in the space. */
+        ConnectionRequest: {
+            /** Format: uuid */
+            id: string;
+            /** @description The integration (`@scope/name`). */
+            integration_package_id: string;
+            auth_key: string;
+            scope_set: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            };
+            message: string | null;
+            /** @description Null once the requester's account is gone. */
+            created_by_name: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            recipients: {
+                userId: string;
+                name: string;
+                email: string;
+                /**
+                 * @description `fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists, even after a decline; else `declined` once the recipient declined; else `unavailable` when they can no longer connect in the space (they no longer hold `integrations:connect` there); else `pending`.
+                 * @enum {string}
+                 */
+                status: "pending" | "fulfilled" | "declined" | "unavailable";
+                /** Format: date-time */
+                declined_at: string | null;
+            }[];
+        };
+        /** @description A member a connection request can be addressed to. */
+        ConnectionRequestCandidate: {
+            userId: string;
+            name: string;
+            email: string;
+        };
         ConnectionResolutionItem: components["schemas"]["ResolutionFieldError"] & {
             /** @enum {string} */
             code?: "not_connected" | "needs_reconnection" | "pinned_connection_unavailable" | "override_connection_unavailable" | "override_outranked" | "connection_set_too_large" | "must_choose_connection" | "insufficient_scopes" | "auth_key_mismatch" | "auth_serves_no_selected_tool" | "auth_key_serves_no_selected_tool" | "auth_key_on_unauthenticated_integration" | "required_integration_unbound" | "integration_not_active" | "integration_not_found" | "integration_wrong_type" | "integration_invalid_manifest" | "remote_binds_one_connection";
@@ -7059,6 +7267,21 @@ export interface components {
             allow_additional_connections: boolean;
             /** @description Whether the pin's agent is active in this space — placed here and switched on, or on by the deployment's default. A pin of an inactive agent still stands and names its connections, but the agent runs nowhere here. Always true on a write's response: a pin is written only for an active agent. */
             agent_active: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        IntegrationScopeSet: {
+            /** Format: uuid */
+            id: string;
+            auth_key: string;
+            name: string;
+            description: string | null;
+            /** @description The scopes the set suggests at connect time, in the order written. A suggestion, never a ceiling. */
+            scopes: string[];
+            /** @description The subset of `scopes` the auth's current `scope_catalog` no longer lists, computed at read time. Such a set stays readable; a write must name catalog scopes only. */
+            unknown_scopes: string[];
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -12064,6 +12287,223 @@ export interface operations {
             };
         };
     };
+    listConnectionRequests: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description Number of items to skip before the first returned item. A value that is not a non-negative integer is refused with 400 (`param: offset`). */
+                offset?: components["parameters"]["Offset"];
+                /** @description Return only the requests of this agent (`@scope/name`). A package the caller cannot read yields an empty page, not a refusal. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
+                packageId?: string;
+            };
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection requests */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        hasMore: boolean;
+                        data: components["schemas"]["ConnectionRequest"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createConnectionRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description `@scope/name`. */
+                    integration_package_id: string;
+                    auth_key: string;
+                    /** Format: uuid */
+                    scope_set_id: string;
+                    recipient_user_ids: string[];
+                    /** @description Trimmed; empty means none. */
+                    message?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionRequest"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    listReceivedConnectionRequests: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending requests addressed to the caller */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        hasMore: boolean;
+                        data: components["schemas"]["ConnectionRequest"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listConnectionRequestRecipients: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Members who can be asked */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        hasMore: boolean;
+                        data: components["schemas"]["ConnectionRequestCandidate"][];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    cancelConnectionRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path: {
+                /** @description Connection request id (UUID). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Request cancelled */
+            204: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    declineConnectionRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path: {
+                /** @description Connection request id (UUID). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Request declined */
+            204: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listCredentialProxyConnections: {
         parameters: {
             query?: never;
@@ -15633,6 +16073,45 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+        };
+    };
+    listIntegrationScopeSets: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path: {
+                /** @description Integration package id (e.g. `@official/gmail`). */
+                packageId: string;
+                /** @description Auth key as declared in the manifest's `auths` map. */
+                authKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scope sets of the auth */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        hasMore: boolean;
+                        data: components["schemas"]["IntegrationScopeSet"][];
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listIntegrationConnections: {
@@ -21214,6 +21693,42 @@ export interface operations {
                             /** @description The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's. */
                             spaceId: string;
                             /** @constant */
+                            type: "connection_requested";
+                            /** @description Originating run id, when the notification references one */
+                            runId: string | null;
+                            /** @description Render-without-join data. */
+                            payload: {
+                                packageId: string;
+                                /** @description The integration's display name when the notice was written. */
+                                integration_name: string;
+                                /**
+                                 * Format: uuid
+                                 * @description The connection request (`GET /api/connection-requests/received`). One unread notice per recipient and request.
+                                 */
+                                request_id: string;
+                                auth_key: string;
+                                /** Format: uuid */
+                                scope_set_id: string;
+                                /** @description The scope set's name when the notice was written. */
+                                scope_set_name: string;
+                                requested_by_name: string;
+                            } | null;
+                            /**
+                             * Format: date-time
+                             * @description When the recipient marked it read; null if unread
+                             */
+                            read_at: string | null;
+                            /** Format: date-time */
+                            createdAt: string;
+                        } | {
+                            /**
+                             * Format: uuid
+                             * @description Notification id
+                             */
+                            id: string;
+                            /** @description The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's. */
+                            spaceId: string;
+                            /** @constant */
                             type: "agent_message";
                             /** @description Originating run id, when the notification references one */
                             runId: string | null;
@@ -21466,6 +21981,42 @@ export interface operations {
                             /** @description The recipient's connection a server asked for scopes it does not hold (`insufficient_scope`); the scopes are its `requested_scopes`. One unread notice per connection. */
                             connection_id: string;
                             label: string;
+                        } | null;
+                        /**
+                         * Format: date-time
+                         * @description When the recipient marked it read; null if unread
+                         */
+                        read_at: string | null;
+                        /** Format: date-time */
+                        createdAt: string;
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description Notification id
+                         */
+                        id: string;
+                        /** @description The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's. */
+                        spaceId: string;
+                        /** @constant */
+                        type: "connection_requested";
+                        /** @description Originating run id, when the notification references one */
+                        runId: string | null;
+                        /** @description Render-without-join data. */
+                        payload: {
+                            packageId: string;
+                            /** @description The integration's display name when the notice was written. */
+                            integration_name: string;
+                            /**
+                             * Format: uuid
+                             * @description The connection request (`GET /api/connection-requests/received`). One unread notice per recipient and request.
+                             */
+                            request_id: string;
+                            auth_key: string;
+                            /** Format: uuid */
+                            scope_set_id: string;
+                            /** @description The scope set's name when the notice was written. */
+                            scope_set_name: string;
+                            requested_by_name: string;
                         } | null;
                         /**
                          * Format: date-time
@@ -22183,6 +22734,102 @@ export interface operations {
             };
         };
     };
+    listOrgIntegrationScopeSets: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+                /** @description Auth key as declared in the manifest's `auths` map. */
+                authKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scope sets of the auth */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        hasMore: boolean;
+                        data: components["schemas"]["IntegrationScopeSet"][];
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createOrgIntegrationScopeSet: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+                /** @description Auth key as declared in the manifest's `auths` map. */
+                authKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Trimmed; unique per auth. */
+                    name: string;
+                    /** @description Trimmed; empty means none. */
+                    description?: string;
+                    /** @description OAuth scope tokens, every one a value of the auth's `scope_catalog` (a 400 otherwise). */
+                    scopes: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationScopeSet"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `scope_set_name_taken`, or `scope_sets_limit` on a create */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     deleteOrgIntegrationOAuthClient: {
         parameters: {
             query?: never;
@@ -22301,6 +22948,95 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    deleteOrgIntegrationScopeSet: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+                /** @description Scope set id (`integration_scope_sets.id`, UUID). */
+                scopeSetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scope set deleted */
+            204: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateOrgIntegrationScopeSet: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+                /** @description Scope set id (`integration_scope_sets.id`, UUID). */
+                scopeSetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Trimmed; unique per auth. */
+                    name?: string;
+                    /** @description `null` clears it. */
+                    description?: string | null;
+                    /** @description OAuth scope tokens, every one a value of the auth's `scope_catalog` (a 400 otherwise). */
+                    scopes?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationScopeSet"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `scope_set_name_taken`, or `scope_sets_limit` on a create */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
         };
     };
     getOrgIntegrationToolPolicy: {
@@ -24346,6 +25082,42 @@ export interface operations {
                             /** @description The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's. */
                             spaceId: string;
                             /** @constant */
+                            type: "connection_requested";
+                            /** @description Originating run id, when the notification references one */
+                            runId: string | null;
+                            /** @description Render-without-join data. */
+                            payload: {
+                                packageId: string;
+                                /** @description The integration's display name when the notice was written. */
+                                integration_name: string;
+                                /**
+                                 * Format: uuid
+                                 * @description The connection request (`GET /api/connection-requests/received`). One unread notice per recipient and request.
+                                 */
+                                request_id: string;
+                                auth_key: string;
+                                /** Format: uuid */
+                                scope_set_id: string;
+                                /** @description The scope set's name when the notice was written. */
+                                scope_set_name: string;
+                                requested_by_name: string;
+                            } | null;
+                            /**
+                             * Format: date-time
+                             * @description When the recipient marked it read; null if unread
+                             */
+                            read_at: string | null;
+                            /** Format: date-time */
+                            createdAt: string;
+                        } | {
+                            /**
+                             * Format: uuid
+                             * @description Notification id
+                             */
+                            id: string;
+                            /** @description The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's. */
+                            spaceId: string;
+                            /** @constant */
                             type: "agent_message";
                             /** @description Originating run id, when the notification references one */
                             runId: string | null;
@@ -24558,6 +25330,42 @@ export interface operations {
                             /** @description The recipient's connection a server asked for scopes it does not hold (`insufficient_scope`); the scopes are its `requested_scopes`. One unread notice per connection. */
                             connection_id: string;
                             label: string;
+                        } | null;
+                        /**
+                         * Format: date-time
+                         * @description When the recipient marked it read; null if unread
+                         */
+                        read_at: string | null;
+                        /** Format: date-time */
+                        createdAt: string;
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description Notification id
+                         */
+                        id: string;
+                        /** @description The space it was written in: its run, and its own read (`GET /api/notifications/{id}`), are that space's. */
+                        spaceId: string;
+                        /** @constant */
+                        type: "connection_requested";
+                        /** @description Originating run id, when the notification references one */
+                        runId: string | null;
+                        /** @description Render-without-join data. */
+                        payload: {
+                            packageId: string;
+                            /** @description The integration's display name when the notice was written. */
+                            integration_name: string;
+                            /**
+                             * Format: uuid
+                             * @description The connection request (`GET /api/connection-requests/received`). One unread notice per recipient and request.
+                             */
+                            request_id: string;
+                            auth_key: string;
+                            /** Format: uuid */
+                            scope_set_id: string;
+                            /** @description The scope set's name when the notice was written. */
+                            scope_set_name: string;
+                            requested_by_name: string;
                         } | null;
                         /**
                          * Format: date-time
