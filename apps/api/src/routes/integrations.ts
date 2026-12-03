@@ -719,8 +719,8 @@ function orgDefaultAudit(
 type ConnectAudit = Parameters<typeof recordAuditAs>[2];
 
 /**
- * Complete a connect door's write and build its audit events. A creation records the granted
- * scopes. A reconnect renews the credential in place and records them when it changed them, since
+ * Complete a connect door's write and build its audit events. Both record the OAuth client the
+ * credential was minted through, when there is one. A creation records the granted scopes. A reconnect renews the credential in place and records them when it changed them, since
  * they reach every agent the connection serves; one whose write moved the row to org scope
  * records that widening.
  */
@@ -735,7 +735,13 @@ async function completeConnect(
     { ...ctx, onScopeWidened: (widened) => widenings.push(widened) },
     input,
   );
-  const after = { packageId: ctx.integrationId, authKey: ctx.authKey, accountId: conn.account_id };
+  const after = {
+    packageId: ctx.integrationId,
+    authKey: ctx.authKey,
+    accountId: conn.account_id,
+    // The OAuth client that minted the credential: the default, or an administrator's choice.
+    ...(conn.client_ref ? { clientRef: conn.client_ref } : {}),
+  };
   const scopes =
     target &&
     auditDiff({

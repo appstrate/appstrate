@@ -471,7 +471,12 @@ describe("integration OAuth2 flow (conformant provider)", () => {
     expect(trail.map((r) => [r.action, r.actorType, r.actorId, r.orgId, r.spaceId])).toEqual([
       ["integration.connection.created", "user", ctx.user.id, ctx.orgId, ctx.defaultSpaceId],
     ]);
-    expect(trail[0]!.after).toMatchObject({ scopesGranted: SCOPES });
+    // The trail names the OAuth client the credential was minted through.
+    expect(connection!.clientRef).toBeString();
+    expect(trail[0]!.after).toMatchObject({
+      scopesGranted: SCOPES,
+      clientRef: connection!.clientRef,
+    });
     expect(JSON.stringify(trail)).not.toContain(provider.issuedAccessTokens[0]!);
   });
 
@@ -618,6 +623,7 @@ describe("integration OAuth2 flow (conformant provider)", () => {
     // The control carries no scopes; the widening carries them before and after.
     expect(unchanged!.before).toBeNull();
     expect(unchanged!.after).not.toHaveProperty("scopesGranted");
+    expect(unchanged!.after).toMatchObject({ clientRef: connection!.clientRef });
     expect(widened!.before).toEqual({ scopesGranted: ["files.read"] });
     expect(widened!.after).toMatchObject({
       packageId: INTEGRATION,
