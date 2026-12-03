@@ -46,7 +46,7 @@ export function PendingInvitationList({
                   </Badge>
                   {inviter_name && (
                     <p className="text-muted-foreground truncate text-xs">
-                      {t("onboarding.invitationFrom", { inviter: inviter_name })}
+                      {t("invite.from", { inviter: inviter_name })}
                     </p>
                   )}
                 </div>
@@ -57,7 +57,7 @@ export function PendingInvitationList({
                 aria-label={t("invite.joinOrg", { org: org.name })}
                 onClick={() => join(token)}
               >
-                {t("onboarding.invitationJoin")}
+                {t("invite.join")}
               </PendingButton>
             </Card>
           </li>

@@ -115,6 +115,28 @@ test.describe("Org switching in UI", () => {
     );
   });
 
+  test("Enter on a focused org row switches there, as a click does", async ({
+    authedPage: page,
+    orgB,
+  }) => {
+    const agents = new AgentsPage(page);
+    await agents.goto();
+    await agents.waitForLoaded();
+
+    const sidebar = new Sidebar(page);
+    await sidebar.openSwitcher();
+    // The rows sit inside the search field's cmdk root, which cancels Enter for its own items.
+    await sidebar.dropdownMenu
+      .getByTestId(/^org-item-/)
+      .filter({ has: page.getByText(orgB.orgName, { exact: true }) })
+      .focus();
+    await page.keyboard.press("Enter");
+
+    await expect
+      .poll(() => sidebar.switcherButton.getAttribute("aria-label"))
+      .toContain(`actuel : ${orgB.orgName}, Tous les espaces`);
+  });
+
   test("The gear of another org opens its settings over its landing, not the page left", async ({
     authedPage: page,
     clientA,

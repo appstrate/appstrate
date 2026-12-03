@@ -3,7 +3,8 @@
 /**
  * The shell's header, one for every product and format: while the sidebar is off screen it opens
  * from one control (a burger and the organization's and the space's avatars, no names). Below
- * `md` the bell is the drawer's, and that control carries its unread dot.
+ * `md` the bell is the drawer's, and that control carries its unread dot, as it carries the dot
+ * of an invitation waiting in the switcher the sidebar holds.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
@@ -46,8 +47,11 @@ const { ShellFrameProvider } = await import("../shell-header-slots.tsx");
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-/** The header in spc_a, with `unreadNotifications` waiting behind the bell. */
-function render({ unreadNotifications = 0 }: { unreadNotifications?: number } = {}) {
+/** The header in spc_a, with `unreadNotifications` waiting behind the bell and `invitations` in the switcher. */
+function render({
+  unreadNotifications = 0,
+  invitations = 0,
+}: { unreadNotifications?: number; invitations?: number } = {}) {
   const queryClient = memberSpaceClient([testSpace("spc_a", ["runs:read"], "Sales")]);
   queryClient.setQueryData(
     [
@@ -57,6 +61,16 @@ function render({ unreadNotifications = 0 }: { unreadNotifications?: number } = 
     ],
     { count: unreadNotifications },
   );
+  queryClient.setQueryData(["get", "/api/me/invitations", {}], {
+    object: "list",
+    hasMore: false,
+    data: Array.from({ length: invitations }, (_, i) => ({
+      token: `tok_${i}`,
+      org: { id: `org_inv_${i}`, name: `Invitante ${i}`, icon: null, color: null },
+      role: "member",
+      inviter_name: null,
+    })),
+  });
   return renderInSpace(
     <SidebarProvider>
       <ShellFrameProvider>
@@ -110,6 +124,16 @@ describe("the shell header", () => {
     const opener = openerOf(render({ unreadNotifications: 2 }));
     expect(opener).not.toContain("notification");
     expect(opener).not.toContain("bg-destructive");
+  });
+
+  it("puts a dot on the burger for a pending invitation, on every format, and says how many", () => {
+    for (const opener of [
+      openerOf(render({ invitations: 1 })),
+      openerOf(renderOnPhone({ invitations: 1 })),
+    ]) {
+      expect(opener).toMatch(/aria-label="[^"]*, 1 invitation en attente"/);
+      expect(opener).toContain("bg-destructive");
+    }
   });
 
   it("draws no dot on a phone with nothing unread", () => {

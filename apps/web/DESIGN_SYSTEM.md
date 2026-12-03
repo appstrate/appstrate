@@ -83,7 +83,10 @@ they start with `packages/` or `e2e/`.
   the header's slots are `components/shell-header-slots.tsx`. Never copy the frame.
 - The sidebar head is the organisation and workspace switcher
   (`components/org-switcher.tsx`: organisations left, the workspaces of the one
-  being explored right; a pick always ends on a workspace). Products are tabs
+  being explored right; a pick always ends on a workspace). The invitations
+  waiting for the account sit under its organisations (`SwitcherInvitations`),
+  each with the role offered and who sent it, joined on a click, and a dot on
+  the closed control says there is one. Products are tabs
   (`components/product-tabs.tsx`), the foot is the profile (`components/nav-user.tsx`).
   Navigation links are `SidebarNavLink`.
 - **The sidebar's two groups are split by what you do, not by object type**
@@ -101,8 +104,9 @@ they start with `packages/` or `e2e/`.
   `components/app-shell.tsx`). While the sidebar is off screen (a phone, a collapsed desktop) one
   control opens it (`SidebarOpener`): a burger, then the organization's avatar with the space's on
   its corner (`OrgSpaceTile`, the switcher's own, stacked, never side by side), no names; its
-  accessible name says them, and it carries the unread dot of the Runs entry it hides and, below
-  `md`, that of the notification bell the drawer holds there (its accessible name counts both).
+  accessible name says them, and it carries the unread dot of the Runs entry it hides, that of
+  an invitation waiting in the switcher and, below `md`, that of the notification bell the drawer
+  holds there (its accessible name counts each).
   Then the trail (the last segment alone on a phone), the page's controls and, from `md` up, the
   notification bell. Below `md` the bell leaves the header for the drawer so the page's title keeps
   the room; the header never writes the organization's or the space's name either, the drawer

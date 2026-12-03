@@ -9,23 +9,22 @@ import i18n from "../i18n";
 import { useAuth } from "./use-auth";
 import { roleI18nKey } from "./use-permissions";
 import { orgStore } from "../stores/org-store";
-import { invalidatePaths, orgKeys } from "../lib/query-keys";
+import { PENDING_INVITATIONS_PATH, invalidatePaths, orgKeys } from "../lib/query-keys";
 
 /** One item of `GET /api/me/invitations`. */
 export type PendingInvitation =
-  paths["/api/me/invitations"]["get"]["responses"]["200"]["content"]["application/json"]["data"][number];
+  paths[typeof PENDING_INVITATIONS_PATH]["get"]["responses"]["200"]["content"]["application/json"]["data"][number];
 
 /**
- * The pending invitations addressed to the signed-in account, for the screens of
- * an account with no organization. Asked only for a verified address (the
- * server lists none otherwise), never cached, and read again when the window
- * comes back: an invitation is sent from somewhere else.
+ * The pending invitations addressed to the signed-in account. Asked only for a
+ * verified address (the server lists none otherwise), never cached, and read
+ * again when the window comes back: an invitation is sent from somewhere else.
  */
-export function usePendingInvitations(enabled: boolean) {
+export function usePendingInvitations(enabled = true) {
   const { user } = useAuth();
   return $api.useQuery(
     "get",
-    "/api/me/invitations",
+    PENDING_INVITATIONS_PATH,
     {},
     {
       enabled: enabled && !!user?.emailVerified,
@@ -35,6 +34,11 @@ export function usePendingInvitations(enabled: boolean) {
       select: (list) => list.data,
     },
   );
+}
+
+/** How many invitations wait for the signed-in account: what a closed control signals. */
+export function usePendingInvitationCount(): number {
+  return usePendingInvitations().data?.length ?? 0;
 }
 
 /**
@@ -72,7 +76,7 @@ export function invitationJoinMutation(
       if (orgId) onJoined(orgId);
     },
     onError: () => queryClient.invalidateQueries({ queryKey: orgKeys.all }),
-    onSettled: () => invalidatePaths(queryClient, ["/api/me/invitations"]),
+    onSettled: () => invalidatePaths(queryClient, [PENDING_INVITATIONS_PATH]),
   };
 }
 
