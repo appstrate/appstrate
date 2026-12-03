@@ -324,9 +324,21 @@ export const agentsPaths = {
             "application/json": {
               schema: {
                 type: "object",
+                required: ["proxyId", "resolved", "organization"],
                 properties: {
-                  proxyId: { type: ["string", "null"] },
-                  resolved: { type: "boolean" },
+                  proxyId: { type: ["string", "null"], description: "The space's own pick." },
+                  resolved: {
+                    type: "boolean",
+                    description:
+                      "A proxy applies: the effective pick (the space's, else the organization's) is not \"none\".",
+                  },
+                  organization: {
+                    type: "object",
+                    description:
+                      "The organization's proxy setting for this agent, inherited by a space that sets none of its own.",
+                    required: ["proxyId"],
+                    properties: { proxyId: { type: ["string", "null"] } },
+                  },
                 },
               },
             },
@@ -377,10 +389,15 @@ export const agentsPaths = {
               // no `success` scrap.
               schema: {
                 type: "object",
-                required: ["proxyId", "resolved"],
+                required: ["proxyId", "resolved", "organization"],
                 properties: {
                   proxyId: { type: ["string", "null"] },
                   resolved: { type: "boolean" },
+                  organization: {
+                    type: "object",
+                    required: ["proxyId"],
+                    properties: { proxyId: { type: ["string", "null"] } },
+                  },
                 },
               },
             },
@@ -601,7 +618,7 @@ export const agentsPaths = {
             "application/json": {
               schema: {
                 type: "object",
-                required: ["modelId", "generation"],
+                required: ["modelId", "generation", "organization"],
                 properties: {
                   modelId: { type: ["string", "null"] },
                   generation: {
@@ -609,6 +626,21 @@ export const agentsPaths = {
                       { $ref: "#/components/schemas/ModelGenerationSettings" },
                       { type: "null" },
                     ],
+                  },
+                  organization: {
+                    type: "object",
+                    description:
+                      "The organization's model setting for this agent, inherited by a space that sets none of its own.",
+                    required: ["modelId", "generation"],
+                    properties: {
+                      modelId: { type: ["string", "null"] },
+                      generation: {
+                        oneOf: [
+                          { $ref: "#/components/schemas/ModelGenerationSettings" },
+                          { type: "null" },
+                        ],
+                      },
+                    },
                   },
                 },
               },
@@ -666,7 +698,7 @@ export const agentsPaths = {
               // no `success` scrap.
               schema: {
                 type: "object",
-                required: ["modelId", "generation"],
+                required: ["modelId", "generation", "organization"],
                 properties: {
                   modelId: { type: ["string", "null"] },
                   generation: {
@@ -674,6 +706,21 @@ export const agentsPaths = {
                       { $ref: "#/components/schemas/ModelGenerationSettings" },
                       { type: "null" },
                     ],
+                  },
+                  organization: {
+                    type: "object",
+                    description:
+                      "The organization's model setting for this agent, inherited by a space that sets none of its own.",
+                    required: ["modelId", "generation"],
+                    properties: {
+                      modelId: { type: ["string", "null"] },
+                      generation: {
+                        oneOf: [
+                          { $ref: "#/components/schemas/ModelGenerationSettings" },
+                          { type: "null" },
+                        ],
+                      },
+                    },
                   },
                 },
               },

@@ -7,14 +7,15 @@
  * permission logic — the route that calls it owns that.
  */
 
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { orgPackageSettings } from "@appstrate/db/schema";
+import { orgPackageSettings, packages, spacePackages, spaces } from "@appstrate/db/schema";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { parseBody } from "../lib/errors.ts";
 import { inputSettingsSchema } from "../lib/jsonb-schemas.ts";
 import type { Tx } from "../lib/db-helpers.ts";
 import type { OrgScope } from "../lib/scope.ts";
+import { notEphemeralFilter, orgOrSystemFilter } from "../lib/package-helpers.ts";
 import { loadPlaceablePackage } from "./space-packages.ts";
 import { normalizePackageSettings, type PackageSettingValues } from "./package-settings.ts";
 
@@ -79,4 +80,81 @@ export async function updateOrgPackageSettings(
       });
   };
   return opts?.tx ? work(opts.tx) : db.transaction(work);
+}
+
+/** A package the organization may configure: its own or one shipped with the deployment. `null` otherwise. */
+export async function findOrgSettingsPackage(orgId: string, packageId: string) {
+  const [pkg] = await db
+    .select({ id: packages.id, type: packages.type, source: packages.source })
+    .from(packages)
+    .where(and(eq(packages.id, packageId), orgOrSystemFilter(orgId), notEphemeralFilter()))
+    .limit(1);
+  return pkg ?? null;
+}
+
+/** What one space sets by itself; each member is absent when the space inherits it. */
+export interface SpaceOverride {
+  spaceId: string;
+  modelId?: string;
+  generationConfig?: ModelGenerationSettings;
+  proxyId?: string;
+  /** The space's own input values, those the organization locks left out (they never take effect). */
+  values?: Record<string, unknown>;
+  /** The space's own locks, those the organization already holds left out. */
+  locked?: string[];
+  blockUserConnections?: true;
+}
+
+/**
+ * The spaces among `spaceIds` whose own `space_packages` row sets something the organization's
+ * settings do not already say, one entry each. `spaceIds` is the caller's readable set: this
+ * function judges nothing about who may see which space.
+ */
+export async function listSpaceOverrides(
+  orgId: string,
+  packageId: string,
+  org: PackageSettingValues,
+  spaceIds: readonly string[],
+): Promise<SpaceOverride[]> {
+  if (spaceIds.length === 0) return [];
+  const rows = await db
+    .select({
+      spaceId: spacePackages.spaceId,
+      modelId: spacePackages.modelId,
+      generationConfig: spacePackages.generationConfig,
+      proxyId: spacePackages.proxyId,
+      inputSettings: spacePackages.inputSettings,
+      blockUserConnections: spacePackages.blockUserConnections,
+    })
+    .from(spacePackages)
+    .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
+    .where(
+      and(
+        eq(spacePackages.packageId, packageId),
+        eq(spaces.orgId, orgId),
+        inArray(spacePackages.spaceId, [...spaceIds]),
+      ),
+    )
+    .orderBy(asc(spacePackages.spaceId));
+
+  const orgLocked = new Set(org.locked);
+  const overrides: SpaceOverride[] = [];
+  for (const row of rows) {
+    const own = normalizePackageSettings(row);
+    const values = Object.fromEntries(
+      Object.entries(own.values).filter(([field]) => !orgLocked.has(field)),
+    );
+    const locked = own.locked.filter((field) => !orgLocked.has(field));
+    const override: SpaceOverride = {
+      spaceId: row.spaceId,
+      ...(own.modelId !== null ? { modelId: own.modelId } : {}),
+      ...(own.generationConfig !== null ? { generationConfig: own.generationConfig } : {}),
+      ...(own.proxyId !== null ? { proxyId: own.proxyId } : {}),
+      ...(Object.keys(values).length > 0 ? { values } : {}),
+      ...(locked.length > 0 ? { locked } : {}),
+      ...(own.blockUserConnections ? { blockUserConnections: true as const } : {}),
+    };
+    if (Object.keys(override).length > 1) overrides.push(override);
+  }
+  return overrides;
 }

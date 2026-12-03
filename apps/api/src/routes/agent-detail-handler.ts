@@ -202,10 +202,13 @@ export async function buildAgentDetailDto(
     declaredBy: { packageId: agent.id, spaceId },
   });
 
-  // The space's own stored document, as its editor writes it (`own`).
-  const { values: storedValues, locked: lockedFields } = (
-    await getSpacePackageSettings({ orgId, spaceId }, agent.id)
-  ).own;
+  // The effective settings (`services/package-settings.ts`) feed the launch form; the space's own
+  // document is what its editor writes, the organization's what it inherits.
+  const settings = await getSpacePackageSettings({ orgId, spaceId }, agent.id);
+  const inputLayer = (layer: { values: Record<string, unknown>; locked: string[] }) => ({
+    values: summaryOnly ? withoutLockedFields(layer.values, settings.locked) : layer.values,
+    locked_fields: layer.locked,
+  });
 
   // Both are the CALLER's view of the agent's activity: without
   // `runs:read-all` the last run and the in-flight count are the caller's own
@@ -256,9 +259,10 @@ export async function buildAgentDetailDto(
     definition,
     dependencies,
     // The agent's ONE parameter schema, plus the per-space layers the
-    // launch form needs: `values` are the editor's stored defaults and
-    // `locked_fields` the fields it froze (not asked at launch, not
-    // overridable). The three members are always present — a manifest with no
+    // launch form needs: `values` are the EFFECTIVE stored defaults and
+    // `locked_fields` the fields frozen (not asked at launch, not
+    // overridable) — the organization's and the space's together. `own` is
+    // what the space's editor edits, `organization` what it inherits. The three members are always present — a manifest with no
     // `input` section can still carry stored values from an earlier manifest.
     //
     // A summary read gets the locks but not the values behind them: a locked
@@ -269,8 +273,9 @@ export async function buildAgentDetailDto(
     // instead of asking for it.
     input: {
       ...(m.input ?? { schema: { type: "object", properties: {} } }),
-      values: summaryOnly ? withoutLockedFields(storedValues, lockedFields) : storedValues,
-      locked_fields: lockedFields,
+      ...inputLayer(settings),
+      own: inputLayer(settings.own),
+      organization: inputLayer(settings.org),
     },
     ...(m.output ? { output: m.output } : {}),
     running_runs: runningCount,

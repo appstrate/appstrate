@@ -62,7 +62,13 @@ describe("the run input form", () => {
 
   it("stays closed on an agent that declares no input", () => {
     const noInput = agent({
-      input: { schema: { type: "object", properties: {} }, values: {}, locked_fields: [] },
+      input: {
+        schema: { type: "object", properties: {} },
+        values: {},
+        locked_fields: [],
+        own: { values: {}, locked_fields: [] },
+        organization: { values: {}, locked_fields: [] },
+      },
     });
     expect(runInputOpens({ ...open, detail: noInput })).toBe(false);
   });

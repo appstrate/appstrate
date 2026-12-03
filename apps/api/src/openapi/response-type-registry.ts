@@ -332,6 +332,8 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
     "share-audience wire projected by `listPackageShares` (team spaces only); no persisted row shape and no shared-type — the SPA consumes the generated spec type",
   PackageOrgOffer:
     "offer acknowledgement of `PUT …/org-offer`; no persisted row shape and no shared-type — the SPA consumes the generated spec type",
+  OrgPackageSettings:
+    "projection of `org_package_settings` plus the readable spaces' overrides (`routes/org-package-settings.ts`); no shared-type — the SPA consumes the generated spec type",
   OrgDetail: "composite org-detail response (members+invitations+settings); no single shared-type",
   // Drizzle-derived types whose shared-type shape intentionally diverges from
   // the wire (Date vs ISO string / joined-resource shape) — the SPA consumes

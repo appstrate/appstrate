@@ -3464,6 +3464,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/org-packages/{scope}/{name}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the organization's settings of a package
+         * @description The organization's own settings of an agent (model, generation settings, proxy, default input values and locks) or of an integration (the lock on members' personal connections), and `overrides`: the spaces the caller can read that set something of their own. The package must belong to the organization or ship with the deployment (404 otherwise). An agent requires `org-agents:configure`, an integration `org-integrations:configure`; neither is ever granted to an API key, and a skill has no organization settings (404).
+         */
+        get: operations["getOrgPackageSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update the organization's settings of a package
+         * @description Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. The fields use the names of the space's own doors: for an agent `modelId` and `generation_config` (as `PATCH /api/spaces/{id}/packages/{scope}/{name}`), `proxyId`, `values` and `locked_fields` (as `PUT /api/agents/{scope}/{name}/input-settings`, each replacing its own member whole); for an integration `block_user_connections`. A field of the other type is a 400 naming it. `generation_config` is validated against the selected model, and reconciled against a new one when `modelId` changes and it is absent. Input values are validated against the input schema of the latest published version (the draft when nothing is published) with `required` dropped; locking a required field with neither an author default nor an organization value is a 400 `locked_required_field_empty`. Locking a field removes it from the schedules of every space of the organization in the same transaction. Audited as `package.org_settings.updated` when something changed. The package must belong to the organization or ship with the deployment (404 otherwise). An agent requires `org-agents:configure`, an integration `org-integrations:configure`; neither is ever granted to an API key, and a skill has no organization settings (404).
+         */
+        patch: operations["updateOrgPackageSettings"];
+        trace?: never;
+    };
     "/api/org-roles": {
         parameters: {
             query?: never;
@@ -6517,10 +6541,14 @@ export interface components {
              * @description Last updated timestamp (user agents only)
              */
             updatedAt?: string;
-            /** @description AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of. */
+            /** @description AFPS schema wrapper for the agent's parameters, plus the EFFECTIVE stored values and field locks of this space (the organization's and the space's own together: a field the organization locks keeps the organization's value; `own` and `organization` are the two documents). Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of. */
             input: components["schemas"]["AgentInputSettings"] & {
                 /** @description Pure JSON Schema 2020-12 object */
                 schema: Record<string, never>;
+                /** @description The space's own document: what its editor edits and `PUT …/input-settings` replaces. */
+                own: components["schemas"]["AgentInputSettings"];
+                /** @description The organization's document for this agent, which every space inherits (`PATCH …/org-settings`). */
+                organization: components["schemas"]["AgentInputSettings"];
                 file_constraints?: components["schemas"]["FileConstraintsMap"];
                 ui_hints?: components["schemas"]["UIHintsMap"];
                 /** @description Presentation order for schema properties */
@@ -7807,6 +7835,44 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        /** @description The organization's own settings of a package, which every space inherits (`services/package-settings.ts` states how they combine with a space's own), and the spaces that override them. The fields of the other package type keep their empty value. */
+        OrgPackageSettings: {
+            /** @enum {string} */
+            object: "org_package_settings";
+            /** @description Package id (`@scope/name`). */
+            packageId: string;
+            /** @enum {string} */
+            type: "agent" | "integration";
+            /** @description Agent only. */
+            modelId: string | null;
+            /** @description Agent only: the generation settings of the model the organization names. */
+            generation_config: components["schemas"]["ModelGenerationSettings"] | null;
+            /** @description Agent only: a proxy id or `"none"`. */
+            proxyId: string | null;
+            /** @description Agent only: the organization's default input values. */
+            values: {
+                [key: string]: unknown;
+            };
+            /** @description Agent only: input fields locked for the whole organization; a space cannot set or unlock them. */
+            locked_fields: string[];
+            /** @description Integration only: members may not create personal connections in any space. */
+            block_user_connections: boolean;
+            /** @description The spaces the caller can read whose own settings of the package differ from inheriting, each with ONLY the fields it sets itself. A space the caller cannot read is absent. */
+            overrides: {
+                spaceId: string;
+                modelId?: string;
+                generation_config?: components["schemas"]["ModelGenerationSettings"];
+                proxyId?: string;
+                /** @description The space's own input values the organization does not lock. */
+                values?: {
+                    [key: string]: unknown;
+                };
+                /** @description The space's own locks the organization does not already hold. */
+                locked_fields?: string[];
+                /** @enum {boolean} */
+                block_user_connections?: true;
+            }[];
         };
         OrgProxy: {
             id: string;
@@ -9824,6 +9890,11 @@ export interface operations {
                     "application/json": {
                         modelId: string | null;
                         generation: components["schemas"]["ModelGenerationSettings"] | null;
+                        /** @description The organization's model setting for this agent, inherited by a space that sets none of its own. */
+                        organization: {
+                            modelId: string | null;
+                            generation: components["schemas"]["ModelGenerationSettings"] | null;
+                        };
                     };
                 };
             };
@@ -9870,6 +9941,11 @@ export interface operations {
                     "application/json": {
                         modelId: string | null;
                         generation: components["schemas"]["ModelGenerationSettings"] | null;
+                        /** @description The organization's model setting for this agent, inherited by a space that sets none of its own. */
+                        organization: {
+                            modelId: string | null;
+                            generation: components["schemas"]["ModelGenerationSettings"] | null;
+                        };
                     };
                 };
             };
@@ -10098,8 +10174,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        proxyId?: string | null;
-                        resolved?: boolean;
+                        /** @description The space's own pick. */
+                        proxyId: string | null;
+                        /** @description A proxy applies: the effective pick (the space's, else the organization's) is not "none". */
+                        resolved: boolean;
+                        /** @description The organization's proxy setting for this agent, inherited by a space that sets none of its own. */
+                        organization: {
+                            proxyId: string | null;
+                        };
                     };
                 };
             };
@@ -10145,6 +10227,9 @@ export interface operations {
                     "application/json": {
                         proxyId: string | null;
                         resolved: boolean;
+                        organization: {
+                            proxyId: string | null;
+                        };
                     };
                 };
             };
@@ -14641,7 +14726,7 @@ export interface operations {
                 limit?: number;
                 /** @description Number of items to skip before the first returned item. A value that is not a non-negative integer is refused with 400 (`param: offset`). */
                 offset?: components["parameters"]["Offset"];
-                /** @description Comma-separated allowlist of fields to return per item (`id` is always included). Allowed: id, manifest, orgId, source, active, block_user_connections. An unknown field is a 400. */
+                /** @description Comma-separated allowlist of fields to return per item (`id` is always included). Allowed: id, manifest, orgId, source, active, block_user_connections, organization_blocks_user_connections. An unknown field is a 400. */
                 fields?: string;
                 /** @description Free-text filter, combined with every other filter: a case-insensitive substring of the package id, the manifest's `display_name` or its `description`, `%` and `_` taken as typed. Longer than 200 characters is rejected with `400`. */
                 q?: string;
@@ -14680,6 +14765,7 @@ export interface operations {
                             source?: "local" | "system";
                             active?: boolean;
                             block_user_connections?: boolean;
+                            organization_blocks_user_connections?: boolean;
                         }[];
                         total: number;
                         hasMore: boolean;
@@ -15512,6 +15598,7 @@ export interface operations {
                         allow_undeclared_tools: boolean;
                         active: boolean;
                         block_user_connections: boolean;
+                        organization_blocks_user_connections: boolean;
                         /** Format: uri */
                         platform_redirect_uri: string;
                         /** @description The connection an unnamed credential-proxy call outside a run (`/api/credential-proxy/proxy` with no `X-Run-Id` and no `X-Connection-Id`) gets for THIS caller in the current space: the same selection, under the caller's reach (`credential-proxy:call` reaches the connections usable in the space, `credential-proxy:call-own` alone the caller's own), with the space's org default applied. It is judged against this response's `manifest` — the latest published version, else the draft while nothing is published — which is what the proxy authorizes a call against once a version exists, and what the server sync of a never-published draft (`POST /api/integrations/{packageId}/discover`) authorizes against. A published integration whose draft changed its auths is judged on the published auths, so a sync of that draft may still answer otherwise. Unlike `auths[].ready`, it is the governed answer. A ready verdict identifies the selected account when it is listed in this response. The proxy also requires the integration to be active here (`active`), which this verdict does not repeat. */
@@ -17406,6 +17493,7 @@ export interface operations {
                         allow_undeclared_tools: boolean;
                         active: boolean;
                         block_user_connections: boolean;
+                        organization_blocks_user_connections: boolean;
                         /** Format: uri */
                         platform_redirect_uri: string;
                         /** @description The connection an unnamed credential-proxy call outside a run (`/api/credential-proxy/proxy` with no `X-Run-Id` and no `X-Connection-Id`) gets for THIS caller in the current space: the same selection, under the caller's reach (`credential-proxy:call` reaches the connections usable in the space, `credential-proxy:call-own` alone the caller's own), with the space's org default applied. It is judged against this response's `manifest` — the latest published version, else the draft while nothing is published — which is what the proxy authorizes a call against once a version exists, and what the server sync of a never-published draft (`POST /api/integrations/{packageId}/discover`) authorizes against. A published integration whose draft changed its auths is judged on the published auths, so a sync of that draft may still answer otherwise. Unlike `auths[].ready`, it is the governed answer. A ready verdict identifies the selected account when it is listed in this response. The proxy also requires the integration to be active here (`active`), which this verdict does not repeat. */
@@ -23486,6 +23574,86 @@ export interface operations {
             };
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
+        };
+    };
+    getOrgPackageSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's settings */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgPackageSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateOrgPackageSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    modelId?: string | null;
+                    generation_config?: components["schemas"]["ModelGenerationSettings"] | null;
+                    proxyId?: string | null;
+                    values?: {
+                        [key: string]: unknown;
+                    };
+                    locked_fields?: string[];
+                    block_user_connections?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The organization's settings after the update */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgPackageSettings"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listOrgRoles: {

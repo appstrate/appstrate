@@ -89,7 +89,7 @@ Registering your own client uses `POST /api/integrations/{scope}/{name}/auths/{a
 
 ### Optionally restrict who can connect
 
-`block_user_connections` (`PATCH /api/integrations/{scope}/{name}/settings`) stops members from creating their own connections for an integration in the space. There, a member uses only the connections shared into the space and the ones already made in it. Governance actions need the `integrations:configure` permission, which an API key can never hold.
+`block_user_connections` (`PATCH /api/integrations/{scope}/{name}/settings`) stops members from creating their own connections for an integration in the space; an organization administrator can impose the same lock on every space (`PATCH /api/org-packages/{scope}/{name}/settings`, `org-integrations:configure`), and a space cannot lift it. There, a member uses only the connections shared into the space and the ones already made in it. Governance actions need the `integrations:configure` permission, which an API key can never hold.
 
 </Step>
 </Steps>

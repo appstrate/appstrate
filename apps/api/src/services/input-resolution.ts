@@ -29,20 +29,23 @@ import { validateInput } from "./schema.ts";
 import {
   resolveEffectiveInput as resolveEffectiveInputCore,
   type InputLayers,
-  type InputOverlayOrigin,
 } from "@appstrate/core/input-resolution";
 
 /**
  * The refusal the API owes a caller that set a locked field: a 400 naming the
  * offending field and the layer it must be removed from.
  */
-function lockedFieldError(field: string, origin: InputOverlayOrigin): ApiError {
+export function lockedFieldError(
+  field: string,
+  origin: string,
+  param = `input.${field}`,
+): ApiError {
   return new ApiError({
     status: 400,
     code: "locked_input_field",
     title: "Locked Input Field",
     detail: `Field '${field}' is locked on this agent and cannot be set at launch — remove it from the ${origin}.`,
-    param: `input.${field}`,
+    param,
   });
 }
 

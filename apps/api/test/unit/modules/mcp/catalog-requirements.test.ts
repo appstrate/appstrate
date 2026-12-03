@@ -515,6 +515,10 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
     [["POST"], "/api/spaces/{id}/packages"],
     [["PATCH", "DELETE"], "/api/spaces/{id}/packages/{scope}/{name}"],
   ]),
+  ...rowDecided(
+    "`assertOrgSettingsAccess`: `org-agents:configure` or `org-integrations:configure` by the package's type, read in the handler",
+    [[["GET", "PATCH"], "/api/org-packages/{scope}/{name}/settings"]],
+  ),
   ...rowDecided("SSE: `validateSSEAuth`, then which runs the caller may read", [
     [["GET"], "/api/realtime/runs"],
     [["GET"], "/api/realtime/runs/{id}"],

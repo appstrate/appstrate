@@ -259,6 +259,7 @@ const integrationSummarySchema = {
     source: { type: "string", enum: [...packageSourceValues] },
     active: { type: "boolean" },
     block_user_connections: { type: "boolean" },
+    organization_blocks_user_connections: { type: "boolean" },
   },
 } as const;
 
@@ -894,6 +895,7 @@ const integrationDetailSchema = {
     "allow_undeclared_tools",
     "active",
     "block_user_connections",
+    "organization_blocks_user_connections",
     "platform_redirect_uri",
     "proxy_connection",
     "availability",
@@ -969,8 +971,11 @@ const integrationDetailSchema = {
     // (GET detail, PATCH settings).
     active: { type: "boolean" },
     // Admin gate (`block_user_connections`): when `true`, only org admins
-    // may create personal connections. `false` when not activated.
+    // may create personal connections. `false` when not activated. The EFFECTIVE flag: the
+    // organization's block OR the space's; `organization_blocks_user_connections` is the
+    // organization's half, which the space's own toggle cannot lift.
     block_user_connections: { type: "boolean" },
+    organization_blocks_user_connections: { type: "boolean" },
     // The platform's own OAuth callback — what connect sends when the resolved
     // client declares no `redirect_uri` override of its own. Same helper the
     // connect strategy uses, so this value cannot drift from the sent one; a
@@ -1405,7 +1410,7 @@ export const integrationsPaths = {
           name: "fields",
           in: "query",
           description:
-            "Comma-separated allowlist of fields to return per item (`id` is always included). Allowed: id, manifest, orgId, source, active, block_user_connections. An unknown field is a 400.",
+            "Comma-separated allowlist of fields to return per item (`id` is always included). Allowed: id, manifest, orgId, source, active, block_user_connections, organization_blocks_user_connections. An unknown field is a 400.",
           schema: { type: "string" },
         },
         {

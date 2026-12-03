@@ -49,6 +49,7 @@ describe("effective permissions in an open space", () => {
     expect(perms.has("members:change-role")).toBe(true);
     expect(perms.has("agents:write")).toBe(true);
     expect(perms.has("org-integrations:configure")).toBe(true);
+    expect(perms.has("org-agents:configure")).toBe(true);
   });
 
   it("admin manages members and settings but never the org's identity", () => {
@@ -61,6 +62,7 @@ describe("effective permissions in an open space", () => {
     expect(perms.has("agents:write")).toBe(true);
     expect(perms.has("members:invite")).toBe(true);
     expect(perms.has("org-integrations:configure")).toBe(true);
+    expect(perms.has("org-agents:configure")).toBe(true);
   });
 
   it("member can read + run agents + manage own connections", () => {
@@ -582,6 +584,7 @@ describe("API_KEY_ALLOWED_SCOPES", () => {
       // Decides which OAuth app every space mints with — session-only like `integrations:configure`.
       "integrations:configure",
       "org-integrations:configure",
+      "org-agents:configure",
       // A request notifies people: a human's act, session-only.
       "connection-requests:read",
       "connection-requests:write",

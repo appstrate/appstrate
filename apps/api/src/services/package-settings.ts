@@ -85,6 +85,18 @@ export function normalizePackageSettings(
   };
 }
 
+/** The input-values clause of the rule, for a caller holding the two layers' documents. */
+export function effectiveInputValues(
+  org: Pick<PackageSettingValues, "values" | "locked">,
+  own: Pick<PackageSettingValues, "values">,
+): Record<string, unknown> {
+  const orgLocked = new Set(org.locked);
+  const spaceValues = Object.fromEntries(
+    Object.entries(own.values).filter(([field]) => !orgLocked.has(field)),
+  );
+  return { ...org.values, ...spaceValues };
+}
+
 /** The rule, in memory. A level with no row is `null` or `undefined`. */
 export function effectivePackageSettings(
   orgRow: StoredPackageSettings | null | undefined,
@@ -93,17 +105,13 @@ export function effectivePackageSettings(
   const org = normalizePackageSettings(orgRow);
   const own = normalizePackageSettings(spaceRow);
   const orgLocked = new Set(org.locked);
-
-  const spaceValues = Object.fromEntries(
-    Object.entries(own.values).filter(([field]) => !orgLocked.has(field)),
-  );
   const spaceNamesModel = own.modelId !== null || own.generationConfig !== null;
 
   return {
     modelId: own.modelId ?? org.modelId,
     generationConfig: spaceNamesModel ? own.generationConfig : org.generationConfig,
     proxyId: own.proxyId ?? org.proxyId,
-    values: { ...org.values, ...spaceValues },
+    values: effectiveInputValues(org, own),
     locked: [...new Set([...org.locked, ...own.locked])],
     blockUserConnections: org.blockUserConnections || own.blockUserConnections,
     org,
@@ -144,6 +152,14 @@ export function effectiveModelIdSql() {
   return sql<string | null>`COALESCE(${spacePackages.modelId}, ${orgPackageSettings.modelId})`;
 }
 
+/** The organization's half of {@link userConnectionsBlocked}: its `org_package_settings` row blocks. */
+export function orgBlocksUserConnections(spaceId: string, integrationId: SQLWrapper | string): SQL {
+  return sql`EXISTS (SELECT 1 FROM ${orgPackageSettings}
+    WHERE ${orgPackageSettings.packageId} = ${integrationId}
+    AND ${orgPackageSettings.orgId} = (SELECT ${spaces.orgId} FROM ${spaces} WHERE ${spaces.id} = ${spaceId})
+    AND ${orgPackageSettings.blockUserConnections})`;
+}
+
 /**
  * The rule's `blockUserConnections`, in SQL: the space's own `space_packages`
  * row OR the organization's `org_package_settings` row blocks members'
@@ -154,8 +170,5 @@ export function userConnectionsBlocked(spaceId: string, integrationId: SQLWrappe
   return sql`(EXISTS (SELECT 1 FROM ${spacePackages}
     WHERE ${spacePackages.spaceId} = ${spaceId} AND ${spacePackages.packageId} = ${integrationId}
     AND ${spacePackages.blockUserConnections})
-    OR EXISTS (SELECT 1 FROM ${orgPackageSettings}
-    WHERE ${orgPackageSettings.packageId} = ${integrationId}
-    AND ${orgPackageSettings.orgId} = (SELECT ${spaces.orgId} FROM ${spaces} WHERE ${spaces.id} = ${spaceId})
-    AND ${orgPackageSettings.blockUserConnections}))`;
+    OR ${orgBlocksUserConnections(spaceId, integrationId)})`;
 }

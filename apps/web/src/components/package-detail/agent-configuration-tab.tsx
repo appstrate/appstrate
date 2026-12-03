@@ -409,8 +409,8 @@ export function AgentConfigurationTab({
       // edits across refetches, and a remount would take the focus away mid-typing.
       packageId={packageId}
       wrapper={wrapper}
-      initialValues={detail.input.values}
-      initialLocked={detail.input.locked_fields}
+      initialValues={detail.input.own.values}
+      initialLocked={detail.input.own.locked_fields}
       isHistorical={isHistorical}
     />
   );

@@ -1359,9 +1359,19 @@ export const schemas = {
             // The detail serializer always emits `schema` (falls back to an
             // empty object schema when the manifest declares no input wrapper),
             // on top of the two per-space layers the launch form needs.
-            required: ["schema"],
+            required: ["schema", "own", "organization"],
             properties: {
               schema: { type: "object", description: "Pure JSON Schema 2020-12 object" },
+              own: {
+                $ref: "#/components/schemas/AgentInputSettings",
+                description:
+                  "The space's own document: what its editor edits and `PUT …/input-settings` replaces.",
+              },
+              organization: {
+                $ref: "#/components/schemas/AgentInputSettings",
+                description:
+                  "The organization's document for this agent, which every space inherits (`PATCH …/org-settings`).",
+              },
               file_constraints: { $ref: "#/components/schemas/FileConstraintsMap" },
               ui_hints: { $ref: "#/components/schemas/UIHintsMap" },
               property_order: {
@@ -1373,7 +1383,7 @@ export const schemas = {
           },
         ],
         description:
-          "AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of.",
+          "AFPS schema wrapper for the agent's parameters, plus the EFFECTIVE stored values and field locks of this space (the organization's and the space's own together: a field the organization locks keeps the organization's value; `own` and `organization` are the two documents). Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of.",
       },
       output: {
         type: "object",
@@ -3636,6 +3646,76 @@ export const schemas = {
         type: "string",
         enum: [...orgOfferModeValues],
         description: "The mode the offer now has.",
+      },
+    },
+  },
+  OrgPackageSettings: {
+    type: "object",
+    description:
+      "The organization's own settings of a package, which every space inherits (`services/package-settings.ts` states how they combine with a space's own), and the spaces that override them. The fields of the other package type keep their empty value.",
+    required: [
+      "object",
+      "packageId",
+      "type",
+      "modelId",
+      "generation_config",
+      "proxyId",
+      "values",
+      "locked_fields",
+      "block_user_connections",
+      "overrides",
+    ],
+    properties: {
+      object: { type: "string", enum: ["org_package_settings"] },
+      packageId: { type: "string", description: "Package id (`@scope/name`)." },
+      type: { type: "string", enum: ["agent", "integration"] },
+      modelId: { type: ["string", "null"], description: "Agent only." },
+      generation_config: {
+        oneOf: [{ $ref: "#/components/schemas/ModelGenerationSettings" }, { type: "null" }],
+        description: "Agent only: the generation settings of the model the organization names.",
+      },
+      proxyId: { type: ["string", "null"], description: 'Agent only: a proxy id or `"none"`.' },
+      values: {
+        type: "object",
+        additionalProperties: true,
+        description: "Agent only: the organization's default input values.",
+      },
+      locked_fields: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "Agent only: input fields locked for the whole organization; a space cannot set or unlock them.",
+      },
+      block_user_connections: {
+        type: "boolean",
+        description: "Integration only: members may not create personal connections in any space.",
+      },
+      overrides: {
+        type: "array",
+        description:
+          "The spaces the caller can read whose own settings of the package differ from inheriting, each with ONLY the fields it sets itself. A space the caller cannot read is absent.",
+        items: {
+          type: "object",
+          required: ["spaceId"],
+          additionalProperties: false,
+          properties: {
+            spaceId: { type: "string" },
+            modelId: { type: "string" },
+            generation_config: { $ref: "#/components/schemas/ModelGenerationSettings" },
+            proxyId: { type: "string" },
+            values: {
+              type: "object",
+              additionalProperties: true,
+              description: "The space's own input values the organization does not lock.",
+            },
+            locked_fields: {
+              type: "array",
+              items: { type: "string" },
+              description: "The space's own locks the organization does not already hold.",
+            },
+            block_user_connections: { type: "boolean", enum: [true] },
+          },
+        },
       },
     },
   },

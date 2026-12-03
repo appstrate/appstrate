@@ -18,7 +18,8 @@ import {
   type PersistenceScope,
 } from "../services/state/package-persistence.ts";
 import { validateAgainstSchema } from "../services/schema.ts";
-import { assertLockedFieldsSatisfiable } from "../services/input-resolution.ts";
+import { assertLockedFieldsSatisfiable, lockedFieldError } from "../services/input-resolution.ts";
+import { effectiveInputValues } from "../services/package-settings.ts";
 import { dropLockedFieldsFromSchedules } from "../services/scheduler.ts";
 import { db } from "@appstrate/db/client";
 import { updateSpacePackage, getSpacePackageSettings } from "../services/space-packages.ts";
@@ -34,7 +35,7 @@ import { z } from "zod";
 import { ApiError, forbidden, invalidRequest, notFound, validationFailed } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { asJSONSchemaObject } from "@appstrate/core/form";
-import { getSpaceScope } from "../lib/scope.ts";
+import { getSpaceScope, type SpaceScope } from "../lib/scope.ts";
 import { selectedApprovedTools } from "../services/integration-tool-policy.ts";
 import { callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { loadSchedule } from "../services/scheduler.ts";
@@ -293,6 +294,33 @@ export async function respondAgentIndex(
   );
 }
 
+/**
+ * The model setting as the space's editor sees it: its OWN pick (`modelId`, `generation`: what
+ * the PATCH writes) and the `organization`'s, which a space with no pick of its own inherits.
+ */
+async function modelWire(scope: SpaceScope, packageId: string) {
+  const { own, org } = await getSpacePackageSettings(scope, packageId);
+  return {
+    modelId: own.modelId,
+    generation: own.generationConfig,
+    organization: { modelId: org.modelId, generation: org.generationConfig },
+  };
+}
+
+/**
+ * The proxy setting: the space's OWN pick (`proxyId`, what the PUT writes) and the
+ * `organization`'s. `resolved` says a proxy applies once the cascade has run, i.e. the effective
+ * pick is not `"none"`.
+ */
+async function proxyWire(scope: SpaceScope, packageId: string) {
+  const { own, org, proxyId } = await getSpacePackageSettings(scope, packageId);
+  return {
+    proxyId: own.proxyId,
+    resolved: proxyId !== "none",
+    organization: { proxyId: org.proxyId },
+  };
+}
+
 export function createAgentsRouter() {
   const router = new Hono<AppEnv>();
 
@@ -345,6 +373,15 @@ export function createAgentsRouter() {
         Object.entries(body.values).filter(([key]) => declaredProperties.has(key)),
       );
 
+      // A field the organization locks has the organization's value in every space: a space
+      // value for it would be ignored, so it is refused rather than stored and misread. Locking
+      // it again here is harmless.
+      const { org } = await getSpacePackageSettings(scope, agent.id);
+      for (const field of org.locked) {
+        if (Object.hasOwn(values, field))
+          throw lockedFieldError(field, "space input settings", `values.${field}`);
+      }
+
       // Stored values are a partial layer: a required field the editor leaves
       // empty is legitimately asked at launch. Validate types/formats against
       // the input schema with `required` dropped, so a wrong-typed default is
@@ -363,7 +400,12 @@ export function createAgentsRouter() {
 
       // A required field locked with no value behind it is invisible at launch
       // AND unsatisfiable — every run would fail and nobody could see why.
-      assertLockedFieldsSatisfiable(schema, body.locked_fields, values);
+      // Judged against what the space will resolve to: the organization's values count too.
+      assertLockedFieldsSatisfiable(
+        schema,
+        body.locked_fields,
+        effectiveInputValues(org, { values }),
+      );
 
       // Reconcile the schedules the new lock set just invalidated, in the same
       // transaction: a schedule that froze a now-locked field would otherwise
@@ -405,10 +447,7 @@ export function createAgentsRouter() {
     requireAgent(),
     async (c) => {
       const agent = c.get("package");
-      // The space's own pick (`own`), not what a run resolves to: this is the setting it edits.
-      const { proxyId } = (await getSpacePackageSettings(getSpaceScope(c), agent.id)).own;
-
-      return c.json({ proxyId, resolved: proxyId !== "none" });
+      return c.json(await proxyWire(getSpaceScope(c), agent.id));
     },
   );
 
@@ -479,10 +518,8 @@ export function createAgentsRouter() {
         after: { proxyId: data.proxyId },
       });
 
-      // Return the bare proxy-setting resource — same shape and read path
-      // (`getSpacePackageSettings`) as GET /agents/:scope/:name/proxy.
-      const { proxyId } = (await getSpacePackageSettings(scope, agent.id)).own;
-      return c.json({ proxyId, resolved: proxyId !== "none" });
+      // Return the bare proxy-setting resource — same read path as GET /agents/:scope/:name/proxy.
+      return c.json(await proxyWire(scope, agent.id));
     },
   );
 
@@ -491,11 +528,7 @@ export function createAgentsRouter() {
   // run will resolve to, and the body carries no manifest and no prompt.
   router.get(`/${SCOPED_PACKAGE_ROUTE}/model`, requireAgentRead, requireAgent(), async (c) => {
     const agent = c.get("package");
-    const { modelId, generationConfig } = (
-      await getSpacePackageSettings(getSpaceScope(c), agent.id)
-    ).own;
-
-    return c.json({ modelId, generation: generationConfig });
+    return c.json(await modelWire(getSpaceScope(c), agent.id));
   });
 
   // PATCH /api/agents/:scope/:name/model — merge-update the agent model override (admin-only)
@@ -538,10 +571,8 @@ export function createAgentsRouter() {
         after: { modelId: data.modelId, generation },
       });
 
-      // Return the bare model-setting resource — same shape and read path
-      // (`getSpacePackageSettings`) as GET /agents/:scope/:name/model.
-      const { modelId, generationConfig } = (await getSpacePackageSettings(scope, agent.id)).own;
-      return c.json({ modelId, generation: generationConfig });
+      // Return the bare model-setting resource — same read path as GET /agents/:scope/:name/model.
+      return c.json(await modelWire(scope, agent.id));
     },
   );
 
