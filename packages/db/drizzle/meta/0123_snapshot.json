@@ -1,5 +1,5 @@
 {
-  "id": "c89060e1-2813-4fa0-afa2-03e39790c31d",
+  "id": "28bca16f-f88c-4983-a8c4-2fe636a70412",
   "prevId": "a454a12c-08aa-41a8-95c0-ccb22c994ae3",
   "version": "7",
   "dialect": "postgresql",
@@ -6557,6 +6557,34 @@
         }
       },
       "indexes": {
+        "idx_ioc_one_default": {
+          "name": "idx_ioc_one_default",
+          "columns": [
+            {
+              "expression": "space_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "integration_package_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "auth_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"integration_oauth_clients\".\"is_default\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "idx_ioc_one_org_default": {
           "name": "idx_ioc_one_org_default",
           "columns": [
@@ -11297,121 +11325,6 @@
         }
       },
       "isRLSEnabled": false
-    },
-    "public.integration_space_default_clients": {
-      "name": "integration_space_default_clients",
-      "schema": "",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "space_id": {
-          "name": "space_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "integration_package_id": {
-          "name": "integration_package_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "auth_key": {
-          "name": "auth_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "client_id": {
-          "name": "client_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "idx_isdc_client": {
-          "name": "idx_isdc_client",
-          "columns": [
-            {
-              "expression": "client_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "isdc_org_fk": {
-          "name": "isdc_org_fk",
-          "tableFrom": "integration_space_default_clients",
-          "tableTo": "organizations",
-          "columnsFrom": ["org_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "isdc_space_fk": {
-          "name": "isdc_space_fk",
-          "tableFrom": "integration_space_default_clients",
-          "tableTo": "spaces",
-          "columnsFrom": ["space_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "isdc_package_fk": {
-          "name": "isdc_package_fk",
-          "tableFrom": "integration_space_default_clients",
-          "tableTo": "packages",
-          "columnsFrom": ["integration_package_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "isdc_client_fk": {
-          "name": "isdc_client_fk",
-          "tableFrom": "integration_space_default_clients",
-          "tableTo": "integration_oauth_clients",
-          "columnsFrom": ["client_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "integration_space_default_clients_pk": {
-          "name": "integration_space_default_clients_pk",
-          "columns": ["space_id", "integration_package_id", "auth_key"]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
     }
   },
   "enums": {
@@ -11433,7 +11346,7 @@
     "public.invitation_status": {
       "name": "invitation_status",
       "schema": "public",
-      "values": ["pending", "accepted", "expired", "cancelled"]
+      "values": ["pending", "accepted", "expired", "cancelled", "declined"]
     },
     "public.llm_usage_source": {
       "name": "llm_usage_source",

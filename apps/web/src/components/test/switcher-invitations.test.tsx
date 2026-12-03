@@ -106,10 +106,32 @@ describe("the switcher's invitations", () => {
     expect(html).toContain('aria-label="Rejoindre Globex"');
   });
 
+  it("offers to decline before joining, as the quieter action, both a thumb's height on touch", () => {
+    const html = section([GLOBEX]);
+
+    const decline = html.match(
+      /<button[^>]*aria-label="Refuser l’invitation de Globex"[^>]*>/,
+    )?.[0];
+    const join = html.match(/<button[^>]*aria-label="Rejoindre Globex"[^>]*>/)?.[0];
+    expect(decline).toBeDefined();
+    expect(join).toBeDefined();
+    expect(html.indexOf(decline!)).toBeLessThan(html.indexOf(join!));
+    expect(html).toContain(">Refuser</button>");
+    expect(decline).toContain("hover:bg-accent");
+    expect(decline).not.toContain("border-input");
+    expect(join).toContain("border-input");
+    for (const button of [decline!, join!]) {
+      expect(button).toMatch(/[" ]h-11[" ]/);
+      expect(button).toContain("desktop-pointer:h-7");
+      expect(button).not.toContain('disabled=""');
+    }
+  });
+
   it("lists each one, and names no inviter it does not know", () => {
     const html = section([GLOBEX, INITECH]);
 
     expect(html.match(/aria-label="Rejoindre /g)).toHaveLength(2);
+    expect(html.match(/aria-label="Refuser l’invitation de /g)).toHaveLength(2);
     expect(html).toContain(">Invité<");
     expect(html.match(/ vous invite/g)).toHaveLength(1);
   });

@@ -88,6 +88,13 @@ describe("org creation step of an account with no organization", () => {
     expect(html).toContain("Ada Lovelace vous invite");
     expect(html).toContain('aria-label="Rejoindre Acme"');
     expect(html).toContain(settingsFr["onboarding.invitationsCreateOwn"]);
+    // Declining comes first, quieter than joining; both are a thumb's height on touch.
+    const decline = html.match(/<button[^>]*aria-label="Refuser l’invitation de Acme"[^>]*>/)?.[0];
+    const join = html.match(/<button[^>]*aria-label="Rejoindre Acme"[^>]*>/)?.[0];
+    expect(html.indexOf(decline!)).toBeLessThan(html.indexOf(join!));
+    expect(decline).not.toContain("bg-primary");
+    expect(join).toContain("bg-primary");
+    for (const button of [decline!, join!]) expect(button).toMatch(/[" ]h-11[" ]/);
     expect(html).not.toContain(settingsFr["onboarding.createTitle"]);
     // Inside the onboarding frame, as the skeleton before it and the form after it,
     // without the frame's Back/Next row: the list is what moves on.
@@ -154,6 +161,7 @@ describe("waiting screen of a closed instance", () => {
 
     expect(html).toContain(settingsFr["onboarding.invitationsTitle_one"]);
     expect(html).toContain('aria-label="Rejoindre Acme"');
+    expect(html).toContain('aria-label="Refuser l’invitation de Acme"');
     expect(html).not.toContain(settingsFr["onboarding.invitationsCreateOwn"]);
     expect(html).not.toContain(settingsFr["onboarding.waitingTitle"]);
     expect(html).toContain(settingsFr["onboarding.logout"]);

@@ -866,8 +866,15 @@
     {
       "idx": 123,
       "version": "7",
+      "when": 1796300000000,
+      "tag": "0123_invitation_declined",
+      "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
       "when": 1796304876973,
-      "tag": "0123_space_default_oauth_clients",
+      "tag": "0124_space_default_oauth_clients",
       "breakpoints": true
     }
   ]

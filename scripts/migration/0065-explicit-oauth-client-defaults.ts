@@ -7,7 +7,7 @@
  *   set -a && . ./.env && set +a && \
  *     bun scripts/migration/0065-explicit-oauth-client-defaults.ts [--apply]
  *
- * Run once, at the release (the same window as the boot guard), after drizzle `0123` has applied and BEFORE the app starts (`pg_dump` first): the platform
+ * Run once, at the release (the same window as the boot guard), after drizzle `0124` has applied and BEFORE the app starts (`pg_dump` first): the platform
  * refuses to boot until it has run (the `0065` entry of `PENDING_DATA_SCRIPTS`,
  * `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). Dry run by default (rolled back);
  * `--apply` commits; a second `--apply` writes nothing. Targets `DATABASE_URL` or

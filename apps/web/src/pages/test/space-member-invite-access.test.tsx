@@ -240,6 +240,7 @@ describe("invite-only space member access", () => {
         role: "guest",
         space_assignments: [{ spaceId: "spc_inviter", preset_role: "viewer" }],
         token: "tok_here",
+        status: "pending",
         expiresAt: "2026-09-12T00:00:00Z",
         createdAt: "2026-09-05T00:00:00Z",
       },
@@ -249,6 +250,7 @@ describe("invite-only space member access", () => {
         role: "guest",
         space_assignments: [{ spaceId: "spc_other", preset_role: "viewer" }],
         token: "tok_elsewhere",
+        status: "pending",
         expiresAt: "2026-09-12T00:00:00Z",
         createdAt: "2026-09-05T00:00:00Z",
       },
@@ -257,12 +259,34 @@ describe("invite-only space member access", () => {
       orgPermissions: ["members:invite"],
       invitations,
     }).html;
-    expect(inviter).toContain("Invitations en attente");
+    expect(inviter).toContain('aria-label="Invitations"');
     expect(inviter).toContain("guest-here@example.com");
     expect(inviter).not.toContain("guest-elsewhere@example.com");
     const reader = pageFor(["space-members:read"], true, { invitations }).html;
-    expect(reader).not.toContain("Invitations en attente");
+    expect(reader).not.toContain('aria-label="Invitations"');
     expect(reader).not.toContain("guest-here@example.com");
+  });
+
+  it("says a declined invitation is declined under its address and keeps its expiry date", () => {
+    const invitations: components["schemas"]["OrgInvitationInfo"][] = [
+      {
+        id: "inv_declined",
+        email: "declined@example.com",
+        role: "guest",
+        space_assignments: [{ spaceId: "spc_inviter", preset_role: "viewer" }],
+        token: "tok_declined",
+        status: "declined",
+        expiresAt: "2026-09-12T00:00:00Z",
+        createdAt: "2026-09-05T00:00:00Z",
+      },
+    ];
+    const html = pageFor(["space-members:read"], true, {
+      orgPermissions: ["members:invite"],
+      invitations,
+    }).html;
+    // The badge follows the address in its cell; the date stays under « Expire le ».
+    expect(html).toMatch(/declined@example\.com<\/span><div[^>]*>Refusée</);
+    expect(html).toContain("12/09/2026");
   });
 
   it("reports role catalog errors with a retry while keeping readable members visible", () => {

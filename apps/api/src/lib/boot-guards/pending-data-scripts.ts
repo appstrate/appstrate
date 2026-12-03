@@ -272,10 +272,10 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   },
   {
     script: "scripts/migration/0065-explicit-oauth-client-defaults.ts",
-    after: "0123",
+    after: "0124",
     pending: (database) => count(database, EXPLICIT_CLIENT_DEFAULTS_PENDING),
     consequence:
-      "OAuth client defaults still implicit: space clients carry the default flag, and org tiers have no flagged client (migration 0123 applied, `0065` " +
+      "OAuth client defaults still implicit: space clients carry the default flag, and org tiers have no flagged client (migration 0124 applied, `0065` " +
       "not). The release reads an org default from its flag and a space default from its own choice, " +
       "so until it runs, spaces and organizations with several clients lose the default they had " +
       "and new connections are refused with `oauth_client_default_missing`.",

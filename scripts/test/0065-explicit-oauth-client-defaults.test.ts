@@ -15,7 +15,7 @@ import { truncateAll } from "../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../apps/api/test/helpers/auth.ts";
 import { seedPackage, seedSpace } from "../../apps/api/test/helpers/seed.ts";
 
-const ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.after === "0123")!;
+const ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.after === "0124")!;
 const INTEGRATION = "@mig0065/service";
 const lines: string[] = [];
 const run = (apply: boolean) =>
