@@ -427,7 +427,8 @@ export function ClientsTable({
     canManageOrg ? orgClients.data?.clients : undefined,
     {
       default: spaceDefault,
-      org_default_ref: spaceClients.data?.org_default_ref ?? null,
+      // Both lists name the org default; « Tous les espaces » reads no space list.
+      org_default_ref: (overview ? orgClients.data : spaceClients.data)?.org_default_ref ?? null,
     },
   );
   const loading = (!overview && spaceClients.isLoading) || (canManageOrg && orgClients.isLoading);

@@ -96,6 +96,11 @@ describe("ClientsTable in « Tous les espaces »", () => {
     expect(html).not.toContain("oauth-client-space-default-primary");
   });
 
+  it("names the organization's default, read from the organization's list", () => {
+    expect(table(true)).not.toContain(t("integration.clients.orgDefault.none"));
+    expect(table(false)).not.toContain(t("integration.clients.orgDefault.none"));
+  });
+
   it("registers at the organization's level only: one button, no menu of levels", () => {
     const html = table(true);
     expect(registerButton(html)).not.toBe("");
