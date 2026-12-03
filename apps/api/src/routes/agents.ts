@@ -17,8 +17,7 @@ import {
   scopeFromActor,
   type PersistenceScope,
 } from "../services/state/package-persistence.ts";
-import { validateAgainstSchema } from "../services/schema.ts";
-import { assertLockedFieldsSatisfiable, lockedFieldError } from "../services/input-resolution.ts";
+import { lockedFieldError, validateInputSettings } from "../services/input-resolution.ts";
 import { effectiveInputValues } from "../services/package-settings.ts";
 import { dropLockedFieldsFromSchedules } from "../services/scheduler.ts";
 import { db } from "@appstrate/db/client";
@@ -32,7 +31,7 @@ import { getActor } from "../lib/actor.ts";
 import { parseScopedName } from "@appstrate/core/naming";
 import { computeIntegrity } from "@appstrate/core/integrity";
 import { z } from "zod";
-import { ApiError, forbidden, invalidRequest, notFound, validationFailed } from "../lib/errors.ts";
+import { ApiError, forbidden, invalidRequest, notFound } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { getSpaceScope, type SpaceScope } from "../lib/scope.ts";
@@ -352,59 +351,23 @@ export function createAgentsRouter() {
         agent.manifest.input?.schema ?? { type: "object" as const, properties: {} },
       );
 
-      // `values` is the WHOLE stored document, and the editor form that owns it
-      // only ever renders the properties `input.schema` declares. A key naming
-      // no declared property is therefore invisible in the UI and un-removable:
-      // the settings form re-submits what it was handed, and the launch form
-      // seeds it as caller input on every run. Prune it to the declared keys.
-      //
-      // This is NOT the "silent drop of a caller value"
-      // `@appstrate/core/input-resolution`'s `assertFieldsUnlocked` refuses: that
-      // rule protects a value a CALLER sent for a field that
-      // exists. Here the editor is replacing the entire stored document, and a
-      // key that matches no declared property has nothing to resolve into —
-      // keeping it only poisons every launch.
-      //
-      // Pruning BEFORE validation is also what keeps an
-      // `additionalProperties: false` schema saveable: an orphan key left in
-      // place would 400 here forever, locking the editor out of its own row.
-      const declaredProperties = new Set(Object.keys(schema.properties ?? {}));
-      const values = Object.fromEntries(
-        Object.entries(body.values).filter(([key]) => declaredProperties.has(key)),
-      );
-
       // A field the organization locks has the organization's value in every space: a space
       // value for it would be ignored, so it is refused rather than stored and misread. Locking
       // it again here is harmless.
       const { org } = await getSpacePackageSettings(scope, agent.id);
       for (const field of org.locked) {
-        if (Object.hasOwn(values, field))
-          throw lockedFieldError(field, "space input settings", `values.${field}`);
+        if (Object.hasOwn(body.values, field))
+          throw lockedFieldError(
+            field,
+            "space input settings",
+            `values.${field}`,
+            `Field '${field}' is locked by the organization and its value cannot be set here — remove it from the space input settings.`,
+          );
       }
 
-      // Stored values are a partial layer: a required field the editor leaves
-      // empty is legitimately asked at launch. Validate types/formats against
-      // the input schema with `required` dropped, so a wrong-typed default is
-      // still rejected here rather than at every run.
-      const validation = validateAgainstSchema(values, { ...schema, required: [] });
-      if (!validation.valid) {
-        throw validationFailed(
-          validation.errors.map((e) => ({
-            field: e.field ? `values.${e.field}` : "values",
-            code: "invalid_input",
-            title: "Invalid Input",
-            message: e.message,
-          })),
-        );
-      }
-
-      // A required field locked with no value behind it is invisible at launch
-      // AND unsatisfiable — every run would fail and nobody could see why.
       // Judged against what the space will resolve to: the organization's values count too.
-      assertLockedFieldsSatisfiable(
-        schema,
-        body.locked_fields,
-        effectiveInputValues(org, { values }),
+      const values = validateInputSettings(schema, body.values, body.locked_fields, (pruned) =>
+        effectiveInputValues(org, { values: pruned }),
       );
 
       // Reconcile the schedules the new lock set just invalidated, in the same

@@ -17,7 +17,7 @@ import { readJsonBody } from "@appstrate/core/request-body";
 import type { PackageType } from "@appstrate/core/validation";
 import { db } from "@appstrate/db/client";
 import type { AppEnv } from "../types/index.ts";
-import { invalidRequest, notFound, validationFailed } from "../lib/errors.ts";
+import { invalidRequest, notFound } from "../lib/errors.ts";
 import { getOrgScope } from "../lib/scope.ts";
 import { packageAccessSpaces, packageDetailSpaces } from "../lib/package-access.ts";
 import { requireAnyPermission } from "../middleware/require-permission.ts";
@@ -36,8 +36,7 @@ import {
   VERSION_SELECTOR_DRAFT,
   VERSION_SELECTOR_PUBLISHED,
 } from "../services/agent-version-resolver.ts";
-import { assertLockedFieldsSatisfiable } from "../services/input-resolution.ts";
-import { validateAgainstSchema } from "../services/schema.ts";
+import { validateInputSettings } from "../services/input-resolution.ts";
 import { dropLockedFieldsFromSchedules } from "../services/scheduler.ts";
 import type { PackageSettingValues } from "../services/package-settings.ts";
 
@@ -165,27 +164,9 @@ async function validatedInputSettings(
     agent.manifest.input?.schema ?? { type: "object" as const, properties: {} },
   );
 
-  // A key naming no declared property is invisible and un-removable in the editor: prune it.
-  const declared = new Set(Object.keys(schema.properties ?? {}));
-  const values = Object.fromEntries(
-    Object.entries(body.values ?? stored.values).filter(([key]) => declared.has(key)),
-  );
   const locked = body.locked_fields ?? stored.locked;
-
-  const validation = validateAgainstSchema(values, { ...schema, required: [] });
-  if (!validation.valid) {
-    throw validationFailed(
-      validation.errors.map((e) => ({
-        field: e.field ? `values.${e.field}` : "values",
-        code: "invalid_input",
-        title: "Invalid Input",
-        message: e.message,
-      })),
-    );
-  }
-  // A required field locked with neither an author default nor an organization value behind it
-  // would be invisible and unsatisfiable in every space.
-  assertLockedFieldsSatisfiable(schema, locked, values);
+  // Nothing but the organization's own values counts toward a lock here.
+  const values = validateInputSettings(schema, body.values ?? stored.values, locked);
   return { values, locked };
 }
 
