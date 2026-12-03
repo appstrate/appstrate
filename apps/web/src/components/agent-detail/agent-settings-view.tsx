@@ -35,12 +35,16 @@ import {
   AGENT_SETTINGS_GROUPS,
   agentSectionVisible,
   agentSettingsApplies,
-  isSpaceSetting,
+  agentSectionInOverview,
   resolveAgentSettingsSection,
   SECTION_PERMISSION,
 } from "../../lib/agent-settings-sections";
 import { SettingsRailView } from "../settings/settings-rail-view";
-import { AgentConfigurationSpace, AgentConfigurationView } from "./agent-configuration-view";
+import {
+  AgentConfigurationSpace,
+  AgentConfigurationView,
+  AgentSpaceSettingNotice,
+} from "./agent-configuration-view";
 import { EditorPanelSkeleton } from "../loading-skeletons";
 import {
   PackageCommonSection,
@@ -152,15 +156,22 @@ export function AgentSettingsView({
     >
       {({ active, file, href }) => {
         const permission = SECTION_PERMISSION[active];
-        const placements = isSpaceSetting(active) ? detail.space_ids : detail.read_space_ids;
+        // A space setting is shown and edited only inside a space: in the mode, the way in.
+        if (agentSectionInOverview(active, overview) === "enter" && visible(active) && permission) {
+          return (
+            <AgentSpaceSettingNotice
+              packageId={packageId}
+              spaceIds={detail.space_ids}
+              permission={permission}
+              section={active as ConfigurationSection}
+            />
+          );
+        }
+        const placements = detail.read_space_ids;
         const shownFrom = !!workingSpaceId && placements.includes(workingSpaceId);
-        // In the mode, a section another space opens, from a space the header does not name or
-        // whose role refuses it: the space to show it from comes first.
-        const elsewhere =
-          overview &&
-          visible(active) &&
-          !!permission &&
-          ((isSpaceSetting(active) && !shownFrom) || !can(permission));
+        // In the mode, a section the working space's role refuses but another space opens: the
+        // space to show it from comes first.
+        const elsewhere = overview && visible(active) && !!permission && !can(permission);
         if (elsewhere) {
           return (
             <div className="p-6">
@@ -218,7 +229,6 @@ export function AgentSettingsView({
             isHistorical={isHistorical}
             // Past the branches above, only configuration sections remain.
             section={active as ConfigurationSection}
-            permission={permission}
           />
         );
       }}

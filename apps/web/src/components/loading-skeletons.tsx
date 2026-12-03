@@ -51,7 +51,7 @@ import { useListView } from "../stores/list-view-store";
 import { useAdmittingSpaces, useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
 import {
   agentSectionVisible,
-  isSpaceSetting,
+  agentSectionInOverview,
   resolveAgentSettingsSection,
   SECTION_PERMISSION,
 } from "../lib/agent-settings-sections";
@@ -215,16 +215,13 @@ export function ListTabSkeleton() {
 
 /** A list tab (runs, connections, usage): its toolbar over the table's own card. */
 function ListTabBlocks({
-  spaceLine = false,
   footerLine = false,
 }: {
-  spaceLine?: boolean;
   /** The one line under the table: an integration's default account (`DefaultConnectionLine`). */
   footerLine?: boolean;
 }) {
   return (
     <>
-      {spaceLine && <SpaceLineBlocks />}
       <ToolbarBlocks columns />
       <TableBlocks framed />
       {footerLine && <SkeletonLine className="mt-4 w-72 text-sm" />}
@@ -233,13 +230,16 @@ function ListTabBlocks({
 }
 
 /**
- * Whether a package's open tab starts with the space it is read in, in « Tous les espaces »
- * (`ConfigurationSpace`): the section the page opens (its own resolver, from the reader's grants
- * in any space, before the detail says which spaces are the package's), when it asks a permission
- * of its space: always for an agent's setting set there, else when the working space refuses it;
- * an integration's Connexions, and its Authentification or Accès.
+ * How a package's open settings section starts in « Tous les espaces », read from the section the
+ * page opens (its own resolver, from the reader's grants in any space, before the detail says
+ * which spaces are the package's): a setting of one space is replaced by the note leading into
+ * one (`notice`, `SpaceSettingNotice`): an agent's space settings, an integration's
+ * Authentification and Accès; an agent's section the working space's role refuses starts with
+ * the space it is read in (`line`, `ConfigurationSpace`); otherwise its content.
  */
-function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
+type OpenSectionShape = "content" | "line" | "notice";
+
+function useOpenSectionShape(type: PackageType, tab: string): OpenSectionShape {
   const { on } = useOverviewMode();
   const { can } = usePermissions();
   const search = new URLSearchParams(useLocation().search);
@@ -248,8 +248,8 @@ function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
   const readsAgent = useSpacesFor({ permission: "agents:read" }).offered;
   const readsSchedules = useAdmittingSpaces("schedules").length > 0;
   const configuresIntegration = useSpacesFor({ permission: "integrations:configure" }).offered;
-  if (!on) return false;
-  if (type === "agent" && tab === "settings") {
+  if (!on || tab !== "settings") return "content";
+  if (type === "agent") {
     const grants: Record<string, boolean> = {
       "agents:configure": configures,
       "integrations:read": readsIntegrations,
@@ -264,28 +264,25 @@ function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
     };
     const section = resolveAgentSettingsSection(search.get("agentSettings"), sectionGrants);
     const permission = SECTION_PERMISSION[section];
-    return (
-      !!permission &&
-      agentSectionVisible(section, sectionGrants) &&
-      (isSpaceSetting(section) || !can(permission))
-    );
+    if (!permission || !agentSectionVisible(section, sectionGrants)) return "content";
+    if (agentSectionInOverview(section, on) === "enter") return "notice";
+    return can(permission) ? "content" : "line";
   }
-  if (type !== "integration") return false;
-  if (tab !== "settings") return false;
+  if (type !== "integration") return "content";
   // A section named in the address exists: the rail offers it.
   const section = resolveIntegrationSettingsSection(search.get("integrationSettings"), {
     canConfigure: configuresIntegration,
     isOwned: true,
     hasDefinition: true,
   });
-  return isIntegrationSpaceSection(section);
+  return isIntegrationSpaceSection(section) ? "notice" : "content";
 }
 
 /**
  * A framed two-pane tab (settings, a run's results): `AgentDetailSplit`'s rail beside its section,
  * in the tab panel's card.
  */
-function RailPanelBlocks({ spaceLine = false }: { spaceLine?: boolean }) {
+function RailPanelBlocks({ shape = "content" }: { shape?: OpenSectionShape }) {
   return (
     <Card className="@container/split overflow-hidden">
       <div className="grid min-h-[610px] grid-cols-1 @xl/split:grid-cols-[14rem_minmax(0,1fr)]">
@@ -300,8 +297,9 @@ function RailPanelBlocks({ spaceLine = false }: { spaceLine?: boolean }) {
             <Skeleton className="h-11 w-full" />
           </div>
           <div className="p-6">
-            {spaceLine && <SpaceLineBlocks />}
-            {/* The open section's `SettingsHeading` (title over its hint), then its rows. */}
+            {shape === "line" && <SpaceLineBlocks />}
+            {/* The open section's `SettingsHeading` (title over its hint), then its rows, or in
+                their place the note leading into a space (`SpaceSettingNotice`). */}
             <header className="mb-6">
               <SkeletonLine className="w-32 text-xl font-semibold" />
               <div className="mt-1 max-w-2xl">
@@ -309,7 +307,11 @@ function RailPanelBlocks({ spaceLine = false }: { spaceLine?: boolean }) {
                 <SkeletonLine className="w-1/3 text-sm leading-relaxed" />
               </div>
             </header>
-            <SettingsSkeleton />
+            {shape === "notice" ? (
+              <Skeleton className="h-14 w-full rounded-lg" />
+            ) : (
+              <SettingsSkeleton />
+            )}
           </div>
         </div>
       </div>
@@ -391,7 +393,7 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
   const listCrumb = usePackageListCrumb(type);
   const title = useCachedPackageName(type, packageId);
   const tab = useOpenTab();
-  const spaceLine = useOpensWithSpaceLine(type, tab);
+  const sectionShape = useOpenSectionShape(type, tab);
   const { on: overview } = useOverviewMode();
   return (
     <DetailPageSkeleton
@@ -404,12 +406,11 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
       spaces
       panel={
         tab === "settings" ? (
-          <RailPanelBlocks spaceLine={spaceLine} />
+          <RailPanelBlocks shape={sectionShape} />
         ) : tab === "memory" ? (
           <MemoryTabBlocks />
         ) : tab === "runs" || tab === "connections" || tab === "usedBy" ? (
           <ListTabBlocks
-            spaceLine={spaceLine}
             footerLine={type === "integration" && tab === "connections" && !overview}
           />
         ) : type === "agent" ? (

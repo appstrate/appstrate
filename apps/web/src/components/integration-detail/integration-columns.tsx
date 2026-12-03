@@ -30,7 +30,6 @@ import type { ConnectionAuthContext } from "../../lib/integration-presentation";
 import type { IntegrationManifestView } from "../../hooks/use-integrations";
 import type { ConnectionRow } from "../../lib/connection-rows";
 import { useRowSpacesColumn } from "../space-column";
-import { useWorkingSpaceWording } from "../../hooks/use-overview-mode";
 import { ScopeSummaryText } from "../integration-connect/scope-summary-text";
 import { clientDisplayName, type ClientRow } from "../../lib/integration-clients";
 import {
@@ -117,7 +116,6 @@ export function useIntegrationClientColumns({
   onDelete: (row: ClientRow) => void;
 }): DataColumn<ClientRow>[] {
   const { t } = useTranslation("settings");
-  const spaceWording = useWorkingSpaceWording("settings");
 
   return [
     {
@@ -169,9 +167,7 @@ export function useIntegrationClientColumns({
       width: 168,
       cell: (row) =>
         row.usedHere ? (
-          <Badge variant="success">
-            {spaceWording("integration.clients.usedHere", "integration.clients.usedIn")}
-          </Badge>
+          <Badge variant="success">{t("integration.clients.usedHere")}</Badge>
         ) : row.orgDefault ? (
           <CellText>{t("integration.clients.orgDefault")}</CellText>
         ) : null,
@@ -193,7 +189,7 @@ export function useIntegrationClientColumns({
           actions={[
             {
               id: "use-here",
-              label: spaceWording("integration.clients.useHere", "integration.clients.useIn"),
+              label: t("integration.clients.useHere"),
               icon: CircleCheck,
               onSelect: () => onUseHere(row),
               disabled: pendingClientRef !== null,

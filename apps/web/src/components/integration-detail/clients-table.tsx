@@ -25,7 +25,6 @@ import { DataTable } from "../data-table";
 import { EmptyState } from "../page-states";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
-import { useWorkingSpaceWording } from "../../hooks/use-overview-mode";
 import { clientDeeds, clientLevelKey, useIntegrationClientColumns } from "./integration-columns";
 import {
   EDIT_OAUTH_CLIENT_PARAM,
@@ -328,6 +327,9 @@ function OAuthClientModal({
  * DCR/CIMD) auths have no organization level and keep ONE machine client, shown read-only with a
  * delete action that re-triggers registration; an opt-in manual path covers the rare server needing
  * a pre-registered public client. Secrets are never returned by the endpoint.
+ *
+ * `organizationOnly` (« Tous les espaces », where a space's settings are not shown) keeps the
+ * organization's level alone: its clients, its default, registering at it; nothing of a space.
  */
 export function ClientsTable({
   packageId,
@@ -335,22 +337,27 @@ export function ClientsTable({
   authDecl,
   autoProvisioned,
   systemClients,
+  organizationOnly = false,
 }: {
   packageId: string;
   authKey: string;
   authDecl?: IntegrationManifestAuth;
   autoProvisioned: boolean;
   systemClients: IntegrationAuthStatus["system_clients"];
+  organizationOnly?: boolean;
 }) {
   const { t } = useTranslation("settings");
-  const spaceWording = useWorkingSpaceWording("settings");
   const { can } = usePermissions();
   // An auto-provisioned auth has no org list to manage (no client an admin registers or chooses
   // there); its org-tier machine client, listed with the space's clients, stays the org admin's to
   // delete.
   const canManageOrg = !autoProvisioned && can("org-integrations:configure");
   const canDeleteOrgMachineClients = can("org-integrations:configure");
-  const spaceClients = useIntegrationClients("space", packageId, authKey);
+  const spaceClients = useIntegrationClients(
+    "space",
+    organizationOnly ? undefined : packageId,
+    authKey,
+  );
   const orgClients = useIntegrationClients("org", canManageOrg ? packageId : undefined, authKey);
   // Read from the same query key the page already holds, rather than threading
   // the value down through `ConfigAuthBlock`, which would carry a prop it never
@@ -374,10 +381,11 @@ export function ClientsTable({
   const [showManual, setShowManual] = useState(false);
 
   const rows = mergeClientTiers(
-    spaceClients.data ?? [],
+    organizationOnly ? [] : (spaceClients.data ?? []),
     canManageOrg ? orgClients.data : undefined,
   );
-  const loading = spaceClients.isLoading || (canManageOrg && orgClients.isLoading);
+  const loading =
+    (!organizationOnly && spaceClients.isLoading) || (canManageOrg && orgClients.isLoading);
   const inUse = rows.find((row) => row.usedHere);
   const hasAutoClient = rows.some((row) => row.client.auto_provisioned);
   // Classic auths always allow registering more clients; auto-provisioned
@@ -387,7 +395,7 @@ export function ClientsTable({
   // A parameter typed in the URL opens only what the table itself would offer.
   const editClient = useUrlModalTarget(
     EDIT_OAUTH_CLIENT_PARAM,
-    spaceClients.data && (!canManageOrg || orgClients.data)
+    (organizationOnly || spaceClients.data) && (!canManageOrg || orgClients.data)
       ? rows.filter((row) => clientDeeds(row, canManageOrg).editable)
       : undefined,
     (row) => integrationClientModalValue(authKey, row.client.client_ref),
@@ -442,25 +450,28 @@ export function ClientsTable({
         variant="outline"
         className={inEmpty ? undefined : "h-7 text-xs"}
         data-testid={inEmpty ? undefined : `oauth-client-register-${authKey}`}
-        onClick={canManageOrg ? undefined : () => setNewTier("space")}
+        onClick={
+          organizationOnly
+            ? () => setNewTier("org")
+            : canManageOrg
+              ? undefined
+              : () => setNewTier("space")
+        }
       >
         <Plus />
         {t("integration.clients.register")}
-        {canManageOrg && <ChevronDown />}
+        {canManageOrg && !organizationOnly && <ChevronDown />}
       </Button>
     );
     // Two levels to register at: the level is chosen before the form,
     // so one form serves both.
-    if (!canManageOrg) return trigger;
+    if (!canManageOrg || organizationOnly) return trigger;
     return (
       <DropdownMenu>
         <DropdownMenuTrigger render={trigger} />
         <DropdownMenuContent align="end">
           <DropdownMenuItem onClick={() => setNewTier("space")}>
-            {spaceWording(
-              "integration.clients.registerSpace",
-              "integration.clients.registerSpaceIn",
-            )}
+            {t("integration.clients.registerSpace")}
           </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() => setNewTier("org")}
@@ -476,7 +487,9 @@ export function ClientsTable({
   return (
     <div className="mb-3" data-testid={`oauth-clients-list-${authKey}`}>
       <div className="mb-2 flex items-center justify-between gap-2">
-        <h4 className="text-sm font-medium">{t("integration.clients.title")}</h4>
+        <h4 className="text-sm font-medium">
+          {t(organizationOnly ? "integration.clients.titleOrg" : "integration.clients.title")}
+        </h4>
         {registerClient(false)}
       </div>
 
@@ -484,7 +497,7 @@ export function ClientsTable({
       {loading && <Skeleton className="mb-1 h-5 w-64 max-w-full" />}
       {inUse && inUse.client.available && (
         <p className="mb-1 text-sm" data-testid={`oauth-client-in-use-${authKey}`}>
-          {spaceWording("integration.clients.inUse", "integration.clients.inUseIn", {
+          {t("integration.clients.inUse", {
             client: clientDisplayName(inUse.client),
             level: t(clientLevelKey(inUse)),
           })}
@@ -499,7 +512,7 @@ export function ClientsTable({
           {t("integration.clients.inUseUnavailable", { client: clientDisplayName(inUse.client) })}
         </p>
       )}
-      {!autoProvisioned && (
+      {!autoProvisioned && !organizationOnly && (
         <p className="text-muted-foreground mb-3 text-sm">{t("integration.clients.levels")}</p>
       )}
 
@@ -510,7 +523,7 @@ export function ClientsTable({
         rows={rows}
         rowKey={(row) => row.client.client_ref}
         isLoading={loading}
-        failure={spaceClients.error}
+        failure={organizationOnly ? orgClients.error : spaceClients.error}
         // On an auto-provisioned auth the reason the list is empty IS the state, so
         // it is the empty state's hint rather than a second sentence above a
         // table saying the same thing in other words.

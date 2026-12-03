@@ -50,8 +50,18 @@ export function resolveIntegrationSettingsSection(
 const INTEGRATION_SPACE_SECTIONS = ["authentication", "access"] as const;
 type IntegrationSpaceSection = (typeof INTEGRATION_SPACE_SECTIONS)[number];
 
-/** Whether `section` is set in one space, read from the one the space line names. */
+/** Whether `section` is set in one space. */
 export const isIntegrationSpaceSection = (
   section: IntegrationSettingsSection,
 ): section is IntegrationSpaceSection =>
   (INTEGRATION_SPACE_SECTIONS as readonly string[]).includes(section);
+
+/**
+ * What a section shows in « Tous les espaces » (`overview`): one set in a space is shown and
+ * edited only inside a space, so the mode offers the way into one (`enter`); every other section,
+ * and every section with a space selected, its own content (`content`).
+ */
+export const integrationSectionInOverview = (
+  section: IntegrationSettingsSection,
+  overview: boolean,
+): "enter" | "content" => (overview && isIntegrationSpaceSection(section) ? "enter" : "content");
