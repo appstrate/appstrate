@@ -7,6 +7,7 @@ import { client } from "../api/client";
 import { authStore, type AuthProfile } from "../stores/auth-store";
 import { toAuthError, toLoginError, toUnlinkError } from "../lib/auth-errors";
 import { EMAIL_CHANGE_CALLBACK_URL, emailWasChanged } from "../lib/auth-flow";
+import type { SocialAuthRequest } from "../lib/social-auth";
 import { clearSession } from "../lib/clear-session";
 import { readSession, rememberSignedIn, sessionExpected } from "../lib/session-read";
 import { registerSessionCheck } from "../lib/stale-authority";
@@ -191,22 +192,18 @@ export function useAuth() {
     if (result.error) throw toAuthError(result.error);
   }, []);
 
+  // Bodies built in `lib/social-auth.ts`: their `errorCallbackURL` brings most refusals back
+  // to the page that started the flow (see there for the ones that still end on Better Auth's page).
   const signInWithSocial = useCallback(
-    async (provider: InstanceSocialProviderId, callbackURL?: string) => {
+    async (request: SocialAuthRequest<InstanceSocialProviderId>) => {
       rememberSignedIn(true);
-      await authClient.signIn.social({
-        provider,
-        callbackURL: callbackURL ?? "/",
-      });
+      await authClient.signIn.social(request);
     },
     [],
   );
 
-  const linkSocial = useCallback(async (provider: InstanceSocialProviderId) => {
-    await authClient.linkSocial({
-      provider,
-      callbackURL: "/preferences",
-    });
+  const linkSocial = useCallback(async (request: SocialAuthRequest<InstanceSocialProviderId>) => {
+    await authClient.linkSocial(request);
   }, []);
 
   /**

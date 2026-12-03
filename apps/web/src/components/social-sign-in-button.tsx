@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { Button } from "@appstrate/ui/components/button";
 import { useAuth } from "../hooks/use-auth";
+import { socialSignInRequest } from "../lib/social-auth";
 import { SOCIAL_PROVIDERS, type InstanceSocialProviderId } from "../lib/social-providers";
 
 export function SocialSignInButton({
@@ -18,7 +19,7 @@ export function SocialSignInButton({
 }) {
   const { t } = useTranslation("settings");
   const { signInWithSocial } = useAuth();
-  const [searchParams] = useSearchParams();
+  const location = useLocation();
   const [loading, setLoading] = useState(false);
 
   const { icon: Icon, continueKey } = SOCIAL_PROVIDERS.find((p) => p.id === provider)!;
@@ -32,10 +33,7 @@ export function SocialSignInButton({
       onClick={async () => {
         setLoading(true);
         try {
-          const redirect = searchParams.get("redirect");
-          const callbackURL =
-            callbackURLProp ?? (redirect ? `/login?redirect=${encodeURIComponent(redirect)}` : "/");
-          await signInWithSocial(provider, callbackURL);
+          await signInWithSocial(socialSignInRequest(provider, location, callbackURLProp));
         } finally {
           setLoading(false);
         }

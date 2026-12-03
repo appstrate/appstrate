@@ -2,6 +2,7 @@
 
 import { Card } from "@appstrate/ui/components/card";
 import { useState } from "react";
+import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -17,8 +18,11 @@ import { useAppConfig } from "../../hooks/use-app-config";
 import { client } from "../../api/client";
 import { NewPasswordFields } from "../../components/auth-fields";
 import { ReauthModal } from "../../components/reauth-modal";
+import { SocialAuthErrorAlert } from "../../components/social-auth-error-alert";
+import { useSocialAuthError } from "../../hooks/use-social-auth-error";
 import { SessionNotFreshError } from "../../lib/auth-errors";
 import { availableReauthMethods } from "../../lib/reauth-methods";
+import { linkSocialRequest } from "../../lib/social-auth";
 import { enabledSocialProviders } from "../../lib/social-providers";
 import { errorMessage, toastError } from "../../lib/mutation-error";
 import { ApiError } from "../../api/errors";
@@ -40,6 +44,8 @@ function LinkedAccountsSection({
   const { t } = useTranslation(["settings", "common"]);
   const { features } = useAppConfig();
   const { linkSocial, unlinkAccount } = useAuth();
+  const location = useLocation();
+  const socialRefusal = useSocialAuthError("preferences.socialFailed");
   const [unlinking, setUnlinking] = useState<string | false>(false);
   const [linking, setLinking] = useState<string | false>(false);
   // Account row id (`LinkedAccount["id"]`) awaiting a step-up re-login, not a
@@ -85,6 +91,8 @@ function LinkedAccountsSection({
       <p className="text-muted-foreground mb-4 text-sm">
         {t("preferences.linkedAccountsDescription")}
       </p>
+      {/* A refused link, or a refused social re-login of the step-up modal, comes back here. */}
+      <SocialAuthErrorAlert refusal={socialRefusal} className="mb-4" />
       {accounts === undefined ? (
         <SettingsSkeleton rows={2} />
       ) : (
@@ -148,7 +156,7 @@ function LinkedAccountsSection({
                   onClick={async () => {
                     setLinking(provider.id);
                     try {
-                      await linkSocial(provider.id);
+                      await linkSocial(linkSocialRequest(provider.id, location));
                     } finally {
                       setLinking(false);
                     }
