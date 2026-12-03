@@ -200,6 +200,13 @@ column integration_pins.package_id text not null
 column integration_pins.space_id text not null
 column integration_pins.updated_at timestamp with time zone not null default now()
 column integration_pins.user_id text
+column integration_space_default_clients.auth_key text not null
+column integration_space_default_clients.client_id uuid not null
+column integration_space_default_clients.created_at timestamp with time zone not null default now()
+column integration_space_default_clients.integration_package_id text not null
+column integration_space_default_clients.org_id uuid not null
+column integration_space_default_clients.space_id text not null
+column integration_space_default_clients.updated_at timestamp with time zone not null default now()
 column integration_tool_approvals.approved_at timestamp with time zone not null default now()
 column integration_tool_approvals.approved_by text
 column integration_tool_approvals.definition jsonb not null
@@ -856,6 +863,11 @@ constraint integration_pins integration_pins_package_id_packages_id_fk FOREIGN K
 constraint integration_pins integration_pins_pkey PRIMARY KEY (id)
 constraint integration_pins integration_pins_space_id_spaces_id_fk FOREIGN KEY (space_id) REFERENCES spaces(id) ON DELETE CASCADE
 constraint integration_pins integration_pins_user_id_user_id_fk FOREIGN KEY (user_id) REFERENCES "user"(id) ON DELETE CASCADE
+constraint integration_space_default_clients integration_space_default_clients_pk PRIMARY KEY (space_id, integration_package_id, auth_key)
+constraint integration_space_default_clients isdc_client_fk FOREIGN KEY (client_id) REFERENCES integration_oauth_clients(id) ON DELETE CASCADE
+constraint integration_space_default_clients isdc_org_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint integration_space_default_clients isdc_package_fk FOREIGN KEY (integration_package_id) REFERENCES packages(id) ON DELETE CASCADE
+constraint integration_space_default_clients isdc_space_fk FOREIGN KEY (space_id) REFERENCES spaces(id) ON DELETE CASCADE
 constraint integration_tool_approvals integration_tool_approvals_approved_by_user_id_fk FOREIGN KEY (approved_by) REFERENCES "user"(id) ON DELETE SET NULL
 constraint integration_tool_approvals integration_tool_approvals_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint integration_tool_approvals integration_tool_approvals_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE CASCADE
@@ -1157,6 +1169,7 @@ index CREATE INDEX idx_integration_tool_blocks_blocked_by ON public.integration_
 index CREATE INDEX idx_integration_tool_blocks_package ON public.integration_tool_blocks USING btree (package_id)
 index CREATE INDEX idx_integration_tool_snapshots_connection ON public.integration_tool_snapshots USING btree (connection_id) WHERE (connection_id IS NOT NULL)
 index CREATE INDEX idx_integration_tool_snapshots_package ON public.integration_tool_snapshots USING btree (package_id)
+index CREATE INDEX idx_isdc_client ON public.integration_space_default_clients USING btree (client_id)
 index CREATE INDEX idx_llm_usage_api_key_id ON public.llm_usage USING btree (api_key_id)
 index CREATE INDEX idx_llm_usage_chat_session_id ON public.llm_usage USING btree (chat_session_id)
 index CREATE INDEX idx_llm_usage_org_created ON public.llm_usage USING btree (org_id, created_at)
@@ -1288,7 +1301,6 @@ index CREATE UNIQUE INDEX idx_integration_org_defaults_unique ON public.integrat
 index CREATE UNIQUE INDEX idx_integration_pins_unique ON public.integration_pins USING btree (space_id, package_id, integration_package_id, COALESCE(user_id, ''::text))
 index CREATE UNIQUE INDEX idx_ioc_one_adoption ON public.integration_oauth_clients USING btree (org_id, COALESCE(space_id, ''::text), integration_package_id, auth_key, system_client_ref) WHERE (system_client_ref IS NOT NULL)
 index CREATE UNIQUE INDEX idx_ioc_one_auto ON public.integration_oauth_clients USING btree (org_id, COALESCE(space_id, ''::text), integration_package_id, auth_key, COALESCE(issuer, ''::text)) WHERE auto_provisioned
-index CREATE UNIQUE INDEX idx_ioc_one_default ON public.integration_oauth_clients USING btree (space_id, integration_package_id, auth_key) WHERE is_default
 index CREATE UNIQUE INDEX idx_ioc_one_org_default ON public.integration_oauth_clients USING btree (org_id, integration_package_id, auth_key) WHERE (is_default AND (space_id IS NULL))
 index CREATE UNIQUE INDEX idx_space_roles_org_key ON public.space_roles USING btree (org_id, key)
 index CREATE UNIQUE INDEX idx_spaces_one_default ON public.spaces USING btree (org_id) WHERE (is_default = true)
@@ -1297,6 +1309,7 @@ index CREATE UNIQUE INDEX integration_connections_pkey ON public.integration_con
 index CREATE UNIQUE INDEX integration_oauth_clients_pkey ON public.integration_oauth_clients USING btree (id)
 index CREATE UNIQUE INDEX integration_org_defaults_pkey ON public.integration_org_defaults USING btree (id)
 index CREATE UNIQUE INDEX integration_pins_pkey ON public.integration_pins USING btree (id)
+index CREATE UNIQUE INDEX integration_space_default_clients_pk ON public.integration_space_default_clients USING btree (space_id, integration_package_id, auth_key)
 index CREATE UNIQUE INDEX integration_tool_approvals_pkey ON public.integration_tool_approvals USING btree (id)
 index CREATE UNIQUE INDEX integration_tool_blocks_pkey ON public.integration_tool_blocks USING btree (id)
 index CREATE UNIQUE INDEX integration_tool_snapshots_pkey ON public.integration_tool_snapshots USING btree (id)

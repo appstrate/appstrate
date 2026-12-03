@@ -1038,7 +1038,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       setEnv("APP_URL", appUrl);
       const { resolved } = await connectClient();
       expect(resolved.metadataDocumentClient).toBeUndefined();
-      expect(resolved.orgClients).toHaveLength(1);
+      expect(resolved.orgDefault).not.toBeNull();
     }
     expect(meta.registrations).toBe(1);
   });
@@ -1274,8 +1274,8 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       }) as unknown as IntegrationManifest;
     const pick = (auth: AfpsManifestAuth, flowIssuer: string) =>
       resolveConnectClient(INTEGRATION, AUTH_KEY, manifestOf(auth), auth, {
-        spaceClients: [],
-        orgClients: [row],
+        spaceChoice: null,
+        orgDefault: row,
         authorizationServer: { issuer: flowIssuer, issParameterSupported: false },
       } as Parameters<typeof resolveConnectClient>[4]);
 

@@ -862,6 +862,13 @@
       "when": 1796218476973,
       "tag": "0122_system_client_adoption",
       "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1796304876973,
+      "tag": "0123_space_default_oauth_clients",
+      "breakpoints": true
     }
   ]
 }

@@ -12,7 +12,12 @@ import type { Hono } from "hono";
 import type { AppstrateModule, AuthResolution } from "@appstrate/core/module";
 import type { AppEnv } from "../../../src/types/index.ts";
 import { eq } from "drizzle-orm";
-import { integrationConnections, integrationOauthClients, packages } from "@appstrate/db/schema";
+import {
+  integrationConnections,
+  integrationOauthClients,
+  integrationSpaceDefaultClients,
+  packages,
+} from "@appstrate/db/schema";
 import type {
   IntegrationAuthStatus,
   IntegrationConnection,
@@ -442,9 +447,15 @@ describe("an org-scoped row reconnects through an org client", () => {
         authKey: "google",
         clientId: "space-client",
         clientSecretEncrypted: encryptCredentials({ client_secret: "s" }),
-        isDefault: true,
       })
       .returning({ id: integrationOauthClients.id });
+    await db.insert(integrationSpaceDefaultClients).values({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      integrationId: INTEGRATION,
+      authKey: "google",
+      clientId: row!.id,
+    });
     return row!.id;
   }
 

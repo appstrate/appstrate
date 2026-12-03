@@ -11,12 +11,17 @@ import { getOrgScope } from "../lib/scope.ts";
 import { getActor } from "../lib/actor.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { loadManifestOrThrow } from "../services/integration-connections.ts";
-import { oauthClientHandlers, toolPolicyHandlers, toolPolicyWriteGuards } from "./integrations.ts";
+import {
+  oauthClientHandlers,
+  setOrgDefaultClientSchema,
+  toolPolicyHandlers,
+  toolPolicyWriteGuards,
+} from "./integrations.ts";
 
 export function createOrgIntegrationsRouter() {
   const router = new Hono<AppEnv>();
   const packageIdOf = (c: Context<AppEnv>) => `${c.req.param("scope")!}/${c.req.param("name")!}`;
-  const clients = oauthClientHandlers(getOrgScope, packageIdOf);
+  const clients = oauthClientHandlers(getOrgScope, packageIdOf, setOrgDefaultClientSchema);
   const configure = requirePermission("org-integrations", "configure");
   router.get("/:scope{@[^/]+}/:name/auths/:authKey/clients", configure, clients.list);
   router.put("/:scope{@[^/]+}/:name/auths/:authKey/default-client", configure, clients.setDefault);

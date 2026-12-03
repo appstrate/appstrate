@@ -163,7 +163,6 @@ async function setupSystemPinned(
       clientId: "",
       clientSecretEncrypted: "",
       systemClientRef: systemId,
-      isDefault: true,
     })
     .returning({ id: integrationOauthClients.id });
   await db.insert(integrationConnections).values({

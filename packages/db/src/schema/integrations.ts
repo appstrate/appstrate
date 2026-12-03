@@ -301,11 +301,12 @@ export const integrationConnectionShares = pgTable(
 );
 
 /**
- * OAuth2 clients of integration auths: a space row overrides the org rows
- * (`space_id IS NULL`) every space inherits (space > org). A row either holds its
- * own credentials (BYO-app) or ADOPTS a client the deployment ships
- * (`system_client_ref`), in which case it holds none. At most one `is_default`
- * per tier and `(integration, auth)`. The service keeps a space row's `org_id`
+ * OAuth2 clients of integration auths: a space row serves its space, the org rows
+ * (`space_id IS NULL`) serve every space. A row either holds its own credentials
+ * (BYO-app) or ADOPTS a client the deployment ships (`system_client_ref`), in
+ * which case it holds none. `is_default` flags the ORG default only, at most one per
+ * `(org, integration, auth)`; a space's own choice lives in
+ * {@link integrationSpaceDefaultClients}. The service keeps a space row's `org_id`
  * equal to its space's org.
  */
 export const integrationOauthClients = pgTable(
@@ -381,10 +382,7 @@ export const integrationOauthClients = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
-    // One default per tier: space rows here, org rows (NULL `space_id`) below.
-    uniqueIndex("idx_ioc_one_default")
-      .on(table.spaceId, table.integrationId, table.authKey)
-      .where(sql`${table.isDefault}`),
+    // One org default per (org, integration, auth); space rows are never flagged.
     uniqueIndex("idx_ioc_one_org_default")
       .on(table.orgId, table.integrationId, table.authKey)
       .where(sql`${table.isDefault} AND ${table.spaceId} IS NULL`),
@@ -452,5 +450,50 @@ export const integrationOauthClients = pgTable(
       table.integrationId,
       table.authKey,
     ),
+  ],
+);
+
+/**
+ * The OAuth client a space chose as its default for `(integration, auth)`: one of its own
+ * clients or one of its org's. A space with no row inherits the org default. Deleting the
+ * chosen client deletes the row, which returns the space to inheriting.
+ */
+export const integrationSpaceDefaultClients = pgTable(
+  "integration_space_default_clients",
+  {
+    orgId: uuid("org_id").notNull(),
+    spaceId: text("space_id").notNull(),
+    integrationId: text("integration_package_id").notNull(),
+    authKey: text("auth_key").notNull(),
+    clientId: uuid("client_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "integration_space_default_clients_pk",
+      columns: [table.spaceId, table.integrationId, table.authKey],
+    }),
+    index("idx_isdc_client").on(table.clientId),
+    foreignKey({
+      name: "isdc_org_fk",
+      columns: [table.orgId],
+      foreignColumns: [organizations.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "isdc_space_fk",
+      columns: [table.spaceId],
+      foreignColumns: [spaces.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "isdc_package_fk",
+      columns: [table.integrationId],
+      foreignColumns: [packages.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "isdc_client_fk",
+      columns: [table.clientId],
+      foreignColumns: [integrationOauthClients.id],
+    }).onDelete("cascade"),
   ],
 );

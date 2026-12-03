@@ -61,7 +61,7 @@ import {
 import {
   createIntegrationOAuthClient,
   getAutoProvisionedClient,
-  loadClientTiers,
+  loadConnectDefaults,
   tierAuthFilter,
   type IntegrationOAuthClientWithSecret,
   type ResolvedConnectClient,
@@ -259,12 +259,21 @@ export async function ensureIntegrationOAuthClient(
   if (hasPerConnectionAuthServer(manifest, auth)) {
     return ensurePerConnectionOAuthClient(scope, packageId, authKey, manifest, auth, variables);
   }
-  // Classic: every space and org client (the connect resolver picks the default); the caller
+  // Classic: the space's choice and the org default (the connect resolver picks one); the caller
   // takes the endpoints from the manifest.
   if (!usesAutoProvisionedClient(manifest, auth)) {
-    const { space, org } = await loadClientTiers(scope, packageId, authKey);
+    const { spaceChoice, orgDefault, manualClients } = await loadConnectDefaults(
+      scope,
+      packageId,
+      authKey,
+    );
     const serverMetadata = await preRegisteredServerMetadata(packageId, authKey, manifest, auth);
-    return { spaceClients: space, orgClients: org, ...(serverMetadata ? { serverMetadata } : {}) };
+    return {
+      spaceChoice,
+      orgDefault,
+      manualClients,
+      ...(serverMetadata ? { serverMetadata } : {}),
+    };
   }
 
   // RFC 9728 metadata is authoritative for the `resource` (the token's audience: a mismatch makes
@@ -491,13 +500,16 @@ async function provisionClient(
   manifest: IntegrationManifest,
   auth: AfpsManifestAuth,
   metadata: ServerMetadata & { issuer: string },
-  connect: Omit<ResolvedOAuthConnect, "spaceClients" | "orgClients" | "authorizationServer">,
+  connect: Omit<
+    ResolvedOAuthConnect,
+    "spaceChoice" | "orgDefault" | "manualClients" | "authorizationServer"
+  >,
   chosenPerConnection: boolean,
 ): Promise<ResolvedOAuthConnect> {
   const { issuer } = metadata;
   const resolved: ResolvedOAuthConnect = {
-    spaceClients: [],
-    orgClients: [],
+    spaceChoice: null,
+    orgDefault: null,
     ...connect,
     authorizationServer: {
       issuer,
@@ -515,7 +527,7 @@ async function provisionClient(
         .set({ updatedAt: new Date() })
         .where(eq(integrationOauthClients.id, existing.id));
     }
-    return { ...resolved, orgClients: [existing] };
+    return { ...resolved, orgDefault: existing };
   }
   if (chosenPerConnection) await pruneUnusedPerConnectionClients(scope, packageId, authKey);
   return registerAutoProvisionedClient(
@@ -616,7 +628,7 @@ async function registerAutoProvisionedClient(
 
   // Narrow the window of a parallel Connect registering for the same (org, package, auth, issuer).
   const racedClient = await getAutoProvisionedClient(org, packageId, authKey, issuer);
-  if (racedClient) return { ...resolved, orgClients: [racedClient] };
+  if (racedClient) return { ...resolved, orgDefault: racedClient };
 
   try {
     const dcrAuthMethod = toSupportedTokenEndpointAuthMethod(auth.token_endpoint_auth_method);
@@ -699,7 +711,7 @@ async function registerAutoProvisionedClient(
             authKey,
             clientId: winner.client_id,
           });
-          return { ...resolved, orgClients: [winner] };
+          return { ...resolved, orgDefault: winner };
         }
       }
       throw insertErr;
@@ -710,7 +722,7 @@ async function registerAutoProvisionedClient(
       clientId: registration.clientId,
       ...(issuer ? { issuer } : {}),
     });
-    return { ...resolved, orgClients: [client] };
+    return { ...resolved, orgDefault: client };
   } catch (err) {
     if (err instanceof DynamicClientRegistrationError) {
       logger.warn("auto-DCR: dynamic client registration failed", {

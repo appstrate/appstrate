@@ -141,6 +141,7 @@ import {
   connectSessionSchema,
   connectSubmitSchema,
   setDefaultClientSchema,
+  setOrgDefaultClientSchema,
   discoverIntegrationSchema,
   connectionIdBodySchema,
 } from "../routes/integrations.ts";
@@ -747,7 +748,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "PUT",
     path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client",
-    jsonSchema: toJsonSchema(setDefaultClientSchema),
+    jsonSchema: toJsonSchema(setOrgDefaultClientSchema),
     description: "Select the org-level default OAuth client for an integration auth",
   },
   {

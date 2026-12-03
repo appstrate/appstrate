@@ -307,7 +307,15 @@ export const connectSubmitSchema = z
 
 export const setDefaultClientSchema = z
   .object({
-    // The client to make default: a `client_ref` of `GET .../auths/:authKey/clients`.
+    // The client the space makes its default: a `client_ref` of `GET .../auths/:authKey/clients`;
+    // `null` drops the choice, the space inherits the organization's default.
+    client_ref: z.uuid().nullable(),
+  })
+  .strict();
+
+export const setOrgDefaultClientSchema = z
+  .object({
+    // The organization's default: a `client_ref` of `GET /api/org-integrations/.../clients`.
     client_ref: z.uuid(),
   })
   .strict();
@@ -542,6 +550,12 @@ function assertOAuthClientRowId(clientId: string): string {
   return clientId;
 }
 
+/** The client list envelope: the clients, and the default a connect uses. */
+async function clientList(scope: SpaceScope | OrgScope, packageId: string, authKey: string) {
+  const { clients, default: effective } = await listIntegrationClients(scope, packageId, authKey);
+  return { ...listResponse(clients), default: effective };
+}
+
 /**
  * The OAuth client handlers of one tier, registered on the same paths by this
  * router (space) and `routes/org-integrations.ts` (org); the audit row's
@@ -551,6 +565,7 @@ function assertOAuthClientRowId(clientId: string): string {
 export function oauthClientHandlers(
   scopeOf: (c: Context<AppEnv>) => SpaceScope | OrgScope,
   packageIdOf: (c: Context<AppEnv>) => string,
+  defaultBody: typeof setDefaultClientSchema | typeof setOrgDefaultClientSchema,
 ) {
   return {
     async list(c: Context<AppEnv>) {
@@ -559,21 +574,21 @@ export function oauthClientHandlers(
       const scope = scopeOf(c);
       // 404 an unknown integration/auth rather than list nothing (the org tier's service does).
       if ("spaceId" in scope) await readIntegrationAuth(scope, packageId, authKey);
-      return c.json(listResponse(await listIntegrationClients(scope, packageId, authKey)));
+      return c.json(await clientList(scope, packageId, authKey));
     },
 
     async setDefault(c: Context<AppEnv>) {
       const packageId = packageIdOf(c);
       const authKey = c.req.param("authKey")!;
       const scope = scopeOf(c);
-      const body = await readJsonBody(c, setDefaultClientSchema);
+      const body = await readJsonBody(c, defaultBody);
       await setDefaultIntegrationClient(scope, packageId, authKey, body.client_ref);
       await recordAuditFromContext(c, {
         action: "integration.default_client.set",
         resourceType: "integration",
         resourceId: `${packageId}#${authKey}`,
       });
-      return c.json(listResponse(await listIntegrationClients(scope, packageId, authKey)));
+      return c.json(await clientList(scope, packageId, authKey));
     },
 
     async create(c: Context<AppEnv>) {
@@ -1333,7 +1348,11 @@ export function createIntegrationsRouter() {
   // The space's OAuth clients plus the org default it inherits; new
   // connections always use the default — there is no per-connect picker.
   // Deleting a client deletes the connections it minted.
-  const clients = oauthClientHandlers(getSpaceScope, (c) => c.req.param("packageId")!);
+  const clients = oauthClientHandlers(
+    getSpaceScope,
+    (c) => c.req.param("packageId")!,
+    setDefaultClientSchema,
+  );
   const configure = requirePermission("integrations", "configure");
   router.get(
     "/:packageId{@[^/]+/[^/]+}/auths/:authKey/clients",

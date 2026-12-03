@@ -100,6 +100,7 @@ interface Descriptor {
   source: string;
   client_id: string;
   is_default: boolean;
+  default_in_space_ids?: string[];
 }
 
 const ORG_BASE = "/api/org-integrations/@myorg/gmail";
@@ -285,6 +286,79 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
     });
     expect(deleted.status).toBe(403);
     expect(await db.select().from(integrationOauthClients)).toHaveLength(1);
+  });
+
+  const putDefault = (base: string, headers: Record<string, string>, clientRef: string | null) =>
+    app.request(`${base}/auths/google/default-client`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ client_ref: clientRef }),
+    });
+
+  it("a space chooses an org client; the org list names the choosing space, and null inherits again", async () => {
+    const a = await createOrgClient("org-a");
+    const b = await createOrgClient("org-b");
+
+    const chosen = await putDefault(SPACE_BASE, spaceJson, b);
+    expect(chosen.status).toBe(200);
+    const envelope = (await chosen.json()) as {
+      data: Descriptor[];
+      default: { client_ref: string; inherited: boolean };
+    };
+    expect(envelope.default).toEqual({ client_ref: b, inherited: false });
+    expect(envelope.data.filter((c) => c.is_default).map((c) => c.client_ref)).toEqual([b]);
+    // The org default itself did not move; the org list says who chose what.
+    const orgList = await listOrg();
+    expect(orgList.find((c) => c.client_ref === a)).toMatchObject({
+      is_default: true,
+      default_in_space_ids: [],
+    });
+    expect(orgList.find((c) => c.client_ref === b)).toMatchObject({
+      is_default: false,
+      default_in_space_ids: [ctx.defaultSpaceId],
+    });
+    const connect = await app.request(`${SPACE_BASE}/auths/google/connect/oauth2`, {
+      method: "POST",
+      headers: spaceJson,
+      body: "{}",
+    });
+    expect(
+      new URL(((await connect.json()) as { auth_url: string }).auth_url).searchParams.get(
+        "client_id",
+      ),
+    ).toBe("org-b");
+
+    const inherit = await putDefault(SPACE_BASE, spaceJson, null);
+    expect(inherit.status).toBe(200);
+    expect(((await inherit.json()) as { default: unknown }).default).toEqual({
+      client_ref: a,
+      inherited: true,
+    });
+    expect((await listOrg()).every((c) => c.default_in_space_ids!.length === 0)).toBe(true);
+  });
+
+  it("the org default cannot be cleared: null is a 400 on the org route", async () => {
+    await createOrgClient("org-a");
+    expect((await putDefault(ORG_BASE, json, null)).status).toBe(400);
+  });
+
+  it("refuses deleting the org default while other org clients exist (409 default_client_in_use)", async () => {
+    const a = await createOrgClient("org-a");
+    const b = await createOrgClient("org-b");
+    const blocked = await app.request(`${ORG_BASE}/oauth-clients/${a}`, {
+      method: "DELETE",
+      headers: orgOnlyHeaders(ctx),
+    });
+    expect(blocked.status).toBe(409);
+    expect(((await blocked.json()) as { code: string }).code).toBe("default_client_in_use");
+    expect((await putDefault(ORG_BASE, json, b)).status).toBe(200);
+    for (const id of [a, b]) {
+      const res = await app.request(`${ORG_BASE}/oauth-clients/${id}`, {
+        method: "DELETE",
+        headers: orgOnlyHeaders(ctx),
+      });
+      expect(res.status).toBe(204);
+    }
   });
 
   it("a space with no client of its own lists and connects with the org client", async () => {

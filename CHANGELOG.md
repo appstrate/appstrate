@@ -8,12 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Operators
 
-Upgrading applies drizzle `0122` and needs two data scripts the boot waits for (`PENDING_DATA_SCRIPTS`), so the platform must stay stopped until they have run. A stored manifest that still carries `default_scopes`, or a connection still pinned to a `SYSTEM_INTEGRATIONS` client id and not flagged, makes the release refuse to boot. In order, each script as a dry run first, then `--apply` (`scripts/migration/README.md`):
+Upgrading applies drizzle `0122` and `0123` and needs three data scripts the boot waits for (`PENDING_DATA_SCRIPTS`), so the platform must stay stopped until they have run. A stored manifest that still carries `default_scopes`, or a connection still pinned to a `SYSTEM_INTEGRATIONS` client id and not flagged, makes the release refuse to boot. In order, each script as a dry run first, then `--apply` (`scripts/migration/README.md`):
 
 1. Drain the runs, stop the platform, take a `pg_dump` and verify it.
 2. Run `0063-rename-default-scopes.ts`, which renames `default_scopes` to `required_scopes` in every stored organization integration manifest, drafts and published versions.
 3. Apply the migrations (`0122`), then run `0064-flag-system-client-connections.ts`, which flags for reconnection every connection minted by a `SYSTEM_INTEGRATIONS` client (#2505).
-4. Start the platform.
+4. Apply the migrations (`0123`), then run `0065-explicit-oauth-client-defaults.ts`, which writes every OAuth client default down: a space's choice in its own table, an org's default as its flag.
+5. Start the platform.
 
 - **BREAKING (operators)**: `SYSTEM_INTEGRATIONS` no longer activates anything. An integration it names is inactive in every space that holds no row for it, like any other catalog integration; a space that had switched it on or off explicitly keeps its choice. To have one active in every space of an organization, an owner or admin offers it "on by default". Before upgrading, list the spaces that relied on the default: they lose the integration until someone activates it (#2505).
 - **BREAKING (operators)**: every `SYSTEM_INTEGRATIONS` entry must declare at least one client. An entry without `clients` (it used to mean "active by default, client provisioned by DCR") aborts boot, with a message naming the entry: remove it.

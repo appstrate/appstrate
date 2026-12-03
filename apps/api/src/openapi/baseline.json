@@ -9540,7 +9540,7 @@
         "operationId": "deleteIntegrationOAuthClient",
         "tags": ["Integrations"],
         "summary": "Delete a custom OAuth client",
-        "description": "Deletes one of this space's custom clients by id (an org-level client id is a 404 here), with the connections it minted. If it was the default, the cascade re-resolves (the org default) with no auto-promotion. Refused with 409 `connection_pinned` while an admin pin or an org default (enforced or soft) names one of the connections it minted; a member pin does not block it. Each deleted connection is dropped from its owner's member pins (a pin left empty is removed) and from its owner's schedules' `connection_overrides` (a schedule whose set for an integration is left empty is disabled); another member's pin keeps the id, and that member's next run fails with `pinned_connection_unavailable`. Another actor's enabled schedules naming a deleted connection are disabled (`disabled_reason: connection_deleted`), their overrides kept. A member pin the delete empties is removed in the delete's transaction, which disables (`disabled_reason: connection_deleted`) its owner's enabled schedules on that pin's agent, in its space, whose fired version uses the integration and whose set nothing else names; their jobs are removed once it commits. Requires `integrations:configure`, which is never granted to an API key.",
+        "description": "Deletes one of this space's custom clients by id (an org-level client id is a 404 here), with the connections it minted. If it was the space's chosen default, the space inherits the org default again. Refused with 409 `connection_pinned` while an admin pin or an org default (enforced or soft) names one of the connections it minted; a member pin does not block it. Each deleted connection is dropped from its owner's member pins (a pin left empty is removed) and from its owner's schedules' `connection_overrides` (a schedule whose set for an integration is left empty is disabled); another member's pin keeps the id, and that member's next run fails with `pinned_connection_unavailable`. Another actor's enabled schedules naming a deleted connection are disabled (`disabled_reason: connection_deleted`), their overrides kept. A member pin the delete empties is removed in the delete's transaction, which disables (`disabled_reason: connection_deleted`) its owner's enabled schedules on that pin's agent, in its space, whose fired version uses the integration and whose set nothing else names; their jobs are removed once it commits. Requires `integrations:configure`, which is never granted to an API key.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -9753,7 +9753,7 @@
         "operationId": "listIntegrationClients",
         "tags": ["Integrations"],
         "summary": "List the OAuth clients registered for an integration auth",
-        "description": "Returns this space's own clients (`space`, oldest first) plus the ONE default it inherits, the org default (`org`). Other org clients are not listed: a space either uses its own clients or inherits the org's choice. `is_default` marks the client new connections use (no per-connect picker). Secrets are never returned. Org-level clients are managed on `/api/org-integrations`.",
+        "description": "Returns every client usable in this space: its own (`space`, oldest first) and the organization's (`org`). `is_default` marks the space's effective default: its own choice or, with none, the organization default it inherits; `default` repeats it with whether it is inherited (`null` when there is no default). Secrets are never returned. Org-level clients are managed on `/api/org-integrations`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -9797,7 +9797,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["object", "data", "hasMore"],
+                  "required": ["object", "data", "hasMore", "default"],
                   "properties": {
                     "object": {
                       "type": "string",
@@ -9805,6 +9805,21 @@
                     },
                     "hasMore": {
                       "type": "boolean"
+                    },
+                    "default": {
+                      "type": ["object", "null"],
+                      "description": "The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`).",
+                      "required": ["client_ref", "inherited"],
+                      "properties": {
+                        "client_ref": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "inherited": {
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false
                     },
                     "data": {
                       "type": "array",
@@ -9847,7 +9862,14 @@
                           },
                           "is_default": {
                             "type": "boolean",
-                            "description": "True for the client that mints new connections at the listed tier, chosen among the manual clients. Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default."
+                            "description": "True for the client a connect uses by default at the listed tier: on a space list the space's effective default (its own choice, else the inherited organization default), on an organization list the organization default. Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default."
+                          },
+                          "default_in_space_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Organization list only: the ids of the spaces that explicitly chose this client as their default. A space inheriting the organization default is not listed."
                           },
                           "auto_provisioned": {
                             "type": "boolean"
@@ -9890,7 +9912,7 @@
         "operationId": "setDefaultIntegrationClient",
         "tags": ["Integrations"],
         "summary": "Set the default OAuth client for an integration auth",
-        "description": "Choose which client mints NEW connections when none is picked explicitly (the model-provider `setDefaultModel` analogue). Selecting one of the space's own clients flags it default; selecting the default the space inherits (the org default) un-flags the space's clients so the space inherits it again. Any other `client_ref` is a 400. Existing connections are bound to the client that minted them and are unaffected. Returns the refreshed clients list. Requires `integrations:configure`, which is never granted to an API key.",
+        "description": "Choose which client mints NEW connections in this space (the model-provider `setDefaultModel` analogue): one of the space's own clients or one of the organization's. `client_ref: null` drops the choice and the space inherits the organization default again. Any `client_ref` not usable in the space is a 400. Existing connections are bound to the client that minted them and are unaffected. Returns the refreshed clients list. Requires `integrations:configure`, which is never granted to an API key.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -9928,9 +9950,9 @@
                 "required": ["client_ref"],
                 "properties": {
                   "client_ref": {
-                    "type": "string",
+                    "type": ["string", "null"],
                     "format": "uuid",
-                    "description": "Client to make default — a `client_ref` from GET .../clients."
+                    "description": "The space's default client — a `client_ref` from GET .../clients, a space client or an organization client. `null` drops the space's choice: it inherits the organization default."
                   }
                 },
                 "additionalProperties": false
@@ -9953,7 +9975,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["object", "data", "hasMore"],
+                  "required": ["object", "data", "hasMore", "default"],
                   "properties": {
                     "object": {
                       "type": "string",
@@ -9961,6 +9983,21 @@
                     },
                     "hasMore": {
                       "type": "boolean"
+                    },
+                    "default": {
+                      "type": ["object", "null"],
+                      "description": "The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`).",
+                      "required": ["client_ref", "inherited"],
+                      "properties": {
+                        "client_ref": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "inherited": {
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false
                     },
                     "data": {
                       "type": "array",
@@ -10003,7 +10040,14 @@
                           },
                           "is_default": {
                             "type": "boolean",
-                            "description": "True for the client that mints new connections at the listed tier, chosen among the manual clients. Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default."
+                            "description": "True for the client a connect uses by default at the listed tier: on a space list the space's effective default (its own choice, else the inherited organization default), on an organization list the organization default. Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default."
+                          },
+                          "default_in_space_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Organization list only: the ids of the spaces that explicitly chose this client as their default. A space inheriting the organization default is not listed."
                           },
                           "auto_provisioned": {
                             "type": "boolean"
@@ -10325,7 +10369,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
-            "description": "Insufficient permissions. oauth2 declaring `connect.login`: the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); one whose secret cannot be decrypted is `forbidden`."
+            "description": "Insufficient permissions. oauth2 declaring `connect.login`: the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); clients registered but none chosen as the default (in the space or, for an org-level reconnect, the organization) is `oauth_client_default_missing`; one whose secret cannot be decrypted is `forbidden`."
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -10522,7 +10566,7 @@
             "$ref": "#/components/responses/ValidationError"
           },
           "403": {
-            "description": "Insufficient permissions, or the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); one whose secret cannot be decrypted is `forbidden`.",
+            "description": "Insufficient permissions, or the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); clients registered but none chosen as the default (in the space or, for an org-level reconnect, the organization) is `oauth_client_default_missing`; one whose secret cannot be decrypted is `forbidden`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11100,7 +11144,7 @@
             "description": "Invalid body, CSRF token, credentials or variables. oauth2: any other 400 refusal of the flow is `connection_not_ready`, with a generic detail. A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent. The page session survives and the form can be submitted again, unless an oauth2 `connect.login` token request was sent (a `login_rejected` from the token endpoint, a refusal after it)."
           },
           "403": {
-            "description": "oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. oauth2 declaring `connect.login`: the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); one whose secret cannot be decrypted is `forbidden`.",
+            "description": "oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. oauth2 declaring `connect.login`: the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); clients registered but none chosen as the default (in the space or, for an org-level reconnect, the organization) is `oauth_client_default_missing`; one whose secret cannot be decrypted is `forbidden`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13132,7 +13176,7 @@
         },
         "tags": ["Integrations"],
         "summary": "List the org-level OAuth clients of an integration auth",
-        "description": "Returns the org's own clients (`org`, oldest first): an org inherits none. `is_default` marks the org-tier default. Secrets are never returned. Only oauth2 auths whose client is not auto-provisioned (client metadata document or DCR) are listed here — the org's machine client of an auto-provisioned auth is not chosen by an admin; any other auth is a 400. Requires `org-integrations:configure`, which is never granted to an API key.",
+        "description": "Returns the org's own clients (`org`, oldest first): an org inherits none. `is_default` marks the org default; `default_in_space_ids` names, per client, the spaces that explicitly chose it. Secrets are never returned. Only oauth2 auths whose client is not auto-provisioned (client metadata document or DCR) are listed here — the org's machine client of an auto-provisioned auth is not chosen by an admin; any other auth is a 400. Requires `org-integrations:configure`, which is never granted to an API key.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -13169,7 +13213,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["object", "data", "hasMore"],
+                  "required": ["object", "data", "hasMore", "default"],
                   "properties": {
                     "object": {
                       "type": "string",
@@ -13177,6 +13221,21 @@
                     },
                     "hasMore": {
                       "type": "boolean"
+                    },
+                    "default": {
+                      "type": ["object", "null"],
+                      "description": "The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`).",
+                      "required": ["client_ref", "inherited"],
+                      "properties": {
+                        "client_ref": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "inherited": {
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false
                     },
                     "data": {
                       "type": "array",
@@ -13219,7 +13278,14 @@
                           },
                           "is_default": {
                             "type": "boolean",
-                            "description": "True for the client that mints new connections at the listed tier, chosen among the manual clients. Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default."
+                            "description": "True for the client a connect uses by default at the listed tier: on a space list the space's effective default (its own choice, else the inherited organization default), on an organization list the organization default. Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default."
+                          },
+                          "default_in_space_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Organization list only: the ids of the spaces that explicitly chose this client as their default. A space inheriting the organization default is not listed."
                           },
                           "auto_provisioned": {
                             "type": "boolean"
@@ -13268,7 +13334,7 @@
         },
         "tags": ["Integrations"],
         "summary": "Set the org-level default OAuth client of an integration auth",
-        "description": "Selecting an org client flags it default for every space that has not flagged one of its own. Any other `client_ref` is a 400. Returns the refreshed org clients list. Requires `org-integrations:configure`, which is never granted to an API key.",
+        "description": "Selecting an org client flags it the org default, which every space that has not chosen its own default inherits. The default cannot be cleared. Any other `client_ref` is a 400. Returns the refreshed org clients list. Requires `org-integrations:configure`, which is never granted to an API key.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -13301,7 +13367,7 @@
                   "client_ref": {
                     "type": "string",
                     "format": "uuid",
-                    "description": "Client to make default — a `client_ref` from GET .../clients."
+                    "description": "The organization default — a `client_ref` from GET .../clients."
                   }
                 },
                 "additionalProperties": false
@@ -13324,7 +13390,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["object", "data", "hasMore"],
+                  "required": ["object", "data", "hasMore", "default"],
                   "properties": {
                     "object": {
                       "type": "string",
@@ -13332,6 +13398,21 @@
                     },
                     "hasMore": {
                       "type": "boolean"
+                    },
+                    "default": {
+                      "type": ["object", "null"],
+                      "description": "The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`).",
+                      "required": ["client_ref", "inherited"],
+                      "properties": {
+                        "client_ref": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "inherited": {
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false
                     },
                     "data": {
                       "type": "array",
@@ -13374,7 +13455,14 @@
                           },
                           "is_default": {
                             "type": "boolean",
-                            "description": "True for the client that mints new connections at the listed tier, chosen among the manual clients. Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default."
+                            "description": "True for the client a connect uses by default at the listed tier: on a space list the space's effective default (its own choice, else the inherited organization default), on an organization list the organization default. Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default."
+                          },
+                          "default_in_space_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Organization list only: the ids of the spaces that explicitly chose this client as their default. A space inheriting the organization default is not listed."
                           },
                           "auto_provisioned": {
                             "type": "boolean"
@@ -13771,7 +13859,7 @@
         },
         "tags": ["Integrations"],
         "summary": "Delete an org-level OAuth client",
-        "description": "Deletes one org-level client by id (a space client id is a 404 here), with every connection it minted in any space of the org. Refused with 409 `connection_pinned` while an admin pin or an org default (enforced or soft) names one of them. A member pin the delete empties is removed in the delete's transaction, which disables (`disabled_reason: connection_deleted`) its owner's enabled schedules on that pin's agent, in its space, whose fired version uses the integration and whose set nothing else names; their jobs are removed once it commits. Requires `org-integrations:configure`, which is never granted to an API key.",
+        "description": "Deletes one org-level client by id (a space client id is a 404 here), with every connection it minted in any space of the org; a space that chose it as its default inherits the org default again. Refused with 409 `default_client_in_use` while it is the org default and other org clients exist (deleting the last one is allowed), and with 409 `connection_pinned` while an admin pin or an org default (enforced or soft) names one of them. A member pin the delete empties is removed in the delete's transaction, which disables (`disabled_reason: connection_deleted`) its owner's enabled schedules on that pin's agent, in its space, whose fired version uses the integration and whose set nothing else names; their jobs are removed once it commits. Requires `org-integrations:configure`, which is never granted to an API key.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -13812,7 +13900,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "A connection the client minted is named by an admin pin or an org default",
+            "description": "`default_client_in_use`: the client is the org default and other org clients exist. `connection_pinned`: a connection the client minted is named by an admin pin or an org default",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"

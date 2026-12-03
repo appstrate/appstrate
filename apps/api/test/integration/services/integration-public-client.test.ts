@@ -17,7 +17,7 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage } from "../../helpers/seed.ts";
-import { integrationOauthClients } from "@appstrate/db/schema";
+import { integrationOauthClients, integrationSpaceDefaultClients } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import {
   createIntegrationOAuthClient,
@@ -119,9 +119,15 @@ describe("public OAuth client is declared, not inferred", () => {
         authKey: AUTH_KEY,
         clientId,
         clientSecretEncrypted: "v1.notarealkid.bm90LWEtcmVhbC1jaXBoZXJ0ZXh0",
-        isDefault: true,
       })
       .returning({ id: integrationOauthClients.id });
+    await db.insert(integrationSpaceDefaultClients).values({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      integrationId: INTEGRATION,
+      authKey: AUTH_KEY,
+      clientId: row!.id,
+    });
     return row!.id;
   }
 
@@ -449,7 +455,7 @@ describe("public OAuth client is declared, not inferred", () => {
   // not the decrypt result, so the projection keeps the two apart.
   it("never reports an unreadable ciphertext as a public client", async () => {
     const id = await seedUnreadableRow();
-    const clients = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY);
+    const { clients } = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY);
     const custom = clients.find((c) => c.client_ref === id);
     expect(custom?.token_endpoint_auth_method).toBeNull();
     expect(custom?.has_client_secret).toBe(true);
@@ -461,7 +467,7 @@ describe("public OAuth client is declared, not inferred", () => {
       clientSecret: "",
       tokenEndpointAuthMethod: "none",
     });
-    const clients = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY);
+    const { clients } = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY);
     const custom = clients.find((c) => c.source === "space");
     expect(custom?.token_endpoint_auth_method).toBe("none");
     // The checkbox reads the declaration; `has_client_secret` alone could not

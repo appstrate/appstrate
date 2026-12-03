@@ -291,7 +291,6 @@ describe("realtime — connection_update channel (actor + tenant filter)", () =>
       authKey: "primary",
       clientId: "byo-app",
       clientSecretEncrypted: "x",
-      isDefault: true,
     });
     const send = mock((_e: RealtimeEvent) => {});
     trackSubscriber("sub-own-client");

@@ -1710,6 +1710,7 @@ Rollback: restore the `pg_dump`; merged models are deleted.
 | 0062 | not yet             | every model connection and organization model joined to a model configuration, duplicates merged, `personal_model_credentials` removed (#2451) — **run after drizzle `0119`, BEFORE the app starts** (boot guard); dry run by default                                                                                                                                                                                                                                                                                                                                                                                                                                                        | per-organization report; `--apply` exits 1 unless none is left. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 0063 | not yet             | `auths.<key>.default_scopes` renamed to `required_scopes` in the draft and the published manifests of every organization integration (#2499) — **run BEFORE the app starts** (boot guard); dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                                                                                                            | the dry run lists the rows per store; a second `--apply` rewrites none. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | 0064 | not yet             | connections pinned to a `SYSTEM_INTEGRATIONS` client id flagged `needs_reconnection` (cause `unrefreshable`): a platform client is used through the row that adopts it, so that id names no client any more (#2505) — **run after drizzle `0122` and BEFORE the app starts**: the release refuses to boot while one is unflagged; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                              | each connection printed with its integration and the platform client id, in one transaction rolled back on a dry run; a second `--apply` writes nothing. Count them on a replica before the release and record the number here                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 0065 | not yet             | every OAuth client default made explicit: flagged space clients and the old oldest-client fallbacks become rows of `integration_space_default_clients`, an org tier with manual clients and none flagged flags its oldest, space flags are cleared — **run after drizzle `0123` and BEFORE the app starts**: the release refuses to boot while one is pending; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                 |
 
 ## Detail — `default_scopes` becomes `required_scopes` (script `0063`)
 
@@ -1773,3 +1774,27 @@ Rollback: restore the backup. Without one, before starting the previous release,
 adopted since (`integration_oauth_clients` rows with a `system_client_ref`: that release would read
 them as clients with an empty `client_id`) and set `needs_reconnection` back to `false` (cause and
 date to NULL) on the listed ids.
+
+## Detail — OAuth client defaults become explicit (script `0065`, drizzle `0123`)
+
+**Run after drizzle `0123` has applied, before the platform serves: the release refuses to boot
+while a default is still implicit (the `0065` entry of `PENDING_DATA_SCRIPTS`).** A default used to
+be a flag on a client row with a fallback to the oldest manual client when none was flagged. The
+release reads an org default from its flag alone and a space's default from its own row of
+`integration_space_default_clients`; a space with no row inherits the org default.
+
+`0065` writes down what the old rules produced, in one transaction, dry run by default (every row
+is printed), `--apply` commits, a second `--apply` writes nothing:
+
+- every flagged space client becomes a space choice;
+- a space with manual clients of its own, none flagged, whose org flags none for that auth, chooses
+  its oldest one. Only while no space has chosen anything yet: after the release, a space without a
+  choice inherits on purpose and the fallback is never recomputed;
+- an org tier with manual clients and none flagged flags its oldest manual client;
+- every space row's flag is cleared. An auto-provisioned client is never a default.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0065-explicit-oauth-client-defaults.ts [--apply]`;
+under PGlite, the database named and the app stopped (`lib/database-target.ts`).
+
+Rollback: restore the backup. The previous release ignores the new table; before starting it, set
+`is_default` on the client each space chose (the rows of `integration_space_default_clients`).

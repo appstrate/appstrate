@@ -28,7 +28,12 @@ import {
 } from "../../helpers/auth.ts";
 import { seedOrgOffer, seedPackage, seedSpace } from "../../helpers/seed.ts";
 import { expectProblem } from "../../helpers/assertions.ts";
-import { auditEvents, integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
+import {
+  auditEvents,
+  integrationConnections,
+  integrationOauthClients,
+  integrationSpaceDefaultClients,
+} from "@appstrate/db/schema";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import {
   initSystemIntegrations,
@@ -200,8 +205,16 @@ describe("platform OAuth client adoption", () => {
           systemClientRef: SYS,
           clientId: "",
           clientSecretEncrypted: "",
-          isDefault: true,
+          // An org row carries the org default flag; a space's default is its own choice row.
+          isDefault: tier === "org",
         });
+        if (tier === "space") {
+          const [choice] = await db
+            .select()
+            .from(integrationSpaceDefaultClients)
+            .where(eq(integrationSpaceDefaultClients.spaceId, ctx.defaultSpaceId));
+          expect(choice?.clientId).toBe(body.id);
+        }
 
         const listed = await list("space");
         expect(listed).toEqual([
@@ -241,10 +254,20 @@ describe("platform OAuth client adoption", () => {
     );
 
     it("a second adoption in the same tier is not the default", async () => {
-      const first = await adopt("space", SYS);
-      const second = await adopt("space", SYS_2);
+      const first = await adopt("org", SYS);
+      const second = await adopt("org", SYS_2);
       expect((await rowOf(first))!.isDefault).toBe(true);
       expect((await rowOf(second))!.isDefault).toBe(false);
+    });
+
+    it("a second adoption in a space does not replace the space's choice", async () => {
+      const first = await adopt("space", SYS);
+      await adopt("space", SYS_2);
+      const choices = await db
+        .select()
+        .from(integrationSpaceDefaultClients)
+        .where(eq(integrationSpaceDefaultClients.spaceId, ctx.defaultSpaceId));
+      expect(choices.map((c) => c.clientId)).toEqual([first]);
     });
   });
 

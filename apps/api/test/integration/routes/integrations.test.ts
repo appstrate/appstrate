@@ -37,6 +37,7 @@ import {
   integrationConnectionShares,
   integrationConnections,
   integrationOauthClients,
+  integrationSpaceDefaultClients,
   integrationPins,
   packages,
   spacePackages,
@@ -1268,27 +1269,44 @@ describe("OAuth client CRUD", () => {
     expect(clients.find((c) => c.is_default)?.client_ref).toBe(a.id);
   });
 
-  it("deleting the default custom client falls back to no custom default", async () => {
+  it("deleting the client the space chose returns it to inheriting: no promotion of the other", async () => {
     const a = await createClient("client-a", "sa");
     await createClient("client-b", "sb");
-    // `a` is the default; delete it.
+    // `a` is the space's choice; delete it.
     const del = await app.request(`/api/integrations/@myorg/gmail/oauth-clients/${a.id}`, {
       method: "DELETE",
       headers: authHeaders(ctx),
     });
     expect(del.status).toBe(204);
-    // No auto-promotion — the remaining custom is NOT silently made default.
     const clients = await listClients();
-    const customs = clients.filter((c) => c.source === "space");
-    expect(customs).toHaveLength(1);
-    // With no flagged default, the list still surfaces a
-    // default (first custom as connectable fallback) — but no row carries the
-    // is_default DB flag, so a fresh delete didn't promote anyone.
+    expect(clients.filter((c) => c.source === "space")).toHaveLength(1);
+    // The org holds no default: the space has none, and the remaining client is not promoted.
+    expect(clients.some((c) => c.is_default)).toBe(false);
     const rows = await db
       .select()
-      .from(integrationOauthClients)
-      .where(eq(integrationOauthClients.integrationId, "@myorg/gmail"));
-    expect(rows.filter((r) => r.isDefault)).toHaveLength(0);
+      .from(integrationSpaceDefaultClients)
+      .where(eq(integrationSpaceDefaultClients.integrationId, "@myorg/gmail"));
+    expect(rows).toHaveLength(0);
+  });
+
+  it("lists the default envelope, and PUT default-client with null drops the space's choice", async () => {
+    const a = await createClient("client-a", "sa");
+    const listEnvelope = async () => {
+      const res = await app.request("/api/integrations/@myorg/gmail/auths/google/clients", {
+        headers: authHeaders(ctx),
+      });
+      return ((await res.json()) as { default: { client_ref: string; inherited: boolean } | null })
+        .default;
+    };
+    expect(await listEnvelope()).toEqual({ client_ref: a.id, inherited: false });
+    const res = await app.request("/api/integrations/@myorg/gmail/auths/google/default-client", {
+      method: "PUT",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ client_ref: null }),
+    });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { default: unknown }).default).toBeNull();
+    expect(await listEnvelope()).toBeNull();
   });
 
   // ─── "Public client" is a declaration, never an inference ────────────────
