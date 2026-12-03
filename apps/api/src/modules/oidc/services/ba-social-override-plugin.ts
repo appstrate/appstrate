@@ -41,7 +41,8 @@
  * Refusals, for a destination naming a `level=space` client:
  *  - a provider BA registers but the space has no readable
  *    `space_social_providers` row for (absent, undecryptable, or a provider
- *    only the instance can configure): `social_provider_not_configured` —
+ *    only the instance can configure, such as Microsoft):
+ *    `social_provider_not_configured` —
  *    a JSON 403 on the outbound leg, a redirect to the transaction's error
  *    page on the callback (the space's configuration went away mid-flow, or
  *    the state was replayed on another provider's callback). A provider BA

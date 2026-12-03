@@ -283,12 +283,22 @@ describe("OIDC per-space social auth — providers the space has not configured"
     GOOGLE_CLIENT_SECRET: "instance-google-secret",
     GITHUB_CLIENT_ID: "instance-github-id",
     GITHUB_CLIENT_SECRET: "instance-github-secret",
+    MICROSOFT_CLIENT_ID: "instance-microsoft-id",
+    MICROSOFT_CLIENT_SECRET: "instance-microsoft-secret",
   });
 
   beforeEach(async () => {
     await truncateAll();
     _resetClientCache();
     _clearSocialCacheForTesting();
+  });
+
+  it("refuses Microsoft, which only the instance can configure, on a space flow", async () => {
+    const { clientId } = await setupSpaceClient({ google: true, github: true });
+    await expectRefusal(await signInSocial("microsoft", authorizeURL(clientId)), NOT_CONFIGURED);
+    // The instance's Microsoft app still serves the dashboard.
+    const platform = await signInSocial("microsoft", "/");
+    expect(platform.status).toBe(200);
   });
 
   it("refuses a sign-in headed for a space client, sent without its cookie", async () => {
