@@ -3,8 +3,8 @@
 /**
  * « Choisir les modèles » of a configuration. The list is `ModelChoiceList`; this owns the footer,
  * the write (`useApplyModelChoice`) and the refusals it can name. A listing that asks the endpoint
- * (`discover`) goes through the configuration's organization key, or, with none, a key typed here
- * for the one request.
+ * (`discover`) goes through the key the caller just connected (`keyId`), else the configuration's
+ * organization key, or, with neither, a key typed here for the one request.
  *
  * The dialog opens once: its body alone changes (waiting, then the list). Swapping the `Modal`
  * itself would replay its backdrop and zoom.
@@ -39,8 +39,8 @@ interface ChoiceBodyProps {
   config: ModelConfigInfo;
   provider: ProviderRegistryEntry;
   existing: OrgModelInfo[];
-  /** The configuration's usable organization API key, which a detection asks with. */
-  orgKeyId: string | null;
+  /** The key a detection asks with: the one just connected, else the organization's usable key. */
+  discoverKeyId: string | null;
   tickNew: boolean;
   onClose: () => void;
   /** After a save; without it a save closes the dialog. */
@@ -52,7 +52,7 @@ function ChoiceBody({
   config,
   provider,
   existing,
-  orgKeyId,
+  discoverKeyId,
   tickNew,
   onClose,
   onSaved,
@@ -60,9 +60,9 @@ function ChoiceBody({
 }: ChoiceBodyProps) {
   const { t } = useTranslation(["settings", "common"]);
   const [inlineKey, setInlineKey] = useState("");
-  const asksKey = modelSource(provider) === "discover" && orgKeyId === null;
-  const discoverWith: DiscoverWith | null = orgKeyId
-    ? { credentialId: orgKeyId }
+  const asksKey = modelSource(provider) === "discover" && discoverKeyId === null;
+  const discoverWith: DiscoverWith | null = discoverKeyId
+    ? { credentialId: discoverKeyId }
     : inlineKey.trim()
       ? { inlineApiKey: inlineKey, configId: config.id }
       : null;
@@ -176,12 +176,18 @@ function ChoiceFooter({
  */
 export function ModelChoiceDialog({
   config,
+  keyId = null,
   tickNew = false,
   onClose,
   onSaved,
   onAdvanced,
 }: {
   config: ModelConfigInfo;
+  /**
+   * A key just connected to this configuration (the add flow's connect step): the listing asks
+   * with it, whoever owns it, without waiting for the connections list to show it.
+   */
+  keyId?: string | null;
   tickNew?: boolean;
   /** Cancel, Escape, the close button: nothing was saved. */
   onClose: () => void;
@@ -222,7 +228,7 @@ export function ModelChoiceDialog({
           config={config}
           provider={provider}
           existing={modelsOfConfig(models, config.id)}
-          orgKeyId={orgKey?.id ?? null}
+          discoverKeyId={keyId ?? orgKey?.id ?? null}
           tickNew={tickNew}
           onClose={onClose}
           onSaved={onSaved}

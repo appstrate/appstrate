@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Ajouter une configuration »: the service and who provides it, then its models, then a
- * connection on that side. Every step can be left (« À connecter » is a valid state). The created
- * configuration is held here, not read back from the list, so the next step never waits on a refetch.
+ * « Ajouter une configuration »: the service and who provides it, then a connection on that side,
+ * then its models. Connecting first lets a gateway's listing ask with the key just typed, instead
+ * of a second key field. Leaving the connect step goes on to the models (« À connecter » is a valid
+ * state); leaving the models ends the flow. The created configuration is held here, not read back
+ * from the list, so the next step never waits on a refetch.
  */
 
 import { useState } from "react";
@@ -20,8 +22,9 @@ import { AddModelConfigDialog } from "./model-config-dialogs";
 
 type Step =
   | { at: "service" }
-  | { at: "models"; config: ModelConfigInfo }
-  | { at: "connect"; config: ModelConfigInfo; choices: ConnectChoice[] };
+  | { at: "connect"; config: ModelConfigInfo; choices: ConnectChoice[] }
+  /** `keyId`: the key the connect step just made, which a listing asks with. */
+  | { at: "models"; config: ModelConfigInfo; keyId: string | null };
 
 export function AddConfigFlow({
   onClose,
@@ -57,44 +60,37 @@ export function AddConfigFlow({
         onClose={onClose}
         onCreated={(created) => {
           onFocus?.(created.id);
-          setStep({ at: "models", config: created });
-        }}
-      />
-    );
-  }
-
-  if (step.at === "models") {
-    const { config } = step;
-    return (
-      <ModelChoiceDialog
-        config={config}
-        tickNew
-        onClose={onClose}
-        onSaved={() => {
           const choices = connectChoices(
-            config,
-            registry ?? [],
+            created,
+            registry,
             {
               org: can("model-provider-credentials:write"),
               personal: can("model-provider-credentials:connect"),
             },
             [],
           );
-          const unconnected =
-            config.provided_by === "organization"
-              ? config.org_connection === "none"
-              : config.own_connection === "none";
-          if (choices.length > 0 && unconnected) setStep({ at: "connect", config, choices });
-          else onClose();
+          setStep(
+            choices.length > 0
+              ? { at: "connect", config: created, choices }
+              : { at: "models", config: created, keyId: null },
+          );
         }}
       />
     );
   }
 
-  return (
-    <CredentialFormModal
-      target={{ kind: "create", config: step.config, choices: step.choices }}
-      onClose={onClose}
-    />
-  );
+  if (step.at === "connect") {
+    const { config } = step;
+    return (
+      <CredentialFormModal
+        target={{ kind: "create", config, choices: step.choices }}
+        onClose={() => setStep({ at: "models", config, keyId: null })}
+        onConnected={(made) =>
+          setStep({ at: "models", config, keyId: made.authMode === "api_key" ? made.id : null })
+        }
+      />
+    );
+  }
+
+  return <ModelChoiceDialog config={step.config} keyId={step.keyId} tickNew onClose={onClose} />;
 }

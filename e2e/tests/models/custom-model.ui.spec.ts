@@ -4,7 +4,8 @@
  * Adding a gateway configuration and its models from org settings → Modèles, against a mock
  * endpoint this spec serves itself: an OpenAI-shaped listing (`GET <baseUrl>/models`, Bearer) and
  * an Anthropic-shaped one (`GET <baseUrl>/v1/models`, `x-api-key`). A new configuration detects
- * with a key typed for that one request; a saved one with its own. The mock is a loopback
+ * with the key its connect step just saved, or, that step left, a key typed for the one request;
+ * a saved one with its own. The mock is a loopback
  * `node:http` server, which `playwright.config.ts` allows via `EGRESS_ALLOW_INTERNAL_HOSTS`.
  *
  * @tags @smoke
@@ -15,13 +16,14 @@ import { test, expect } from "../../fixtures/browser.fixture.ts";
 import {
   SAVE,
   addConfiguration,
-  connectDialog,
+  connectWithKey,
   listConnections,
   listModels,
   modelChoiceDialog,
   modelRow,
   openConfigRow,
   seedGateway,
+  skipConnect,
 } from "../../helpers/models.ts";
 import type { Locator, Page } from "@playwright/test";
 
@@ -94,10 +96,10 @@ test.afterAll(async () => {
 });
 
 /**
- * Open « Ajouter une configuration » on the custom-endpoint path and land on the model list with
- * `apiKey` typed in its one-request key field. Defaults: the OpenAI-shaped mock with its good key.
- * The API shape is always picked explicitly (the pre-selected entry is whichever the registry
- * lists first).
+ * Open « Ajouter une configuration » on the custom-endpoint path, connect `apiKey` as the
+ * organization's key and land on the model list, which detects with it (no key field). Defaults:
+ * the OpenAI-shaped mock with its good key. The API shape is always picked explicitly (the
+ * pre-selected entry is whichever the registry lists first).
  */
 async function openCustomEndpointList(
   page: Page,
@@ -107,8 +109,9 @@ async function openCustomEndpointList(
     apiType = OPENAI_TYPE,
   }: { baseUrl?: string; apiKey?: string; apiType?: string } = {},
 ): Promise<Locator> {
-  const dialog = await addConfiguration(page, CUSTOM_ENDPOINT, { apiType, baseUrl });
-  await dialog.locator("#model-choice-key").fill(apiKey);
+  await addConfiguration(page, CUSTOM_ENDPOINT, { apiType, baseUrl });
+  const dialog = await connectWithKey(page, apiKey);
+  await expect(dialog.locator("#model-choice-key")).toHaveCount(0);
   return dialog;
 }
 
@@ -154,15 +157,14 @@ async function detect(dialog: Locator, count: number): Promise<void> {
   ).toBeVisible();
 }
 
-/** Save the model list of a new configuration; the flow goes on to its key. */
-async function saveNewList(page: Page, dialog: Locator): Promise<void> {
+/** Save the model list of a new configuration, its last step. */
+async function saveNewList(dialog: Locator): Promise<void> {
   await dialog.getByRole("button", { name: SAVE, exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(connectDialog(page)).toBeVisible();
 }
 
 test.describe("Custom endpoint model — UI", () => {
-  test("discovers an OpenAI-shaped endpoint's models, saves them all in one batch, then the key", async ({
+  test("connects the key, discovers an OpenAI-shaped endpoint's models with it, saves them all in one batch", async ({
     authedPage: page,
     apiClient,
   }) => {
@@ -173,12 +175,7 @@ test.describe("Custom endpoint model — UI", () => {
     await expect(dialog.getByRole("checkbox", { name: "Tout sélectionner" })).toBeChecked();
     await expect(modelRow(dialog, CATALOG_MODEL)).toBeChecked();
     await expect(modelRow(dialog, SERVED_MODEL)).toBeChecked();
-    await saveNewList(page, dialog);
-
-    const connect = connectDialog(page);
-    await connect.locator("#pk-apiKey").fill(GOOD_KEY);
-    await connect.getByRole("button", { name: SAVE, exact: true }).click();
-    await expect(connect).toBeHidden();
+    await saveNewList(dialog);
 
     const models = await listModels(apiClient);
     expect(models.find((m) => m.modelId === CATALOG_MODEL)).toBeDefined();
@@ -239,7 +236,7 @@ test.describe("Custom endpoint model — UI", () => {
       }
     });
     await modelRow(dialog, REFUSED_MODEL).uncheck();
-    await saveNewList(page, dialog);
+    await saveNewList(dialog);
 
     expect(applied.map((body) => body.add.map((entry) => entry.modelId))).toEqual([
       [ADDABLE_MODEL],
@@ -276,6 +273,28 @@ test.describe("Custom endpoint model — UI", () => {
     await expect(dialog.getByText("Clé refusée par le endpoint.")).toBeVisible();
   });
 
+  test("left unconnected, detects with a key typed for the one request", async ({
+    authedPage: page,
+    apiClient,
+  }) => {
+    await addConfiguration(page, CUSTOM_ENDPOINT, {
+      apiType: OPENAI_TYPE,
+      baseUrl: `${mockOrigin}/v1`,
+    });
+    const dialog = await skipConnect(page);
+    await dialog.locator("#model-choice-key").fill("e2e-wrong-key");
+
+    await dialog.getByRole("button", { name: "Détecter les modèles" }).click();
+    await expect(dialog.getByText("Clé refusée par le endpoint.")).toBeVisible();
+    await dialog.locator("#model-choice-key").fill(GOOD_KEY);
+    await detect(dialog, 2);
+    await saveNewList(dialog);
+    // The typed key served the one listing and was never saved.
+    const created = (await listModels(apiClient)).find((m) => m.modelId === SERVED_MODEL);
+    const keys = await listConnections(apiClient);
+    expect(keys.filter((k) => k.config_id === created!.config_id)).toHaveLength(0);
+  });
+
   // An endpoint that publishes no listing gets its models by typing their ids: the last line of
   // the list, « Ajouter un identifiant de modèle », opens the model form's manual fields, and the
   // id typed joins the list, ticked. Nothing is detected here: the endpoint is never asked.
@@ -287,7 +306,7 @@ test.describe("Custom endpoint model — UI", () => {
 
     await addTypedModel(dialog, "llama3", { contextWindow: "32768", image: true });
     await expect(modelRow(dialog, "llama3")).toBeChecked();
-    await saveNewList(page, dialog);
+    await saveNewList(dialog);
 
     const created = (await listModels(apiClient)).find((m) => m.modelId === "llama3");
     // No name typed: the server names the row after the id. The limits are the operator's own.
@@ -330,7 +349,7 @@ test.describe("Custom endpoint model — UI", () => {
 
     await detect(dialog, 1);
     await expect(modelRow(dialog, ANTHROPIC_MODEL)).toBeChecked();
-    await saveNewList(page, dialog);
+    await saveNewList(dialog);
 
     const created = (await listModels(apiClient)).find((m) => m.modelId === ANTHROPIC_MODEL);
     expect(created).toMatchObject({

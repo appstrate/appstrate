@@ -22,10 +22,9 @@ import {
   SAVE,
   addConfiguration,
   configRow,
-  connectDialog,
+  connectWithKey,
   listModels,
   modelRow,
-  pickConnectMode,
   tickOnly,
 } from "../../helpers/models.ts";
 import type { APIResponse, Locator, Page } from "@playwright/test";
@@ -67,23 +66,21 @@ async function catalogEntry(apiClient: {
   return entry!;
 }
 
-/** Add the configuration with exactly {@link MODEL_ID}, then its organization key. */
+/** Add the configuration with its organization key, then exactly {@link MODEL_ID}. */
 async function addConfigWithOneModel(page: Page): Promise<void> {
-  const dialog = await addConfiguration(page, PROVIDER);
+  const dialog = await connectKey(page);
   await tickOnly(dialog, MODEL_ID);
   await dialog.getByRole("button", { name: SAVE, exact: true }).click();
   await expect(dialog).toBeHidden();
-  await connectKey(page);
 }
 
-/** The flow's last step: the organization's key (Anthropic also takes a subscription), typed and saved. */
-async function connectKey(page: Page): Promise<void> {
-  const dialog = connectDialog(page);
-  await expect(dialog).toBeVisible();
-  await pickConnectMode(dialog, /^Clé API/);
-  await dialog.getByPlaceholder("sk-...").fill("sk-e2e");
-  await dialog.getByRole("button", { name: SAVE, exact: true }).click();
-  await expect(dialog).toBeHidden();
+/**
+ * Add the configuration and answer its connect step with an organization key (Anthropic also takes
+ * a subscription, so the step asks which); resolves to its model list.
+ */
+async function connectKey(page: Page): Promise<Locator> {
+  await addConfiguration(page, PROVIDER);
+  return connectWithKey(page, "sk-e2e", /^Clé API/);
 }
 
 /** From the configuration's row, open its model list, then the saved model's « Réglages avancés ». */
@@ -101,8 +98,8 @@ test.describe("Catalogued model — UI", () => {
     apiClient,
   }) => {
     const { label } = await catalogEntry(apiClient);
-    // The catalog is free to read: the list is there with no key typed, nothing to detect.
-    const dialog = await addConfiguration(page, PROVIDER);
+    // The catalog is free to read: the list is there with nothing to detect.
+    const dialog = await connectKey(page);
 
     await expect(modelRow(dialog, MODEL_ID)).toBeVisible();
     await expect(modelRow(dialog, OTHER_MODEL_ID)).toHaveCount(1);
@@ -116,7 +113,6 @@ test.describe("Catalogued model — UI", () => {
     await tickOnly(dialog, MODEL_ID);
     await dialog.getByRole("button", { name: SAVE, exact: true }).click();
     await expect(dialog).toBeHidden();
-    await connectKey(page);
 
     await expect(configRow(page, PROVIDER).getByText(label).first()).toBeVisible();
 

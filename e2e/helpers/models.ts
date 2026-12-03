@@ -5,8 +5,9 @@
  * configurations, shared by the specs that add configurations and models.
  *
  * The flow is three dialogs in a row: the service (and a gateway's API type and base URL), then
- * « Choisir les modèles de « … » », then « Connecter « … » », the organization's key. The
- * configuration is written by the first, the models by the second, the key by the third.
+ * « Connecter « … » », the organization's connection, then « Choisir les modèles de « … » ». The
+ * configuration is written by the first, the connection by the second, the models by the third,
+ * whose listing asks with the key the second just saved.
  */
 
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -23,7 +24,7 @@ export const SAVE = "Enregistrer";
 
 /**
  * Open Settings › Models, then « Ajouter une configuration », pick the service (and, for a
- * gateway, answer its endpoint), and go on; resolves to « Choisir les modèles ».
+ * gateway, answer its endpoint), and go on; resolves to « Connecter « … » ».
  */
 export async function addConfiguration(
   page: Page,
@@ -48,7 +49,34 @@ export async function addConfiguration(
   }
   await dialog.getByRole("button", { name: NEXT, exact: true }).click();
   await expect(dialog).toBeHidden();
-  return modelChoiceDialog(page);
+  const connect = connectDialog(page);
+  await expect(connect).toBeVisible();
+  return connect;
+}
+
+/**
+ * The connect step of a new configuration, answered with an organization key (`mode` first when
+ * the configuration also takes a subscription); resolves to « Choisir les modèles ».
+ */
+export async function connectWithKey(page: Page, apiKey: string, mode?: RegExp): Promise<Locator> {
+  const connect = connectDialog(page);
+  if (mode) await pickConnectMode(connect, mode);
+  await connect.locator("#pk-apiKey").fill(apiKey);
+  await connect.getByRole("button", { name: SAVE, exact: true }).click();
+  await expect(connect).toBeHidden();
+  const list = modelChoiceDialog(page);
+  await expect(list).toBeVisible();
+  return list;
+}
+
+/** Leave the connect step of a new configuration unanswered; resolves to « Choisir les modèles ». */
+export async function skipConnect(page: Page): Promise<Locator> {
+  const connect = connectDialog(page);
+  await connect.getByRole("button", { name: "Annuler", exact: true }).click();
+  await expect(connect).toBeHidden();
+  const list = modelChoiceDialog(page);
+  await expect(list).toBeVisible();
+  return list;
 }
 
 /** « Choisir les modèles de « … » », whichever configuration it is for. */
@@ -56,7 +84,7 @@ export function modelChoiceDialog(page: Page): Locator {
   return page.getByRole("dialog", { name: /^Choisir les modèles de « / });
 }
 
-/** « Connecter « … » », the step that follows the models of a new configuration. */
+/** « Connecter « … » », the step that follows the service of a new configuration. */
 export function connectDialog(page: Page): Locator {
   return page.getByRole("dialog", { name: /^Connecter « / });
 }
