@@ -140,6 +140,9 @@ const listingOf =
       not_ready?: Record<string, unknown>[];
       unlisted?: Record<string, unknown>[];
       truncated_catalogs?: Record<string, unknown>[];
+      unreachable?: Record<string, unknown>[];
+      pending_approval?: Record<string, unknown>[];
+      unpublished?: string[];
     } = {},
   ) =>
   () =>
@@ -167,6 +170,9 @@ const listingOf =
       unlisted: rest.unlisted ?? [],
       truncated_catalogs: rest.truncated_catalogs ?? [],
       uncached: [],
+      unreachable: rest.unreachable ?? [],
+      pending_approval: rest.pending_approval ?? [],
+      unpublished: rest.unpublished ?? [],
     });
 
 function makeTools(
@@ -1685,6 +1691,44 @@ describe("search — what an integration_tool search says it leaves out", () => 
     const payload = await search({ integration: "@acme/empty" }, { listing: listingOf([]) });
     expect(payload).toMatchObject({ total: 0, items: [] });
     expect(payload.note).toContain("@acme/empty offers you no tool");
+  });
+
+  it("says why the integration it filters on offers nothing, when the listing knows", async () => {
+    const id = "@acme/empty";
+    const cases: [NonNullable<Parameters<typeof listingOf>[1]>, string][] = [
+      [
+        { unreachable: [{ integration_package_id: id, listing_failure: "upstream_unreachable" }] },
+        "`unreachable` lists the remote integrations whose server did not answer the listing",
+      ],
+      [
+        { pending_approval: [{ integration_package_id: id, tools: 3 }] },
+        "`pending_approval` lists the remote integrations whose server lists tools",
+      ],
+      [{ unpublished: [id] }, "`unpublished` names the integrations active in a space searched"],
+    ];
+    for (const [rest, note] of cases) {
+      const payload = await search({ integration: id }, { listing: listingOf([], rest) });
+      expect(payload).toMatchObject({ total: 0, items: [], ...rest });
+      expect(payload.note).toContain(note);
+      expect(payload.note).not.toContain("offers you no tool");
+    }
+  });
+
+  it("keeps those reasons to the integrations the search relates to", async () => {
+    const payload = await search(
+      { query: "docs" },
+      {
+        listing: listingOf([], {
+          unreachable: [
+            { integration_package_id: "@acme/docs" },
+            { integration_package_id: "@acme/mail" },
+          ],
+          unpublished: ["@acme/mail"],
+        }),
+      },
+    );
+    expect(payload.unreachable).toEqual([{ integration_package_id: "@acme/docs" }]);
+    expect("unpublished" in payload).toBe(false);
   });
 
   it("lists a remote integration whose server the platform refused to list, with that refusal", async () => {

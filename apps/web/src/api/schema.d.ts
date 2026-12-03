@@ -13213,6 +13213,20 @@ export interface operations {
                         }[];
                         /** @description With `catalogs=cached`: the remote integrations whose catalog the cache did not hold, listed by their declared tools. Empty otherwise. */
                         uncached: string[];
+                        /** @description The remote integrations whose server did not answer the listing: only the tools their manifest declares are listed (`catalog_unreadable`), none when it declares none. A refusal of the proxy is an entry of `unlisted` instead, and a cold catalog under `catalogs=cached` one of `uncached`. Empty when `name` is given. */
+                        unreachable: {
+                            integration_package_id: string;
+                            /** @description Why, when known: the proxy's problem code (`upstream_unreachable`, `upstream_unresolvable`, …) or `timeout`. */
+                            listing_failure?: string;
+                        }[];
+                        /** @description The remote integrations whose server lists tools the space has yet to approve: an undeclared tool of an integration that does not set `allow_undeclared_tools`, or one whose listed definition no approval covers. They are not in `tools`. Hidden tools, the platform's own and those the space blocked are not counted. Empty when `name` is given. */
+                        pending_approval: {
+                            integration_package_id: string;
+                            /** @description How many such tools the server lists. */
+                            tools: number;
+                        }[];
+                        /** @description The integrations active in the space (the one `integration_package_id` names, when given) with no published version that resolves: a call outside a run reaches none of their tools. Sorted by id. Empty when `name` is given. */
+                        unpublished: string[];
                     };
                 };
             };

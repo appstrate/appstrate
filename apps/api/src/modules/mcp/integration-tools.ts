@@ -188,7 +188,10 @@ export const INTEGRATION_TOOLS_DESCRIPTION =
   "credential is sent, journaled as its call); otherwise, an `integration` included, remote " +
   "catalogs are read from the cache alone, a cold one's tools are listed by name only " +
   "(`catalog_unreadable: true`); such an integration is named in `uncached` when it relates to the " +
-  "query, otherwise counted in `note`.";
+  "query, otherwise counted in `note`. An integration that offers no tool says why when it " +
+  "relates to the query: `unreachable` (its server did not answer the listing), " +
+  "`pending_approval` (its server lists tools the space has yet to approve) or `unpublished` " +
+  "(it has no published version).";
 
 /** A listed entry, and the spaces of an org-wide call it is listed in (none when pinned). */
 type Merged<T> = T & { granted_in?: string[] };
@@ -200,8 +203,8 @@ const isReadable = (tool: CallableTool) => !(tool.kind === "remote" && tool.cata
  * The listings of the spaces of an org-wide call, or the one of a pinned connection, as one: a
  * tool listed in several spaces once, under `granted_in`, with the union of its connection ids
  * and missing scopes and the readable descriptor if any space read it; a connection, `not_ready`
- * or `unlisted` entry the same in several spaces once, under `granted_in`; an uncached integration
- * once, under the spaces that report it. Each truncated catalog keeps its space and count.
+ * `unlisted`, `unreachable` or `pending_approval` entry the same in several spaces once, under
+ * `granted_in`; an uncached or unpublished integration once, under the spaces that report it. Each truncated catalog keeps its space and count.
  * A space whose listing was refused is reported apart; all refused answers the first.
  */
 async function readAcrossSpaces(
@@ -230,6 +233,9 @@ async function readAcrossSpaces(
     not_ready: new Map<string, Merged<CallableListing["not_ready"][number]>>(),
     unlisted: new Map<string, Merged<CallableListing["unlisted"][number]>>(),
     uncached: new Map<string, Merged<{ integration_package_id: string }>>(),
+    unreachable: new Map<string, Merged<CallableListing["unreachable"][number]>>(),
+    pending_approval: new Map<string, Merged<CallableListing["pending_approval"][number]>>(),
+    unpublished: new Map<string, Merged<{ integration_package_id: string }>>(),
   };
   const add = <T extends object>(into: Map<string, Merged<T>>, entry: T, space?: McpSpace) => {
     const key = JSON.stringify(entry);
@@ -267,6 +273,10 @@ async function readAcrossSpaces(
     }
     for (const name of read.uncached)
       add(entries.uncached, { integration_package_id: name }, space);
+    for (const entry of read.unreachable) add(entries.unreachable, entry, space);
+    for (const entry of read.pending_approval) add(entries.pending_approval, entry, space);
+    for (const name of read.unpublished)
+      add(entries.unpublished, { integration_package_id: name }, space);
   }
   return {
     tools: [...tools.values()],
@@ -276,6 +286,9 @@ async function readAcrossSpaces(
     unlisted: [...entries.unlisted.values()],
     truncated_catalogs: truncatedCatalogs,
     uncached: [...entries.uncached.values()],
+    unreachable: [...entries.unreachable.values()],
+    pending_approval: [...entries.pending_approval.values()],
+    unpublished: [...entries.unpublished.values()],
     refusedSpaces: refused,
   };
 }
@@ -328,6 +341,16 @@ export async function searchIntegrationTools(
       shown.some((tool) => tool.integration_package_id === e.integration_package_id),
   );
   const connectionsShown = read.connections.filter((c) => reached.has(c.connection_id));
+  // Why an integration the search relates to offers fewer tools than its server holds, or none.
+  const related = <T extends { integration_package_id: string }>(entries: readonly T[]) =>
+    entries.filter(
+      (e) =>
+        about(e.integration_package_id) ||
+        shown.some((tool) => tool.integration_package_id === e.integration_package_id),
+    );
+  const unreachableShown = related(read.unreachable);
+  const pendingShown = related(read.pending_approval);
+  const unpublishedShown = related(read.unpublished);
   const notes: string[] = [];
   if (notReadyShown.length > 0) {
     notes.push(
@@ -341,6 +364,27 @@ export async function searchIntegrationTools(
     notes.push(
       "`unlisted` lists the remote integrations whose server the platform refused to list, " +
         "with that `refusal`.",
+    );
+  }
+  if (unreachableShown.length > 0) {
+    notes.push(
+      "`unreachable` lists the remote integrations whose server did not answer the listing " +
+        "(`listing_failure` when the cause is known): only the tools their manifest declares are " +
+        "listed, none when it declares none. Its tools exist only on that server: say it could " +
+        "not be reached rather than that it offers no tool.",
+    );
+  }
+  if (pendingShown.length > 0) {
+    notes.push(
+      "`pending_approval` lists the remote integrations whose server lists tools (`tools`: how " +
+        "many) the space has yet to approve: none is offered until someone who configures the " +
+        "space's integrations reviews them in the integration's settings.",
+    );
+  }
+  if (unpublishedShown.length > 0) {
+    notes.push(
+      "`unpublished` names the integrations active in a space searched that have no published " +
+        "version: none of their tools is called outside a run until one is published.",
     );
   }
   if (matches.length > shown.length) {
@@ -373,7 +417,10 @@ export async function searchIntegrationTools(
     integration !== undefined &&
     matches.length === 0 &&
     notReadyShown.length === 0 &&
-    unlistedShown.length === 0
+    unlistedShown.length === 0 &&
+    unreachableShown.length === 0 &&
+    pendingShown.length === 0 &&
+    unpublishedShown.length === 0
   ) {
     notes.push(
       tokens.length > 0
@@ -391,6 +438,11 @@ export async function searchIntegrationTools(
       ...(uncachedShown.length > 0
         ? { uncached: uncachedShown.map((e) => e.integration_package_id) }
         : {}),
+      ...(unreachableShown.length > 0 ? { unreachable: unreachableShown } : {}),
+      ...(pendingShown.length > 0 ? { pending_approval: pendingShown } : {}),
+      ...(unpublishedShown.length > 0
+        ? { unpublished: unpublishedShown.map((e) => e.integration_package_id) }
+        : {}),
       ...unsearched(read.refusedSpaces),
       ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
     },
@@ -401,6 +453,9 @@ export async function searchIntegrationTools(
       unlistedShown,
       truncatedShown,
       uncachedShown,
+      unreachableShown,
+      pendingShown,
+      unpublishedShown,
     ),
     subjects: integrationSubjects(
       read.integrations,

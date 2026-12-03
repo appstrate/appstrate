@@ -21,6 +21,7 @@ import { createCache } from "@appstrate/core/cache";
 import { getErrorMessage } from "@appstrate/core/errors";
 import {
   allowsUndeclaredTools,
+  hiddenToolNames,
   isUnauthenticatedIntegration,
   resolveIntegrationToolCatalog,
   type IntegrationManifest,
@@ -402,6 +403,12 @@ export interface RemoteToolCatalog {
   listingFailure?: string;
   /** How many tools were read when the server lists more; `null` when all were. */
   truncatedAt: number | null;
+  /**
+   * How many tools the server lists that are not offered until the space approves them: an
+   * undeclared tool of a closed catalog, or one whose listed definition no approval covers. Hidden,
+   * blocked and the platform's own tools are not counted. 0 when the server was not listed.
+   */
+  pendingApproval: number;
 }
 
 /**
@@ -505,10 +512,12 @@ export async function listRemoteTools(
       }
     }
   }
+  const policy =
+    input.policy ?? (await loadToolSpacePolicy(input.scope, input.integrationId, manifest));
   const offered = offeredRemoteToolNames(
     manifest,
     described?.tools.map(({ tool, fingerprint }) => ({ ...tool, fingerprint })),
-    input.policy ?? (await loadToolSpacePolicy(input.scope, input.integrationId, manifest)),
+    policy,
   );
   if (described === undefined) {
     return {
@@ -517,8 +526,14 @@ export async function listRemoteTools(
       listed: false,
       ...(listingFailure ? { listingFailure } : {}),
       truncatedAt: null,
+      pendingApproval: 0,
     };
   }
+  const withheld = new Set([
+    ...policy.blocks,
+    ...syntheticToolNames(manifest),
+    ...hiddenToolNames(manifest),
+  ]);
   return {
     tools: described.tools
       .filter(({ tool }) => offered.has(tool.name))
@@ -533,6 +548,9 @@ export async function listRemoteTools(
     connectionId,
     listed: true,
     truncatedAt: described.truncated ? described.tools.length : null,
+    pendingApproval: described.tools.filter(
+      ({ tool }) => !offered.has(tool.name) && !withheld.has(tool.name),
+    ).length,
   };
 }
 
