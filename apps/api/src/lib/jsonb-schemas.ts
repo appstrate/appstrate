@@ -36,7 +36,7 @@ export const scheduleInputSchema = z
   .superRefine(withByteCap(16 * KB));
 
 /**
- * `space_packages.input_settings` — the agent's editor-set input
+ * `input_settings` (`space_packages` and `org_package_settings`) — the agent's editor-set input
  * defaults (`values`) plus the input fields the editor froze (`locked`), as one
  * document. The wire pairs these as `values` / `locked_fields`; inside the
  * column the name `input_settings` already supplies the noun, so `locked` is

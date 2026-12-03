@@ -39,11 +39,7 @@ import { selectedApprovedTools } from "../services/integration-tool-policy.ts";
 import { callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { loadSchedule } from "../services/scheduler.ts";
 import { resolveAgentConnectionReadiness } from "../services/integration-pins-service.ts";
-import {
-  assertExplicitModelExists,
-  resolveModel,
-  validateGenerationOverride,
-} from "../services/org-models.ts";
+import { settleGenerationConfig } from "../services/org-models.ts";
 import {
   buildBundleForAgentExport,
   buildBundleFromAgentDraft,
@@ -66,10 +62,7 @@ import { toBundleApiError } from "../services/run-launcher/bundle-error-mapping.
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
-import {
-  modelGenerationSettingsSchema,
-  reconcileModelGenerationSettings,
-} from "@appstrate/core/model-generation";
+import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
 export const proxyIdSchema = z.object({ proxyId: z.string().nullable() }).strict();
 export const modelIdSchema = z
   .object({
@@ -474,8 +467,8 @@ export function createAgentsRouter() {
   );
 
   // GET /api/agents/:scope/:name/model — get agent model configuration.
-  // `agents:run` opens it too: this is where the launch form reads the model a
-  // run will resolve to, and the body carries no manifest and no prompt.
+  // `agents:run` opens it too: the launch form reads the space's and the
+  // organization's pick from it, and the body carries no manifest and no prompt.
   router.get(`/${SCOPED_PACKAGE_ROUTE}/model`, requireAgentRead, requireAgent(), async (c) => {
     const agent = c.get("package");
     return c.json(await modelWire(getSpaceScope(c), agent.id));
@@ -491,23 +484,16 @@ export function createAgentsRouter() {
       const scope = getSpaceScope(c);
       const data = await readJsonBody(c, modelIdSchema);
 
-      // Reject unknown/cross-org ids like run and schedule overrides do; null clears.
-      const current = (await getSpacePackageSettings(scope, agent.id)).own;
-      const explicitModel = await assertExplicitModelExists(scope.orgId, data.modelId);
-      const selectedModel =
-        explicitModel ?? (await resolveModel(scope.orgId, agent.id, data.modelId, null));
-      let generation = data.generation;
-      if (generation && Object.keys(generation).length > 0) {
-        generation = validateGenerationOverride(generation, selectedModel, "generation");
-      } else if (generation === undefined && current.generationConfig) {
-        // `modelId` is REQUIRED on this body, so "the model may have changed"
-        // — the precondition the other two routes spell out as
-        // `modelId !== undefined` — always holds here. See `spaces.ts`.
-        generation = reconcileModelGenerationSettings(
-          current.generationConfig,
-          selectedModel?.generation,
-        );
-      }
+      const { own, org } = await getSpacePackageSettings(scope, agent.id);
+      const generation = await settleGenerationConfig({
+        orgId: scope.orgId,
+        packageId: agent.id,
+        modelId: data.modelId,
+        generation: data.generation,
+        stored: own,
+        inheritedModelId: org.modelId,
+        param: "generation",
+      });
 
       await updateSpacePackage(scope, agent.id, {
         modelId: data.modelId,

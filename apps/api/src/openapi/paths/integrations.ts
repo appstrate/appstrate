@@ -971,9 +971,10 @@ const integrationDetailSchema = {
     // (GET detail, PATCH settings).
     active: { type: "boolean" },
     // Admin gate (`block_user_connections`): when `true`, only org admins
-    // may create personal connections. `false` when not activated. The EFFECTIVE flag: the
-    // organization's block OR the space's; `organization_blocks_user_connections` is the
-    // organization's half, which the space's own toggle cannot lift.
+    // may create personal connections. The EFFECTIVE flag: the organization's block OR the
+    // space's (a space with no row for the integration contributes `false`);
+    // `organization_blocks_user_connections` is the organization's half, which the space's own
+    // toggle cannot lift.
     block_user_connections: { type: "boolean" },
     organization_blocks_user_connections: { type: "boolean" },
     // The platform's own OAuth callback — what connect sends when the resolved

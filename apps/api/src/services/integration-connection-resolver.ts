@@ -1295,12 +1295,13 @@ async function loadPins(
 
 /**
  * Used at POST /api/integration-connections — refuses non-admin actors
- * when the (space, integration) row has block_user_connections=true.
+ * when the space's or the organization's settings of the integration set
+ * block_user_connections.
  * Surfaced as a permission check, not a resolution error, because it
  * fires *before* the connection exists. The predicate is the one
  * resolution applies ({@link userConnectionsBlocked}). `enabled` is
- * deliberately NOT required — a lock on a switched-off integration is
- * still the space's call.
+ * deliberately NOT required — a lock on a switched-off integration still
+ * holds.
  */
 export async function isUserConnectionCreationBlocked(
   spaceId: string,

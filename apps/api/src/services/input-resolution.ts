@@ -13,7 +13,9 @@
  * The API's layers, last one wins:
  *
  *   author default   (manifest `input.schema` JSON Schema `default` keyword)
- *     -> editor default   (`space_packages.input_settings.values`)
+ *     -> editor default   (`input_settings.values`, per field the space's
+ *                          `space_packages` row over the organization's
+ *                          `org_package_settings` row)
  *       -> the overlay   <- REFUSED on a locked field
  *
  * The top layer is the single `overlay`, and which source fills it is what

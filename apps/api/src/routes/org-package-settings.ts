@@ -19,7 +19,11 @@ import { db } from "@appstrate/db/client";
 import type { AppEnv } from "../types/index.ts";
 import { invalidRequest, notFound } from "../lib/errors.ts";
 import { getOrgScope } from "../lib/scope.ts";
-import { packageAccessSpaces, packageDetailSpaces } from "../lib/package-access.ts";
+import {
+  packageAccessSpaces,
+  packageDetailSpaces,
+  readerDefinitionSelector,
+} from "../lib/package-access.ts";
 import { requireAnyPermission } from "../middleware/require-permission.ts";
 import { recordAuditFromContext, auditDiff } from "../services/audit.ts";
 import {
@@ -30,12 +34,7 @@ import {
 } from "../services/org-package-settings.ts";
 import { settleGenerationConfig } from "../services/org-models.ts";
 import { getPackage } from "../services/package-catalog.ts";
-import { getLatestVersionId } from "../services/package-versions.ts";
-import {
-  resolveAgentRunManifest,
-  VERSION_SELECTOR_DRAFT,
-  VERSION_SELECTOR_PUBLISHED,
-} from "../services/agent-version-resolver.ts";
+import { resolveAgentRunManifest } from "../services/agent-version-resolver.ts";
 import { validateInputSettings } from "../services/input-resolution.ts";
 import { dropLockedFieldsFromSchedules } from "../services/scheduler.ts";
 import type { PackageSettingValues } from "../services/package-settings.ts";
@@ -142,32 +141,16 @@ async function respondSettings(
 }
 
 /**
- * The input document the write stores, validated as the space's `PUT …/input-settings` does
- * against the definition agents run for people who do not edit them: the latest published
- * version, the draft when nothing is published. `undefined` when the body names neither member.
+ * The input schema the organization's values are judged against, the one the space's `PUT
+ * …/input-settings` uses for people who do not edit the agent (`readerDefinitionSelector`).
  */
-async function validatedInputSettings(
-  orgId: string,
-  agentId: string,
-  body: OrgPackageSettingsPatch,
-  stored: PackageSettingValues,
-): Promise<{ values: Record<string, unknown>; locked: string[] } | undefined> {
-  if (body.values === undefined && body.locked_fields === undefined) return undefined;
+async function inputSchemaOf(orgId: string, agentId: string) {
   const loaded = await getPackage(agentId, orgId);
   if (!loaded) throw notFound(`Package '${agentId}' not found`);
-  const selector =
-    loaded.source === "system" || (await getLatestVersionId(agentId))
-      ? VERSION_SELECTOR_PUBLISHED
-      : VERSION_SELECTOR_DRAFT;
-  const { agent } = await resolveAgentRunManifest(loaded, selector);
-  const schema = asJSONSchemaObject(
+  const { agent } = await resolveAgentRunManifest(loaded, await readerDefinitionSelector(loaded));
+  return asJSONSchemaObject(
     agent.manifest.input?.schema ?? { type: "object" as const, properties: {} },
   );
-
-  const locked = body.locked_fields ?? stored.locked;
-  // Nothing but the organization's own values counts toward a lock here.
-  const values = validateInputSettings(schema, body.values ?? stored.values, locked);
-  return { values, locked };
 }
 
 export function createOrgPackageSettingsRouter() {
@@ -185,37 +168,48 @@ export function createOrgPackageSettingsRouter() {
     const body = await readJsonBody(c, orgPackageSettingsPatchSchema);
     assertFieldsApply(pkg.type, body);
 
-    const before = await getOrgPackageSettings(orgId, pkg.id);
+    // Model resolution reads on `db`, so it runs before the transaction (PGlite's one
+    // connection would deadlock inside it).
     const generationConfig = await settleGenerationConfig({
       orgId,
       packageId: pkg.id,
       modelId: body.modelId,
       generation: body.generation_config,
-      stored: { modelId: before.modelId, generationConfig: before.generationConfig },
+      stored: await getOrgPackageSettings(orgId, pkg.id),
+      inheritedModelId: null,
       param: "generation_config",
     });
-    const inputSettings =
-      pkg.type === "agent" ? await validatedInputSettings(orgId, pkg.id, body, before) : undefined;
+    const touchesInput = body.values !== undefined || body.locked_fields !== undefined;
+    const schema = pkg.type === "agent" && touchesInput ? await inputSchemaOf(orgId, pkg.id) : null;
 
     // Locking a field takes it out of every space's schedules in the same transaction: a schedule
     // that froze it would otherwise fail `locked_input_field` at every fire.
-    await db.transaction(async (tx) => {
-      await updateOrgPackageSettings(
-        orgId,
-        pkg.id,
-        {
-          ...(body.modelId !== undefined ? { modelId: body.modelId } : {}),
-          ...(generationConfig !== undefined ? { generationConfig } : {}),
-          ...(body.proxyId !== undefined ? { proxyId: body.proxyId } : {}),
-          ...(inputSettings ? { inputSettings } : {}),
-          ...(body.block_user_connections !== undefined
-            ? { blockUserConnections: body.block_user_connections }
-            : {}),
-        },
-        { tx },
-      );
-      if (inputSettings)
-        await dropLockedFieldsFromSchedules(tx, { orgId }, pkg.id, inputSettings.locked);
+    const before = await db.transaction(async (tx) => {
+      const before = await updateOrgPackageSettings(tx, orgId, pkg.id, (stored) => {
+        const locked = body.locked_fields ?? stored.locked;
+        return {
+          modelId: body.modelId,
+          generationConfig,
+          proxyId: body.proxyId,
+          blockUserConnections: body.block_user_connections,
+          // Nothing but the organization's own values counts toward a lock here.
+          inputSettings: schema
+            ? {
+                values: validateInputSettings(schema, body.values ?? stored.values, locked),
+                locked,
+              }
+            : undefined,
+        };
+      });
+      if (schema) {
+        await dropLockedFieldsFromSchedules(
+          tx,
+          { orgId },
+          pkg.id,
+          body.locked_fields ?? before.locked,
+        );
+      }
+      return before;
     });
 
     const after = await getOrgPackageSettings(orgId, pkg.id);
@@ -228,6 +222,7 @@ export function createOrgPackageSettingsRouter() {
       blockUserConnections: [before.blockUserConnections, after.blockUserConnections],
     });
     if (diff) {
+      // One door for both package types, so one `package.*` event, like `package.placement.updated`.
       await recordAuditFromContext(c, {
         action: "package.org_settings.updated",
         resourceType: "package",

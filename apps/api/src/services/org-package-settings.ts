@@ -11,20 +11,19 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { orgPackageSettings, packages, spacePackages, spaces } from "@appstrate/db/schema";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
-import { parseBody } from "../lib/errors.ts";
+import { notFound, parseBody } from "../lib/errors.ts";
 import { inputSettingsSchema } from "../lib/jsonb-schemas.ts";
-import type { Tx } from "../lib/db-helpers.ts";
-import type { OrgScope } from "../lib/scope.ts";
+import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { notEphemeralFilter, orgOrSystemFilter } from "../lib/package-helpers.ts";
-import { loadPlaceablePackage } from "./space-packages.ts";
 import { normalizePackageSettings, type PackageSettingValues } from "./package-settings.ts";
 
 /** The organization's own settings for a package, or defaults when it has none. */
 export async function getOrgPackageSettings(
   orgId: string,
   packageId: string,
+  executor: DbOrTx = db,
 ): Promise<PackageSettingValues> {
-  const [row] = await db
+  const [row] = await executor
     .select()
     .from(orgPackageSettings)
     .where(and(eq(orgPackageSettings.orgId, orgId), eq(orgPackageSettings.packageId, packageId)))
@@ -32,62 +31,63 @@ export async function getOrgPackageSettings(
   return normalizePackageSettings(row);
 }
 
-/**
- * Upsert the organization's row for a package. Same partial-update meaning as
- * `updateSpacePackage`: `undefined` leaves a setting as stored, `null` clears a
- * nullable one. 404 unless the package belongs to the organization or ships with
- * the deployment. `tx` joins the caller's transaction instead of opening one.
- */
-export async function updateOrgPackageSettings(
-  orgId: string,
-  packageId: string,
-  updates: {
-    inputSettings?: { values: Record<string, unknown>; locked: string[] };
-    modelId?: string | null;
-    generationConfig?: ModelGenerationSettings | null;
-    proxyId?: string | null;
-    blockUserConnections?: boolean;
-  },
-  opts?: { tx?: Tx },
-): Promise<void> {
-  // The column's byte cap is enforced here, the one write path, not in a route schema.
-  const inputSettings =
-    updates.inputSettings === undefined
-      ? undefined
-      : parseBody(inputSettingsSchema, updates.inputSettings, "input_settings");
-  const changes = {
-    ...(inputSettings !== undefined ? { inputSettings } : {}),
-    ...(updates.modelId !== undefined ? { modelId: updates.modelId } : {}),
-    ...(updates.generationConfig !== undefined
-      ? { generationConfig: updates.generationConfig }
-      : {}),
-    ...(updates.proxyId !== undefined ? { proxyId: updates.proxyId } : {}),
-    ...(updates.blockUserConnections !== undefined
-      ? { blockUserConnections: updates.blockUserConnections }
-      : {}),
-  };
-
-  const work = async (tx: Tx) => {
-    const scope: OrgScope = { orgId };
-    // `FOR SHARE`: a concurrent package deletion cannot slip between the check and the write.
-    await loadPlaceablePackage(tx, scope, packageId);
-    await tx
-      .insert(orgPackageSettings)
-      .values({ orgId, packageId, ...changes, updatedAt: new Date() })
-      .onConflictDoUpdate({
-        target: [orgPackageSettings.orgId, orgPackageSettings.packageId],
-        set: { ...changes, updatedAt: new Date() },
-      });
-  };
-  return opts?.tx ? work(opts.tx) : db.transaction(work);
+/** What a write of the organization's row sets: `undefined` leaves a setting as stored, `null` clears a nullable one. */
+interface OrgPackageSettingsChanges {
+  inputSettings?: { values: Record<string, unknown>; locked: string[] };
+  modelId?: string | null;
+  generationConfig?: ModelGenerationSettings | null;
+  proxyId?: string | null;
+  blockUserConnections?: boolean;
 }
 
-/** A package the organization may configure: its own or one shipped with the deployment. `null` otherwise. */
+/** A package the organization may configure: its own or one shipped with the deployment. */
+const configurablePackage = (orgId: string, packageId: string) =>
+  and(eq(packages.id, packageId), orgOrSystemFilter(orgId), notEphemeralFilter());
+
+/**
+ * Upsert the organization's row for a package, in the caller's transaction. The `packages` row
+ * is locked `FOR UPDATE` first (404 unless {@link configurablePackage}): writes of the same
+ * package's settings serialize, and the package cannot be deleted in between. `decide` gets the
+ * row as stored once the lock is held and returns the changes, so a member the write does not
+ * name is never written back from an earlier read. Returns the row as it was.
+ */
+export async function updateOrgPackageSettings(
+  tx: Tx,
+  orgId: string,
+  packageId: string,
+  decide: (before: PackageSettingValues) => OrgPackageSettingsChanges,
+): Promise<PackageSettingValues> {
+  const [pkg] = await tx
+    .select({ id: packages.id })
+    .from(packages)
+    .where(configurablePackage(orgId, packageId))
+    .limit(1)
+    .for("update");
+  if (!pkg) throw notFound(`Package '${packageId}' not found in this organization`);
+  const before = await getOrgPackageSettings(orgId, packageId, tx);
+  const changes = decide(before);
+  // The column's byte cap is enforced here, the one write path, not in a route schema.
+  const inputSettings =
+    changes.inputSettings &&
+    parseBody(inputSettingsSchema, changes.inputSettings, "input_settings");
+  // drizzle skips an `undefined` member in both `values` (column default) and `set`.
+  const row = { ...changes, inputSettings, updatedAt: new Date() };
+  await tx
+    .insert(orgPackageSettings)
+    .values({ orgId, packageId, ...row })
+    .onConflictDoUpdate({
+      target: [orgPackageSettings.orgId, orgPackageSettings.packageId],
+      set: row,
+    });
+  return before;
+}
+
+/** A package the organization may configure, or `null`. */
 export async function findOrgSettingsPackage(orgId: string, packageId: string) {
   const [pkg] = await db
     .select({ id: packages.id, type: packages.type, source: packages.source })
     .from(packages)
-    .where(and(eq(packages.id, packageId), orgOrSystemFilter(orgId), notEphemeralFilter()))
+    .where(configurablePackage(orgId, packageId))
     .limit(1);
   return pkg ?? null;
 }
@@ -106,9 +106,10 @@ export interface SpaceOverride {
 }
 
 /**
- * The spaces among `spaceIds` whose own `space_packages` row sets something the organization's
- * settings do not already say, one entry each. `spaceIds` is the caller's readable set: this
- * function judges nothing about who may see which space.
+ * The spaces among `spaceIds` whose own `space_packages` row sets a value of its own (even one
+ * equal to the organization's), one entry each; a lock the organization already holds is left
+ * out. `spaceIds` is the caller's readable set: this function judges nothing about who may see
+ * which space.
  */
 export async function listSpaceOverrides(
   orgId: string,

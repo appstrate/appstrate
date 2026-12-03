@@ -1652,11 +1652,11 @@ export function validateGenerationOverride(
 }
 
 /**
- * The generation settings a model/generation write stores, for a package placement (a space's
- * row, the organization's row): the caller's override validated against the model it will run
- * on, or, when the write changes the model and names no override, the stored settings reconciled
- * against the new model. `undefined` leaves them as stored. Shared by every merge-PATCH that
- * carries `modelId` and `generation_config`.
+ * The generation settings a model/generation write stores, for a package's settings row (a
+ * space's, the organization's): the caller's override validated against the model it will run
+ * on, or, when the write names the model and no override, the stored settings reconciled
+ * against that model. `undefined` leaves them as stored. Every write of a row's model or
+ * generation settings goes through it.
  */
 export async function settleGenerationConfig(opts: {
   orgId: string;
@@ -1666,12 +1666,18 @@ export async function settleGenerationConfig(opts: {
   generation: ModelGenerationSettings | null | undefined;
   /** What the row stores now; `null` when it has no row. */
   stored: { modelId: string | null; generationConfig: ModelGenerationSettings | null } | null;
+  /**
+   * The model the row runs on when it names none: the organization's for a space's row
+   * (`package-settings.ts`), `null` for the organization's own.
+   */
+  inheritedModelId: string | null;
   /** The wire field the override arrived on, named by the refusal. */
   param: string;
 }): Promise<ModelGenerationSettings | null | undefined> {
   const { orgId, packageId, modelId, generation, stored } = opts;
   if (modelId === undefined && generation === undefined) return undefined;
-  const effectiveModelId = modelId !== undefined ? modelId : (stored?.modelId ?? null);
+  const effectiveModelId =
+    (modelId !== undefined ? modelId : (stored?.modelId ?? null)) ?? opts.inheritedModelId;
   const explicitModel =
     modelId !== undefined ? await assertExplicitModelExists(orgId, modelId) : null;
   const selectedModel =

@@ -3483,7 +3483,7 @@ export interface paths {
         head?: never;
         /**
          * Update the organization's settings of a package
-         * @description Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. The fields use the names of the space's own doors: for an agent `modelId` and `generation_config` (as `PATCH /api/spaces/{id}/packages/{scope}/{name}`), `proxyId`, `values` and `locked_fields` (as `PUT /api/agents/{scope}/{name}/input-settings`, each replacing its own member whole); for an integration `block_user_connections`. A field of the other type is a 400 naming it. `generation_config` is validated against the selected model, and reconciled against a new one when `modelId` changes and it is absent. Input values are validated against the input schema of the latest published version (the draft when nothing is published) with `required` dropped; locking a required field with neither an author default nor an organization value is a 400 `locked_required_field_empty`. Locking a field removes it from the schedules of every space of the organization in the same transaction. Audited as `package.org_settings.updated` when something changed. The package must belong to the organization or ship with the deployment (404 otherwise). An agent requires `org-agents:configure`, an integration `org-integrations:configure`; neither is ever granted to an API key, and a skill has no organization settings (404).
+         * @description Partial update: each field named is replaced whole, an absent field is left unchanged, `null` clears a nullable one. The fields use the names of the space's own doors: for an agent `modelId` and `generation_config` (as `PATCH /api/spaces/{id}/packages/{scope}/{name}`), `proxyId`, `values` and `locked_fields` (as `PUT /api/agents/{scope}/{name}/input-settings`); for an integration `block_user_connections`. A field of the other type is a 400 naming it. `generation_config` is validated against the selected model, and reconciled against a new one when `modelId` changes and it is absent. Input values are validated against the input schema of the latest published version (the draft when nothing is published) with `required` dropped; locking a required field with neither an author default nor an organization value is a 400 `locked_required_field_empty`. A lock stops callers from setting the field at launch in every space; it does NOT impose the organization's value, and a space may store its own value for a locked field. Locking a field removes it from the schedules of every space of the organization in the same transaction. Audited as `package.org_settings.updated` when something changed. The package must belong to the organization or ship with the deployment (404 otherwise). An agent requires `org-agents:configure`, an integration `org-integrations:configure`; neither is ever granted to an API key, and a skill has no organization settings (404).
          */
         patch: operations["updateOrgPackageSettings"];
         trace?: never;
@@ -6547,7 +6547,7 @@ export interface components {
                 schema: Record<string, never>;
                 /** @description The space's own document: what its editor edits and `PUT …/input-settings` replaces. */
                 own: components["schemas"]["AgentInputSettings"];
-                /** @description The organization's document for this agent, which every space inherits (`PATCH …/org-settings`). */
+                /** @description The organization's document for this agent, which every space inherits (`PATCH /api/org-packages/{scope}/{name}/settings`). */
                 organization: components["schemas"]["AgentInputSettings"];
                 file_constraints?: components["schemas"]["FileConstraintsMap"];
                 ui_hints?: components["schemas"]["UIHintsMap"];
@@ -7854,11 +7854,11 @@ export interface components {
             values: {
                 [key: string]: unknown;
             };
-            /** @description Agent only: input fields no caller may set at launch in any space; a space cannot unlock them, and its own value for one is the value its launches run with. */
+            /** @description Agent only: input fields no caller may set at launch, in every space. A lock does NOT impose the organization's value: a space may store its own value for a locked field, and its launches run with it. A space cannot unlock the field. */
             locked_fields: string[];
             /** @description Integration only: members may not create personal connections in any space. */
             block_user_connections: boolean;
-            /** @description The spaces the caller can read whose own settings of the package differ from inheriting, each with ONLY the fields it sets itself. A space the caller cannot read is absent. */
+            /** @description The spaces the caller can read that set a value of their own for the package (even one equal to the organization's), each with ONLY the fields it sets itself. A space the caller cannot read is absent. */
             overrides: {
                 spaceId: string;
                 modelId?: string;

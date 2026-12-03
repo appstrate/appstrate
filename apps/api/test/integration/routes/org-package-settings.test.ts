@@ -28,6 +28,7 @@ import {
   seedAgent,
   seedApiKey,
   seedOrgModel,
+  seedOrgModelProviderKey,
   seedOrgModelProviderOAuth,
   seedOrgPackageSettings,
   seedPackage,
@@ -36,6 +37,7 @@ import {
   seedSpacePackage,
 } from "../../helpers/seed.ts";
 import { updateSpacePackage } from "../../../src/services/space-packages.ts";
+import { defaultModel } from "../../../src/services/org-models.ts";
 import {
   httpHeaderDelivery,
   localIntegrationManifest,
@@ -606,6 +608,55 @@ describe("organization package settings doors", () => {
       )) as { data: Array<{ id: string; organization_blocks_user_connections?: boolean }> };
       expect(list.data.find((row) => row.id === INTEGRATION_ID)).toMatchObject({
         organization_blocks_user_connections: true,
+      });
+    });
+
+    describe("a space that sets only generation settings is judged against the organization's model", () => {
+      const body = { temperature: 0.4 };
+      const viaSpace = () =>
+        app.request(`/api/spaces/${owner.defaultSpaceId}/packages/${AGENT_ID}`, {
+          method: "PATCH",
+          headers: { ...space(owner), "Content-Type": "application/json" },
+          body: JSON.stringify({ generation_config: body }),
+        });
+      const viaAgent = () =>
+        app.request(`/api/agents/${AGENT_ID}/model`, {
+          method: "PATCH",
+          headers: { ...space(owner), "Content-Type": "application/json" },
+          body: JSON.stringify({ modelId: null, generation: body }),
+        });
+
+      /** The organization-wide default takes a temperature; the model the organization pins does not. */
+      beforeEach(async () => {
+        const key = await seedOrgModelProviderKey({ orgId: owner.orgId, providerId: "openai" });
+        const fallback = await seedOrgModel({
+          orgId: owner.orgId,
+          configId: key.configId!,
+          modelId: "gpt-4o",
+        });
+        await defaultModel.setDefault(owner.orgId, fallback.id);
+        const oauth = await seedOrgModelProviderOAuth({ orgId: owner.orgId, providerId: "codex" });
+        const pinned = await seedOrgModel({
+          orgId: owner.orgId,
+          configId: oauth.configId!,
+          modelId: "gpt-5.6-luna",
+        });
+        // Control: before the organization pins a model, the default accepts these settings.
+        expect((await viaSpace()).status).toBe(200);
+        expect((await viaAgent()).status).toBe(200);
+        await seedOrgPackageSettings(owner.orgId, AGENT_ID, { modelId: pinned.id });
+      });
+
+      it("PATCH /api/spaces/{id}/packages/{scope}/{name}", async () => {
+        const res = await viaSpace();
+        expect(res.status).toBe(400);
+        expect(await json(res)).toMatchObject({ param: "generation_config" });
+      });
+
+      it("PATCH /api/agents/{scope}/{name}/model", async () => {
+        const res = await viaAgent();
+        expect(res.status).toBe(400);
+        expect(await json(res)).toMatchObject({ param: "generation" });
       });
     });
   });

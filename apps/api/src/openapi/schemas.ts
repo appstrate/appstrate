@@ -1370,7 +1370,7 @@ export const schemas = {
               organization: {
                 $ref: "#/components/schemas/AgentInputSettings",
                 description:
-                  "The organization's document for this agent, which every space inherits (`PATCH …/org-settings`).",
+                  "The organization's document for this agent, which every space inherits (`PATCH /api/org-packages/{scope}/{name}/settings`).",
               },
               file_constraints: { $ref: "#/components/schemas/FileConstraintsMap" },
               ui_hints: { $ref: "#/components/schemas/UIHintsMap" },
@@ -3684,7 +3684,7 @@ export const schemas = {
         type: "array",
         items: { type: "string" },
         description:
-          "Agent only: input fields no caller may set at launch in any space; a space cannot unlock them, and its own value for one is the value its launches run with.",
+          "Agent only: input fields no caller may set at launch, in every space. A lock does NOT impose the organization's value: a space may store its own value for a locked field, and its launches run with it. A space cannot unlock the field.",
       },
       block_user_connections: {
         type: "boolean",
@@ -3693,7 +3693,7 @@ export const schemas = {
       overrides: {
         type: "array",
         description:
-          "The spaces the caller can read whose own settings of the package differ from inheriting, each with ONLY the fields it sets itself. A space the caller cannot read is absent.",
+          "The spaces the caller can read that set a value of their own for the package (even one equal to the organization's), each with ONLY the fields it sets itself. A space the caller cannot read is absent.",
         items: {
           type: "object",
           required: ["spaceId"],

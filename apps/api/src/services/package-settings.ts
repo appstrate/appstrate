@@ -45,28 +45,17 @@ export interface PackageSettingValues {
 }
 
 /** A row of either level, as its columns hold it (`packageSettingColumns`). */
-export type StoredPackageSettings = Pick<
+type StoredPackageSettings = Pick<
   typeof spacePackages.$inferSelect,
   "modelId" | "generationConfig" | "proxyId" | "inputSettings" | "blockUserConnections"
 >;
 
-/** The effective settings, with what a UI needs to say "inherited from the organization". */
+/** The effective settings, with each level's own beside them. */
 export interface PackageSettingsResolution extends PackageSettingValues {
   /** The organization's own settings. */
   org: PackageSettingValues;
   /** The space's own settings — what an editing screen of the space shows and writes. */
   own: PackageSettingValues;
-  /** What the effective value takes from the organization (a value it has, that the space does not override). */
-  fromOrg: {
-    model: boolean;
-    generation: boolean;
-    proxy: boolean;
-    /** Input fields whose effective value is the organization's. */
-    values: string[];
-    /** The organization's locks. */
-    locked: string[];
-    block: boolean;
-  };
 }
 
 /** JSONB read: narrow each member rather than trusting the column's declared `$type`. */
@@ -110,14 +99,6 @@ export function effectivePackageSettings(
     blockUserConnections: org.blockUserConnections || own.blockUserConnections,
     org,
     own,
-    fromOrg: {
-      model: own.modelId === null && org.modelId !== null,
-      generation: !spaceNamesModel && org.generationConfig !== null,
-      proxy: own.proxyId === null && org.proxyId !== null,
-      values: Object.keys(org.values).filter((field) => !Object.hasOwn(own.values, field)),
-      locked: [...new Set(org.locked)],
-      block: org.blockUserConnections,
-    },
   };
 }
 

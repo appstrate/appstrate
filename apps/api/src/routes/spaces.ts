@@ -68,6 +68,7 @@ import {
   getResolvedRunConfig,
   updateSpacePackage,
 } from "../services/space-packages.ts";
+import { getOrgPackageSettings } from "../services/org-package-settings.ts";
 import { validateDomainList } from "../services/redirect-validation.ts";
 import {
   assertCatalogPackageAccess,
@@ -935,6 +936,7 @@ export function createSpacesRouter() {
       stored: placement
         ? { modelId: placement.modelId, generationConfig: placement.generation_config }
         : null,
+      inheritedModelId: (await getOrgPackageSettings(orgId, packageId)).modelId,
       param: "generation_config",
     });
 
