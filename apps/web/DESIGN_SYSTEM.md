@@ -567,6 +567,14 @@ surface that picks a model uses this component.
     needs, open to its connections and models. The organization's default model sits above the
     list, not in a row. A narrow row (`row-layout.ts`, shared with Preferences and the skeleton)
     moves badge, repair and menus under the label.
+  - **« Ajouter une configuration » is one dialog, in three steps** (`AddConfigFlow`, driven by
+    `nextAddConfigStep`): the service, its connection, its models. The title names the step and
+    takes the focus. A configuration that takes several ways to connect asks « Comment vous
+    connecter ? » first: one tile per way, nothing preselected, who pays said on the tile. With one
+    way its form opens at once and says who pays itself; « Retour » returns to the choice.
+    « Connecter plus tard » goes on to the models without a connection. Closing (✕, Escape,
+    « Fermer ») ends the flow at any step after the service and the configuration stays; a pairing
+    in flight asks before it closes.
   - **Who pays before the secret.** Every connect deed says whose connection it is before asking
     for the key (`modelConfigs.payer.*`), and offers only the configuration's side. « Qui fournit
     la connexion » is two choice cards, each saying what it entails; the server's refusal stays

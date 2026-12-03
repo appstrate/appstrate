@@ -1324,6 +1324,11 @@ export interface ProviderRegistryEntry {
   defaultBaseUrl: string;
   baseUrlOverridable: boolean;
   authMode: "api_key" | "oauth2";
+  /**
+   * The provider a configuration of this entry's family is stored under: the entry itself, or the
+   * family's own provider for a connection that joins it (`claude-code` → `anthropic`).
+   */
+  config_provider_id: string;
   /** Surface in the picker's "Featured" group. Module-supplied metadata. */
   featured: boolean;
   /** Models are searched live on the provider and any id is accepted, not only `models`. */

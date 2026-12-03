@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
+import { focusOnMount } from "@/lib/focus-on-mount";
 
 const WIZARD_STEPS = ["address", "review", "connect", "tools"] as const;
 export type WizardStepId = (typeof WIZARD_STEPS)[number];
@@ -14,9 +15,6 @@ const STEP_LABEL_KEYS: Record<WizardStepId, string> = {
   connect: "integrationWizard.steps.connect",
   tools: "integrationWizard.steps.tools",
 };
-
-/** Stable, so a section's heading takes the focus once, when it appears. */
-const focusOnMount = (heading: HTMLHeadingElement | null) => heading?.focus();
 
 /** The steps, the current one marked; `null` once all are done. */
 export function WizardProgress({ current }: { current: WizardStepId | null }) {

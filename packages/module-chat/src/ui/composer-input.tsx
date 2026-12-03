@@ -14,6 +14,7 @@ import { LexicalComposerInput } from "@assistant-ui/react-lexical";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { mergeRegister } from "@lexical/utils";
 import { COMMAND_PRIORITY_HIGH, KEY_ENTER_COMMAND } from "lexical";
+import { useComposerAttach } from "./composer-attach.ts";
 import { useChatCommands } from "./use-chat-commands.ts";
 import { markdownDirectiveFormatter } from "../directives.ts";
 import { ComposerDirectiveChip } from "./directive-chip.tsx";
@@ -89,20 +90,16 @@ export function ComposerEditor({
   autofocus: boolean;
   onEnter: () => void;
 }) {
-  const aui = useAui();
   // Read as soon as the field is focused (the `/` menu reads the same cache entry), so the first
   // `/` rarely waits; while it does, the popover itself holds Enter and Tab.
   const [armed, setArmed] = useState(false);
   useChatCommands(armed);
+  const { add } = useComposerAttach();
   const addPastedFiles = (event: ClipboardEvent) => {
     const files = Array.from(event.clipboardData?.files ?? []);
-    if (!aui.thread().getState().capabilities.attachments || files.length === 0) return;
+    if (!add || files.length === 0) return;
     event.preventDefault();
-    for (const file of files)
-      void aui
-        .composer()
-        .addAttachment(file)
-        .catch(() => {});
+    add(files);
   };
   return (
     <LexicalComposerInput

@@ -49,20 +49,14 @@ import {
   repairableConnections,
   servingPlaces,
   type ConfigState,
-  type ConnectChoice,
   type ModelConfigInfo,
 } from "../../lib/model-configs";
 import { PROVIDER_ICONS } from "../icons";
 import { InlineEditableLabel } from "../inline-editable-label";
 import { TableRowActions } from "../table-row-actions";
 import { TestResultSpan } from "../test-result-span";
-import {
-  connectionActions,
-  connectOptions,
-  reconnectOptions,
-  type ConnectionDeeds,
-} from "./connection-actions";
-import { ConnectMenu } from "./connect-menu";
+import { connectionActions, reconnectOptions, type ConnectionDeeds } from "./connection-actions";
+import { ConnectButton, ReconnectMenu } from "./connect-menu";
 import { ModelChips } from "./model-chips";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./row-layout";
 
@@ -108,7 +102,6 @@ export function ModelConfigRow({
   connections,
   orgConnectionCount,
   can,
-  choices,
   open,
   onOpenChange,
   onConnect,
@@ -129,11 +122,10 @@ export function ModelConfigRow({
   /** How many organization connections it has, `null` when the caller cannot read them. */
   orgConnectionCount: number | null;
   can: ConfigPermissions;
-  /** The ways the caller may connect it (`connectChoices`). */
-  choices: readonly ConnectChoice[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onConnect: (choice: ConnectChoice) => void;
+  /** Open the connect step; absent when the caller has no way to connect it. */
+  onConnect?: () => void;
   onChooseModels: () => void;
   onOpenModel: (model: OrgModelInfo) => void;
   onRename: (label: string) => Promise<void>;
@@ -153,13 +145,9 @@ export function ModelConfigRow({
   const repair =
     state === "active" || state === "suspended" ? null : state === "reconnect" &&
       repairable.length > 0 ? (
-      <ConnectMenu
-        action="reconnect"
-        variant="default"
-        options={reconnectOptions(repairable, connectionDeeds.onReplace)}
-      />
+      <ReconnectMenu options={reconnectOptions(repairable, connectionDeeds.onReplace)} />
     ) : (
-      <ConnectMenu variant="default" options={connectOptions(t, choices, onConnect)} />
+      onConnect && <ConnectButton variant="default" label={config.label} onConnect={onConnect} />
     );
 
   const sideSummary = connectionSummary(config, orgConnectionCount);
@@ -258,7 +246,6 @@ export function ModelConfigRow({
           <ConnectionsSection
             config={config}
             connections={connections}
-            choices={choices}
             onConnect={onConnect}
             deeds={connectionDeeds}
           />
@@ -304,14 +291,13 @@ function Section({
 function ConnectionsSection({
   config,
   connections,
-  choices,
   onConnect,
   deeds,
 }: {
   config: ModelConfigInfo;
   connections: { org: ModelProviderCredentialInfo[]; personal: ModelProviderCredentialInfo[] };
-  choices: readonly ConnectChoice[];
-  onConnect: (choice: ConnectChoice) => void;
+  /** Open the connect step; absent when the caller has no way to connect it. */
+  onConnect?: () => void;
   deeds: ConnectionDeeds;
 }) {
   const { t } = useTranslation("settings");
@@ -325,7 +311,7 @@ function ConnectionsSection({
   return (
     <Section
       title={t("modelConfigs.connections.title")}
-      action={<ConnectMenu options={connectOptions(t, choices, onConnect)} />}
+      action={onConnect && <ConnectButton label={config.label} onConnect={onConnect} />}
     >
       {byMembers ? (
         <Alert size="sm">

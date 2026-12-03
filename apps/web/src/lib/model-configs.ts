@@ -150,16 +150,30 @@ export function repairableConnections<
   );
 }
 
+/** A connection just made: a key can list the endpoint's models, a subscription never does. */
+export interface MadeConnection {
+  id: string;
+  authMode: "api_key" | "oauth2";
+}
+
 /** A way to connect a configuration: who owns the connection, and which kind of secret. */
 export interface ConnectChoice {
   owner: "org" | "user";
   provider: ProviderRegistryEntry;
 }
 
+/** The ways a connect step is opened with: never none. */
+export type ConnectChoices = readonly [ConnectChoice, ...ConnectChoice[]];
+
+export function hasChoices(choices: readonly ConnectChoice[]): choices is ConnectChoices {
+  return choices.length > 0;
+}
+
 /**
- * The connect menu of a configuration, on its providing side only: the organization's
- * (`can.org`), or the caller's own while they have none in it (`can.personal`, `own`); one entry
- * per kind of secret it accepts, in the server's order.
+ * The ways to connect a configuration that its connect step offers, on its providing side only:
+ * the organization's (`can.org`), or the caller's own while they have none in it (`can.personal`,
+ * `own`); one per kind of secret it accepts, in the server's order. Several are asked, never
+ * picked for the caller (`ConnectSteps`, through `ConnectMethodBody`).
  */
 export function connectChoices(
   config: Pick<ModelConfigInfo, "id" | "accepts" | "provided_by">,
