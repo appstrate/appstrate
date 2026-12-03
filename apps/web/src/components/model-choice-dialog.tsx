@@ -13,11 +13,11 @@
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@appstrate/ui/components/button";
 import { DialogFooter } from "@appstrate/ui/components/dialog";
 import { FieldError } from "@appstrate/ui/components/field";
 import { Input } from "@appstrate/ui/components/input";
 import { FormItem } from "@/components/app-ui/form-item";
+import { DismissButton, type DismissLabel } from "./form-modal";
 import { Modal } from "./modal";
 import { ErrorState } from "./page-states";
 import { TextSkeleton } from "./loading-skeletons";
@@ -43,6 +43,7 @@ interface ChoiceBodyProps {
   discoverKeyId: string | null;
   tickNew: boolean;
   onClose: () => void;
+  dismissLabel: DismissLabel;
   /** After a save; without it a save closes the dialog. */
   onSaved?: () => void;
   onAdvanced?: (modelId: string) => void;
@@ -57,6 +58,7 @@ function ChoiceBody({
   discoverKeyId,
   tickNew,
   onClose,
+  dismissLabel,
   onSaved,
   onAdvanced,
   onPendingChange,
@@ -144,6 +146,7 @@ function ChoiceBody({
       </fieldset>
       <ChoiceFooter
         onClose={onClose}
+        dismissLabel={dismissLabel}
         onSubmit={() => void save()}
         pending={isPending}
         submitDisabled={!choice.canSave}
@@ -155,11 +158,13 @@ function ChoiceBody({
 /** The footer, the same while the list waits (its submit off) and once it is there. */
 function ChoiceFooter({
   onClose,
+  dismissLabel,
   onSubmit,
   pending = false,
   submitDisabled,
 }: {
   onClose: () => void;
+  dismissLabel: DismissLabel;
   onSubmit?: () => void;
   pending?: boolean;
   submitDisabled: boolean;
@@ -167,9 +172,7 @@ function ChoiceFooter({
   const { t } = useTranslation(["settings", "common"]);
   return (
     <DialogFooter>
-      <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
-        {t("btn.cancel")}
-      </Button>
+      <DismissButton label={dismissLabel} onClick={onClose} disabled={pending} />
       <PendingButton type="button" onClick={onSubmit} pending={pending} disabled={submitDisabled}>
         {t("btn.save")}
       </PendingButton>
@@ -185,8 +188,10 @@ interface ModelChoiceBodyProps {
    */
   keyId?: string | null;
   tickNew?: boolean;
-  /** Cancel: nothing was saved. */
+  /** The dismiss button: nothing was saved. */
   onClose: () => void;
+  /** « Annuler » (the default) or « Fermer »: the add flow's configuration already exists. */
+  dismissLabel?: DismissLabel;
   /** A save went through; absent, `onClose` runs. */
   onSaved?: () => void;
   /** Where a saved model's finer settings open (the model form), by the model's id. */
@@ -205,6 +210,7 @@ export function ModelChoiceBody({
   keyId = null,
   tickNew = false,
   onClose,
+  dismissLabel = "cancel",
   onSaved,
   onAdvanced,
   onPendingChange,
@@ -232,7 +238,7 @@ export function ModelChoiceBody({
         ) : (
           <TextSkeleton lines={4} className="py-2" />
         )}
-        <ChoiceFooter onClose={onClose} submitDisabled />
+        <ChoiceFooter onClose={onClose} dismissLabel={dismissLabel} submitDisabled />
       </>
     );
   }
@@ -244,6 +250,7 @@ export function ModelChoiceBody({
       discoverKeyId={keyId ?? orgKey?.id ?? null}
       tickNew={tickNew}
       onClose={onClose}
+      dismissLabel={dismissLabel}
       onSaved={onSaved}
       onAdvanced={onAdvanced}
       onPendingChange={onPendingChange}

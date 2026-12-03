@@ -2,10 +2,13 @@
 
 import { describe, it, expect } from "bun:test";
 import { nextAddConfigStep, type AddConfigStep } from "../add-config-steps.ts";
-import type { ConnectChoice, ConnectChoices, ModelConfigInfo } from "../model-configs.ts";
+import type { ConnectChoices, ModelConfigInfo } from "../model-configs.ts";
+import { providerEntryFixture } from "../../test/model-config-fixtures.ts";
 
 const config = { id: "cfg_1", label: "Anthropic" } as ModelConfigInfo;
-const choices = [{ owner: "org" }] as unknown as ConnectChoices & ConnectChoice[];
+const choices: ConnectChoices = [
+  { owner: "org", provider: providerEntryFixture("anthropic", "Anthropic") },
+];
 
 const service: AddConfigStep = { at: "service" };
 const connect: AddConfigStep = { at: "connect", config, choices };

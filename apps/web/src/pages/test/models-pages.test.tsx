@@ -463,10 +463,13 @@ describe("A configuration row, open", () => {
         connections={{ org, personal }}
         orgConnectionCount={org.length}
         can={{ writeModels: true, deleteModels: true }}
-        choices={connectChoices(config, [ANTHROPIC], { org: true, personal: false }, [])}
         open
         onOpenChange={noop}
-        onConnect={noop}
+        onConnect={
+          connectChoices(config, [ANTHROPIC], { org: true, personal: false }, []).length > 0
+            ? noop
+            : undefined
+        }
         onChooseModels={noop}
         onOpenModel={noop}
         onRename={async () => {}}

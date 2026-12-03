@@ -51,7 +51,6 @@ import {
   hasChoices,
   personalServing,
   type ConfigState,
-  type ConnectChoice,
   type ModelConfigInfo,
 } from "../../lib/model-configs";
 import { ownPersonalCredentials } from "../../lib/personal-model-credentials";
@@ -109,11 +108,11 @@ export function PreferencesModelsPage() {
                 provider={getProviderById(config.provider_id, registry ?? [])}
                 own={own}
                 canConnect={canConnect}
-                choices={choices}
-                onConnect={() => {
-                  // The button is offered only with a way to connect.
-                  if (hasChoices(choices)) setConnecting({ kind: "create", config, choices });
-                }}
+                onConnect={
+                  hasChoices(choices)
+                    ? () => setConnecting({ kind: "create", config, choices })
+                    : undefined
+                }
                 onRename={renameCredential}
                 onReplace={(credential) => setConnecting({ kind: "edit", credential })}
                 onSuspend={suspendCredential}
@@ -140,7 +139,6 @@ function PersonalConfigRow({
   provider,
   own,
   canConnect,
-  choices,
   onConnect,
   onRename,
   onReplace,
@@ -152,9 +150,8 @@ function PersonalConfigRow({
   own: readonly ModelProviderCredentialInfo[];
   /** `model-provider-credentials:connect`: the caller may bring their own connection. */
   canConnect: boolean;
-  choices: readonly ConnectChoice[];
-  /** Open the connect step on `choices`. */
-  onConnect: () => void;
+  /** Open the connect step; absent when the caller has no way to connect it. */
+  onConnect?: () => void;
   onRename: (credential: ModelProviderCredentialInfo, label: string) => Promise<void>;
   onReplace: (credential: ModelProviderCredentialInfo) => void;
   onSuspend: (credential: ModelProviderCredentialInfo, suspended: boolean) => void;
@@ -239,7 +236,9 @@ function PersonalConfigRow({
           {unused.length > 0 && (
             <Badge variant="secondary">{t("modelConfigs.connections.unused")}</Badge>
           )}
-          {serving.by === "none" && choices.length > 0 && <ConnectButton onConnect={onConnect} />}
+          {serving.by === "none" && onConnect && (
+            <ConnectButton label={config.label} onConnect={onConnect} />
+          )}
           {actions.length > 0 && (
             <div className={MODEL_ROW_MENUS}>
               <TableRowActions

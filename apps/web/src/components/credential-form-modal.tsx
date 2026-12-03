@@ -11,7 +11,9 @@
  * the caller.
  *
  * Footer of every connect view: navigation at the start (« Retour », then « Connecter plus
- * tard »), the form's own actions at the end (« Tester », « Annuler », the primary one).
+ * tard »), the dismiss button at the end (« Annuler », or « Fermer » once the configuration
+ * exists: `dismissLabel`) with the view's primary action (« Continuer », « Enregistrer »; the
+ * pairing view has none) and, on the key form, « Tester » before them.
  */
 
 import { PendingButton } from "@/components/app-ui/pending-button";
@@ -44,7 +46,7 @@ import { connectionBody, connectionTestBody, keyUpdateBody } from "../lib/model-
 import { focusOnMount } from "../lib/focus-on-mount";
 import { errorMessage } from "../lib/mutation-error";
 import { usePairingDismissConfirm } from "../hooks/use-pairing-dismiss-confirm";
-import { FormBody } from "./form-modal";
+import { DismissButton, FormBody, type DismissLabel } from "./form-modal";
 import { Modal } from "./modal";
 import { OAuthPairingBody } from "./oauth-pairing-body";
 import { PairingModal } from "./pairing-modal";
@@ -117,7 +119,7 @@ function CreateConnectionModal({
           config={config}
           choices={choices}
           onConnected={() => onClose()}
-          onCancel={onClose}
+          onCancel={dismiss.requestClose}
           onBusyChange={dismiss.onBusyChange}
           onPendingChange={setPending}
         />
@@ -157,8 +159,9 @@ function EditKeyModal({
  * A new connection without a frame: the way to connect (asked first when several), then its key
  * form or its pairing. The frame owns the title (`modelConfigs.connect.title`) and its close:
  * `onBusyChange` is a pairing in flight (guard the close with `usePairingDismissConfirm`),
- * `onPendingChange` a key being saved (refuse the close). `onCancel` is the Annuler of the method
- * step and the key form. `onSkip` adds « Connecter plus tard » to every step: a wizard that goes
+ * `onPendingChange` a key being saved (refuse the close). `onCancel` is the dismiss button of every
+ * view, the pairing's included, so a host passes its guarded close (a pairing may be in flight);
+ * `dismissLabel` is its text. `onSkip` adds « Connecter plus tard » to every step: a wizard that goes
  * on without a connection. With several ways, a form has « Retour » to the method step; once the
  * caller has moved between views, the new view takes the focus.
  */
@@ -167,6 +170,7 @@ export function ConnectSteps({
   choices,
   onConnected,
   onCancel,
+  dismissLabel = "cancel",
   onSkip,
   onBusyChange,
   onPendingChange,
@@ -175,6 +179,7 @@ export function ConnectSteps({
   choices: ConnectChoices;
   onConnected: (connection: MadeConnection) => void;
   onCancel: () => void;
+  dismissLabel?: DismissLabel;
   onSkip?: () => void;
   onBusyChange?: (busy: boolean) => void;
   onPendingChange?: (pending: boolean) => void;
@@ -198,6 +203,7 @@ export function ConnectSteps({
         choices={choices}
         onPick={goTo}
         onCancel={onCancel}
+        dismissLabel={dismissLabel}
         onSkip={onSkip}
         focusLegend={moved}
       />
@@ -224,12 +230,11 @@ export function ConnectSteps({
           onConnected={(id) => onConnected({ id, authMode: "oauth2" })}
           onBusyChange={onBusyChange}
         />
-        {(onBack || onSkip) && (
-          <DialogFooter>
-            {/* No confirm to leave: the pairing completes in the background (`PendingPairingsWatcher`). */}
-            <ConnectNav onBack={onBack} onSkip={onSkip} />
-          </DialogFooter>
-        )}
+        <DialogFooter>
+          <ConnectNav onBack={onBack} onSkip={onSkip} />
+          {/* The host's guarded close: it asks before leaving a pairing in flight. */}
+          <DismissButton label={dismissLabel} onClick={onCancel} />
+        </DialogFooter>
       </div>
     );
   }
@@ -239,6 +244,7 @@ export function ConnectSteps({
       config={config}
       choice={picked}
       onCancel={onCancel}
+      dismissLabel={dismissLabel}
       onConnected={onConnected}
       onBack={onBack}
       onSkip={onSkip}
@@ -282,12 +288,14 @@ export function ConnectMethodBody({
   choices,
   onPick,
   onCancel,
+  dismissLabel = "cancel",
   onSkip,
   focusLegend = false,
 }: {
   choices: readonly ConnectChoice[];
   onPick: (choice: ConnectChoice) => void;
   onCancel: () => void;
+  dismissLabel?: DismissLabel;
   onSkip?: () => void;
   /** The step was reached from another view of the connect step: the legend takes the focus. */
   focusLegend?: boolean;
@@ -317,7 +325,9 @@ export function ConnectMethodBody({
         </FieldLegend>
         <RadioGroup
           value={value}
-          onValueChange={(next) => setValue(next as string)}
+          onValueChange={(next) => {
+            if (typeof next === "string") setValue(next);
+          }}
           className="grid-cols-1 gap-3 @md:grid-cols-2"
         >
           {choices.map((choice) => {
@@ -350,9 +360,7 @@ export function ConnectMethodBody({
       </FieldSet>
       <DialogFooter>
         <ConnectNav onSkip={onSkip} />
-        <Button type="button" variant="outline" onClick={onCancel}>
-          {t("btn.cancel", { ns: "common" })}
-        </Button>
+        <DismissButton label={dismissLabel} onClick={onCancel} />
         <Button type="submit" disabled={!chosen}>
           {t("modelConfigs.connect.method.continue")}
         </Button>
@@ -373,6 +381,7 @@ function payerSentence(
 
 type ApiKeyBodyProps = {
   onCancel: () => void;
+  dismissLabel?: DismissLabel;
   onPendingChange?: (pending: boolean) => void;
 } & (
   | {
@@ -396,7 +405,7 @@ type ApiKeyBodyProps = {
 );
 
 function ApiKeyBody(props: ApiKeyBodyProps) {
-  const { onCancel, onPendingChange } = props;
+  const { onCancel, dismissLabel, onPendingChange } = props;
   const { t } = useTranslation(["settings", "common"]);
   const { credential, providerId, configId } =
     props.kind === "edit"
@@ -477,7 +486,8 @@ function ApiKeyBody(props: ApiKeyBodyProps) {
 
   return (
     <FormBody
-      onClose={onCancel}
+      onCancel={onCancel}
+      dismissLabel={dismissLabel}
       onSubmit={onSubmit}
       error={mutation.error ? errorMessage(mutation.error) : null}
       isPending={isPending}

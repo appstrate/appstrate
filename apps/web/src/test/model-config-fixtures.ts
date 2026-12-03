@@ -1,9 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ModelConfigInfo } from "../lib/model-configs.ts";
-import type { ModelProviderCredentialInfo } from "../hooks/use-model-provider-credentials.ts";
+import type {
+  ModelProviderCredentialInfo,
+  ProviderRegistryEntry,
+} from "../hooks/use-model-provider-credentials.ts";
 
 const CREATED = "2026-11-01T10:00:00.000Z";
+
+/** A complete registry entry of the Anthropic family: a key by default, a subscription on `authMode`. */
+export function providerEntryFixture(
+  providerId: string,
+  displayName: string,
+  authMode: ProviderRegistryEntry["authMode"] = "api_key",
+): ProviderRegistryEntry {
+  return {
+    providerId,
+    config_provider_id: "anthropic",
+    displayName,
+    iconUrl: "anthropic",
+    description: null,
+    docsUrl: null,
+    apiShape: "anthropic-messages",
+    defaultBaseUrl: "https://api.anthropic.com",
+    baseUrlOverridable: false,
+    authMode,
+    featured: true,
+    live_model_search: false,
+    models: [],
+  };
+}
 
 /** A complete `ModelConfig`: Anthropic's, provided by the organization, served by its key. */
 export function modelConfigFixture(overrides: Partial<ModelConfigInfo> = {}): ModelConfigInfo {

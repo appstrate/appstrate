@@ -173,7 +173,7 @@ export function hasChoices(choices: readonly ConnectChoice[]): choices is Connec
  * The ways to connect a configuration that its connect step offers, on its providing side only:
  * the organization's (`can.org`), or the caller's own while they have none in it (`can.personal`,
  * `own`); one per kind of secret it accepts, in the server's order. Several are asked, never
- * picked for the caller (`CredentialFormModal`).
+ * picked for the caller (`ConnectSteps`, through `ConnectMethodBody`).
  */
 export function connectChoices(
   config: Pick<ModelConfigInfo, "id" | "accepts" | "provided_by">,

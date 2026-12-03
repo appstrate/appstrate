@@ -2,7 +2,7 @@
 
 /**
  * A ref callback that gives the focus to an element once, when it appears: the heading of a step
- * that shows in turn (`tabIndex={-1}`, so a click or Tab never lands there). Stable, so a
+ * that shows in turn (`tabIndex={-1}`: a click still focuses it, only Tab skips it). Stable, so a
  * re-render does not take the focus back.
  */
 export const focusOnMount = (element: HTMLElement | null) => element?.focus();

@@ -2,7 +2,7 @@
 
 /**
  * « Connecter » a configuration, one button whatever its ways to connect (the connect step asks
- * which: `CredentialFormModal`), or « Reconnecter » its dead connections: one is a plain button;
+ * which: `ConnectSteps`), or « Reconnecter » its dead connections: one is a plain button;
  * several are a button for the first and a menu for all.
  */
 
@@ -18,16 +18,26 @@ import {
 } from "@appstrate/ui/components/dropdown-menu";
 import type { MenuAction } from "@/lib/menu-action";
 
+/** Reads « Connecter », named « Connecter « label » » for assistive technology (a page lists several). */
 export function ConnectButton({
+  label,
   onConnect,
   variant = "outline",
 }: {
+  /** The configuration it connects. */
+  label: string;
   onConnect: () => void;
   variant?: "default" | "outline";
 }) {
   const { t } = useTranslation("settings");
   return (
-    <Button type="button" size="sm" variant={variant} onClick={onConnect}>
+    <Button
+      type="button"
+      size="sm"
+      variant={variant}
+      onClick={onConnect}
+      aria-label={t("modelConfigs.connect.title", { label })}
+    >
       {t("modelConfigs.connect.action")}
     </Button>
   );

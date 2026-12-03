@@ -2,7 +2,8 @@
 
 /**
  * Which service a configuration is for. A service is one row whatever the number of ways to
- * connect it (`buildProviderPickerRows`): the row names them, and the connect step asks which.
+ * connect it (`buildProviderPickerRows`): a service connectable by subscription carries a hint
+ * (« Abonnement », or « Clé API ou abonnement »), and the connect step asks which.
  * The overridable entries collapse into one "custom endpoint" row (the "API type" question picks
  * among them), so the shown value is not always the `providerId` the form holds.
  */

@@ -12,36 +12,15 @@ import i18n, { i18nReady } from "../../i18n.ts";
 import settingsFr from "../../locales/fr/settings.json";
 import { render } from "../../test/render.tsx";
 import { ConnectMethodBody, ConnectSteps } from "../credential-form-modal.tsx";
-import { ProviderPicker } from "../model-form/provider-picker.tsx";
 import type { ConnectChoice, ConnectChoices } from "../../lib/model-configs.ts";
-import type { ProviderRegistryEntry } from "../../hooks/use-model-provider-credentials.ts";
+import { providerEntryFixture } from "../../test/model-config-fixtures.ts";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-const provider = (
-  providerId: string,
-  displayName: string,
-  authMode: "api_key" | "oauth2",
-): ProviderRegistryEntry => ({
-  providerId,
-  config_provider_id: "anthropic",
-  displayName,
-  iconUrl: "anthropic",
-  description: null,
-  docsUrl: null,
-  apiShape: "anthropic-messages",
-  defaultBaseUrl: "https://api.anthropic.com",
-  baseUrlOverridable: false,
-  authMode,
-  featured: true,
-  live_model_search: false,
-  models: [],
-});
-
-const choices = (owner: ConnectChoice["owner"]): ConnectChoice[] => [
-  { owner, provider: provider("anthropic", "Anthropic", "api_key") },
-  { owner, provider: provider("claude-code", "Claude Code (Anthropic)", "oauth2") },
+const choices = (owner: ConnectChoice["owner"]): ConnectChoices => [
+  { owner, provider: providerEntryFixture("anthropic", "Anthropic") },
+  { owner, provider: providerEntryFixture("claude-code", "Claude Code (Anthropic)", "oauth2") },
 ];
 
 const body = (owner: ConnectChoice["owner"]) =>
@@ -88,7 +67,7 @@ describe("ConnectMethodBody", () => {
 describe("ConnectSteps", () => {
   const config = { id: "cfg_1", label: "Anthropic" };
   const keyOnly: ConnectChoices = [
-    { owner: "org", provider: provider("anthropic", "Anthropic", "api_key") },
+    { owner: "org", provider: providerEntryFixture("anthropic", "Anthropic") },
   ];
   const steps = (props: Partial<Parameters<typeof ConnectSteps>[0]> = {}) =>
     render(
@@ -114,23 +93,20 @@ describe("ConnectSteps", () => {
     expect(steps({ onSkip: () => {} })).toContain(later);
   });
 
-  it("asks first with several ways, and says who pays on the tiles alone", () => {
-    const html = steps({ choices: choices("org") as unknown as ConnectChoices });
+  it("asks first with several ways, saying who pays on the tiles and not yet asking the key", () => {
+    const html = steps({ choices: choices("org") });
     expect(html).toContain(settingsFr["modelConfigs.connect.method.legend"]);
+    expect(html).toContain(settingsFr["modelConfigs.payer.org"]);
     expect(html).not.toContain('type="password"');
   });
-});
 
-describe("ProviderPicker", () => {
-  it("keeps the connect hint out of the shown value", () => {
-    const registry = [
-      provider("anthropic", "Anthropic", "api_key"),
-      provider("claude-code", "Claude Code (Anthropic)", "oauth2"),
-    ];
-    const html = render(
-      <ProviderPicker registry={registry} providerId="anthropic" onChange={() => {}} />,
-    );
-    expect(html).toContain("Anthropic");
-    expect(html).not.toContain(settingsFr["models.form.connectModes.both"]);
+  it("dismisses with « Annuler » by default and « Fermer » when the configuration exists", () => {
+    const dismiss = (html: string, label: string) =>
+      expect(html).toMatch(new RegExp(`<button[^>]*type="button"[^>]*>${label}</button>`));
+    dismiss(steps(), "Annuler");
+    dismiss(steps({ dismissLabel: "close" }), "Fermer");
+    expect(steps({ dismissLabel: "close" })).not.toContain(">Annuler<");
+    dismiss(steps({ choices: choices("org") }), "Annuler");
+    dismiss(steps({ choices: choices("org"), dismissLabel: "close" }), "Fermer");
   });
 });

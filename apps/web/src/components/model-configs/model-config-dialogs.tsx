@@ -97,7 +97,7 @@ export function AddModelConfigBody({
 
   return (
     <FormBody
-      onClose={onClose}
+      onCancel={onClose}
       onSubmit={onSubmit}
       error={create.error ? errorMessage(create.error) : null}
       isPending={create.isPending}

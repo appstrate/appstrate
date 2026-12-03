@@ -202,13 +202,13 @@ export function OrgSettingsModelsPage() {
                   connections={connections}
                   orgConnectionCount={countsOrgConnections ? connections.org.length : null}
                   can={{ writeModels: canWriteModels, deleteModels: canDeleteModels }}
-                  choices={choices}
                   open={openIds.has(config.id)}
                   onOpenChange={(open) => setOpen(config.id, open)}
-                  onConnect={() => {
-                    // The button is offered only with a way to connect.
-                    if (hasChoices(choices)) setConnecting({ kind: "create", config, choices });
-                  }}
+                  onConnect={
+                    hasChoices(choices)
+                      ? () => setConnecting({ kind: "create", config, choices })
+                      : undefined
+                  }
                   onChooseModels={() => setDialog({ kind: "choose", id: config.id })}
                   onOpenModel={(model) => setEditModelId(model.id)}
                   onRename={async (label) => {

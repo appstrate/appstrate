@@ -49,7 +49,6 @@ import {
   repairableConnections,
   servingPlaces,
   type ConfigState,
-  type ConnectChoice,
   type ModelConfigInfo,
 } from "../../lib/model-configs";
 import { PROVIDER_ICONS } from "../icons";
@@ -103,7 +102,6 @@ export function ModelConfigRow({
   connections,
   orgConnectionCount,
   can,
-  choices,
   open,
   onOpenChange,
   onConnect,
@@ -124,12 +122,10 @@ export function ModelConfigRow({
   /** How many organization connections it has, `null` when the caller cannot read them. */
   orgConnectionCount: number | null;
   can: ConfigPermissions;
-  /** The ways the caller may connect it (`connectChoices`). */
-  choices: readonly ConnectChoice[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Open the connect step on `choices`. */
-  onConnect: () => void;
+  /** Open the connect step; absent when the caller has no way to connect it. */
+  onConnect?: () => void;
   onChooseModels: () => void;
   onOpenModel: (model: OrgModelInfo) => void;
   onRename: (label: string) => Promise<void>;
@@ -151,7 +147,7 @@ export function ModelConfigRow({
       repairable.length > 0 ? (
       <ReconnectMenu options={reconnectOptions(repairable, connectionDeeds.onReplace)} />
     ) : (
-      choices.length > 0 && <ConnectButton variant="default" onConnect={onConnect} />
+      onConnect && <ConnectButton variant="default" label={config.label} onConnect={onConnect} />
     );
 
   const sideSummary = connectionSummary(config, orgConnectionCount);
@@ -250,7 +246,6 @@ export function ModelConfigRow({
           <ConnectionsSection
             config={config}
             connections={connections}
-            choices={choices}
             onConnect={onConnect}
             deeds={connectionDeeds}
           />
@@ -296,15 +291,13 @@ function Section({
 function ConnectionsSection({
   config,
   connections,
-  choices,
   onConnect,
   deeds,
 }: {
   config: ModelConfigInfo;
   connections: { org: ModelProviderCredentialInfo[]; personal: ModelProviderCredentialInfo[] };
-  choices: readonly ConnectChoice[];
-  /** Open the connect step on `choices`. */
-  onConnect: () => void;
+  /** Open the connect step; absent when the caller has no way to connect it. */
+  onConnect?: () => void;
   deeds: ConnectionDeeds;
 }) {
   const { t } = useTranslation("settings");
@@ -318,7 +311,7 @@ function ConnectionsSection({
   return (
     <Section
       title={t("modelConfigs.connections.title")}
-      action={choices.length > 0 && <ConnectButton onConnect={onConnect} />}
+      action={onConnect && <ConnectButton label={config.label} onConnect={onConnect} />}
     >
       {byMembers ? (
         <Alert size="sm">

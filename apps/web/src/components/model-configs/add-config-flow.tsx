@@ -4,8 +4,9 @@
  * « Ajouter une configuration »: the service and who provides it, then a connection on that side,
  * then its models, in ONE modal whose body follows the step (`nextAddConfigStep`). Connecting
  * first lets a gateway's listing ask with the key just typed, instead of a second key field.
- * Closing (X, Escape, Annuler) always quits; only an explicit button advances, « Connecter plus
- * tard » included (the configuration then stays « À connecter »). The created configuration is
+ * Closing (X, Escape, « Fermer ») always quits and keeps the configuration made at the first step;
+ * only an explicit button advances, « Connecter plus tard » included (the configuration then stays
+ * « À connecter »). The created configuration is
  * held here, not read back from the list, so the next step never waits on a refetch.
  */
 
@@ -97,7 +98,8 @@ export function AddConfigFlow({
             config={step.config}
             choices={step.choices}
             onConnected={(connection) => dispatch({ kind: "connected", connection })}
-            onCancel={cancel}
+            onCancel={dismiss.requestClose}
+            dismissLabel="close"
             onSkip={() => dispatch({ kind: "skipped" })}
             onBusyChange={dismiss.onBusyChange}
             onPendingChange={setPending}
@@ -110,6 +112,7 @@ export function AddConfigFlow({
             tickNew
             onPendingChange={setPending}
             onClose={cancel}
+            dismissLabel="close"
             onSaved={() => dispatch({ kind: "saved" })}
           />
         )}

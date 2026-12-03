@@ -8,8 +8,34 @@ import { DialogFooter } from "@appstrate/ui/components/dialog";
 import { FieldError } from "@appstrate/ui/components/field";
 import { Modal } from "./modal";
 
+/**
+ * What the dismiss button of a body reads: « Annuler » while nothing is made yet, « Fermer » once
+ * the thing the dialog sets up already exists (a step of the add-configuration flow).
+ */
+export type DismissLabel = "cancel" | "close";
+
+/** The outline button that leaves a dialog's body: « Annuler » or « Fermer » (`DismissLabel`). */
+export function DismissButton({
+  label = "cancel",
+  onClick,
+  disabled,
+}: {
+  label?: DismissLabel;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  const { t } = useTranslation("common");
+  return (
+    <Button type="button" variant="outline" onClick={onClick} disabled={disabled}>
+      {t(label === "close" ? "btn.close" : "btn.cancel")}
+    </Button>
+  );
+}
+
 interface FormBodyProps {
-  onClose: () => void;
+  /** The dismiss button; the frame's own close (X, Escape) is the host's. */
+  onCancel: () => void;
+  dismissLabel?: DismissLabel;
   onSubmit: FormEventHandler<HTMLFormElement>;
   /** The request is in flight: Cancel is disabled and the submit shows its spinner. */
   isPending?: boolean;
@@ -26,7 +52,9 @@ interface FormBodyProps {
   children: ReactNode;
 }
 
-interface FormModalProps extends FormBodyProps {
+interface FormModalProps extends Omit<FormBodyProps, "onCancel"> {
+  /** The dismiss button, Escape and the close button. */
+  onClose: () => void;
   title: string;
   /** What the dialog does, read by assistive technology after the title. */
   description?: string;
@@ -41,7 +69,8 @@ interface FormModalProps extends FormBodyProps {
  * The frame must refuse to close while `isPending`: this body cannot, it only disables Cancel.
  */
 export function FormBody({
-  onClose,
+  onCancel,
+  dismissLabel = "cancel",
   onSubmit,
   isPending = false,
   submitLabel,
@@ -63,9 +92,7 @@ export function FormBody({
       </form>
       <DialogFooter>
         {secondaryActions}
-        <Button type="button" variant="outline" onClick={onClose} disabled={isPending}>
-          {t("btn.cancel")}
-        </Button>
+        <DismissButton label={dismissLabel} onClick={onCancel} disabled={isPending} />
         <PendingButton
           type="submit"
           form={formId}
@@ -84,17 +111,24 @@ export function FormBody({
  * A modal around one form: the footer's Cancel and submit are wired to it, so a caller supplies
  * the fields and the submit handler. Mount it while open: closing abandons what was typed.
  */
-export function FormModal({ title, description, inSpace, className, ...body }: FormModalProps) {
+export function FormModal({
+  title,
+  description,
+  inSpace,
+  className,
+  onClose,
+  ...body
+}: FormModalProps) {
   return (
     <Modal
-      onClose={body.onClose}
+      onClose={onClose}
       preventClose={body.isPending}
       title={title}
       description={description}
       inSpace={inSpace}
       className={className}
     >
-      <FormBody {...body} />
+      <FormBody {...body} onCancel={onClose} />
     </Modal>
   );
 }
