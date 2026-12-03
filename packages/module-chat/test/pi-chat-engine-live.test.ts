@@ -43,7 +43,8 @@ import { loadPiCodingAgentSdk } from "@appstrate/runner-pi";
 import { getPiModel, piModelDialect } from "@appstrate/runner-pi/pi-model";
 import type { OrgModel } from "../src/llm.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
-import { discoverResult, modernResult } from "./modern-mcp-wire.ts";
+import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
 
 const ANSWER = "Bonjour le monde";
 
@@ -60,11 +61,6 @@ interface Capture {
   bodies: string[];
 }
 
-/**
- * Minimal 2026-07-28 MCP server: answers `server/discover` and `tools/list`
- * (empty). The engine THROWS if this handshake fails, so it is not optional
- * — this is the supported "module present, zero tools" shape.
- */
 /**
  * When set, the stub blocks on this before answering `server/discover`. Lets a test
  * prove the UI stream opens BEFORE the handshake: if the `start` chunk were
@@ -93,32 +89,30 @@ let mcpConnects = 0;
 /** `tools/call` requests the stub answered. Reset in `afterEach`. */
 let mcpToolCalls = 0;
 
+/**
+ * The platform MCP endpoint, serving {@link mcpSurface}. The engine THROWS if its handshake
+ * fails, so it is not optional: the empty surface is the "module present, zero tools" shape.
+ */
 async function mcpResponse(req: Request): Promise<Response> {
-  if (req.method !== "POST") return new Response(null, { status: 405 });
-  const msg = (await req.json()) as { id?: unknown; method?: string };
-  if (!("id" in msg) || msg.id === undefined) return new Response(null, { status: 202 });
-  const json = (result: Record<string, unknown>) =>
-    Response.json({ jsonrpc: "2.0", id: msg.id, result: modernResult(msg.method, result) });
-  if (msg.method === "server/discover") {
+  if (req.headers.get("mcp-method") === "server/discover") {
     mcpConnects++;
     if (mcpConnectGate) await mcpConnectGate;
-    return json(
-      discoverResult({
-        capabilities: { tools: {} },
-        ...(mcpSurface.instructions ? { instructions: mcpSurface.instructions } : {}),
-      }),
-    );
   }
-  if (msg.method === "tools/list") return json({ tools: mcpSurface.tools });
-  if (msg.method === "tools/call" && mcpSurface.call) {
-    mcpToolCalls++;
-    return json(
-      capture.bodies.length === mcpSurface.call.steps
-        ? (mcpSurface.call.result as Record<string, unknown>)
-        : { content: [{ type: "text", text: "Document not ready yet." }] },
-    );
-  }
-  return json({});
+  const { instructions, tools, call } = mcpSurface;
+  return modernMcpHandler({
+    ...(instructions ? { instructions } : {}),
+    tools: tools.map((descriptor) => ({
+      descriptor: descriptor as AppstrateToolDefinition["descriptor"],
+      handler: async () => {
+        mcpToolCalls++;
+        return (
+          capture.bodies.length === call?.steps
+            ? call.result
+            : { content: [{ type: "text", text: "Document not ready yet." }] }
+        ) as Awaited<ReturnType<AppstrateToolDefinition["handler"]>>;
+      },
+    })),
+  })(req);
 }
 
 /** The connector call the stub drives on provider request `step`, if it drives one. */

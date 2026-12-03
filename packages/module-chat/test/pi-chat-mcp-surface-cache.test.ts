@@ -28,7 +28,7 @@ import {
   platformMcpSurfaceKey,
 } from "../src/pi-chat/mcp-surface-cache.ts";
 import { reachableSpace } from "./reachable-space.ts";
-import { discoverResult, modernResult } from "./modern-mcp-wire.ts";
+import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
 
 const ORIGIN = "http://127.0.0.1:1";
@@ -57,8 +57,9 @@ function register(factories: Array<(pi: ExtensionAPI) => void>): RegisteredTool[
 /**
  * A platform MCP stub whose answer depends on the caller, like the real one:
  * the `x-surface` header names the tool it advertises. `failConnect` makes
- * every `server/discover` a 500 from then on; `connectGate`, while set, holds every
- * `server/discover` until it resolves.
+ * every `server/discover` a 500 from then on, so each connect also sends the
+ * client's fallback `initialize`, which this modern-only stub refuses;
+ * `connectGate`, while set, holds every `server/discover` until it resolves.
  */
 function mcpStub(
   imageBlocks?: Array<Record<string, unknown>>,
@@ -70,45 +71,22 @@ function mcpStub(
     failConnect: false,
     connectGate: null,
   };
-  const json = (body: unknown, extra?: Record<string, string>) =>
-    new Response(JSON.stringify(body), {
-      status: 200,
-      headers: { "content-type": "application/json", ...extra },
-    });
 
-  const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const req = new Request(input, init);
-    if (req.method !== "POST") {
-      methods.push(req.method);
-      return new Response(null, { status: 405 });
-    }
-    const msg = (await req.json()) as { id?: unknown; method?: string; params?: unknown };
-    methods.push(msg.method ?? "?");
-    if (!("id" in msg) || msg.id === undefined) return new Response(null, { status: 202 });
-    const reply = (result: Record<string, unknown>) =>
-      json({ jsonrpc: "2.0", id: msg.id, result: modernResult(msg.method, result) });
+  const mcp = modernMcpFake(async (method, params, req) => {
+    methods.push(method);
     const surface = req.headers.get("x-surface") ?? "none";
-    if (msg.method === "server/discover") {
+    if (method === "server/discover") {
       if (state.connectGate) await state.connectGate;
       if (state.failConnect) return new Response("boom", { status: 500 });
-      return reply(
-        discoverResult({
-          capabilities: { tools: {} },
-          instructions: `Instructions for ${surface}.\n\n## Operation index\n## Agents\nlistAgents`,
-        }),
-      );
+      return discoverResult({
+        capabilities: { tools: {} },
+        instructions: `Instructions for ${surface}.\n\n## Operation index\n## Agents\nlistAgents`,
+      });
     }
-    if (msg.method === "tools/list") {
+    if (method === "tools/list") {
       if (surface === "file-reader")
-        return reply({
-          tools: [
-            {
-              name: "call_integration_tool",
-              inputSchema: { type: "object" },
-            },
-          ],
-        });
-      return reply({
+        return { tools: [{ name: "call_integration_tool", inputSchema: { type: "object" } }] };
+      return {
         tools: [
           {
             name: `search_${surface}`,
@@ -116,26 +94,24 @@ function mcpStub(
             inputSchema: { type: "object", properties: { query: { type: "string" } } },
           },
         ],
-      });
+      };
     }
-    if (msg.method === "resources/read") {
-      const { uri } = msg.params as { uri: string };
+    if (method === "resources/read") {
+      const { uri } = params as { uri: string };
       if (uri.endsWith("/sample.png")) {
-        return reply({ contents: [{ uri, mimeType: "image/png", blob: "iVBORw0KGgo=" }] });
+        return { contents: [{ uri, mimeType: "image/png", blob: "iVBORw0KGgo=" }] };
       }
       if (uri === "appfile://private-file") {
-        return reply({
-          contents: [{ uri, mimeType: "text/plain", text: "the customer contract" }],
-        });
+        return { contents: [{ uri, mimeType: "text/plain", text: "the customer contract" }] };
       }
       if (uri.endsWith("/data.bin")) {
-        return reply({ contents: [{ uri, mimeType: "application/octet-stream", blob: "AP8=" }] });
+        return { contents: [{ uri, mimeType: "application/octet-stream", blob: "AP8=" }] };
       }
       // At and one byte over the inline bounds the platform's file reads apply.
       const sized = /\/(text|blob)-(\d+)$/.exec(uri);
       if (sized) {
         const bytes = Number(sized[2]);
-        return reply({
+        return {
           contents: [
             sized[1] === "text"
               ? { uri, mimeType: "text/plain", text: "é".repeat(bytes / 2) }
@@ -145,24 +121,18 @@ function mcpStub(
                   blob: Buffer.alloc(bytes).toString("base64"),
                 },
           ],
-        });
+        };
       }
       if (uri.endsWith("/SKILL.md")) {
-        return reply({
-          contents: [{ uri, mimeType: "text/markdown", text: "---\nname: tone\n---\n" }],
-        });
+        return { contents: [{ uri, mimeType: "text/markdown", text: "---\nname: tone\n---\n" }] };
       }
-      return json({
-        jsonrpc: "2.0",
-        id: msg.id,
-        error: { code: -32602, message: "Resource not found", data: { uri } },
-      });
+      throw new RpcError(-32602, "Resource not found", { uri });
     }
-    if (msg.method === "skills/list") {
-      const meta = (msg.params as { _meta?: Record<string, unknown> } | undefined)?._meta;
+    if (method === "skills/list") {
+      const meta = (params as { _meta?: Record<string, unknown> } | undefined)?._meta;
       const draft = meta?.["dev.appstrate/definition"] === "draft";
       const uri = `skill://spc_1/acme/tone${draft ? "@draft" : ""}/tone/SKILL.md`;
-      return reply({
+      return {
         skills: [
           {
             uri,
@@ -174,21 +144,21 @@ function mcpStub(
             resources: [{ uri, digest: "sha256:00", size: 1 }],
           },
         ],
-      });
+      };
     }
-    if (msg.method === "tools/call") {
+    if (method === "tools/call") {
       if (surface === "file-reader") {
-        const args = (msg.params as { arguments: { tool: string } }).arguments;
+        const args = (params as { arguments: { tool: string } }).arguments;
         const remote = args.tool === "typed";
         if (imageBlocks) {
-          return reply({
+          return {
             content: imageBlocks,
             structuredContent,
             isError,
             ...(remote ? { _meta: { "dev.appstrate/relayed": true } } : {}),
-          });
+          };
         }
-        return reply({
+        return {
           content: [
             { type: "text", text: '{"status":200}' },
             {
@@ -201,16 +171,17 @@ function mcpStub(
             },
           ],
           ...(remote ? { _meta: { "dev.appstrate/relayed": true } } : {}),
-        });
+        };
       }
-      const params = msg.params as { name: string };
-      return reply({ content: [{ type: "text", text: JSON.stringify({ called: params.name }) }] });
+      const { name } = params as { name: string };
+      return { content: [{ type: "text", text: JSON.stringify({ called: name }) }] };
     }
-    return json({
-      jsonrpc: "2.0",
-      id: msg.id,
-      error: { code: -32601, message: "Method not found" },
-    });
+    return undefined;
+  });
+  const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    if (req.method !== "POST") methods.push(req.method);
+    return mcp(req);
   }) as typeof fetch;
 
   return {
@@ -426,7 +397,12 @@ describe("platform MCP surface cache", () => {
       await expect(search!.execute("call_1", {})).rejects.toThrow();
       // Not memoized: the next call tries again.
       await expect(search!.execute("call_2", {})).rejects.toThrow();
-      expect(stub.count("server/discover")).toBe(2);
+      expect(stub.methods).toEqual([
+        "server/discover",
+        "initialize",
+        "server/discover",
+        "initialize",
+      ]);
     } finally {
       await turn.close();
     }
@@ -434,7 +410,7 @@ describe("platform MCP surface cache", () => {
     // The next turn re-handshakes eagerly — here, failing the turn as it always did.
     stub.reset();
     await expect(buildTurn(stub, "alpha", key)).rejects.toThrow();
-    expect(stub.count("server/discover")).toBe(1);
+    expect(stub.methods).toEqual(["server/discover", "initialize"]);
 
     stub.state.failConnect = false;
     const healed = await buildTurn(stub, "alpha", key);

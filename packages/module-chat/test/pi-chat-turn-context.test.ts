@@ -17,21 +17,9 @@ import { createPiOAuthModelBinding } from "../src/pi-chat/model-binding.ts";
 import { runPiChat } from "../src/pi-chat/engine.ts";
 import type { PiChatSession } from "../src/pi-chat/turn-control.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
-import { discoverResult, modernResult } from "./modern-mcp-wire.ts";
+import { stubPlatformMcp } from "./pi-turn.ts";
 
-const MCP_URL = "http://127.0.0.1:1/api/mcp/o/org_context";
-
-const mcpFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-  const req = new Request(input, init);
-  if (req.method !== "POST") return new Response(null, { status: 405 });
-  const msg = (await req.json()) as { id?: unknown; method?: string };
-  if (msg.id === undefined) return new Response(null, { status: 202 });
-  const result =
-    msg.method === "server/discover"
-      ? discoverResult({ capabilities: { tools: {} } })
-      : modernResult(msg.method, msg.method === "tools/list" ? { tools: [] } : {});
-  return Response.json({ jsonrpc: "2.0", id: msg.id, result });
-}) as typeof fetch;
+const PLATFORM_MCP = stubPlatformMcp([]);
 
 type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
@@ -169,7 +157,7 @@ function turn(
     ] as UIMessage[],
     system: "You are a helpful assistant.",
     generation: {},
-    platformMcp: { url: MCP_URL, headers: {}, organization: inertTurnSpaces(), fetch: mcpFetch },
+    platformMcp: { ...PLATFORM_MCP, headers: {}, organization: inertTurnSpaces() },
     abortSignal: new AbortController().signal,
     onError: (error) => String(error),
     recordUsage: () => {},

@@ -21,7 +21,7 @@ import { describe, expect, it } from "bun:test";
 import type { ExtensionAPI } from "@appstrate/runner-pi";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
-import { discoverResult, modernResult } from "./modern-mcp-wire.ts";
+import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
 
 /** Nothing listens here — see the file header. */
 const ORIGIN = "http://127.0.0.1:1";
@@ -68,47 +68,41 @@ function seamFetch(forwarded: string[] = []) {
       headers: { "content-type": "application/json", ...extra },
     });
 
+  const tool = (descriptor: Record<string, unknown> & { name: string }) => ({
+    descriptor: { inputSchema: { type: "object" as const }, ...descriptor },
+    handler: async (_args: unknown, extra: { signal: AbortSignal }) => {
+      if (descriptor.name === "held") {
+        // Answers only once the request is cancelled: its signal is the one the client aborts.
+        await new Promise((resolve) => extra.signal.addEventListener("abort", resolve));
+        cancelled.push("held");
+      }
+      return { content: [{ type: "text" as const, text: "{}" }] };
+    },
+  });
+  const mcp = modernMcpHandler({
+    tools: [
+      tool({
+        name: "run_and_wait",
+        description: "Launch an Appstrate run and wait for completion.",
+        inputSchema: {
+          type: "object",
+          properties: { kind: { type: "string" }, wait: { type: "integer" } },
+        },
+      }),
+      ...forwarded.map((name) => tool({ name })),
+    ],
+  });
+
   const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init);
     const url = new URL(req.url);
     seen.push({ method: req.method, url: url.pathname + url.search });
 
     if (url.pathname.startsWith("/api/mcp/")) {
-      if (req.method !== "POST") return new Response(null, { status: 405 });
-      const msg = (await req.json()) as { id?: unknown; method?: string; params?: unknown };
-      rpc.push(msg.method ?? "");
-      // Notifications carry no id and expect no body.
-      if (!("id" in msg) || msg.id === undefined) return new Response(null, { status: 202 });
-      const reply = (result: Record<string, unknown>) =>
-        json({ jsonrpc: "2.0", id: msg.id, result: modernResult(msg.method, result) });
-      if (msg.method === "server/discover") {
-        return reply(discoverResult({ capabilities: { tools: {} } }));
-      }
-      if (msg.method === "tools/list") {
-        return reply({
-          tools: [
-            {
-              name: "run_and_wait",
-              description: "Launch an Appstrate run and wait for completion.",
-              inputSchema: {
-                type: "object",
-                properties: { kind: { type: "string" }, wait: { type: "integer" } },
-              },
-            },
-            ...forwarded.map((name) => ({ name, inputSchema: { type: "object" } })),
-          ],
-        });
-      }
-      if (msg.method === "tools/call") {
-        toolCalls.push(msg.params);
-        if ((msg.params as { name?: string }).name === "held") {
-          // Answers only once the request is cancelled: its signal is the one the client aborts.
-          await new Promise((resolve) => req.signal.addEventListener("abort", resolve));
-          cancelled.push("held");
-        }
-        return reply({ content: [{ type: "text", text: "{}" }] });
-      }
-      return reply({});
+      const msg = (await req.clone().json()) as { method: string; params?: unknown };
+      rpc.push(msg.method);
+      if (msg.method === "tools/call") toolCalls.push(msg.params);
+      return mcp(req);
     }
 
     // Launch POST, inline or agent.
