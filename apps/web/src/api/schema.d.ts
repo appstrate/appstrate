@@ -18718,7 +18718,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description `application/json`: the MCP transport's JSON-RPC error — unparseable JSON (`-32700`), an invalid JSON-RPC message or batch (`-32700`/`-32600`), or an unsupported `MCP-Protocol-Version` header (`-32000`). `application/problem+json`: `invalid_request` with `param: X-Space-Id` — the endpoint reads no `X-Space-Id`; pin a space with `/api/mcp/o/{org}/s/{space}` instead. */
+            /** @description `application/json`: the MCP transport's JSON-RPC error — unparseable JSON (`-32700`) or an invalid JSON-RPC message or batch (`-32700`/`-32600`); on the 2025 era an unsupported `MCP-Protocol-Version` header (`-32000`); on the 2026-07-28 era an unsupported version (`-32022`), a header that disagrees with the body (`-32020`) or a 2026-07-28 `MCP-Protocol-Version` header without the `_meta` envelope (`-32602`). `application/problem+json`: `invalid_request` with `param: X-Space-Id` — the endpoint reads no `X-Space-Id`; pin a space with `/api/mcp/o/{org}/s/{space}` instead. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -18739,7 +18739,25 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description `Accept` does not list both `application/json` and `text/event-stream` (`-32000`). */
+            /** @description 2026-07-28 requests only: the method is not one this server handles (`-32601`), as a JSON-RPC error carrying the request's `id`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        jsonrpc: "2.0";
+                        id: string | number;
+                        error: {
+                            code: number;
+                            message: string;
+                            data?: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description 2025-era requests only: `Accept` does not list both `application/json` and `text/event-stream` (`-32000`). A 2026-07-28 request needs no `Accept`. */
             406: {
                 headers: {
                     [name: string]: unknown;
@@ -18868,7 +18886,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description `application/json`: the MCP transport's JSON-RPC error — unparseable JSON (`-32700`), an invalid JSON-RPC message or batch (`-32700`/`-32600`), or an unsupported `MCP-Protocol-Version` header (`-32000`). `application/problem+json`: `invalid_request` with `param: X-Space-Id` — the endpoint reads no `X-Space-Id`; pin a space with `/api/mcp/o/{org}/s/{space}` instead. */
+            /** @description `application/json`: the MCP transport's JSON-RPC error — unparseable JSON (`-32700`) or an invalid JSON-RPC message or batch (`-32700`/`-32600`); on the 2025 era an unsupported `MCP-Protocol-Version` header (`-32000`); on the 2026-07-28 era an unsupported version (`-32022`), a header that disagrees with the body (`-32020`) or a 2026-07-28 `MCP-Protocol-Version` header without the `_meta` envelope (`-32602`). `application/problem+json`: `invalid_request` with `param: X-Space-Id` — the endpoint reads no `X-Space-Id`; pin a space with `/api/mcp/o/{org}/s/{space}` instead. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -18889,7 +18907,25 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description `Accept` does not list both `application/json` and `text/event-stream` (`-32000`). */
+            /** @description 2026-07-28 requests only: the method is not one this server handles (`-32601`), as a JSON-RPC error carrying the request's `id`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        jsonrpc: "2.0";
+                        id: string | number;
+                        error: {
+                            code: number;
+                            message: string;
+                            data?: unknown;
+                        };
+                    };
+                };
+            };
+            /** @description 2025-era requests only: `Accept` does not list both `application/json` and `text/event-stream` (`-32000`). A 2026-07-28 request needs no `Accept`. */
             406: {
                 headers: {
                     [name: string]: unknown;
