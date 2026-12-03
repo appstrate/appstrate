@@ -294,7 +294,7 @@
   "spaceAuth.socialHint": "Register your tenant's {{provider}} OAuth App credentials. Without a config the button is hidden on the sign-in pages of this workspace's applications.",
   "spaceAuth.socialSecretReuploadHint": "The stored secret is never displayed: enter it again each time you save.",
   "spaceAuth.socialScopes": "Scopes (optional)",
-  "spaceAuth.socialScopesHint": "Space-separated list. Empty = provider defaults.",
+  "spaceAuth.socialScopesHint": "Space-separated list, saved with the configuration. Sign-ins currently request the provider's default scopes.",
   "spaceAuth.socialDeleteTitle": "Delete this configuration?",
   "spaceAuth.socialDeleteConfirm": "The {{provider}} button will be hidden on login pages of OAuth clients referencing this space.",
   "oauthClients.empty": "No OAuth clients registered.",

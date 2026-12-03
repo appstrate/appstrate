@@ -25,7 +25,9 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { prefixedId } from "@appstrate/db/ids";
 import { db } from "@appstrate/db/client";
 import { eq } from "drizzle-orm";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import {
+  session as sessionTable,
   user as userTable,
   organizations,
   organizationMembers,
@@ -449,7 +451,7 @@ describe("OIDC per-space social auth — providers the space has not configured"
     expect(location.searchParams.get("error")).toBe(NOT_CONFIGURED);
   });
 
-  it("leaves an idToken sign-in, which has no transaction, on the instance's OAuth App", async () => {
+  it("does not refuse an idToken sign-in for a provider the space has not configured", async () => {
     const { clientId } = await setupSpaceClient({ google: true });
     const res = await app.request(`/api/auth/sign-in/social`, {
       method: "POST",
@@ -471,5 +473,87 @@ describe("OIDC per-space social auth — providers the space has not configured"
     );
     expect(res.status).toBe(200);
     expect(await res.text()).toContain("n&#39;est pas configuré pour cet espace");
+  });
+});
+
+describe("OIDC per-space social auth — an idToken sign-in on the instance's Google app", () => {
+  useAuthEnv({
+    GOOGLE_CLIENT_ID: "instance-google-id",
+    GOOGLE_CLIENT_SECRET: "instance-google-secret",
+  });
+
+  const GOOGLE_CERTS = "https://www.googleapis.com/oauth2/v3/certs";
+  let keys: Awaited<ReturnType<typeof generateKeyPair>>;
+  let realFetch: typeof fetch;
+
+  beforeEach(async () => {
+    await truncateAll();
+    _resetClientCache();
+    _clearSocialCacheForTesting();
+    keys = await generateKeyPair("RS256");
+    const jwk = { ...(await exportJWK(keys.publicKey)), kid: "test-kid", alg: "RS256", use: "sig" };
+    realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url === GOOGLE_CERTS) return Response.json({ keys: [jwk] });
+      return realFetch(input, init);
+    }) as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  /** A Google ID token for `email`, issued to the instance's OAuth App. */
+  async function googleIdToken(email: string): Promise<string> {
+    return new SignJWT({ email, email_verified: true, name: "Someone" })
+      .setProtectedHeader({ alg: "RS256", kid: "test-kid" })
+      .setIssuer("https://accounts.google.com")
+      .setAudience("instance-google-id")
+      .setSubject(`google-${crypto.randomUUID()}`)
+      .setIssuedAt()
+      .setExpirationTime("10m")
+      .sign(keys.privateKey);
+  }
+
+  async function signInWithIdToken(email: string, callbackURL: string): Promise<Response> {
+    return app.request(`/api/auth/sign-in/social`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: "google",
+        callbackURL,
+        idToken: { token: await googleIdToken(email) },
+      }),
+    });
+  }
+
+  async function accountOf(realm: string): Promise<{ id: string; email: string }> {
+    const id = `user-${crypto.randomUUID()}`;
+    const email = `${id}@acme.test`;
+    await db.insert(userTable).values({ id, email, name: "Holder", emailVerified: true, realm });
+    return { id, email };
+  }
+
+  async function sessionsOf(userId: string): Promise<number> {
+    return (await db.select().from(sessionTable).where(eq(sessionTable.userId, userId))).length;
+  }
+
+  it("signs in a platform account", async () => {
+    const holder = await accountOf("platform");
+    const res = await signInWithIdToken(holder.email, "/");
+    expect(res.status).toBe(200);
+    expect(await sessionsOf(holder.id)).toBe(1);
+  });
+
+  it("never signs in an account of a space, whatever destination it names", async () => {
+    const { spaceId, clientId } = await setupSpaceClient({ google: true });
+    const holder = await accountOf(`end_user:${spaceId}`);
+    for (const callbackURL of ["/", authorizeURL(clientId)]) {
+      const res = await signInWithIdToken(holder.email, callbackURL);
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { code?: string }).code).toBe("signup_disabled");
+    }
+    expect(await sessionsOf(holder.id)).toBe(0);
   });
 });

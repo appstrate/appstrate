@@ -29,8 +29,9 @@
  *  - `/sign-in/social`, `/link-social` — outbound leg. The destination is
  *    `body.callbackURL`, which BA stores as the transaction's state; the
  *    provider is `body.provider`. An `idToken` request has no transaction:
- *    it stays on the env creds, and its user is created in the platform
- *    realm whatever `callbackURL` it names.
+ *    it stays on the env creds, and the sign-in audience check
+ *    (`packages/db/src/auth.ts`) lets it open or link platform accounts only,
+ *    whatever `callbackURL` it names.
  *  - `/callback/:id` — return leg. The destination is the stored state's
  *    `callbackURL`, read here without consuming it (BA parses and checks it,
  *    state cookie included, right after this hook); the provider is
@@ -62,6 +63,7 @@ import { resolveSocialProviderForClient, socialProviderIdSchema } from "./social
 
 const OUTBOUND_PATHS = new Set(["/sign-in/social", "/link-social"]);
 const CALLBACK_PATH = "/callback/:id";
+const NOT_CONFIGURED = { code: "social_provider_not_configured" } as const;
 
 type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
 
@@ -78,17 +80,18 @@ async function spaceClientOf(callbackURL: string): Promise<OAuthClientRecord | n
 }
 
 /**
- * Set the override for a transaction headed for `callbackURL` that names `provider`.
- * `"not_configured"` when it serves a space that has no creds it can use for a provider BA
- * registers; `"applied"` otherwise, override set or not needed.
+ * Set the override for a transaction headed for `callbackURL` that names `provider`:
+ * `"applied"` when it serves a space with creds for it, `"not_configured"` when that space has
+ * none it can use for a provider BA registers, `"not_space"` when the transaction serves no space
+ * or BA does not register the provider (the instance's creds, or BA's own refusal).
  */
 async function applySpaceCreds(
   ctx: HookContext,
   callbackURL: string,
   provider: unknown,
-): Promise<"applied" | "not_configured"> {
+): Promise<"applied" | "not_configured" | "not_space"> {
   const client = await spaceClientOf(callbackURL);
-  if (!client || !ctx.context.socialProviders.some((p) => p.id === provider)) return "applied";
+  if (!client || !ctx.context.socialProviders.some((p) => p.id === provider)) return "not_space";
   const parsed = socialProviderIdSchema.safeParse(provider);
   let resolved: Awaited<ReturnType<typeof resolveSocialProviderForClient>> = null;
   if (parsed.success) {
@@ -124,21 +127,21 @@ async function onOutbound(ctx: HookContext): Promise<void> {
   if (body.idToken !== undefined || typeof body.callbackURL !== "string") return;
   if ((await applySpaceCreds(ctx, body.callbackURL, body.provider)) === "not_configured") {
     // `message` carries the code too: BA reads `.message` when it reports the error.
-    throw new APIError("FORBIDDEN", {
-      code: "social_provider_not_configured",
-      message: "social_provider_not_configured",
-    });
+    throw new APIError("FORBIDDEN", { ...NOT_CONFIGURED, message: NOT_CONFIGURED.code });
   }
 }
 
-/** The stored state of this callback, read without consuming it; `null` when BA will reject it. */
+/**
+ * The stored state of this callback, read without consuming it; `null` when BA will reject it
+ * (absent, expired or unreadable), so BA's own refusal answers.
+ */
 async function peekCallbackState(
   ctx: HookContext,
 ): Promise<{ callbackURL: string; errorURL?: string } | null> {
   const query = (ctx.query ?? {}) as { state?: unknown };
   const body = (ctx.body ?? {}) as { state?: unknown };
   const state = query.state ?? body.state;
-  if (typeof state !== "string" || state === "") return null;
+  if (typeof state !== "string") return null;
   if (ctx.context.oauthConfig.storeStateStrategy !== "database") {
     // The cookie strategy keeps the state where this hook cannot read it; the platform always
     // configures a database, so reaching this is a configuration change to handle, not a fallback.
@@ -147,7 +150,7 @@ async function peekCallbackState(
   const row = await ctx.context.internalAdapter.findVerificationValue(
     getAuthStateVerificationIdentifier(state),
   );
-  if (!row) return null;
+  if (!row || row.expiresAt <= new Date()) return null;
   try {
     const parsed = JSON.parse(row.value) as { callbackURL?: unknown; errorURL?: unknown };
     if (typeof parsed.callbackURL !== "string") return null;
@@ -164,11 +167,13 @@ async function onCallback(ctx: HookContext): Promise<void> {
   const state = await peekCallbackState(ctx);
   if (!state) return;
   if ((await applySpaceCreds(ctx, state.callbackURL, ctx.params?.id)) === "not_configured") {
-    // The error page BA itself redirects a failed callback to.
+    // The error page BA itself redirects a failed callback to, with BA's own fallback. Its
+    // `appendQueryParams` sits behind `@better-auth/core/*`, which the lint keeps out of reach.
     const errorURL =
-      state.errorURL ?? ctx.context.options.onAPIError?.errorURL ?? `${ctx.context.baseURL}/error`;
+      state.errorURL ??
+      (ctx.context.options.onAPIError?.errorURL || `${ctx.context.baseURL}/error`);
     const target = new URL(errorURL, ctx.context.baseURL);
-    target.searchParams.set("error", "social_provider_not_configured");
+    target.searchParams.set("error", NOT_CONFIGURED.code);
     throw ctx.redirect(target.toString());
   }
 }

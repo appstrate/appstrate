@@ -285,12 +285,10 @@ describe("OIDC per-space SMTP — who a tenant transport may write to", () => {
     });
 
     it("a password sign-up on the dashboard is a platform account too", async () => {
-      const { qs } = await spaceWithOwnSmtp();
-      const visit = await app.request(`/api/oauth/login${qs}`);
-      const cookie = visit.headers
-        .getSetCookie()
-        .map((c) => c.split(";")[0])
-        .join("; ");
+      // The browser replays a validly signed binding for a space client: without the
+      // server's own authority marker it binds nothing.
+      const { clientId } = await spaceWithOwnSmtp();
+      const cookie = headersWithAuthoritativePendingClient(new Headers(), clientId).get("cookie")!;
       const email = `new-${crypto.randomUUID()}@acme.test`;
 
       await app.request("/api/auth/sign-up/email", {
