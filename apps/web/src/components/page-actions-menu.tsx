@@ -24,8 +24,8 @@ import { replacingNavigation, type MenuAction } from "../lib/menu-action";
  * carrying the rest — `actions` first, then any `children` (an entry `MenuAction`
  * cannot say). A menu with nothing left to offer draws no trigger. `disabled` keeps
  * the trigger where it always is when the caller may not act (wrap it in a
- * `DisabledReasonTooltip`); `contentClassName` widens the menu. On a phone both shrink to
- * their icon (« … » for the trigger), the words kept as their accessible names.
+ * `DisabledReasonTooltip`); `contentClassName` widens the menu. Both carry an icon (« … » for the
+ * trigger) and shrink to it on a phone, the words kept as their accessible names.
  */
 export function PageActionsMenu({
   primary,
@@ -57,7 +57,7 @@ export function PageActionsMenu({
       disabled={disabled}
       data-page-actions-trigger
     >
-      <MoreHorizontal className="sm:hidden" />
+      <MoreHorizontal />
       <span className={TOOLBAR_PHONE_LABEL}>{t("pageActions.label")}</span>
       <ChevronDown className="max-sm:hidden" />
     </Button>

@@ -125,7 +125,8 @@ function HeaderBlocks({
     <div data-page-header className="mb-4">
       <div className="flex min-h-9 items-center justify-between gap-4">
         <Skeleton className="h-7 w-44" />
-        {actions && <Skeleton className="h-8 w-24 shrink-0" />}
+        {/* On a phone the deeds are 32px icon squares (a primary deed and « … »). */}
+        {actions && <Skeleton className="h-8 w-24 shrink-0 max-sm:w-18" />}
       </div>
       {description && <SkeletonLine className="mt-1 w-56 text-sm" />}
     </div>
