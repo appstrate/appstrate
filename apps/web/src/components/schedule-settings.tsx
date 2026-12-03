@@ -15,7 +15,6 @@ import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, Lock, Pause, Play, Trash2, Unplug } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ScheduleWireDto } from "@appstrate/shared-types";
-import { DropdownMenuItem, DropdownMenuSeparator } from "@appstrate/ui/components/dropdown-menu";
 import { ApiError } from "../api/errors";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
@@ -102,8 +101,9 @@ function useFiredFacts(packageId: string, version: string) {
 }
 
 /**
- * The detail page's deeds. The enable/disable write is held here rather than by its menu item:
- * the item unmounts with the menu, and the write's refusal would go unsaid.
+ * The detail page's deeds: enable/disable as its primary button, delete in the menu. The write
+ * is held here rather than by a menu item, which would unmount with the menu and leave its
+ * refusal unsaid.
  */
 export function ScheduleActionsMenu({
   schedule,
@@ -127,32 +127,32 @@ export function ScheduleActionsMenu({
   const { ready } = useFiredFacts(schedule.packageId, firedVersion(schedule.version_override));
   if (!offered.toggle && !offered.delete) return null;
   return (
-    <PageActionsMenu>
-      {offered.toggle && (
-        <DropdownMenuItem
-          onClick={() =>
-            schedule.etag &&
-            toggle.mutate(
-              { id: schedule.id, etag: schedule.etag, enabled: !schedule.enabled },
-              { onError: (err) => toastScheduleConnectionChoice(err) },
-            )
-          }
-          disabled={!schedule.etag || toggle.isPending || !ready}
-        >
-          {schedule.enabled ? <Pause /> : <Play />}
-          {schedule.enabled ? t("schedule.disable") : t("schedule.enable")}
-        </DropdownMenuItem>
-      )}
-      {offered.delete && (
-        <>
-          {offered.toggle && <DropdownMenuSeparator />}
-          <DropdownMenuItem onClick={onDelete} disabled={deletePending} variant="destructive">
-            <Trash2 />
-            {t("common:btn.delete")}
-          </DropdownMenuItem>
-        </>
-      )}
-    </PageActionsMenu>
+    <PageActionsMenu
+      primary={{
+        id: "toggle",
+        label: schedule.enabled ? t("schedule.disable") : t("schedule.enable"),
+        icon: schedule.enabled ? Pause : Play,
+        onSelect: () =>
+          schedule.etag &&
+          toggle.mutate(
+            { id: schedule.id, etag: schedule.etag, enabled: !schedule.enabled },
+            { onError: (err) => toastScheduleConnectionChoice(err) },
+          ),
+        disabled: !schedule.etag || toggle.isPending || !ready,
+        hidden: !offered.toggle,
+      }}
+      actions={[
+        {
+          id: "delete",
+          label: t("common:btn.delete"),
+          icon: Trash2,
+          onSelect: onDelete,
+          disabled: deletePending,
+          destructive: true,
+          hidden: !offered.delete,
+        },
+      ]}
+    />
   );
 }
 

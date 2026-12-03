@@ -71,7 +71,7 @@ function renderAdd(permissions: string[], { listLoaded = false } = {}) {
 
 /** Whether the « Ajouter » button is disabled. */
 const addDisabled = (html: string) =>
-  /<button(?=[^>]*aria-label="Ajouter une connexion")[^>]*\sdisabled=""/.test(html);
+  /<button[^>]*\sdisabled=""[^>]*>(?:(?!<\/button>).)*Ajouter une connexion/.test(html);
 
 describe("the connect-time client choice", () => {
   it("reads no client list for a member, whose « Ajouter » connects at once", () => {

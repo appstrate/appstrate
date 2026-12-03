@@ -137,14 +137,12 @@ export function DashboardHeader({
         }
         actions={
           <PageActionsMenu
-            actions={[
-              {
-                id: "ask-ai",
-                label: t("dashboard.askAi.title"),
-                icon: Sparkles,
-                onSelect: () => setAssistOpen(true),
-              },
-            ]}
+            primary={{
+              id: "ask-ai",
+              label: t("dashboard.askAi.title"),
+              icon: Sparkles,
+              onSelect: () => setAssistOpen(true),
+            }}
           />
         }
       />

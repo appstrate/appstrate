@@ -2,12 +2,11 @@
 
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { AddIntegrationConnection } from "../integration-connect/add-integration-connection";
+import { IntegrationAddConnectionButton } from "../integration-connect/integration-add-connection-button";
 import { connectableAuthKeys } from "../integration-connect/connectable-auth-keys";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { RoleLimitNotice } from "../role-limit-notice";
 import { connectBlocker, type ConnectBlocker } from "../../lib/integration-wizard";
-import { useAuth } from "../../hooks/use-auth";
 import { usePermissions } from "../../hooks/use-permissions";
 import type { IntegrationDetailWire } from "../../hooks/use-integrations";
 import { packageDetailPath } from "../../lib/package-paths";
@@ -39,7 +38,6 @@ export function ConnectStep({
 }) {
   const { t } = useTranslation("agents");
   const navigate = useNavigate();
-  const { user } = useAuth();
   const { can } = usePermissions();
   const canConnect = can("integrations:connect");
   const canConfigure = can("integrations:configure");
@@ -60,30 +58,19 @@ export function ConnectStep({
       ) : clientMissing && !canConfigure ? (
         <RoleLimitNotice>{t("integrationWizard.connect.clientMissing")}</RoleLimitNotice>
       ) : null}
-      {offerConnect && (canConnect || canConfigure) && (
-        // The add button's label shows from the `bar` container's `sm` width.
-        <div className="@container/bar">
-          <AddIntegrationConnection
-            packageId={packageId}
-            detail={detail}
-            userId={user?.id}
-            canConnect={canConnect}
-            canConfigure={canConfigure}
-            onConfigure={() =>
-              navigate(
-                integrationSettingsHref(
-                  packageDetailPath("integration", packageId),
-                  "authentication",
-                ),
-              )
-            }
-            blockedReason={
-              detail.block_user_connections && !canConfigure
-                ? t("integration.auth.blockedByAdminHint", { ns: "settings" })
-                : undefined
-            }
-          />
-        </div>
+      {offerConnect && (
+        <IntegrationAddConnectionButton
+          packageId={packageId}
+          detail={detail}
+          onConfigure={() =>
+            navigate(
+              integrationSettingsHref(
+                packageDetailPath("integration", packageId),
+                "authentication",
+              ),
+            )
+          }
+        />
       )}
       <p role="status" aria-live="polite" className="text-muted-foreground text-sm">
         {t("integrationWizard.connect.waiting")}

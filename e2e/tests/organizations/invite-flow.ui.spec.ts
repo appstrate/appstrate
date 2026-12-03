@@ -15,7 +15,6 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { registerUser } from "../../helpers/seed.ts";
-import { menuItem } from "../../helpers/menu.ts";
 import type { Browser, Page } from "@playwright/test";
 
 function uid() {
@@ -26,12 +25,11 @@ const INVITE = /^(Inviter un membre|Invite a member)$/;
 const STANDARD_ROLE = /^(Membre|Member)\b/;
 
 /**
- * Settings › Users: the page's Actions menu offers « Inviter un membre », which
- * opens the invitation modal over the settings overlay (a second dialog).
+ * Settings › Users: the page's « Inviter un membre » button opens the
+ * invitation modal over the settings overlay (a second dialog).
  */
 async function openInviteDialog(page: Page) {
-  await page.getByRole("button", { name: "Actions", exact: true }).click();
-  await menuItem(page, INVITE).click();
+  await page.getByRole("button", { name: INVITE }).click();
   const dialog = page.getByRole("dialog", { name: INVITE });
   await expect(dialog).toBeVisible();
   return dialog;

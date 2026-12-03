@@ -3,13 +3,13 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@appstrate/ui/components/badge";
-import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 import { DetailBar, DetailBarId } from "../detail-bar";
 import type { DetailTab } from "../detail-tabs";
 import { PackageIcon } from "../package-icon";
 import { PackageOriginMeta } from "../package-origin-meta";
 import { PackageSpaces } from "../package-spaces";
+import { HistoricalVersionBadge } from "../package-detail/package-detail-bar";
 import { homeNameBesideTiles } from "../../lib/package-home";
 import { usePackageListCrumb } from "../../hooks/use-package-list-crumb";
 
@@ -33,7 +33,8 @@ interface AgentDetailBarDetail {
 }
 
 /**
- * The agent page's title, version pill, actions and tabs, in the shell header.
+ * The agent page's title, its version pill when it says something (a draft, an older version),
+ * actions and tabs, in the shell header.
  * Its meta line opens with the spaces the agent is active in, as its index row names them, then
  * says where it comes from; its description is the catalogue sheet's.
  */
@@ -52,10 +53,10 @@ export function AgentDetailBar<T extends string>({
   detail: AgentDetailBarDetail;
   isHistoricalVersion: boolean;
   hasUnarchivedChanges: boolean;
-  /** The draft-vs-published comparison is still being read: the pill holds its place. */
+  /** The draft-vs-published comparison is still being read: no pill until it answers. */
   draftVerdictPending?: boolean;
   latestPublishedVersion?: string | null;
-  /** A pill after the version: the agent's availability in the working space. */
+  /** A pill after the version: the agent's availability in the working space (`AvailabilityBadge`). */
   status?: ReactNode;
   tabs: readonly DetailTab<T>[];
   actions: ReactNode;
@@ -115,24 +116,12 @@ function VersionPill({
 }) {
   const { t } = useTranslation("agents");
 
-  if (isHistoricalVersion) {
-    return detail.version ? (
-      <Badge variant="secondary" className="shrink-0 font-mono">
-        v{detail.version} · <span className="font-sans">{t("version.readOnly")}</span>
-      </Badge>
-    ) : null;
-  }
-  const published = detail.version ? (
-    <Badge variant="secondary" className="shrink-0 font-mono">
-      v{detail.version}
-    </Badge>
-  ) : null;
-  if (detail.source === "system" || detail.readsPublished) return published;
-
-  // A draft that says what the last published version already says is not worth a
-  // pill of its own: the version is. "Draft" means it differs, or nothing is published.
-  if (draftVerdictPending) return <Skeleton className="h-[22px] w-14 shrink-0 rounded-full" />;
-  if (!hasUnarchivedChanges && detail.version) return published;
+  if (isHistoricalVersion) return <HistoricalVersionBadge version={detail.version} />;
+  // The current published version is what the reader assumes: no pill (the Versions tab lists
+  // it). "Draft" means the draft differs from it, or nothing is published; until the comparison
+  // answers, nothing is claimed.
+  if (detail.source === "system" || detail.readsPublished || draftVerdictPending) return null;
+  if (!hasUnarchivedChanges && detail.version) return null;
   return (
     <Tooltip>
       <TooltipTrigger render={<span tabIndex={0} className="shrink-0" />}>
