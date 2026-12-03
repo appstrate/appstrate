@@ -140,9 +140,16 @@ picks a **protocol era**; other documents link here rather than restate it.
   re-probed when it expires. A remembered endpoint that refuses `initialize`
   with a 4xx other than 401/403 is re-probed at once; an outage (refused
   connection, timeout, 5xx) keeps the verdict and surfaces its own error.
+- **`era: "modern"`** pins 2026-07-28 (the SDK's pin mode), for a
+  first-party server modern by construction: the platform's own `/api/mcp`,
+  which the chat reaches in-process. The probe is the whole handshake, under
+  the same 10 s bound: a 5xx, a timeout, an auth refusal or a fault of the
+  injected `fetch` fails the connect as itself, and a server answering with no
+  modern evidence fails it too. `initialize` is never sent, and the verdict
+  cache is neither read nor written.
 - **`era: "legacy"`** skips the probe, for a first-party server legacy by
   construction: the sidecar's `/mcp`, and the platform's run-tools server
-  the CLI reaches.
+  the CLI reaches. It neither reads nor writes the verdict cache either.
 
 `getProtocol()` says which era was negotiated.
 
