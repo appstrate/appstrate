@@ -331,6 +331,15 @@ snapshot yields `No schema changes, nothing to migrate`. Tier-0 tests replay the
 whole chain from `0000` under PGlite, so a malformed migration fails there
 loudly.
 
+`meta/` keeps one snapshot per journal entry from `CORE_SNAPSHOT_FLOOR_IDX`
+(`scripts/lib/drizzle-snapshots.ts`) onward, and none below: drizzle-kit only diffs against the
+newest, and `scripts/check-index-drift.ts` needs the one matching a database's own watermark, so the
+floor is the journal tip of the oldest release with a documented upgrade path. Below it the script
+refuses and sends the operator to that release's checkout. To raise the floor once an upgrade origin
+is retired, bump the constant and `git rm` the snapshots under it in the same PR —
+`scripts/test/check-index-drift.test.ts` fails on a snapshot below the floor or a gap above it. The
+`.sql` files and `_journal.json` are never pruned: boot replays the whole chain.
+
 A migration that changes the schema also regenerates **`packages/db/schema-catalog.txt`** — the
 fingerprint of what the chain builds (columns, indexes, constraints, enum labels, and the triggers
 migrations install: every non-internal trigger of `public`, outside the `ee_*` tables, whose

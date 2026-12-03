@@ -23,6 +23,17 @@ export interface DrizzleSnapshot {
   >;
 }
 
+/**
+ * Retention floor of the CORE tree (`packages/db/drizzle/meta`): the lowest journal `idx` whose
+ * snapshot is kept. `0096` is the journal tip of `v1.0.0-beta.68`, the oldest release with a
+ * documented upgrade path (`docs/deployment/BETA_69.md`, `UPGRADE_0113.md`). drizzle-kit only ever
+ * diffs against the newest snapshot; the older ones exist for `scripts/check-index-drift.ts`, which
+ * diffs a database against the snapshot of ITS OWN watermark — so the tree keeps one snapshot per
+ * journal entry from the oldest release a database can still be upgraded from, and nothing below.
+ * Raising it: AGENTS.md § Migrations.
+ */
+export const CORE_SNAPSHOT_FLOOR_IDX = 96;
+
 /** Zero-padded to the 4 digits drizzle-kit uses: `40` → `0040_snapshot.json`. */
 export function snapshotNameForIdx(idx: number): string {
   return `${String(idx).padStart(4, "0")}_snapshot.json`;

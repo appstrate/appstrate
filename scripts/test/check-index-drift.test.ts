@@ -22,8 +22,10 @@ import {
   runCheck,
 } from "../check-index-drift.ts";
 import {
+  CORE_SNAPSHOT_FLOOR_IDX,
   declaredTables,
   latestSnapshotName,
+  snapshotNameForIdx,
   type DrizzleJournal,
   type DrizzleSnapshot,
 } from "../lib/drizzle-snapshots.ts";
@@ -104,6 +106,7 @@ const check = (over: {
   actualColumns?: [string, string, boolean][];
   constraintBacked?: string[];
   moduleTables?: Record<string, string>;
+  snapshotFloorIdx?: number;
   snapshots?: Record<string, DrizzleSnapshot>;
 }) =>
   runCheck({
@@ -118,6 +121,7 @@ const check = (over: {
     })),
     constraintBacked: new Set(over.constraintBacked ?? []),
     moduleTables: new Map(Object.entries(over.moduleTables ?? {})),
+    snapshotFloorIdx: over.snapshotFloorIdx ?? 0,
     loadSnapshot: async (name) => {
       const found = (over.snapshots ?? { "0001_snapshot.json": snapshot({}) })[name];
       if (!found) throw new Error(`test asked for an unstubbed snapshot: ${name}`);
@@ -388,6 +392,53 @@ describe("runCheck — refusals never read as a clean result", () => {
     expect(exitCode).toBe(1);
     expect(lines[0]).toContain("Cannot check");
     expect(lines[0]).toContain("matches no entry");
+  });
+
+  it("refuses a watermark below the retention floor without loading any snapshot", async () => {
+    // The stub throws on any snapshot it is asked for, so a fallback to the
+    // oldest snapshot kept (0040) would surface as a rejection, not as exit 1.
+    const { exitCode, lines } = await check({
+      journal: journal([38, 39, 40, 41]),
+      watermark: whenOf(38),
+      snapshotFloorIdx: 40,
+      snapshots: {},
+    });
+    expect(exitCode).toBe(1);
+    expect(lines[0]).toBe(
+      "Cannot check: the database is at 0038_migration, and 0038_snapshot.json is below the " +
+        "snapshot retention floor.",
+    );
+    const report = lines.join(" ");
+    expect(report).toContain("from 0040_snapshot.json onward");
+    expect(report).toContain("from the checkout of the release the database runs");
+  });
+
+  it("diffs a database sitting exactly on the retention floor", async () => {
+    const { exitCode, lines } = await check({
+      journal: journal([38, 39, 40, 41]),
+      watermark: whenOf(40),
+      snapshotFloorIdx: 40,
+      snapshots: { "0040_snapshot.json": snapshot({}) },
+    });
+    expect(exitCode).toBe(0);
+    expect(lines[0]).toContain("Diffing against 0040_snapshot.json.");
+  });
+});
+
+describe("core snapshot retention (AGENTS.md § Migrations)", () => {
+  it("keeps exactly one snapshot per journal entry from the floor onward, and none below", async () => {
+    const metaDir = `${import.meta.dir}/../../packages/db/drizzle/meta`;
+    const coreJournal: DrizzleJournal = await Bun.file(`${metaDir}/_journal.json`).json();
+    const expected = coreJournal.entries
+      .map((entry) => entry.idx)
+      .filter((idx) => idx >= CORE_SNAPSHOT_FLOOR_IDX)
+      .sort((a, b) => a - b)
+      .map(snapshotNameForIdx);
+    const onDisk = [...new Bun.Glob("*_snapshot.json").scanSync({ cwd: metaDir })].sort();
+
+    // A file below the floor is a pruned snapshot that came back; a gap above it is an
+    // over-prune `check-index-drift.ts` would only discover against a live database.
+    expect(onDisk).toEqual(expected);
   });
 });
 

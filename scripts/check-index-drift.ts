@@ -37,6 +37,11 @@
  * `max(created_at)` in `drizzle.__drizzle_migrations` → the journal entry whose
  * `when` equals it → that entry's snapshot.
  *
+ * Snapshots below `CORE_SNAPSHOT_FLOOR_IDX` are pruned from the tree. A database
+ * whose watermark sits below the floor is REFUSED, never diffed against the
+ * oldest snapshot kept: the release that database runs carries its own snapshot,
+ * and its own copy of this script.
+ *
  * Actual set: every index and every column in `public` EXCEPT those on a table a workspace module
  * owns, read from that module's own drizzle snapshot (`scripts/lib/drizzle-snapshots.ts`), never
  * from a prefix.
@@ -62,6 +67,7 @@
  */
 
 import {
+  CORE_SNAPSHOT_FLOOR_IDX,
   declaredTables,
   latestSnapshotName,
   moduleOwnedTables,
@@ -182,10 +188,11 @@ interface IndexDiff {
 function snapshotNameForWatermark(
   journal: DrizzleJournal,
   watermark: number,
-): { snapshotName: string; tag: string; pending: number } | null {
+): { idx: number; snapshotName: string; tag: string; pending: number } | null {
   const match = journal.entries.find((entry) => entry.when === watermark);
   if (!match) return null;
   return {
+    idx: match.idx,
     snapshotName: snapshotNameForIdx(match.idx),
     tag: match.tag,
     pending: journal.entries.filter((entry) => entry.when > watermark).length,
@@ -334,6 +341,8 @@ export async function runCheck(input: {
   /** Table name → the module package that owns it; its indexes are in no platform snapshot, so
    * subtracting by NAME leaves a platform table the schema stopped declaring in the comparison. */
   moduleTables: ReadonlyMap<string, string>;
+  /** Lowest journal `idx` whose snapshot the tree keeps — `CORE_SNAPSHOT_FLOOR_IDX` outside tests. */
+  snapshotFloorIdx: number;
   loadSnapshot: (snapshotName: string) => Promise<DrizzleSnapshot>;
 }): Promise<{ exitCode: number; lines: string[] }> {
   const lines: string[] = [];
@@ -362,6 +371,24 @@ export async function runCheck(input: {
     lines.push(
       "a neighbouring snapshot would compare it to a schema it never had — resolve by hand.",
     );
+    return { exitCode: 1, lines };
+  }
+  if (at.idx < input.snapshotFloorIdx) {
+    lines.push(
+      `Cannot check: the database is at ${at.tag}, and ${at.snapshotName} is below the snapshot ` +
+        `retention floor.`,
+    );
+    lines.push(
+      `packages/db/drizzle/meta keeps one snapshot per migration from ` +
+        `${snapshotNameForIdx(input.snapshotFloorIdx)} onward — the journal tip of the oldest`,
+    );
+    lines.push(
+      "release with a documented upgrade path. Diffing against a later snapshot would compare the",
+    );
+    lines.push(
+      "database to a schema it never had — run this script from the checkout of the release the",
+    );
+    lines.push("database runs: that tree still carries the matching snapshot.");
     return { exitCode: 1, lines };
   }
 
@@ -570,6 +597,7 @@ async function main(): Promise<number> {
     actualColumns,
     constraintBacked,
     moduleTables,
+    snapshotFloorIdx: CORE_SNAPSHOT_FLOOR_IDX,
     loadSnapshot: (snapshotName) => Bun.file(`${META_DIR}/${snapshotName}`).json(),
   });
   for (const line of lines) out(line);
