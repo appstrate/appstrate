@@ -83,6 +83,9 @@ export interface SpaceDetail {
   integrations: IntegrationEntry[] | null;
   connectable: string[];
   connectableTotal: number;
+  /** The active integrations that bind no connection (AFPS §7.2). */
+  unauthenticated: { id: string; name: string; published: boolean }[];
+  unauthenticatedTotal: number;
   agents: AgentEntry[] | null;
   agentsTotal: number;
 }
@@ -117,12 +120,14 @@ function parseDetail(space: DetailSpace, result: unknown): SpaceDetail | undefin
   const {
     connections,
     connectable_integrations: connectableEnvelope,
+    unauthenticated_integrations: unauthenticatedEnvelope,
     agents: agentsEnvelope,
   } = body;
   if (
     body.space?.id !== space.id ||
     connections === undefined ||
     connectableEnvelope === undefined ||
+    unauthenticatedEnvelope === undefined ||
     agentsEnvelope === undefined
   ) {
     logger.warn(
@@ -137,6 +142,13 @@ function parseDetail(space: DetailSpace, result: unknown): SpaceDetail | undefin
   const total = (value: number, listed: unknown[] | null): number =>
     listed === null ? 0 : Math.max(value, listed.length);
   const connectable = space.integrations ? connectableEnvelope.data : null;
+  const unauthenticated = space.integrations
+    ? unauthenticatedEnvelope.data.map((entry) => ({
+        id: entry.integration_package_id,
+        name: entry.name,
+        published: entry.published,
+      }))
+    : null;
   const agents = space.agents
     ? agentsEnvelope.data.map((entry) => ({
         id: entry.packageId,
@@ -165,6 +177,8 @@ function parseDetail(space: DetailSpace, result: unknown): SpaceDetail | undefin
       : null,
     connectable: connectable ?? [],
     connectableTotal: total(connectableEnvelope.total, connectable),
+    unauthenticated: unauthenticated ?? [],
+    unauthenticatedTotal: total(unauthenticatedEnvelope.total, unauthenticated),
     agents,
     agentsTotal: total(agentsEnvelope.total, agents),
   };
@@ -222,6 +236,8 @@ const listsAgents = (detail: SpaceDetail): boolean =>
   detail.agents !== null && detail.agentsTotal <= detail.agents.length;
 const listsConnectable = (detail: SpaceDetail): boolean =>
   detail.connectableTotal <= detail.connectable.length;
+const listsUnauthenticated = (detail: SpaceDetail): boolean =>
+  detail.unauthenticatedTotal <= detail.unauthenticated.length;
 
 /** The integrations the details name, one line each, sorted by id. */
 function integrationLines(details: readonly SpaceDetail[], level: Level): string[] {
@@ -233,13 +249,24 @@ function integrationLines(details: readonly SpaceDetail[], level: Level): string
       reconnect: DetailSpace[];
       off: DetailSpace[];
       unconnected: DetailSpace[];
+      open: DetailSpace[];
+      openDraft: DetailSpace[];
       connections: Map<string, { label: string; owned: boolean }>;
     }
   >();
   const at = (id: string, name = "") => {
     let entry = byId.get(id);
     if (!entry) {
-      entry = { name, usable: [], reconnect: [], off: [], unconnected: [], connections: new Map() };
+      entry = {
+        name,
+        usable: [],
+        reconnect: [],
+        off: [],
+        unconnected: [],
+        open: [],
+        openDraft: [],
+        connections: new Map(),
+      };
       byId.set(id, entry);
     }
     if (!entry.name && name) entry.name = name;
@@ -261,6 +288,12 @@ function integrationLines(details: readonly SpaceDetail[], level: Level): string
     if (listsConnectable(detail)) {
       for (const id of detail.connectable) at(id).unconnected.push(detail.space);
     }
+    if (listsUnauthenticated(detail)) {
+      for (const integration of detail.unauthenticated) {
+        const entry = at(integration.id, integration.name);
+        (integration.published ? entry.open : entry.openDraft).push(detail.space);
+      }
+    }
   }
   return [...byId.keys()].sort().map((id) => {
     const entry = byId.get(id)!;
@@ -271,6 +304,10 @@ function integrationLines(details: readonly SpaceDetail[], level: Level): string
         : "",
       entry.off.length ? `switched off in ${names(entry.off)}` : "",
       entry.unconnected.length ? `not connected in ${names(entry.unconnected)}` : "",
+      entry.open.length ? `needs no connection, usable in ${names(entry.open)}` : "",
+      entry.openDraft.length
+        ? `needs no connection, draft only (no tool to call outside a run) in ${names(entry.openDraft)}`
+        : "",
     ].filter(Boolean);
     const connections =
       level === "full"
@@ -352,16 +389,24 @@ function renderLists(details: readonly SpaceDetail[], level: "full" | "names"): 
     const counted = readsIntegrations
       .filter((detail) => !listsConnectable(detail))
       .map((detail) => ({ space: detail.space, total: detail.connectableTotal }));
+    const countedOpen = readsIntegrations
+      .filter((detail) => !listsUnauthenticated(detail))
+      .map((detail) => ({ space: detail.space, total: detail.unauthenticatedTotal }));
     lines.push(
       "",
       "Integrations:",
-      ...(integrations.length || counted.length
+      ...(integrations.length || counted.length || countedOpen.length
         ? integrations
-        : ["- none connected or to connect"]),
+        : ["- none connected, to connect or usable without a connection"]),
       ...countedLine(
         "Integrations to connect",
         "an integration listed above may also be to connect there",
         counted,
+      ),
+      ...countedLine(
+        "Integrations that need no connection",
+        "an integration listed above may also need none there",
+        countedOpen,
       ),
     );
   }
@@ -401,7 +446,11 @@ function renderCounts(details: readonly SpaceDetail[]): string[] {
               ).length,
               "usable integration",
               "usable integrations",
-            )}, ${detail.connectableTotal} to connect`,
+            )}, ${detail.connectableTotal} to connect${
+              detail.unauthenticatedTotal > 0
+                ? `, ${detail.unauthenticatedTotal} needing no connection`
+                : ""
+            }`,
         detail.agents === null
           ? "your role does not run its agents"
           : count(detail.agentsTotal, "agent", "agents"),
@@ -414,7 +463,10 @@ function renderCounts(details: readonly SpaceDetail[]): string[] {
 /** Whether `detail` puts at least one entry, or a count of some, into the rendering. */
 function showsEntries(detail: SpaceDetail): boolean {
   return (
-    (detail.integrations?.length ?? 0) > 0 || detail.connectableTotal > 0 || detail.agentsTotal > 0
+    (detail.integrations?.length ?? 0) > 0 ||
+    detail.connectableTotal > 0 ||
+    detail.unauthenticatedTotal > 0 ||
+    detail.agentsTotal > 0
   );
 }
 
