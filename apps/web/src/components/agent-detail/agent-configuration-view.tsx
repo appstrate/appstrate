@@ -7,12 +7,8 @@ import { AgentConfigurationTab } from "../package-detail/agent-configuration-tab
 import { AgentConnectionsSection } from "../package-detail/agent-connections-section";
 import { AgentSchedulesTab } from "../package-detail/agent-tabs";
 import { SettingsHeading } from "../settings/settings-heading";
-import { ConfigurationSpace } from "../configuration-space";
-import { ModelRequiredAlert } from "./model-required-alert";
+import { ConfigurationSpace, SpaceSettingNotice } from "../configuration-space";
 import { useAgentSpaceAction } from "../../hooks/use-agent-run-space";
-import { useAgentModelBlocker } from "../../hooks/use-agent-readiness";
-import { useOverviewMode, useWorkingSpaceWording } from "../../hooks/use-overview-mode";
-import { isSpaceSetting } from "../../lib/agent-settings-sections";
 import type { ConfigurationSection } from "../../lib/settings-section-href";
 
 const CONFIGURATION_SECTION_TEXT: Record<
@@ -67,10 +63,36 @@ export function AgentConfigurationSpace({
   );
 }
 
-/** A model missing in the named space only (no default, no pin there); one missing everywhere is said by the page. */
-function SpaceModelAlert({ packageId }: { packageId: string }) {
-  const blocker = useAgentModelBlocker(packageId);
-  return <ModelRequiredAlert blocker={blocker === "detail.titleNoDefaultModel" ? blocker : null} />;
+/**
+ * A space setting of the agent read in « Tous les espaces »: its heading, then the note sending
+ * the reader into one of the spaces granting `permission` among the agent's active ones
+ * (`space_ids`), where the fields are.
+ */
+export function AgentSpaceSettingNotice({
+  packageId,
+  spaceIds,
+  permission,
+  section,
+}: {
+  packageId: string;
+  spaceIds: readonly string[];
+  permission: string;
+  section: ConfigurationSection;
+}) {
+  const { t } = useTranslation("agents");
+  const enter = useAgentSpaceAction(packageId, permission, spaceIds);
+  const text = CONFIGURATION_SECTION_TEXT[section];
+  return (
+    <section className="min-w-0 p-6">
+      <SettingsHeading title={t(text.labelKey)} description={t(text.descriptionKey)} />
+      <SpaceSettingNotice
+        enter={enter}
+        message={t("detail.configuration.spaceOnly")}
+        choiceLabel={t("detail.configuration.spaceChoice")}
+        noSpace={t("detail.configuration.pickSpaceHint")}
+      />
+    </section>
+  );
 }
 
 export function AgentConfigurationView({
@@ -79,21 +101,15 @@ export function AgentConfigurationView({
   inputWrapperOverride,
   isHistorical,
   section,
-  permission,
 }: {
   packageId: string;
   detail: AgentDetail;
-  /** What the section asks of the space it is set in; absent for the schedules, which span them. */
-  permission?: string;
   /** The pinned version's input wrapper, when a version is pinned. */
   inputWrapperOverride?: SchemaWrapper;
   isHistorical?: boolean;
   section: ConfigurationSection;
 }) {
   const { t } = useTranslation("agents");
-  const { on: overview } = useOverviewMode();
-  const spaceWording = useWorkingSpaceWording("agents");
-  const namesSpace = overview && isSpaceSetting(section);
   const sharedConfigurationProps = {
     packageId,
     inputWrapperOverride,
@@ -112,22 +128,10 @@ export function AgentConfigurationView({
   })();
 
   const text = CONFIGURATION_SECTION_TEXT[section];
-  const description =
-    section === "connections"
-      ? spaceWording(text.descriptionKey, "detail.configuration.connectionsDescriptionIn")
-      : t(text.descriptionKey);
 
   return (
     <section className="min-w-0 p-6">
-      {namesSpace && permission && (
-        <AgentConfigurationSpace
-          packageId={packageId}
-          spaceIds={detail.space_ids}
-          permission={permission}
-        />
-      )}
-      {namesSpace && section === "model" && <SpaceModelAlert packageId={packageId} />}
-      <SettingsHeading title={t(text.labelKey)} description={description} />
+      <SettingsHeading title={t(text.labelKey)} description={t(text.descriptionKey)} />
       <div>{sectionBody}</div>
     </section>
   );

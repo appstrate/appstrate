@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A package page's skeleton in « Tous les espaces » draws the space line when the section the page
- * opens starts with one: the default section is the page's own (`resolveAgentSettingsSection`,
- * `resolveIntegrationSettingsSection`), not a guess.
+ * A package page's skeleton in « Tous les espaces » draws the note leading into a space in place of
+ * the fields when the section the page opens is a setting of one space: the default section is the
+ * page's own (`resolveAgentSettingsSection`, `resolveIntegrationSettingsSection`), not a guess.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -17,7 +17,9 @@ const { PackageDetailSkeleton } = await import("../loading-skeletons.tsx");
 
 await i18nReady;
 
-/** `SpaceLineBlocks`' row. */
+/** The block standing for `SpaceSettingNotice`. */
+const NOTICE = "h-14 w-full rounded-lg";
+/** `SpaceLineBlocks`' row: the line naming a space, which a space setting no longer opens with. */
 const SPACE_LINE = "mb-6 flex min-h-8 items-center gap-2";
 
 function skeleton(type: "agent" | "integration", grants: string[], entry: string) {
@@ -30,41 +32,43 @@ function skeleton(type: "agent" | "integration", grants: string[], entry: string
 }
 
 describe("an agent's settings skeleton in « Tous les espaces »", () => {
-  it("draws the line of the model, the section opened for a reader who configures it", () => {
+  it("draws the note in place of the model, the section opened for a reader who configures it", () => {
     const html = skeleton("agent", ["agents:read", "agents:configure"], "/agents/@a/b#settings");
-    expect(html).toContain(SPACE_LINE);
+    expect(html).toContain(NOTICE);
+    expect(html).not.toContain(SPACE_LINE);
   });
 
   it("draws none for a reader who configures it nowhere: the page opens the files", () => {
     const html = skeleton("agent", ["agents:read"], "/agents/@a/b#settings");
-    expect(html).not.toContain(SPACE_LINE);
+    expect(html).not.toContain(NOTICE);
   });
 
-  it("draws the line of a space setting named in the address", () => {
+  it("draws the note of a space setting named in the address", () => {
     const html = skeleton("agent", ["agents:read"], "/agents/@a/b?agentSettings=model#settings");
-    expect(html).not.toContain(SPACE_LINE);
+    expect(html).not.toContain(NOTICE);
     const configures = skeleton(
       "agent",
       ["agents:read", "agents:configure"],
       "/agents/@a/b?agentSettings=proxy#settings",
     );
-    expect(configures).toContain(SPACE_LINE);
+    expect(configures).toContain(NOTICE);
   });
 });
 
 describe("an integration's settings skeleton in « Tous les espaces »", () => {
-  it("draws the line of the Authentification opened for a reader who configures it", () => {
+  it("draws the note in place of the Authentification opened for a reader who configures it", () => {
     const html = skeleton(
       "integration",
       ["integrations:read", "integrations:configure"],
       "/integrations/@a/b#settings",
     );
-    expect(html).toContain(SPACE_LINE);
+    expect(html).toContain(NOTICE);
+    expect(html).not.toContain(SPACE_LINE);
   });
 
   it("draws none for a reader who configures it nowhere: the page opens the files", () => {
     expect(
       skeleton("integration", ["integrations:read"], "/integrations/@a/b#settings"),
-    ).not.toContain(SPACE_LINE);
+    ).not.toContain(NOTICE);
   });
 });

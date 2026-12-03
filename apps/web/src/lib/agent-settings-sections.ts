@@ -105,6 +105,7 @@ export const SECTION_PERMISSION: Partial<Record<AgentSettingsSection, string>> =
   versions: "agents:read",
 };
 
+/** The sections set in one space (`space_packages`). */
 const SPACE_SETTINGS: ReadonlySet<string> = new Set<AgentSettingsSection>([
   "model",
   "proxy",
@@ -112,8 +113,13 @@ const SPACE_SETTINGS: ReadonlySet<string> = new Set<AgentSettingsSection>([
   "connections",
 ]);
 
-/** The sections set in one space (`space_packages`). */
-export const isSpaceSetting = (section: string) => SPACE_SETTINGS.has(section);
+/**
+ * What a section shows in « Tous les espaces » (`overview`): a space setting is shown and edited
+ * only inside a space, so the mode offers the way into one (`enter`); every other section, and
+ * every section with a space selected, its own content (`content`).
+ */
+export const agentSectionInOverview = (section: string, overview: boolean): "enter" | "content" =>
+  overview && SPACE_SETTINGS.has(section) ? "enter" : "content";
 
 /** Whether the agent page's Connexions section shows for the working space's grants. */
 export function agentConnectionsTabVisible(can: (permission: string) => boolean): boolean {

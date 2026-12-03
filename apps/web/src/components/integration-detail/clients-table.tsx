@@ -25,7 +25,7 @@ import { DataTable } from "../data-table";
 import { EmptyState } from "../page-states";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
-import { useOverviewMode, useWorkingSpaceWording } from "../../hooks/use-overview-mode";
+import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { SettingsGroup } from "../settings/setting-row";
 import { DefaultClientField, type DefaultClientOption } from "./default-client-field";
 import { clientDeeds, useIntegrationClientColumns } from "./integration-columns";
@@ -370,8 +370,8 @@ export function ClientsTable({
   systemClients: IntegrationAuthStatus["system_clients"];
 }) {
   const { t } = useTranslation("settings");
-  const spaceWording = useWorkingSpaceWording("settings");
-  // A space's own setting is set from inside that space, never from « Tous les espaces ».
+  // A space's own clients and default are set from inside that space, never from « Tous les
+  // espaces »: there the table keeps the organization's level alone.
   const { on: overview } = useOverviewMode();
   const { can } = usePermissions();
   const canConfigure = can("integrations:configure");
@@ -380,7 +380,7 @@ export function ClientsTable({
   // delete.
   const canManageOrg = !autoProvisioned && can("org-integrations:configure");
   const canDeleteOrgMachineClients = can("org-integrations:configure");
-  const spaceClients = useIntegrationClients("space", packageId, authKey);
+  const spaceClients = useIntegrationClients("space", overview ? undefined : packageId, authKey);
   const orgClients = useIntegrationClients("org", canManageOrg ? packageId : undefined, authKey);
   // Read from the same query key the page already holds, rather than threading
   // the value down through `ConfigAuthBlock`, which would carry a prop it never
@@ -405,14 +405,14 @@ export function ClientsTable({
 
   const spaceDefault = spaceClients.data?.default ?? null;
   const rows = mergeClientTiers(
-    spaceClients.data?.clients ?? [],
+    overview ? [] : (spaceClients.data?.clients ?? []),
     canManageOrg ? orgClients.data?.clients : undefined,
     {
       default: spaceDefault,
       org_default_ref: spaceClients.data?.org_default_ref ?? null,
     },
   );
-  const loading = spaceClients.isLoading || (canManageOrg && orgClients.isLoading);
+  const loading = (!overview && spaceClients.isLoading) || (canManageOrg && orgClients.isLoading);
   const inUse = rows.find((row) => row.client.is_default && row.inSpaceList);
   const orgListRead = canManageOrg && orgClients.data !== undefined;
   const spaceChoices = spaceDefaultChoices(rows);
@@ -433,7 +433,7 @@ export function ClientsTable({
   // A parameter typed in the URL opens only what the table itself would offer.
   const editClient = useUrlModalTarget(
     EDIT_OAUTH_CLIENT_PARAM,
-    spaceClients.data && (!canManageOrg || orgClients.data)
+    (overview || spaceClients.data) && (!canManageOrg || orgClients.data)
       ? rows.filter((row) => clientDeeds(row, canManageOrg).editable)
       : undefined,
     (row) => integrationClientModalValue(authKey, row.client.client_ref),
@@ -442,7 +442,7 @@ export function ClientsTable({
   const editedRow = editClient.target;
   const modal: ModalState = editedRow
     ? { mode: "edit", tier: tierOf(editedRow), client: editedRow.client }
-    : canRegister && (newTier === "space" || (newTier === "org" && canManageOrg))
+    : canRegister && ((newTier === "space" && !overview) || (newTier === "org" && canManageOrg))
       ? { mode: "create", tier: newTier }
       : null;
   const closeModal = editedRow ? editClient.close : () => setNewTier(null);
@@ -473,25 +473,24 @@ export function ClientsTable({
         variant="outline"
         className={inEmpty ? undefined : "h-7 text-xs"}
         data-testid={inEmpty ? undefined : `oauth-client-register-${authKey}`}
-        onClick={canManageOrg ? undefined : () => setNewTier("space")}
+        onClick={
+          overview ? () => setNewTier("org") : canManageOrg ? undefined : () => setNewTier("space")
+        }
       >
         <Plus />
         {t("integration.clients.register")}
-        {canManageOrg && <ChevronDown />}
+        {canManageOrg && !overview && <ChevronDown />}
       </Button>
     );
-    // Two levels to register at: the level is chosen before the form,
-    // so one form serves both.
-    if (!canManageOrg) return trigger;
+    // Two levels to register at: the level is chosen before the form, so one form serves both.
+    // « Tous les espaces » keeps the organization's alone.
+    if (!canManageOrg || overview) return trigger;
     return (
       <DropdownMenu>
         <DropdownMenuTrigger render={trigger} />
         <DropdownMenuContent align="end">
           <DropdownMenuItem onClick={() => setNewTier("space")}>
-            {spaceWording(
-              "integration.clients.registerSpace",
-              "integration.clients.registerSpaceIn",
-            )}
+            {t("integration.clients.registerSpace")}
           </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() => setNewTier("org")}
@@ -507,7 +506,9 @@ export function ClientsTable({
   return (
     <div className="mb-3" data-testid={`oauth-clients-list-${authKey}`}>
       <div className="mb-2 flex items-center justify-between gap-2">
-        <h4 className="text-sm font-medium">{t("integration.clients.title")}</h4>
+        <h4 className="text-sm font-medium">
+          {t(overview ? "integration.clients.titleOrg" : "integration.clients.title")}
+        </h4>
         {registerClient(false)}
       </div>
 
@@ -577,7 +578,7 @@ export function ClientsTable({
         rows={rows}
         rowKey={(row) => row.client.client_ref}
         isLoading={loading}
-        failure={spaceClients.error}
+        failure={overview ? orgClients.error : spaceClients.error}
         // On an auto-provisioned auth the reason the list is empty IS the state, so
         // it is the empty state's hint rather than a second sentence above a
         // table saying the same thing in other words.

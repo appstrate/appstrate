@@ -2,8 +2,8 @@
 
 /**
  * An integration's Paramètres in « Tous les espaces »: the Configuration group opens where one of
- * the integration's spaces grants `integrations:configure`, and its sections start with the space
- * they are set in, named, with the way to another. With a space selected, that space's grant alone.
+ * the integration's spaces grants `integrations:configure`, and its sections, set in one space,
+ * show no field there: only the way into a space. With a space selected, that space's grant alone.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
@@ -107,27 +107,30 @@ function settings(
 
 const GROUP = `>${agentsT("detail.settings.configurationGroup")}<`;
 const SPACE_LINE = agentsT("detail.configuration.spaceLabel");
+const NOTICE = 'data-testid="space-setting-notice"';
+const AUTH_NONE = settingsT("integration.auth.none").replace(/'/g, "&#x27;");
 const HINT = 'data-testid="activation-hint"';
 const ACTIVATE = 'data-testid="detail-activate-btn"';
 
 describe("an integration's configuration in « Tous les espaces »", () => {
-  it("opens where another of its spaces grants it, naming the working space the role refuses", () => {
+  it("shows no field: the note enters the one space granting it", () => {
     const html = settings(true, []);
     expect(html).toContain(GROUP);
-    expect(html).toContain(SPACE_LINE);
-    expect(html).toContain(
-      settingsT("integration.config.roleLimitIn", { space: "Studio" }).replace(/'/g, "&#x27;"),
-    );
+    expect(html).toContain(NOTICE);
+    expect(html).toContain(agentsT("detail.configuration.spaceChoiceIn", { space: "Coffre" }));
+    expect(html).not.toContain(AUTH_NONE);
+    expect(html).not.toContain(SPACE_LINE);
   });
 
-  it("shows the section from the working space when it grants it, the space named", () => {
+  it("shows no field of the working space even when it grants it: the reader picks a space", () => {
     const html = settings(true, ["integrations:configure"]);
-    expect(html).toContain(SPACE_LINE);
-    expect(html).toContain(">Studio<");
-    expect(html).toContain(settingsT("integration.auth.none").replace(/'/g, "&#x27;"));
+    expect(html).toContain(NOTICE);
+    expect(html).toContain(`>${agentsT("detail.configuration.spaceChoice")}`);
+    expect(html).not.toContain(AUTH_NONE);
+    expect(html).not.toContain(">Studio<");
   });
 
-  it("draws nothing of the working space it is off in: the line enters the space it is on in", () => {
+  it("draws nothing of the working space it is off in: the note enters the space it is on in", () => {
     // Active in Coffre only, off in the working space Studio: no hint, no « Activer » acting there.
     const html = settings(true, ["integrations:configure"], ["spc_b"], false);
     expect(html).toContain(agentsT("detail.configuration.spaceChoiceIn", { space: "Coffre" }));
@@ -147,7 +150,8 @@ describe("an integration's configuration with a space selected", () => {
     expect(settings(false, [])).not.toContain(GROUP);
     const html = settings(false, ["integrations:configure"]);
     expect(html).toContain(GROUP);
-    expect(html).not.toContain(SPACE_LINE);
+    expect(html).not.toContain(NOTICE);
+    expect(html).toContain(AUTH_NONE);
   });
 
   it("points at the header's « Activer » while it is off, without a second button", () => {
@@ -158,8 +162,8 @@ describe("an integration's configuration with a space selected", () => {
   });
 });
 
-// The tool review is one space's, like the sections of the Configuration group: it follows the
-// same lines and never reads or writes a space the page does not name.
+// The tool review is one space's, like the sections of the Configuration group: in the mode it is
+// never offered, the note leads into a space instead.
 describe("an integration's tool review", () => {
   const POLICY = 'data-testid="integration-tool-policy"';
   // What a reader who may decide is shown of the pending tool: the notice that opens its review.
@@ -197,25 +201,20 @@ describe("an integration's tool review", () => {
     });
   }
 
-  it("names the space it is set in, in « Tous les espaces »", () => {
-    const html = tools(true, ["integrations:configure"]);
-    expect(html).toContain(SPACE_LINE);
-    expect(html).toContain(REVIEW);
+  it("offers no decision in « Tous les espaces », only the way into a space", () => {
+    for (const html of [
+      tools(true, ["integrations:configure"]),
+      tools(true, ["integrations:configure"], ["spc_b"]),
+      tools(true, []),
+    ]) {
+      expect(html).toContain(NOTICE);
+      expect(html).toContain(agentsT("integrationTools.policy.reviewInSpace"));
+      expect(html).not.toContain(REVIEW);
+    }
   });
 
-  it("reads nothing of the working space it is off in", () => {
-    const html = tools(true, ["integrations:configure"], ["spc_b"]);
-    expect(html).toContain(SPACE_LINE);
-    expect(html).not.toContain(REVIEW);
-  });
-
-  it("points at « Activer » while the integration is off, and says what the role refuses", () => {
+  it("points at « Activer » while the integration is off", () => {
     expect(tools(false, ["integrations:configure"], ["spc_b"], false)).toContain(HINT);
-    const refused = tools(true, []);
-    expect(refused).toContain(
-      settingsT("integration.config.roleLimitIn", { space: "Studio" }).replace(/'/g, "&#x27;"),
-    );
-    expect(refused).not.toContain(REVIEW);
   });
 
   it("is absent where no space of the integration offers configuring it", () => {
@@ -226,7 +225,7 @@ describe("an integration's tool review", () => {
   it("shows plainly with a space selected", () => {
     const html = tools(false, ["integrations:configure"]);
     expect(html).toContain(REVIEW);
-    expect(html).not.toContain(SPACE_LINE);
+    expect(html).not.toContain(NOTICE);
   });
 
   it("opens the pending tool's review from its row for a reader who decides, only", () => {
