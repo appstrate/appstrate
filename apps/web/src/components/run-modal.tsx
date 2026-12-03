@@ -9,6 +9,7 @@ import { useModels, useAgentModel } from "../hooks/use-models";
 import { useModelConfigs } from "../hooks/use-model-configs";
 import { isModelSelectable } from "@appstrate/core/model-selectable";
 import { isModelPinUnavailable } from "../lib/model-selectability";
+import { effectiveModelPick } from "../lib/org-package-settings";
 import { ModelBillingHint } from "./model-billing-hint";
 import type { AgentDetail } from "@appstrate/shared-types";
 
@@ -69,7 +70,7 @@ function RunModalForm({
 
 /**
  * Resolved-model transparency line — mirrors the server's resolution
- * cascade (agent model setting > org default) so the user sees which model
+ * cascade (the agent's pick, the space's own else the organization's > org default) so the user sees which model
  * the run will use BEFORE triggering. The org default is resolved at run
  * creation, so a default changed mid-session silently applies to the next
  * run — this line makes that visible at trigger time. A stale agent pin
@@ -83,13 +84,12 @@ function ResolvedModelHint({ packageId }: { packageId: string }) {
   const { data: configs } = useModelConfigs();
 
   if (!orgModels || orgModels.length === 0) return null;
+  const pickId = agentModel ? effectiveModelPick(agentModel).modelId : null;
 
   // Candidates are found WITHOUT the selectability filter, then filtered — so
   // when the cascade resolves to nothing we still know which model failed it,
   // instead of rendering an empty line for a run that is about to fail.
-  const pinnedCandidate = agentModel?.modelId
-    ? orgModels.find((m) => m.id === agentModel.modelId)
-    : undefined;
+  const pinnedCandidate = pickId ? orgModels.find((m) => m.id === pickId) : undefined;
   const defaultCandidate = orgModels.find((m) => m.is_default);
   const pinned =
     pinnedCandidate && isModelSelectable(pinnedCandidate) ? pinnedCandidate : undefined;
@@ -123,7 +123,7 @@ function ResolvedModelHint({ packageId }: { packageId: string }) {
           }
         />
       </p>
-      {isModelPinUnavailable(orgModels, agentModel?.modelId) && (
+      {isModelPinUnavailable(orgModels, pickId) && (
         <p className="text-warning text-xs" data-testid="run-model-pin-unavailable">
           {t("input.modelPinUnavailable")}
         </p>

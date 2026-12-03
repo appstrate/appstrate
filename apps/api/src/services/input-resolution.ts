@@ -13,7 +13,9 @@
  * The API's layers, last one wins:
  *
  *   author default   (manifest `input.schema` JSON Schema `default` keyword)
- *     -> editor default   (`space_packages.input_settings.values`)
+ *     -> editor default   (`input_settings.values`, per field the space's
+ *                          `space_packages` row over the organization's
+ *                          `org_package_settings` row)
  *       -> the overlay   <- REFUSED on a locked field
  *
  * The top layer is the single `overlay`, and which source fills it is what
@@ -23,20 +25,19 @@
  * has no caller. No path has both.
  */
 
-import { ApiError } from "../lib/errors.ts";
+import { ApiError, validationFailed } from "../lib/errors.ts";
 import { asJSONSchemaObject, authorDefaults, type JSONSchemaObject } from "@appstrate/core/form";
-import { validateInput } from "./schema.ts";
+import { validateAgainstSchema, validateInput } from "./schema.ts";
 import {
   resolveEffectiveInput as resolveEffectiveInputCore,
   type InputLayers,
-  type InputOverlayOrigin,
 } from "@appstrate/core/input-resolution";
 
 /**
  * The refusal the API owes a caller that set a locked field: a 400 naming the
  * offending field and the layer it must be removed from.
  */
-function lockedFieldError(field: string, origin: InputOverlayOrigin): ApiError {
+function lockedFieldError(field: string, origin: string): ApiError {
   return new ApiError({
     status: 400,
     code: "locked_input_field",
@@ -88,6 +89,45 @@ export function assertLockedFieldsSatisfiable(
       param: `locked_fields.${field}`,
     });
   }
+}
+
+/**
+ * The write-time validation shared by every door that stores an input document (a space's
+ * `PUT …/input-settings`, the organization's settings): prune, validate, guard the locks.
+ * Each door chooses the definition `schema` comes from and what the locks are judged against.
+ *
+ * - `values` is the WHOLE stored document and the editor only renders declared properties, so a
+ *   key naming none is invisible and un-removable: pruned BEFORE validation, which also keeps an
+ *   `additionalProperties: false` schema saveable.
+ * - Stored values are a partial layer: `required` is dropped, so a wrong-typed default is refused
+ *   here rather than at every run.
+ * - `judgedValues(pruned)` are the values the lock guard counts (a space counts the
+ *   organization's too).
+ *
+ * Returns the pruned values; throws `validationFailed` (`invalid_input`) or
+ * `locked_required_field_empty`.
+ */
+export function validateInputSettings(
+  schema: JSONSchemaObject,
+  values: Record<string, unknown>,
+  locked: readonly string[],
+  judgedValues: (pruned: Record<string, unknown>) => Record<string, unknown> = (v) => v,
+): Record<string, unknown> {
+  const declared = new Set(Object.keys(schema.properties ?? {}));
+  const pruned = Object.fromEntries(Object.entries(values).filter(([key]) => declared.has(key)));
+  const validation = validateAgainstSchema(pruned, { ...schema, required: [] });
+  if (!validation.valid) {
+    throw validationFailed(
+      validation.errors.map((e) => ({
+        field: e.field ? `values.${e.field}` : "values",
+        code: "invalid_input",
+        title: "Invalid Input",
+        message: e.message,
+      })),
+    );
+  }
+  assertLockedFieldsSatisfiable(schema, locked, judgedValues(pruned));
+  return pruned;
 }
 
 /**

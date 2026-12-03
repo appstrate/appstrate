@@ -1196,6 +1196,7 @@
   "permissions.resource.spaces": "Espaces",
   "permissions.resource.llm-proxy": "Proxy LLM",
   "permissions.resource.org-integrations": "Intégrations de l’organisation",
+  "permissions.resource.org-agents": "Agents de l’organisation",
   "permissions.resource.oauth-clients": "Clients OAuth",
   "permissions.resource.org-webhooks": "Webhooks de l’organisation",
   "permissions.resource.billing": "Facturation",
@@ -1277,6 +1278,7 @@
   "permissions.label.spaces.delete": "Supprimer des espaces",
   "permissions.label.llm-proxy.call": "Appeler les modèles configurés à travers la plateforme",
   "permissions.label.org-integrations.configure": "Configurer les clients OAuth des intégrations pour toute l’organisation",
+  "permissions.label.org-agents.configure": "Configurer le modèle, le proxy et les entrées par défaut des agents pour toute l’organisation",
   "permissions.label.oauth-clients.read": "Voir les clients OAuth",
   "permissions.label.oauth-clients.write": "Créer et modifier des clients OAuth",
   "permissions.label.oauth-clients.delete": "Supprimer des clients OAuth",
@@ -1759,5 +1761,9 @@
   "modelConfigs.side.refused.orgConnections_other": "{{count}} connexions de l'organisation sont enregistrées. Retirez-les avant de changer : elles ne serviraient plus.",
   "modelConfigs.side.refused.aliases_one": "{{count}} alias pointe vers un modèle de cette configuration. Retirez-le avant de la confier aux membres : un alias n'est servi que par l'organisation.",
   "modelConfigs.side.refused.aliases_other": "{{count}} alias pointent vers les modèles de cette configuration. Retirez-les avant de la confier aux membres : un alias n'est servi que par l'organisation.",
-  "modelConfigs.preferences.deleteUnused": "Supprimer ma connexion « {{label}} »"
+  "modelConfigs.preferences.deleteUnused": "Supprimer ma connexion « {{label}} »",
+  "packageOrg.roleLimit": "Votre rôle ne permet pas de modifier ces réglages pour toute l’organisation : vous les voyez en lecture seule.",
+  "packageOrg.inheritOrg": "Hériter de l’organisation ({{name}})",
+  "models.agent.generationInheritOrg": "Hériter de l’organisation",
+  "packageOrg.imposed": "Imposé par l’organisation"
 }

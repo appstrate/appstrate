@@ -146,6 +146,7 @@ import {
   connectionIdBodySchema,
 } from "../routes/integrations.ts";
 import { scopeSetCreateSchema, scopeSetUpdateSchema } from "../routes/org-integrations.ts";
+import { orgPackageSettingsPatchSchema } from "../routes/org-package-settings.ts";
 import { connectionRequestCreateSchema } from "../routes/connection-requests.ts";
 
 // ---------------------------------------------------------------------------
@@ -746,6 +747,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/org-integrations/{scope}/{name}/oauth-clients/{clientId}",
     jsonSchema: toJsonSchema(oauthClientUpdateSchema),
     description: "Update an org-level integration OAuth client",
+  },
+  {
+    method: "PATCH",
+    path: "/api/org-packages/{scope}/{name}/settings",
+    jsonSchema: toJsonSchema(orgPackageSettingsPatchSchema),
+    description: "Update the organization's settings of a package",
   },
   {
     method: "PUT",

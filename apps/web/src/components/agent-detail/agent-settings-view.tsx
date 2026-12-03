@@ -35,6 +35,7 @@ import {
   AGENT_SETTINGS_GROUPS,
   agentSectionVisible,
   agentSettingsApplies,
+  isOrganizationLevelSection,
   isSpaceSetting,
   resolveAgentSettingsSection,
   SECTION_PERMISSION,
@@ -155,9 +156,11 @@ export function AgentSettingsView({
         const placements = isSpaceSetting(active) ? detail.space_ids : detail.read_space_ids;
         const shownFrom = !!workingSpaceId && placements.includes(workingSpaceId);
         // In the mode, a section another space opens, from a space the header does not name or
-        // whose role refuses it: the space to show it from comes first.
+        // whose role refuses it: the space to show it from comes first. The model, proxy and
+        // inputs are the organization's there and name no space.
         const elsewhere =
           overview &&
+          !isOrganizationLevelSection(active) &&
           visible(active) &&
           !!permission &&
           ((isSpaceSetting(active) && !shownFrom) || !can(permission));

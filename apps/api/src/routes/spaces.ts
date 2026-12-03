@@ -13,10 +13,7 @@ import {
   spacePackagePermission,
 } from "@appstrate/core/permissions";
 import type { SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
-import {
-  modelGenerationSettingsSchema,
-  reconcileModelGenerationSettings,
-} from "@appstrate/core/model-generation";
+import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
 import type { AppEnv } from "../types/index.ts";
 import { logger } from "../lib/logger.ts";
 import { pinnedSpaceScopeGuard } from "../middleware/guards.ts";
@@ -71,6 +68,7 @@ import {
   getResolvedRunConfig,
   updateSpacePackage,
 } from "../services/space-packages.ts";
+import { getOrgPackageSettings } from "../services/org-package-settings.ts";
 import { validateDomainList } from "../services/redirect-validation.ts";
 import {
   assertCatalogPackageAccess,
@@ -99,11 +97,7 @@ import { listSpaceRoles } from "../services/space-roles.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import { assertCanGrantSpaceRole, canGrantSpaceRole } from "../lib/space-role-policy.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
-import {
-  assertExplicitModelExists,
-  resolveModel,
-  validateGenerationOverride,
-} from "../services/org-models.ts";
+import { settleGenerationConfig } from "../services/org-models.ts";
 
 /**
  * The wire shape every space response carries: the row plus the CALLER's
@@ -934,38 +928,17 @@ export function createSpacesRouter() {
     if (!placement && !(await listOrgOffers(orgId, [packageId])).has(packageId)) {
       throw notFound(`Package '${packageId}' is not placed in this space`);
     }
-    let generationConfig = data.generation_config;
-    if (data.modelId !== undefined || generationConfig !== undefined) {
-      const effectiveModelId =
-        data.modelId !== undefined ? data.modelId : (placement?.modelId ?? null);
-      const explicitModel =
-        data.modelId !== undefined ? await assertExplicitModelExists(orgId, data.modelId) : null;
-      const selectedModel =
-        explicitModel ?? (await resolveModel(orgId, packageId, effectiveModelId, null));
-
-      if (generationConfig && Object.keys(generationConfig).length > 0) {
-        generationConfig = validateGenerationOverride(
-          generationConfig,
-          selectedModel,
-          "generation_config",
-        );
-      } else if (
-        generationConfig === undefined &&
-        data.modelId !== undefined &&
-        placement?.generation_config
-      ) {
-        // Reconcile only when `modelId` is part of THIS patch: re-clamping
-        // stored settings is a response to the selected model possibly
-        // having changed, and a patch that never mentions `modelId` cannot
-        // change it. Without the conjunct a patch naming only the proxy would
-        // silently rewrite `generation_config` on a request that never named
-        // it.
-        generationConfig = reconcileModelGenerationSettings(
-          placement.generation_config,
-          selectedModel?.generation,
-        );
-      }
-    }
+    const generationConfig = await settleGenerationConfig({
+      orgId,
+      packageId,
+      modelId: data.modelId,
+      generation: data.generation_config,
+      stored: placement
+        ? { modelId: placement.modelId, generationConfig: placement.generation_config }
+        : null,
+      inheritedModelId: (await getOrgPackageSettings(orgId, packageId)).modelId,
+      param: "generation_config",
+    });
 
     const { generation_config: _generationConfig, ...rest } = data;
     void _generationConfig;

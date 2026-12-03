@@ -1195,6 +1195,7 @@
   "permissions.resource.spaces": "Spaces",
   "permissions.resource.llm-proxy": "LLM proxy",
   "permissions.resource.org-integrations": "Organization integrations",
+  "permissions.resource.org-agents": "Organization agents",
   "permissions.resource.oauth-clients": "OAuth clients",
   "permissions.resource.org-webhooks": "Organization webhooks",
   "permissions.resource.billing": "Billing",
@@ -1276,6 +1277,7 @@
   "permissions.label.spaces.delete": "Delete spaces",
   "permissions.label.llm-proxy.call": "Call the configured models through the platform",
   "permissions.label.org-integrations.configure": "Configure integration OAuth clients for the whole organization",
+  "permissions.label.org-agents.configure": "Configure the model, proxy and default inputs of agents for the whole organization",
   "permissions.label.oauth-clients.read": "View OAuth clients",
   "permissions.label.oauth-clients.write": "Create and edit OAuth clients",
   "permissions.label.oauth-clients.delete": "Delete OAuth clients",
@@ -1759,5 +1761,9 @@
   "modelConfigs.side.refused.orgConnections_other": "{{count}} organization connections are stored. Remove them before changing: they would no longer serve.",
   "modelConfigs.side.refused.aliases_one": "{{count}} alias points at a model of this configuration. Remove it before handing it to the members: an alias is served by the organization only.",
   "modelConfigs.side.refused.aliases_other": "{{count}} aliases point at this configuration's models. Remove them before handing it to the members: an alias is served by the organization only.",
-  "modelConfigs.preferences.deleteUnused": "Delete my connection “{{label}}”"
+  "modelConfigs.preferences.deleteUnused": "Delete my connection “{{label}}”",
+  "packageOrg.roleLimit": "Your role does not allow changing these settings for the whole organization: you see them read-only.",
+  "packageOrg.inheritOrg": "Inherit from the organization ({{name}})",
+  "models.agent.generationInheritOrg": "Inherit from the organization",
+  "packageOrg.imposed": "Imposed by the organization"
 }

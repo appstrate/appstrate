@@ -28,6 +28,7 @@ afterAll(() => {
 });
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { $api } = await import("../../api/client.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { IntegrationSettings } = await import("../integration-detail.tsx");
 const { useIntegrationSpaceAction } =
@@ -44,6 +45,7 @@ const DETAIL = {
   manifest: {},
   tool_catalog: [],
   block_user_connections: false,
+  organization_blocks_user_connections: false,
 } as unknown as IntegrationDetailWire;
 
 /** A remote server lists a tool the working space has not decided on yet. */
@@ -78,7 +80,6 @@ function Settings({
             }
           : {}) as typeof DETAIL.manifest,
       }}
-      blockUserConnections={false}
       spaceIds={spaceIds}
       configureIn={configureIn}
       published
@@ -93,15 +94,33 @@ function settings(
   workingGrants: string[],
   spaceIds = ["spc_a", "spc_b"],
   active = true,
+  section = "authentication",
+  organizationBlocks = false,
 ) {
   const queryClient = memberSpaceClient([
     testSpace("spc_a", ["integrations:read", ...workingGrants], "Studio"),
     testSpace("spc_b", ["integrations:read", "integrations:configure"], "Coffre"),
   ]);
+  // The organization's own read, which a holder of its configure grant is answered.
+  queryClient.setQueryData(
+    $api.queryOptions("get", "/api/org-packages/{scope}/{name}/settings", {
+      params: { path: { scope: "@acme", name: "crm" }, header: { "X-Org-Id": "org_1" } },
+    }).queryKey,
+    {
+      object: "org_package_settings",
+      packageId: "@acme/crm",
+      type: "integration",
+      modelId: null,
+      generation_config: null,
+      proxyId: null,
+      values: {},
+      block_user_connections: organizationBlocks,
+    },
+  );
   return renderInSpace(<Settings spaceIds={spaceIds} active={active} />, {
     overview,
     queryClient,
-    initialEntries: ["/integrations/@acme/crm?integrationSettings=authentication#settings"],
+    initialEntries: [`/integrations/@acme/crm?integrationSettings=${section}#settings`],
   });
 }
 
@@ -155,6 +174,68 @@ describe("an integration's configuration with a space selected", () => {
     expect(html).toContain(HINT);
     expect(html).toContain(settingsT("integrations.activate.hint").replace(/'/g, "&#x27;"));
     expect(html).not.toContain(ACTIVATE);
+  });
+});
+
+describe("an integration's access rules", () => {
+  const ORG_SWITCH = 'data-testid="org-block-user-connections-section"';
+  const SPACE_SWITCH = 'data-testid="block-user-connections-section"';
+  const ORG_GROUP = settingsT("integration.clients.orgGroup");
+  /** The organization's control, as its trigger renders. */
+  const disabled = /\sdisabled=""|data-disabled/;
+  const orgToggle = (html: string) =>
+    html.match(
+      /<button[^>]*data-testid="org-block-user-connections-toggle"[^>]*>.*?<\/button>/s,
+    )?.[0] ?? "";
+
+  it("opens with the organization's switch in « Tous les espaces », whatever the working space", () => {
+    // The working space refuses configuring and the space line comes after the organization's group.
+    const html = settings(true, [], ["spc_a", "spc_b"], true, "access");
+    expect(html).toContain(ORG_SWITCH);
+    expect(html).toContain(ORG_GROUP);
+    expect(html).not.toContain(SPACE_SWITCH);
+    expect(html.indexOf(ORG_SWITCH)).toBeLessThan(html.indexOf(SPACE_LINE));
+  });
+
+  it("shows it even when the integration is active in no space the reader works from", () => {
+    const html = settings(true, [], ["spc_b"], false, "access");
+    expect(html).toContain(ORG_SWITCH);
+  });
+
+  it("is read-only with the role notice without org-integrations:configure", () => {
+    const html = settings(true, [], ["spc_a", "spc_b"], true, "access");
+    expect(html).toContain(settingsT("packageOrg.roleLimit"));
+    expect(orgToggle(html)).toMatch(disabled);
+  });
+
+  it("is editable for a holder of org-integrations:configure, showing what the organization sets", () => {
+    const allowed = settings(
+      true,
+      ["org-integrations:configure"],
+      ["spc_a", "spc_b"],
+      true,
+      "access",
+    );
+    expect(allowed).not.toContain(settingsT("packageOrg.roleLimit"));
+    expect(orgToggle(allowed)).not.toMatch(disabled);
+    expect(orgToggle(allowed)).toContain(settingsT("integration.admin.creation.members"));
+    const blocked = settings(
+      true,
+      ["org-integrations:configure"],
+      ["spc_a", "spc_b"],
+      true,
+      "access",
+      true,
+    );
+    expect(orgToggle(blocked)).toContain(settingsT("integration.admin.creation.admins"));
+    // The organization's own rule is never shown as imposed on itself.
+    expect(blocked).not.toContain("block-imposed-hint");
+  });
+
+  it("CONTROL: is the space's own switch with a space selected, no organization group", () => {
+    const html = settings(false, ["integrations:configure"], ["spc_a", "spc_b"], true, "access");
+    expect(html).toContain(SPACE_SWITCH);
+    expect(html).not.toContain(ORG_SWITCH);
   });
 });
 

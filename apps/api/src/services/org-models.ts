@@ -70,6 +70,7 @@ import { resolveOAuthTokenForSidecar } from "./model-providers/token-resolver.ts
 import {
   MODEL_REASONING_LEVELS,
   ModelGenerationError,
+  reconcileModelGenerationSettings,
   resolveModelGenerationSettings,
   type ModelGenerationCapabilities,
   type ModelGenerationSettings,
@@ -1648,6 +1649,49 @@ export function validateGenerationOverride(
     }
     throw error;
   }
+}
+
+/**
+ * The generation settings a model/generation write stores, for a package's settings row (a
+ * space's, the organization's): the caller's override validated against the model it will run
+ * on, or, when the write names the model and no override, the stored settings reconciled
+ * against that model. `undefined` leaves them as stored. Every write of a row's model or
+ * generation settings goes through it.
+ */
+export async function settleGenerationConfig(opts: {
+  orgId: string;
+  packageId: string;
+  /** From the body: `undefined` absent, `null` clears. */
+  modelId: string | null | undefined;
+  generation: ModelGenerationSettings | null | undefined;
+  /** What the row stores now; `null` when it has no row. */
+  stored: { modelId: string | null; generationConfig: ModelGenerationSettings | null } | null;
+  /**
+   * The model the row runs on when it names none: the organization's for a space's row
+   * (`package-settings.ts`), `null` for the organization's own.
+   */
+  inheritedModelId: string | null;
+  /** The wire field the override arrived on, named by the refusal. */
+  param: string;
+}): Promise<ModelGenerationSettings | null | undefined> {
+  const { orgId, packageId, modelId, generation, stored } = opts;
+  if (modelId === undefined && generation === undefined) return undefined;
+  const effectiveModelId =
+    (modelId !== undefined ? modelId : (stored?.modelId ?? null)) ?? opts.inheritedModelId;
+  const explicitModel =
+    modelId !== undefined ? await assertExplicitModelExists(orgId, modelId) : null;
+  const selectedModel =
+    explicitModel ?? (await resolveModel(orgId, packageId, effectiveModelId, null));
+
+  if (generation && Object.keys(generation).length > 0) {
+    return validateGenerationOverride(generation, selectedModel, opts.param);
+  }
+  // Reconcile only when `modelId` is part of THIS write: re-clamping stored settings answers the
+  // selected model possibly having changed, which a write that never names it cannot cause.
+  if (generation === undefined && modelId !== undefined && stored?.generationConfig) {
+    return reconcileModelGenerationSettings(stored.generationConfig, selectedModel?.generation);
+  }
+  return generation;
 }
 
 /**

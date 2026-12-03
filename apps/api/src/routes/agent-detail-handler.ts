@@ -202,10 +202,15 @@ export async function buildAgentDetailDto(
     declaredBy: { packageId: agent.id, spaceId },
   });
 
-  const { values: storedValues, locked: lockedFields } = await getSpacePackageSettings(
-    { orgId, spaceId },
-    agent.id,
-  );
+  // The effective settings (`services/package-settings.ts`) feed the launch form; the space's own
+  // document is what its editor writes, the organization's default values what it inherits.
+  const settings = await getSpacePackageSettings({ orgId, spaceId }, agent.id);
+  const shownValues = (values: Record<string, unknown>) =>
+    summaryOnly ? withoutLockedFields(values, settings.locked) : values;
+  const inputLayer = (layer: { values: Record<string, unknown>; locked: string[] }) => ({
+    values: shownValues(layer.values),
+    locked_fields: layer.locked,
+  });
 
   // Both are the CALLER's view of the agent's activity: without
   // `runs:read-all` the last run and the in-flight count are the caller's own
@@ -256,9 +261,11 @@ export async function buildAgentDetailDto(
     definition,
     dependencies,
     // The agent's ONE parameter schema, plus the per-space layers the
-    // launch form needs: `values` are the editor's stored defaults and
-    // `locked_fields` the fields it froze (not asked at launch, not
-    // overridable). The three members are always present — a manifest with no
+    // launch form needs: `values` are the EFFECTIVE stored defaults (per
+    // field the space's, else the organization's) and `locked_fields` the
+    // space's frozen fields (not asked at launch, not overridable). `own` is
+    // what the space's editor edits, `organization` the default values it
+    // inherits. These members are always present — a manifest with no
     // `input` section can still carry stored values from an earlier manifest.
     //
     // A summary read gets the locks but not the values behind them: a locked
@@ -269,8 +276,9 @@ export async function buildAgentDetailDto(
     // instead of asking for it.
     input: {
       ...(m.input ?? { schema: { type: "object", properties: {} } }),
-      values: summaryOnly ? withoutLockedFields(storedValues, lockedFields) : storedValues,
-      locked_fields: lockedFields,
+      ...inputLayer(settings),
+      own: inputLayer(settings.own),
+      organization: { values: shownValues(settings.org.values) },
     },
     ...(m.output ? { output: m.output } : {}),
     running_runs: runningCount,

@@ -16,6 +16,7 @@ import {
   packages,
   integrationOauthClients,
   orgPackageOffers,
+  orgPackageSettings,
   spacePackages,
   runs,
   runLogs,
@@ -269,6 +270,21 @@ export async function seedOrgOffer(
   mode: OrgOfferMode,
 ): Promise<void> {
   await db.insert(orgPackageOffers).values({ orgId, packageId, mode }).onConflictDoNothing();
+}
+
+/** Set the organization's own settings for a package (`org_package_settings`), bypassing the writer. */
+export async function seedOrgPackageSettings(
+  orgId: string,
+  packageId: string,
+  settings: Partial<InferInsertModel<typeof orgPackageSettings>>,
+): Promise<void> {
+  await db
+    .insert(orgPackageSettings)
+    .values({ orgId, packageId, ...settings })
+    .onConflictDoUpdate({
+      target: [orgPackageSettings.orgId, orgPackageSettings.packageId],
+      set: settings,
+    });
 }
 
 /**

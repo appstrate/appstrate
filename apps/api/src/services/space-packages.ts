@@ -15,6 +15,7 @@ import type { AnyPgColumn, PgSelect } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import {
   spacePackages,
+  orgPackageSettings,
   packages,
   packageDistTags,
   packageVersions,
@@ -60,7 +61,12 @@ import {
 } from "./integration-service.ts";
 import { isAuthConnectable, readOAuthClientRegistrations } from "./reconnect-methods.ts";
 import { loadEffectiveToolCatalog } from "./integration-tool-catalog.ts";
-import { userConnectionsBlocked } from "./connection-reach.ts";
+import {
+  effectivePackageSettings,
+  orgSettingsJoin,
+  userConnectionsBlocked,
+  type PackageSettingsResolution,
+} from "./package-settings.ts";
 import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import {
   inactiveDeclaredIntegrations,
@@ -936,66 +942,43 @@ export async function isPackageActiveHere(scope: SpaceScope, packageId: string):
 }
 
 // ---------------------------------------------------------------------------
-// Space-package settings (per-space) — single source of truth for everything
-// the `space_packages` row carries about one package: the agent's stored
-// input values, their locks, and the model/proxy overrides.
+// Package settings — single source of truth for how one package runs in one
+// space: the agent's stored input values, their locks, the model/proxy
+// overrides. Two rows carry them (`space_packages`, the organization's
+// `org_package_settings`); `package-settings.ts` states how they combine.
 // ---------------------------------------------------------------------------
 
-/** Per-space settings for one package — the whole row, projected. */
-export interface SpacePackageSettings {
-  /**
-   * Editor-set default values for the agent's input fields — layer 2 of the
-   * input resolution (`services/input-resolution.ts`).
-   */
-  values: Record<string, unknown>;
-  /** Input fields no caller may set at launch. */
-  locked: string[];
-  modelId: string | null;
-  generationConfig: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
-  proxyId: string | null;
+/**
+ * The space's and the organization's settings rows for `(space, package)`, in
+ * one query; `null` when no package visible to the organization matches
+ * (`extra` narrows it further). The org boundary is in the query: another
+ * organization's row is never joined, and a package of another organization
+ * matches nothing.
+ */
+async function readSettingsRows(scope: SpaceScope, packageId: string, extra?: SQL) {
+  const [row] = await db
+    .select({ space: spacePackages, org: orgPackageSettings })
+    .from(packages)
+    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
+    .leftJoin(orgPackageSettings, orgSettingsJoin(packages.id, scope.orgId))
+    .where(and(eq(packages.id, packageId), orgOrSystemFilter(scope.orgId), extra))
+    .limit(1);
+  return row ?? null;
 }
 
 /**
- * The `space_packages` row of `(space, package)` as settings, or defaults when
- * none exists. The org boundary is in the query, so another organization's row
- * yields defaults rather than its model and proxy override.
+ * The EFFECTIVE settings of `(space, package)` — the space's row over the
+ * organization's, as `effectivePackageSettings` combines them — or defaults when
+ * neither exists. It is what a run, a schedule or a chat resolves from. An
+ * editing screen of the space reads `.own` instead: what the space itself stores.
  */
 export async function getSpacePackageSettings(
   scope: SpaceScope,
   packageId: string,
-): Promise<SpacePackageSettings> {
-  const [row] = await db
-    .select({
-      inputSettings: spacePackages.inputSettings,
-      generationConfig: spacePackages.generationConfig,
-      modelId: spacePackages.modelId,
-      proxyId: spacePackages.proxyId,
-    })
-    .from(spacePackages)
-    .innerJoin(packages, eq(packages.id, spacePackages.packageId))
-    .where(
-      and(
-        eq(spacePackages.spaceId, scope.spaceId),
-        eq(spacePackages.packageId, packageId),
-        orgOrSystemFilter(scope.orgId),
-      ),
-    )
-    .limit(1);
-  // JSONB read: narrow both members rather than trusting the column's
-  // declared `$type`.
-  const stored = row?.inputSettings;
-  return {
-    values: asRecord(stored?.values),
-    locked: Array.isArray(stored?.locked) ? stored.locked : [],
-    modelId: row?.modelId ?? null,
-    generationConfig: row?.generationConfig ?? null,
-    proxyId: row?.proxyId ?? null,
-  };
+): Promise<PackageSettingsResolution> {
+  const rows = await readSettingsRows(scope, packageId);
+  return effectivePackageSettings(rows?.org, rows?.space);
 }
-
-// ---------------------------------------------------------------------------
-// Updates
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Resolved run-config — single source of truth for both the UI's per-space
@@ -1010,16 +993,17 @@ export async function getSpacePackageSettings(
 // ---------------------------------------------------------------------------
 
 /**
- * Resolve the per-space run configuration for `(spaceId,
- * packageId)`. Returns `null` when the space holds no `space_packages` row it
- * may act on for the pair — the caller (route or CLI) decides whether that is
- * a 404 or a "no inheritance, fall back to flags + defaults" signal.
+ * Resolve the run configuration for `(spaceId, packageId)`: the effective
+ * settings ({@link getSpacePackageSettings}). Returns `null` when the package
+ * is not PLACED in the space (`placementReadFilter`: homed, shared, offered or
+ * shipped, row or not) — the caller (route or CLI) decides whether that is a
+ * 404 or a "no inheritance, fall back to flags + defaults" signal.
  *
- * The org filter lands in the SQL WHERE (`orgOrSystemFilter`) so a stray
+ * The org filter lands in the SQL WHERE (`orgOrSystemFilter`), so a stray
  * association row pointing at another org's package id resolves to `null`
  * instead of leaking its model/proxy override.
  *
- * `input` republishes the row's stored input values and locks — layer 2 of
+ * `input` republishes the effective input values and locks — layer 2 of
  * `services/input-resolution.ts`. The CLI needs them because `appstrate run
  * @scope/agent --local` executes the bundle on the caller's machine, where no
  * server-side resolution runs.
@@ -1028,41 +1012,24 @@ export async function getResolvedRunConfig(
   scope: SpaceScope,
   packageId: string,
 ): Promise<ResolvedRunConfig | null> {
-  const [row] = await db
-    .select({
-      inputSettings: spacePackages.inputSettings,
-      generationConfig: spacePackages.generationConfig,
-      modelId: spacePackages.modelId,
-      proxyId: spacePackages.proxyId,
-      draftManifest: packages.draftManifest,
-    })
-    .from(spacePackages)
-    .innerJoin(packages, eq(packages.id, spacePackages.packageId))
-    .where(
-      and(
-        eq(spacePackages.spaceId, scope.spaceId),
-        eq(spacePackages.packageId, packageId),
-        orgOrSystemFilter(scope.orgId),
-      ),
-    )
-    .limit(1);
-
-  if (!row) return null;
-
-  // JSONB read: narrow both members rather than trusting the column's
-  // declared `$type` (same narrowing as `getSpacePackageSettings`).
-  const stored = row.inputSettings;
-
+  const rows = await readSettingsRows(
+    scope,
+    packageId,
+    and(notEphemeralFilter(), placementReadFilter(scope.spaceId)),
+  );
+  if (!rows) return null;
+  const effective = effectivePackageSettings(rows.org, rows.space);
   return {
-    generation: row.generationConfig ?? null,
-    modelId: row.modelId ?? null,
-    proxyId: row.proxyId ?? null,
-    input: {
-      values: asRecord(stored?.values),
-      locked_fields: Array.isArray(stored?.locked) ? stored.locked : [],
-    },
+    generation: effective.generationConfig,
+    modelId: effective.modelId,
+    proxyId: effective.proxyId,
+    input: { values: effective.values, locked_fields: effective.locked },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Updates
+// ---------------------------------------------------------------------------
 
 /**
  * Update the per-space settings row: model, proxy, generation settings, input

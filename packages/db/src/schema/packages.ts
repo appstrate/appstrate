@@ -23,6 +23,47 @@ import { spaces } from "./spaces.ts";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 
 /**
+ * The settings that say HOW a package runs, declared once for the two levels
+ * that carry them: a space (`space_packages`, its own choice) and the
+ * organization (`org_package_settings`, inherited by every space). The
+ * effective value of each is `services/package-settings.ts`'s business.
+ */
+function packageSettingColumns() {
+  return {
+    // The agent's stored input settings, in one document:
+    //   `values` — editor-set defaults for the agent's INPUT fields (AFPS
+    //     `input.schema`). Layer 2 of the four-layer input resolution —
+    //     author default (JSON Schema `default`) < editor default < schedule
+    //     values < run-time caller input.
+    //   `locked` — input field names the editor froze. A locked field is not
+    //     overridable at launch: run-time input and schedule values naming one
+    //     are refused (400 `locked_input_field`), so its effective value is
+    //     always the author default merged with `values` above, the space's
+    //     over the organization's (`services/package-settings.ts`).
+    // The wire pairs these as `values` / `locked_fields`; inside the column
+    // the name `input_settings` already supplies the noun.
+    inputSettings: jsonb("input_settings")
+      .$type<{ values: Record<string, unknown>; locked: string[] }>()
+      .notNull()
+      .default({ values: {}, locked: [] }),
+    modelId: text("model_id"),
+    generationConfig: jsonb("generation_config").$type<ModelGenerationSettings>(),
+    proxyId: text("proxy_id"),
+    // Admin lock on the integration's connections (integration packages only):
+    // set true to refuse user/end-user attempts to create their own connection
+    // on this integration (POST /api/integration-connections returns 403), and
+    // to keep an actor's own connection from binding here unless it is shared
+    // with the space. The intended workflow: admin enables this → connects →
+    // shares the connection with the space → makes it the org default
+    // (integration_org_defaults), since the resolver's fallback never binds a
+    // shared connection. Per-(space, integration) on `space_packages`; the
+    // organization's own flag restricts every space, and a space can only add
+    // to it.
+    blockUserConnections: boolean("block_user_connections").notNull().default(false),
+  };
+}
+
+/**
  * Package PLACEMENT, per space — one row per (space, package) saying the
  * package is placed in that space, with `enabled` as its state there, plus
  * everything the space chose about how it runs: the model, the proxy, the
@@ -60,37 +101,7 @@ export const spacePackages = pgTable(
     // belongs to whoever can write it, and dependency versions come from the
     // agent's own manifest ranges — nothing here selects a definition.
     //
-    // The agent's stored input settings for this space, in one
-    // document:
-    //   `values` — editor-set defaults for the agent's INPUT fields (AFPS
-    //     `input.schema`). Layer 2 of the four-layer input resolution —
-    //     author default (JSON Schema `default`) < editor default < schedule
-    //     values < run-time caller input.
-    //   `locked` — input field names the editor froze. A locked field is not
-    //     overridable at launch: run-time input and schedule values naming one
-    //     are refused (400 `locked_input_field`), so its effective value is
-    //     always the author default merged with `values` above.
-    // The wire pairs these as `values` / `locked_fields`; inside the column
-    // the name `input_settings` already supplies the noun.
-    inputSettings: jsonb("input_settings")
-      .$type<{ values: Record<string, unknown>; locked: string[] }>()
-      .notNull()
-      .default({ values: {}, locked: [] }),
-    modelId: text("model_id"),
-    generationConfig: jsonb("generation_config").$type<ModelGenerationSettings>(),
-    proxyId: text("proxy_id"),
-    // Per-(space, integration) admin lock. Only meaningful for
-    // integration packages — set true to refuse user/end-user attempts
-    // to create their own connection on this integration in this space
-    // (POST /api/integration-connections returns 403), and to keep an
-    // actor's own connection from binding here unless it is shared with
-    // this space. The intended workflow: admin enables this → connects →
-    // shares the connection with the space → makes it the org default
-    // (integration_org_defaults), since the resolver's fallback never
-    // binds a shared connection. Stored on space_packages
-    // because the gate is per-(space, integration) and spacePackages
-    // already keys on those (when type=integration).
-    blockUserConnections: boolean("block_user_connections").notNull().default(false),
+    ...packageSettingColumns(),
     // The space's choice of default OAuth client per auth of an integration
     // package: auth key → `integration_oauth_clients.id` (its own client or its
     // org's). An absent key means the space inherits the org default. No
@@ -154,6 +165,34 @@ export const orgPackageOffers = pgTable(
     index("idx_org_package_offers_package_id").on(table.packageId),
     // Referencing-side index for the `user` SET NULL action.
     index("idx_org_package_offers_offered_by").on(table.offeredBy),
+  ],
+);
+
+/**
+ * The ORGANIZATION's settings for one package — model, proxy, generation
+ * settings, input values and locks, the connection block — inherited by every
+ * space where the package is placed (a space's own `space_packages` value
+ * wins). One row per
+ * (org, package), independent of `org_package_offers`: a setting applies to a
+ * package shared without an offer too. Read and merged only by
+ * `services/package-settings.ts`.
+ */
+export const orgPackageSettings = pgTable(
+  "org_package_settings",
+  {
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    packageId: text("package_id")
+      .notNull()
+      .references(() => packages.id, { onDelete: "cascade" }),
+    ...packageSettingColumns(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.orgId, table.packageId] }),
+    // Referencing-side index for the `packages` cascade.
+    index("idx_org_package_settings_package_id").on(table.packageId),
   ],
 );
 

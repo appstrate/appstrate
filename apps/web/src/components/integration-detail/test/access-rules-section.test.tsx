@@ -27,7 +27,11 @@ const ORG_ID = "org_a";
 const SPACE_ID = "spc_a";
 const INTEGRATION = "@acme/gmail";
 
-function renderSection(blockUserConnections: boolean, scopeSets?: ReactNode): string {
+function renderSection(
+  blockUserConnections: boolean,
+  scopeSets?: ReactNode,
+  organizationBlocks = false,
+): string {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
   queryClient.setQueryData(
     $api.queryOptions("get", "/api/spaces", { params: { header: { "X-Org-Id": ORG_ID } } })
@@ -81,6 +85,7 @@ function renderSection(blockUserConnections: boolean, scopeSets?: ReactNode): st
       <AccessRulesSection
         packageId={INTEGRATION}
         blockUserConnections={blockUserConnections}
+        organizationBlocks={organizationBlocks}
         scopeSets={scopeSets}
       />,
       { queryClient },
@@ -113,5 +118,42 @@ describe("who may create connections", () => {
     ].map((marker) => html.indexOf(marker));
     expect(order.every((at) => at >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+});
+
+describe("a restriction the organization imposes", () => {
+  const TOGGLE = /<button[^>]*data-testid="block-user-connections-toggle"[^>]*>/;
+  const HINT = i18nModule.default.t("packageOrg.imposed", { ns: "settings" });
+
+  it("shows the restricted option, disabled, with the hint", () => {
+    // The effective flag is on: the organization blocks, whatever the space's own says.
+    const html = renderSection(true, undefined, true);
+    expect(html.match(TOGGLE)?.[0]).toContain(' disabled=""');
+    expect(html).toContain(HINT);
+    expect(html).toContain(
+      i18nModule.default.t("integration.admin.creation.admins", { ns: "settings" }),
+    );
+  });
+
+  it("CONTROL: stays editable, with no hint, when only the space or nobody restricts", () => {
+    for (const blocked of [false, true]) {
+      const html = renderSection(blocked);
+      expect(html.match(TOGGLE)?.[0]).not.toContain(' disabled=""');
+      expect(html).not.toContain(HINT);
+    }
+  });
+
+  it("leaves the space's switch out when asked, as in « Tous les espaces »", () => {
+    const html = render(
+      <AccessRulesSection
+        packageId={INTEGRATION}
+        blockUserConnections={false}
+        organizationBlocks={false}
+        showBlockToggle={false}
+      />,
+      { queryClient: new QueryClient() },
+    );
+    expect(html).not.toContain("block-user-connections-section");
+    expect(html).toContain("org-default-section");
   });
 });

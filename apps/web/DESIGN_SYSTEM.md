@@ -319,7 +319,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
     package in a space, a space member's role, sharing a connection, an organization
     policy switch, and the deeds (Send, Run, Delete, Connect, Set as default). One whose effect reaches others asks first with a
     `ConfirmModal`: an organization member's owner or access-revoking role, closing an
-    open space.
+    open space, restoring the organization's value in a space (« Rétablir »).
   - Operational state and navigation history (auth, selected org/space, sidebar,
     pairing recovery, sent messages, runs and logs) are not drafts.
 - Clean forms follow refreshed data. Dirty forms preserve their edits on refetch
@@ -364,6 +364,15 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   reason (section 11), not for a setting the object cannot have.
 - "Inherit" is always an explicit option and names what it inherits
   (« Hériter (Mistral Medium) »).
+- **A setting set at two levels** (an agent's model, proxy and inputs, an integration's members'
+  personal connections): the organization holds defaults, and a space uses its own value, else the
+  organization's. The global mode decides the level: in « Tous les espaces » the section edits the
+  organization's value, in a space the space's; the section has no level picker of its own. In a
+  space, what it inherits is said by the empty state of its control only, never by an extra line:
+  a select's inherit option names the organization's pick (« Hériter de l’organisation (X) »), an
+  input field left empty shows the organization's value as its placeholder. Locks are a space's
+  own. Members' personal connections blocked by the organization show in a space as the space's
+  own control, set and disabled, with « Imposé par l’organisation » under it.
 - **An auth's default OAuth client** (`DefaultClientField`,
   `integration-detail/default-client-field.tsx`): two select fields above the clients table,
   applied at once with `SaveFeedback`. The space's (« Client par défaut de cet espace »: its own

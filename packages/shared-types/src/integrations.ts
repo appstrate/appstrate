@@ -39,6 +39,8 @@ export interface IntegrationSummary {
   active?: boolean;
   /** Admin-only per-(space, integration) lock; defaults to false when inactive. */
   block_user_connections?: boolean;
+  /** The organization imposes the lock (`block_user_connections` is then true whatever the space sets). */
+  organization_blocks_user_connections?: boolean;
 }
 
 /** Where a connection is usable: its whole org, or the one space whose OAuth client minted it. */

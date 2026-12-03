@@ -19,6 +19,7 @@ import {
   hasInputFields,
   initialInputValues,
   changedInputValues,
+  settingFieldWrapper,
   storedInputValues,
   subsetWrapper,
 } from "../agent-input";
@@ -42,6 +43,28 @@ const WRAPPER: SchemaWrapper = {
 function settings(over: Partial<AgentInputSettings> = {}): AgentInputSettings {
   return { values: {}, locked_fields: [], ...over };
 }
+
+describe("settingFieldWrapper", () => {
+  it("keeps the one field, without required", () => {
+    const field = settingFieldWrapper(WRAPPER, "query")!;
+    expect(Object.keys(field.schema.properties)).toEqual(["query"]);
+    expect(field.schema.required).toBeUndefined();
+    expect(field.ui_hints).toEqual({ query: { placeholder: "Search…" } });
+  });
+
+  it("shows the given placeholder in place of the author's", () => {
+    expect(settingFieldWrapper(WRAPPER, "query", "Paris")!.ui_hints).toEqual({
+      query: { placeholder: "Paris" },
+    });
+    expect(settingFieldWrapper(WRAPPER, "limit", "10")!.ui_hints).toEqual({
+      limit: { placeholder: "10" },
+    });
+  });
+
+  it("is null for a field the wrapper does not have", () => {
+    expect(settingFieldWrapper(WRAPPER, "unknown", "x")).toBeNull();
+  });
+});
 
 describe("subsetWrapper", () => {
   it("carries the per-field metadata of the kept keys only", () => {

@@ -318,8 +318,8 @@ describe("the configuration view", () => {
       <AgentConfigurationView
         packageId={PACKAGE_ID}
         detail={{ ...DETAIL, space_ids: ["spc_b"], read_space_ids: ["spc_b"] }}
-        section="model"
-        permission="agents:configure"
+        section="connections"
+        permission="integrations:read"
       />,
     );
     const line = configurationSpace(html);
@@ -378,7 +378,7 @@ describe("the settings rail when the hidden space refuses configuring", () => {
     read_space_ids: ["spc_a", "spc_b"],
     etag: null,
   };
-  const settings = (overview: boolean) =>
+  const settings = (overview: boolean, section = "model") =>
     renderIn(
       overview,
       <AgentSettingsView
@@ -387,13 +387,14 @@ describe("the settings rail when the hidden space refuses configuring", () => {
         isHistorical={false}
         versions={{ canRestore: false, canDelete: false }}
       />,
-      ["/agents/@acme/reporter?agentSettings=model#settings"],
+      [`/agents/@acme/reporter?agentSettings=${section}#settings`],
     );
   const t = (key: string, options?: Record<string, string>) =>
     i18n.t(key, { ns: "agents", ...options });
 
   it("opens the section another of the agent's spaces grants, with the way to it", () => {
-    const html = settings(true);
+    // The connections: set in one space, Atelier does not read them, Studio does.
+    const html = settings(true, "connections");
     expect(configurationSpace(html)).not.toBeNull();
     expect(html).toContain(t("detail.roleLimit.sectionIn", { space: "Atelier" }));
     expect(html).not.toContain(t("detail.roleLimit.section"));

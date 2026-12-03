@@ -3,6 +3,7 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Globe, Plus } from "lucide-react";
+import type { AgentDetail } from "@appstrate/shared-types";
 import { Button } from "@appstrate/ui/components/button";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Label } from "@appstrate/ui/components/label";
@@ -20,34 +21,61 @@ import { ModelSelect } from "../model-select";
 import { useProxies, useAgentProxy, useSetAgentProxy } from "../../hooks/use-proxies";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { usePermissions } from "../../hooks/use-permissions";
-import { EmptyState } from "../page-states";
-import { usePackageDetail } from "../../hooks/use-packages";
+import { EmptyState, ErrorState } from "../page-states";
 import { useSaveInputSettings } from "../../hooks/use-mutations";
+import {
+  useOrgPackageSettings,
+  useUpdateOrgPackageSettings,
+} from "../../hooks/use-org-package-settings";
 import { useSettingDraft } from "../../hooks/use-setting-draft";
 import { ManualSave } from "../settings/manual-save";
 import { authorDefaults, getOrderedKeys, type SchemaWrapper } from "@appstrate/core/form";
 import { formatInputValue, hasInputFields } from "../../lib/agent-input";
+import {
+  NO_PROXY,
+  orgInputsBody,
+  orgModelBody,
+  orgProxyBody,
+  proxyLabelOf,
+} from "../../lib/org-package-settings";
 import {
   reconcileModelGenerationSettings,
   type ModelGenerationSettings,
 } from "@appstrate/core/model-generation";
 import { JsonView } from "../json-view";
 import { SettingsSkeleton } from "../loading-skeletons";
+import { RoleLimitNotice } from "../role-limit-notice";
 import { SettingRow } from "../settings/setting-row";
 import { SaveFeedback } from "../settings/save-feedback";
 import { InputFieldRow } from "../settings/input-field-row";
 import { ModelGenerationFields } from "../model-generation-fields";
 
+const INHERIT = "__inherit__";
+
+/**
+ * What the organization sets for the agent, in « Tous les espaces », where every section edits it:
+ * its presence alone puts a section at the organization level (`null` is a space's own section).
+ */
+interface OrganizationAgentSettings {
+  modelId: string | null;
+  generation: ModelGenerationSettings | null;
+  proxyId: string | null;
+  values: Record<string, unknown>;
+  /** The caller holds `org-agents:configure`; without it the fields are read-only. */
+  canConfigure: boolean;
+}
+
 // ─── Input Settings Section ─────────────────────────────────────────
 
 /**
- * The editor layer of input resolution, for one space: the value each
- * parameter takes when the caller does not supply one, and whether the caller
- * may supply one at all.
+ * The editor layer of input resolution, for one level: the value each
+ * parameter takes when the caller does not supply one and, in a space, whether
+ * the caller may supply one at all.
  *
- * Both halves are FULL replacements on the wire (`PUT .../input-settings` with
- * `{ values, locked_fields }`), which is why the whole section saves at once
- * rather than per field — a partial write would silently clear the rest.
+ * Both are FULL replacements on the wire (`PUT .../input-settings` for a space,
+ * `PATCH /api/org-packages/.../settings` with `{ values }` for the organization),
+ * which is why the whole section saves at once rather than per field — a partial write would
+ * silently clear the rest.
  *
  * Values are validated server-side against `input.schema` with `required`
  * dropped, and the form mirrors that: leaving a required field empty here is
@@ -55,25 +83,34 @@ import { ModelGenerationFields } from "../model-generation-fields";
  * nothing behind it is the one refused combination (400
  * `locked_required_field_empty`), surfaced as a toast naming the field.
  *
- * Save sends the values and locks together after explicit confirmation.
+ * In a space, a field the space leaves empty takes the organization's value, shown as its
+ * placeholder. Locks are a space's own: the organization sets values only.
  */
 function InputSettingsSection({
-  packageId,
   wrapper,
   initialValues,
   initialLocked,
-  isHistorical,
+  readOnly = false,
+  organizationValues,
+  save,
+  pending,
 }: {
-  packageId: string;
   wrapper: SchemaWrapper;
   initialValues: Record<string, unknown>;
-  initialLocked: string[];
-  isHistorical?: boolean;
+  /** In a space: its locked fields. Absent at the organization, which locks nothing. */
+  initialLocked?: string[];
+  readOnly?: boolean;
+  /** In a space: the organization's values, which a field left empty takes. */
+  organizationValues?: Record<string, unknown>;
+  save: (settings: {
+    values: Record<string, unknown>;
+    locked_fields: string[];
+  }) => Promise<unknown>;
+  pending: boolean;
 }) {
-  const mutation = useSaveInputSettings(packageId);
   const labels = useSchemaFormLabels();
   const upload = useUploadClient();
-  const draft = useSettingDraft({ values: initialValues, locked_fields: initialLocked });
+  const draft = useSettingDraft({ values: initialValues, locked_fields: initialLocked ?? [] });
   const { values, locked_fields: locked } = draft.value;
 
   const defaults = authorDefaults(wrapper.schema);
@@ -105,8 +142,9 @@ function InputSettingsSection({
             wrapper={wrapper}
             value={values[key]}
             authorDefault={defaults[key]}
-            locked={locked.includes(key)}
-            disabled={isHistorical || mutation.isPending}
+            locked={initialLocked ? locked.includes(key) : undefined}
+            organizationValue={organizationValues?.[key]}
+            disabled={readOnly || pending}
             labels={labels}
             upload={upload}
             onValueChange={(next) => setFieldValue(key, next)}
@@ -114,15 +152,17 @@ function InputSettingsSection({
           />
         ))}
       </div>
-      <ManualSave
-        dirty={draft.dirty}
-        onDiscard={draft.reset}
-        onSave={async () => {
-          const sent = draft.value;
-          await mutation.mutateAsync(sent);
-          draft.accept(sent);
-        }}
-      />
+      {!readOnly && (
+        <ManualSave
+          dirty={draft.dirty}
+          onDiscard={draft.reset}
+          onSave={async () => {
+            const sent = draft.value;
+            await save(sent);
+            draft.accept(sent);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -133,6 +173,7 @@ function InputSettingRow({
   value,
   authorDefault,
   locked,
+  organizationValue,
   disabled,
   labels,
   upload,
@@ -143,19 +184,25 @@ function InputSettingRow({
   wrapper: SchemaWrapper;
   value: unknown;
   authorDefault: unknown;
-  locked: boolean;
+  /** In a space: whether the field is locked. Absent, the row offers no lock. */
+  locked?: boolean;
+  /** In a space: the organization's value of the field, taken while the space gives none. */
+  organizationValue?: unknown;
   disabled?: boolean;
   labels: ReturnType<typeof useSchemaFormLabels>;
   upload: ReturnType<typeof useUploadClient>;
   onValueChange: (next: unknown) => void;
   onLockChange: (locked: boolean) => void;
 }) {
-  const { t } = useTranslation(["agents"]);
+  const { t } = useTranslation(["agents", "settings"]);
   return (
     <InputFieldRow
       fieldKey={fieldKey}
       wrapper={wrapper}
       value={value}
+      placeholder={
+        organizationValue !== undefined ? formatInputValue(organizationValue) : undefined
+      }
       disabled={disabled}
       labels={labels}
       upload={upload}
@@ -166,21 +213,23 @@ function InputSettingRow({
           : undefined
       }
       control={
-        <div className="flex items-center gap-1.5">
-          <Checkbox
-            id={`lock-${fieldKey}`}
-            checked={locked}
-            onCheckedChange={(checked) => onLockChange(Boolean(checked))}
-            disabled={disabled}
-          />
-          <Label
-            htmlFor={`lock-${fieldKey}`}
-            className="text-muted-foreground cursor-pointer text-xs font-normal whitespace-nowrap"
-            title={t("detail.inputSettings.lockHint")}
-          >
-            {t("detail.inputSettings.lock")}
-          </Label>
-        </div>
+        locked !== undefined && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Checkbox
+              id={`lock-${fieldKey}`}
+              checked={locked}
+              onCheckedChange={(checked) => onLockChange(Boolean(checked))}
+              disabled={disabled}
+            />
+            <Label
+              htmlFor={`lock-${fieldKey}`}
+              className="text-muted-foreground cursor-pointer text-xs font-normal whitespace-nowrap"
+              title={t("detail.inputSettings.lockHint")}
+            >
+              {t("detail.inputSettings.lock")}
+            </Label>
+          </div>
+        )
       }
     />
   );
@@ -188,44 +237,107 @@ function InputSettingRow({
 
 // ─── Model Section ──────────────────────────────────────────────────
 
-function ModelSection({ packageId }: { packageId: string }) {
-  const { data: orgModels, isLoading: modelsLoading } = useModels();
-  const { data: agentModel, isLoading: agentModelLoading } = useAgentModel(packageId);
-  if (modelsLoading || agentModelLoading) return <SettingsSkeleton rows={3} />;
-  if (!orgModels || orgModels.length === 0 || !agentModel) return null;
-
-  const generation = agentModel.generation ?? {};
-
-  return (
-    <ModelSectionEditor
-      packageId={packageId}
-      orgModels={orgModels}
-      initialModelId={agentModel.modelId}
-      initialGeneration={generation}
-    />
-  );
-}
-
-function ModelSectionEditor({
-  packageId,
-  orgModels,
-  initialModelId,
-  initialGeneration,
-}: {
-  packageId: string;
+/** What a model pick is made against, whichever level edits it. */
+interface ModelEditorProps {
   orgModels: OrgModelInfo[];
   initialModelId: string | null;
   initialGeneration: ModelGenerationSettings;
+  /** What applies when no model is picked: the organization's pick (in a space) or the org-wide default. */
+  inheritedModel: OrgModelInfo | undefined;
+  inheritLabel: string;
+  /** In a space: the generation settings the organization sets, shown as the inherited state of the fields. */
+  inheritedGeneration?: ModelGenerationSettings | null;
+  readOnly: boolean;
+  pending: boolean;
+  save: (modelId: string | null, generation: ModelGenerationSettings) => Promise<unknown>;
+}
+
+function ModelSection({
+  packageId,
+  organization,
+}: {
+  packageId: string;
+  organization: OrganizationAgentSettings | null;
 }) {
-  const { t } = useTranslation(["settings", "agents"]);
+  const { t } = useTranslation("settings");
+  const { data: orgModels, isLoading: modelsLoading } = useModels();
+  const { data: agentModel, isLoading: agentModelLoading } = useAgentModel(
+    organization ? undefined : packageId,
+  );
   const setAgentModel = useSetAgentModel(packageId);
-  const draft = useSettingDraft({ modelId: initialModelId, generation: initialGeneration });
-  const { modelId, generation } = draft.value;
+  const updateOrganization = useUpdateOrgPackageSettings(packageId);
+  if (modelsLoading || agentModelLoading) return <SettingsSkeleton rows={3} />;
+  if (!orgModels || orgModels.length === 0) return null;
 
   // Unfiltered on purpose — see the same call in `run-overrides-panel.tsx`:
   // the inherited default must be named even when it is unusable.
   const orgDefaultModel = orgModels.find((m) => m.is_default);
-  const resolvedModel = modelId ? orgModels.find((m) => m.id === modelId) : orgDefaultModel;
+  const labelOf = (id: string) => orgModels.find((m) => m.id === id)?.label ?? id;
+  const inheritDefault = orgDefaultModel
+    ? t("models.agent.inherit", { name: orgDefaultModel.label })
+    : t("models.agent.inheritNoDefault");
+
+  if (organization) {
+    return (
+      <ModelEditor
+        orgModels={orgModels}
+        initialModelId={organization.modelId}
+        initialGeneration={organization.generation ?? {}}
+        inheritedModel={orgDefaultModel}
+        inheritLabel={inheritDefault}
+        readOnly={!organization.canConfigure}
+        pending={updateOrganization.isPending}
+        save={(modelId, generation) =>
+          updateOrganization.mutateAsync(orgModelBody(modelId, generation))
+        }
+      />
+    );
+  }
+
+  if (!agentModel) return null;
+  const orgPickId = agentModel.organization.modelId;
+  return (
+    <ModelEditor
+      orgModels={orgModels}
+      initialModelId={agentModel.modelId}
+      initialGeneration={agentModel.generation ?? {}}
+      inheritedModel={orgModels.find((m) => m.id === orgPickId) ?? orgDefaultModel}
+      inheritLabel={
+        orgPickId ? t("packageOrg.inheritOrg", { name: labelOf(orgPickId) }) : inheritDefault
+      }
+      inheritedGeneration={agentModel.organization.generation}
+      readOnly={false}
+      pending={setAgentModel.isPending}
+      save={(modelId, generation) =>
+        setAgentModel.mutateAsync({
+          modelId,
+          generation: Object.keys(generation).length ? generation : null,
+        })
+      }
+    />
+  );
+}
+
+function ModelEditor({
+  orgModels,
+  initialModelId,
+  initialGeneration,
+  inheritedModel,
+  inheritLabel,
+  inheritedGeneration,
+  readOnly,
+  pending,
+  save,
+}: ModelEditorProps) {
+  const { t } = useTranslation(["settings", "agents"]);
+  const draft = useSettingDraft({ modelId: initialModelId, generation: initialGeneration });
+  const { modelId, generation } = draft.value;
+  const resolvedModel = modelId ? orgModels.find((m) => m.id === modelId) : inheritedModel;
+  const ownsPick = modelId !== null || Object.keys(generation).length > 0;
+  // The fields show the organization's generation as their inherited state only while the space
+  // names neither a model nor generation settings: the server takes both from the layer that names the model.
+  const inheritsGeneration = ownsPick ? null : inheritedGeneration;
+  const inheritOrganization = t("models.agent.generationInheritOrg", { ns: "settings" });
 
   return (
     <>
@@ -245,46 +357,43 @@ function ModelSectionEditor({
         <ModelSelect
           models={orgModels}
           value={modelId}
-          inherit={{
-            label: orgDefaultModel
-              ? t("models.agent.inherit", { ns: "settings", name: orgDefaultModel.label })
-              : t("models.agent.inheritNoDefault", { ns: "settings" }),
-            modelId: orgDefaultModel?.id ?? null,
-          }}
+          inherit={{ label: inheritLabel, modelId: inheritedModel?.id ?? null }}
           onChange={(nextModelId) => {
             const nextModel = nextModelId
               ? orgModels.find((model) => model.id === nextModelId)
-              : orgDefaultModel;
+              : inheritedModel;
             const nextGeneration = reconcileModelGenerationSettings(
               generation,
               nextModel?.generation,
             );
             draft.set({ modelId: nextModelId, generation: nextGeneration });
           }}
-          disabled={setAgentModel.isPending}
+          disabled={pending || readOnly}
         />
       </SettingRow>
-
       <ModelGenerationFields
         model={resolvedModel}
         value={generation}
-        disabled={setAgentModel.isPending}
+        disabled={pending || readOnly}
+        inheritLabels={{
+          ...(inheritsGeneration?.temperature != null ? { temperature: inheritOrganization } : {}),
+          ...(inheritsGeneration?.reasoning_level ? { reasoning: inheritOrganization } : {}),
+        }}
         onChange={(nextGeneration) => {
           draft.set({ modelId, generation: nextGeneration });
         }}
       />
-      <ManualSave
-        dirty={draft.dirty}
-        onDiscard={draft.reset}
-        onSave={async () => {
-          const sent = draft.value;
-          await setAgentModel.mutateAsync({
-            modelId: sent.modelId,
-            generation: Object.keys(sent.generation).length ? sent.generation : null,
-          });
-          draft.accept(sent);
-        }}
-      />
+      {!readOnly && (
+        <ManualSave
+          dirty={draft.dirty}
+          onDiscard={draft.reset}
+          onSave={async () => {
+            const sent = draft.value;
+            await save(sent.modelId, sent.generation);
+            draft.accept(sent);
+          }}
+        />
+      )}
     </>
   );
 }
@@ -313,75 +422,152 @@ function NoProxyState() {
   );
 }
 
-function ProxySection({ packageId }: { packageId: string }) {
+function ProxySection({
+  packageId,
+  organization,
+}: {
+  packageId: string;
+  organization: OrganizationAgentSettings | null;
+}) {
   const { t } = useTranslation(["agents", "settings"]);
   const { data: orgProxies, isLoading: orgProxiesLoading } = useProxies();
-  const { data: agentProxy, isLoading: agentProxyLoading } = useAgentProxy(packageId);
+  const { data: agentProxy, isLoading: agentProxyLoading } = useAgentProxy(
+    organization ? undefined : packageId,
+  );
   const setAgentProxy = useSetAgentProxy(packageId);
+  const updateOrganization = useUpdateOrgPackageSettings(packageId);
   if (orgProxiesLoading || agentProxyLoading) return <SettingsSkeleton rows={1} />;
   if (!orgProxies) return null;
   if (orgProxies.length === 0) return <NoProxyState />;
 
-  const agentProxyId = agentProxy?.proxyId;
+  const labelOf = (id: string) =>
+    proxyLabelOf(orgProxies, id, t("proxies.agent.none", { ns: "settings" }));
   const orgDefaultProxy = orgProxies.find((p) => p.is_default && p.enabled);
+  const orgPickId = agentProxy?.organization.proxyId ?? null;
+  const current = organization ? organization.proxyId : agentProxy?.proxyId;
+  const mutation = organization ? updateOrganization : setAgentProxy;
 
   return (
-    <>
-      <SettingRow
-        label={t("detail.configuration.proxyRoute")}
-        description={t("detail.configuration.proxyDescription")}
-      >
-        <OptionSelect
-          value={agentProxyId ?? "__inherit__"}
-          onValueChange={(v) => setAgentProxy.mutate(v === "__inherit__" ? null : v)}
-          disabled={setAgentProxy.isPending}
-          leading={[
-            {
-              value: "__inherit__",
-              label: orgDefaultProxy
+    <SettingRow
+      label={t("detail.configuration.proxyRoute")}
+      description={t("detail.configuration.proxyDescription")}
+      status={
+        <SaveFeedback
+          pending={mutation.isPending}
+          success={mutation.isSuccess}
+          error={mutation.isError}
+        />
+      }
+    >
+      <OptionSelect
+        value={current ?? INHERIT}
+        onValueChange={(v) => {
+          const next = v === INHERIT ? null : v;
+          if (organization) updateOrganization.mutate(orgProxyBody(next));
+          else setAgentProxy.mutate(next);
+        }}
+        disabled={mutation.isPending || organization?.canConfigure === false}
+        leading={[
+          {
+            value: INHERIT,
+            label: orgPickId
+              ? t("packageOrg.inheritOrg", { ns: "settings", name: labelOf(orgPickId) })
+              : orgDefaultProxy
                 ? t("proxies.agent.inherit", { ns: "settings", name: orgDefaultProxy.label })
                 : t("models.default", { ns: "settings" }),
-            },
-            { value: "none", label: t("proxies.agent.none", { ns: "settings" }) },
-          ]}
-          options={orgProxies.map((p) => ({ value: p.id, label: p.label }))}
-        />
-      </SettingRow>
-      <SaveFeedback
-        pending={setAgentProxy.isPending}
-        success={setAgentProxy.isSuccess}
-        error={setAgentProxy.isError}
+          },
+          { value: NO_PROXY, label: labelOf(NO_PROXY) },
+        ]}
+        options={orgProxies.map((p) => ({ value: p.id, label: p.label }))}
       />
-    </>
+    </SettingRow>
   );
 }
 
-// ─── Main Tab ───────────────────────────────────────────────────────
+// ─── Organization level ─────────────────────────────────────────────
 
-export function AgentConfigurationTab({
-  packageId,
-  inputWrapperOverride,
-  isHistorical,
-  section,
-}: {
+interface SectionProps {
   packageId: string;
-  /** The pinned version's input wrapper — the schema a historical view edits against. */
-  inputWrapperOverride?: SchemaWrapper;
-  isHistorical?: boolean;
-  /** One section per settings entry: the rail decides which, this renders it. */
+  detail: AgentDetail;
+  wrapper: SchemaWrapper | undefined;
   section: "model" | "proxy" | "inputs";
-}) {
-  const { t } = useTranslation(["agents"]);
-  const { data: detail } = usePackageDetail("agent", packageId);
+  isHistorical?: boolean;
+}
 
-  const wrapper = inputWrapperOverride ?? detail?.input;
+/** The organization's own read, which only a holder of `org-agents:configure` is answered. */
+function OrganizationFromOwnRead(props: SectionProps) {
+  const { data, error } = useOrgPackageSettings(props.packageId);
+  if (error) return <ErrorState error={error} />;
+  if (!data) return <SettingsSkeleton rows={3} />;
+  return (
+    <ConfigurationSection
+      {...props}
+      organization={{
+        modelId: data.modelId,
+        generation: data.generation_config,
+        proxyId: data.proxyId,
+        values: data.values,
+        canConfigure: true,
+      }}
+    />
+  );
+}
+
+/** The organization's values as the working space's reads of the agent carry them, read-only. */
+function OrganizationFromSpaceReads(props: SectionProps) {
+  const model = useAgentModel(props.section === "model" ? props.packageId : undefined);
+  const proxy = useAgentProxy(props.section === "proxy" ? props.packageId : undefined);
+  const read = props.section === "model" ? model : props.section === "proxy" ? proxy : null;
+  if (read?.error) return <ErrorState error={read.error} />;
+  // Unanswered (or closed to the caller), the section shows nothing rather than the org-wide
+  // default as if it were the organization's pick.
+  if (read && !read.data) {
+    return read.isLoading ? <SettingsSkeleton rows={props.section === "model" ? 3 : 1} /> : null;
+  }
+  return (
+    <ConfigurationSection
+      {...props}
+      organization={{
+        modelId: model.data?.organization.modelId ?? null,
+        generation: model.data?.organization.generation ?? null,
+        proxyId: proxy.data?.organization.proxyId ?? null,
+        values: props.detail.input.organization.values,
+        canConfigure: false,
+      }}
+    />
+  );
+}
+
+/** The one switch over the sections; `organization` is what the organization sets, null in a space. */
+function ConfigurationSection({
+  organization,
+  ...props
+}: SectionProps & { organization: OrganizationAgentSettings | null }) {
+  if (props.section === "model") {
+    return <ModelSection packageId={props.packageId} organization={organization} />;
+  }
+  if (props.section === "proxy") {
+    return <ProxySection packageId={props.packageId} organization={organization} />;
+  }
+  return <InputsSection {...props} organization={organization} />;
+}
+
+// ─── Inputs (both levels) ───────────────────────────────────────────
+
+function InputsSection({
+  packageId,
+  detail,
+  wrapper,
+  isHistorical,
+  organization,
+}: SectionProps & { organization: OrganizationAgentSettings | null }) {
+  const { t } = useTranslation(["agents"]);
+  const saveOwn = useSaveInputSettings(packageId);
+  const updateOrganization = useUpdateOrgPackageSettings(packageId);
   const showInputSettings = hasInputFields(wrapper);
 
-  if (section === "model") return <ModelSection packageId={packageId} />;
-  if (section === "proxy") return <ProxySection packageId={packageId} />;
-
-  // section === "inputs" — a pinned version has no editable defaults: the
-  // settings belong to the installation, not to the frozen bundle.
+  // A pinned version has no editable defaults: the settings belong to the installation, not to
+  // the frozen bundle.
   if (isHistorical) {
     return (
       <div className="flex flex-col gap-4">
@@ -397,21 +583,75 @@ export function AgentConfigurationTab({
       </div>
     );
   }
-
-  if (!detail) return null;
   if (!showInputSettings || !wrapper) {
     return <p className="text-muted-foreground text-sm">{t("detail.emptyConfig")}</p>;
+  }
+
+  if (organization) {
+    return (
+      <InputSettingsSection
+        wrapper={wrapper}
+        initialValues={organization.values}
+        readOnly={!organization.canConfigure}
+        pending={updateOrganization.isPending}
+        save={(settings) => updateOrganization.mutateAsync(orgInputsBody(settings.values))}
+      />
+    );
   }
 
   return (
     <InputSettingsSection
       // Not remounted when the saved settings change: the draft keeps unsaved
       // edits across refetches, and a remount would take the focus away mid-typing.
-      packageId={packageId}
       wrapper={wrapper}
-      initialValues={detail.input.values}
-      initialLocked={detail.input.locked_fields}
-      isHistorical={isHistorical}
+      initialValues={detail.input.own.values}
+      initialLocked={detail.input.own.locked_fields}
+      organizationValues={detail.input.organization.values}
+      pending={saveOwn.isPending}
+      save={saveOwn.mutateAsync}
     />
+  );
+}
+
+// ─── Main Tab ───────────────────────────────────────────────────────
+
+export function AgentConfigurationTab({
+  packageId,
+  detail,
+  inputWrapperOverride,
+  isHistorical,
+  section,
+  atOrganization = false,
+}: {
+  packageId: string;
+  /** The agent as the page reads it: its input schema and what each level sets of the inputs. */
+  detail: AgentDetail;
+  /** The pinned version's input wrapper — the schema a historical view edits against. */
+  inputWrapperOverride?: SchemaWrapper;
+  isHistorical?: boolean;
+  /** One section per settings entry: the rail decides which, this renders it. */
+  section: "model" | "proxy" | "inputs";
+  /** In « Tous les espaces » the model, proxy and inputs are the organization's. */
+  atOrganization?: boolean;
+}) {
+  const { t } = useTranslation("settings");
+  const { can } = usePermissions();
+  const props = {
+    packageId,
+    detail,
+    wrapper: inputWrapperOverride ?? detail.input,
+    section,
+    isHistorical,
+  };
+  if (!atOrganization) return <ConfigurationSection {...props} organization={null} />;
+  // Without `org-agents:configure` the fields are read-only, showing what the organization sets
+  // as the working space's reads of the agent carry it.
+  return can("org-agents:configure") ? (
+    <OrganizationFromOwnRead {...props} />
+  ) : (
+    <>
+      <RoleLimitNotice className="mb-4">{t("packageOrg.roleLimit")}</RoleLimitNotice>
+      <OrganizationFromSpaceReads {...props} />
+    </>
   );
 }

@@ -61,7 +61,10 @@ import { PackageCommonSection } from "../components/package-detail/package-commo
 import { isOwnedSource } from "../components/package-detail/owned-source";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
 import { ConfigAuthBlock } from "../components/integration-detail/config-auth-block";
-import { AccessRulesSection } from "../components/integration-detail/access-rules-section";
+import {
+  AccessRulesSection,
+  OrganizationBlockToggle,
+} from "../components/integration-detail/access-rules-section";
 import { ScopeSetsSection } from "../components/integration-detail/scope-sets-section";
 import { ConnectionsTable } from "../components/integration-detail/connections-table";
 import { ConnectionRequestInvites } from "../components/integration-detail/connection-request-invites";
@@ -126,7 +129,6 @@ const DEFINITION_RAIL: readonly DefinitionRailEntry[] = [
 export function IntegrationSettings({
   packageId,
   detail,
-  blockUserConnections,
   spaceIds,
   configureIn,
   definition,
@@ -140,7 +142,6 @@ export function IntegrationSettings({
   /** Where it is configured from: `useIntegrationSpaceAction` on `integrations:configure`. */
   configureIn: SpaceEntry;
   detail: NonNullable<ReturnType<typeof useIntegrationDetail>["data"]>;
-  blockUserConnections: boolean;
   /**
    * The package draft, present when the reader may change the definition: its
    * sections are then edited here, in place. Absent, Définition stays a read.
@@ -291,6 +292,8 @@ export function IntegrationSettings({
       definitionSections={INTEGRATION_DEFINITION_SECTIONS}
     >
       {({ active, file, href }) => {
+        // In « Tous les espaces » the access rules open with the organization's switch.
+        const organizationAccess = overview && active === "access";
         const definitionSection = definition
           ? DEFINITION_RAIL.find(([id]) => id === active)?.[1]
           : undefined;
@@ -336,16 +339,31 @@ export function IntegrationSettings({
             />
           </div>
         ) : isIntegrationSpaceSection(active) ? (
-          // In « Tous les espaces » the space it is set in comes first.
+          // In « Tous les espaces » Règles de connexion open with the organization's rule, then the
+          // space the rest is set in. Authentification opens with the space.
           <div className="p-6">
+            {organizationAccess && (
+              <>
+                <SettingsHeading
+                  title={t(SPACE_SECTION_HEADINGS.access.title)}
+                  description={t(SPACE_SECTION_HEADINGS.access.description)}
+                />
+                <OrganizationBlockToggle
+                  packageId={packageId}
+                  organizationBlocks={detail.organization_blocks_user_connections}
+                />
+              </>
+            )}
             {spaceBanner(overview, fromWorkingSpace)}
             {/* In the mode, the section is the working space's only when the line names it. */}
             {fromWorkingSpace && detail.active && !(overview && !can("integrations:configure")) && (
               <>
-                <SettingsHeading
-                  title={t(SPACE_SECTION_HEADINGS[active].title)}
-                  description={t(SPACE_SECTION_HEADINGS[active].description)}
-                />
+                {!organizationAccess && (
+                  <SettingsHeading
+                    title={t(SPACE_SECTION_HEADINGS[active].title)}
+                    description={t(SPACE_SECTION_HEADINGS[active].description)}
+                  />
+                )}
                 {active === "authentication" && (
                   <div className="flex flex-col gap-4">
                     <SetupGuideSteps steps={steps} />
@@ -392,7 +410,9 @@ export function IntegrationSettings({
                 {active === "access" && (
                   <AccessRulesSection
                     packageId={packageId}
-                    blockUserConnections={blockUserConnections}
+                    blockUserConnections={detail.block_user_connections}
+                    organizationBlocks={detail.organization_blocks_user_connections}
+                    showBlockToggle={!overview}
                     existingOnly={detail.auths.length === 0}
                     scopeSets={<ScopeSetsSection packageId={packageId} detail={detail} />}
                   />
@@ -649,7 +669,6 @@ export function IntegrationDetailPage() {
           <IntegrationSettings
             packageId={packageId}
             detail={detail}
-            blockUserConnections={detail.block_user_connections}
             spaceIds={spaceIds}
             configureIn={configureIn}
             // Write authority is the package's HOME space, never the space being browsed.

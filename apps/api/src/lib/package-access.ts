@@ -541,11 +541,21 @@ export async function defaultDefinitionSelector(
   selector: typeof VERSION_SELECTOR_DRAFT | typeof VERSION_SELECTOR_PUBLISHED;
   writable: boolean;
 }> {
-  if (agent.source === "system") return { selector: VERSION_SELECTOR_PUBLISHED, writable: false };
-  const writable = await holdsPackageWriteAuthority(c, agent.id);
-  if (writable) return { selector: VERSION_SELECTOR_DRAFT, writable };
-  const published = await getLatestVersionId(agent.id);
-  return { selector: published ? VERSION_SELECTOR_PUBLISHED : VERSION_SELECTOR_DRAFT, writable };
+  if (agent.source !== "system" && (await holdsPackageWriteAuthority(c, agent.id))) {
+    return { selector: VERSION_SELECTOR_DRAFT, writable: true };
+  }
+  return { selector: await readerDefinitionSelector(agent), writable: false };
+}
+
+/**
+ * The definition an agent runs for people who do not edit it: the latest published version, the
+ * draft when nothing is published.
+ */
+export async function readerDefinitionSelector(agent: { id: string; source: string }) {
+  if (agent.source === "system" || (await getLatestVersionId(agent.id))) {
+    return VERSION_SELECTOR_PUBLISHED;
+  }
+  return VERSION_SELECTOR_DRAFT;
 }
 
 /**

@@ -99,6 +99,7 @@ const CORE_TABLES = [
   "package_shares",
   "space_packages",
   "org_package_offers",
+  "org_package_settings",
   // Tool snapshots, approvals and blocks cascade from packages / spaces (the snapshots also from
   // connections), so they go before all three.
   "integration_tool_snapshots",

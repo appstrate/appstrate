@@ -721,13 +721,19 @@ export interface AgentDetail {
   };
   /**
    * The agent's single parameter schema plus the per-space layers the
-   * launch form needs: `values` are the editor's stored defaults (layer 2 of
-   * the input resolution) and `locked_fields` the fields it froze — not asked
-   * at launch, and refused if a caller sets them.
+   * launch form needs: `values` are the EFFECTIVE stored defaults (layer 2 of
+   * the input resolution: the space's, else the organization's,
+   * `apps/api/src/services/package-settings.ts`) and `locked_fields` the
+   * fields the space froze — not asked at launch, and refused if a caller sets
+   * them. `own` is the space's own document, the one its editor edits;
+   * `organization` the organization's default values, which every space
+   * inherits.
    */
   input: SchemaWrapper & {
     values: Record<string, unknown>;
     locked_fields: string[];
+    own: { values: Record<string, unknown>; locked_fields: string[] };
+    organization: { values: Record<string, unknown> };
   };
   output?: SchemaWrapper;
   running_runs: number;

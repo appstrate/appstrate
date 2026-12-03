@@ -288,6 +288,11 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
     reason:
       "requirePackageReadPermission: <type>:read (+ home authority for draft/copy-restricted)",
   },
+  getOrgPackageSettings: {
+    category: "handler-guarded",
+    reason:
+      "assertOrgSettingsAccess: org-agents:configure | org-integrations:configure by package type, never API-key-grantable",
+  },
   getPackageFileContent: {
     category: "handler-guarded",
     reason: "loadFileExplorerPackage → requirePackageReadPermission: <type>:read",
@@ -381,6 +386,11 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
   updateIntegrationPackage: {
     category: "handler-guarded",
     reason: "requirePackageInOrg → assertPackageMutationAccess: integrations:write in home space",
+  },
+  updateOrgPackageSettings: {
+    category: "handler-guarded",
+    reason:
+      "assertOrgSettingsAccess: org-agents:configure | org-integrations:configure by package type, never API-key-grantable",
   },
   updateSkill: {
     category: "handler-guarded",

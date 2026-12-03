@@ -51,6 +51,7 @@ import { useListView } from "../stores/list-view-store";
 import { useAdmittingSpaces, useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
 import {
   agentSectionVisible,
+  isOrganizationLevelSection,
   isSpaceSetting,
   resolveAgentSettingsSection,
   SECTION_PERMISSION,
@@ -240,11 +241,13 @@ function ListTabBlocks({
 }
 
 /**
- * Whether a package's open tab starts with the space it is read in, in « Tous les espaces »
- * (`ConfigurationSpace`): the section the page opens (its own resolver, from the reader's grants
- * in any space, before the detail says which spaces are the package's), when it asks a permission
- * of its space: always for an agent's setting set there, else when the working space refuses it;
- * an integration's Connexions, and its Authentification or Accès.
+ * Whether a package's open tab starts with a line naming the space it is read in
+ * (`ConfigurationSpace`), in « Tous les espaces » only: the section the page opens (its own
+ * resolver, from the reader's grants in any space, before the detail says which spaces are the
+ * package's), when it asks a permission of its space: always for an agent's setting set there,
+ * else when the working space refuses it; an integration's Authentification. An agent's model,
+ * proxy and inputs are the organization's in the mode and name no space; an integration's Règles
+ * de connexion open with the organization's rule.
  */
 function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
   const { on } = useOverviewMode();
@@ -255,8 +258,8 @@ function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
   const readsAgent = useSpacesFor({ permission: "agents:read" }).offered;
   const readsSchedules = useAdmittingSpaces("schedules").length > 0;
   const configuresIntegration = useSpacesFor({ permission: "integrations:configure" }).offered;
-  if (!on) return false;
-  if (type === "agent" && tab === "settings") {
+  if (tab !== "settings") return false;
+  if (type === "agent") {
     const grants: Record<string, boolean> = {
       "agents:configure": configures,
       "integrations:read": readsIntegrations,
@@ -271,21 +274,18 @@ function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
     };
     const section = resolveAgentSettingsSection(search.get("agentSettings"), sectionGrants);
     const permission = SECTION_PERMISSION[section];
-    return (
-      !!permission &&
-      agentSectionVisible(section, sectionGrants) &&
-      (isSpaceSetting(section) || !can(permission))
-    );
+    if (!permission || !agentSectionVisible(section, sectionGrants)) return false;
+    if (isOrganizationLevelSection(section)) return false;
+    return on && (isSpaceSetting(section) || !can(permission));
   }
   if (type !== "integration") return false;
-  if (tab !== "settings") return false;
   // A section named in the address exists: the rail offers it.
   const section = resolveIntegrationSettingsSection(search.get("integrationSettings"), {
     canConfigure: configuresIntegration,
     isOwned: true,
     hasDefinition: true,
   });
-  return isIntegrationSpaceSection(section);
+  return on && section !== "access" && isIntegrationSpaceSection(section);
 }
 
 /**
