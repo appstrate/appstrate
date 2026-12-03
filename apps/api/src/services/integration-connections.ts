@@ -1354,6 +1354,18 @@ function oauthClientEnforced(integrationId: string, authKey: string): ApiError {
   );
 }
 
+/** Refuse a space a client or a default of its own while its org enforces the org default. */
+async function assertSpaceTierOpen(
+  tx: DbOrTx,
+  orgId: string,
+  integrationId: string,
+  authKey: string,
+): Promise<void> {
+  if ((await enforcedOrgDefaultId(orgId, integrationId, authKey, tx)) !== null) {
+    throw oauthClientEnforced(integrationId, authKey);
+  }
+}
+
 /**
  * Refuse minting a connection through `clientRef` while the org enforces another client: the
  * check a connect makes again when it completes, since the choice was made when it started.
@@ -1474,13 +1486,10 @@ async function insertTierClient(
   };
   return db.transaction(async (tx) => {
     await lockOrgClientTier(tx, owner.orgId, packageId, authKey);
-    // `wantsDefault` is a manual client: a space registers none an enforced org default would mask.
-    if (
-      wantsDefault &&
-      isSpaceOwner(owner) &&
-      (await enforcedOrgDefaultId(owner.orgId, packageId, authKey, tx)) !== null
-    ) {
-      throw oauthClientEnforced(packageId, authKey);
+    // A client an administrator registers or adopts (`wantsDefault`), never one the platform
+    // provisions: an enforced org default would mask it.
+    if (wantsDefault && isSpaceOwner(owner)) {
+      await assertSpaceTierOpen(tx, owner.orgId, packageId, authKey);
     }
     const makeDefault = wantsDefault && !(await hasTierDefault(owner, packageId, authKey, tx));
     const [row] = await tx
@@ -2298,8 +2307,8 @@ async function leavesSpaceWithoutDefault(
  * the choice, so the space inherits the org default; refused (409 `oauth_client_default_missing`)
  * while the space holds usable clients of its own and the org has no default. Written on the
  * integration's placement row through {@link updateSpacePackage}: 404 where it is not placed here.
- * Refused (409 `oauth_client_enforced`) while the org enforces its default. The client row is locked while the choice is written, so a concurrent delete cannot leave a
- * choice naming it.
+ * Refused (409 `oauth_client_enforced`) while the org enforces its default. The client row is
+ * locked while the choice is written, so a concurrent delete cannot leave a choice naming it.
  */
 export async function setSpaceDefaultIntegrationClient(
   scope: SpaceScope,
@@ -2310,9 +2319,7 @@ export async function setSpaceDefaultIntegrationClient(
   await assertOwnerInScope(scope, integrationId, authKey);
   await db.transaction(async (tx) => {
     await lockOrgClientTier(tx, scope.orgId, integrationId, authKey);
-    if ((await enforcedOrgDefaultId(scope.orgId, integrationId, authKey, tx)) !== null) {
-      throw oauthClientEnforced(integrationId, authKey);
-    }
+    await assertSpaceTierOpen(tx, scope.orgId, integrationId, authKey);
     if (clientRef === null) {
       if (await leavesSpaceWithoutDefault(tx, scope, integrationId, authKey, null)) {
         throw conflict(

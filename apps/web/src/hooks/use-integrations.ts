@@ -562,7 +562,7 @@ function toClientList(envelope: {
     default: envelope.default,
     org_default_ref: envelope.org_default_ref,
     default_enforced: envelope.default_enforced,
-    ...(envelope.off_default ? { off_default: envelope.off_default } : {}),
+    off_default: envelope.off_default,
   };
 }
 

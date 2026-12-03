@@ -470,9 +470,11 @@ export function ClientsTable({
   const hasAutoClient = rows.some((row) => row.client.auto_provisioned);
   // Classic auths always allow registering more clients; auto-provisioned
   // auths only via the opt-in escape hatch (and only when none is registered yet).
-  const canRegisterSomewhere = !autoProvisioned || (showManual && !hasAutoClient);
-  const canRegisterInSpace = canRegisterSomewhere && !enforced;
-  const canRegister = canRegisterInSpace || (canRegisterSomewhere && canManageOrg);
+  const registrable = !autoProvisioned || (showManual && !hasAutoClient);
+  // A space registers none while the organization enforces its default.
+  const canRegisterInSpace = registrable && !enforced;
+  const canRegisterInOrg = registrable && canManageOrg;
+  const canRegister = canRegisterInSpace || canRegisterInOrg;
   const tierOf = (row: ClientRow): IntegrationClientTier => (row.level === "org" ? "org" : "space");
   // A parameter typed in the URL opens only what the table itself would offer.
   const editClient = useUrlModalTarget(
@@ -486,8 +488,7 @@ export function ClientsTable({
   const editedRow = editClient.target;
   const modal: ModalState = editedRow
     ? { mode: "edit", tier: tierOf(editedRow), client: editedRow.client }
-    : (newTier === "space" && canRegisterInSpace) ||
-        (newTier === "org" && canRegister && canManageOrg)
+    : (newTier === "space" && canRegisterInSpace) || (newTier === "org" && canRegisterInOrg)
       ? { mode: "create", tier: newTier }
       : null;
   const closeModal = editedRow ? editClient.close : () => setNewTier(null);
@@ -521,7 +522,7 @@ export function ClientsTable({
     if (!canRegister) return null;
     // One level only: the space's without the organization right, the organization's while it
     // enforces its default.
-    const oneTier: IntegrationClientTier | null = !canManageOrg
+    const oneTier: IntegrationClientTier | null = !canRegisterInOrg
       ? "space"
       : canRegisterInSpace
         ? null
