@@ -14,6 +14,7 @@ import { useAuth } from "../hooks/use-auth";
 import { useAppConfig } from "../hooks/use-app-config";
 import { SocialSignInButton } from "./social-sign-in-button";
 import { SocialAuthErrorAlert } from "./social-auth-error-alert";
+import { useSocialAuthError } from "../hooks/use-social-auth-error";
 import { EmailField, PasswordField } from "./auth-fields";
 import { AuthLink } from "./auth-message";
 import { LegalFooter } from "./legal-footer";
@@ -64,7 +65,11 @@ export function RegisterForm({
     defaultValues: { displayName: "", email: fixedEmail ?? "", password: "" },
   });
 
+  const socialRefusal = useSocialAuthError("login.socialFailed");
+
   const onSubmit = async (data: RegisterFormData) => {
+    // A new attempt: an earlier social refusal no longer describes it.
+    socialRefusal.dismiss();
     try {
       const result = await signup(
         data.email,
@@ -159,7 +164,7 @@ export function RegisterForm({
               </span>
             </div>
             <div className="flex flex-col gap-2">
-              <SocialAuthErrorAlert fallbackKey="login.socialFailed" size="sm" />
+              <SocialAuthErrorAlert refusal={socialRefusal} size="sm" />
               {features.googleAuth && (
                 <SocialSignInButton provider="google" callbackURL={socialCallbackURL} />
               )}

@@ -4,11 +4,12 @@ import { describe, it, expect } from "bun:test";
 import i18n, { i18nReady } from "../../i18n.ts";
 import {
   linkSocialRequest,
+  socialAuthErrorCleanup,
   socialAuthErrorCode,
   socialAuthErrorMessage,
   socialSignInRequest,
   withoutSocialAuthError,
-} from "../social-auth-error";
+} from "../social-auth";
 
 await i18nReady;
 
@@ -74,6 +75,28 @@ describe("withoutSocialAuthError", () => {
   });
 });
 
+describe("socialAuthErrorCleanup", () => {
+  it("puts back the address without the refusal, keeping its query, hash and history state", () => {
+    expect(
+      socialAuthErrorCleanup({
+        search: "?redirect=%2Fagents&error=access_denied&error_description=x",
+        hash: "#social",
+        state: { email: "a@example.test" },
+      }),
+    ).toEqual({
+      to: { search: "?redirect=%2Fagents", hash: "#social" },
+      options: { replace: true, state: { email: "a@example.test" } },
+    });
+  });
+
+  it("leaves an address without a refusal, or with a verification link's, as it is", () => {
+    expect(socialAuthErrorCleanup({ search: "?redirect=%2F", hash: "", state: null })).toBeNull();
+    expect(
+      socialAuthErrorCleanup({ search: "?error=INVALID_TOKEN", hash: "", state: null }),
+    ).toBeNull();
+  });
+});
+
 describe("socialAuthErrorCode", () => {
   it("is the `error` parameter, or null without one", () => {
     expect(socialAuthErrorCode("?redirect=%2F&error=signup_disabled")).toBe("signup_disabled");
@@ -108,8 +131,7 @@ describe("socialAuthErrorMessage", () => {
     expect(socialAuthErrorMessage("invalid_input", "login.socialFailed")).toBe(generic());
   });
 
-  // `refusalMessage` lower-cases the code, so `toString` and the like never reach a prototype
-  // member; these two are the property names that survive lower-casing.
+  // The allowlist answers before any table is read, so a property name is just an unknown code.
   it("reads a code naming an object property as an unknown code", () => {
     expect(socialAuthErrorMessage("constructor", "login.socialFailed")).toBe(generic());
     expect(socialAuthErrorMessage("__proto__", "login.socialFailed")).toBe(generic());

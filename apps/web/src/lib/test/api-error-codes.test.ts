@@ -31,7 +31,7 @@ import i18n, { i18nReady } from "../../i18n.ts";
 import { toApiError } from "../../api/client.ts";
 import { ApiError } from "../../api/errors.ts";
 import { errorField, errorMessage, refusalMessage, REFUSAL_ERROR_KEYS } from "../mutation-error.ts";
-import { SOCIAL_AUTH_ERROR_CODES } from "../social-auth-error.ts";
+import { SOCIAL_AUTH_ERROR_CODES } from "../social-auth.ts";
 import fr from "../../locales/fr/common.json";
 import en from "../../locales/en/common.json";
 import agentsFr from "../../locales/fr/agents.json";
@@ -168,8 +168,9 @@ const NOT_SURFACED = new Set([
   "custom",
   "starting",
   "shutting_down",
-  // RFC 8628 device-flow / token-endpoint answers, read by the CLI. (`access_denied` is not one
-  // here: a provider's answer to a declined consent, it is in `SOCIAL_AUTH_ERROR_CODES`.)
+  // RFC 8628 device-flow / token-endpoint answers, read by the CLI. (`access_denied` is one too,
+  // but also a provider's answer to a declined consent that a social sign-in page shows: it is in
+  // `SOCIAL_AUTH_ERROR_CODES`, with a sentence.)
   "authorization_pending",
   "expired_token",
   "invalid_grant",

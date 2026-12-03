@@ -3,9 +3,11 @@
 /**
  * Social sign-in and account linking, and the refusal Better Auth reports back: its OAuth
  * callback redirects to the `errorCallbackURL` the flow started with, `?error=<code>` appended
- * (with an `error_description` for some refusals). A state it cannot read at all
- * (`state_not_found`, a state unknown or already used) carries no such URL and still ends on its
- * own error page.
+ * (with an `error_description` for some refusals). Two cases carry no such URL and still end on
+ * Better Auth's own error page: a callback request it cannot parse (`invalid_callback_request`),
+ * and a state it cannot read (`state_not_found`, a state unknown or already used, or any other
+ * failure to read it, as `internal_server_error`). An `internal_server_error` raised after the
+ * state was read (a link it could not write) does come back, and reads as the generic sentence.
  */
 
 import i18n from "../i18n";
@@ -16,10 +18,12 @@ import { searchOf } from "./url-search";
 /**
  * The callback refusals a page shows by their own sentence (`apiError.<code>`, `common.json`): what
  * Better Auth and the platform's signup gate answer a social sign-in or link. Any other code reads
- * as the page's generic sentence, so a crafted link cannot borrow an unrelated refusal.
+ * as the page's generic sentence, so a crafted link cannot borrow an unrelated refusal, nor a
+ * property of the sentence table (`constructor`, `__proto__`).
  */
 export const SOCIAL_AUTH_ERROR_CODES: ReadonlySet<string> = new Set([
-  // The provider's answer to a declined consent screen, passed through by Better Auth.
+  // The provider's answer to a declined consent screen, passed through by Better Auth. The CLI's
+  // device flow (RFC 8628) answers the same code to a declined approval; the CLI reads that one.
   "access_denied",
   // The OAuth transaction expired, or came back without this browser's state cookie.
   "state_mismatch",
@@ -43,6 +47,29 @@ export function withoutSocialAuthError(search: string): string {
 interface Here {
   pathname: string;
   search: string;
+}
+
+/** Where a page goes once it has read the refusal: its own address without it, history kept. */
+export interface SocialAuthErrorCleanup {
+  to: { search: string; hash: string };
+  options: { replace: true; state: unknown };
+}
+
+/**
+ * The navigation that drops a refusal from the address once read, so a reload or a step back does
+ * not show it again; `null` when the address carries none (a verification link's `?error=` is left
+ * to its own screen).
+ */
+export function socialAuthErrorCleanup(location: {
+  search: string;
+  hash: string;
+  state: unknown;
+}): SocialAuthErrorCleanup | null {
+  if (socialAuthErrorCode(location.search) === null) return null;
+  return {
+    to: { search: withoutSocialAuthError(location.search), hash: location.hash },
+    options: { replace: true, state: location.state },
+  };
 }
 
 /** The body of `signIn.social` and of `linkSocial`. */

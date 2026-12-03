@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 import { Button } from "@appstrate/ui/components/button";
 import { useAuth } from "../hooks/use-auth";
-import { socialSignInRequest } from "../lib/social-auth-error";
+import { socialSignInRequest } from "../lib/social-auth";
 import { GitHubIcon, GoogleIcon } from "./icons";
 
 type SocialProvider = "github" | "google";

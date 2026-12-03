@@ -14,6 +14,7 @@ import { useAppConfig } from "../hooks/use-app-config";
 import { Mail } from "lucide-react";
 import { SocialSignInButton } from "./social-sign-in-button";
 import { SocialAuthErrorAlert } from "./social-auth-error-alert";
+import { useSocialAuthError } from "../hooks/use-social-auth-error";
 import { EmailField, PasswordField } from "./auth-fields";
 import { AuthLink } from "./auth-message";
 import { LegalFooter } from "./legal-footer";
@@ -60,7 +61,11 @@ export function LoginForm({
     defaultValues: { email: fixedEmail ?? "", password: "" },
   });
 
+  const socialRefusal = useSocialAuthError("login.socialFailed");
+
   const onSubmit = async (data: LoginFormData) => {
+    // A new attempt: an earlier social refusal no longer describes it.
+    socialRefusal.dismiss();
     const email = fixedEmail ?? data.email;
     try {
       await login(email, data.password, callbackURL);
@@ -149,7 +154,7 @@ export function LoginForm({
               </span>
             </div>
             <div className="flex flex-col gap-2">
-              <SocialAuthErrorAlert fallbackKey="login.socialFailed" size="sm" />
+              <SocialAuthErrorAlert refusal={socialRefusal} size="sm" />
               {features.googleAuth && (
                 <SocialSignInButton provider="google" callbackURL={callbackURL} />
               )}
