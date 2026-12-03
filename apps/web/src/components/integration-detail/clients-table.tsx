@@ -522,10 +522,7 @@ export function ClientsTable({
       {!loading && !autoProvisioned && spaceChoices.length > 0 && (
         <div className="mb-4" data-testid={`oauth-client-space-default-${authKey}`}>
           <DefaultClientField
-            label={spaceWording(
-              "integration.clients.spaceDefault.label",
-              "integration.clients.spaceDefault.labelIn",
-            )}
+            label={t("integration.clients.spaceDefault.label")}
             description={t("integration.clients.spaceDefault.description")}
             options={spaceOptions}
             value={spaceDefaultValue(spaceDefault)}

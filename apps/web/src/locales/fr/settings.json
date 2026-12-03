@@ -1493,7 +1493,6 @@
   "integration.clients.inheritFrom": "Hériter de l’organisation ({{client}})",
   "integration.clients.inheritNone": "aucun",
   "integration.clients.spaceDefault.label": "Client par défaut de cet espace",
-  "integration.clients.spaceDefault.labelIn": "Client par défaut de l’espace {{space}}",
   "integration.clients.spaceDefault.description": "Les nouvelles connexions utilisent ce client ; les connexions existantes gardent celui qui les a créées.",
   "integration.clients.orgDefault.label": "Client par défaut de l’organisation",
   "integration.clients.orgDefault.description": "Utilisé par tous les espaces qui n’ont pas choisi le leur.",

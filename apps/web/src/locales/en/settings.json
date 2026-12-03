@@ -1492,7 +1492,6 @@
   "integration.clients.inheritFrom": "Inherit from the organization ({{client}})",
   "integration.clients.inheritNone": "none",
   "integration.clients.spaceDefault.label": "This space’s default client",
-  "integration.clients.spaceDefault.labelIn": "Default client of {{space}}",
   "integration.clients.spaceDefault.description": "New connections use this client; existing connections keep the one that created them.",
   "integration.clients.orgDefault.label": "Organization default client",
   "integration.clients.orgDefault.description": "Used by every space that has not chosen its own.",
