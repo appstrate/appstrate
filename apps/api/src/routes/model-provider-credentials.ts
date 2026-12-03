@@ -33,6 +33,7 @@ import {
   requireModelConfig,
 } from "../services/model-configs.ts";
 import { getModelProvider, listModelProviders } from "../services/model-providers/registry.ts";
+import { configProviderOf } from "../services/model-providers/credential-chain.ts";
 import { hasLiveModelSearch } from "../services/model-search.ts";
 import { listServedModels } from "../services/model-providers/model-listing.ts";
 import { describeServedModel } from "../services/model-providers/model-metadata.ts";
@@ -350,6 +351,7 @@ export function createModelProviderCredentialsRouter() {
     "defaultBaseUrl",
     "baseUrlOverridable",
     "authMode",
+    "config_provider_id",
     "featured",
     "live_model_search",
     "models",
@@ -372,6 +374,7 @@ export function createModelProviderCredentialsRouter() {
       defaultBaseUrl: p.defaultBaseUrl,
       baseUrlOverridable: p.baseUrlOverridable,
       authMode: p.authMode,
+      config_provider_id: configProviderOf(p.providerId),
       featured: p.featured ?? false,
       live_model_search: hasLiveModelSearch(p.providerId),
       models: includeModels ? serializeProviderModels(p) : [],

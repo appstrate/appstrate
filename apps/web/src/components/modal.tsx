@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import {
   Dialog,
   DialogContent,
@@ -17,6 +17,11 @@ interface ModalProps {
   onClose: () => void;
   preventClose?: boolean;
   title: string;
+  /**
+   * The step a multi-step dialog is at: when it changes, the title takes the focus (the
+   * dialog's counterpart of `WizardSection`), so the new step is announced from its start.
+   */
+  stepKey?: string;
   /** What the dialog does, read by assistive technology after the title. */
   description?: string;
   /**
@@ -33,6 +38,7 @@ export function Modal({
   onClose,
   preventClose = false,
   title,
+  stepKey,
   description,
   inSpace = false,
   children,
@@ -40,11 +46,24 @@ export function Modal({
   className,
 }: ModalProps) {
   const focus = useDialogFocus(true);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const shownStep = useRef(stepKey);
+  useEffect(() => {
+    if (shownStep.current === stepKey) return;
+    shownStep.current = stepKey;
+    titleRef.current?.focus();
+  }, [stepKey]);
   return (
     <Dialog open onOpenChange={(v) => !v && !preventClose && onClose()}>
       <DialogContent {...focus} {...INTEGRATED_TABLE_SURFACE} className={className}>
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle
+            ref={titleRef}
+            tabIndex={stepKey === undefined ? undefined : -1}
+            className={stepKey === undefined ? undefined : "outline-none"}
+          >
+            {title}
+          </DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
           {inSpace && (
             <WorkingSpaceName

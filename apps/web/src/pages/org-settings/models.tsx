@@ -60,6 +60,7 @@ import { authStore } from "../../stores/auth-store";
 import {
   configUpdateBody,
   connectChoices,
+  hasChoices,
   connectionsOfConfig,
   isSystemModel,
   modelsOfConfig,
@@ -186,6 +187,12 @@ export function OrgSettingsModelsPage() {
             )}
             {configs.map((config) => {
               const connections = connectionsOfConfig(credentials, config.id);
+              const choices = connectChoices(
+                config,
+                registry ?? [],
+                { org: canWriteCredentials, personal: canConnect },
+                own,
+              );
               return (
                 <ModelConfigRow
                   key={config.id}
@@ -195,15 +202,13 @@ export function OrgSettingsModelsPage() {
                   connections={connections}
                   orgConnectionCount={countsOrgConnections ? connections.org.length : null}
                   can={{ writeModels: canWriteModels, deleteModels: canDeleteModels }}
-                  choices={connectChoices(
-                    config,
-                    registry ?? [],
-                    { org: canWriteCredentials, personal: canConnect },
-                    own,
-                  )}
                   open={openIds.has(config.id)}
                   onOpenChange={(open) => setOpen(config.id, open)}
-                  onConnect={(choice) => setConnecting({ kind: "create", config, choice })}
+                  onConnect={
+                    hasChoices(choices)
+                      ? () => setConnecting({ kind: "create", config, choices })
+                      : undefined
+                  }
                   onChooseModels={() => setDialog({ kind: "choose", id: config.id })}
                   onOpenModel={(model) => setEditModelId(model.id)}
                   onRename={async (label) => {
