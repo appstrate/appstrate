@@ -966,6 +966,12 @@ const connectKickoffRelayProperties = {
     description:
       "Reconnect this existing connection in place only when both credentials identify the same upstream account and instance. An unidentified account (account_id default) requires another connection. Its shares, pins and schedules keep the original ID until explicitly changed. A space's gate on new member connections (`block_user_connections`) never refuses a renewal. Added scopes then apply to every agent that uses it: to give one agent more rights without widening the others, omit it and pass the required `scopes`. Do not duplicate an integration to change its scopes; create another connection.",
   },
+  client_ref: {
+    type: "string",
+    format: "uuid",
+    description:
+      "The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the target may send it: `integrations:configure` in the space the connection lands in, or `org-integrations:configure` to reconnect an organization-level connection; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (manual, its own or its organization's; organization clients only for an organization-level reconnect): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client decides where the connection lives as a default would: a space client keeps it in the space; reconnecting an organization-level connection onto a space client is refused with 409 `connection_scope_narrowing`. Omitted, the effective default is used and every member connects through it.",
+  },
 } as const;
 
 const connectRunResponses = {
@@ -2331,6 +2337,7 @@ export const integrationsPaths = {
                 force_account_select: { type: "boolean" },
                 connection_id: connectKickoffRelayProperties.connection_id,
                 variables: connectionVariablesSchema,
+                client_ref: connectKickoffRelayProperties.client_ref,
               },
               additionalProperties: false,
             },
@@ -2356,12 +2363,19 @@ export const integrationsPaths = {
         },
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": {
-          description: `Insufficient permissions, or ${NO_USABLE_OAUTH_CLIENT}`,
+          description: `Insufficient permissions; \`oauth_client_choice_forbidden\` for a \`client_ref\` from a caller who does not manage the OAuth clients of the target; or ${NO_USABLE_OAUTH_CLIENT}`,
           content: {
             "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
           },
         },
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "`system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description).",
+          content: {
+            "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
+          },
+        },
         "429": { $ref: "#/components/responses/RateLimited" },
         "503": {
           description:
@@ -2398,6 +2412,7 @@ export const integrationsPaths = {
                 scopes: connectKickoffRelayProperties.scopes,
                 force_account_select: { type: "boolean" },
                 connection_id: connectKickoffRelayProperties.connection_id,
+                client_ref: connectKickoffRelayProperties.client_ref,
               },
               additionalProperties: false,
             },
@@ -2426,8 +2441,21 @@ export const integrationsPaths = {
           },
         },
         "400": { $ref: "#/components/responses/ValidationError" },
-        "403": { $ref: "#/components/responses/Forbidden" },
+        "403": {
+          description:
+            "Insufficient permissions, or `oauth_client_choice_forbidden`: `client_ref` sent by a caller who does not manage the OAuth clients of the target.",
+          content: {
+            "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
+          },
+        },
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "`system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description).",
+          content: {
+            "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
+          },
+        },
       },
     },
   },

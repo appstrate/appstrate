@@ -45,6 +45,7 @@ import {
   extractIdentity,
   getIntegrationConnectionCredentialFields,
   readIntegrationAuth,
+  resolveClientChoice,
   resolveConnectClient,
   saveIntegrationConnection,
   type IntegrationConnectionSummary,
@@ -319,9 +320,20 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
         "oauth2 auth must declare an issuer (for discovery) or explicit authorization_endpoint + token_endpoint for marketplace connect.",
       );
     }
+    // A caller's choice is validated before any provisioning: an auto-provisioned auth refuses it.
+    const explicitChoice = opts.clientRef
+      ? await resolveClientChoice(
+          ctx.scope,
+          ctx.integrationId,
+          ctx.authKey,
+          manifest,
+          auth,
+          opts.clientRef,
+        )
+      : undefined;
     // The client, provisioned for a remote MCP auth, and the endpoints/resource (discovered, else
     // the manifest's), checked against the server's metadata.
-    const resolved = await ensureIntegrationOAuthClient(
+    const provisioned = await ensureIntegrationOAuthClient(
       ctx.scope,
       ctx.integrationId,
       ctx.authKey,
@@ -329,7 +341,8 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
       auth,
       variables ?? {},
     );
-    // The default client; its `clientRef` is pinned so refresh resolves the same credentials.
+    const resolved = explicitChoice ? { ...provisioned, explicitChoice } : provisioned;
+    // The chosen client, else the default; its `clientRef` is pinned so refresh resolves the same credentials.
     const {
       clientId,
       redirectUri: clientRedirectUri,

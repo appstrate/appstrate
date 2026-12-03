@@ -1774,6 +1774,8 @@ export interface ResolvedOAuthConnect {
   orgDefault: IntegrationOAuthClientWithSecret | null;
   /** Usable manual clients that exist in reach, default or not; absent for an auto-provisioned auth. */
   manualClients?: { space: boolean; org: boolean };
+  /** The client the caller chose for this connect ({@link resolveClientChoice}); ahead of any default. */
+  explicitChoice?: IntegrationOAuthClientWithSecret;
   /** This instance's metadata document, ahead of any DCR machine client, when the server accepts one. */
   metadataDocumentClient?: ResolvedConnectClient;
   /** The server the client was chosen for: the OAuth state holds the `iss` requirement it relied on. */
@@ -1802,10 +1804,15 @@ export function resolveConnectClient(
   reconnectsOrgRow = false,
 ): ResolvedConnectClient {
   const autoProvisioned = usesAutoProvisionedClient(manifest, auth);
-  // An org-scoped row is never narrowed onto a space's choice.
-  const picked = reconnectsOrgRow
-    ? resolved.orgDefault
-    : (resolved.spaceChoice ?? resolved.orgDefault);
+  // An org-scoped row is never narrowed onto a space's client, chosen or default.
+  if (reconnectsOrgRow && resolved.explicitChoice && resolved.explicitChoice.spaceId !== null) {
+    throw scopeNarrowingRefused(
+      "Choose an organization OAuth client, or create a new connection here.",
+    );
+  }
+  const picked =
+    resolved.explicitChoice ??
+    (reconnectsOrgRow ? resolved.orgDefault : (resolved.spaceChoice ?? resolved.orgDefault));
   if (picked) {
     // The server a per-server redirect URI may name: this flow's, when its client is provisioned.
     const flowIssuer = autoProvisioned ? resolved.authorizationServer?.issuer : undefined;
@@ -2118,6 +2125,55 @@ function describeClient(
 }
 
 /**
+ * The manual client `clientRef` names, when it can serve `owner`: a space's own or its org's, an
+ * org's own. The one rule behind a default and a connect-time choice; 400 for a client that is
+ * unknown or out of reach, 409 for an adopted platform client the deployment no longer provides.
+ */
+async function requireUsableClient(
+  owner: ClientOwner,
+  integrationId: string,
+  authKey: string,
+  clientRef: string,
+): Promise<IntegrationOAuthClientWithSecret> {
+  const { space, org } = await loadClientTiers(owner, integrationId, authKey);
+  const chosen = (isSpaceOwner(owner) ? [...space, ...org] : org).find((c) => c.id === clientRef);
+  if (!chosen) {
+    throw invalidRequest(
+      `OAuth client '${clientRef}' cannot be used for '${integrationId}' auth '${authKey}' here`,
+      "client_ref",
+    );
+  }
+  if (chosen.systemClientUnavailable) {
+    throw conflict(
+      "system_client_unavailable",
+      `OAuth client '${clientRef}' uses the platform's client '${chosen.system_client_ref}', which this deployment no longer provides: it cannot be used.`,
+    );
+  }
+  return chosen;
+}
+
+/**
+ * The client a caller chose for one connect, validated as a default would be. An auto-provisioned
+ * auth has a single machine client: there is nothing to choose.
+ */
+export async function resolveClientChoice(
+  scope: SpaceScope,
+  integrationId: string,
+  authKey: string,
+  manifest: IntegrationManifest,
+  auth: AfpsManifestAuth,
+  clientRef: string,
+): Promise<IntegrationOAuthClientWithSecret> {
+  if (usesAutoProvisionedClient(manifest, auth)) {
+    throw invalidRequest(
+      `Auth '${authKey}' of '${integrationId}' uses an automatically registered OAuth client: there is no client to choose`,
+      "client_ref",
+    );
+  }
+  return requireUsableClient(scope, integrationId, authKey, clientRef);
+}
+
+/**
  * Set `owner`'s tier default. A space chooses any client usable in it, its own or its org's
  * (`clientRef: null` drops the choice: it inherits the org default); an org flags exactly one of
  * its own clients and cannot clear the flag.
@@ -2147,20 +2203,7 @@ export async function setDefaultIntegrationClient(
       );
     return;
   }
-  const { space, org } = await loadClientTiers(owner, integrationId, authKey);
-  const chosen = (isSpaceOwner(owner) ? [...space, ...org] : org).find((c) => c.id === clientRef);
-  if (!chosen) {
-    throw invalidRequest(
-      `OAuth client '${clientRef}' cannot be the default for '${integrationId}' auth '${authKey}' here`,
-      "client_ref",
-    );
-  }
-  if (chosen.systemClientUnavailable) {
-    throw conflict(
-      "system_client_unavailable",
-      `OAuth client '${clientRef}' uses the platform's client '${chosen.system_client_ref}', which this deployment no longer provides: it cannot be the default.`,
-    );
-  }
+  const chosen = await requireUsableClient(owner, integrationId, authKey, clientRef);
 
   const now = new Date();
   if (isSpaceOwner(owner)) {

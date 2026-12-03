@@ -160,6 +160,7 @@ import {
   promoteIntegrationOAuthClient,
   readIntegrationAuth,
   resolveIntegrationActivations,
+  resolveClientChoice,
   resolveIntegrationClientById,
   serializeIntegrationConnection,
   connectionViewOf,
@@ -277,6 +278,8 @@ export const connectOAuthSchema = z
     force_account_select: z.boolean().optional(),
     connection_id: z.uuid().optional(),
     variables: connectionVariablesSchema.optional(),
+    // The OAuth client to connect through instead of the default; client managers only.
+    client_ref: z.uuid().optional(),
   })
   .strict();
 
@@ -288,6 +291,8 @@ export const connectSessionSchema = z
     scopes: z.array(scopeTokenSchema).optional(),
     force_account_select: z.boolean().optional(),
     connection_id: z.uuid().optional(),
+    // The OAuth client to connect through instead of the default; client managers only.
+    client_ref: z.uuid().optional(),
   })
   .strict();
 
@@ -672,6 +677,23 @@ function connectWriter(c: Context<AppEnv>) {
   };
 }
 
+/**
+ * A caller-chosen OAuth client is honoured only for who may manage the clients of the target: the
+ * space the connection lands in, or the organization for an org-level row's reconnect.
+ */
+function assertMayChooseClient(c: Context<AppEnv>, target: ReconnectTarget | null): void {
+  const required =
+    target?.spaceId === null ? "org-integrations:configure" : "integrations:configure";
+  if (!c.get("permissions")?.has(required)) {
+    throw new ApiError({
+      status: 403,
+      code: "oauth_client_choice_forbidden",
+      title: "Forbidden",
+      detail: `Choosing the OAuth client of a connection requires ${required}`,
+    });
+  }
+}
+
 /** The audited view of an org default. */
 function orgDefaultAudit(
   def: { connection_ids: string[]; enforce: boolean } | null,
@@ -869,7 +891,11 @@ async function beginHostedOAuth(
         ...(claims.delegated ? { delegated: true } : {}),
         ...(variables ? { variables } : {}),
       },
-      { scopes, forceAccountSelect: claims.force_account_select ?? false },
+      {
+        scopes,
+        forceAccountSelect: claims.force_account_select ?? false,
+        ...(claims.client_ref ? { clientRef: claims.client_ref } : {}),
+      },
     );
     return { redirectUrl: result.redirectUrl };
   } catch (err) {
@@ -1493,6 +1519,7 @@ export function createIntegrationsRouter() {
         writer,
       );
 
+      if (body.client_ref) assertMayChooseClient(c, target);
       const { auth, manifest } = await readIntegrationAuth(scope, packageId, authKey);
       if (auth.type !== "oauth2" || acquiresByConnectLogin(auth)) {
         throw invalidRequest(
@@ -1522,6 +1549,7 @@ export function createIntegrationsRouter() {
         {
           scopes,
           forceAccountSelect: body.force_account_select ?? false,
+          ...(body.client_ref ? { clientRef: body.client_ref } : {}),
         },
       );
       return c.json({ auth_url: result.redirectUrl, state: result.state });
@@ -1545,7 +1573,7 @@ export function createIntegrationsRouter() {
       const writer = connectWriter(c);
       const body = await readJsonBody(c, connectSessionSchema, { allowEmpty: true });
       // The connection_id is minted into the hosted-connect capability token and honored at write.
-      await connectTarget(
+      const target = await connectTarget(
         {
           spaceId: scope.spaceId,
           integrationId: packageId,
@@ -1555,10 +1583,20 @@ export function createIntegrationsRouter() {
         writer,
       );
       // Validate the auth exists (404/409 surfaced now, not after the redirect).
-      const { auth } = await readIntegrationAuth(scope, packageId, authKey);
-      // `scopes` are checked HERE, at the mint: `/connect/start` replays our own
-      // signed claims, so it re-validates nothing.
+      const { auth, manifest } = await readIntegrationAuth(scope, packageId, authKey);
+      // `scopes` and the client choice are checked HERE, at the mint: `/connect/start` replays
+      // our own signed claims, so it re-checks no permission.
       assertScopesInAuthCatalog(auth, authKey, body.scopes);
+      if (body.client_ref) {
+        assertMayChooseClient(c, target);
+        if (auth.type !== "oauth2" || acquiresByConnectLogin(auth)) {
+          throw invalidRequest(
+            `Auth '${authKey}' is not an authorization-flow oauth2 auth`,
+            "client_ref",
+          );
+        }
+        await resolveClientChoice(scope, packageId, authKey, manifest, auth, body.client_ref);
+      }
       const { connectUrl, expiresAt } = buildConnectUrl(
         connectClaimsFor({
           scope,
@@ -1569,6 +1607,7 @@ export function createIntegrationsRouter() {
           delegated: writer.delegated,
           ...(body.scopes ? { scopes: body.scopes } : {}),
           ...(body.force_account_select ? { forceAccountSelect: true } : {}),
+          ...(body.client_ref ? { clientRef: body.client_ref } : {}),
         }),
       );
       return c.json({ connect_url: connectUrl, expiresAt });
