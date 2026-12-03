@@ -23,18 +23,20 @@
  *   b. a space with manual clients of its own, none flagged, whose org flags none for that auth,
  *      and has no choice yet chooses its oldest one (the old fallback);
  *   c. an org tier (org, integration, auth) with manual clients and none flagged flags its oldest;
- *   d. every space row's flag is cleared (the flag now means the org default).
+ *   d. every space row's flag is cleared (the flag means the org default).
  *
- * It acts only while the boot guard would refuse (flagged space rows, or an org tier with manual
- * clients and none flagged): a re-run after the release, when a space may legitimately hold own
- * clients with no choice, writes nothing.
+ * It acts while the boot guard would refuse (flagged space rows, or an org tier with manual clients
+ * and none flagged; `PENDING` below, the guard's predicate) or while no space choice exists
+ * anywhere, which holds before the release and stops at the first choice after it. So a re-run
+ * after the release, when a space may legitimately hold own clients with no choice, writes nothing,
+ * and a database whose only implicit defaults are step b's is still made explicit.
  *
  * A choice lands on the space's placement row. A space placed without one (system package, home,
  * organization offer) gets the row `updateSpacePackage` (`apps/api/src/services/space-packages.ts`)
- * would create: `enabled` as `isActiveWithoutRow` (`services/package-activation.ts`) states it for an
- * integration holding OAuth clients, an `on_by_default` offer (a runtime-bound integration, the
- * rule's other case, has no OAuth auth), and `placed_by_offer` as `offerOnlyRow`. A space where the integration is not placed at all gets no choice: it is counted
- * and listed instead.
+ * would create: `enabled` true only under an `on_by_default` offer, which is what
+ * `isActiveWithoutRow` (`services/package-activation.ts`) gives an integration holding OAuth clients
+ * (such an integration is never runtime-bound), and `placed_by_offer` as `offerOnlyRow`. A space
+ * where the integration is not placed at all gets no choice: it is counted and listed instead.
  *
  * An auto-provisioned client is never a default and is left alone.
  */
@@ -67,6 +69,25 @@ export interface ExplicitClientDefaults {
   /** Step d: space rows whose flag was cleared. */
   spaceFlagsCleared: number;
 }
+
+/**
+ * The `0065` entry of `PENDING_DATA_SCRIPTS`, verbatim (the script test holds the two equal): flagged
+ * space rows (steps a and d) and org tiers with manual clients and none flagged (step c).
+ */
+export const PENDING = sql`SELECT (
+  (SELECT count(*) FROM integration_oauth_clients WHERE space_id IS NOT NULL AND is_default)
+  + (SELECT count(*) FROM (
+      SELECT DISTINCT g.org_id, g.integration_package_id, g.auth_key
+      FROM integration_oauth_clients g
+      WHERE g.space_id IS NULL
+        AND NOT g.auto_provisioned
+        AND NOT EXISTS (SELECT 1 FROM integration_oauth_clients f
+          WHERE f.org_id = g.org_id AND f.space_id IS NULL
+            AND f.integration_package_id = g.integration_package_id
+            AND f.auth_key = g.auth_key
+            AND f.is_default)
+    ) AS unflagged)
+)::int AS pending`;
 
 type Raw = { integration_id: string; auth_key: string; client_id: string; space_id: string | null };
 type Placement = "row" | "created" | "unplaced";
@@ -132,9 +153,6 @@ export async function runExplicitOAuthClientDefaults(options: {
   const { apply, out } = options;
   // Imported here: `@appstrate/db/client` opens its database on import, after the entry point's guard.
   const { db, toRows } = await import("@appstrate/db/client");
-  // The boot guard's own predicate: the script acts only while the guard would refuse.
-  const { EXPLICIT_CLIENT_DEFAULTS_PENDING } =
-    await import("../../apps/api/src/lib/boot-guards/pending-data-scripts.ts");
   out(await describeDatabaseTarget());
 
   const result: ExplicitClientDefaults = {
@@ -151,10 +169,13 @@ export async function runExplicitOAuthClientDefaults(options: {
       await tx.execute("SET LOCAL lock_timeout = '5s'");
       await tx.execute("SET LOCAL statement_timeout = '300s'");
 
-      const pending =
-        toRows<{ pending: number }>(await tx.execute(EXPLICIT_CLIENT_DEFAULTS_PENDING))[0]
-          ?.pending ?? 0;
-      if (pending === 0) {
+      const pending = toRows<{ pending: number }>(await tx.execute(PENDING))[0]?.pending ?? 0;
+      const anyChoice =
+        toRows<{ any: boolean }>(
+          await tx.execute(sql`SELECT EXISTS (SELECT 1 FROM space_packages
+            WHERE oauth_client_defaults <> '{}'::jsonb) AS any`),
+        )[0]?.any ?? false;
+      if (pending === 0 && anyChoice) {
         nothingPending = true;
         return;
       }

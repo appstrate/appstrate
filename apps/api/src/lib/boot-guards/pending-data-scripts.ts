@@ -29,35 +29,13 @@ async function count(database: PendingDatabase, query: SQL): Promise<number> {
 }
 
 /**
- * What `0065` still has to fix: only the states the new code never produces again. Shared with the
- * script, which writes nothing when this reads 0. Flagged space rows (steps a and d) and org tiers
- * with manual clients and no flagged one (step c). The fallback of step b is not counted: a space
- * with own clients, no choice and no org default is legitimate after the release (it chose to
- * inherit, or its chosen client was deleted).
- */
-export const EXPLICIT_CLIENT_DEFAULTS_PENDING = sql`SELECT (
-  (SELECT count(*) FROM integration_oauth_clients WHERE space_id IS NOT NULL AND is_default)
-  + (SELECT count(*) FROM (
-      SELECT DISTINCT g.org_id, g.integration_package_id, g.auth_key
-      FROM integration_oauth_clients g
-      WHERE g.space_id IS NULL
-        AND NOT g.auto_provisioned
-        AND NOT EXISTS (SELECT 1 FROM integration_oauth_clients f
-          WHERE f.org_id = g.org_id AND f.space_id IS NULL
-            AND f.integration_package_id = g.integration_package_id
-            AND f.auth_key = g.auth_key
-            AND f.is_default)
-    ) AS unflagged)
-)::int AS pending`;
-
-/**
  * Transitional boot refusals: one entry per one-off data script that must run before the
  * platform serves. Deleting an entry and its test case is the whole removal
  * (`docs/NO_TRANSITIONAL_CODE.md` §4).
  *
  * No ledger table: each `pending` predicate reads the data the script fixes, with EXACTLY the
  * script's own `WHERE`, so a half-applied script is caught and the script always clears the
- * refusal it causes.
+ * refusal it causes. `0065` also acts beyond its predicate, while no space choice exists anywhere.
  */
 export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   {
@@ -273,14 +251,37 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   {
     script: "scripts/migration/0065-explicit-oauth-client-defaults.ts",
     after: "0125",
-    pending: (database) => count(database, EXPLICIT_CLIENT_DEFAULTS_PENDING),
+    // `0065`'s `PENDING`, verbatim (its test holds the two equal): flagged space rows (steps a and
+    // d) and org tiers with manual clients and none flagged (step c). Step b's fallback is not
+    // counted: after the release a space with own clients, no choice and no org default is
+    // legitimate (it chose to inherit, or its chosen client was deleted).
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT (
+      (SELECT count(*) FROM integration_oauth_clients WHERE space_id IS NOT NULL AND is_default)
+      + (SELECT count(*) FROM (
+          SELECT DISTINCT g.org_id, g.integration_package_id, g.auth_key
+          FROM integration_oauth_clients g
+          WHERE g.space_id IS NULL
+            AND NOT g.auto_provisioned
+            AND NOT EXISTS (SELECT 1 FROM integration_oauth_clients f
+              WHERE f.org_id = g.org_id AND f.space_id IS NULL
+                AND f.integration_package_id = g.integration_package_id
+                AND f.auth_key = g.auth_key
+                AND f.is_default)
+        ) AS unflagged)
+    )::int AS pending`,
+      ),
     consequence:
       "OAuth client defaults still implicit: space clients carry the default flag, and org tiers have no flagged client (migration 0125 applied, `0065` " +
       "not). The release reads an org default from its flag and a space default from the choice on its placement row, " +
       "so until it runs, spaces and organizations with several clients lose the default they had " +
       "and new connections are refused with `oauth_client_default_missing`.",
     removeWhen:
-      "the release after the one that ships `0065`: delete this entry, its test case and the README note.",
+      "the release after the one that ships `0065`: delete this entry, its test case and the README note, " +
+      "and add the drizzle migration adding `CHECK (space_id IS NULL OR NOT is_default)` on " +
+      "`integration_oauth_clients` (validating, no data script: `0065` cleared every space flag).",
   },
 ];
 

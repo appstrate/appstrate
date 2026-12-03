@@ -97,7 +97,8 @@ export const spacePackages = pgTable(
     // foreign key (jsonb): deleting a client clears the entries naming it in
     // the same transaction. Where the integration is placed without a row,
     // recording a choice creates the row with its default activation, which
-    // then holds like any other per-space setting (model, proxy).
+    // then holds like any other per-space setting (model, proxy). Withdrawing the
+    // placement deletes the row and its choices: the space then inherits.
     oauthClientDefaults: jsonb("oauth_client_defaults")
       .$type<Record<string, string>>()
       .notNull()

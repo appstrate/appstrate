@@ -4,9 +4,12 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { and, eq } from "drizzle-orm";
-import { db } from "@appstrate/db/client";
+import { db, toRows } from "@appstrate/db/client";
 import { integrationOauthClients, spacePackages } from "@appstrate/db/schema";
-import { runExplicitOAuthClientDefaults } from "../migration/0065-explicit-oauth-client-defaults.ts";
+import {
+  PENDING,
+  runExplicitOAuthClientDefaults,
+} from "../migration/0065-explicit-oauth-client-defaults.ts";
 import {
   assertNoPendingDataScripts,
   PENDING_DATA_SCRIPTS,
@@ -19,6 +22,7 @@ import {
   seedOrgOffer,
   seedSpaceClientChoice,
   seedSpacePackage,
+  seedUnreachableSpace,
 } from "../../apps/api/test/helpers/seed.ts";
 
 const ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.after === "0125")!;
@@ -33,6 +37,9 @@ const pending = async () => {
   );
   return err === null ? 0 : Number(/: (\d+) pending/.exec(err.message)![1]);
 };
+/** The script's own copy of the guard's predicate, which must read what the guard reads. */
+const scriptPending = async () =>
+  toRows<{ pending: number }>(await db.execute(PENDING))[0]?.pending ?? 0;
 const choices = async () =>
   new Map(
     (await db.select().from(spacePackages)).flatMap((r) =>
@@ -174,14 +181,40 @@ describe("0065 — OAuth client defaults become explicit", () => {
     expect(await pending()).toBe(0);
   });
 
+  it("the script's predicate reads what the guard reads", async () => {
+    expect(await scriptPending()).toBe(await pending());
+    await run(true);
+    expect(await scriptPending()).toBe(await pending());
+    await seed({ spaceId: spaceB, authKey: "again", isDefault: true });
+    await seed({ spaceId: null, authKey: "again2" });
+    expect(await scriptPending()).toBe(2);
+    expect(await pending()).toBe(2);
+  });
+
   it("a re-run after the release writes nothing: a space that chose to inherit stays so", async () => {
     await db.delete(integrationOauthClients);
+    // After the release some space has chosen (the first space client writes one).
+    const chosen = await seed({ spaceId: spaceB, authKey: "solo" });
+    await seedSpaceClientChoice(spaceB, INTEGRATION, "solo", chosen);
     await seed({ spaceId: ctx.defaultSpaceId, authKey: "bonly" });
     expect(await pending()).toBe(0);
     const result = await run(true);
     expect(result.fallbackSpaceChoices).toEqual([]);
-    expect((await choices()).size).toBe(0);
+    expect((await choices()).has(`${ctx.defaultSpaceId}|bonly`)).toBe(false);
     expect(lines.at(-1)).toContain("nothing pending");
+  });
+
+  it("a database whose only implicit defaults are step b's is still made explicit", async () => {
+    await db.delete(integrationOauthClients);
+    // Every org tier flagged, no flagged space row, no choice anywhere: the guard reads 0.
+    await seed({ spaceId: null, authKey: "flagged", isDefault: true });
+    const oldest = await seed({ spaceId: spaceB, authKey: "solo" });
+    await seed({ spaceId: spaceB, authKey: "solo" });
+    expect(await pending()).toBe(0);
+    const result = await run(true);
+    expect(lines.at(-1)).toBe("0065: APPLIED — committed.");
+    expect(result.fallbackSpaceChoices).toHaveLength(1);
+    expect((await choices()).get(`${spaceB}|solo`)).toBe(oldest);
   });
 
   it("does not override a space that already has a choice while other rows are pending", async () => {
@@ -198,6 +231,39 @@ describe("0065 — OAuth client defaults become explicit", () => {
     await run(true);
     expect(await placementOf(spaceC)).toMatchObject({ enabled: true, placedByOffer: true });
     expect((await choices()).get(`${spaceC}|solo`)).toBe(ids.unplaced!);
+  });
+
+  it("an `available` offer places it without a row: the created row is off and offer-only", async () => {
+    await seedOrgOffer(ctx.orgId, INTEGRATION, "available");
+    await run(true);
+    expect(await placementOf(spaceC)).toMatchObject({ enabled: false, placedByOffer: true });
+    expect((await choices()).get(`${spaceC}|solo`)).toBe(ids.unplaced!);
+  });
+
+  it("two auths of one integration in one space land on a single created row", async () => {
+    await seedOrgOffer(ctx.orgId, INTEGRATION, "available");
+    const second = await seed({ spaceId: spaceC, authKey: "second", isDefault: true });
+    const result = await run(true);
+    // A (home) and C (offer): one row each.
+    expect(result.placementRowsCreated).toBe(2);
+    expect((await placementOf(spaceC))!.oauthClientDefaults).toEqual({
+      solo: ids.unplaced!,
+      second,
+    });
+  });
+
+  it("a personal space takes a choice only where an offer places the integration", async () => {
+    const personal = await seedUnreachableSpace(ctx.orgId);
+    const client = await seed({ spaceId: personal, authKey: "solo", isDefault: true });
+    const before = await run(false);
+    expect(before.unplacedSpaceChoices.map((c) => c.spaceId)).toContain(personal);
+    await seedOrgOffer(ctx.orgId, INTEGRATION, "available");
+    await run(true);
+    expect(await placementOf(personal)).toMatchObject({
+      enabled: false,
+      placedByOffer: true,
+      oauthClientDefaults: { solo: client },
+    });
   });
 
   it("a system integration is placed without a row: the row is created off, not offered", async () => {
