@@ -51,6 +51,7 @@ import { useListView } from "../stores/list-view-store";
 import { useAdmittingSpaces, useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
 import {
   agentSectionVisible,
+  isOrganizationLevelSection,
   isSpaceSetting,
   resolveAgentSettingsSection,
   SECTION_PERMISSION,
@@ -236,8 +237,9 @@ function ListTabBlocks({
  * Whether a package's open tab starts with the space it is read in, in « Tous les espaces »
  * (`ConfigurationSpace`): the section the page opens (its own resolver, from the reader's grants
  * in any space, before the detail says which spaces are the package's), when it asks a permission
- * of its space: always for an agent's setting set there, else when the working space refuses it;
- * an integration's Connexions, and its Authentification or Accès.
+ * of its space: always for an agent's setting set there (not the model, proxy and inputs, which
+ * open with the organization's group), else when the working space refuses it; an integration's
+ * Connexions and its Authentification (its Règles de connexion open with the organization's).
  */
 function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
   const { on } = useOverviewMode();
@@ -267,7 +269,7 @@ function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
     return (
       !!permission &&
       agentSectionVisible(section, sectionGrants) &&
-      (isSpaceSetting(section) || !can(permission))
+      ((isSpaceSetting(section) && !isOrganizationLevelSection(section)) || !can(permission))
     );
   }
   if (type !== "integration") return false;
@@ -278,7 +280,7 @@ function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
     isOwned: true,
     hasDefinition: true,
   });
-  return isIntegrationSpaceSection(section);
+  return isIntegrationSpaceSection(section) && section !== "access";
 }
 
 /**

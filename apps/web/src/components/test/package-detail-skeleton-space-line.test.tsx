@@ -30,9 +30,9 @@ function skeleton(type: "agent" | "integration", grants: string[], entry: string
 }
 
 describe("an agent's settings skeleton in « Tous les espaces »", () => {
-  it("draws the line of the model, the section opened for a reader who configures it", () => {
+  it("draws none for the model, the section opened for a reader who configures it: it opens with the organization's group", () => {
     const html = skeleton("agent", ["agents:read", "agents:configure"], "/agents/@a/b#settings");
-    expect(html).toContain(SPACE_LINE);
+    expect(html).not.toContain(SPACE_LINE);
   });
 
   it("draws none for a reader who configures it nowhere: the page opens the files", () => {
@@ -40,15 +40,24 @@ describe("an agent's settings skeleton in « Tous les espaces »", () => {
     expect(html).not.toContain(SPACE_LINE);
   });
 
-  it("draws the line of a space setting named in the address", () => {
-    const html = skeleton("agent", ["agents:read"], "/agents/@a/b?agentSettings=model#settings");
-    expect(html).not.toContain(SPACE_LINE);
-    const configures = skeleton(
+  it("draws none for the proxy and the inputs named in the address: the organization's, whatever the grants", () => {
+    for (const section of ["proxy", "inputs"]) {
+      const configures = skeleton(
+        "agent",
+        ["agents:read", "agents:configure"],
+        `/agents/@a/b?agentSettings=${section}#settings`,
+      );
+      expect(configures).not.toContain(SPACE_LINE);
+    }
+  });
+
+  it("draws the line of a space-only setting named in the address, once a space grants it", () => {
+    const html = skeleton(
       "agent",
-      ["agents:read", "agents:configure"],
-      "/agents/@a/b?agentSettings=proxy#settings",
+      ["agents:read", "integrations:read"],
+      "/agents/@a/b?agentSettings=connections#settings",
     );
-    expect(configures).toContain(SPACE_LINE);
+    expect(html).toContain(SPACE_LINE);
   });
 });
 
@@ -65,6 +74,16 @@ describe("an integration's settings skeleton in « Tous les espaces »", () => {
   it("draws none for a reader who configures it nowhere: the page opens the files", () => {
     expect(
       skeleton("integration", ["integrations:read"], "/integrations/@a/b#settings"),
+    ).not.toContain(SPACE_LINE);
+  });
+
+  it("draws none for the access rules, which open with the organization's switch", () => {
+    expect(
+      skeleton(
+        "integration",
+        ["integrations:read", "integrations:configure"],
+        "/integrations/@a/b?integrationSettings=access#settings",
+      ),
     ).not.toContain(SPACE_LINE);
   });
 });

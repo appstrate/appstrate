@@ -115,6 +115,19 @@ const SPACE_SETTINGS: ReadonlySet<string> = new Set<AgentSettingsSection>([
 /** The sections set in one space (`space_packages`). */
 export const isSpaceSetting = (section: string) => SPACE_SETTINGS.has(section);
 
+const ORGANIZATION_LEVEL_SETTINGS: ReadonlySet<string> = new Set<AgentSettingsSection>([
+  "model",
+  "proxy",
+  "inputs",
+]);
+
+/**
+ * The space settings that, in « Tous les espaces », are edited at the ORGANIZATION level (every
+ * space inherits them): no space is named and none is entered to set them.
+ */
+export const isOrganizationLevelSection = (section: string) =>
+  ORGANIZATION_LEVEL_SETTINGS.has(section);
+
 /** Whether the agent page's Connexions section shows for the working space's grants. */
 export function agentConnectionsTabVisible(can: (permission: string) => boolean): boolean {
   return can(CONNECTIONS_PERMISSION);

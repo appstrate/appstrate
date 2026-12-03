@@ -1754,5 +1754,18 @@
   "modelConfigs.side.refused.orgConnections_other": "{{count}} connexions de l'organisation sont enregistrées. Retirez-les avant de changer : elles ne serviraient plus.",
   "modelConfigs.side.refused.aliases_one": "{{count}} alias pointe vers un modèle de cette configuration. Retirez-le avant de la confier aux membres : un alias n'est servi que par l'organisation.",
   "modelConfigs.side.refused.aliases_other": "{{count}} alias pointent vers les modèles de cette configuration. Retirez-les avant de la confier aux membres : un alias n'est servi que par l'organisation.",
-  "modelConfigs.preferences.deleteUnused": "Supprimer ma connexion « {{label}} »"
+  "modelConfigs.preferences.deleteUnused": "Supprimer ma connexion « {{label}} »",
+  "packageOrg.overridden_one": "Remplacé dans {{count}} espace",
+  "packageOrg.overridden_other": "Remplacé dans {{count}} espaces",
+  "packageOrg.revert": "Revenir à l’organisation",
+  "packageOrg.open": "Ouvrir l’espace",
+  "packageOrg.ownGeneration": "Réglages de génération propres",
+  "packageOrg.block.members": "Les membres connectent leurs propres comptes",
+  "packageOrg.block.admins": "Seulement les connexions partagées des administrateurs",
+  "packageOrg.block.hint": "Un espace peut ajouter cette restriction pour lui-même, jamais la lever.",
+  "packageOrg.block.roleLimit": "Votre rôle ne permet pas de modifier cette règle pour toute l’organisation : vous voyez ce que l’organisation impose.",
+  "integration.admin.creation.imposed": "Imposé par l’organisation",
+  "models.agent.inheritOrg": "Hériter de l’organisation ({{name}})",
+  "models.agent.generationInheritOrg": "Hériter de l’organisation",
+  "proxies.agent.inheritOrg": "Hériter de l’organisation ({{name}})"
 }

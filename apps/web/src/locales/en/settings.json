@@ -1754,5 +1754,18 @@
   "modelConfigs.side.refused.orgConnections_other": "{{count}} organization connections are stored. Remove them before changing: they would no longer serve.",
   "modelConfigs.side.refused.aliases_one": "{{count}} alias points at a model of this configuration. Remove it before handing it to the members: an alias is served by the organization only.",
   "modelConfigs.side.refused.aliases_other": "{{count}} aliases point at this configuration's models. Remove them before handing it to the members: an alias is served by the organization only.",
-  "modelConfigs.preferences.deleteUnused": "Delete my connection “{{label}}”"
+  "modelConfigs.preferences.deleteUnused": "Delete my connection “{{label}}”",
+  "packageOrg.overridden_one": "Replaced in {{count}} space",
+  "packageOrg.overridden_other": "Replaced in {{count}} spaces",
+  "packageOrg.revert": "Revert to the organization",
+  "packageOrg.open": "Open the space",
+  "packageOrg.ownGeneration": "Own generation settings",
+  "packageOrg.block.members": "Members connect their own accounts",
+  "packageOrg.block.admins": "Only administrators’ shared connections",
+  "packageOrg.block.hint": "A space can add this restriction for itself, never lift it.",
+  "packageOrg.block.roleLimit": "Your role does not allow changing this rule for the whole organization: you see what the organization imposes.",
+  "integration.admin.creation.imposed": "Imposed by the organization",
+  "models.agent.inheritOrg": "Inherit from the organization ({{name}})",
+  "models.agent.generationInheritOrg": "Inherit from the organization",
+  "proxies.agent.inheritOrg": "Inherit from the organization ({{name}})"
 }

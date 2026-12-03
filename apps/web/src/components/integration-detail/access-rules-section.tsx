@@ -19,17 +19,30 @@ import { PinManagementSection } from "./pin-management-section";
 export function AccessRulesSection({
   packageId,
   blockUserConnections,
+  organizationBlocks,
+  showBlockToggle = true,
   existingOnly = false,
   scopeSets,
 }: {
   packageId: string;
+  /** The EFFECTIVE flag: the space's own or the organization's. */
   blockUserConnections: boolean;
+  /** The organization imposes it: the space cannot lift it. */
+  organizationBlocks: boolean;
+  /** Off in « Tous les espaces », where the switch is the organization's (`OrganizationBlockSection`). */
+  showBlockToggle?: boolean;
   existingOnly?: boolean;
   scopeSets?: ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-8" data-testid="access-rules-section">
-      <BlockUserConnectionsToggle packageId={packageId} initialBlocked={blockUserConnections} />
+      {showBlockToggle && (
+        <BlockUserConnectionsToggle
+          packageId={packageId}
+          initialBlocked={blockUserConnections}
+          imposed={organizationBlocks}
+        />
+      )}
       {scopeSets}
       <OrgDefaultSection packageId={packageId} existingOnly={existingOnly} />
       <PinManagementSection packageId={packageId} existingOnly={existingOnly} />
@@ -40,9 +53,11 @@ export function AccessRulesSection({
 function BlockUserConnectionsToggle({
   packageId,
   initialBlocked,
+  imposed,
 }: {
   packageId: string;
   initialBlocked: boolean;
+  imposed: boolean;
 }) {
   const { t } = useTranslation("settings");
   const updateSettings = useUpdateIntegrationSettings();
@@ -59,8 +74,8 @@ function BlockUserConnectionsToggle({
           {t("integration.admin.creation.title")}
         </p>
         <OptionSelect
-          value={blocked ? "admins" : "members"}
-          disabled={updateSettings.isPending}
+          value={blocked || imposed ? "admins" : "members"}
+          disabled={updateSettings.isPending || imposed}
           onValueChange={(value) =>
             updateSettings.mutate({
               params: { path: { packageId } },
@@ -74,6 +89,11 @@ function BlockUserConnectionsToggle({
             label: t(`integration.admin.creation.${value}`),
           }))}
         />
+        {imposed && (
+          <p className="text-muted-foreground mt-1.5 text-xs" data-testid="block-imposed-hint">
+            {t("integration.admin.creation.imposed")}
+          </p>
+        )}
         <div className="mt-1.5">
           <SaveFeedback
             pending={updateSettings.isPending}

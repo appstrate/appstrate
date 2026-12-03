@@ -17,6 +17,7 @@ import { useAgentModel } from "./use-models";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { useAgentProxy } from "./use-proxies";
 import { scheduleKeys } from "../lib/query-keys";
+import { effectiveModelPick, effectiveProxyPick } from "../lib/org-package-settings";
 import type { ScheduleCreateBody, ScheduleUpdateBody } from "../lib/schedule-payload";
 import type { AgentDetail, EnrichedSchedule } from "@appstrate/shared-types";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
@@ -182,6 +183,7 @@ export function useDeleteSchedule() {
 interface ScheduleFormDeps {
   /** Full input wrapper (schema + ui_hints + …) for `<SchemaForm>`; also carries the per-space layers (`values` + `locked_fields`). */
   inputWrapper: AgentDetail["input"];
+  /** The model pick a launch inherits before the org-wide default: the space's own, else the organization's. */
   persistedModelId: string | null;
   persistedGenerationConfig: ModelGenerationSettings | null;
   persistedProxyId: string | null;
@@ -229,13 +231,15 @@ export function useScheduleFormDeps(
     ...(s.version ? { version: s.version } : {}),
     ...(s.name ? { name: s.name } : {}),
   }));
+  // What a launch resolves to before the org-wide default: the space's own pick, else the organization's.
+  const modelPick = agentModel ? effectiveModelPick(agentModel) : null;
   return {
     deps: {
       // The detail's own object: a fresh literal would defeat the launch form's memoized partition.
       inputWrapper: agentDetail.input,
-      persistedModelId: agentModel?.modelId ?? null,
-      persistedGenerationConfig: agentModel?.generation ?? null,
-      persistedProxyId: agentProxy?.proxyId ?? null,
+      persistedModelId: modelPick?.modelId ?? null,
+      persistedGenerationConfig: modelPick?.generation ?? null,
+      persistedProxyId: agentProxy ? effectiveProxyPick(agentProxy) : null,
       homeWritable: agentDetail.home_writable,
       hasFileInputs: schemaHasFileFields(agentDetail.input.schema),
       agentIntegrations: integrationDeps,
