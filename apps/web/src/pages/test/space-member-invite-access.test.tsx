@@ -267,7 +267,7 @@ describe("invite-only space member access", () => {
     expect(reader).not.toContain("guest-here@example.com");
   });
 
-  it("says a declined invitation is declined where its expiry date would be", () => {
+  it("says a declined invitation is declined under its address and keeps its expiry date", () => {
     const invitations: components["schemas"]["OrgInvitationInfo"][] = [
       {
         id: "inv_declined",
@@ -284,9 +284,9 @@ describe("invite-only space member access", () => {
       orgPermissions: ["members:invite"],
       invitations,
     }).html;
-    expect(html).toContain("declined@example.com");
-    expect(html).toContain(">Refusée<");
-    expect(html).not.toContain("12/09/2026");
+    // The badge follows the address in its cell; the date stays under « Expire le ».
+    expect(html).toMatch(/declined@example\.com<\/span><div[^>]*>Refusée</);
+    expect(html).toContain("12/09/2026");
   });
 
   it("reports role catalog errors with a retry while keeping readable members visible", () => {

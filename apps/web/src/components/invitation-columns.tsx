@@ -8,8 +8,9 @@
  * reprinting "Accès à l'organisation" and "Rôles dans les espaces" on each one.
  * Editing is what a click on a pending row does, and it is the menu's first
  * entry; copying the link and cancelling follow, cancelling last because it is
- * destructive. A declined invitation says so where its expiry date would be,
- * and its one action is to invite the address again: its link joins nothing.
+ * destructive. A declined invitation says so under its address and keeps its
+ * expiry date, the day it leaves the list; its one action is to invite the
+ * address again: its link joins nothing.
  */
 import { useTranslation } from "react-i18next";
 import { Link2, Pencil, RotateCw, Trash2 } from "lucide-react";
@@ -54,7 +55,17 @@ export function useInvitationColumns({
       header: t("orgSettings.emailColumn"),
       width: 120,
       elastic: true,
-      cell: (invitation) => <CellText strong>{invitation.email}</CellText>,
+      cell: (invitation) =>
+        invitation.status === "declined" ? (
+          // Under the address, which keeps the column's width. `items-start` sizes each child
+          // to its content: capped at the column, or `truncate` would never engage.
+          <div className="flex min-w-0 flex-col items-start gap-0.5 py-1 [&>*]:max-w-full">
+            <CellText strong>{invitation.email}</CellText>
+            <Badge variant="warning">{t("orgSettings.invitationDeclined")}</Badge>
+          </div>
+        ) : (
+          <CellText strong>{invitation.email}</CellText>
+        ),
     },
     {
       id: "role",
@@ -80,12 +91,7 @@ export function useInvitationColumns({
       header: t("orgSettings.expiresColumn"),
       width: 92,
       align: "end",
-      cell: (invitation) =>
-        invitation.status === "declined" ? (
-          <Badge variant="warning">{t("orgSettings.invitationDeclined")}</Badge>
-        ) : (
-          <CellDate value={invitation.expiresAt} granularity="date" />
-        ),
+      cell: (invitation) => <CellDate value={invitation.expiresAt} granularity="date" />,
     },
     rowActionsColumn((invitation) => {
       const declined = invitation.status === "declined";
