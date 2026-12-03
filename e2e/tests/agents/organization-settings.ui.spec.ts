@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The agent's model, set for the whole organization from « Tous les espaces » (#2542), the level
- * « Niveau » shows as « Organisation »: the pick is written at the organization level
- * (`PATCH /api/org-packages/{scope}/{name}/settings`), a space that picks its own model folds under
- * « Remplacé dans N espaces » until « Rétablir » clears it, and a space that picks none reads the
- * organization's pick as what it inherits, named by its inherit option.
+ * The agent's model at the organization level (#2542): in « Tous les espaces » the Modèle section
+ * edits the organization's default (`PATCH /api/org-packages/{scope}/{name}/settings`). A space
+ * with no model of its own takes it, its inherit option naming it; a space that picks its own
+ * uses that one, and inherits again once it clears it. The level follows the global switcher only.
  *
  * Nothing reaches a model provider: the keys are rows, never used.
  */
 
 import type { Page } from "@playwright/test";
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
-import { activatePackageInSpace, createAgent, createSpace } from "../../helpers/seed.ts";
-import { createOverviewContext } from "../../helpers/overview.ts";
+import { createAgent, createSpace } from "../../helpers/seed.ts";
 import { listModels, seedModel } from "../../helpers/models.ts";
+import { Sidebar } from "../../pages/sidebar.ts";
 
 /** An id the catalog carries for Anthropic, beside the one `seedModel` adds. */
 const SECOND_MODEL = "claude-opus-4-7";
@@ -30,7 +29,23 @@ function modelPicker(page: Page) {
     .first();
 }
 
-test("the organization's model is set from « Tous les espaces », overridden by a space, reverted, and inherited", async ({
+/** Picks the option reading exactly `option` in the model select, saves, and returns the PATCH sent to `path`. */
+async function pickAndSave(page: Page, option: string, path: string) {
+  await modelPicker(page).click();
+  await page
+    .getByRole("option")
+    .filter({ has: page.getByText(option, { exact: true }) })
+    .click();
+  const saved = page.waitForResponse(
+    (response) => response.request().method() === "PATCH" && pathOf(response.url()) === path,
+  );
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  const response = await saved;
+  expect(response.status(), await response.text()).toBe(200);
+  return response;
+}
+
+test("a space inherits the organization's model until it picks its own, and again once it clears it", async ({
   browser,
   browserCtx,
   apiClient,
@@ -40,10 +55,7 @@ test("the organization's model is set from « Tous les espaces », overridden by
   const scope = `@${orgSlug}`;
   const name = `org-model-${Date.now().toString(36)}`;
   const alpha = await createSpace(orgOnlyClient, `Alpha ${Date.now()}`);
-  const beta = await createSpace(orgOnlyClient, `Beta ${Date.now()}`);
-  // Authored in Alpha (its home), activated in Beta.
   await createAgent(apiClient.withSpace(alpha.id), scope, name);
-  await activatePackageInSpace(orgOnlyClient, beta.id, `${scope}/${name}`);
 
   const { configId } = await seedModel(apiClient);
   const second = await apiClient.post("/models", { modelId: SECOND_MODEL, config_id: configId });
@@ -54,77 +66,47 @@ test("the organization's model is set from « Tous les espaces », overridden by
   expect(orgDefault, "the org's default model").toBeDefined();
   expect(picked, "a second model to pick").toBeDefined();
   const pickedLabel = String(picked!.label);
-  const settingsPath = `/api/org-packages/${scope}/${name}/settings`;
-  const settingsUrl = `/agents/${scope}/${name}?agentSettings=model#settings`;
+  const ownLabel = String(orgDefault!.label);
+  const inheritOrganization = `Hériter de l’organisation (${pickedLabel})`;
 
-  // The hidden working space is Alpha, where the agent is placed: the page stays where it is.
-  const overview = await createOverviewContext(browser, browserCtx.auth, orgId, alpha.id);
-  const page = await overview.newPage();
+  const context = await createAuthedContext(browser, browserCtx.auth, orgId, alpha.id);
+  const page = await context.newPage();
+  const sidebar = new Sidebar(page);
   try {
-    await page.goto(settingsUrl);
-    await expect(page.getByTestId("settings-level-select")).toContainText("Organisation");
-    const picker = modelPicker(page);
-    await expect(picker).toBeVisible();
+    await page.goto(`/agents/${scope}/${name}?agentSettings=model#settings`);
+    await expect(modelPicker(page)).toBeVisible();
 
-    // The organization's pick is written at the organization level, and read back after a reload.
-    await picker.click();
-    await page.getByRole("option", { name: new RegExp(pickedLabel) }).click();
-    const saved = page.waitForResponse(
-      (response) =>
-        response.request().method() === "PATCH" && pathOf(response.url()) === settingsPath,
+    // « Tous les espaces »: the section edits the organization's model.
+    await sidebar.switchToAllSpaces();
+    const orgWrite = await pickAndSave(
+      page,
+      pickedLabel,
+      `/api/org-packages/${scope}/${name}/settings`,
     );
-    await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
-    const response = await saved;
-    expect(response.status(), await response.text()).toBe(200);
-    expect(response.request().postDataJSON()).toMatchObject({ modelId: picked!.id });
-    await page.reload();
+    expect(orgWrite.request().postDataJSON()).toEqual({
+      modelId: picked!.id,
+      generation_config: null,
+    });
     await expect(modelPicker(page)).toContainText(pickedLabel);
-    await expect(page.getByTestId("org-overrides-model")).toHaveCount(0);
 
-    // Beta picks its own model: it replaces the organization's, and is listed as doing so.
-    const own = await apiClient
-      .withSpace(beta.id)
-      .patch(`/agents/${scope}/${name}/model`, { modelId: orgDefault!.id, generation: null });
-    expect(own.status(), await own.text()).toBe(200);
-    await page.reload();
-    const overridden = page.getByTestId("org-overrides-model");
-    await expect(overridden).toContainText("Remplacé dans 1 espace");
-    await expect(overridden).not.toContainText("Remplacé dans 1 espaces");
-    // Folded until opened.
-    const betaLine = page.getByTestId(`org-override-${beta.id}`);
-    await expect(betaLine).toBeHidden();
-    await overridden.getByRole("button", { name: "Remplacé dans 1 espace" }).click();
-    await expect(betaLine).toBeVisible();
-    await expect(betaLine).toContainText(beta.name);
+    // Alpha picks none: its inherit option names the organization's model.
+    await sidebar.switchSpace(alpha.name);
+    await expect(modelPicker(page)).toContainText(inheritOrganization);
 
-    // « Rétablir » asks first, naming Beta, then clears its pick: the line goes, and Beta holds none.
-    await betaLine.getByRole("button", { name: /^Rétablir/ }).click();
-    const confirm = page.getByRole("alertdialog");
-    await expect(confirm).toContainText(beta.name);
-    await confirm.getByRole("button", { name: "Rétablir", exact: true }).click();
-    await expect(page.getByTestId("org-overrides-model")).toHaveCount(0);
-    const beforeRevert = await apiClient.withSpace(beta.id).get(`/agents/${scope}/${name}/model`);
-    expect((await beforeRevert.json()).modelId).toBeNull();
+    // Alpha picks its own: that one is shown, and stored in Alpha.
+    const modelPath = `/api/agents/${scope}/${name}/model`;
+    await pickAndSave(page, ownLabel, modelPath);
+    await expect(modelPicker(page)).toContainText(ownLabel);
+    await expect(modelPicker(page)).not.toContainText("Hériter");
+    const own = await apiClient.withSpace(alpha.id).get(`/agents/${scope}/${name}/model`);
+    expect((await own.json()).modelId).toBe(orgDefault!.id);
+
+    // Alpha clears it: it inherits the organization's model again.
+    await pickAndSave(page, inheritOrganization, modelPath);
+    await expect(modelPicker(page)).toContainText(inheritOrganization);
+    const cleared = await apiClient.withSpace(alpha.id).get(`/agents/${scope}/${name}/model`);
+    expect((await cleared.json()).modelId).toBeNull();
   } finally {
-    await overview.close();
-  }
-
-  // Inside Alpha, which picks none, the inherited row names the organization's model.
-  const inSpace = await createAuthedContext(browser, browserCtx.auth, orgId, alpha.id);
-  const spacePage = await inSpace.newPage();
-  try {
-    await spacePage.goto(settingsUrl);
-    const picker = modelPicker(spacePage);
-    await expect(picker).toContainText(`Hériter de l’organisation (${pickedLabel})`);
-    // The inherit option names it: no line under the field repeats it.
-    await expect(spacePage.getByTestId("setting-source-model")).toHaveCount(0);
-    await picker.click();
-    await expect(
-      spacePage.getByRole("option", {
-        name: new RegExp(`Hériter de l’organisation \\(${pickedLabel}\\)`),
-      }),
-    ).toBeVisible();
-  } finally {
-    await inSpace.close();
+    await context.close();
   }
 });

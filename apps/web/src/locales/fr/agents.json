@@ -795,7 +795,6 @@
   "ownership.readOnly": "Package système en lecture seule. Dupliquez-le pour le personnaliser.",
   "ownership.forkedFrom": "Dupliqué depuis ",
   "detail.inputSettings.lock": "Verrouiller",
-  "detail.inputSettings.lockedByOrganization": "Verrouillé par l’organisation",
   "detail.inputSettings.lockHint": "Le paramètre n'est plus demandé au lancement et un appel qui le fournit est refusé.",
   "detail.inputSettings.authorDefault": "Défaut de l'auteur : {{value}}",
   "error.lockedInputField": "Le paramètre « {{field}} » est verrouillé sur cet agent : il ne peut pas être défini au lancement.",

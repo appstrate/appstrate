@@ -55,7 +55,7 @@ function agent(over: Partial<AgentDetail> = {}): Versioned<AgentDetail> {
       values: {},
       locked_fields: [],
       own: { values: {}, locked_fields: [] },
-      organization: { values: {}, locked_fields: [] },
+      organization: { values: {} },
     },
     running_runs: 0,
     last_run: null,

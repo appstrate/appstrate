@@ -5,13 +5,17 @@ import type { SchemaWrapper } from "@appstrate/core/form";
 import { LazySchemaForm as SchemaForm } from "../lazy-schema-form";
 import type { useSchemaFormLabels } from "../../hooks/use-schema-form-labels";
 import type { useUploadClient } from "../../hooks/use-upload";
-import { subsetWrapper } from "../../lib/agent-input";
+import { settingFieldWrapper } from "../../lib/agent-input";
 
-/** One input as a settings row: its field, then a `hint` (left, text) and a `control` (right, acts). */
+/**
+ * One input as a settings row: its field, then a `hint` (left, text) and a `control` (right, acts).
+ * `placeholder` is what the field shows while empty (the value it takes from the level above).
+ */
 export function InputFieldRow({
   fieldKey,
   wrapper,
   value,
+  placeholder,
   disabled,
   labels,
   upload,
@@ -22,6 +26,7 @@ export function InputFieldRow({
   fieldKey: string;
   wrapper: SchemaWrapper;
   value: unknown;
+  placeholder?: string;
   disabled?: boolean;
   labels: ReturnType<typeof useSchemaFormLabels>;
   upload: ReturnType<typeof useUploadClient>;
@@ -29,13 +34,8 @@ export function InputFieldRow({
   hint?: ReactNode;
   control?: ReactNode;
 }) {
-  const subset = subsetWrapper(wrapper, [fieldKey]);
-  if (!subset) return null;
-  // `required` is dropped exactly as the server drops it: an empty value here
-  // means "not decided — ask at launch", not "invalid".
-  const fieldSchema = { ...subset.schema };
-  delete fieldSchema.required;
-  const fieldWrapper: SchemaWrapper = { ...subset, schema: fieldSchema };
+  const fieldWrapper = settingFieldWrapper(wrapper, fieldKey, placeholder);
+  if (!fieldWrapper) return null;
 
   return (
     <div className="flex flex-col gap-1.5" data-testid={`input-setting-${fieldKey}`}>

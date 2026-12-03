@@ -215,15 +215,14 @@ describe("organization package settings — inherited by every space", () => {
     expect(run.proxyLabel).toBeNull();
   });
 
-  it("a field the organization locks refuses a launch input naming it, and runs with the space's value for it", async () => {
+  it("a field the space locks refuses a launch input naming it, and runs with the organization's value for it", async () => {
     await seedOrgPackageSettings(ctx.orgId, AGENT_ID, {
-      inputSettings: { values: { folder: "org-folder" }, locked: ["folder"] },
+      inputSettings: { values: { folder: "org-folder" }, locked: [] },
     });
-    // The space's own door stores a value for the field the organization locks.
     const saved = await app.request(`/api/agents/${AGENT_ID}/input-settings`, {
       method: "PUT",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ values: { folder: "space-folder" }, locked_fields: [] }),
+      body: JSON.stringify({ values: {}, locked_fields: ["folder"] }),
     });
     expect(saved.status).toBe(200);
 
@@ -234,7 +233,7 @@ describe("organization package settings — inherited by every space", () => {
     expect(body.detail).toContain("folder");
 
     const run = await persistedRun(await triggerRun({ input: { subject: "hello" } }));
-    expect(run.input).toEqual({ folder: "space-folder", subject: "hello" });
+    expect(run.input).toEqual({ folder: "org-folder", subject: "hello" });
   });
 
   // ── a schedule fire ───────────────────────────────────────
@@ -275,7 +274,7 @@ describe("organization package settings — inherited by every space", () => {
       modelId: orgModelId,
       proxyId: orgProxyId,
       generationConfig: { temperature: 0.2 },
-      inputSettings: { values: { folder: "org-folder" }, locked: ["folder"] },
+      inputSettings: { values: { folder: "org-folder" }, locked: [] },
     });
 
     const res = await app.request(
@@ -288,7 +287,7 @@ describe("organization package settings — inherited by every space", () => {
       generation: { temperature: 0.2 },
       modelId: orgModelId,
       proxyId: orgProxyId,
-      input: { values: { folder: "org-folder" }, locked_fields: ["folder"] },
+      input: { values: { folder: "org-folder" }, locked_fields: [] },
     });
   });
 

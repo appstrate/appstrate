@@ -365,19 +365,14 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
 - "Inherit" is always an explicit option and names what it inherits
   (« Hériter (Mistral Medium) »).
 - **A setting set at two levels** (an agent's model, proxy and inputs, an integration's members'
-  personal connections): the section opens with « Niveau » (`SettingsLevelSelect`,
-  `package-detail/settings-level-select.tsx`, an `OptionSelect`: « Organisation », then the
-  package's spaces the caller configures), which shows and drives « Tous les espaces » and the
-  working space, never a state of its own. In a space, an inherited VALUE is said by `SettingSource`
-  (`package-detail/setting-source.tsx`): under an input field in both states (« Hérité de
-  l’organisation : X », or « Propre à cet espace » with the organization's value and « Revenir à
-  l’héritage » through the section's own save); under a select (model, proxy) only in the own
-  state, since its inherit option already names the value. A RESTRICTION the organization imposes
-  (« Bloquées partout », an input lock) is the control disabled with its lock note. Only
-  restrictions are imposed, never values: a space may always replace a value. At the organization,
-  the spaces that replace a value fold under it (`OverriddenIn`, a `Collapsible`: « Remplacé dans N
-  espaces », each with « Rétablir », which asks first with a `ConfirmModal` naming the space and
-  its value, since the change reaches that space's members).
+  personal connections): the organization holds defaults, and a space uses its own value, else the
+  organization's. The global mode decides the level: in « Tous les espaces » the section edits the
+  organization's value, in a space the space's; the section has no level picker of its own. In a
+  space, what it inherits is said by the empty state of its control only, never by an extra line:
+  a select's inherit option names the organization's pick (« Hériter de l’organisation (X) »), an
+  input field left empty shows the organization's value as its placeholder. Locks are a space's
+  own. Members' personal connections blocked by the organization show in a space as the space's
+  own control, set and disabled, with « Imposé par l’organisation » under it.
 - **An auth's default OAuth client** (`DefaultClientField`,
   `integration-detail/default-client-field.tsx`): two select fields above the clients table,
   applied at once with `SaveFeedback`. The space's (« Client par défaut de cet espace »: its own

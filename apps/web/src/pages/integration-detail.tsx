@@ -61,8 +61,10 @@ import { PackageCommonSection } from "../components/package-detail/package-commo
 import { isOwnedSource } from "../components/package-detail/owned-source";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
 import { ConfigAuthBlock } from "../components/integration-detail/config-auth-block";
-import { AccessRulesSection } from "../components/integration-detail/access-rules-section";
-import { OrganizationBlockSection } from "../components/integration-detail/organization-block-section";
+import {
+  AccessRulesSection,
+  OrganizationBlockToggle,
+} from "../components/integration-detail/access-rules-section";
 import { ScopeSetsSection } from "../components/integration-detail/scope-sets-section";
 import { ConnectionsTable } from "../components/integration-detail/connections-table";
 import { ConnectionRequestInvites } from "../components/integration-detail/connection-request-invites";
@@ -71,7 +73,6 @@ import { DefaultConnectionLine } from "../components/integration-detail/default-
 import { IntegrationActivateButton } from "../components/integration-detail/integration-activate-button";
 import { IntegrationAddConnectionButton } from "../components/integration-connect/integration-add-connection-button";
 import { ConfigurationSpace } from "../components/configuration-space";
-import { SettingsLevelSelect } from "../components/package-detail/settings-level-select";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { usePermissions, useHomeSpaceName } from "../hooks/use-permissions";
 import { toolSnapshot } from "../lib/integration-tool-snapshot";
@@ -338,23 +339,16 @@ export function IntegrationSettings({
             />
           </div>
         ) : isIntegrationSpaceSection(active) ? (
-          // Règles de connexion opens with « Niveau »; in « Tous les espaces » the organization's
-          // rule comes next, then the space the rest is set in. Authentification opens with the space.
+          // In « Tous les espaces » Règles de connexion open with the organization's rule, then the
+          // space the rest is set in. Authentification opens with the space.
           <div className="p-6">
-            {active === "access" && (
-              <SettingsLevelSelect
-                spaceIds={spaceIds}
-                permission="integrations:configure"
-                enter={configureIn}
-              />
-            )}
             {organizationAccess && (
               <>
                 <SettingsHeading
                   title={t(SPACE_SECTION_HEADINGS.access.title)}
                   description={t(SPACE_SECTION_HEADINGS.access.description)}
                 />
-                <OrganizationBlockSection
+                <OrganizationBlockToggle
                   packageId={packageId}
                   organizationBlocks={detail.organization_blocks_user_connections}
                 />

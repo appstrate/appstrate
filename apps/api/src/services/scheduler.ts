@@ -51,7 +51,7 @@ import { computeNextRun } from "../lib/cron.ts";
 import { actorFromIds, type Actor } from "../lib/actor.ts";
 import { runReadCondition } from "../lib/run-visibility.ts";
 import type { SpaceGrant } from "../lib/permissions.ts";
-import type { OrgScope, SpaceScope } from "../lib/scope.ts";
+import type { SpaceScope } from "../lib/scope.ts";
 import { setQueueDepthSource } from "@appstrate/core/telemetry";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 
@@ -1175,14 +1175,13 @@ export async function updateSchedule(
 }
 
 /**
- * Drop the locked input fields from every schedule of one agent when its lock set is written,
- * else each tick fails `locked_input_field` ({@link withoutLockedFields}: the field re-resolves
- * from the editor value). A space's scope reaches that space's schedules, an organization's every
- * space's. Bumps `updated_at`, so a concurrent schedule write gets a 409.
+ * Drop the locked input fields from every schedule of one agent in one space when its lock set is
+ * written, else each tick fails `locked_input_field` ({@link withoutLockedFields}: the field
+ * re-resolves from the editor value). Bumps `updated_at`, so a concurrent schedule write gets a 409.
  */
 export async function dropLockedFieldsFromSchedules(
   tx: Tx,
-  scope: OrgScope | SpaceScope,
+  scope: SpaceScope,
   packageId: string,
   lockedFields: readonly string[],
 ): Promise<void> {
@@ -1194,7 +1193,7 @@ export async function dropLockedFieldsFromSchedules(
     .where(
       scopedWhere(schedules, {
         orgId: scope.orgId,
-        spaceId: "spaceId" in scope ? scope.spaceId : undefined,
+        spaceId: scope.spaceId,
         extra: [eq(schedules.packageId, packageId)],
       }),
     )

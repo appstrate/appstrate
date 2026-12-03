@@ -442,7 +442,7 @@ SSE Run payload is camelCase (per Carve-out 4h). REST Run payload mixes snake_ca
 **Rule — name-based, like 4b**: `modelId`, `proxyId` and `credentialId` are camelCase **wherever they hold the org model, proxy or model-provider credential id**:
 
 - `GET`/`PATCH /api/agents/{scope}/{name}/model` (`modelId`) and `GET`/`PUT /api/agents/{scope}/{name}/proxy` (`proxyId`), their `organization` sub-objects included
-- the organization's settings of a package (`GET`/`PATCH /api/org-packages/{scope}/{name}/settings`, body and response, each entry of `overrides[]` included): `modelId`, `proxyId` — beside the snake_case `generation_config`, `locked_fields`, `block_user_connections`
+- the organization's settings of a package (`GET`/`PATCH /api/org-packages/{scope}/{name}/settings`, body and response): `modelId`, `proxyId` — beside the snake_case `generation_config`, `block_user_connections`
 - the org model surface `/api/models*`: `credentialId`; `PUT /api/models/default` takes `modelId`
 - `PUT /api/proxies/default` (`proxyId`)
 - the space package (`space_package` on `/api/spaces/{id}/packages*`, and its `PATCH` body): `modelId`, `proxyId` — beside the snake_case `generation_config`

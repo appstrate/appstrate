@@ -125,8 +125,6 @@ export function useSpaceAction(
     offered,
     target,
     run,
-    /** Performs `act` in `spaceId`, in the mode or out of it: after entering it unless it is the working space. */
-    runIn: actIn,
     /** The menu of the spaces to act in, labelled `label` (« Créer dans… »); `undefined` unless the reader must choose. */
     choose: (label: string, act: () => void): SpaceChoiceMenu | undefined =>
       choice?.kind === "ask"

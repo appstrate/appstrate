@@ -13,8 +13,7 @@
  *                          `modelId` or its own `generationConfig`, else the organization's
  *   proxyId              = the space's, when set (`"none"` is a value and wins); else the organization's
  *   input values         = per field, the space's when it gives one; else the organization's
- *   locked               = both levels' locks, organization's first, deduped: a lock at either
- *                          level means the field cannot be set at launch, nothing more
+ *   locked               = the space's own: the organization holds default values, no locks
  *   blockUserConnections = organization OR space: a space adds the restriction, never lifts it
  *
  * The third stage of model and proxy resolution (the organization's default
@@ -95,7 +94,7 @@ export function effectivePackageSettings(
     generationConfig: spaceNamesModel ? own.generationConfig : org.generationConfig,
     proxyId: own.proxyId ?? org.proxyId,
     values: effectiveInputValues(org.values, own.values),
-    locked: [...new Set([...org.locked, ...own.locked])],
+    locked: own.locked,
     blockUserConnections: org.blockUserConnections || own.blockUserConnections,
     org,
     own,

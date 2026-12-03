@@ -2,24 +2,21 @@
 
 /**
  * `GET` / `PATCH /api/org-packages/{scope}/{name}/settings`: the organization's own settings of
- * a package, written once for every space. One authorization for both verbs (the package must be
- * the organization's, then the permission of its type), merge semantics, the validation the
- * space's doors run, the lock reaching every space's schedules in the same transaction, and
- * `overrides` limited to the spaces the caller reads. How the settings combine with a space's is
+ * a package, default values written once for every space. One authorization for both verbs (the
+ * package must be the organization's, then the permission of its type), merge semantics and the
+ * validation the space's doors run. How the settings combine with a space's is
  * `services/package-settings.ts`.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { auditEvents, schedules } from "@appstrate/db/schema";
+import { auditEvents } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
-  addOrgMember,
   authHeaders,
   createTestContext,
-  createTestUser,
   memberContext,
   orgOnlyHeaders,
   type TestContext,
@@ -32,8 +29,6 @@ import {
   seedOrgModelProviderOAuth,
   seedOrgPackageSettings,
   seedPackage,
-  seedSchedule,
-  seedSpace,
   seedSpacePackage,
 } from "../../helpers/seed.ts";
 import { updateSpacePackage } from "../../../src/services/space-packages.ts";
@@ -153,9 +148,7 @@ describe("organization package settings doors", () => {
           generation_config: null,
           proxyId: null,
           values: {},
-          locked_fields: [],
           block_user_connections: false,
-          overrides: [],
         });
       }
       expect((await read(admin, INTEGRATION_ID)).status).toBe(200);
@@ -220,7 +213,6 @@ describe("organization package settings doors", () => {
         ["generation_config", null],
         ["proxyId", "none"],
         ["values", {}],
-        ["locked_fields", []],
       ] as const) {
         const res = await write(owner, INTEGRATION_ID, { [field]: value });
         expect(res.status, field).toBe(400);
@@ -240,6 +232,12 @@ describe("organization package settings doors", () => {
     it("is closed to fields it does not know", async () => {
       expect((await write(owner, AGENT_ID, { input_settings: {} })).status).toBe(400);
     });
+
+    it("takes no locks: locked_fields is a field it does not know", async () => {
+      const res = await write(owner, AGENT_ID, { locked_fields: ["folder"] });
+      expect(res.status).toBe(400);
+      expect(await json(await read(owner, AGENT_ID))).not.toHaveProperty("locked_fields");
+    });
   });
 
   describe("merge semantics", () => {
@@ -253,16 +251,10 @@ describe("organization package settings doors", () => {
       expect(await json(cleared)).toMatchObject({ proxyId: null, values: { folder: "sent" } });
     });
 
-    it("replaces values and locks each as a whole member", async () => {
-      await write(owner, AGENT_ID, {
-        values: { folder: "inbox", subject: "hi" },
-        locked_fields: ["folder"],
-      });
+    it("replaces values as a whole member", async () => {
+      await write(owner, AGENT_ID, { values: { folder: "inbox", subject: "hi" } });
       const res = await write(owner, AGENT_ID, { values: { subject: "hello" } });
-      expect(await json(res)).toMatchObject({
-        values: { subject: "hello" },
-        locked_fields: ["folder"],
-      });
+      expect((await json(res)).values).toEqual({ subject: "hello" });
     });
   });
 
@@ -330,59 +322,6 @@ describe("organization package settings doors", () => {
       const res = await write(owner, AGENT_ID, { values: { folder: "inbox", stray: 1 } });
       expect((await json(res)).values).toEqual({ folder: "inbox" });
     });
-
-    it("refuses to lock a required field with neither an author default nor an organization value", async () => {
-      const res = await write(owner, AGENT_ID, { locked_fields: ["subject"] });
-      expect(res.status).toBe(400);
-      expect(await json(res)).toMatchObject({ code: "locked_required_field_empty" });
-
-      const ok = await write(owner, AGENT_ID, {
-        values: { subject: "fixed" },
-        locked_fields: ["subject"],
-      });
-      expect(ok.status).toBe(200);
-    });
-
-    it("judges a lock against the stored organization values when the body names only the lock", async () => {
-      await write(owner, AGENT_ID, { values: { subject: "fixed" } });
-      const res = await write(owner, AGENT_ID, { locked_fields: ["subject"] });
-      expect(res.status).toBe(200);
-    });
-
-    it("drops a locked field from the schedules of every space of the organization", async () => {
-      const second = await seedSpace({ orgId: owner.orgId, name: "Second" });
-      await seedSpacePackage(owner.defaultSpaceId, AGENT_ID);
-      await seedSpacePackage(second.id, AGENT_ID);
-      const input = { subject: "weekly", folder: "archive" };
-      const inDefault = await seedSchedule({
-        packageId: AGENT_ID,
-        orgId: owner.orgId,
-        spaceId: owner.defaultSpaceId,
-        userId: owner.user.id,
-        input,
-      });
-      const inSecond = await seedSchedule({
-        packageId: AGENT_ID,
-        orgId: owner.orgId,
-        spaceId: second.id,
-        userId: owner.user.id,
-        input,
-      });
-
-      const res = await write(owner, AGENT_ID, {
-        values: { folder: "inbox" },
-        locked_fields: ["folder"],
-      });
-
-      expect(res.status).toBe(200);
-      for (const id of [inDefault.id, inSecond.id]) {
-        const [row] = await db
-          .select({ input: schedules.input })
-          .from(schedules)
-          .where(eq(schedules.id, id));
-        expect(row!.input).toEqual({ subject: "weekly" });
-      }
-    });
   });
 
   describe("audit", () => {
@@ -408,85 +347,6 @@ describe("organization package settings doors", () => {
         { before: { proxyId: null }, after: { proxyId: "none" } },
         { before: { proxyId: "none" }, after: { proxyId: null } },
       ]);
-    });
-  });
-
-  describe("overrides", () => {
-    it("lists only the spaces whose own row sets something, each with only what it sets", async () => {
-      const alpha = await seedSpace({ orgId: owner.orgId, name: "Alpha" });
-      const beta = await seedSpace({ orgId: owner.orgId, name: "Beta" });
-      const quiet = await seedSpace({ orgId: owner.orgId, name: "Quiet" });
-      await seedSpacePackage(alpha.id, AGENT_ID, {
-        proxyId: "none",
-        inputSettings: { values: { folder: "alpha", subject: "own" }, locked: ["limit"] },
-      });
-      await seedSpacePackage(beta.id, AGENT_ID, { generationConfig: { temperature: 0.2 } });
-      await seedSpacePackage(quiet.id, AGENT_ID);
-      await seedSpacePackage(owner.defaultSpaceId, AGENT_ID);
-      await write(owner, AGENT_ID, {
-        values: { subject: "org" },
-        locked_fields: ["subject"],
-      });
-
-      const { overrides } = (await json(await read(admin, AGENT_ID))) as {
-        overrides: Array<Record<string, unknown>>;
-      };
-
-      expect(overrides.sort((a, b) => String(a.spaceId).localeCompare(String(b.spaceId)))).toEqual(
-        [
-          {
-            spaceId: alpha.id,
-            proxyId: "none",
-            // The organization locks `subject`: the space's value for it still applies there.
-            values: { folder: "alpha", subject: "own" },
-            locked_fields: ["limit"],
-          },
-          { spaceId: beta.id, generation_config: { temperature: 0.2 } },
-        ].sort((a, b) => String(a.spaceId).localeCompare(String(b.spaceId))),
-      );
-    });
-
-    it("omits another member's personal space and an orphaned one", async () => {
-      const other = await createTestUser();
-      await addOrgMember(owner.orgId, other.id, "member");
-      const personal = await seedSpace({
-        orgId: owner.orgId,
-        name: "Personal",
-        visibility: "private",
-        ownerUserId: other.id,
-      });
-      const leaver = await createTestUser();
-      const orphaned = await seedSpace({
-        orgId: owner.orgId,
-        name: "Orphaned",
-        visibility: "private",
-        ownerUserId: leaver.id,
-        orphanedAt: new Date(),
-      });
-      const team = await seedSpace({ orgId: owner.orgId, name: "Team" });
-      for (const space of [personal, orphaned, team]) {
-        await seedSpacePackage(space.id, AGENT_ID, { proxyId: "none" });
-      }
-
-      for (const who of [owner, admin]) {
-        const { overrides } = (await json(await read(who, AGENT_ID))) as {
-          overrides: Array<{ spaceId: string }>;
-        };
-        expect(overrides.map((o) => o.spaceId)).toEqual([team.id]);
-      }
-    });
-
-    it("lists an integration's own lock, and only when the space sets it", async () => {
-      const locked = await seedSpace({ orgId: owner.orgId, name: "Locked" });
-      const open = await seedSpace({ orgId: owner.orgId, name: "Open" });
-      await seedSpacePackage(locked.id, INTEGRATION_ID, { blockUserConnections: true });
-      await seedSpacePackage(open.id, INTEGRATION_ID, { blockUserConnections: false });
-
-      const { overrides } = (await json(await read(owner, INTEGRATION_ID))) as {
-        overrides: unknown[];
-      };
-
-      expect(overrides).toEqual([{ spaceId: locked.id, block_user_connections: true }]);
     });
   });
 
@@ -518,9 +378,9 @@ describe("organization package settings doors", () => {
       });
     });
 
-    it("agent detail serves the effective input with the space's own and the organization's", async () => {
+    it("agent detail serves the effective input with the space's own and the organization's values", async () => {
       await seedOrgPackageSettings(owner.orgId, AGENT_ID, {
-        inputSettings: { values: { folder: "org", limit: 3 }, locked: ["folder"] },
+        inputSettings: { values: { folder: "org", limit: 3 }, locked: [] },
       });
       await updateSpacePackage({ orgId: owner.orgId, spaceId: owner.defaultSpaceId }, AGENT_ID, {
         inputSettings: { values: { limit: 9 }, locked: ["limit"] },
@@ -533,47 +393,26 @@ describe("organization package settings doors", () => {
 
       expect(input).toMatchObject({
         values: { folder: "org", limit: 9 },
-        locked_fields: ["folder", "limit"],
+        locked_fields: ["limit"],
         own: { values: { limit: 9 }, locked_fields: ["limit"] },
-        organization: { values: { folder: "org", limit: 3 }, locked_fields: ["folder"] },
       });
+      expect(input.organization).toEqual({ values: { folder: "org", limit: 3 } });
     });
 
-    describe("a space value for a field the organization locks", () => {
-      const putOwn = (body: unknown) =>
-        app.request(`/api/agents/${AGENT_ID}/input-settings`, {
-          method: "PUT",
-          headers: { ...space(owner), "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
-      const detail = async () =>
-        (
-          (await json(
-            await app.request(`/api/packages/agents/${AGENT_ID}`, { headers: space(owner) }),
-          )) as { input: Record<string, any> }
-        ).input;
-
-      beforeEach(async () => {
-        await seedOrgPackageSettings(owner.orgId, AGENT_ID, {
-          inputSettings: { values: { folder: "org" }, locked: ["folder"] },
-        });
+    it("a space that gives no value for a field inherits the organization's", async () => {
+      await seedOrgPackageSettings(owner.orgId, AGENT_ID, {
+        inputSettings: { values: { folder: "org" }, locked: [] },
       });
-
-      it("is stored and becomes the space's effective value, the field staying locked", async () => {
-        const res = await putOwn({ values: { folder: "mine" }, locked_fields: [] });
-        expect(res.status).toBe(200);
-        expect(await json(res)).toEqual({ values: { folder: "mine" }, locked_fields: [] });
-
-        const input = await detail();
-        expect(input.own).toEqual({ values: { folder: "mine" }, locked_fields: [] });
-        expect(input.values.folder).toBe("mine");
-        expect(input.locked_fields).toEqual(["folder"]);
+      const res = await app.request(`/api/agents/${AGENT_ID}/input-settings`, {
+        method: "PUT",
+        headers: { ...space(owner), "Content-Type": "application/json" },
+        body: JSON.stringify({ values: { limit: 2 }, locked_fields: [] }),
       });
-
-      it("a space that gives none inherits the organization's value", async () => {
-        expect((await putOwn({ values: { limit: 2 }, locked_fields: [] })).status).toBe(200);
-        expect((await detail()).values).toMatchObject({ folder: "org", limit: 2 });
-      });
+      expect(res.status).toBe(200);
+      const detail = (await json(
+        await app.request(`/api/packages/agents/${AGENT_ID}`, { headers: space(owner) }),
+      )) as { input: { values: Record<string, unknown> } };
+      expect(detail.input.values).toEqual({ folder: "org", limit: 2 });
     });
 
     it("the space's lock check counts the organization's value", async () => {

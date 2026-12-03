@@ -551,7 +551,7 @@ export async function parseRequestInput(
      */
     editorDefaults?: Record<string, unknown>;
     /**
-     * The locks of both levels (`input_settings.locked`) — input fields
+     * The space's locks (`input_settings.locked`) — input fields
      * the caller may not set. A request naming one is refused with 400
      * `locked_input_field`.
      */

@@ -292,7 +292,7 @@ export interface paths {
         get?: never;
         /**
          * Save agent input settings
-         * @description Save the agent's stored input values and field locks for this space. `values` are validated against the manifest `input.schema` of the definition this space RUNS — the draft for a caller who may write the agent, the latest published version for everybody else — so the editor never validates against a definition the page did not show (`defaultDefinitionSelector` — the same answer the detail projection and the readiness badge use, which falls back to the draft when nothing is published rather than refusing a readable agent). `values` are checked with `required` dropped (a required field left empty is asked at launch). Locking a required field that has no value — no author `default`, no entry in `values` and no organization value — is refused with 400 `locked_required_field_empty`. A value set here applies in this space whoever locks the field, the organization included: a lock only keeps launches from setting it.
+         * @description Save the agent's stored input values and field locks for this space. `values` are validated against the manifest `input.schema` of the definition this space RUNS — the draft for a caller who may write the agent, the latest published version for everybody else — so the editor never validates against a definition the page did not show (`defaultDefinitionSelector` — the same answer the detail projection and the readiness badge use, which falls back to the draft when nothing is published rather than refusing a readable agent). `values` are checked with `required` dropped (a required field left empty is asked at launch). Locking a required field that has no value — no author `default`, no entry in `values` and no organization value — is refused with 400 `locked_required_field_empty`. Per field, a value set here wins over the organization's; the locks are this space's own, and a lock only keeps launches from setting the field.
          */
         put: operations["saveAgentInputSettings"];
         post?: never;
@@ -3473,7 +3473,7 @@ export interface paths {
         };
         /**
          * Get the organization's settings of a package
-         * @description The organization's own settings of an agent (model, generation settings, proxy, default input values and locks) or of an integration (the lock on members' personal connections), and `overrides`: the spaces the caller can read that set something of their own. The package must belong to the organization or ship with the deployment (404 otherwise). An agent requires `org-agents:configure`, an integration `org-integrations:configure`; neither is ever granted to an API key, and a skill has no organization settings (404).
+         * @description The organization's default settings of an agent (model, generation settings, proxy, input values) or of an integration (the lock on members' personal connections). A space uses its own value where it sets one, else the organization's; the lock on members' connections applies when the organization or the space sets it. The package must belong to the organization or ship with the deployment (404 otherwise). An agent requires `org-agents:configure`, an integration `org-integrations:configure`; neither is ever granted to an API key, and a skill has no organization settings (404).
          */
         get: operations["getOrgPackageSettings"];
         put?: never;
@@ -3483,7 +3483,7 @@ export interface paths {
         head?: never;
         /**
          * Update the organization's settings of a package
-         * @description Partial update: each field named is replaced whole, an absent field is left unchanged, `null` clears a nullable one. The fields use the names of the space's own doors: for an agent `modelId` and `generation_config` (as `PATCH /api/spaces/{id}/packages/{scope}/{name}`), `proxyId`, `values` and `locked_fields` (as `PUT /api/agents/{scope}/{name}/input-settings`); for an integration `block_user_connections`. A field of the other type is a 400 naming it. `generation_config` is validated against the selected model, and reconciled against a new one when `modelId` changes and it is absent. Input values are validated against the input schema of the latest published version (the draft when nothing is published) with `required` dropped; locking a required field with neither an author default nor an organization value is a 400 `locked_required_field_empty`. A lock stops callers from setting the field at launch in every space; it does NOT impose the organization's value, and a space may store its own value for a locked field. Locking a field removes it from the schedules of every space of the organization in the same transaction. Audited as `package.org_settings.updated` when something changed. The package must belong to the organization or ship with the deployment (404 otherwise). An agent requires `org-agents:configure`, an integration `org-integrations:configure`; neither is ever granted to an API key, and a skill has no organization settings (404).
+         * @description Partial update: each field named is replaced whole, an absent field is left unchanged, `null` clears a nullable one. The fields use the names of the space's own doors: for an agent `modelId` and `generation_config` (as `PATCH /api/spaces/{id}/packages/{scope}/{name}`), `proxyId`, `values` (as `PUT /api/agents/{scope}/{name}/input-settings`); for an integration `block_user_connections`. A field of the other type is a 400 naming it. `generation_config` is validated against the selected model, and reconciled against a new one when `modelId` changes and it is absent. Input values are validated against the input schema of the latest published version (the draft when nothing is published) with `required` dropped. A space uses its own value where it sets one, else the organization's. Audited as `package.org_settings.updated` when something changed. The package must belong to the organization or ship with the deployment (404 otherwise). An agent requires `org-agents:configure`, an integration `org-integrations:configure`; neither is ever granted to an API key, and a skill has no organization settings (404).
          */
         patch: operations["updateOrgPackageSettings"];
         trace?: never;
@@ -6541,14 +6541,19 @@ export interface components {
              * @description Last updated timestamp (user agents only)
              */
             updatedAt?: string;
-            /** @description AFPS schema wrapper for the agent's parameters, plus the EFFECTIVE stored values and field locks of this space (the organization's and the space's own together, per field the space's value over the organization's, and the locks of both; `own` and `organization` are the two documents). Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of. */
+            /** @description AFPS schema wrapper for the agent's parameters, plus the EFFECTIVE stored values and field locks of this space (per field the space's own value, else the organization's; the locks are the space's own; `own` and `organization` are the two documents). Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of. */
             input: components["schemas"]["AgentInputSettings"] & {
                 /** @description Pure JSON Schema 2020-12 object */
                 schema: Record<string, never>;
                 /** @description The space's own document: what its editor edits and `PUT …/input-settings` replaces. */
                 own: components["schemas"]["AgentInputSettings"];
-                /** @description The organization's document for this agent, which every space inherits (`PATCH /api/org-packages/{scope}/{name}/settings`). */
-                organization: components["schemas"]["AgentInputSettings"];
+                /** @description The organization's default input values for this agent (`PATCH /api/org-packages/{scope}/{name}/settings`): per field, the space's own value wins, else this one. */
+                organization: {
+                    /** @description The organization's default values. A summary read omits the entries of the fields this space locks, as in `values`. */
+                    values: {
+                        [key: string]: unknown;
+                    };
+                };
                 file_constraints?: components["schemas"]["FileConstraintsMap"];
                 ui_hints?: components["schemas"]["UIHintsMap"];
                 /** @description Presentation order for schema properties */
@@ -7836,7 +7841,7 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
-        /** @description The organization's own settings of a package, which every space inherits (`services/package-settings.ts` states how they combine with a space's own), and the spaces that override them. The fields of the other package type keep their empty value. */
+        /** @description The organization's default settings of a package. A space uses its own value where it sets one, else the organization's. The lock on members' connections blocks them when the organization or the space sets it. The fields of the other package type keep their empty value. */
         OrgPackageSettings: {
             /** @enum {string} */
             object: "org_package_settings";
@@ -7850,29 +7855,12 @@ export interface components {
             generation_config: components["schemas"]["ModelGenerationSettings"] | null;
             /** @description Agent only: a proxy id or `"none"`. */
             proxyId: string | null;
-            /** @description Agent only: the organization's default input values. */
+            /** @description Agent only: the organization's default input values. Per field, a space's own value wins. */
             values: {
                 [key: string]: unknown;
             };
-            /** @description Agent only: input fields no caller may set at launch, in every space. A lock does NOT impose the organization's value: a space may store its own value for a locked field, and its launches run with it. A space cannot unlock the field. */
-            locked_fields: string[];
             /** @description Integration only: members may not create personal connections in any space. */
             block_user_connections: boolean;
-            /** @description The spaces the caller can read that set a value of their own for the package (even one equal to the organization's), each with ONLY the fields it sets itself. A space the caller cannot read is absent. */
-            overrides: {
-                spaceId: string;
-                modelId?: string;
-                generation_config?: components["schemas"]["ModelGenerationSettings"];
-                proxyId?: string;
-                /** @description The space's own input values. */
-                values?: {
-                    [key: string]: unknown;
-                };
-                /** @description The space's own locks the organization does not already hold. */
-                locked_fields?: string[];
-                /** @enum {boolean} */
-                block_user_connections?: true;
-            }[];
         };
         OrgProxy: {
             id: string;
@@ -23671,7 +23659,6 @@ export interface operations {
                     values?: {
                         [key: string]: unknown;
                     };
-                    locked_fields?: string[];
                     block_user_connections?: boolean;
                 };
             };

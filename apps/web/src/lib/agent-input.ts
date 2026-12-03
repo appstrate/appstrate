@@ -59,6 +59,28 @@ function pickKeys<T>(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+/**
+ * One input field as a settings row edits it: the field alone, without `required` (exactly as the
+ * server drops it: an empty value means "ask at launch", not "invalid"), and `placeholder`, when
+ * given, as what the field shows while empty. `null` when the wrapper has no such field.
+ */
+export function settingFieldWrapper(
+  wrapper: SchemaWrapper,
+  fieldKey: string,
+  placeholder?: string,
+): SchemaWrapper | null {
+  const subset = subsetWrapper(wrapper, [fieldKey]);
+  if (!subset) return null;
+  const schema = { ...subset.schema };
+  delete schema.required;
+  if (placeholder === undefined) return { ...subset, schema };
+  return {
+    ...subset,
+    schema,
+    ui_hints: { ...subset.ui_hints, [fieldKey]: { ...subset.ui_hints?.[fieldKey], placeholder } },
+  };
+}
+
 export function hasInputFields(wrapper: SchemaWrapper | undefined): boolean {
   return !!wrapper?.schema?.properties && Object.keys(wrapper.schema.properties).length > 0;
 }

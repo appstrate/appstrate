@@ -40,18 +40,28 @@ describe("updateOrgPackageSettings / getOrgPackageSettings", () => {
     await seedPackage({ id: "@appstrate/shipped", orgId: null, source: "system" });
 
     await db.transaction((tx) =>
-      updateOrgPackageSettings(tx, ctx.orgId, "@appstrate/shipped", () => ({ proxyId: "none" })),
+      updateOrgPackageSettings(tx, ctx.orgId, "@appstrate/shipped", { proxyId: "none" }),
     );
 
     expect((await getOrgPackageSettings(ctx.orgId, "@appstrate/shipped")).proxyId).toBe("none");
   });
 
-  it("refuses input settings over the column's cap or shape", async () => {
+  it("stores input values with no locks", async () => {
+    await db.transaction((tx) =>
+      updateOrgPackageSettings(tx, ctx.orgId, PACKAGE_ID, { inputValues: { folder: "inbox" } }),
+    );
+
+    const stored = await getOrgPackageSettings(ctx.orgId, PACKAGE_ID);
+    expect(stored.values).toEqual({ folder: "inbox" });
+    expect(stored.locked).toEqual([]);
+  });
+
+  it("refuses input values over the column's cap", async () => {
     await expect(
       db.transaction((tx) =>
-        updateOrgPackageSettings(tx, ctx.orgId, PACKAGE_ID, () => ({
-          inputSettings: { values: {}, locked: "nope" as unknown as string[] },
-        })),
+        updateOrgPackageSettings(tx, ctx.orgId, PACKAGE_ID, {
+          inputValues: { note: "x".repeat(17 * 1024) },
+        }),
       ),
     ).rejects.toMatchObject({ status: 400 });
   });

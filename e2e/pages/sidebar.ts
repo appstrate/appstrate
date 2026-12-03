@@ -84,6 +84,13 @@ export class Sidebar {
     );
   }
 
+  /** Open the switcher and click « Tous les espaces » of the current org. */
+  async switchToAllSpaces() {
+    await this.clickSpaceItem(
+      this.dropdownMenu.getByRole("button", { name: "Tous les espaces", exact: true }),
+    );
+  }
+
   private async clickSpaceItem(item: Locator) {
     await this.openSwitcher();
     await expect(item).toBeVisible();

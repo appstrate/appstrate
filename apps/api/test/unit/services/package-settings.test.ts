@@ -119,21 +119,10 @@ describe("effectivePackageSettings", () => {
       expect(effective.values).toEqual({ a: 1, b: 20, c: 30 });
     });
 
-    it("takes the space's value for a field the organization locks, the field staying locked", () => {
-      const effective = effectivePackageSettings(
-        row({ values: { a: 1 }, locked: ["a"] }),
-        row({ values: { a: 99, b: 2 } }),
-      );
-      expect(effective.values).toEqual({ a: 99, b: 2 });
-      expect(effective.locked).toEqual(["a"]);
-    });
-
-    it("takes the union of both levels' locks, organization's first, deduped", () => {
-      const effective = effectivePackageSettings(
-        row({ locked: ["b", "a"] }),
-        row({ locked: ["c", "a"] }),
-      );
-      expect(effective.locked).toEqual(["b", "a", "c"]);
+    it("locks the space's own fields only", () => {
+      const effective = effectivePackageSettings(row({ values: { a: 1 } }), row({ locked: ["c"] }));
+      expect(effective.values).toEqual({ a: 1 });
+      expect(effective.locked).toEqual(["c"]);
     });
   });
 });

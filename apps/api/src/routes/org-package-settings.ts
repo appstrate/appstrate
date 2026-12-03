@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The organization's own settings of a package, inherited by every space
- * (`services/package-settings.ts` states how they combine with a space's). Org-level like
+ * The organization's own settings of a package: default values every space inherits, a space
+ * using its own value where it sets one (`services/package-settings.ts`). Org-level like
  * `/api/org-integrations`: no `X-Space-Id`, which is why this is not under `/api/packages`, a
  * space-scoped family. A new router rather than more of `routes/packages.ts`, which is already
  * the largest route file.
@@ -19,32 +19,26 @@ import { db } from "@appstrate/db/client";
 import type { AppEnv } from "../types/index.ts";
 import { invalidRequest, notFound } from "../lib/errors.ts";
 import { getOrgScope } from "../lib/scope.ts";
-import {
-  packageAccessSpaces,
-  packageDetailSpaces,
-  readerDefinitionSelector,
-} from "../lib/package-access.ts";
+import { readerDefinitionSelector } from "../lib/package-access.ts";
 import { requireAnyPermission } from "../middleware/require-permission.ts";
 import { recordAuditFromContext, auditDiff } from "../services/audit.ts";
 import {
   findOrgSettingsPackage,
   getOrgPackageSettings,
-  listSpaceOverrides,
   updateOrgPackageSettings,
 } from "../services/org-package-settings.ts";
 import { settleGenerationConfig } from "../services/org-models.ts";
 import { getPackage } from "../services/package-catalog.ts";
 import { resolveAgentRunManifest } from "../services/agent-version-resolver.ts";
 import { validateInputSettings } from "../services/input-resolution.ts";
-import { dropLockedFieldsFromSchedules } from "../services/scheduler.ts";
 import type { PackageSettingValues } from "../services/package-settings.ts";
 
 /**
  * The body: the same field names the space's doors use for the same settings (`PATCH
  * /api/spaces/{id}/packages/…` for model and proxy, `PUT …/input-settings` for the inputs,
- * `PATCH /api/integrations/{id}/settings` for the lock). Merge semantics: absent leaves a setting
- * as stored, `null` clears a nullable one; `values` and `locked_fields` each replace their own
- * member whole.
+ * `PATCH /api/integrations/{id}/settings` for the lock on members' connections). Merge semantics:
+ * absent leaves a setting as stored, `null` clears a nullable one; `values` replaces the
+ * organization's input values whole.
  */
 export const orgPackageSettingsPatchSchema = z
   .object({
@@ -52,7 +46,6 @@ export const orgPackageSettingsPatchSchema = z
     generation_config: modelGenerationSettingsSchema.nullable().optional(),
     proxyId: z.string().nullable().optional(),
     values: z.record(z.string(), z.unknown()).optional(),
-    locked_fields: z.array(z.string().min(1)).optional(),
     block_user_connections: z.boolean().optional(),
   })
   .strict();
@@ -60,13 +53,7 @@ export const orgPackageSettingsPatchSchema = z
 type OrgPackageSettingsPatch = z.infer<typeof orgPackageSettingsPatchSchema>;
 
 /** The fields that only mean something for one package type: refused with a 400 on the other. */
-const AGENT_FIELDS = [
-  "modelId",
-  "generation_config",
-  "proxyId",
-  "values",
-  "locked_fields",
-] as const;
+const AGENT_FIELDS = ["modelId", "generation_config", "proxyId", "values"] as const;
 const INTEGRATION_FIELDS = ["block_user_connections"] as const;
 
 /** Who may configure the organization's settings of a package of this type; other types have none. */
@@ -104,20 +91,12 @@ function assertFieldsApply(type: PackageType, body: OrgPackageSettingsPatch): vo
   }
 }
 
-/** The one resource both verbs answer: the organization's own values and the spaces that override them. */
-async function respondSettings(
+/** The one resource both verbs answer: the organization's own settings. */
+function respondSettings(
   c: Context<AppEnv>,
   pkg: { id: string; type: PackageType },
   org: PackageSettingValues,
 ) {
-  const orgId = c.get("orgId");
-  const { read_space_ids: readable } = await packageDetailSpaces(
-    orgId,
-    pkg.id,
-    pkg.type,
-    await packageAccessSpaces(c),
-  );
-  const overrides = await listSpaceOverrides(orgId, pkg.id, org, readable);
   return c.json({
     object: "org_package_settings",
     packageId: pkg.id,
@@ -126,17 +105,7 @@ async function respondSettings(
     generation_config: org.generationConfig,
     proxyId: org.proxyId,
     values: org.values,
-    locked_fields: org.locked,
     block_user_connections: org.blockUserConnections,
-    overrides: overrides.map((o) => ({
-      spaceId: o.spaceId,
-      ...(o.modelId !== undefined ? { modelId: o.modelId } : {}),
-      ...(o.generationConfig !== undefined ? { generation_config: o.generationConfig } : {}),
-      ...(o.proxyId !== undefined ? { proxyId: o.proxyId } : {}),
-      ...(o.values !== undefined ? { values: o.values } : {}),
-      ...(o.locked !== undefined ? { locked_fields: o.locked } : {}),
-      ...(o.blockUserConnections ? { block_user_connections: true } : {}),
-    })),
   });
 }
 
@@ -179,38 +148,20 @@ export function createOrgPackageSettingsRouter() {
       inheritedModelId: null,
       param: "generation_config",
     });
-    const touchesInput = body.values !== undefined || body.locked_fields !== undefined;
-    const schema = pkg.type === "agent" && touchesInput ? await inputSchemaOf(orgId, pkg.id) : null;
+    const inputValues =
+      body.values !== undefined
+        ? validateInputSettings(await inputSchemaOf(orgId, pkg.id), body.values, [])
+        : undefined;
 
-    // Locking a field takes it out of every space's schedules in the same transaction: a schedule
-    // that froze it would otherwise fail `locked_input_field` at every fire.
-    const before = await db.transaction(async (tx) => {
-      const before = await updateOrgPackageSettings(tx, orgId, pkg.id, (stored) => {
-        const locked = body.locked_fields ?? stored.locked;
-        return {
-          modelId: body.modelId,
-          generationConfig,
-          proxyId: body.proxyId,
-          blockUserConnections: body.block_user_connections,
-          // Nothing but the organization's own values counts toward a lock here.
-          inputSettings: schema
-            ? {
-                values: validateInputSettings(schema, body.values ?? stored.values, locked),
-                locked,
-              }
-            : undefined,
-        };
-      });
-      if (schema) {
-        await dropLockedFieldsFromSchedules(
-          tx,
-          { orgId },
-          pkg.id,
-          body.locked_fields ?? before.locked,
-        );
-      }
-      return before;
-    });
+    const before = await db.transaction((tx) =>
+      updateOrgPackageSettings(tx, orgId, pkg.id, {
+        modelId: body.modelId,
+        generationConfig,
+        proxyId: body.proxyId,
+        blockUserConnections: body.block_user_connections,
+        inputValues,
+      }),
+    );
 
     const after = await getOrgPackageSettings(orgId, pkg.id);
     const diff = auditDiff({
@@ -218,7 +169,6 @@ export function createOrgPackageSettingsRouter() {
       generationConfig: [before.generationConfig, after.generationConfig],
       proxyId: [before.proxyId, after.proxyId],
       values: [before.values, after.values],
-      locked: [before.locked, after.locked],
       blockUserConnections: [before.blockUserConnections, after.blockUserConnections],
     });
     if (diff) {

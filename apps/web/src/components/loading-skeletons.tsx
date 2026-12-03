@@ -61,8 +61,6 @@ import {
   resolveIntegrationSettingsSection,
 } from "../lib/integration-settings-sections";
 import { useSpacesFor } from "../hooks/use-space-action";
-import { useSpaces } from "../hooks/use-spaces";
-import { overviewOffered } from "../lib/space-lists";
 import { CardGridSkeleton } from "./card-grid";
 import { FileTileSkeleton } from "./file-tile";
 import { ShellHeaderActions } from "./shell-header-slots";
@@ -243,19 +241,16 @@ function ListTabBlocks({
 }
 
 /**
- * Whether a package's open tab starts with a line naming where it is set: « Niveau »
- * (`SettingsLevelSelect`) over a section set at two levels (an agent's model, proxy and inputs, an
- * integration's Règles de connexion) wherever « Tous les espaces » is offered, in the mode or out
- * of it; otherwise, in the mode only, the space it is read in (`ConfigurationSpace`): the section
- * the page opens (its own resolver, from the reader's grants in any space, before the detail says
- * which spaces are the package's), when it asks a permission of its space: always for an agent's
- * setting set there, else when the working space refuses it; an integration's Connexions and its
- * Authentification. « Niveau » follows the mode being offered, not `settingsLevels(...).offered`,
- * which needs the package's spaces, unknown until its detail loads.
+ * Whether a package's open tab starts with a line naming the space it is read in
+ * (`ConfigurationSpace`), in « Tous les espaces » only: the section the page opens (its own
+ * resolver, from the reader's grants in any space, before the detail says which spaces are the
+ * package's), when it asks a permission of its space: always for an agent's setting set there,
+ * else when the working space refuses it; an integration's Authentification. An agent's model,
+ * proxy and inputs are the organization's in the mode and name no space; an integration's Règles
+ * de connexion open with the organization's rule.
  */
 function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
   const { on } = useOverviewMode();
-  const levelsOffered = overviewOffered(useSpaces().data);
   const { can } = usePermissions();
   const search = new URLSearchParams(useLocation().search);
   const configures = useSpacesFor({ permission: "agents:configure" }).offered;
@@ -280,7 +275,7 @@ function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
     const section = resolveAgentSettingsSection(search.get("agentSettings"), sectionGrants);
     const permission = SECTION_PERMISSION[section];
     if (!permission || !agentSectionVisible(section, sectionGrants)) return false;
-    if (isOrganizationLevelSection(section)) return levelsOffered;
+    if (isOrganizationLevelSection(section)) return false;
     return on && (isSpaceSetting(section) || !can(permission));
   }
   if (type !== "integration") return false;
@@ -290,8 +285,7 @@ function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
     isOwned: true,
     hasDefinition: true,
   });
-  if (section === "access") return levelsOffered;
-  return on && isIntegrationSpaceSection(section);
+  return on && section !== "access" && isIntegrationSpaceSection(section);
 }
 
 /**

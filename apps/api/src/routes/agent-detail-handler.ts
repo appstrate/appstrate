@@ -203,10 +203,12 @@ export async function buildAgentDetailDto(
   });
 
   // The effective settings (`services/package-settings.ts`) feed the launch form; the space's own
-  // document is what its editor writes, the organization's what it inherits.
+  // document is what its editor writes, the organization's default values what it inherits.
   const settings = await getSpacePackageSettings({ orgId, spaceId }, agent.id);
+  const shownValues = (values: Record<string, unknown>) =>
+    summaryOnly ? withoutLockedFields(values, settings.locked) : values;
   const inputLayer = (layer: { values: Record<string, unknown>; locked: string[] }) => ({
-    values: summaryOnly ? withoutLockedFields(layer.values, settings.locked) : layer.values,
+    values: shownValues(layer.values),
     locked_fields: layer.locked,
   });
 
@@ -259,10 +261,11 @@ export async function buildAgentDetailDto(
     definition,
     dependencies,
     // The agent's ONE parameter schema, plus the per-space layers the
-    // launch form needs: `values` are the EFFECTIVE stored defaults and
-    // `locked_fields` the fields frozen (not asked at launch, not
-    // overridable) — the organization's and the space's together. `own` is
-    // what the space's editor edits, `organization` what it inherits. The three members are always present — a manifest with no
+    // launch form needs: `values` are the EFFECTIVE stored defaults (per
+    // field the space's, else the organization's) and `locked_fields` the
+    // space's frozen fields (not asked at launch, not overridable). `own` is
+    // what the space's editor edits, `organization` the default values it
+    // inherits. These members are always present — a manifest with no
     // `input` section can still carry stored values from an earlier manifest.
     //
     // A summary read gets the locks but not the values behind them: a locked
@@ -275,7 +278,7 @@ export async function buildAgentDetailDto(
       ...(m.input ?? { schema: { type: "object", properties: {} } }),
       ...inputLayer(settings),
       own: inputLayer(settings.own),
-      organization: inputLayer(settings.org),
+      organization: { values: shownValues(settings.org.values) },
     },
     ...(m.output ? { output: m.output } : {}),
     running_runs: runningCount,

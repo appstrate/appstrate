@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A package page's skeleton draws the line its open section starts with: « Niveau » over a section
- * set at two levels wherever « Tous les espaces » is offered, the space line of a section set in a
- * space in the mode. The default section is the page's own (`resolveAgentSettingsSection`,
+ * A package page's skeleton draws the space line its open section starts with: a section set in a
+ * space, in the mode. A section set at two levels is the organization's in the mode and names no
+ * space. The default section is the page's own (`resolveAgentSettingsSection`,
  * `resolveIntegrationSettingsSection`), not a guess.
  */
 
@@ -18,7 +18,7 @@ const { PackageDetailSkeleton } = await import("../loading-skeletons.tsx");
 
 await i18nReady;
 
-/** `SpaceLineBlocks`' row: the space line, or « Niveau ». */
+/** `SpaceLineBlocks`' row: the space line. */
 const SPACE_LINE = "mb-6 flex min-h-8 items-center gap-2";
 
 function skeleton(
@@ -38,18 +38,8 @@ function skeleton(
 }
 
 describe("an agent's settings skeleton in « Tous les espaces »", () => {
-  it("draws « Niveau » for the model, the section opened for a reader who configures it", () => {
-    const html = skeleton("agent", ["agents:read", "agents:configure"], "/agents/@a/b#settings");
-    expect(html).toContain(SPACE_LINE);
-  });
-
-  it("draws none for a reader who configures it nowhere: the page opens the files", () => {
-    const html = skeleton("agent", ["agents:read"], "/agents/@a/b#settings");
-    expect(html).not.toContain(SPACE_LINE);
-  });
-
-  it("draws « Niveau » for the proxy and the inputs named in the address, in the mode or out of it", () => {
-    for (const section of ["proxy", "inputs"]) {
+  it("draws none for the model, proxy and inputs: the organization's in the mode, the space's out of it", () => {
+    for (const section of ["model", "proxy", "inputs"]) {
       for (const overview of [true, false]) {
         const html = skeleton(
           "agent",
@@ -57,17 +47,9 @@ describe("an agent's settings skeleton in « Tous les espaces »", () => {
           `/agents/@a/b?agentSettings=${section}#settings`,
           { overview },
         );
-        expect(html).toContain(SPACE_LINE);
+        expect(html).not.toContain(SPACE_LINE);
       }
     }
-  });
-
-  it("CONTROL: draws none for the model with a single space, where « Niveau » has nothing to offer", () => {
-    const html = skeleton("agent", ["agents:read", "agents:configure"], "/agents/@a/b#settings", {
-      overview: false,
-      spaces: 1,
-    });
-    expect(html).not.toContain(SPACE_LINE);
   });
 
   it("draws the line of a space-only setting named in the address, once a space grants it", () => {
@@ -96,7 +78,7 @@ describe("an integration's settings skeleton in « Tous les espaces »", () => {
     ).not.toContain(SPACE_LINE);
   });
 
-  it("draws « Niveau » for the access rules, in the mode or out of it", () => {
+  it("draws none for the access rules, which open with the organization's rule in the mode", () => {
     for (const overview of [true, false]) {
       expect(
         skeleton(
@@ -105,7 +87,7 @@ describe("an integration's settings skeleton in « Tous les espaces »", () => {
           "/integrations/@a/b?integrationSettings=access#settings",
           { overview },
         ),
-      ).toContain(SPACE_LINE);
+      ).not.toContain(SPACE_LINE);
     }
   });
 
