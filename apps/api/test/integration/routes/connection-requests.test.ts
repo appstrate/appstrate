@@ -9,7 +9,9 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { getTestApp } from "../../helpers/app.ts";
+import { isEmbeddedDb } from "@appstrate/db/client";
 import { truncateAll, db } from "../../helpers/db.ts";
+import { backendPid, waitsOn } from "../../helpers/pg-locks.ts";
 import {
   authHeaders,
   createTestContext,
@@ -611,6 +613,29 @@ describe("connection requests", () => {
     expect(res.status).toBe(204);
     expect(await db.select().from(connectionRequests)).toHaveLength(0);
     expect(await db.select().from(connectionRequestRecipients)).toHaveLength(0);
+    expect(await notices()).toHaveLength(0);
+  });
+
+  // PGlite runs one statement at a time, so only a real PostgreSQL can show the wait: the
+  // deletion holds the set's row lock in an open transaction, the creation must WAIT on it
+  // (`pg_locks`), then answer 404 and leave no request nor notice once the deletion commits.
+  // Read outside the transaction, the set would pass and the insert fail on its foreign key.
+  it.skipIf(isEmbeddedDb)("waits for a deletion of its scope set, then answers 404", async () => {
+    const locked = Promise.withResolvers<number>();
+    const released = Promise.withResolvers<void>();
+    const deletion = db.transaction(async (tx) => {
+      await tx.delete(integrationScopeSets).where(eq(integrationScopeSets.id, setId));
+      locked.resolve(await backendPid(tx));
+      await released.promise;
+    });
+    const pid = await locked.promise;
+    const creating = create({});
+    await waitsOn(pid);
+    released.resolve();
+    await deletion;
+
+    expect((await creating).status).toBe(404);
+    expect(await db.select().from(connectionRequests)).toHaveLength(0);
     expect(await notices()).toHaveLength(0);
   });
 

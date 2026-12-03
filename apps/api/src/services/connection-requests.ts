@@ -359,20 +359,6 @@ export async function createConnectionRequest(
   if (!manifest.auths?.[input.authKey]) {
     throw notFound(`Integration '${manifest.name}' has no auth '${input.authKey}'`);
   }
-  const [set] = await db
-    .select({ id: integrationScopeSets.id })
-    .from(integrationScopeSets)
-    .where(
-      and(
-        eq(integrationScopeSets.id, input.scopeSetId),
-        eq(integrationScopeSets.orgId, orgId),
-        eq(integrationScopeSets.packageId, input.packageId),
-        eq(integrationScopeSets.authKey, input.authKey),
-      ),
-    )
-    .limit(1);
-  if (!set) throw notFound("Scope set not found");
-
   // One refusal for a stranger, a non-member and a member who cannot connect: the body does not
   // tell who belongs to the organization.
   const holders = new Set(await listSpacePermissionHolders(spaceId, "integrations", "connect"));
@@ -389,6 +375,21 @@ export async function createConnectionRequest(
   }
 
   const requestId = await db.transaction(async (tx) => {
+    // Read under a share lock: a concurrent deletion of the set waits for this insert (and then
+    // cascades it) or has already happened (a 404 here, not a foreign-key failure).
+    const [set] = await tx
+      .select({ id: integrationScopeSets.id })
+      .from(integrationScopeSets)
+      .where(
+        and(
+          eq(integrationScopeSets.id, input.scopeSetId),
+          eq(integrationScopeSets.orgId, orgId),
+          eq(integrationScopeSets.packageId, input.packageId),
+          eq(integrationScopeSets.authKey, input.authKey),
+        ),
+      )
+      .for("share");
+    if (!set) throw notFound("Scope set not found");
     const [row] = await tx
       .insert(connectionRequests)
       .values({
@@ -415,22 +416,42 @@ export async function createConnectionRequest(
   return view.wire;
 }
 
-/** Notify the recipients a request still waits for; one already holding an unread notice gets none. */
+/**
+ * Notify the recipients a request still waits for; one already holding an unread notice gets none.
+ * The notices are written while the request row is share-locked: a request cancelled or cascaded
+ * away meanwhile gets none, and one deleted after waits for them and removes them with it.
+ */
 async function notifyPendingRecipients(scope: SpaceScope, view: RequestView): Promise<void> {
   const { wire } = view;
-  await insertUserNotifications("connection_requested", {
-    orgId: scope.orgId,
-    spaceId: scope.spaceId,
-    recipientUserIds: wire.recipients.filter((r) => r.status === "pending").map((r) => r.userId),
-    payload: {
-      packageId: wire.integration_package_id,
-      integration_name: view.integrationName,
-      request_id: wire.id,
-      auth_key: wire.auth_key,
-      scope_set_id: wire.scope_set.id,
-      scope_set_name: wire.scope_set.name,
-      requested_by_name: wire.created_by_name ?? "",
-    },
+  const recipientUserIds = wire.recipients
+    .filter((r) => r.status === "pending")
+    .map((r) => r.userId);
+  if (recipientUserIds.length === 0) return;
+  await db.transaction(async (tx) => {
+    const [held] = await tx
+      .select({ id: connectionRequests.id })
+      .from(connectionRequests)
+      .where(requestFilter(scope, wire.id))
+      .for("share");
+    if (!held) return;
+    await insertUserNotifications(
+      "connection_requested",
+      {
+        orgId: scope.orgId,
+        spaceId: scope.spaceId,
+        recipientUserIds,
+        payload: {
+          packageId: wire.integration_package_id,
+          integration_name: view.integrationName,
+          request_id: wire.id,
+          auth_key: wire.auth_key,
+          scope_set_id: wire.scope_set.id,
+          scope_set_name: wire.scope_set.name,
+          requested_by_name: wire.created_by_name ?? "",
+        },
+      },
+      tx,
+    );
   });
 }
 
