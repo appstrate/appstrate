@@ -613,7 +613,7 @@
   "credentials.oauth.pairingFailed": "La connexion n'a pas abouti : le compte n'a pas été enregistré. Générez une nouvelle commande pour réessayer.",
   "credentials.oauth.regenerateCommand": "Générer une nouvelle commande",
   "credentials.form.reconnectTitle": "Reconnecter « {{label}} »",
-  "credentials.oauth.cliStepNode": "Node.js 22 ou plus doit être installé sur cet ordinateur.",
+  "credentials.oauth.cliStepNode": "Node.js 22.19 ou plus récent doit être installé sur cet ordinateur : vérifiez avec <code>node -v</code>.",
   "credentials.oauth.cliStepBrowser": "Votre navigateur s'ouvre sur la page de connexion du fournisseur : connectez-vous et autorisez l'accès.",
   "credentials.oauth.cliStepKeepOpen": "Gardez le terminal ouvert jusqu'au message « Connected » : cette fenêtre se ferme alors toute seule.",
   "models.form.discoverButton": "Détecter les modèles",
