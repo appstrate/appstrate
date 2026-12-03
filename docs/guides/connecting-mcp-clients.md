@@ -323,10 +323,10 @@ skills to disk (`appstrate code sync`, `/appstrate:<skill>`) and also ships this
 MCP server, so with MCP skills on, every skill is listed once from the plugin's
 files and once from the server. Both are the same published bytes. Appstrate has
 no setting that hides one of them. In Claude Code, keep one copy by turning the
-server off in `/mcp` (this also removes its tools and agent prompts), by denying
-`Skill(mcp__<server>__*)` in its permission rules, or by setting the
-`disableDirectMcpSkills` managed setting; or stop syncing and rely on the native
-list. The sync stays for the surfaces MCP skills do not cover.
+server off in `/mcp` (this also removes its tools and agent prompts), or stop
+syncing and rely on the native list. An administrator can turn MCP skills off for
+the organization with the `disableDirectMcpSkills` managed setting. The sync stays for the surfaces MCP skills do not
+cover.
 
 ## The tool surface
 
