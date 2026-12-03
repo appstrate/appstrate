@@ -17,27 +17,20 @@ import { createPiOAuthModelBinding } from "../src/pi-chat/model-binding.ts";
 import { runPiChat } from "../src/pi-chat/engine.ts";
 import type { PiChatSession } from "../src/pi-chat/turn-control.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
+import { discoverResult, modernResult } from "./modern-mcp-wire.ts";
 
 const MCP_URL = "http://127.0.0.1:1/api/mcp/o/org_context";
 
 const mcpFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const req = new Request(input, init);
-  if (req.method === "GET") return new Response(null, { status: 405 });
-  if (req.method === "DELETE") return new Response(null, { status: 202 });
+  if (req.method !== "POST") return new Response(null, { status: 405 });
   const msg = (await req.json()) as { id?: unknown; method?: string };
   if (msg.id === undefined) return new Response(null, { status: 202 });
   const result =
-    msg.method === "initialize"
-      ? {
-          protocolVersion: "2025-06-18",
-          capabilities: { tools: {} },
-          serverInfo: { name: "stub-platform-mcp", version: "1.0.0" },
-        }
-      : msg.method === "tools/list"
-        ? { tools: [] }
-        : {};
-  const headers = msg.method === "initialize" ? { "mcp-session-id": "sess_context" } : undefined;
-  return Response.json({ jsonrpc: "2.0", id: msg.id, result }, { headers });
+    msg.method === "server/discover"
+      ? discoverResult({ capabilities: { tools: {} } })
+      : modernResult(msg.method, msg.method === "tools/list" ? { tools: [] } : {});
+  return Response.json({ jsonrpc: "2.0", id: msg.id, result });
 }) as typeof fetch;
 
 type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number };

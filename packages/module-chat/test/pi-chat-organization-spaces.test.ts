@@ -20,6 +20,7 @@ import { platformMcpUrl } from "../src/platform-mcp.ts";
 import { buildPlatformMcpTools, type TurnSpaces } from "../src/pi-chat/mcp-tools.ts";
 import { buildStructuredPiTurn, type PiHistoryModel } from "../src/pi-chat/structured-session.ts";
 import { streamedMessage, toolCallEvents } from "./pi-turn.ts";
+import { discoverResult, modernResult } from "./modern-mcp-wire.ts";
 
 /** Nothing listens here: a hop that escapes the injected fetch throws. */
 const ORIGIN = "http://127.0.0.1:1";
@@ -92,17 +93,10 @@ function transcript(searchKinds?: string[]) {
       if (req.method !== "POST") return new Response(null, { status: 405 });
       const msg = (await req.json()) as { id?: unknown; method?: string; params?: unknown };
       if (msg.id === undefined) return new Response(null, { status: 202 });
-      const reply = (result: unknown, extra?: Record<string, string>) =>
-        json({ jsonrpc: "2.0", id: msg.id, result }, extra);
-      if (msg.method === "initialize") {
-        return reply(
-          {
-            protocolVersion: "2025-06-18",
-            capabilities: { tools: {}, resources: {} },
-            serverInfo: { name: "stub", version: "1" },
-          },
-          { "mcp-session-id": "sess_org" },
-        );
+      const reply = (result: Record<string, unknown>) =>
+        json({ jsonrpc: "2.0", id: msg.id, result: modernResult(msg.method, result) });
+      if (msg.method === "server/discover") {
+        return reply(discoverResult({ capabilities: { tools: {}, resources: {} } }));
       }
       if (msg.method === "tools/list") {
         const spaceId = {
@@ -200,7 +194,11 @@ function transcript(searchKinds?: string[]) {
           return json({
             jsonrpc: "2.0",
             id: msg.id,
-            error: { code: -32002, message: "not found" },
+            error: {
+              code: -32602,
+              message: "not found",
+              data: { uri: (msg.params as { uri?: string }).uri },
+            },
           });
         }
         return reply({ contents: [{ uri: "x", mimeType: "text/plain", text: "body" }] });

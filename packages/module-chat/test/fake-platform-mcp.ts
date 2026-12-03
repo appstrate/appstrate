@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A stateless fake of the platform MCP server, answering one JSON-RPC message per request: the
+ * A 2026-07-28 fake of the platform MCP server, answering one JSON-RPC message per request: the
  * skills it lists (`skills/list`, drafts under the draft `_meta`) and serves (`resources/read`),
- * and the agent prompts (`prompts/list`, `prompts/get`). Any other method answers 202.
+ * and the agent prompts (`prompts/list`, `prompts/get`). Any other request is `-32601`.
  */
 
 import { createHash } from "node:crypto";
 import { SKILL_DEFINITION_META_KEY, type SkillEntry } from "@appstrate/core/skill-uri";
+import { discoverResult, modernResult } from "./modern-mcp-wire.ts";
 
 export interface FakeSkill {
   space: string;
@@ -96,17 +97,18 @@ export function fakePlatformMcp(
     await opts.onMethod?.(message.method, message.params, req);
     const reply = (body: Record<string, unknown>) =>
       Response.json({ jsonrpc: "2.0", id: message.id, ...body });
-    const result = (value: unknown) => reply({ result: value });
+    const result = (value: Record<string, unknown>) =>
+      reply({ result: modernResult(message.method, value) });
     switch (message.method) {
-      case "initialize":
-        return result({
-          protocolVersion: message.params?.protocolVersion,
-          capabilities: opts.capabilities ?? {
-            resources: {},
-            prompts: {},
-            extensions: { "io.modelcontextprotocol/skills": {} },
-          },
-          serverInfo: { name: "fake-platform", version: "1.0.0" },
+      case "server/discover":
+        return reply({
+          result: discoverResult({
+            capabilities: opts.capabilities ?? {
+              resources: {},
+              prompts: {},
+              extensions: { "io.modelcontextprotocol/skills": {} },
+            },
+          }),
         });
       case "tools/list":
         return result({ tools: [] });
@@ -122,7 +124,8 @@ export function fakePlatformMcp(
       case "resources/read": {
         const uri = message.params?.uri as string;
         const hit = served.find((candidate) => candidate.uri === uri);
-        if (!hit) return reply({ error: { code: -32002, message: "Resource not found" } });
+        if (!hit)
+          return reply({ error: { code: -32602, message: "Resource not found", data: { uri } } });
         return result({
           contents: [{ uri, mimeType: "text/markdown", text: hit.skill.text ?? "" }],
         });
@@ -144,12 +147,14 @@ export function fakePlatformMcp(
         });
       }
       case "prompts/get": {
-        const answer = opts.getPrompt?.(message.params ?? {}) as { error?: unknown } | undefined;
+        const { _meta: _envelope, ...params } = message.params ?? {};
+        const answer = opts.getPrompt?.(params) as { error?: unknown } | undefined;
         if (!answer) return reply({ error: { code: -32602, message: "Invalid prompt name" } });
         return answer.error ? reply({ error: answer.error }) : result(answer);
       }
       default:
-        return new Response(null, { status: 202 });
+        if (message.id === undefined) return new Response(null, { status: 202 });
+        return reply({ error: { code: -32601, message: "Method not found" } });
     }
   };
 }

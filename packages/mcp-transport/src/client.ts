@@ -92,8 +92,7 @@ export interface AppstrateMcpClientOptions {
 export interface McpHttpClientOptions extends AppstrateMcpClientOptions {
   /**
    * `auto` (default): negotiate the era. `legacy`: the `initialize` handshake, no probe, for a
-   * first-party server legacy by construction (the sidecar's `/mcp`), or one driven as 2025 on purpose
-   * (the chat's in-process loopback to the platform endpoint, which serves both revisions).
+   * first-party server legacy by construction (the sidecar's `/mcp`, the platform's run-tools server).
    */
   era?: "auto" | "legacy";
   /** Told of a tool excluded from `tools/list` for an invalid `x-mcp-header` (SEP-2243). */

@@ -10,6 +10,7 @@ import { chatCommandsSchema } from "../src/commands.ts";
 import type { ChatEnv } from "../src/prompt.ts";
 import type { ChatPlatformDeps } from "../src/platform-services.ts";
 import type { ReachableSpaceGrant } from "@appstrate/core/module";
+import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
 import { chatLoopbackStrategy } from "../src/loopback-auth.ts";
 import { reachableSpace } from "./reachable-space.ts";
 import {
@@ -56,8 +57,11 @@ function newSeen(): Seen {
     methods: [],
     onMethod: async (method, params, req) => {
       seen.methods.push(method);
-      if (method === "skills/list" && params?._meta) seen.methods.push("skills/list draft");
-      if (method !== "initialize") return;
+      const draft = (params?._meta as Record<string, unknown> | undefined)?.[
+        SKILL_DEFINITION_META_KEY
+      ];
+      if (method === "skills/list" && draft === "draft") seen.methods.push("skills/list draft");
+      if (method !== "server/discover") return;
       const auth = await chatLoopbackStrategy.authenticate({ headers: req.headers } as never);
       seen.spaceIds.push(auth?.spaceIds);
       seen.permissions.push([...(auth?.permissions ?? [])]);

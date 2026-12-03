@@ -28,6 +28,7 @@ import {
   platformMcpSurfaceKey,
 } from "../src/pi-chat/mcp-surface-cache.ts";
 import { reachableSpace } from "./reachable-space.ts";
+import { discoverResult, modernResult } from "./modern-mcp-wire.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
 
 const ORIGIN = "http://127.0.0.1:1";
@@ -55,9 +56,9 @@ function register(factories: Array<(pi: ExtensionAPI) => void>): RegisteredTool[
 
 /**
  * A platform MCP stub whose answer depends on the caller, like the real one:
- * the `x-surface` header names the tool it advertises. `failInitialize` makes
- * every `initialize` a 500 from then on; `initGate`, while set, holds every
- * `initialize` until it resolves.
+ * the `x-surface` header names the tool it advertises. `failConnect` makes
+ * every `server/discover` a 500 from then on; `connectGate`, while set, holds every
+ * `server/discover` until it resolves.
  */
 function mcpStub(
   imageBlocks?: Array<Record<string, unknown>>,
@@ -65,9 +66,9 @@ function mcpStub(
   structuredContent?: Record<string, unknown>,
 ) {
   const methods: string[] = [];
-  const state: { failInitialize: boolean; initGate: Promise<void> | null } = {
-    failInitialize: false,
-    initGate: null,
+  const state: { failConnect: boolean; connectGate: Promise<void> | null } = {
+    failConnect: false,
+    connectGate: null,
   };
   const json = (body: unknown, extra?: Record<string, string>) =>
     new Response(JSON.stringify(body), {
@@ -79,23 +80,23 @@ function mcpStub(
     const req = new Request(input, init);
     if (req.method !== "POST") {
       methods.push(req.method);
-      return new Response(null, { status: req.method === "DELETE" ? 202 : 405 });
+      return new Response(null, { status: 405 });
     }
     const msg = (await req.json()) as { id?: unknown; method?: string; params?: unknown };
     methods.push(msg.method ?? "?");
     if (!("id" in msg) || msg.id === undefined) return new Response(null, { status: 202 });
-    const reply = (result: unknown, extra?: Record<string, string>) =>
-      json({ jsonrpc: "2.0", id: msg.id, result }, extra);
+    const reply = (result: Record<string, unknown>) =>
+      json({ jsonrpc: "2.0", id: msg.id, result: modernResult(msg.method, result) });
     const surface = req.headers.get("x-surface") ?? "none";
-    if (msg.method === "initialize") {
-      if (state.initGate) await state.initGate;
-      if (state.failInitialize) return new Response("boom", { status: 500 });
-      return reply({
-        protocolVersion: "2025-06-18",
-        capabilities: { tools: {} },
-        serverInfo: { name: "stub-platform-mcp", version: "1.0.0" },
-        instructions: `Instructions for ${surface}.\n\n## Operation index\n## Agents\nlistAgents`,
-      });
+    if (msg.method === "server/discover") {
+      if (state.connectGate) await state.connectGate;
+      if (state.failConnect) return new Response("boom", { status: 500 });
+      return reply(
+        discoverResult({
+          capabilities: { tools: {} },
+          instructions: `Instructions for ${surface}.\n\n## Operation index\n## Agents\nlistAgents`,
+        }),
+      );
     }
     if (msg.method === "tools/list") {
       if (surface === "file-reader")
@@ -154,7 +155,7 @@ function mcpStub(
       return json({
         jsonrpc: "2.0",
         id: msg.id,
-        error: { code: -32002, message: "Resource not found" },
+        error: { code: -32602, message: "Resource not found", data: { uri } },
       });
     }
     if (msg.method === "skills/list") {
@@ -205,7 +206,11 @@ function mcpStub(
       const params = msg.params as { name: string };
       return reply({ content: [{ type: "text", text: JSON.stringify({ called: params.name }) }] });
     }
-    return reply({});
+    return json({
+      jsonrpc: "2.0",
+      id: msg.id,
+      error: { code: -32601, message: "Method not found" },
+    });
   }) as typeof fetch;
 
   return {
@@ -260,18 +265,18 @@ async function until(condition: () => boolean): Promise<void> {
   expect(condition()).toBe(true);
 }
 
-/** A cache hit whose lazy connect is held at `initialize` until `release()`. */
+/** A cache hit whose lazy connect is held at `server/discover` until `release()`. */
 async function wedgedHit(signal?: AbortSignal) {
   const stub = mcpStub();
   const key = surfaceKey(MCP_URL, uniquePermissions());
   await (await buildTurn(stub, "alpha", key)).close();
   stub.reset();
   let release!: () => void;
-  stub.state.initGate = new Promise((resolve) => (release = resolve));
+  stub.state.connectGate = new Promise((resolve) => (release = resolve));
   const turn = await buildTurn(stub, "alpha", key, signal);
   const [search] = register(turn.extensionFactories);
   const call = search!.execute("call_1", {});
-  await until(() => stub.count("initialize") === 1);
+  await until(() => stub.count("server/discover") === 1);
   return { stub, key, turn, search: search!, call, release };
 }
 
@@ -283,14 +288,14 @@ describe("platform MCP surface cache", () => {
     const first = await buildTurn(stub, "alpha", key);
     await first.close();
     expect(first.surfaceCached).toBe(false);
-    expect(stub.count("initialize")).toBe(1);
+    expect(stub.count("server/discover")).toBe(1);
     expect(stub.count("tools/list")).toBe(1);
 
     stub.reset();
     const second = await buildTurn(stub, "alpha", key);
     try {
       expect(second.surfaceCached).toBe(true);
-      // Nothing dispatched: no initialize, no initialized notification, no tools/list.
+      // Nothing dispatched: no server/discover, no tools/list.
       expect(stub.methods).toEqual([]);
       // The prompt the model gets is the same bytes, so the provider cache still hits.
       expect(second.instructions).toBe(first.instructions!);
@@ -327,11 +332,8 @@ describe("platform MCP surface cache", () => {
 
       expect(JSON.parse(a.content[0]!.text)).toEqual({ called: "search_alpha" });
       expect(JSON.parse(b.content[0]!.text)).toEqual({ called: "search_alpha" });
-      expect(stub.count("initialize")).toBe(1);
-      // Answered locally (`answerStatelessHopsLocally`): never dispatched.
-      expect(stub.count("notifications/initialized")).toBe(0);
-      expect(stub.count("tools/list")).toBe(0);
-      expect(stub.count("tools/call")).toBe(3);
+      // The lazy connect is one hop; a cache hit lists no tools.
+      expect(stub.methods).toEqual(["server/discover", "tools/call", "tools/call", "tools/call"]);
     } finally {
       await turn.close();
     }
@@ -350,7 +352,7 @@ describe("platform MCP surface cache", () => {
     try {
       // B's first turn is a miss: it handshakes and gets B's own descriptors.
       expect(b.surfaceCached).toBe(false);
-      expect(stub.count("initialize")).toBe(1);
+      expect(stub.count("server/discover")).toBe(1);
       expect(stub.count("tools/list")).toBe(1);
       expect(register(b.extensionFactories).map((t) => t.name)).toEqual([
         "search_beta",
@@ -416,7 +418,7 @@ describe("platform MCP surface cache", () => {
     const key = surfaceKey(MCP_URL, uniquePermissions());
     await (await buildTurn(stub, "alpha", key)).close();
 
-    stub.state.failInitialize = true;
+    stub.state.failConnect = true;
     stub.reset();
     const turn = await buildTurn(stub, "alpha", key);
     try {
@@ -424,7 +426,7 @@ describe("platform MCP surface cache", () => {
       await expect(search!.execute("call_1", {})).rejects.toThrow();
       // Not memoized: the next call tries again.
       await expect(search!.execute("call_2", {})).rejects.toThrow();
-      expect(stub.count("initialize")).toBe(2);
+      expect(stub.count("server/discover")).toBe(2);
     } finally {
       await turn.close();
     }
@@ -432,9 +434,9 @@ describe("platform MCP surface cache", () => {
     // The next turn re-handshakes eagerly — here, failing the turn as it always did.
     stub.reset();
     await expect(buildTurn(stub, "alpha", key)).rejects.toThrow();
-    expect(stub.count("initialize")).toBe(1);
+    expect(stub.count("server/discover")).toBe(1);
 
-    stub.state.failInitialize = false;
+    stub.state.failConnect = false;
     const healed = await buildTurn(stub, "alpha", key);
     expect(healed.surfaceCached).toBe(false);
     await healed.close();
@@ -469,7 +471,7 @@ describe("platform MCP surface cache", () => {
       // The shared connect was not taken down: the other call lands once it opens.
       release();
       expect(JSON.parse((await call).content[0]!.text)).toEqual({ called: "search_alpha" });
-      expect(stub.count("initialize")).toBe(1);
+      expect(stub.count("server/discover")).toBe(1);
       expect(stub.count("tools/call")).toBe(1);
     } finally {
       release();
@@ -505,7 +507,7 @@ describe("platform MCP surface cache", () => {
       expect(turn.surfaceCached).toBe(false);
       await turn.close();
     }
-    expect(stub.count("initialize")).toBe(2);
+    expect(stub.count("server/discover")).toBe(2);
     expect(stub.count("tools/list")).toBe(2);
   });
 });

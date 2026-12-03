@@ -309,12 +309,12 @@ type BuildPlatformMcpToolsOptions = {
   turnBudget: PiTurnBudget;
   /**
    * Transport for every platform hop the tool layer makes. Production passes the
-   * platform's in-process dispatch, so the MCP handshake (`initialize` / `tools/list`,
-   * no era probe: the chat drives the platform endpoint as 2025, in-process)
+   * platform's in-process dispatch, so the MCP connect (the client negotiates the era like any
+   * other; the platform endpoint answers 2026-07-28: `server/discover`, then `tools/list`)
    * AND each `run_and_wait`'s launch
    * POST + poll loop re-enter the Hono app directly instead of opening real
    * loopback TCP connections to this same process. `run_and_wait` is the heavier
-   * half by far — the handshake is at most two hops per turn, a single run is one
+   * half by far — the connect is at most two hops per turn, a single run is one
    * launch plus a poll per ~55 s of wait. Auth and RBAC still run on every hop —
    * `dispatch` goes through the full pipeline — so this trades sockets for
    * latency, not safety.
@@ -364,31 +364,6 @@ export function withTurnBudgetNote(result: PiToolResult, budget: PiTurnBudget): 
 }
 
 /**
- * The stateless MCP server answers these one way: `notifications/initialized` → 202 (its
- * transport's reply to any request-free POST; no `oninitialized`), SSE `GET` → 405.
- */
-function answerStatelessHopsLocally(next: typeof fetch): typeof fetch {
-  return (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const method = init?.method?.toUpperCase();
-    if (method === "GET") {
-      return new Response(null, { status: 405, headers: { Allow: "POST" } });
-    }
-    const body = init?.body;
-    if (
-      method === "POST" &&
-      typeof body === "string" &&
-      body.includes('"notifications/initialized"')
-    ) {
-      const msg = JSON.parse(body) as { id?: unknown; method?: unknown };
-      if (msg.method === "notifications/initialized" && msg.id === undefined) {
-        return new Response(null, { status: 202 });
-      }
-    }
-    return next(input, init);
-  }) as typeof fetch;
-}
-
-/**
  * Open the platform MCP client, discover its tools, and build one Pi extension
  * factory per tool. Caller owns the returned `close()` (call it in the turn's
  * finally). Throws if the MCP handshake or tool listing fails — the chat's whole
@@ -401,18 +376,15 @@ function answerStatelessHopsLocally(next: typeof fetch): typeof fetch {
 export function connectPlatformMcp(opts: {
   url: string;
   headers: Record<string, string>;
-  /** Cancels the connect: `initialize` re-enters this process and can wedge. */
+  /** Cancels the connect: its `server/discover` re-enters this process and can wedge. */
   signal?: AbortSignal;
   fetch?: typeof fetch;
 }): Promise<AppstrateMcpClient> {
   return createMcpHttpClient(opts.url, {
     clientInfo: { name: "appstrate-chat-pi", version: "1.0" },
-    // The platform endpoint serves both revisions; the chat pins 2025: no era probe, and
-    // `answerStatelessHopsLocally` answers the 2025 `notifications/initialized` and the SSE GET itself.
-    era: "legacy",
     extraHeaders: opts.headers,
     ...(opts.signal ? { signal: opts.signal } : {}),
-    fetch: answerStatelessHopsLocally(opts.fetch ?? fetch),
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
   });
 }
 

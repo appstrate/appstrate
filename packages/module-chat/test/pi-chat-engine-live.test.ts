@@ -43,6 +43,7 @@ import { loadPiCodingAgentSdk } from "@appstrate/runner-pi";
 import { getPiModel, piModelDialect } from "@appstrate/runner-pi/pi-model";
 import type { OrgModel } from "../src/llm.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
+import { discoverResult, modernResult } from "./modern-mcp-wire.ts";
 
 const ANSWER = "Bonjour le monde";
 
@@ -60,13 +61,12 @@ interface Capture {
 }
 
 /**
- * Minimal Streamable-HTTP MCP server: answers `initialize` and `tools/list`
- * (empty). A GET returns 405 so the client's best-effort inbound SSE probe is a
- * clean no-op. The engine THROWS if this handshake fails, so it is not optional
+ * Minimal 2026-07-28 MCP server: answers `server/discover` and `tools/list`
+ * (empty). The engine THROWS if this handshake fails, so it is not optional
  * — this is the supported "module present, zero tools" shape.
  */
 /**
- * When set, the stub blocks on this before answering `initialize`. Lets a test
+ * When set, the stub blocks on this before answering `server/discover`. Lets a test
  * prove the UI stream opens BEFORE the handshake: if the `start` chunk were
  * still written after it, reading the first chunk would deadlock rather than
  * return, and the test times out instead of passing for the wrong reason.
@@ -78,7 +78,7 @@ interface Capture {
 // hang every later turn in this file at 30 s apiece, burying the one real
 // failure under a cascade. Harmless today only because that test happens to be
 // last in the describe.
-let mcpInitGate: Promise<void> | null = null;
+let mcpConnectGate: Promise<void> | null = null;
 
 /** What the stub's handshake advertises (reset in `afterEach`), and how often it ran. */
 interface StubSurface {
@@ -89,31 +89,24 @@ interface StubSurface {
 }
 const EMPTY_SURFACE: StubSurface = { tools: [] };
 let mcpSurface: StubSurface = EMPTY_SURFACE;
-let mcpInitializes = 0;
+let mcpConnects = 0;
 /** `tools/call` requests the stub answered. Reset in `afterEach`. */
 let mcpToolCalls = 0;
 
 async function mcpResponse(req: Request): Promise<Response> {
-  if (req.method === "GET") return new Response(null, { status: 405 });
-  if (req.method === "DELETE") return new Response(null, { status: 202 });
+  if (req.method !== "POST") return new Response(null, { status: 405 });
   const msg = (await req.json()) as { id?: unknown; method?: string };
   if (!("id" in msg) || msg.id === undefined) return new Response(null, { status: 202 });
-  const json = (result: unknown, extra?: Record<string, string>) =>
-    new Response(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }), {
-      status: 200,
-      headers: { "content-type": "application/json", ...extra },
-    });
-  if (msg.method === "initialize") {
-    mcpInitializes++;
-    if (mcpInitGate) await mcpInitGate;
+  const json = (result: Record<string, unknown>) =>
+    Response.json({ jsonrpc: "2.0", id: msg.id, result: modernResult(msg.method, result) });
+  if (msg.method === "server/discover") {
+    mcpConnects++;
+    if (mcpConnectGate) await mcpConnectGate;
     return json(
-      {
-        protocolVersion: "2025-06-18",
+      discoverResult({
         capabilities: { tools: {} },
-        serverInfo: { name: "stub-platform-mcp", version: "1.0.0" },
         ...(mcpSurface.instructions ? { instructions: mcpSurface.instructions } : {}),
-      },
-      { "mcp-session-id": "sess_engine_live" },
+      }),
     );
   }
   if (msg.method === "tools/list") return json({ tools: mcpSurface.tools });
@@ -121,7 +114,7 @@ async function mcpResponse(req: Request): Promise<Response> {
     mcpToolCalls++;
     return json(
       capture.bodies.length === mcpSurface.call.steps
-        ? mcpSurface.call.result
+        ? (mcpSurface.call.result as Record<string, unknown>)
         : { content: [{ type: "text", text: "Document not ready yet." }] },
     );
   }
@@ -242,7 +235,7 @@ const capture: Capture = { authHeaders: [], bodies: [] };
  * request going away distinguishes "the Pi loop was stopped" from "the Pi loop
  * is still running with nobody listening".
  *
- * Module-level and reset in `afterEach`, for the same reason `mcpInitGate` is:
+ * Module-level and reset in `afterEach`, for the same reason `mcpConnectGate` is:
  * a parked request left armed would hang every later turn in this file.
  */
 let providerPark: {
@@ -394,7 +387,7 @@ const ORIGIN = `http://127.0.0.1:${server.port}`;
 
 afterAll(() => server.stop(true));
 afterEach(() => {
-  mcpInitGate = null;
+  mcpConnectGate = null;
   providerPark = null;
   providerRefusal = null;
   providerStreamFailure = null;
@@ -1599,7 +1592,7 @@ describe("runPiChat against a stub provider", () => {
     // construction — as it was before — the read below could not return, and
     // this test would time out rather than pass.
     let releaseHandshake!: () => void;
-    mcpInitGate = new Promise<void>((resolve) => {
+    mcpConnectGate = new Promise<void>((resolve) => {
       releaseHandshake = resolve;
     });
 
@@ -1661,7 +1654,7 @@ describe("runPiChat against a stub provider", () => {
         /* drain */
       }
     } finally {
-      mcpInitGate = null;
+      mcpConnectGate = null;
       releaseHandshake();
       slot!.release();
     }
@@ -1670,7 +1663,7 @@ describe("runPiChat against a stub provider", () => {
   it("releases the slot when a WEDGED platform-MCP handshake is stopped", async () => {
     // The turn's whole CONSTRUCTION phase used to observe nothing: `turnAbort`
     // got its first listener only just before the prompt, ~180 lines after the
-    // handshake. A platform MCP that never answers `initialize` (a DB pool
+    // handshake. A platform MCP that never answers `server/discover` (a DB pool
     // exhausted by concurrent runs, a module hook that never settles) therefore
     // parked `execute` forever — `createUIMessageStream` never closed,
     // `releaseOnClose` never ran, and this slot was held for the life of the
@@ -1682,7 +1675,7 @@ describe("runPiChat against a stub provider", () => {
     // fail, it hangs (for the MCP SDK's 60 s default request timeout, which was
     // the only bound that existed).
     let releaseHandshake!: () => void;
-    mcpInitGate = new Promise<void>((resolve) => {
+    mcpConnectGate = new Promise<void>((resolve) => {
       releaseHandshake = resolve;
     });
 
@@ -1745,7 +1738,7 @@ describe("runPiChat against a stub provider", () => {
       }
       expect(chunks.map((c) => c.type)).toEqual(["start", "finish"]);
     } finally {
-      mcpInitGate = null;
+      mcpConnectGate = null;
       releaseHandshake();
       slot!.release();
     }
@@ -1887,12 +1880,12 @@ describe("runPiChat against a stub provider", () => {
     };
     const turn = { surfaceKey: `engine-live:${crypto.randomUUID()}` };
     capture.bodies.length = 0;
-    mcpInitializes = 0;
+    mcpConnects = 0;
 
     await runTurn(() => "bearer-miss", undefined, undefined, turn);
     await runTurn(() => "bearer-hit", undefined, undefined, turn);
 
-    expect(mcpInitializes).toBe(1);
+    expect(mcpConnects).toBe(1);
     expect(capture.bodies).toHaveLength(2);
     expect(capture.bodies[0]).toContain("Stub platform instructions.");
     expect(capture.bodies[0]).toContain("Search the stub's operations.");

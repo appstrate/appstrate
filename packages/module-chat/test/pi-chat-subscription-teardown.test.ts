@@ -33,6 +33,7 @@ import { runPiChat, type PiChatInput } from "../src/pi-chat/engine.ts";
 import type { PiChatSession } from "../src/pi-chat/turn-control.ts";
 import type { OrgModel } from "../src/llm.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
+import { discoverResult, modernResult } from "./modern-mcp-wire.ts";
 
 const ORGANIZATION = inertTurnSpaces();
 
@@ -60,35 +61,21 @@ const WIND_DOWN_GRACE_MS = 100;
  *
  * The SDK's Streamable-HTTP transport hands every POST the signal of its own
  * `AbortController` and aborts it in `close()` — the one externally visible
- * trace of the client being closed, since the standalone SSE GET that used to
- * show it is answered locally now (`answerStatelessHopsLocally`).
+ * trace of the client being closed: a 2026-07-28 client opens no standalone stream.
  */
 function mcpTransport() {
   const postSignals: AbortSignal[] = [];
   const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init);
     if (req.method === "POST" && init?.signal) postSignals.push(init.signal);
-    if (req.method === "GET") return new Response(null, { status: 405 });
-    if (req.method === "DELETE") return new Response(null, { status: 202 });
+    if (req.method !== "POST") return new Response(null, { status: 405 });
     const msg = (await req.json()) as { id?: unknown; method?: string };
     if (!("id" in msg) || msg.id === undefined) return new Response(null, { status: 202 });
-    const reply = (result: unknown, extra?: Record<string, string>) =>
-      new Response(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }), {
-        status: 200,
-        headers: { "content-type": "application/json", ...extra },
-      });
-    if (msg.method === "initialize") {
-      return reply(
-        {
-          protocolVersion: "2025-06-18",
-          capabilities: { tools: {} },
-          serverInfo: { name: "stub-platform-mcp", version: "1.0.0" },
-        },
-        { "mcp-session-id": "sess_teardown" },
-      );
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id: msg.id, result });
+    if (msg.method === "server/discover") {
+      return reply(discoverResult({ capabilities: { tools: {} } }));
     }
-    if (msg.method === "tools/list") return reply({ tools: [] });
-    return reply({});
+    return reply(modernResult(msg.method, msg.method === "tools/list" ? { tools: [] } : {}));
   }) as typeof fetch;
   return {
     fetch: impl,
