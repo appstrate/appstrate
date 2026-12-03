@@ -64,6 +64,7 @@ import { callerGrants, turnUsesDrafts } from "./turn-permissions.ts";
 import type { ChatEnv } from "./prompt.ts";
 import { stopStream } from "./stop-registry.ts";
 import { clearActiveStream, getResumableContext, STALE_MARKER_MIN_AGE_MS } from "./resumable.ts";
+import { withSseKeepAlive } from "./sse-keep-alive.ts";
 import { mintSessionId } from "./session-id.ts";
 import { notifySessionUpdate } from "./realtime.ts";
 import { listSessionIntegrations } from "./session-integrations.ts";
@@ -673,7 +674,8 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
         });
         return c.body(null, 204);
       }
-      return new Response(stream, { headers: UI_MESSAGE_STREAM_HEADERS });
+      // A resumed reader waits through the same silences as the connected one.
+      return new Response(withSseKeepAlive(stream), { headers: UI_MESSAGE_STREAM_HEADERS });
     },
 
     // POST …/sessions/:id/stop — explicit stop (≠ disconnect): abort the

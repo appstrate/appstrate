@@ -1029,6 +1029,7 @@ export const mePaths = {
                   space: [
                     "connections",
                     "connectable_integrations",
+                    "unauthenticated_integrations",
                     "recent_runs",
                     "agents",
                     "skills",
@@ -1086,6 +1087,68 @@ export const mePaths = {
                       "`needs_reconnection`. Empty unless the caller holds `integrations:read` and " +
                       "`integrations:connect`; one whose member connections the space blocks is " +
                       "listed only under `integrations:configure`.",
+                  ),
+                  unauthenticated_integrations: cappedList(
+                    {
+                      type: "object",
+                      required: ["integration_package_id", "name", "published"],
+                      properties: {
+                        integration_package_id: { type: "string" },
+                        name: { type: "string" },
+                        published: {
+                          type: "boolean",
+                          description:
+                            "False: the integration has no published version, so only a run of a " +
+                            "draft reaches it and none of its tools is called outside a run.",
+                        },
+                        version: {
+                          type: "string",
+                          description:
+                            "The version of the manifest that governs it: the published one, the " +
+                            "draft's while none is published.",
+                        },
+                        default_tools: {
+                          description:
+                            "AFPS §4.4 `default_tools`: what an agent inherits without a `tools` selection.",
+                          oneOf: [
+                            { type: "array", items: { type: "string" } },
+                            { type: "string", enum: ["*"] },
+                          ],
+                        },
+                        tools: {
+                          type: "object",
+                          description:
+                            "A remote integration only: its tools as the space's approvals and " +
+                            "blocks judge the last stored listing of its server. Read from what " +
+                            "is stored: its server is not contacted, so one that stopped " +
+                            "answering since still shows its last counts.",
+                          required: ["available", "pending_approval", "listed_at"],
+                          properties: {
+                            available: {
+                              type: "integer",
+                              description: "Tools offered in this space.",
+                            },
+                            pending_approval: {
+                              type: "integer",
+                              description:
+                                "Tools its server lists that are not offered until someone who " +
+                                "configures the space's integrations approves them.",
+                            },
+                            listed_at: {
+                              type: ["string", "null"],
+                              format: "date-time",
+                              description:
+                                "When its server was last listed; null when it never was, the " +
+                                "counts then covering the declared tools alone.",
+                            },
+                          },
+                        },
+                      },
+                    },
+                    "The integrations active in the current space that declare no authentication " +
+                      "(AFPS §7.2), sorted by id, the runtime-bound ones left out. They bind no " +
+                      "connection, so `connections` and `connectable_integrations` never name " +
+                      "them. Empty unless the caller holds `integrations:read`.",
                   ),
                   recent_runs: {
                     type: "array",
@@ -1332,6 +1395,18 @@ export const mePaths = {
                 ],
                 connectable_integrations: {
                   data: ["@appstrate/slack"],
+                  truncated: false,
+                  total: 1,
+                },
+                unauthenticated_integrations: {
+                  data: [
+                    {
+                      integration_package_id: "@acme/public-docs",
+                      name: "Public docs",
+                      published: true,
+                      version: "1.0.0",
+                    },
+                  ],
                   truncated: false,
                   total: 1,
                 },

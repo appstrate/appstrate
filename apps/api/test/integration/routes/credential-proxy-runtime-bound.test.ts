@@ -94,6 +94,9 @@ describe("a runtime-bound integration outside a run", () => {
         unlisted: [],
         truncated_catalogs: [],
         uncached: [],
+        unreachable: [],
+        pending_approval: [],
+        unpublished: [],
       });
     }
     await expectServerUntouched();
