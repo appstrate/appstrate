@@ -81,8 +81,11 @@ app.post("/mcp", async (c) => {
 });
 ```
 
-The platform's MCP router and the sidecar (`runtime-pi/sidecar/mcp.ts`) both
-serve POSTs this way. A tool handler reports progress without risking its
+The sidecar (`runtime-pi/sidecar/mcp.ts`) and the platform's run-tools server
+(`apps/api/src/services/run-tools-mcp.ts`) serve POSTs this way, on the 2025 era
+only. The platform's MCP module router serves both eras: 2025 requests this way
+(`serveAuthenticatedStatelessPost`), 2026-07-28 ones on the v2 SDK's
+`createMcpHandler`, both from one `createMcpSurface`. A tool handler reports progress without risking its
 result with `notifyDetached(extra, notification, onError)`, and a client
 requests it per call with `callTool(args, { onProgress })` — which also turns
 the call's timeout into an idle timeout.
@@ -94,6 +97,12 @@ the call's timeout into an idle timeout.
 Builds an SDK `Server` with `tools/list` + `tools/call` handlers wired to
 the supplied registry. Validates each descriptor (non-empty name, valid
 character set, `inputSchema.type === "object"`) and rejects duplicates.
+
+### `createMcpSurface(tools, options)`
+
+The SDK-neutral half of `createMcpServer`: the capabilities, instructions and
+method handlers it binds (descriptors validated, duplicates rejected), for a
+server built on another SDK to bind the same.
 
 ### `createInProcessPair(tools, options?)`
 
@@ -122,7 +131,8 @@ picks a **protocol era**; other documents link here rather than restate it.
 - **Legacy verdict cache**: an endpoint (origin and path, without query or
   fragment) found legacy, by the probe or by that fallback, is remembered for
   15 minutes. Its next connects skip the probe; another path on the same host
-  is probed on its own, since one host can serve both eras.
+  is probed on its own, since one host can serve both eras. The key ignores the
+  query, so servers told apart only by a query share a verdict.
   The verdict is never renewed by those connects, so a server that upgrades is
   re-probed when it expires. A remembered endpoint that refuses `initialize`
   with a 4xx other than 401/403 is re-probed at once; an outage (refused

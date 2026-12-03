@@ -27,14 +27,15 @@ browser) and **browser OAuth** (CIMD / DCR, zero manual client registration).
 ## Protocol revisions
 
 The endpoint answers two MCP revisions at the same URL: 2026-07-28 (stateless,
-`server/discover`) and the 2025 `initialize` handshake. Routing is by the
-per-request protocol version: a request that names none is a 2025 request. One
-that claims 2026-07-28 but names an unsupported version is refused (`-32022`),
-as is one with the 2026 `MCP-Protocol-Version` header but no `_meta` envelope
-(`-32602`): a malformed or unsupported 2026-era request is refused, not
-downgraded to 2025. On 2026-07-28, the results that carry cache attributes
-(`server/discover`, the lists, `skills/get`, `resources/read`) carry `ttlMs: 0`
-and `cacheScope: "private"`: the catalog is per caller and nothing announces a
+`server/discover`) and the 2025 `initialize` handshake. Routing keys on the
+stateless-era `_meta` envelope or a 2026-era `MCP-Protocol-Version` header: a
+request with neither is a 2025 request, even if it names a 2025 version in that
+header. A request that carries the `_meta` envelope but names a version the
+endpoint does not serve is refused (`-32022`), as is one with the 2026 header
+but no envelope (`-32602`): a malformed or unsupported 2026-era request is
+refused, not downgraded to 2025. On 2026-07-28, the results that carry cache
+attributes (`server/discover`, the lists, `skills/get`, `resources/read`) carry
+`ttlMs: 0` and `cacheScope: "private"`: the catalog is per caller and nothing announces a
 change, so a client must not reuse or share it. The 2025 results carry no cache
 attributes.
 
@@ -135,8 +136,10 @@ What happens under the hood:
 > a space by its id: `granted_in` in results, and the bracketed ids in the
 > operation index (`createAgent [spc_…]`). Names appear in prose only, such as
 > `Available in: …` on a tool. A `resources/read` of an `appfile://` link needs
-> no argument: the file's own space is used. A file you cannot reach is the
-> JSON-RPC error `-32002` (resource not found), a malformed URI `-32602`.
+> no argument: the file's own space is used. A file you cannot reach is, on
+> the 2025 revision, the JSON-RPC error `-32002` (resource not found) and, on
+> 2026-07-28, `-32602` with `data.uri`, as each revision specifies; a malformed
+> URI is `-32602`.
 >
 > A refused tool call is a tool result with `isError: true` whose text is JSON
 > `{ code, error, … }`, not a JSON-RPC error. `missing_argument`,
@@ -324,11 +327,12 @@ has the current conditions.
 skills to disk (`appstrate code sync`, `/appstrate:<skill>`) and also ships this
 MCP server, so with MCP skills on, every skill is listed once from the plugin's
 files and once from the server. Both are the same published bytes. Appstrate has
-no setting that hides one of them. In Claude Code, keep one copy by turning the
-server off in `/mcp` (this also removes its tools and agent prompts), or stop
-syncing and rely on the native list. An administrator can turn MCP skills off for
-the organization with the `disableDirectMcpSkills` managed setting. The sync stays
-for the surfaces MCP skills do not cover.
+no setting that hides one of them. In Claude Code, turn the plugin's server off in
+`/mcp` (this also removes its tools and the `run-<agent>` commands), or drop the
+plugin and add the server by hand with `claude mcp add` (native skills only, no
+synced files). An administrator can turn MCP skills off for the organization
+with the `disableDirectMcpSkills` managed setting. The sync stays for the
+surfaces MCP skills do not cover.
 
 ## The tool surface
 
