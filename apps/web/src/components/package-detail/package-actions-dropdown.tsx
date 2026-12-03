@@ -16,11 +16,11 @@ const GROUP_LABELS: Record<PackageMenuGroup, string> = {
 };
 
 export function PackageActionsDropdown(props: PackageActionsDropdownProps) {
-  const { sections, dialogs } = usePackageActions(props);
+  const { primary, sections, dialogs } = usePackageActions(props);
   const { t } = useTranslation("agents");
   return (
     <>
-      <PageActionsMenu contentClassName={props.agent ? "min-w-64" : undefined}>
+      <PageActionsMenu primary={primary} contentClassName={props.agent ? "min-w-64" : undefined}>
         {sections.map(({ group, entries: items }, index) => (
           <Fragment key={group}>
             {index > 0 && <DropdownMenuSeparator />}

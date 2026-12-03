@@ -112,7 +112,7 @@ export function SchedulesListPage() {
         title={t("common:nav.schedules")}
         variant="collection"
         breadcrumbs={[{ label: t("common:nav.schedules") }]}
-        actions={<PageActionsMenu actions={[createAction]} />}
+        actions={<PageActionsMenu primary={createAction} />}
       />
 
       <ListToolbar

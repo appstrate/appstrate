@@ -68,6 +68,7 @@ import { ConnectionRequestInvites } from "../components/integration-detail/conne
 import { ConnectionRequestsSection } from "../components/integration-detail/connection-requests-section";
 import { DefaultConnectionLine } from "../components/integration-detail/default-connection-section";
 import { IntegrationActivateButton } from "../components/integration-detail/integration-activate-button";
+import { IntegrationAddConnectionButton } from "../components/integration-detail/integration-add-connection-button";
 import { ConfigurationSpace } from "../components/configuration-space";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { usePermissions, useHomeSpaceName } from "../hooks/use-permissions";
@@ -550,7 +551,16 @@ export function IntegrationDetailPage() {
         }
         actions={
           <>
-            <IntegrationActivateButton packageId={packageId} activeHere={active} />
+            {/* One primary deed: add a connection where the integration is active, else switch it on. */}
+            {connectionsFromWorkingSpace && active ? (
+              <IntegrationAddConnectionButton
+                packageId={packageId}
+                detail={detail}
+                onConfigure={openAuthentication}
+              />
+            ) : (
+              <IntegrationActivateButton packageId={packageId} activeHere={active} />
+            )}
             {pkgLoading ? (
               <Skeleton className="size-8 rounded-md" />
             ) : (
@@ -602,7 +612,7 @@ export function IntegrationDetailPage() {
 
       {/* One connected-accounts table, with each row retaining its auth context. */}
       <DetailTabPanel value="connections">
-        {/* A request waiting for the caller opens the connect dialog the table's « Ajouter » owns. */}
+        {/* A request waiting for the caller opens the connect dialog the header's « Ajouter » owns. */}
         {connectionsFromWorkingSpace && active && (
           <ConnectionRequestInvites packageId={packageId} />
         )}
@@ -617,13 +627,7 @@ export function IntegrationDetailPage() {
         ) : connectionSources.every((source) => source.detail.auths.length === 0) ? (
           <p className="text-muted-foreground text-sm">{t("integration.auth.none")}</p>
         ) : (
-          <ConnectionsTable
-            packageId={packageId}
-            sources={connectionSources}
-            spanning={overview}
-            addIn={connectionsFromWorkingSpace && active ? { detail, canConfigure } : undefined}
-            onConfigure={openAuthentication}
-          />
+          <ConnectionsTable packageId={packageId} sources={connectionSources} spanning={overview} />
         )}
         {/* With one space selected, the account a call naming none uses there; its default and
             exceptions are set in Paramètres › Règles de connexion. */}

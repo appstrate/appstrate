@@ -318,7 +318,11 @@ export function usePackageActions({
       onSelect: () => askConfirm(null),
     },
   ];
-  const sections = menuSections(entries);
+  // A skill's or a tool's one header deed is switching it on here: an agent's is « Lancer », an
+  // integration's its own header button.
+  const primary =
+    !agent && type !== "integration" ? entries.find((entry) => entry.id === "activate") : undefined;
+  const sections = menuSections(entries.filter((entry) => entry !== primary));
   const deactivatingLabel = deactivating ? (spaceLabelOf(deactivating) ?? deactivating) : "";
 
   const dialogs = (
@@ -400,5 +404,5 @@ export function usePackageActions({
     </>
   );
 
-  return { sections, dialogs };
+  return { primary, sections, dialogs };
 }
