@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { DropdownMenuItem } from "@appstrate/ui/components/dropdown-menu";
+import { LibraryBig, Plus } from "lucide-react";
 import { PageActionsMenu } from "../page-actions-menu.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { render } from "../../test/render.tsx";
@@ -28,5 +29,51 @@ describe("PageActionsMenu", () => {
     expect(html.match(/data-page-actions-trigger/g)).toHaveLength(1);
     expect(html).toContain("disabled");
     expect(html).toContain("Actions");
+  });
+
+  it("draws the primary deed as a button, apart from the menu of the rest", () => {
+    const html = render(
+      <PageActionsMenu
+        primary={{ id: "catalogue", label: "Catalogue", icon: LibraryBig, to: "/catalogue" }}
+        actions={[{ id: "create", label: "Créer", icon: Plus, onSelect: () => {} }]}
+      />,
+    );
+
+    expect(html).toMatch(/<a[^>]*data-page-action="catalogue"/);
+    expect(html).toContain('href="/catalogue"');
+    expect(html.match(/data-page-actions-trigger/g)).toHaveLength(1);
+    // The menu's entries render only once it opens.
+    expect(html).not.toContain('data-page-action="create"');
+  });
+
+  it("draws no trigger when the primary deed was the only one", () => {
+    const html = render(
+      <PageActionsMenu
+        primary={{ id: "create", label: "Créer", icon: Plus, onSelect: () => {} }}
+        actions={[{ id: "hidden", label: "Caché", icon: Plus, hidden: true }]}
+      />,
+    );
+
+    expect(html).toMatch(/<button[^>]*data-page-action="create"/);
+    expect(html).not.toContain("data-page-actions-trigger");
+  });
+
+  it("holds a primary deed back with its reason instead of hiding it", () => {
+    const html = render(
+      <PageActionsMenu
+        primary={{ id: "create", label: "Créer", icon: Plus, reason: "Pas le droit" }}
+      />,
+    );
+
+    expect(html).toMatch(/<button[^>]*disabled/);
+    expect(html).toContain("Pas le droit");
+  });
+
+  it("renders nothing for a hidden primary deed and an empty menu", () => {
+    const html = render(
+      <PageActionsMenu primary={{ id: "create", label: "Créer", icon: Plus, hidden: true }} />,
+    );
+
+    expect(html).toBe("");
   });
 });
