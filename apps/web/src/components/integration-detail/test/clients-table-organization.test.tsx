@@ -25,11 +25,10 @@ const t = i18nModule.default.getFixedT("fr", "settings");
 const PACKAGE = "@acme/gmail";
 const GRANTS = ["integrations:read", "integrations:configure", "org-integrations:configure"];
 
-const client = (level: "space" | "org", isDefault: boolean): IntegrationClient => ({
+const client = (level: "space" | "org"): IntegrationClient => ({
   client_ref: `${level}_a`,
   source: level,
   client_id: `${level}_a.apps.example.com`,
-  is_default: isDefault,
   auto_provisioned: false,
   has_client_secret: true,
   token_endpoint_auth_method: null,
@@ -60,7 +59,7 @@ function table(overview: boolean): string {
       hasMore: false,
       default: null,
       org_default_ref: "org_a",
-      data: [client("space", false), client("org", true)],
+      data: [client("space"), client("org")],
     },
   );
   qc.setQueryData(
@@ -70,7 +69,7 @@ function table(overview: boolean): string {
         header: { "X-Org-Id": "org_1" },
       },
     }).queryKey,
-    { object: "list", hasMore: false, data: [client("org", true)] },
+    { object: "list", hasMore: false, org_default_ref: "org_a", data: [client("org")] },
   );
   return renderInSpace(
     <ClientsTable
