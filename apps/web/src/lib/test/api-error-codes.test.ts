@@ -9,7 +9,9 @@
  *     the `error: "UPPER"` of the modules that build a connection-test result;
  *   - the four closed unions an error class or a validator forwards, each written out below as a
  *     `Record<Union, true>` so a member added to the type fails the typecheck here;
- *   - Better Auth's, checked against the installed package's own table.
+ *   - Better Auth's, checked against the installed package's own table;
+ *   - the OAuth callback refusals a social sign-in or link page shows (`SOCIAL_AUTH_ERROR_CODES`,
+ *     read back from `?error=`: Better Auth's, the provider's `access_denied`, the signup gate's).
  * A code assembled any other way (a ternary, a lookup table, a third-party module) is invisible
  * unless it is named in `EMITTED_OUT_OF_SIGHT`: the guard narrows the gap, it does not close it.
  *
@@ -29,6 +31,7 @@ import i18n, { i18nReady } from "../../i18n.ts";
 import { toApiError } from "../../api/client.ts";
 import { ApiError } from "../../api/errors.ts";
 import { errorField, errorMessage, refusalMessage, REFUSAL_ERROR_KEYS } from "../mutation-error.ts";
+import { SOCIAL_AUTH_ERROR_CODES } from "../social-auth-error.ts";
 import fr from "../../locales/fr/common.json";
 import en from "../../locales/en/common.json";
 import agentsFr from "../../locales/fr/agents.json";
@@ -157,13 +160,6 @@ const EMITTED_OUT_OF_SIGHT = [
   "unrenderable_authorized_uri",
   // Thrown as `CREDENTIAL_CHANGE_REVOCATION_FAILED` (`@appstrate/db/auth`).
   "credential_change_revocation_failed",
-  // Better Auth's OAuth callback refusals, appended as `?error=` to a social sign-in's or link's
-  // `errorCallbackURL` (`useSocialAuthError`).
-  "state_mismatch",
-  "email_not_found",
-  "account_not_linked",
-  "account_already_linked_to_different_user",
-  "unable_to_link_account",
 ];
 
 /** Codes that never reach a sentence in the dashboard, by reason. */
@@ -173,7 +169,7 @@ const NOT_SURFACED = new Set([
   "starting",
   "shutting_down",
   // RFC 8628 device-flow / token-endpoint answers, read by the CLI. (`access_denied` is not one
-  // here: a provider's answer to a declined consent reaches a social sign-in's error page.)
+  // here: a provider's answer to a declined consent, it is in `SOCIAL_AUTH_ERROR_CODES`.)
   "authorization_pending",
   "expired_token",
   "invalid_grant",
@@ -248,7 +244,9 @@ async function literalCodes(): Promise<Set<string>> {
 const literal = await literalCodes();
 const emitted = new Set([
   ...literal,
-  ...[...FORWARDED, ...BETTER_AUTH_CODES, ...EMITTED_OUT_OF_SIGHT].map((c) => c.toLowerCase()),
+  ...[...FORWARDED, ...BETTER_AUTH_CODES, ...EMITTED_OUT_OF_SIGHT, ...SOCIAL_AUTH_ERROR_CODES].map(
+    (c) => c.toLowerCase(),
+  ),
 ]);
 
 /** A problem body as the client receives it, turned into the error the SPA handles. */

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 import { Button } from "@appstrate/ui/components/button";
 import { useAuth } from "../hooks/use-auth";
-import { socialErrorCallbackURL } from "../lib/social-auth-error";
+import { socialSignInRequest } from "../lib/social-auth-error";
 import { GitHubIcon, GoogleIcon } from "./icons";
 
 type SocialProvider = "github" | "google";
@@ -40,12 +40,7 @@ export function SocialSignInButton({
       onClick={async () => {
         setLoading(true);
         try {
-          const redirect = new URLSearchParams(location.search).get("redirect");
-          const callbackURL =
-            callbackURLProp ?? (redirect ? `/login?redirect=${encodeURIComponent(redirect)}` : "/");
-          // A refusal comes back here, next to the button.
-          const errorCallbackURL = socialErrorCallbackURL(location.pathname, location.search);
-          await signInWithSocial(provider, callbackURL, errorCallbackURL);
+          await signInWithSocial(socialSignInRequest(provider, location, callbackURLProp));
         } finally {
           setLoading(false);
         }

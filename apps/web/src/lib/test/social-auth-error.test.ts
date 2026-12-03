@@ -1,40 +1,67 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterAll, describe, it, expect } from "bun:test";
+import { describe, it, expect } from "bun:test";
 import i18n, { i18nReady } from "../../i18n.ts";
 import {
+  linkSocialRequest,
   socialAuthErrorCode,
   socialAuthErrorMessage,
-  socialErrorCallbackURL,
+  socialSignInRequest,
   withoutSocialAuthError,
 } from "../social-auth-error";
 
 await i18nReady;
 
-afterAll(async () => {
-  await i18n.changeLanguage("fr");
-});
-
-describe("socialErrorCallbackURL", () => {
-  it("returns to the page the flow started from", () => {
-    expect(socialErrorCallbackURL("/login", "")).toBe("/login");
-    expect(socialErrorCallbackURL("/preferences/security", "")).toBe("/preferences/security");
+describe("socialSignInRequest", () => {
+  it("returns a refusal to the page the sign-in started from", () => {
+    expect(socialSignInRequest("github", { pathname: "/login", search: "" })).toEqual({
+      provider: "github",
+      callbackURL: "/",
+      errorCallbackURL: "/login",
+    });
   });
 
-  it("keeps the page's own parameters, such as the post-login redirect", () => {
-    expect(socialErrorCallbackURL("/login", "?redirect=%2Finvite%2Fabc")).toBe(
-      "/login?redirect=%2Finvite%2Fabc",
-    );
+  it("carries the login page's redirect on both legs", () => {
+    expect(
+      socialSignInRequest("google", { pathname: "/login", search: "?redirect=%2Fagents" }),
+    ).toEqual({
+      provider: "google",
+      callbackURL: "/login?redirect=%2Fagents",
+      errorCallbackURL: "/login?redirect=%2Fagents",
+    });
+  });
+
+  it("lands where the caller says, and comes back to the caller's page on a refusal", () => {
+    expect(
+      socialSignInRequest(
+        "github",
+        { pathname: "/invite/tok_1/accept", search: "" },
+        "/invite/tok_1/accept",
+      ),
+    ).toEqual({
+      provider: "github",
+      callbackURL: "/invite/tok_1/accept",
+      errorCallbackURL: "/invite/tok_1/accept",
+    });
   });
 
   it("drops the error of an earlier attempt", () => {
     expect(
-      socialErrorCallbackURL(
-        "/login",
-        "?redirect=%2Fagents&error=state_mismatch&error_description=x",
-      ),
+      socialSignInRequest("github", {
+        pathname: "/login",
+        search: "?redirect=%2Fagents&error=state_mismatch&error_description=x",
+      }).errorCallbackURL,
     ).toBe("/login?redirect=%2Fagents");
-    expect(socialErrorCallbackURL("/register", "?error=email_not_found")).toBe("/register");
+  });
+});
+
+describe("linkSocialRequest", () => {
+  it("returns a refusal to the security page", () => {
+    expect(linkSocialRequest("google", { pathname: "/preferences/security", search: "" })).toEqual({
+      provider: "google",
+      callbackURL: "/preferences",
+      errorCallbackURL: "/preferences/security",
+    });
   });
 });
 
@@ -44,17 +71,12 @@ describe("withoutSocialAuthError", () => {
       "",
     );
     expect(withoutSocialAuthError("?redirect=%2F&error=access_denied")).toBe("?redirect=%2F");
-    expect(withoutSocialAuthError("?redirect=%2F")).toBe("?redirect=%2F");
   });
 });
 
 describe("socialAuthErrorCode", () => {
-  it("is the `error` parameter", () => {
+  it("is the `error` parameter, or null without one", () => {
     expect(socialAuthErrorCode("?redirect=%2F&error=signup_disabled")).toBe("signup_disabled");
-  });
-
-  it("is null when the page carries none", () => {
-    expect(socialAuthErrorCode("")).toBeNull();
     expect(socialAuthErrorCode("?redirect=%2F")).toBeNull();
     expect(socialAuthErrorCode("?error=")).toBeNull();
   });
@@ -66,44 +88,30 @@ describe("socialAuthErrorCode", () => {
 });
 
 describe("socialAuthErrorMessage", () => {
-  it("is the refusal's own sentence", () => {
+  const generic = () => i18n.t("login.socialFailed", { ns: "settings" });
+
+  it("is a social refusal's own sentence", () => {
     expect(socialAuthErrorMessage("signup_domain_not_allowed", "login.socialFailed")).toBe(
       i18n.t("apiError.signup_domain_not_allowed", { ns: "common" }),
     );
-    expect(socialAuthErrorMessage("state_mismatch", "login.socialFailed")).toBe(
-      i18n.t("apiError.state_mismatch", { ns: "common" }),
+    expect(socialAuthErrorMessage("access_denied", "login.socialFailed")).toBe(
+      i18n.t("apiError.access_denied", { ns: "common" }),
     );
   });
 
-  it("is the page's generic sentence for a code without one", () => {
-    const generic = i18n.t("login.socialFailed", { ns: "settings" });
-    expect(socialAuthErrorMessage("unable_to_create_user", "login.socialFailed")).toBe(generic);
+  it("is the page's generic sentence for any other code", () => {
+    expect(socialAuthErrorMessage("unable_to_create_user", "login.socialFailed")).toBe(generic());
   });
 
-  it("reads a crafted code naming an object property as an unknown code", () => {
-    const generic = i18n.t("login.socialFailed", { ns: "settings" });
-    for (const code of ["toString", "valueOf", "hasOwnProperty", "constructor", "__proto__"]) {
-      expect(socialAuthErrorMessage(code, "login.socialFailed")).toBe(generic);
-    }
+  it("does not lend a crafted link another flow's refusal", () => {
+    expect(socialAuthErrorMessage("quota_exceeded", "login.socialFailed")).toBe(generic());
+    expect(socialAuthErrorMessage("invalid_input", "login.socialFailed")).toBe(generic());
   });
 
-  it("has a sentence in both locales for every code it names", async () => {
-    const codes = [
-      "access_denied",
-      "state_mismatch",
-      "email_not_found",
-      "signup_disabled",
-      "signup_domain_not_allowed",
-      "account_not_linked",
-      "account_already_linked_to_different_user",
-      "unable_to_link_account",
-    ];
-    for (const lang of ["fr", "en"]) {
-      await i18n.changeLanguage(lang);
-      const generic = i18n.t("login.socialFailed", { ns: "settings" });
-      for (const code of codes) {
-        expect(socialAuthErrorMessage(code, "login.socialFailed")).not.toBe(generic);
-      }
-    }
+  // `refusalMessage` lower-cases the code, so `toString` and the like never reach a prototype
+  // member; these two are the property names that survive lower-casing.
+  it("reads a code naming an object property as an unknown code", () => {
+    expect(socialAuthErrorMessage("constructor", "login.socialFailed")).toBe(generic());
+    expect(socialAuthErrorMessage("__proto__", "login.socialFailed")).toBe(generic());
   });
 });

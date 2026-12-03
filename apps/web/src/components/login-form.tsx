@@ -11,9 +11,9 @@ import { FieldError } from "@appstrate/ui/components/field";
 import { useTheme } from "../stores/theme-store";
 import { useAuth } from "../hooks/use-auth";
 import { useAppConfig } from "../hooks/use-app-config";
-import { useSocialAuthError } from "../hooks/use-social-auth-error";
 import { Mail } from "lucide-react";
 import { SocialSignInButton } from "./social-sign-in-button";
+import { SocialAuthErrorAlert } from "./social-auth-error-alert";
 import { EmailField, PasswordField } from "./auth-fields";
 import { AuthLink } from "./auth-message";
 import { LegalFooter } from "./legal-footer";
@@ -48,7 +48,6 @@ export function LoginForm({
   const { resolvedTheme } = useTheme();
   const { login } = useAuth();
   const { features } = useAppConfig();
-  const socialError = useSocialAuthError("login.socialFailed");
 
   const {
     register,
@@ -137,7 +136,7 @@ export function LoginForm({
               )
             }
           />
-          <FieldError>{errors.root?.message ?? socialError}</FieldError>
+          {errors.root && <FieldError>{errors.root.message}</FieldError>}
         </div>
         <PendingButton size="lg" className="w-full" type="submit" pending={isSubmitting}>
           {t("login.login")}
@@ -150,6 +149,7 @@ export function LoginForm({
               </span>
             </div>
             <div className="flex flex-col gap-2">
+              <SocialAuthErrorAlert fallbackKey="login.socialFailed" size="sm" />
               {features.googleAuth && (
                 <SocialSignInButton provider="google" callbackURL={callbackURL} />
               )}

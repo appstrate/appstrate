@@ -7,6 +7,7 @@ import { client } from "../api/client";
 import { authStore, type AuthProfile } from "../stores/auth-store";
 import { toAuthError, toLoginError, toUnlinkError } from "../lib/auth-errors";
 import { EMAIL_CHANGE_CALLBACK_URL, emailWasChanged } from "../lib/auth-flow";
+import type { SocialAuthRequest } from "../lib/social-auth-error";
 import { clearSession } from "../lib/clear-session";
 import { readSession, rememberSignedIn, sessionExpected } from "../lib/session-read";
 import { registerSessionCheck } from "../lib/stale-authority";
@@ -190,22 +191,16 @@ export function useAuth() {
     if (result.error) throw toAuthError(result.error);
   }, []);
 
-  // `errorCallbackURL`: where Better Auth sends a refusal (`?error=<code>`), the page that shows it
-  // (`useSocialAuthError`) — without one, its own raw error page.
-  const signInWithSocial = useCallback(
-    async (provider: "google" | "github", callbackURL: string, errorCallbackURL: string) => {
-      rememberSignedIn(true);
-      await authClient.signIn.social({ provider, callbackURL, errorCallbackURL });
-    },
-    [],
-  );
+  // Bodies built in `lib/social-auth-error.ts`: their `errorCallbackURL` brings most refusals back
+  // to the page that started the flow (see there for the ones that still end on Better Auth's page).
+  const signInWithSocial = useCallback(async (request: SocialAuthRequest<"google" | "github">) => {
+    rememberSignedIn(true);
+    await authClient.signIn.social(request);
+  }, []);
 
-  const linkSocial = useCallback(
-    async (provider: "google" | "github", errorCallbackURL: string) => {
-      await authClient.linkSocial({ provider, callbackURL: "/preferences", errorCallbackURL });
-    },
-    [],
-  );
+  const linkSocial = useCallback(async (request: SocialAuthRequest<"google" | "github">) => {
+    await authClient.linkSocial(request);
+  }, []);
 
   /**
    * Unlink ONE account by the `id` of its `listAccounts()` row (Better Auth's primary key). The

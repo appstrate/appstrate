@@ -1,15 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A failed social sign-in or account link, as Better Auth reports it back to the SPA: its OAuth
+ * Social sign-in and account linking, and the refusal Better Auth reports back: its OAuth
  * callback redirects to the `errorCallbackURL` the flow started with, `?error=<code>` appended
- * (with an `error_description` for some refusals).
+ * (with an `error_description` for some refusals). A state it cannot read at all
+ * (`state_not_found`, a state unknown or already used) carries no such URL and still ends on its
+ * own error page.
  */
 
 import i18n from "../i18n";
 import { hasVerificationLinkError } from "./auth-errors";
 import { refusalMessage } from "./mutation-error";
 import { searchOf } from "./url-search";
+
+/**
+ * The callback refusals a page shows by their own sentence (`apiError.<code>`, `common.json`): what
+ * Better Auth and the platform's signup gate answer a social sign-in or link. Any other code reads
+ * as the page's generic sentence, so a crafted link cannot borrow an unrelated refusal.
+ */
+export const SOCIAL_AUTH_ERROR_CODES: ReadonlySet<string> = new Set([
+  // The provider's answer to a declined consent screen, passed through by Better Auth.
+  "access_denied",
+  // The OAuth transaction expired, or came back without this browser's state cookie.
+  "state_mismatch",
+  "email_not_found",
+  "signup_disabled",
+  "signup_domain_not_allowed",
+  "account_not_linked",
+  "account_already_linked_to_different_user",
+  "unable_to_link_account",
+]);
 
 const ERROR_PARAMS = ["error", "error_description"];
 
@@ -20,9 +40,44 @@ export function withoutSocialAuthError(search: string): string {
   return searchOf(params);
 }
 
-/** Where a failed social sign-in or link returns: the page it started from, so the refusal shows next to its button. */
-export function socialErrorCallbackURL(pathname: string, search: string): string {
-  return `${pathname}${withoutSocialAuthError(search)}`;
+interface Here {
+  pathname: string;
+  search: string;
+}
+
+/** The body of `signIn.social` and of `linkSocial`. */
+export interface SocialAuthRequest<P extends string> {
+  provider: P;
+  callbackURL: string;
+  errorCallbackURL: string;
+}
+
+/** Where a refused flow returns: the page it started from, which shows the refusal. */
+function errorCallbackURL(here: Here): string {
+  return `${here.pathname}${withoutSocialAuthError(here.search)}`;
+}
+
+/**
+ * The body of `signIn.social`. Success lands on `callbackURL`, else on the login page carrying the
+ * page's `redirect`, else on `/`.
+ */
+export function socialSignInRequest<P extends string>(
+  provider: P,
+  here: Here,
+  callbackURL?: string,
+): SocialAuthRequest<P> {
+  const redirect = new URLSearchParams(here.search).get("redirect");
+  return {
+    provider,
+    callbackURL:
+      callbackURL ?? (redirect ? `/login?redirect=${encodeURIComponent(redirect)}` : "/"),
+    errorCallbackURL: errorCallbackURL(here),
+  };
+}
+
+/** The body of `linkSocial`, started from the security page. */
+export function linkSocialRequest<P extends string>(provider: P, here: Here): SocialAuthRequest<P> {
+  return { provider, callbackURL: "/preferences", errorCallbackURL: errorCallbackURL(here) };
 }
 
 /**
@@ -34,7 +89,8 @@ export function socialAuthErrorCode(search: string): string | null {
   return new URLSearchParams(search).get("error") || null;
 }
 
-/** The refusal's sentence (`apiError.<code>`), else the generic one the page passes. */
+/** The refusal's sentence, else the page's generic one (`fallbackKey`, `settings`). */
 export function socialAuthErrorMessage(code: string, fallbackKey: string): string {
-  return refusalMessage({ code }) ?? i18n.t(fallbackKey, { ns: "settings" });
+  const sentence = SOCIAL_AUTH_ERROR_CODES.has(code) ? refusalMessage({ code }) : null;
+  return sentence ?? i18n.t(fallbackKey, { ns: "settings" });
 }
