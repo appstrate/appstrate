@@ -16,7 +16,9 @@
  *    the run. The task is registered in the in-flight registry so graceful
  *    shutdown can await it.
  *
- * The connected client is served its OWN branch, never the store read-back.
+ * The connected client is served its OWN branch, never the store read-back —
+ * the engine's bytes plus a keep-alive comment through its silences
+ * (`sse-keep-alive.ts`), which the recording never carries.
  * `context.run()` returns a store reader unconditionally — including to the
  * producer — so handing that reader to the client would make every nominal chat
  * turn round-trip through the store, and (on Redis) poll `XRANGE` for the whole
@@ -34,6 +36,7 @@ import { logger } from "./logger.ts";
 import { extractAssistantMessage } from "./stream-parse.ts";
 import { trackTurn } from "./inflight.ts";
 import { getResumableContext, releaseRecording } from "./resumable.ts";
+import { withSseKeepAlive } from "./sse-keep-alive.ts";
 
 /**
  * How the RECORD branch batches bytes before handing them to the store.
@@ -155,6 +158,8 @@ interface FinalizeChatStreamOptions {
    * is not zero.
    */
   recordingGraceMs?: number;
+  /** Keep-alive period of the client's stream — tests only, see `sse-keep-alive.ts`. */
+  keepAliveIntervalMs?: number;
 }
 
 export async function finalizeChatStream(opts: FinalizeChatStreamOptions): Promise<Response> {
@@ -251,7 +256,12 @@ export async function finalizeChatStream(opts: FinalizeChatStreamOptions): Promi
   // its marker cleared — so a client sending its next message as this one closes finds the
   // conversation free: a conversation runs one turn at a time (`setActiveStream`).
   const untilSettled = new TransformStream<Uint8Array, Uint8Array>({ flush: () => persistTask });
-  return new Response(forClient.pipeThrough(untilSettled), {
+  // Kept alive on the client's branch only (see `sse-keep-alive.ts`): the recording
+  // above holds the engine's bytes, and a resumed reader gets its own keep-alive.
+  const body = withSseKeepAlive(forClient.pipeThrough(untilSettled), {
+    ...(opts.keepAliveIntervalMs !== undefined ? { intervalMs: opts.keepAliveIntervalMs } : {}),
+  });
+  return new Response(body, {
     status: engineResponse.status,
     statusText: engineResponse.statusText,
     headers: engineResponse.headers,
