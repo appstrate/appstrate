@@ -9,7 +9,9 @@
  *     the `error: "UPPER"` of the modules that build a connection-test result;
  *   - the four closed unions an error class or a validator forwards, each written out below as a
  *     `Record<Union, true>` so a member added to the type fails the typecheck here;
- *   - Better Auth's, checked against the installed package's own table.
+ *   - Better Auth's, checked against the installed package's own table;
+ *   - the OAuth callback refusals a social sign-in or link page shows (`SOCIAL_AUTH_ERROR_CODES`,
+ *     read back from `?error=`: Better Auth's, the provider's `access_denied`, the signup gate's).
  * A code assembled any other way (a ternary, a lookup table, a third-party module) is invisible
  * unless it is named in `EMITTED_OUT_OF_SIGHT`: the guard narrows the gap, it does not close it.
  *
@@ -29,6 +31,7 @@ import i18n, { i18nReady } from "../../i18n.ts";
 import { toApiError } from "../../api/client.ts";
 import { ApiError } from "../../api/errors.ts";
 import { errorField, errorMessage, refusalMessage, REFUSAL_ERROR_KEYS } from "../mutation-error.ts";
+import { SOCIAL_AUTH_ERROR_CODES } from "../social-auth.ts";
 import fr from "../../locales/fr/common.json";
 import en from "../../locales/en/common.json";
 import agentsFr from "../../locales/fr/agents.json";
@@ -165,8 +168,9 @@ const NOT_SURFACED = new Set([
   "custom",
   "starting",
   "shutting_down",
-  // RFC 8628 device-flow / token-endpoint answers, read by the CLI.
-  "access_denied",
+  // RFC 8628 device-flow / token-endpoint answers, read by the CLI. (`access_denied` is one too,
+  // but also a provider's answer to a declined consent that a social sign-in page shows: it is in
+  // `SOCIAL_AUTH_ERROR_CODES`, with a sentence.)
   "authorization_pending",
   "expired_token",
   "invalid_grant",
@@ -204,6 +208,9 @@ const NOT_SURFACED = new Set([
   "login_link_expired",
   "oidc_realm_unresolved",
   "signup_configuration_invalid",
+  // A space client's social sign-in: the hosted page shows its own alert, the callback redirects
+  // to the login page, whose banner words it (`mapLoginErrorCode`).
+  "social_provider_not_configured",
   // A launch warning, never a refusal: `lib/launch-warnings.ts` words the toast.
   "integration_unbound",
   // Warnings of integration discovery and server sync (`POST /api/integrations/discover`,
@@ -241,7 +248,9 @@ async function literalCodes(): Promise<Set<string>> {
 const literal = await literalCodes();
 const emitted = new Set([
   ...literal,
-  ...[...FORWARDED, ...BETTER_AUTH_CODES, ...EMITTED_OUT_OF_SIGHT].map((c) => c.toLowerCase()),
+  ...[...FORWARDED, ...BETTER_AUTH_CODES, ...EMITTED_OUT_OF_SIGHT, ...SOCIAL_AUTH_ERROR_CODES].map(
+    (c) => c.toLowerCase(),
+  ),
 ]);
 
 /** A problem body as the client receives it, turned into the error the SPA handles. */

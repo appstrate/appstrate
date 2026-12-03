@@ -92,6 +92,39 @@ describe("renderRegisterPage", () => {
   });
 });
 
+describe("social sign-in buttons", () => {
+  const NONE = { google: false, github: false, microsoft: false };
+
+  it("renders a button per enabled provider, in order, and loads the helper script", () => {
+    const out = renderLoginPage({
+      ...DEFAULT_PROPS,
+      queryString: "",
+      socialProviders: { google: true, github: false, microsoft: true },
+    }).value;
+    expect(out).toContain('data-social-provider="google"');
+    expect(out).not.toContain('data-social-provider="github"');
+    expect(out).toContain('data-social-provider="microsoft"');
+    expect(out).toContain("Continuer avec Microsoft");
+    expect(out.indexOf('"google"')).toBeLessThan(out.indexOf('"microsoft"'));
+    expect(out).toContain("<script src=");
+  });
+
+  it("renders the Microsoft button on the register page too", () => {
+    const out = renderRegisterPage({
+      ...DEFAULT_PROPS,
+      queryString: "",
+      socialProviders: { ...NONE, microsoft: true },
+    }).value;
+    expect(out).toContain('data-social-provider="microsoft"');
+  });
+
+  it("renders neither a button nor the script when no provider is enabled", () => {
+    const out = renderLoginPage({ ...DEFAULT_PROPS, queryString: "", socialProviders: NONE }).value;
+    expect(out).not.toContain("data-social-provider");
+    expect(out).not.toContain("<script src=");
+  });
+});
+
 describe("renderConsentPage", () => {
   it("escapes client name and scope list", () => {
     const out = renderConsentPage({
