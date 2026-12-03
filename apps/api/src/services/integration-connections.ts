@@ -1833,7 +1833,7 @@ export async function resolveIntegrationClientById(
 
 /** A client that can connect an integration auth, as the UI lists it; never its secret. */
 interface IntegrationClientDescriptor {
-  /** `client_ref` to pass back at connect time. */
+  /** The client's id: the `client_ref` of PUT .../default-client and of the connections it mints. */
   client_ref: string;
   /** The owning tier: `"org"` (org-level) or `"space"`. */
   source: "org" | "space";
@@ -1843,7 +1843,7 @@ interface IntegrationClientDescriptor {
   available: boolean;
   /** The registered `client_id`; for an adopted platform client an opaque fingerprint (display only). */
   client_id: string;
-  /** True for the client used when no explicit `client_ref` is given at connect. */
+  /** True for the client new connections use: there is no per-connect choice. */
   is_default: boolean;
   /** True for a DCR machine client — read-only in the UI (no manual edit). */
   auto_provisioned: boolean;

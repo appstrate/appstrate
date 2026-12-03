@@ -415,7 +415,7 @@ export const integrationConnectionSchema = {
     client_ref: {
       type: ["string", "null"],
       description:
-        "The OAuth client that minted this connection: a system env id, a custom `integration_oauth_clients.id`, or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting.",
+        "The OAuth client that minted this connection: an `integration_oauth_clients.id` (own credentials or an adopted platform client), or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting.",
     },
     variables: {
       type: ["object", "null"],
