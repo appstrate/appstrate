@@ -6,6 +6,8 @@ import { user } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import { ApiError, gone } from "../lib/errors.ts";
 import {
+  assertInvitationExists,
+  assertInvitationUsable,
   getInvitationByToken,
   markInvitationAccepted,
   getInviterName,
@@ -21,31 +23,6 @@ import type { AssignableOrgRole } from "@appstrate/shared-types";
 import { listedOrgPermissions } from "../lib/permissions.ts";
 
 const router = new Hono();
-
-function assertInvitationExists(
-  invitation: Awaited<ReturnType<typeof getInvitationByToken>>,
-): asserts invitation is NonNullable<typeof invitation> {
-  if (!invitation) {
-    throw new ApiError({
-      status: 404,
-      code: "invitation_not_found",
-      title: "Not Found",
-      detail: "Invitation not found",
-    });
-  }
-}
-
-function assertInvitationUsable(invitation: { status: string; expiresAt: Date }): void {
-  if (invitation.status === "accepted") {
-    throw gone("invitation_accepted", "Invitation already accepted");
-  }
-  if (invitation.status === "cancelled") {
-    throw gone("invitation_cancelled", "Invitation cancelled");
-  }
-  if (invitation.status === "expired" || invitation.expiresAt < new Date()) {
-    throw gone("invitation_expired", "Invitation expired");
-  }
-}
 
 // GET /invite/:token/info — public metadata for invitation
 router.get("/:token/info", async (c) => {

@@ -29,6 +29,7 @@
  * named route here):
  *   - GET    /orgs                      — orgs the caller belongs to
  *   - GET    /invitations               — pending invitations addressed to the caller's verified email (dashboard session only)
+ *   - POST   /invitations/:token/decline — turn one of them down (dashboard session only)
  *   - GET    /connections               — the caller's integration connections
  *   - PATCH  /connections/:connectionId — rename it
  *   - PUT    /connections/:connectionId/shares/:spaceId — share it into a space
@@ -47,7 +48,9 @@ import type { Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
 import { getOrgById, getUserOrganizations } from "../services/organizations.ts";
-import { listPendingInvitationsForUser } from "../services/invitations.ts";
+import { declineInvitation, listPendingInvitationsForUser } from "../services/invitations.ts";
+import { recordAudit } from "../services/audit.ts";
+import { getClientIpFromRequest } from "../lib/client-ip.ts";
 import { db } from "@appstrate/db/client";
 import { integrationConnections } from "@appstrate/db/schema";
 import { and, eq } from "drizzle-orm";
@@ -174,6 +177,29 @@ router.get("/invitations", requireDashboardSession, async (c) => {
       })),
     ),
   );
+});
+
+/**
+ * POST /api/me/invitations/:token/decline — the invitee turns one of those invitations down.
+ * The listing's door and rule (`declineInvitation`): answering an invitation is a person's
+ * click. No org context either: the caller is a member of the inviting organization by no
+ * means, so the audit row names it from the invitation, as the accept does.
+ */
+router.post("/invitations/:token/decline", requireDashboardSession, async (c) => {
+  const user = c.get("user");
+  const invitation = await declineInvitation(c.req.param("token")!, user.id);
+  await recordAudit({
+    orgId: invitation.orgId,
+    actorType: "user",
+    actorId: user.id,
+    action: "org.invitation_declined",
+    resourceType: "invitation",
+    resourceId: invitation.id,
+    after: { email: invitation.email, role: invitation.role },
+    ip: getClientIpFromRequest(c.req.raw),
+    userAgent: c.req.header("user-agent") ?? null,
+  });
+  return c.body(null, 204);
 });
 
 /**

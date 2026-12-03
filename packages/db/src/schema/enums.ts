@@ -40,7 +40,13 @@ export type OrgRole = (typeof orgRoleValues)[number];
  */
 export const runStatusEnum = pgEnum("run_status", runStatusValues);
 
-export const invitationStatusValues = ["pending", "accepted", "expired", "cancelled"] as const;
+export const invitationStatusValues = [
+  "pending",
+  "accepted",
+  "expired",
+  "cancelled",
+  "declined",
+] as const;
 export const invitationStatusEnum = pgEnum("invitation_status", invitationStatusValues);
 
 export const packageTypeValues = ["agent", "skill", "integration"] as const;

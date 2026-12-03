@@ -80,12 +80,38 @@ export function invitationJoinMutation(
   };
 }
 
-/** One join at a time over a list of invitations: `joining` is the token in flight. */
-export function useInvitationJoin(onJoined: (orgId: string) => void) {
-  const { mutate, isPending, variables } = useMutation(
-    invitationJoinMutation(useQueryClient(), onJoined),
-  );
-  return { joining: isPending ? variables : null, join: mutate };
+/**
+ * A decline asked from a list of invitations: the invitation leaves the list for good, and its
+ * inviter sees it declined. A refusal is toasted like any failed mutation (the invitation was
+ * accepted, cancelled or declined elsewhere); the invitations are read again after every
+ * outcome, the decline staying in flight until they are.
+ */
+export function invitationDeclineMutation(queryClient: QueryClient) {
+  return {
+    mutationFn: async (token: string) => {
+      await client.POST("/api/me/invitations/{token}/decline", {
+        params: { path: { token } },
+      });
+    },
+    onSettled: () => invalidatePaths(queryClient, [PENDING_INVITATIONS_PATH]),
+  };
+}
+
+/**
+ * The answers to a list of invitations, one at a time: `joining` or `declining` is the token in
+ * flight, and `busy` holds every other answer back meanwhile.
+ */
+export function useInvitationAnswers(onJoined: (orgId: string) => void) {
+  const queryClient = useQueryClient();
+  const joinAnswer = useMutation(invitationJoinMutation(queryClient, onJoined));
+  const declineAnswer = useMutation(invitationDeclineMutation(queryClient));
+  return {
+    joining: joinAnswer.isPending ? joinAnswer.variables : null,
+    declining: declineAnswer.isPending ? declineAnswer.variables : null,
+    busy: joinAnswer.isPending || declineAnswer.isPending,
+    join: joinAnswer.mutate,
+    decline: declineAnswer.mutate,
+  };
 }
 
 /** Open a joined organization from a screen outside the app's shell. */

@@ -31,6 +31,8 @@ function inviteErrorKey(code: string | null, fallback: string): string {
       return "invite.alreadyAccepted";
     case "invitation_cancelled":
       return "invite.cancelled";
+    case "invitation_declined":
+      return "invite.declined";
     default:
       return fallback;
   }

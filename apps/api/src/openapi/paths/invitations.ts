@@ -72,7 +72,7 @@ export const invitationsPaths = {
           },
         },
         "410": {
-          description: "Invitation already accepted, cancelled, or expired",
+          description: "Invitation already accepted, cancelled, declined, or expired",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -173,7 +173,7 @@ export const invitationsPaths = {
           },
         },
         "410": {
-          description: "Invitation already accepted, cancelled, or expired",
+          description: "Invitation already accepted, cancelled, declined, or expired",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

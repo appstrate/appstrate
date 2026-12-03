@@ -238,6 +238,7 @@
   "apiError.invitation_not_found": "This invitation cannot be found.",
   "apiError.invitation_expired": "This invitation has expired. Ask for a new one.",
   "apiError.invitation_cancelled": "This invitation was cancelled.",
+  "apiError.invitation_declined": "This invitation was declined.",
   "apiError.invitation_accepted": "This invitation was already accepted.",
   "apiError.email_mismatch": "This invitation is meant for another email address.",
   "apiError.not_granted": "Your permissions do not allow this action.",
