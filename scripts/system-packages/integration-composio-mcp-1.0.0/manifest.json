@@ -1,0 +1,96 @@
+{
+  "name": "@appstrate/composio-mcp",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Composio",
+  "icon": "logos:composio-icon",
+  "description": "Composio's hosted MCP server (connect.composio.dev/mcp). The sidecar opens a Streamable HTTP MCP client and injects the member's OAuth2 access token as `Authorization: Bearer …`. Authorization is standards-based OAuth with no app to register: RFC 9728 protected-resource discovery, RFC 8414 metadata, RFC 7591 Dynamic Client Registration as a public client (`token_endpoint_auth_method: none`) and RFC 7636 PKCE (S256); the operator installs the connector and each member connects their own Composio account. Composio's authorization server does not advertise RFC 9207 issuer identification, so only this system integration, whose server the manifest fixes, can connect to it: an integration an organization creates from the same URL is refused. The server does not expose each app's tools: it exposes meta-tools, the twelve listed on 2026-12-03 being declared below. The default selection is the seven Composio documents (search the catalog, read tool schemas, execute up to 50 tools per call, manage and wait for app connections, and a remote Python workbench and bash sandbox that run on Composio's side); the other five are selected per agent: `COMPOSIO_PROXY_EXECUTE` (a raw HTTP request to a connected app's API), `COMPOSIO_SUBMIT_FEEDBACK` and the Skills tools (`COMPOSIO_SEARCH_SKILLS`, `COMPOSIO_USE_SKILL`, `COMPOSIO_MANAGE_SKILL`). `allow_undeclared_tools` lets an agent take a tool Composio adds later. What a tool reaches in a third-party app is governed by the connections made in Composio, not by this platform.",
+  "keywords": ["automation", "tools", "connectors"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "https://connect.composio.dev/mcp",
+      "transport": "streamable-http"
+    }
+  },
+  "allow_undeclared_tools": true,
+  "auths": {
+    "oauth": {
+      "type": "oauth2",
+      "issuer": "https://connect.composio.dev",
+      "token_endpoint_auth_method": "none",
+      "code_challenge_methods_supported": ["S256"],
+      "required_scopes": ["openid", "profile", "email", "offline_access"],
+      "scope_catalog": [
+        {
+          "value": "openid",
+          "label": "Sign-in",
+          "description": "Identifies the connected Composio account."
+        },
+        {
+          "value": "profile",
+          "label": "Profile",
+          "description": "The connected user's name."
+        },
+        {
+          "value": "email",
+          "label": "Email",
+          "description": "The connected user's email address."
+        },
+        {
+          "value": "offline_access",
+          "label": "Offline access",
+          "description": "A refresh token, so the connection outlives the access token."
+        }
+      ],
+      "authorized_uris": ["https://connect.composio.dev/**"],
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/oauth": {
+          "scope_separator": " ",
+          "refresh_token_issuance": "default"
+        },
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": [
+    "COMPOSIO_GET_TOOL_SCHEMAS",
+    "COMPOSIO_MANAGE_CONNECTIONS",
+    "COMPOSIO_MULTI_EXECUTE_TOOL",
+    "COMPOSIO_REMOTE_BASH_TOOL",
+    "COMPOSIO_REMOTE_WORKBENCH",
+    "COMPOSIO_SEARCH_TOOLS",
+    "COMPOSIO_WAIT_FOR_CONNECTIONS"
+  ],
+  "tools_policy": {
+    "COMPOSIO_GET_TOOL_SCHEMAS": {},
+    "COMPOSIO_MANAGE_CONNECTIONS": {},
+    "COMPOSIO_MANAGE_SKILL": {},
+    "COMPOSIO_MULTI_EXECUTE_TOOL": {},
+    "COMPOSIO_PROXY_EXECUTE": {},
+    "COMPOSIO_REMOTE_BASH_TOOL": {},
+    "COMPOSIO_REMOTE_WORKBENCH": {},
+    "COMPOSIO_SEARCH_SKILLS": {},
+    "COMPOSIO_SEARCH_TOOLS": {},
+    "COMPOSIO_SUBMIT_FEEDBACK": {},
+    "COMPOSIO_USE_SKILL": {},
+    "COMPOSIO_WAIT_FOR_CONNECTIONS": {}
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}
