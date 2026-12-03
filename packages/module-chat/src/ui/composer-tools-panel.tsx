@@ -10,7 +10,6 @@
  */
 
 import { useEffect, useId, useRef } from "react";
-import { ComposerPrimitive } from "@assistant-ui/react";
 import {
   BookOpenIcon,
   CpuIcon,
@@ -19,6 +18,7 @@ import {
   PaperclipIcon,
   SparklesIcon,
 } from "lucide-react";
+import { useAttachPicker } from "./attach-picker.ts";
 import { attachUnavailableKey } from "./attachment-adapter.ts";
 import {
   useComposerPanel,
@@ -155,14 +155,20 @@ export function LimitLevel({ onPicked }: { onPicked: () => void }) {
 /** Attaching a file: it always goes to the caller's personal space, or the panel says why not. */
 function AttachRows({ onDone }: { onDone: () => void }) {
   const { t, attachTarget } = useChatHost();
+  const pick = useAttachPicker();
   if ("spaceId" in attachTarget) {
     return (
-      <ComposerPrimitive.AddAttachment asChild>
-        <SheetMenuRow onClick={onDone}>
-          <PaperclipIcon />
-          {t("composer.attach")}
-        </SheetMenuRow>
-      </ComposerPrimitive.AddAttachment>
+      <SheetMenuRow
+        disabled={!pick}
+        onClick={() => {
+          // The picker first, inside the tap; closing the panel cannot lose the file.
+          pick?.();
+          onDone();
+        }}
+      >
+        <PaperclipIcon />
+        {t("composer.attach")}
+      </SheetMenuRow>
     );
   }
   return (

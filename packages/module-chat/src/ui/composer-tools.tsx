@@ -11,7 +11,6 @@
  */
 
 import { useId, useRef, type ReactNode, type Ref } from "react";
-import { ComposerPrimitive } from "@assistant-ui/react";
 import {
   CpuIcon,
   LayersIcon,
@@ -30,6 +29,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 import { MENU_TITLE_CLASS, MenuHeading } from "@appstrate/ui/components/sheet-menu";
 import { cn } from "@appstrate/ui/cn";
+import { useAttachPicker } from "./attach-picker.ts";
 import { attachUnavailableKey } from "./attachment-adapter.ts";
 import {
   DEPARTURE_LEVEL,
@@ -203,15 +203,17 @@ function DepartureChip({
 /** The attach button opens the native picker: files always go to the caller's personal space. */
 function AttachButton() {
   const { t, attachTarget } = useChatHost();
+  const pick = useAttachPicker();
   const label = t("composer.attach");
   const button = (
     <Button
       type="button"
       variant="ghost"
       size="icon-sm"
-      disabled={"unavailable" in attachTarget}
+      disabled={"unavailable" in attachTarget || !pick}
       className={COMPOSER_TOOL_CLASS}
       aria-label={label}
+      onClick={pick ?? undefined}
     >
       <PaperclipIcon />
     </Button>
@@ -219,11 +221,7 @@ function AttachButton() {
   if ("spaceId" in attachTarget) {
     return (
       <Tooltip>
-        <TooltipTrigger
-          render={
-            <ComposerPrimitive.AddAttachment asChild>{button}</ComposerPrimitive.AddAttachment>
-          }
-        />
+        <TooltipTrigger render={button} />
         <TooltipContent side="top" className="max-w-64 text-xs">
           {t("composer.attachHint")}
         </TooltipContent>
