@@ -47,7 +47,6 @@ import {
   orgInputsBody,
   orgModelBody,
   orgProxyBody,
-  ownInputsBody,
   proxyOverrides,
   type SpaceOverride,
 } from "../../lib/org-package-settings";
@@ -126,8 +125,9 @@ function AgentOverrideItem({
  * nothing behind it is the one refused combination (400
  * `locked_required_field_empty`), surfaced as a toast naming the field.
  *
- * In a space, what the organization sets shows through: a field it locks is disabled and left out
- * of the save, a value it gives is the inherited default under the field.
+ * In a space, what the organization sets shows through: a field it locks is disabled and shows the
+ * organization's value, a value it gives is the inherited default under the field. The draft is saved
+ * as loaded, so a dormant value the space keeps under such a lock stays untouched.
  */
 function InputSettingsSection({
   wrapper,
@@ -258,7 +258,9 @@ function InputSettingRow({
       disabled={disabled || organizationLocked}
       labels={labels}
       upload={upload}
-      onValueChange={onValueChange}
+      onValueChange={(next) => {
+        if (!organizationLocked) onValueChange(next);
+      }}
       hint={
         organizationLocked
           ? t("detail.inputSettings.lockedByOrganization")
@@ -308,7 +310,7 @@ interface ModelEditorProps {
   readOnly: boolean;
   pending: boolean;
   save: (modelId: string | null, generation: ModelGenerationSettings) => Promise<unknown>;
-  /** Under the fields: the spaces that replace them (at the organization). */
+  /** Under the model pick: the spaces that replace it (at the organization). */
   footer?: ReactNode;
 }
 
@@ -491,7 +493,7 @@ function ModelEditor({
           disabled={pending || readOnly}
         />
       </SettingRow>
-
+      {footer}
       <ModelGenerationFields
         model={resolvedModel}
         value={generation}
@@ -504,7 +506,6 @@ function ModelEditor({
           draft.set({ modelId, generation: nextGeneration });
         }}
       />
-      {footer}
       {!readOnly && (
         <ManualSave
           dirty={draft.dirty}
@@ -642,19 +643,7 @@ function ProxySection({
  * `org-agents:configure` they are read-only, showing what the organization sets as the space
  * reads of the agent carry it.
  */
-function OrganizationLevel({
-  packageId,
-  detail,
-  wrapper,
-  section,
-  isHistorical,
-}: {
-  packageId: string;
-  detail: AgentDetail;
-  wrapper: SchemaWrapper | undefined;
-  section: "model" | "proxy" | "inputs";
-  isHistorical?: boolean;
-}) {
+function OrganizationLevel({ packageId, detail, wrapper, section, isHistorical }: SectionProps) {
   const { t } = useTranslation(["agents", "settings"]);
   const { can } = usePermissions();
   const canConfigure = can("org-agents:configure");
@@ -684,7 +673,7 @@ function OrganizationLevel({
   );
 }
 
-interface OrganizationSectionProps {
+interface SectionProps {
   packageId: string;
   detail: AgentDetail;
   wrapper: SchemaWrapper | undefined;
@@ -693,7 +682,7 @@ interface OrganizationSectionProps {
 }
 
 /** The organization's own read, which only a holder of `org-agents:configure` is answered. */
-function OrganizationFromOwnRead(props: OrganizationSectionProps) {
+function OrganizationFromOwnRead(props: SectionProps) {
   const { data, isLoading } = useOrgPackageSettings(props.packageId);
   if (isLoading) return <SettingsSkeleton rows={3} />;
   const settings: OrganizationAgentSettings | null = data
@@ -706,11 +695,11 @@ function OrganizationFromOwnRead(props: OrganizationSectionProps) {
         overrides: data.overrides,
       }
     : null;
-  return <OrganizationSection {...props} settings={settings} canConfigure />;
+  return <ConfigurationSection {...props} level="organization" settings={settings} canConfigure />;
 }
 
 /** The organization's values as a space's reads of the agent carry them (the model, proxy and detail the working space reads). */
-function OrganizationFromSpaceReads(props: OrganizationSectionProps) {
+function OrganizationFromSpaceReads(props: SectionProps) {
   const model = useAgentModel(props.packageId);
   const proxy = useAgentProxy(props.packageId);
   if (props.section === "model" && model.isLoading) return <SettingsSkeleton rows={3} />;
@@ -727,50 +716,45 @@ function OrganizationFromSpaceReads(props: OrganizationSectionProps) {
   // A read that did not answer would show the org-wide default as if it were the organization's pick.
   const known =
     props.section === "model" ? !!model.data : props.section === "proxy" ? !!proxy.data : true;
-  return <OrganizationSection {...props} settings={known ? settings : null} canConfigure={false} />;
+  return (
+    <ConfigurationSection
+      {...props}
+      level="organization"
+      settings={known ? settings : null}
+      canConfigure={false}
+    />
+  );
 }
 
-function OrganizationSection({
-  packageId,
-  detail,
-  wrapper,
-  section,
-  isHistorical,
+/** The one switch over the sections; `settings` is what the organization sets, null in a space. */
+function ConfigurationSection({
+  level,
   settings,
-  canConfigure,
-}: OrganizationSectionProps & {
+  canConfigure = false,
+  ...props
+}: SectionProps & {
+  level: ConfigurationLevel;
   settings: OrganizationAgentSettings | null;
-  canConfigure: boolean;
+  canConfigure?: boolean;
 }) {
-  if (section === "model") {
-    return (
-      <ModelSection
-        packageId={packageId}
-        level="organization"
-        organization={settings}
-        canConfigureOrganization={canConfigure}
-      />
-    );
+  const organizationProps = {
+    level,
+    organization: settings,
+    canConfigureOrganization: canConfigure,
+  };
+  if (props.section === "model") {
+    return <ModelSection packageId={props.packageId} {...organizationProps} />;
   }
-  if (section === "proxy") {
-    return (
-      <ProxySection
-        packageId={packageId}
-        level="organization"
-        organization={settings}
-        canConfigureOrganization={canConfigure}
-      />
-    );
+  if (props.section === "proxy") {
+    return <ProxySection packageId={props.packageId} {...organizationProps} />;
   }
   return (
     <InputsSection
-      packageId={packageId}
-      detail={detail}
-      wrapper={wrapper}
-      isHistorical={isHistorical}
-      level="organization"
-      organization={settings}
-      canConfigureOrganization={canConfigure}
+      packageId={props.packageId}
+      detail={props.detail}
+      wrapper={props.wrapper}
+      isHistorical={props.isHistorical}
+      {...organizationProps}
     />
   );
 }
@@ -861,9 +845,7 @@ function InputsSection({
       initialLocked={detail.input.own.locked_fields}
       organization={detail.input.organization}
       pending={saveOwn.isPending}
-      save={(settings) =>
-        saveOwn.mutateAsync(ownInputsBody(settings, detail.input.organization.locked_fields))
-      }
+      save={saveOwn.mutateAsync}
     />
   );
 }
@@ -889,48 +871,16 @@ export function AgentConfigurationTab({
   /** In « Tous les espaces » the model, proxy and inputs are the organization's. */
   level?: ConfigurationLevel;
 }) {
-  const wrapper = inputWrapperOverride ?? detail.input;
-
-  if (level === "organization") {
-    return (
-      <OrganizationLevel
-        packageId={packageId}
-        detail={detail}
-        wrapper={wrapper}
-        section={section}
-        isHistorical={isHistorical}
-      />
-    );
-  }
-  if (section === "model") {
-    return (
-      <ModelSection
-        packageId={packageId}
-        level="space"
-        organization={null}
-        canConfigureOrganization={false}
-      />
-    );
-  }
-  if (section === "proxy") {
-    return (
-      <ProxySection
-        packageId={packageId}
-        level="space"
-        organization={null}
-        canConfigureOrganization={false}
-      />
-    );
-  }
-  return (
-    <InputsSection
-      packageId={packageId}
-      detail={detail}
-      wrapper={wrapper}
-      isHistorical={isHistorical}
-      level="space"
-      organization={null}
-      canConfigureOrganization={false}
-    />
+  const props = {
+    packageId,
+    detail,
+    wrapper: inputWrapperOverride ?? detail.input,
+    section,
+    isHistorical,
+  };
+  return level === "organization" ? (
+    <OrganizationLevel {...props} />
+  ) : (
+    <ConfigurationSection {...props} level="space" settings={null} />
   );
 }

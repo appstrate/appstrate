@@ -17,7 +17,6 @@ import {
   orgInputsBody,
   orgModelBody,
   orgProxyBody,
-  ownInputsBody,
   proxyOverrides,
   spaceBlockResetBody,
   spaceInputResetBody,
@@ -73,20 +72,13 @@ describe("a space going back to the organization", () => {
     // The document read is not mutated.
     expect(own.values).toEqual({ city: "Lyon", tone: "formal" });
   });
-});
 
-describe("the space's own input document as saved", () => {
-  it("leaves out a field the organization locks, value and lock alike", () => {
-    expect(
-      ownInputsBody({ values: { city: "Lyon", tone: "formal" }, locked_fields: ["city", "tone"] }, [
-        "city",
-      ]),
-    ).toEqual({ values: { tone: "formal" }, locked_fields: ["tone"] });
-  });
-
-  it("is the draft unchanged when the organization locks nothing", () => {
-    const draft = { values: { city: "Lyon" }, locked_fields: ["city"] };
-    expect(ownInputsBody(draft, [])).toEqual(draft);
+  it("keeps a dormant value stored under a field the organization locks", () => {
+    const own = { values: { city: "Lyon", tone: "formal" }, locked_fields: ["city"] };
+    expect(spaceInputResetBody(own, "tone")).toEqual({
+      values: { city: "Lyon" },
+      locked_fields: ["city"],
+    });
   });
 });
 

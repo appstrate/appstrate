@@ -63,26 +63,11 @@ interface OwnInputSettings {
   locked_fields: string[];
 }
 
-/** `PUT …/input-settings` (a whole replacement): the space's own document without the field's value; its locks are kept. */
+/** `PUT …/input-settings` (a whole replacement): the space's own document without the field's value; its locks, and any dormant value under an organization lock, are kept. */
 export function spaceInputResetBody(own: OwnInputSettings, fieldKey: string): OwnInputSettings {
   const values = { ...own.values };
   delete values[fieldKey];
   return { values, locked_fields: own.locked_fields };
-}
-
-/**
- * The space's own input document as the editor saves it: a field the organization locks is left
- * out, value and lock alike (the server refuses a space's value for it, 400 `locked_input_field`).
- */
-export function ownInputsBody(
-  draft: OwnInputSettings,
-  organizationLocked: readonly string[],
-): OwnInputSettings {
-  const locked = new Set(organizationLocked);
-  return {
-    values: Object.fromEntries(Object.entries(draft.values).filter(([key]) => !locked.has(key))),
-    locked_fields: draft.locked_fields.filter((key) => !locked.has(key)),
-  };
 }
 
 // ─── The spaces that replace the organization's value ────────────────────────────────────────────
