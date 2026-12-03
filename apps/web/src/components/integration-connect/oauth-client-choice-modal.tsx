@@ -34,11 +34,6 @@ export function OAuthClientChoiceModal({
 }) {
   const { t } = useTranslation("settings");
   const [selected, setSelected] = useState(() => initialClientChoice(options));
-  const choices = options.choices.map((choice) => ({
-    ...choice,
-    label: `${choice.name} · ${t(choice.level === "org" ? "source.org" : "source.space")}`,
-  }));
-  const chosen = choices.find((choice) => choice.clientRef === selected);
   return (
     <FormModal
       onClose={onClose}
@@ -50,31 +45,52 @@ export function OAuthClientChoiceModal({
         onContinue(clientChoiceRef(selected, options.defaultRef));
       }}
     >
-      <div className="flex flex-col gap-2">
-        <FieldLabel htmlFor="oauth-client-choice">{t("integration.clientChoice.label")}</FieldLabel>
-        <Select
-          value={selected}
-          onValueChange={setSelected}
-          items={Object.fromEntries(choices.map((choice) => [choice.clientRef, choice.label]))}
-        >
-          <SelectTrigger id="oauth-client-choice" data-testid="oauth-client-choice">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {choices.map((choice) => (
-              <SelectItem key={choice.clientRef} value={choice.clientRef}>
-                {choice.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <p className="text-muted-foreground text-xs">{t("integration.clientChoice.hint")}</p>
-        {chosen?.level === "space" && (
-          <p className="text-muted-foreground text-xs" data-testid="oauth-client-choice-space-note">
-            {t("integration.clientChoice.spaceClientStays")}
-          </p>
-        )}
-      </div>
+      <OAuthClientChoiceField options={options} selected={selected} onChange={setSelected} />
     </FormModal>
+  );
+}
+
+/** Which client mints the connection: also asked beside the scopes when the auth has a catalog. */
+export function OAuthClientChoiceField({
+  options,
+  selected,
+  onChange,
+}: {
+  options: ClientChoiceOptions;
+  selected: string;
+  onChange: (clientRef: string) => void;
+}) {
+  const { t } = useTranslation("settings");
+  const choices = options.choices.map((choice) => ({
+    ...choice,
+    label: `${choice.name} · ${t(choice.level === "org" ? "source.org" : "source.space")}`,
+  }));
+  const chosen = choices.find((choice) => choice.clientRef === selected);
+  return (
+    <div className="flex flex-col gap-2">
+      <FieldLabel htmlFor="oauth-client-choice">{t("integration.clientChoice.label")}</FieldLabel>
+      <Select
+        value={selected}
+        onValueChange={(value) => value && onChange(value)}
+        items={Object.fromEntries(choices.map((choice) => [choice.clientRef, choice.label]))}
+      >
+        <SelectTrigger id="oauth-client-choice" data-testid="oauth-client-choice">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {choices.map((choice) => (
+            <SelectItem key={choice.clientRef} value={choice.clientRef}>
+              {choice.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <p className="text-muted-foreground text-xs">{t("integration.clientChoice.hint")}</p>
+      {chosen?.level === "space" && (
+        <p className="text-muted-foreground text-xs" data-testid="oauth-client-choice-space-note">
+          {t("integration.clientChoice.spaceClientStays")}
+        </p>
+      )}
+    </div>
   );
 }

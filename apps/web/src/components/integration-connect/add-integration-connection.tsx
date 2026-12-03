@@ -49,7 +49,8 @@ type AddProps = {
  * Single action for an integration; only genuinely multi-auth packages need a picker. An oauth2
  * method with a `scope_catalog` asks which permissions to request first, in a modal
  * (`?connectScopes=<method>`). Someone who manages the space's OAuth clients, with two or more to
- * pick from, is asked which client first; any other connects at once.
+ * pick from, is asked which client: in that modal when it opens, else in a dialog of its own; any
+ * other connects at once.
  */
 export function AddIntegrationConnection(props: AddProps) {
   const { packageId, detail, userId } = props;
@@ -117,6 +118,7 @@ export function AddIntegrationConnection(props: AddProps) {
           choice={choice}
           tools={detail.tool_catalog ?? []}
           forceAccountSelect={forceAccountSelect(asked)}
+          clientOptions={clientChoiceFor(asked)}
         />
       )}
     </>

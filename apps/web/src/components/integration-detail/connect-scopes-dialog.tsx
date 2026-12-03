@@ -23,6 +23,12 @@ import { scopeLabels } from "../integration-connect/scope-labels";
 import { ToolScopeGroups } from "./tool-scope-groups";
 import { AgentScopeGroup } from "./agent-scope-group";
 import { ScopeGroup } from "./scope-group";
+import { OAuthClientChoiceField } from "../integration-connect/oauth-client-choice-modal";
+import {
+  clientChoiceRef,
+  initialClientChoice,
+  type ClientChoiceOptions,
+} from "../../lib/integration-client-choice";
 
 /** The modal parameter of {@link ConnectScopesModal}: its value is the auth key. */
 export const CONNECT_SCOPES_PARAM = "connectScopes";
@@ -35,27 +41,37 @@ export const CONNECT_SCOPES_PARAM = "connectScopes";
  * Two panes when the integration has tools that need scopes: what the connection must allow
  * (its tools, the space's agents) and, beside it, the scopes that will be requested, which the
  * person can still tick by hand. Without such a tool, the scopes alone, then the agents.
+ *
+ * `clientOptions`, when someone who manages the OAuth clients may pick one, adds the client field
+ * above the scopes: one step, never a second dialog.
  */
 export function ConnectScopesModal({
   forceAccountSelect,
+  clientOptions,
   ...target
-}: ScopeTarget & { forceAccountSelect: boolean }) {
+}: ScopeTarget & { forceAccountSelect: boolean; clientOptions: ClientChoiceOptions | null }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
   const modal = useUrlModal(CONNECT_SCOPES_PARAM);
   const { openPopup } = useHostedConnectPopup();
+  const [pickedClient, setPickedClient] = useState<string | null>(null);
   const formId = `connect-scopes-${target.authKey}`;
 
   if (modal.value !== target.authKey) return null;
   const options = toolOptions(target);
+  const selectedClient = pickedClient ?? (clientOptions ? initialClientChoice(clientOptions) : "");
+  const close = () => {
+    setPickedClient(null);
+    modal.close();
+  };
 
   return (
     <Modal
       className={options.length > 0 ? "sm:max-w-3xl" : undefined}
-      onClose={modal.close}
+      onClose={close}
       title={t("integration.auth.scopeChoice.title")}
       actions={
         <>
-          <Button variant="outline" type="button" onClick={modal.close}>
+          <Button variant="outline" type="button" onClick={close}>
             {t("common:btn.cancel")}
           </Button>
           <Button type="submit" form={formId} data-testid={`${formId}-submit`}>
@@ -64,13 +80,27 @@ export function ConnectScopesModal({
         </>
       }
     >
+      {clientOptions && (
+        <div className="mb-4">
+          <OAuthClientChoiceField
+            options={clientOptions}
+            selected={selectedClient}
+            onChange={setPickedClient}
+          />
+        </div>
+      )}
       <ConnectScopesForm
         formId={formId}
         options={options}
         onSubmit={(ticked) => {
-          modal.close();
+          const clientRef =
+            clientOptions && clientChoiceRef(selectedClient, clientOptions.defaultRef);
+          close();
           // Called from a submit, so the popup opens inside the user gesture.
-          void openPopup(connectPopupInput(target, ticked, forceAccountSelect));
+          void openPopup({
+            ...connectPopupInput(target, ticked, forceAccountSelect),
+            ...(clientRef ? { clientRef } : {}),
+          });
         }}
         {...target}
       />
