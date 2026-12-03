@@ -3,8 +3,7 @@
 
 /**
  * The era-neutral half of an Appstrate MCP server: tool and provider types,
- * registration checks and one async handler per MCP method, typed on the v1
- * SDK. A binding to a protocol era only maps its request shapes onto these
+ * registration checks and one async handler per MCP method. A binding to a protocol era only maps its request shapes onto these
  * handlers.
  */
 
@@ -202,37 +201,54 @@ function assertToolOutput(descriptor: Tool, result: CallToolResult): void {
   }
 }
 
+/** Params and result of each MCP method the surface serves. */
+interface McpMethods {
+  "tools/list": { params: unknown; result: { tools: Tool[] } };
+  "tools/call": {
+    params: { name: string; arguments?: Record<string, unknown> };
+    result: CallToolResult;
+  };
+  "resources/list": { params: unknown; result: { resources: Resource[] } };
+  "resources/read": { params: { uri: string }; result: ReadResourceResult };
+  "prompts/list": { params: unknown; result: { prompts: Prompt[] } };
+  "prompts/get": {
+    params: { name: string; arguments?: Record<string, string> };
+    result: GetPromptResult;
+  };
+  "skills/list": { params: unknown; result: { skills: SkillEntry[] } };
+  /** `uri` is the raw request parameter: a missing or empty one is refused by the handler. */
+  "skills/get": { params: { uri?: unknown }; result: { skill: SkillEntry } };
+}
+
+export type McpMethod = keyof McpMethods;
+
+/** One handler per method, present only when its provider was given. */
+type McpMethodHandlers = {
+  [M in McpMethod]?: (
+    params: McpMethods[M]["params"],
+    extra: AppstrateRequestExtra,
+  ) => Promise<McpMethods[M]["result"]>;
+};
+
 /**
- * One Appstrate MCP server, independent of the era that serves it. A method
- * group is present only when its provider was given, so a binding registers
- * exactly the methods the capabilities advertise.
+ * One Appstrate MCP server, independent of the era that serves it. A binding
+ * registers exactly the methods in `methods`, which match the capabilities.
  */
 interface McpSurface {
   capabilities: Record<string, unknown>;
   instructions: string | undefined;
-  listTools(): Promise<Tool[]>;
-  callTool(
-    name: string,
-    args: Record<string, unknown> | undefined,
-    extra: AppstrateRequestExtra,
-  ): Promise<CallToolResult>;
-  resources?: {
-    list(extra: AppstrateRequestExtra): Promise<Resource[]>;
-    read(uri: string, extra: AppstrateRequestExtra): Promise<ReadResourceResult>;
-  };
-  prompts?: {
-    list(extra: AppstrateRequestExtra): Promise<Prompt[]>;
-    get(
-      name: string,
-      args: Record<string, string> | undefined,
-      extra: AppstrateRequestExtra,
-    ): Promise<GetPromptResult>;
-  };
-  skills?: {
-    list(extra: AppstrateRequestExtra): Promise<SkillEntry[]>;
-    /** `uri` is the raw request parameter: a missing or empty one is refused here. */
-    get(uri: unknown, extra: AppstrateRequestExtra): Promise<SkillEntry>;
-  };
+  methods: McpMethodHandlers;
+}
+
+/**
+ * The handlers of a surface as `(method, handler)` pairs, for a binding to register in a loop.
+ * The handler takes the params the binding's SDK parsed for that method against the shape
+ * `McpMethods` declares, so its params are `unknown` here.
+ */
+export function methodEntries(
+  surface: McpSurface,
+): [McpMethod, (params: unknown, extra: AppstrateRequestExtra) => Promise<object>][] {
+  return Object.entries(surface.methods) as ReturnType<typeof methodEntries>;
 }
 
 /**
@@ -268,11 +284,9 @@ export function createMcpSurface(
     capabilities.prompts = { listChanged: false };
   }
 
-  const surface: McpSurface = {
-    capabilities,
-    instructions: options.instructions,
-    listTools: async () => [...registry.values()].map((t) => t.descriptor),
-    callTool: async (name, args, extra) => {
+  const methods: McpMethodHandlers = {
+    "tools/list": async () => ({ tools: [...registry.values()].map((t) => t.descriptor) }),
+    "tools/call": async ({ name, arguments: args }, extra) => {
       const reg = registry.get(name);
       if (!reg) {
         // Per the MCP spec, an unknown tool in `tools/call` is a protocol
@@ -290,28 +304,25 @@ export function createMcpSurface(
 
   const { resources, prompts, skills } = options;
   if (resources) {
-    surface.resources = {
-      list: async (extra) => (await resources.list?.(extra)) ?? [],
-      read: async (uri, extra) => resources.read(uri, extra),
-    };
+    methods["resources/list"] = async (_params, extra) => ({
+      resources: (await resources.list?.(extra)) ?? [],
+    });
+    methods["resources/read"] = async ({ uri }, extra) => resources.read(uri, extra);
   }
   if (prompts) {
-    surface.prompts = {
-      list: async (extra) => prompts.list(extra),
-      get: async (name, args, extra) => prompts.get(name, args ?? {}, extra),
-    };
+    methods["prompts/list"] = async (_params, extra) => ({ prompts: await prompts.list(extra) });
+    methods["prompts/get"] = async ({ name, arguments: args }, extra) =>
+      prompts.get(name, args ?? {}, extra);
   }
   if (skills) {
-    surface.skills = {
-      list: async (extra) => skills.list(extra),
-      get: async (uri, extra) => {
-        if (typeof uri !== "string" || uri === "") {
-          throw new McpError(ErrorCode.InvalidParams, "skills/get requires a `uri`");
-        }
-        return skills.get(uri, extra);
-      },
+    methods["skills/list"] = async (_params, extra) => ({ skills: await skills.list(extra) });
+    methods["skills/get"] = async ({ uri }, extra) => {
+      if (typeof uri !== "string" || uri === "") {
+        throw new McpError(ErrorCode.InvalidParams, "skills/get requires a `uri`");
+      }
+      return { skill: await skills.get(uri, extra) };
     };
   }
 
-  return surface;
+  return { capabilities, instructions: options.instructions, methods };
 }

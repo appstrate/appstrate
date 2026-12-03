@@ -26,6 +26,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { z } from "zod";
 import {
   CallToolRequestSchema,
   GetPromptRequestSchema,
@@ -33,13 +34,13 @@ import {
   ListResourcesRequestSchema,
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
-  McpError,
-  ErrorCode,
   type Implementation,
   type ServerNotification,
 } from "@modelcontextprotocol/sdk/types.js";
 import {
   createMcpSurface,
+  methodEntries,
+  type McpMethod,
   type AppstratePromptProvider,
   type AppstrateRequestExtra,
   type AppstrateResourceProvider,
@@ -48,7 +49,7 @@ import {
   type CreateMcpServerOptions,
 } from "./surface.ts";
 
-export { createMcpSurface, isMcpToolName } from "./surface.ts";
+export { createMcpSurface, isMcpToolName, methodEntries } from "./surface.ts";
 export type {
   AppstratePromptProvider,
   AppstrateRequestExtra,
@@ -57,6 +58,28 @@ export type {
   AppstrateToolDefinition,
   CreateMcpServerOptions,
 } from "./surface.ts";
+
+// `skills/*` are extension methods the SDK has no request schema for.
+const SkillsListRequestSchema = z.object({
+  method: z.literal("skills/list"),
+  params: z.looseObject({}).optional(),
+});
+const SkillsGetRequestSchema = z.object({
+  method: z.literal("skills/get"),
+  params: z.looseObject({ uri: z.unknown().optional() }).optional(),
+});
+
+/** The v1 SDK routes a request by the `method` literal of the schema it is registered with. */
+const REQUEST_SCHEMAS = {
+  "tools/list": ListToolsRequestSchema,
+  "tools/call": CallToolRequestSchema,
+  "resources/list": ListResourcesRequestSchema,
+  "resources/read": ReadResourceRequestSchema,
+  "prompts/list": ListPromptsRequestSchema,
+  "prompts/get": GetPromptRequestSchema,
+  "skills/list": SkillsListRequestSchema,
+  "skills/get": SkillsGetRequestSchema,
+} satisfies Record<McpMethod, unknown>;
 
 const DEFAULT_SERVER_INFO: Implementation = {
   name: "appstrate-mcp-server",
@@ -83,40 +106,9 @@ export function createMcpServer(
     instructions: surface.instructions,
   });
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: await surface.listTools(),
-  }));
-  server.setRequestHandler(CallToolRequestSchema, async (request, extra) =>
-    surface.callTool(request.params.name, request.params.arguments, extra),
-  );
-
-  const { resources, prompts, skills } = surface;
-  if (resources) {
-    server.setRequestHandler(ListResourcesRequestSchema, async (_req, extra) => ({
-      resources: await resources.list(extra),
-    }));
-    server.setRequestHandler(ReadResourceRequestSchema, async (req, extra) =>
-      resources.read(req.params.uri, extra),
-    );
-  }
-
-  if (skills) {
-    // `skills/*` are extension methods the SDK has no request schema for.
-    server.fallbackRequestHandler = async (request, extra) => {
-      if (request.method === "skills/list") return { skills: await skills.list(extra) };
-      if (request.method === "skills/get") {
-        return { skill: await skills.get(request.params?.uri, extra) };
-      }
-      throw new McpError(ErrorCode.MethodNotFound, "Method not found");
-    };
-  }
-
-  if (prompts) {
-    server.setRequestHandler(ListPromptsRequestSchema, async (_req, extra) => ({
-      prompts: await prompts.list(extra),
-    }));
-    server.setRequestHandler(GetPromptRequestSchema, async (req, extra) =>
-      prompts.get(req.params.name, req.params.arguments, extra),
+  for (const [method, handler] of methodEntries(surface)) {
+    server.setRequestHandler(REQUEST_SCHEMAS[method], (request, extra) =>
+      handler(request.params ?? {}, extra),
     );
   }
 

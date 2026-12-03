@@ -23,7 +23,6 @@ import {
   isLegacyRequest,
   ProtocolError,
   Server,
-  type ListToolsResult,
   type ServerCapabilities,
   type ServerContext,
 } from "@modelcontextprotocol/server";
@@ -32,6 +31,7 @@ import {
   createMcpServer,
   createMcpSurface,
   McpError,
+  methodEntries,
   serveAuthenticatedStatelessPost,
   type AppstrateRequestExtra,
   type AppstrateToolDefinition,
@@ -41,8 +41,6 @@ import {
 
 /** Skills results are per caller and no `list_changed` tells a client to refetch. */
 const SKILLS_CACHE = { ttlMs: 0, cacheScope: "private" } as const;
-const SKILLS_LIST_PARAMS = z.object({});
-const SKILLS_GET_PARAMS = z.object({ uri: z.string() });
 
 function requestExtra(ctx: ServerContext): AppstrateRequestExtra {
   return {
@@ -64,10 +62,11 @@ function modernWireError(err: unknown): unknown {
   return new ProtocolError(err.code, message, err.data);
 }
 
-const onModernWire = <T>(result: Promise<T>): Promise<T> =>
-  result.catch((err: unknown) => {
-    throw modernWireError(err);
-  });
+/** Params of the `skills/*` extension methods, which the SDK has no schema for. */
+const SKILLS_PARAMS = {
+  "skills/list": z.object({}),
+  "skills/get": z.object({ uri: z.string() }),
+} as const;
 
 function createModernServer(
   tools: ReadonlyArray<AppstrateToolDefinition>,
@@ -81,50 +80,36 @@ function createModernServer(
     instructions: surface.instructions,
   });
 
-  server.setRequestHandler("tools/list", async () => ({
-    // v1 types a schema property as `object`, v2 as a JSON value: the same wire shape.
-    tools: (await onModernWire(surface.listTools())) as ListToolsResult["tools"],
-  }));
-  server.setRequestHandler("tools/call", (request, ctx) =>
-    onModernWire(
-      surface.callTool(request.params.name, request.params.arguments, requestExtra(ctx)),
-    ),
-  );
-
-  const { resources, prompts, skills } = surface;
-  if (resources) {
-    server.setRequestHandler("resources/list", async (_request, ctx) => ({
-      resources: await onModernWire(resources.list(requestExtra(ctx))),
-    }));
-    server.setRequestHandler("resources/read", (request, ctx) =>
-      onModernWire(resources.read(request.params.uri, requestExtra(ctx))),
-    );
-  }
-  if (prompts) {
-    server.setRequestHandler("prompts/list", async (_request, ctx) => ({
-      prompts: await onModernWire(prompts.list(requestExtra(ctx))),
-    }));
-    server.setRequestHandler("prompts/get", (request, ctx) =>
-      onModernWire(prompts.get(request.params.name, request.params.arguments, requestExtra(ctx))),
-    );
-  }
-  if (skills) {
-    // Not the SDK's `SkillsExtension` (`/ext/skills`): it attaches to the high-level `McpServer`
-    // and serves skill files through a resource template of its own, where both eras here read
-    // the surface's providers. The SDK adds the cache fields to spec results only; `skills/*`
-    // require them too.
-    server.setRequestHandler(
-      "skills/list",
-      { params: SKILLS_LIST_PARAMS },
-      async (_params, ctx) => ({
-        skills: await onModernWire(skills.list(requestExtra(ctx))),
-        ...SKILLS_CACHE,
-      }),
-    );
-    server.setRequestHandler("skills/get", { params: SKILLS_GET_PARAMS }, async (params, ctx) => ({
-      skill: await onModernWire(skills.get(params.uri, requestExtra(ctx))),
-      ...SKILLS_CACHE,
-    }));
+  // The surface's handlers return v1 shapes and throw v1 errors. Their results are the same wire
+  // shapes the v2 SDK declares, so one cast stands for every method here; the SDK has already
+  // parsed the params against the shape each handler declares.
+  const register = server.setRequestHandler.bind(server) as unknown as (
+    method: string,
+    ...rest: unknown[]
+  ) => void;
+  for (const [method, handler] of methodEntries(surface)) {
+    const serve = (params: unknown, ctx: ServerContext) =>
+      handler(params, requestExtra(ctx)).catch((err: unknown) => {
+        throw modernWireError(err);
+      });
+    if (method === "skills/list" || method === "skills/get") {
+      // Not the SDK's `SkillsExtension` (`/ext/skills`): it attaches to the high-level `McpServer`
+      // and serves skill files through a resource template of its own, where both eras here read
+      // the surface's providers. The SDK adds cache fields to spec results only; `skills/*`
+      // require them too.
+      register(
+        method,
+        { params: SKILLS_PARAMS[method] },
+        async (params: unknown, ctx: ServerContext) => ({
+          ...(await serve(params, ctx)),
+          ...SKILLS_CACHE,
+        }),
+      );
+    } else {
+      register(method, (request: { params?: unknown }, ctx: ServerContext) =>
+        serve(request.params, ctx),
+      );
+    }
   }
 
   return server;

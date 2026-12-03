@@ -101,8 +101,11 @@ character set, `inputSchema.type === "object"`) and rejects duplicates.
 ### `createMcpSurface(tools, options)`
 
 The SDK-neutral half of `createMcpServer`: the capabilities, instructions and
-method handlers it binds (descriptors validated, duplicates rejected), for a
-server built on another SDK to bind the same.
+`methods`, one handler per MCP method name (`tools/list`, `resources/read`,
+`skills/get`, ...; resources, prompts and skills only when their provider is
+given), with descriptors validated and duplicates rejected. `methodEntries(surface)`
+lists them as `(method, handler)` pairs for a server built on another SDK to
+register in a loop.
 
 ### `createInProcessPair(tools, options?)`
 
