@@ -584,6 +584,59 @@ export const oauthClientSchema = {
   },
 } as const;
 
+/** The list envelope of `listResponse`, its `data` items the component schema `item`. */
+export const listSchemaOf = (item: string) =>
+  ({
+    type: "object",
+    required: ["object", "data", "hasMore"],
+    properties: {
+      object: { type: "string", enum: ["list"] },
+      hasMore: { type: "boolean" },
+      data: { type: "array", items: { $ref: `#/components/schemas/${item}` } },
+    },
+  }) as const;
+
+export const scopeSetIdParam = {
+  name: "scopeSetId",
+  in: "path",
+  required: true,
+  description: "Scope set id (`integration_scope_sets.id`, UUID).",
+  schema: { type: "string", format: "uuid" },
+} as const;
+
+export const scopeSetCreateBodySchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["name", "scopes"],
+  properties: {
+    name: { type: "string", minLength: 1, maxLength: 80, description: "Trimmed; unique per auth." },
+    description: { type: "string", maxLength: 300, description: "Trimmed; empty means none." },
+    scopes: {
+      type: "array",
+      minItems: 1,
+      uniqueItems: true,
+      items: { type: "string" },
+      description:
+        "OAuth scope tokens, every one a value of the auth's `scope_catalog` (a 400 otherwise).",
+    },
+  },
+} as const;
+
+export const scopeSetUpdateBodySchema = {
+  type: "object",
+  additionalProperties: false,
+  minProperties: 1,
+  properties: {
+    name: scopeSetCreateBodySchema.properties.name,
+    description: {
+      type: ["string", "null"],
+      maxLength: 300,
+      description: "`null` clears it.",
+    },
+    scopes: scopeSetCreateBodySchema.properties.scopes,
+  },
+} as const;
+
 const oauthClientAdoptBodySchema = {
   type: "object",
   description:
@@ -2184,6 +2237,32 @@ export const integrationsPaths = {
             },
           },
         },
+      },
+    },
+  },
+  "/api/integrations/{packageId}/auths/{authKey}/scope-sets": {
+    get: {
+      operationId: "listIntegrationScopeSets",
+      tags: ["Integrations"],
+      summary: "List the organization's scope sets of an integration auth",
+      description:
+        "The named scope lists the organization defined for this auth (by name), offered by the " +
+        "connect dialog as suggestions. Each set reports in `unknown_scopes` the scopes the " +
+        "auth's current catalog no longer lists. Managed on `/api/org-integrations`.",
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        packageIdParam,
+        authKeyParam,
+      ],
+      responses: {
+        "200": {
+          description: "Scope sets of the auth",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: listSchemaOf("IntegrationScopeSet") } },
+        },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
       },
     },
   },

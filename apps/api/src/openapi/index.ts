@@ -26,6 +26,7 @@ import { realtimePaths } from "./paths/realtime.ts";
 import { schedulesPaths } from "./paths/schedules.ts";
 import { integrationsPaths } from "./paths/integrations.ts";
 import { orgIntegrationsPaths } from "./paths/org-integrations.ts";
+import { connectionRequestsPaths } from "./paths/connection-requests.ts";
 import { modelsPaths } from "./paths/models.ts";
 import { modelConfigsPaths } from "./paths/model-configs.ts";
 import { modelProviderCredentialsPaths } from "./paths/model-provider-credentials.ts";
@@ -62,6 +63,7 @@ const corePaths = {
   ...schedulesPaths,
   ...integrationsPaths,
   ...orgIntegrationsPaths,
+  ...connectionRequestsPaths,
   ...modelsPaths,
   ...modelConfigsPaths,
   ...modelProviderCredentialsPaths,

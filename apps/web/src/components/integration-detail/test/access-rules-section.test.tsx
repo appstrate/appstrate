@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Paramètres › Gestion des connexions: who may create connections is the integration's
+ * Paramètres › Règles de connexion: who may create connections is the integration's
  * `block_user_connections` switch alone (an enforced space default does not lock it), beside the
- * space default and the per-agent exceptions.
+ * permission sets, the space default and the per-agent exceptions.
  */
 
 import { describe, expect, it, spyOn } from "bun:test";
+import type { ReactNode } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 
@@ -26,7 +27,7 @@ const ORG_ID = "org_a";
 const SPACE_ID = "spc_a";
 const INTEGRATION = "@acme/gmail";
 
-function renderSection(blockUserConnections: boolean): string {
+function renderSection(blockUserConnections: boolean, scopeSets?: ReactNode): string {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
   queryClient.setQueryData(
     $api.queryOptions("get", "/api/spaces", { params: { header: { "X-Org-Id": ORG_ID } } })
@@ -77,7 +78,11 @@ function renderSection(blockUserConnections: boolean): string {
   });
   try {
     return render(
-      <AccessRulesSection packageId={INTEGRATION} blockUserConnections={blockUserConnections} />,
+      <AccessRulesSection
+        packageId={INTEGRATION}
+        blockUserConnections={blockUserConnections}
+        scopeSets={scopeSets}
+      />,
       { queryClient },
     );
   } finally {
@@ -98,10 +103,11 @@ describe("who may create connections", () => {
     }
   });
 
-  it("holds the toggle, the space default and the per-agent exceptions, in that order", () => {
-    const html = renderSection(false);
+  it("holds the toggle, the permission sets, the space default and the per-agent exceptions, in that order", () => {
+    const html = renderSection(false, <div data-testid="scope-sets-slot" />);
     const order = [
       'data-testid="block-user-connections-section"',
+      'data-testid="scope-sets-slot"',
       'data-testid="org-default-section"',
       'data-testid="pin-management-section"',
     ].map((marker) => html.indexOf(marker));

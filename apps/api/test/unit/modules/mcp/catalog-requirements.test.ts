@@ -932,3 +932,19 @@ describe("hand-written predicates agree with the guards they stand for", () => {
     }
   });
 });
+
+describe("connection requests in the catalog", () => {
+  it("keeps the person's writes out and every other operation of the route in", () => {
+    const ids = [...getCatalog().operations.values()].map(key);
+    expect(ids).not.toContain("POST /api/connection-requests");
+    expect(ids).not.toContain("DELETE /api/connection-requests/{id}");
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        "GET /api/connection-requests",
+        "GET /api/connection-requests/received",
+        "GET /api/connection-requests/recipients",
+        "POST /api/connection-requests/{id}/decline",
+      ]),
+    );
+  });
+});

@@ -14,9 +14,13 @@ import {
   clientIdParam,
   droppedPinEffect,
   integrationClientsListSchema,
+  listSchemaOf,
   oauthClientCreateBodySchema,
   oauthClientSchema,
   oauthClientUpdateBodySchema,
+  scopeSetCreateBodySchema,
+  scopeSetIdParam,
+  scopeSetUpdateBodySchema,
   setOrgDefaultClientBodySchema,
   toolNameParam,
   toolPolicyViewSchema,
@@ -41,6 +45,14 @@ const packageParams = [
 
 const TOOL_POLICY_WRITE_NOTE = toolPolicyWriteNote("org-integrations:configure");
 const orgToolPolicyWrite403 = toolPolicyWrite403("org-integrations:configure");
+
+const scopeSetConflict = {
+  description: "`scope_set_name_taken`, or `scope_sets_limit` on a create",
+  headers: STD_RESPONSE_HEADERS,
+  content: {
+    "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
+  },
+} as const;
 
 const jsonBody = (schema: object) => ({
   required: true,
@@ -196,6 +208,87 @@ export const orgIntegrationsPaths = {
             },
           },
         },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/auths/{authKey}/scope-sets": {
+    get: {
+      operationId: "listOrgIntegrationScopeSets",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "List the scope sets of an integration auth",
+      description: `The organization's named scope lists for this auth, by name. \`unknown_scopes\` lists the scopes the auth's current catalog no longer lists. ${PERMISSION_NOTE}`,
+      parameters: [...packageParams, authKeyParam],
+      responses: {
+        "200": {
+          description: "Scope sets of the auth",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: listSchemaOf("IntegrationScopeSet") } },
+        },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+      },
+    },
+    post: {
+      operationId: "createOrgIntegrationScopeSet",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Create a scope set for an integration auth",
+      description:
+        "Refused with 400 unless the auth is `oauth2` with a `scope_catalog` and every scope is a " +
+        "catalog value; 409 `scope_set_name_taken` for a duplicate name, 409 `scope_sets_limit` " +
+        `past 50 sets per auth. ${PERMISSION_NOTE}`,
+      parameters: [...packageParams, authKeyParam],
+      requestBody: jsonBody(scopeSetCreateBodySchema),
+      responses: {
+        "201": {
+          description: "Created",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/json": { schema: { $ref: "#/components/schemas/IntegrationScopeSet" } },
+          },
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+        "409": scopeSetConflict,
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/scope-sets/{scopeSetId}": {
+    patch: {
+      operationId: "updateOrgIntegrationScopeSet",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Update a scope set",
+      description: `Merges the fields sent; absent is unchanged, \`description: null\` clears it. Only a change of \`scopes\` is checked against the catalog; it also notifies again the recipients of the set's connection requests it leaves uncovered. ${PERMISSION_NOTE}`,
+      parameters: [...packageParams, scopeSetIdParam],
+      requestBody: jsonBody(scopeSetUpdateBodySchema),
+      responses: {
+        "200": {
+          description: "Updated",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/json": { schema: { $ref: "#/components/schemas/IntegrationScopeSet" } },
+          },
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+        "409": scopeSetConflict,
+      },
+    },
+    delete: {
+      operationId: "deleteOrgIntegrationScopeSet",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Delete a scope set",
+      description: PERMISSION_NOTE,
+      parameters: [...packageParams, scopeSetIdParam],
+      responses: {
+        "204": { description: "Scope set deleted", headers: STD_RESPONSE_HEADERS },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
       },
     },
   },

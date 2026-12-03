@@ -93,6 +93,15 @@ const TOOL_POLICY_WRITE_PREFIXES = [
   "/api/org-integrations/{scope}/{name}/tool-policy/",
 ] as const;
 
+/**
+ * The writes of a space's connection requests: a person's act on the dashboard, never an
+ * operation. Method and path, since the path's reads and `/decline` stay operations.
+ */
+const CONNECTION_REQUEST_WRITES: ReadonlySet<string> = new Set([
+  "POST /api/connection-requests",
+  "DELETE /api/connection-requests/{id}",
+]);
+
 /** The invitations waiting for an account and the door that declines one: answering them is a person's click on the dashboard. */
 const PENDING_INVITATIONS_PATHS: ReadonlySet<string> = new Set([
   "/api/me/invitations",
@@ -117,12 +126,14 @@ const RUN_TOOLS_MCP_PATHS: ReadonlySet<string> = new Set(["/internal/mcp", "/api
  * already serves piecewise, and the credential proxy and its tool routes, which
  * `call_integration_tool` and the `integration_tool` kind of `search` and `describe`
  * alone reach (`integration-tools.ts`), and the writes of a space's or the organization's tool policy
- * and the listing of an account's pending invitations and their decline, which only the
- * dashboard's own session reaches (`requireDashboardSession` refuses them here regardless; kept out of the catalog for
+ * and the creation and cancellation of connection requests and the listing of an account's pending
+ * invitations and their decline, which only the dashboard's own session makes
+ * (`requireDashboardSession` refuses them here regardless; kept out of the catalog for
  * discoverability).
  */
-function isExcludedPath(pathTemplate: string): boolean {
+function isExcludedOperation(method: string, pathTemplate: string): boolean {
   return (
+    CONNECTION_REQUEST_WRITES.has(`${method} ${pathTemplate}`) ||
     pathTemplate.startsWith("/api/mcp/") ||
     RUN_TOOLS_MCP_PATHS.has(pathTemplate) ||
     SERVED_SKILLS_PATHS.has(pathTemplate) ||
@@ -189,7 +200,7 @@ function buildCatalog(source: PlatformOperations): OperationCatalog {
     requirement,
     spaceScope,
   } of source.operations) {
-    if (isExcludedPath(pathTemplate)) continue;
+    if (isExcludedOperation(method, pathTemplate)) continue;
     const operation = resolveOperationRefs(node, source.spec.components) as OperationNode;
     operations.set(operationId, {
       operationId,

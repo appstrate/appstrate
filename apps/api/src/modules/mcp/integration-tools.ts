@@ -11,7 +11,7 @@
  * by its full name and runs it. Every upstream request is dispatched in-process to
  * the proxy routes (`routes/credential-proxy.ts`), so the guard, the rate limit and the access
  * rule (`services/credential-proxy/access.ts`) are the REST door's and none is restated here.
- * Those routes are kept out of the operation catalog (`isExcludedPath`): `call_integration_tool`
+ * Those routes are kept out of the operation catalog (`isExcludedOperation`): `call_integration_tool`
  * and the `integration_tool` kind of `search` and `describe` are the one MCP path to them, with
  * typed arguments where `/proxy` takes control headers and a bounded result where it relays the
  * upstream body.

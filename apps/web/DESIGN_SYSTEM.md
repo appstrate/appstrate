@@ -435,6 +435,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
 | On / off                                                             | `Switch` (a `SettingRow` `toggle`)                                                                                                                                                                                                                                                                                                                                                          |
 | Several of a long set (scopes, permissions)                          | `ScopeMultiSelect` (`components/scope-multi-select.tsx`, a searchable multi combobox grouped by resource, with a count and an all / none shortcut)                                                                                                                                                                                                                                          |
 | A model (agent, schedule, run with options, chat)                    | `ModelSelect` (`components/model-select.tsx`, over `ModelPicker` of `packages/ui/src/components/model-picker.tsx`): the one list, in a Popover + Command, grouped by who pays (see below). Never a `Select` of models, never a flat list. The groups are `groupModelsForPicker` (`packages/ui/src/components/model-picker-groups.ts`), the chat's composer draws the same `ModelPickerList` |
+| The scopes of an oauth2 connection or of a permission set            | `ScopeComposer` (`integration-detail/scope-composer.tsx`): ONE component for the connect dialog (`mode="connect"`, which adds the organization's sets as a group) and the permission set editor (`mode="scopeSet"`): tools and agents on the left, the requested permissions on the right, which stay tickable by hand. Never a second scope picker                                         |
 | Which connections of one integration                                 | The connections cell and `ConnectionPickerModal` (`integration-connect/`), or `ConnectionCheckboxList` for a set an admin imposes: section 4. Never a menu of modes                                                                                                                                                                                                                         |
 | A time                                                               | `TimeField` (`components/time-field.tsx`): hour and minute selects, a period select only where the app's language counts in 12 hours. Never `Input type="time"`: the browser draws it in ITS locale, not the app's                                                                                                                                                                          |
 | A schedule's rhythm                                                  | `FrequencyComposer` (`components/frequency-composer.tsx`; the cron model is `lib/cron-frequency.ts`), never raw presets                                                                                                                                                                                                                                                                     |
@@ -573,6 +574,28 @@ surface that picks a model uses this component.
     rest: there is no second save.
   - **Deleting a connection** is a plain `ConfirmModal`: the configuration and its models stay,
     and a model nobody serves any more reads « À connecter ».
+- **Permission sets and connection requests** (an integration's Authentification and Connexions,
+  code in `components/integration-detail/`). A **permission set** (`scope set` in code) is an
+  organization's named list of one auth's scopes, a suggestion the connect dialog offers; only an
+  oauth2 auth with scopes to choose has any. `ScopeSetsSection` is a `DataTable` (name over
+  description, permissions named by `scopeLabels`, a `text-warning` line in words when the
+  integration lost some, « … » with Modifier and Supprimer) whose row click and header button
+  (`TOOLBAR_ACTION`) open one `FormModal`, `ScopeSetEditorModal` (fields in `ScopeSetFields`, the
+  draft in the modal, the composer above in `scopeSet` mode); its empty state carries no button,
+  the header's is visible. A **connection request** is a space admin asking members to connect an
+  integration with a set. `ConnectionRequestsSection` (readers of `connection-requests:read`, the
+  working space only) is a `DataTable` of the last 200 requests (a muted line says when there are
+  more), each recipient with `RecipientStatus` (En attente, Connecté, Refusé, Ne peut plus connecter), « Retirer la
+  demande » in the row's « … » behind a `ConfirmModal`; its header button « Demander une
+  connexion » is disabled, with the failure shown inline, when the sets cannot be read, and opens
+  `ConnectionRequestModal` (a `FormModal`, fields in `ConnectionRequestFields`): the auth when
+  several offer sets, the set, the recipients as boxes (the members
+  `GET /api/connection-requests/recipients` returns, never re-derived from roles; a refused
+  recipient is said under them, any other refusal is shown under the fields), an optional message. **A
+  recipient sees their request without the bell**: `ConnectionRequestInvites` draws each
+  request of the integration as `ConnectionRequestNotice` above the connections list, with
+  « Connecter » opening the connect dialog on it (`connectScopes=<auth>&connectionRequest=<id>`,
+  `lib/connect-request-params.ts`, the same address its notification leads to).
 - **Packages** (agents, skills, integrations, the organisation catalogue) are one
   list: `components/package-collection.tsx`, with `PackageCard` and
   `packages-table.tsx`. Do not build another.
@@ -711,6 +734,9 @@ surface that picks a model uses this component.
     `?endUser=<id>`); `1` when there is no object, the
     object's id otherwise. Export the name when several entry points open the same
     modal (`SHARE_PARAM`).
+    A param that qualifies the modal's object rides with it as a **companion**: `?connectionRequest=<id>`
+    beside `?connectScopes=<auth>` names the request the connect dialog opens on and leaves the
+    address with the dialog (`CONNECT_SCOPES_COMPANIONS`, `lib/connect-request-params.ts`).
   - **An object that may not exist**: `useUrlModalTarget(name, items)` resolves the
     id against the loaded list and drops the param for an id it does not hold: with
     the « Élément introuvable ou inaccessible » toast when the id never resolved (a

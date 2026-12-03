@@ -27,10 +27,8 @@ import { useHostedConnectPopup } from "./use-hosted-connect-popup";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { connectPopupInput, scopeChoiceFor } from "../integration-detail/connect-scope-choice";
-import {
-  CONNECT_SCOPES_PARAM,
-  ConnectScopesModal,
-} from "../integration-detail/connect-scopes-dialog";
+import { ConnectScopesModal } from "../integration-detail/connect-scopes-dialog";
+import { CONNECT_SCOPES_COMPANIONS, CONNECT_SCOPES_PARAM } from "../../lib/connect-request-params";
 
 type AddProps = {
   packageId: string;
@@ -54,7 +52,9 @@ type AddProps = {
  */
 export function AddIntegrationConnection(props: AddProps) {
   const { packageId, detail, userId } = props;
-  const modal = useUrlModalTarget(CONNECT_SCOPES_PARAM, detail.auths, (auth) => auth.auth_key);
+  const modal = useUrlModalTarget(CONNECT_SCOPES_PARAM, detail.auths, (auth) => auth.auth_key, {
+    companions: CONNECT_SCOPES_COMPANIONS,
+  });
   const { openPopup, isPending } = useHostedConnectPopup();
   const mayChooseClient = usePermissions().can("integrations:configure");
   const clientLists = useSpaceClientLists(

@@ -82,6 +82,8 @@ export function invalidateIntegrationQueries(qc: QueryClient): Promise<void> {
       return (
         path.startsWith("/api/integrations") ||
         path === "/api/me/connections" ||
+        // A request's state is derived from its recipients' connections.
+        path.startsWith("/api/connection-requests") ||
         // Lives under /api/agents but is driven entirely by connection state.
         path === "/api/agents/{scope}/{name}/connection-readiness"
       );
