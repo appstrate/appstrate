@@ -22,8 +22,10 @@ import {
   SAVE,
   addConfiguration,
   configRow,
+  connectDialog,
   connectWithKey,
   listModels,
+  modelChoiceDialog,
   modelRow,
   tickOnly,
 } from "../../helpers/models.ts";
@@ -128,6 +130,17 @@ test.describe("Catalogued model — UI", () => {
     });
     // Only the ticked model was written, not the catalog it came from.
     expect(models.filter((m) => m.source !== "built-in")).toHaveLength(1);
+  });
+
+  test("quits the whole flow when the connect step is cancelled", async ({ authedPage: page }) => {
+    await addConfiguration(page, PROVIDER);
+    const connect = connectDialog(page);
+    await connect.getByRole("button", { name: "Annuler", exact: true }).click();
+
+    // Cancelling is not « go on »: no model list opens, the configuration waits for its connection.
+    await expect(connect).toBeHidden();
+    await expect(modelChoiceDialog(page)).toHaveCount(0);
+    await expect(configRow(page, PROVIDER).getByText("À connecter", { exact: true })).toBeVisible();
   });
 
   test("renames a catalogued row without freezing its catalog values", async ({

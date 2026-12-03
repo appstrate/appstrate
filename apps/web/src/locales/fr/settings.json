@@ -1653,6 +1653,7 @@
   "accessGrants.deviceColumn": "Appareil",
   "orgAccessGrants.cliEmptyHint": "Les utilisateurs n'ont actuellement aucune session CLI ou GitHub Action ouverte sur leur compte.",
   "orgAccessGrants.confirmRevokeCli": "L'appareil « {{device}} » utilisé par {{user}} sera déconnecté. L’utilisateur devra exécuter `appstrate login` pour se reconnecter.",
+  "modelConfigs.connect.later": "Connecter plus tard",
   "modelConfigs.connect.title": "Connecter « {{label}} »",
   "modelConfigs.payer.org": "L'organisation paie : la connexion sert tous les membres, les planifications, les clés d'API et les utilisateurs finaux.",
   "modelConfigs.payer.orgSubscription": "L'organisation paie, mais un abonnement ne sert ni les exécutions distantes ni les clés d'API, qui passent par le proxy LLM : ajoutez aussi une connexion par clé API pour les servir.",

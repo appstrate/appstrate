@@ -1653,6 +1653,7 @@
   "accessGrants.deviceColumn": "Device",
   "orgAccessGrants.cliEmptyHint": "Users currently have no open CLI or GitHub Action sessions on their accounts.",
   "orgAccessGrants.confirmRevokeCli": "“{{device}}” used by {{user}} will be signed out. The user will need to run `appstrate login` to reconnect.",
+  "modelConfigs.connect.later": "Connect later",
   "modelConfigs.connect.title": "Connect “{{label}}”",
   "modelConfigs.payer.org": "The organization pays: the connection serves every member, schedules, API keys and end users.",
   "modelConfigs.payer.orgSubscription": "The organization pays, but a subscription serves neither remote runs nor API keys, which go through the LLM proxy: also add an API key connection to serve them.",

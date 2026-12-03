@@ -67,4 +67,18 @@ describe("ConnectMethodBody", () => {
     expect(html).not.toContain('aria-checked="true"');
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*disabled=""[^>]*>Continuer<\/button>/);
   });
+
+  it("offers « Connecter plus tard » only when a host can go on without a connection", () => {
+    const later = settingsFr["modelConfigs.connect.later"];
+    expect(body("org")).not.toContain(later);
+    const withSkip = render(
+      <ConnectMethodBody
+        choices={choices("org")}
+        onPick={() => {}}
+        onClose={() => {}}
+        onSkip={() => {}}
+      />,
+    );
+    expect(withSkip).toContain(later);
+  });
 });

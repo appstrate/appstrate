@@ -4,10 +4,12 @@
  * Driving Settings › Models: the « Ajouter une configuration » flow and the rows of the
  * configurations, shared by the specs that add configurations and models.
  *
- * The flow is three dialogs in a row: the service (and a gateway's API type and base URL), then
- * « Connecter « … » », the organization's connection, then « Choisir les modèles de « … » ». The
- * configuration is written by the first, the connection by the second, the models by the third,
- * whose listing asks with the key the second just saved.
+ * The flow is one dialog whose title follows the step: the service (and a gateway's API type and
+ * base URL), then « Connecter « … » », the organization's connection, then « Choisir les modèles
+ * de « … » ». The configuration is written by the first, the connection by the second, the models
+ * by the third, whose listing asks with the key the second just saved. A locator by title is
+ * therefore hidden as soon as the next step's title replaces it. Only buttons advance: « Annuler »
+ * quits, « Connecter plus tard » skips the connection.
  */
 
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -69,10 +71,13 @@ export async function connectWithKey(page: Page, apiKey: string, mode?: RegExp):
   return list;
 }
 
-/** Leave the connect step of a new configuration unanswered; resolves to « Choisir les modèles ». */
+/**
+ * Skip the connect step of a new configuration (« Connecter plus tard »); resolves to
+ * « Choisir les modèles ».
+ */
 export async function skipConnect(page: Page): Promise<Locator> {
   const connect = connectDialog(page);
-  await connect.getByRole("button", { name: "Annuler", exact: true }).click();
+  await connect.getByRole("button", { name: "Connecter plus tard", exact: true }).click();
   await expect(connect).toBeHidden();
   const list = modelChoiceDialog(page);
   await expect(list).toBeVisible();
@@ -85,7 +90,7 @@ export function modelChoiceDialog(page: Page): Locator {
 }
 
 /** « Connecter « … » », the step that follows the service of a new configuration. */
-function connectDialog(page: Page): Locator {
+export function connectDialog(page: Page): Locator {
   return page.getByRole("dialog", { name: /^Connecter « / });
 }
 

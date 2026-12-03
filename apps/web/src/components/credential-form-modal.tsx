@@ -61,13 +61,10 @@ type FormTarget =
 export function CredentialFormModal({
   target,
   onClose,
-  onConnected,
 }: {
   target: ConnectionFormTarget;
-  /** Cancel, Escape, the close button; and after a connection when `onConnected` is absent. */
+  /** Cancel, Escape, the close button; and after a connection. */
   onClose: () => void;
-  /** A new connection was made. */
-  onConnected?: (connection: MadeConnection) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const [pending, setPending] = useState(false);
@@ -84,7 +81,7 @@ export function CredentialFormModal({
           <ConnectSteps
             config={target.config}
             choices={target.choices}
-            onConnected={onConnected ?? (() => onClose())}
+            onConnected={() => onClose()}
             onCancel={onClose}
             onBusyChange={dismiss.onBusyChange}
             onPendingChange={setPending}
@@ -124,15 +121,18 @@ export function CredentialFormModal({
 
 /**
  * A new connection without a frame: the way to connect (asked first when several), then its key
- * form or its pairing. The frame owns the title (`modelConfigs.connect.title`) and its close: `onBusyChange` is
- * a pairing in flight (guard the close with `usePairingDismissConfirm`), `onPendingChange` a key
- * being saved (refuse the close). `onCancel` is the key form's and the method step's Annuler.
+ * form or its pairing. The frame owns the title (`modelConfigs.connect.title`) and its close:
+ * `onBusyChange` is a pairing in flight (guard the close with `usePairingDismissConfirm`),
+ * `onPendingChange` a key being saved (refuse the close). `onCancel` is the Annuler of the method
+ * step and the key form. `onSkip` adds « Connecter plus tard » to every step: a wizard that goes
+ * on without a connection.
  */
 export function ConnectSteps({
   config,
   choices,
   onConnected,
   onCancel,
+  onSkip,
   onBusyChange,
   onPendingChange,
 }: {
@@ -140,6 +140,7 @@ export function ConnectSteps({
   choices: readonly ConnectChoice[];
   onConnected: (connection: MadeConnection) => void;
   onCancel: () => void;
+  onSkip?: () => void;
   onBusyChange?: (busy: boolean) => void;
   onPendingChange?: (pending: boolean) => void;
 }) {
@@ -149,7 +150,9 @@ export function ConnectSteps({
   );
 
   if (!picked) {
-    return <ConnectMethodBody choices={choices} onPick={setPicked} onClose={onCancel} />;
+    return (
+      <ConnectMethodBody choices={choices} onPick={setPicked} onClose={onCancel} onSkip={onSkip} />
+    );
   }
   if (picked.provider.authMode === "oauth2") {
     return (
@@ -162,6 +165,14 @@ export function ConnectSteps({
           onConnected={(id) => onConnected({ id, authMode: "oauth2" })}
           onBusyChange={onBusyChange}
         />
+        {onSkip && (
+          <DialogFooter>
+            {/* No confirm: the pairing completes in the background (`PendingPairingsWatcher`). */}
+            <Button type="button" variant="ghost" onClick={onSkip}>
+              {t("modelConfigs.connect.later")}
+            </Button>
+          </DialogFooter>
+        )}
       </div>
     );
   }
@@ -170,6 +181,7 @@ export function ConnectSteps({
       target={{ kind: "create", config, choice: picked }}
       onClose={onCancel}
       onConnected={onConnected}
+      onSkip={onSkip}
       onPendingChange={onPendingChange}
     />
   );
@@ -180,10 +192,12 @@ export function ConnectMethodBody({
   choices,
   onPick,
   onClose,
+  onSkip,
 }: {
   choices: readonly ConnectChoice[];
   onPick: (choice: ConnectChoice) => void;
   onClose: () => void;
+  onSkip?: () => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const idPrefix = useId();
@@ -237,6 +251,11 @@ export function ConnectMethodBody({
         </RadioGroup>
       </FieldSet>
       <DialogFooter>
+        {onSkip && (
+          <Button type="button" variant="ghost" className="sm:mr-auto" onClick={onSkip}>
+            {t("modelConfigs.connect.later")}
+          </Button>
+        )}
         <Button type="button" variant="outline" onClick={onClose}>
           {t("btn.cancel", { ns: "common" })}
         </Button>
@@ -262,11 +281,13 @@ function ApiKeyBody({
   target,
   onClose,
   onConnected,
+  onSkip,
   onPendingChange,
 }: {
   target: FormTarget;
   onClose: () => void;
   onConnected: (connection: MadeConnection) => void;
+  onSkip?: () => void;
   onPendingChange?: (pending: boolean) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
@@ -349,16 +370,23 @@ function ApiKeyBody({
       isPending={isPending}
       formProps={{ noValidate: true }}
       secondaryActions={
-        <PendingButton
-          type="button"
-          variant="outline"
-          className="sm:mr-auto"
-          onClick={handleTest}
-          pending={testMutation.isPending}
-          disabled={!canTest}
-        >
-          {t("credentials.test")}
-        </PendingButton>
+        <>
+          <PendingButton
+            type="button"
+            variant="outline"
+            className="sm:mr-auto"
+            onClick={handleTest}
+            pending={testMutation.isPending}
+            disabled={!canTest}
+          >
+            {t("credentials.test")}
+          </PendingButton>
+          {onSkip && (
+            <Button type="button" variant="ghost" onClick={onSkip} disabled={isPending}>
+              {t("modelConfigs.connect.later")}
+            </Button>
+          )}
+        </>
       }
     >
       {target.kind === "create" && (

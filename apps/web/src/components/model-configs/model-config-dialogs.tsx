@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The forms of a configuration itself: « Ajouter une configuration », a gateway's « Modifier
- * l'endpoint » and « Changer qui fournit la connexion ».
+ * The forms of a configuration itself: the body of « Ajouter une configuration » (hosted by the
+ * add flow), a gateway's « Modifier l'endpoint » and « Changer qui fournit la connexion ».
  */
 
 import { useEffect, useState } from "react";
@@ -25,7 +25,6 @@ import {
 import { errorMessage } from "../../lib/mutation-error";
 import { getProviderById } from "../../lib/provider-registry-helpers";
 import { FormBody, FormModal } from "../form-modal";
-import { Modal } from "../modal";
 import { EndpointFields } from "../model-form/endpoint-fields";
 import { ProviderPicker } from "../model-form/provider-picker";
 import { ProvidedByOptions } from "./provided-by-options";
@@ -41,30 +40,6 @@ const validateBaseUrl = (t: TFunction, v: string) =>
     : parsesAsUrl(v)
       ? undefined
       : t("validation.urlFormat", { ns: "common" });
-
-export function AddModelConfigDialog({
-  registry,
-  onClose,
-  onCreated,
-}: {
-  registry: readonly ProviderRegistryEntry[];
-  onClose: () => void;
-  /** The new configuration: its models are chosen next. */
-  onCreated: (config: ModelConfigInfo) => void;
-}) {
-  const { t } = useTranslation("settings");
-  const [pending, setPending] = useState(false);
-  return (
-    <Modal onClose={onClose} preventClose={pending} title={t("modelConfigs.add.title")}>
-      <AddModelConfigBody
-        registry={registry}
-        onClose={onClose}
-        onCreated={onCreated}
-        onPendingChange={setPending}
-      />
-    </Modal>
-  );
-}
 
 /** The add form and its footer, frameless: the host owns the `Modal` and its close guard. */
 export function AddModelConfigBody({
