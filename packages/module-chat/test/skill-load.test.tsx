@@ -2,8 +2,9 @@
 
 /**
  * A skill the assistant reads (`read_resource`, or the forwarded `read`, on its `SKILL.md`) is
- * drawn with the user's skill chip, read for that message only, with an « Épingler » action while
- * the conversation can take the pin; a running read and a failed one each say so. The chip stays
+ * drawn with the user's skill chip, read for that message only, with an « Épingler » toggle while
+ * the conversation can take the pin, pressed once it holds it; a running read says so, a failed one
+ * says it in words. The chip stays
  * in view under its activity group's line; any other read keeps nothing there. SSR only.
  */
 
@@ -125,7 +126,7 @@ describe("SkillReadBreakout", () => {
   const read = { args: { uri: SKILL_MD }, result: { content: [{ type: "text", text: "Body" }] } };
   const done = { ...read, status: { type: "complete" } };
 
-  it("draws a read as the user's skill chip, read for this message, named in the live region", () => {
+  it("draws a read as the user's skill chip, named in the live region, with no caption", () => {
     const html = render(done);
     expect(html).toContain('data-phase="success"');
     expect(html).toContain('data-state="read"');
@@ -137,20 +138,28 @@ describe("SkillReadBreakout", () => {
     expect(region[0]).toContain('aria-live="polite"');
     expect(region[0]).toContain("sr-only");
     expect(region[1]).toBe("skills.load.live.read name=brand-tone");
-    const shown = caption(html)!;
-    expect(shown[1]).toBe("skills.load.read");
-    expect(shown[0]).toContain('aria-hidden="true"');
+    expect(caption(html)).toBeNull();
   });
 
   it("offers to pin the skill, named in the action's label", () => {
     const html = render(done);
     const action = html.match(/<button[^>]*data-testid="skill-load-pin"[^>]*>/)![0];
     expect(action).toContain('aria-label="skills.load.pinLabel name=brand-tone"');
+    expect(action).toContain('aria-pressed="false"');
     expect(action).not.toContain("aria-disabled");
+    expect(html).toContain(">skills.load.pin<");
   });
 
-  it("offers no pin for a skill already pinned, a conversation the server does not hold, or no panel", () => {
-    expect(render(done, conversationOf(["@acme/tone"]))).not.toContain("skill-load-pin");
+  it("keeps the toggle, pressed, for a skill already pinned, never warning about the budget", () => {
+    const near = conversationOf(["@acme/tone"], true, CHAT_SKILLS_CONTENT_BUDGET_CHARS);
+    const html = render(done, near, 1_000_000);
+    const action = html.match(/<button[^>]*data-testid="skill-load-pin"[^>]*>/)![0];
+    expect(action).toContain('aria-pressed="true"');
+    expect(action).not.toContain("title=");
+    expect(html).toContain(">skills.load.pinned<");
+  });
+
+  it("offers no pin for a conversation the server does not hold, or no panel", () => {
     expect(render(done, conversationOf([], false))).not.toContain("skill-load-pin");
     expect(render(done, null)).not.toContain("skill-load-pin");
   });
