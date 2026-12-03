@@ -20,7 +20,12 @@ export function PackageActionsDropdown(props: PackageActionsDropdownProps) {
   const { t } = useTranslation("agents");
   return (
     <>
-      <PageActionsMenu primary={primary} contentClassName={props.agent ? "min-w-64" : undefined}>
+      {/* A package's header deed is « Activer », the bar's one filled button. */}
+      <PageActionsMenu
+        primary={primary}
+        filled
+        contentClassName={props.agent ? "min-w-64" : undefined}
+      >
         {sections.map(({ group, entries: items }, index) => (
           <Fragment key={group}>
             {index > 0 && <DropdownMenuSeparator />}

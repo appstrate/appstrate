@@ -126,19 +126,19 @@ export function AddIntegrationConnection(props: AddProps) {
   );
 }
 
-/** The add action's button in every state: the detail header's filled deed (`HeaderActionButton`). */
+/** The add action's button in every state: a deed of the detail header (`HeaderActionButton`). */
 function AddConnectionButton({
   icon,
   label,
   chevron = false,
   ...props
-}: Omit<ComponentProps<typeof HeaderActionButton>, "children" | "primary"> & {
+}: Omit<ComponentProps<typeof HeaderActionButton>, "children"> & {
   icon: ReactNode;
   label: string;
   chevron?: boolean;
 }) {
   return (
-    <HeaderActionButton primary {...props}>
+    <HeaderActionButton {...props}>
       {icon}
       {label}
       {chevron && <ChevronDown />}

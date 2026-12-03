@@ -20,7 +20,7 @@ import { useConnectionTest } from "../../hooks/use-connection-test";
 import { useUrlModal, useUrlModalTarget } from "../../hooks/use-url-modal";
 import { ProxyFormModal } from "../../components/proxy-form-modal";
 import { ConfirmModal } from "../../components/confirm-modal";
-import { EmptyState, EmptyStateAction } from "../../components/page-states";
+import { EmptyState } from "../../components/page-states";
 import { errorMessage } from "../../lib/mutation-error";
 import { useProxyColumns } from "./proxy-columns";
 
@@ -92,11 +92,7 @@ export function OrgSettingsProxiesPage() {
         rowLabel={(p) => t("proxies.editNamed", { name: p.label })}
         isLoading={isLoading}
         failure={error}
-        empty={
-          <EmptyState message={t("proxies.empty")} icon={Globe} compact>
-            <EmptyStateAction action={create} />
-          </EmptyState>
-        }
+        empty={<EmptyState message={t("proxies.empty")} icon={Globe} compact />}
       />
 
       {proxyModalOpen && (

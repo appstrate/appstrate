@@ -56,7 +56,7 @@ import { SettingsPageActions } from "../../components/settings/settings-page-act
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { SpaceRoleSelect } from "../../components/space-role-select";
 import { ViewAsDialog } from "../../components/view-as-dialog";
-import { EmptyState, EmptyStateAction, NoMatchState } from "../../components/page-states";
+import { EmptyState, NoMatchState } from "../../components/page-states";
 import { useSpaceMemberColumns } from "./space-member-columns";
 import { memberLabel } from "../../lib/members";
 import { spaceMemberRemoval, spaceMembersPageDeeds } from "../org-settings/rbac-deeds";
@@ -241,9 +241,7 @@ function SpaceMembersTable({ spaceId }: { spaceId: string }) {
                 hint={t("spaceMembers.emptyHint")}
                 icon={Users}
                 compact
-              >
-                <EmptyStateAction action={add} />
-              </EmptyState>
+              />
             )
           }
         />

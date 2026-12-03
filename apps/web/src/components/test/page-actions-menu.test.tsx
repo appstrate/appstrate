@@ -76,4 +76,11 @@ describe("PageActionsMenu", () => {
 
     expect(html).toBe("");
   });
+
+  it("draws the primary deed in outline, filled only when asked (Activer)", () => {
+    const deed = { id: "create", label: "Créer", icon: Plus, onSelect: () => {} };
+    expect(render(<PageActionsMenu primary={deed} />)).toContain("bg-card");
+    expect(render(<PageActionsMenu primary={deed} />)).not.toContain("bg-primary");
+    expect(render(<PageActionsMenu primary={deed} filled />)).toContain("bg-primary");
+  });
 });

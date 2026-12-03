@@ -9,11 +9,10 @@ import { openRowMenuItem } from "../../helpers/table.ts";
 import { seedModel } from "../../helpers/models.ts";
 
 /**
- * Workspace settings › Members: « Ajouter un membre » is a deed of the page's
- * Actions menu, and opens its modal over the settings overlay (a second dialog).
+ * Workspace settings › Members: « Ajouter un membre » is the page's button, and
+ * opens its modal over the settings overlay (a second dialog).
  */
 async function openAddMember(page: Page) {
-  await page.getByRole("button", { name: "Actions", exact: true }).click();
   await page.getByTestId("add-space-member-button").click();
   const dialog = page.getByRole("dialog", {
     name: /Ajouter un membre à l.espace|Add a member to the space/,

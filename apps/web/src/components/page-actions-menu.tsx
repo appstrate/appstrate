@@ -18,21 +18,23 @@ import { SpaceChoiceDropdown } from "./space-choice-menu";
 import { replacingNavigation, type MenuAction } from "../lib/menu-action";
 
 /**
- * A page's actions: its `primary` deed as the bar's one filled button, then one
- * stable « Actions » trigger at every width carrying the rest — `actions` first,
- * then any `children` (an entry `MenuAction` cannot say). A menu with nothing left
- * to offer draws no trigger. `disabled` keeps the trigger where it always is when
- * the caller may not act (wrap it in a `DisabledReasonTooltip`); `contentClassName`
- * widens the menu.
+ * A page's actions: its `primary` deed as a header button (`filled` for the bar's
+ * one filled button, Activer), then one stable « Actions » trigger at every width
+ * carrying the rest — `actions` first, then any `children` (an entry `MenuAction`
+ * cannot say). A menu with nothing left to offer draws no trigger. `disabled` keeps
+ * the trigger where it always is when the caller may not act (wrap it in a
+ * `DisabledReasonTooltip`); `contentClassName` widens the menu.
  */
 export function PageActionsMenu({
   primary,
+  filled = false,
   actions,
   children,
   disabled = false,
   contentClassName,
 }: {
   primary?: MenuAction;
+  filled?: boolean;
   actions?: readonly MenuAction[];
   children?: ReactNode;
   disabled?: boolean;
@@ -41,7 +43,8 @@ export function PageActionsMenu({
   const { t } = useTranslation("common");
   const offered = (actions ?? []).filter((action) => !action.hidden);
   const hasChildren = Children.toArray(children).length > 0;
-  const button = primary && !primary.hidden ? <PageActionButton action={primary} /> : null;
+  const button =
+    primary && !primary.hidden ? <PageActionButton action={primary} filled={filled} /> : null;
 
   const trigger = (
     <Button
@@ -81,11 +84,18 @@ export function PageActionsMenu({
 }
 
 /**
- * A page's primary deed as the header's filled button, read from the same `MenuAction` a menu
- * entry would be: a link for `to`/`href`, a menu of spaces for `inSpaces`, held back with its
- * `reason`. Marked `data-page-action` with its id, like the menu entry it replaces.
+ * A page's primary deed as a header button (`HeaderActionButton`, `filled` for Activer), read
+ * from the same `MenuAction` a menu entry would be: a link for `to`/`href`, a menu of spaces for
+ * `inSpaces`, held back with its `reason`. Marked `data-page-action` with its id, like the menu
+ * entry it replaces.
  */
-export function PageActionButton({ action }: { action: MenuAction }) {
+export function PageActionButton({
+  action,
+  filled = false,
+}: {
+  action: MenuAction;
+  filled?: boolean;
+}) {
   if (action.hidden) return null;
   const Icon = action.icon;
   const disabled = action.disabled || !!action.reason;
@@ -103,7 +113,7 @@ export function PageActionButton({ action }: { action: MenuAction }) {
   if (disabled) {
     return (
       <DisabledReasonTooltip reason={action.reason}>
-        <HeaderActionButton primary disabled {...marks}>
+        <HeaderActionButton primary={filled} disabled {...marks}>
           {body}
         </HeaderActionButton>
       </DisabledReasonTooltip>
@@ -112,7 +122,7 @@ export function PageActionButton({ action }: { action: MenuAction }) {
   if (action.inSpaces) {
     return (
       <SpaceChoiceDropdown choice={action.inSpaces}>
-        <HeaderActionButton primary {...marks}>
+        <HeaderActionButton primary={filled} {...marks}>
           {body}
         </HeaderActionButton>
       </SpaceChoiceDropdown>
@@ -126,7 +136,7 @@ export function PageActionButton({ action }: { action: MenuAction }) {
     ) : undefined;
   return (
     <HeaderActionButton
-      primary
+      primary={filled}
       render={link}
       onClick={link ? undefined : action.onSelect}
       {...marks}

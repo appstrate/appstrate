@@ -206,8 +206,8 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    object's id in `meta`, the page's ancestors in `trail`, the `tabs`, and in
    `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`),
    so a caller passes siblings and never wraps them. They come in one order: the
-   page's deed (Lancer, Relancer, Annuler, Activer), then the Actions menu (which
-   holds « Voir dans le catalogue », `useCatalogueEntry`). Every one is
+   page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une connexion), then the
+   Actions menu (which holds « Voir dans le catalogue », `useCatalogueEntry`). Every one is
    `TOOLBAR_ACTION` (`lib/toolbar-button.ts`: outline, 32 px, `bg-card`) — a
    `HeaderActionButton` (`components/header-action-button.tsx`), `RunAgentButton`
    given that class, or the menu's own trigger.
@@ -226,7 +226,16 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    behind a `DisabledReasonTooltip`, `contentClassName` widens the menu), settings
    pages place it with `SettingsPageActions`. The package menu
    (`PackageActionsDropdown`) and a schedule's are items inside it, never a
-   hand-built trigger. A page with no deed has no trigger. Search, filters,
+   hand-built trigger. A page with no deed has no trigger.
+   **The page's primary deed** sits beside it as a button, at most one per page: the
+   `primary` `MenuAction` of `PageActionsMenu` / `SettingsPageActions`, drawn by
+   `PageActionButton` (outline `HeaderActionButton`; `filled` only for « Activer »)
+   and marked `data-page-action` like the entry it replaces. It is the deed the page
+   exists for: the create of a settings page (Inviter un membre, Créer un espace,
+   Nouveau webhook…), « Nouvelle planification », « Parcourir le catalogue » on an
+   index, a schedule's enable/disable, a skill's « Activer ». The menu keeps the
+   rest; a menu left empty draws no trigger. Upkeep (Tout marquer comme lu),
+   destructive deeds and view settings are never the primary. Search, filters,
    columns and view changes are list controls, they never enter this menu.
    **A deed that acts in one space** (a menu entry, a header button) acts in the working space
    when one is selected and asks in « Tous les espaces »; its label says which: plain « X » with
@@ -656,18 +665,20 @@ surface that picks a model uses this component.
   in the page's Actions menu (`SettingsPageActions`, `PageActionsMenu`), written once and
   reused, never a second implementation. The Actions entry stays: the empty button
   repeats it, it does not replace it. The button repeats a MENU entry, which is
-  hidden until opened; it never repeats a button that is already visible beside
-  the list (the connections table's toolbar already carries « Ajouter une
-  connexion », its empty state adds nothing, and a Preferences page whose
-  « Ajouter une clé perso ou un abonnement » is a visible button does the same): two identical
-  buttons on one screen read as a mistake. A person who may not add gets the sentence alone
+  hidden until opened; it never repeats a button that is already visible: where
+  the add is the page's primary deed (every settings page, the schedules list) or
+  sits in the header (an integration's « Ajouter une connexion »), the empty state
+  is the sentence alone, and a Preferences page whose « Ajouter une clé perso ou un
+  abonnement » is a visible button does the same: two identical buttons on one
+  screen read as a mistake. A person who may not add gets the sentence alone
   (it says who can, or says nothing about creating); the hint never promises a button
   that is not on screen. A filtered empty (« Aucun résultat ») offers « Tout effacer »,
   never the add button. Not concerned: collections nobody creates by hand (runs, the
   journal, memory, devices and CLI sessions, shares, tools of a catalogue, files) and
   an empty state that is a fault or a locked page.
 - Adding something is one gesture: the surface (white) outline button with a `+`
-  icon, or an item in the Actions menu, opening a modal; when « create » means a
+  icon (the page's primary deed, or an empty state's), or an item in the Actions menu,
+  opening a modal; when « create » means a
   whole editor (agent, skill) it is a link to that page.
 
 ## 8. Cards, badges, atoms

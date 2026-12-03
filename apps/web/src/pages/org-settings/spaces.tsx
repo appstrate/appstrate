@@ -18,7 +18,7 @@ import { usePermissions } from "../../hooks/use-permissions";
 import { useSpaceSwitcher } from "../../hooks/use-current-space";
 import { isSpaceEnterable } from "../../lib/space-lists";
 import { spaceLabel } from "../../lib/space-label";
-import { EmptyState, EmptyStateAction } from "../../components/page-states";
+import { EmptyState } from "../../components/page-states";
 import { DataTable } from "../../components/data-table";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { SettingsPageActions } from "../../components/settings/settings-page-actions";
@@ -107,9 +107,7 @@ export function OrgSettingsSpacesPage() {
             hint={t("spaces.emptyHint")}
             icon={AppWindow}
             compact
-          >
-            <EmptyStateAction action={create} />
-          </EmptyState>
+          />
         }
       />
 
