@@ -11,6 +11,8 @@ https://<your-instance>/api/mcp/o/<orgId>
 
 `<orgId>` is the organization's id, a UUID. Any other value, such as the organization's slug, is not found (`404`). The endpoint is served by the `mcp` module, which is in the default `MODULES`. It uses the Streamable HTTP transport and accepts POST requests only. To use several organizations, add one server entry per organization. There is no switch inside a session, on purpose.
 
+The endpoint answers two MCP revisions at the same URL: 2026-07-28 (stateless, `server/discover`) and the 2025 `initialize` handshake. A request that carries the 2026-era per-request envelope is answered in the former, one with neither the envelope nor a 2026-era `MCP-Protocol-Version` header in the latter, and a malformed or unsupported 2026-era request is refused, not downgraded to 2025. The 2026-07-28 results that carry cache attributes (`server/discover`, the lists, `skills/get`, `resources/read`) say `ttlMs: 0` and `cacheScope: "private"`: the catalog is per caller, so a client must not reuse or share it. Details: the [connecting MCP clients guide](https://github.com/appstrate/appstrate/blob/main/docs/guides/connecting-mcp-clients.md#protocol-revisions).
+
 To confine a connection to one space, append the space to the URL:
 
 ```
@@ -78,6 +80,8 @@ The server offers every agent you can launch as an MCP prompt named `run-<agent>
 ## Skills
 
 The server offers skills through the MCP Skills extension (`io.modelcontextprotocol/skills`): `skills/list` returns, for every space the connection reaches (the space of a space URL, every space of an organization URL), the published skills your permissions in that space let you read. Each entry carries its `SKILL.md` URI, its frontmatter (where `metadata.version` is the published version) and every file with a SHA-256 digest; `resources/read` returns a file. Skill URIs have the form `skill://<spaceId>/<scope>/<package-name>/<name>/SKILL.md`. A skill's draft lives at `skill://<spaceId>/<scope>/<package-name>@draft/<name>/SKILL.md`: its authors read it there, and `skills/list` lists the drafts they may read only when the request carries the `_meta` `{"dev.appstrate/definition": "draft"}`.
+
+Claude Code (v2.1.331+, public beta) loads these skills natively from a server that speaks 2026-07-28 and declares the extension, so a connected Appstrate server offers them as `/<server-name>:<skill>`, with no plugin and no sync. Whether they load depends on Claude Code (surface, plan, administrator settings); its [MCP documentation](https://code.claude.com/docs/en/mcp) has the current conditions.
 
 If a published archive is unavailable, the list reports an error. Restore the archive and retry. This lets `appstrate code sync` preserve the managed local files until it receives a complete catalogue.
 

@@ -8,7 +8,7 @@
  * no transport and closed over the global `fetch`, so the launch POST and the
  * whole poll loop opened real loopback sockets back into this same process —
  * on the tool that makes by far the most hops (two handshake calls on a turn
- * whose surface is not cached, one lazy `initialize` on a cached turn that
+ * whose surface is not cached, one lazy `server/discover` on a cached turn that
  * calls a tool, versus one launch plus a poll per ~55 s of wait, per run).
  *
  * The stub origin here is deliberately `http://127.0.0.1:1`, a port nothing
@@ -21,6 +21,7 @@ import { describe, expect, it } from "bun:test";
 import type { ExtensionAPI } from "@appstrate/runner-pi";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
+import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
 
 /** Nothing listens here — see the file header. */
 const ORIGIN = "http://127.0.0.1:1";
@@ -48,7 +49,7 @@ function capturePi() {
 
 /**
  * One transport playing both servers the tool layer talks to: the platform MCP
- * endpoint (Streamable HTTP, advertising `run_and_wait` plus `forwarded`) and
+ * endpoint (2026-07-28, advertising `run_and_wait` plus `forwarded`) and
  * the run REST API. Every call it answers is a call that did NOT open a socket.
  */
 function seamFetch(forwarded: string[] = []) {
@@ -59,11 +60,38 @@ function seamFetch(forwarded: string[] = []) {
   const toolCalls: unknown[] = [];
   /** The body of every run launch POST (`undefined` for a body-less agent launch). */
   const launches: unknown[] = [];
+  /** The tool calls whose request was aborted while the stub held them. */
+  const cancelled: string[] = [];
   const json = (body: unknown, extra?: Record<string, string>) =>
     new Response(JSON.stringify(body), {
       status: 200,
       headers: { "content-type": "application/json", ...extra },
     });
+
+  const tool = (descriptor: Record<string, unknown> & { name: string }) => ({
+    descriptor: { inputSchema: { type: "object" as const }, ...descriptor },
+    handler: async (_args: unknown, extra: { signal: AbortSignal }) => {
+      if (descriptor.name === "held") {
+        // Answers only once the request is cancelled: its signal is the one the client aborts.
+        await new Promise((resolve) => extra.signal.addEventListener("abort", resolve));
+        cancelled.push("held");
+      }
+      return { content: [{ type: "text" as const, text: "{}" }] };
+    },
+  });
+  const mcp = modernMcpHandler({
+    tools: [
+      tool({
+        name: "run_and_wait",
+        description: "Launch an Appstrate run and wait for completion.",
+        inputSchema: {
+          type: "object",
+          properties: { kind: { type: "string" }, wait: { type: "integer" } },
+        },
+      }),
+      ...forwarded.map((name) => tool({ name })),
+    ],
+  });
 
   const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init);
@@ -71,44 +99,10 @@ function seamFetch(forwarded: string[] = []) {
     seen.push({ method: req.method, url: url.pathname + url.search });
 
     if (url.pathname.startsWith("/api/mcp/")) {
-      if (req.method === "GET") return new Response(null, { status: 405 });
-      if (req.method === "DELETE") return new Response(null, { status: 202 });
-      const msg = (await req.json()) as { id?: unknown; method?: string; params?: unknown };
-      rpc.push(msg.method ?? "");
-      // Notifications carry no id and expect no body.
-      if (!("id" in msg) || msg.id === undefined) return new Response(null, { status: 202 });
-      const reply = (result: unknown, extra?: Record<string, string>) =>
-        json({ jsonrpc: "2.0", id: msg.id, result }, extra);
-      if (msg.method === "initialize") {
-        return reply(
-          {
-            protocolVersion: "2025-06-18",
-            capabilities: { tools: {} },
-            serverInfo: { name: "stub-platform-mcp", version: "1.0.0" },
-          },
-          { "mcp-session-id": "sess_seam" },
-        );
-      }
-      if (msg.method === "tools/list") {
-        return reply({
-          tools: [
-            {
-              name: "run_and_wait",
-              description: "Launch an Appstrate run and wait for completion.",
-              inputSchema: {
-                type: "object",
-                properties: { kind: { type: "string" }, wait: { type: "integer" } },
-              },
-            },
-            ...forwarded.map((name) => ({ name, inputSchema: { type: "object" } })),
-          ],
-        });
-      }
-      if (msg.method === "tools/call") {
-        toolCalls.push(msg.params);
-        return reply({ content: [{ type: "text", text: "{}" }] });
-      }
-      return reply({});
+      const msg = (await req.clone().json()) as { method: string; params?: unknown };
+      rpc.push(msg.method);
+      if (msg.method === "tools/call") toolCalls.push(msg.params);
+      return mcp(req);
     }
 
     // Launch POST, inline or agent.
@@ -130,7 +124,7 @@ function seamFetch(forwarded: string[] = []) {
     return new Response(null, { status: 404 });
   }) as typeof fetch;
 
-  return { fetch: impl, seen, rpc, toolCalls, launches };
+  return { fetch: impl, seen, rpc, toolCalls, launches, cancelled };
 }
 
 /** One turn's tool layer over `transport`. */
@@ -253,26 +247,41 @@ describe("buildPlatformMcpTools fetch seam", () => {
     }
   });
 
-  it("answers notifications/initialized and the SSE GET locally, but forwards a tools/call naming it", async () => {
+  it("connects in two hops, server/discover then tools/list, and opens no stream", async () => {
     const transport = seamFetch(["invoke_operation"]);
     const built = await buildTurn(transport);
 
     try {
       const { pi, tools } = capturePi();
       for (const factory of built.extensionFactories) factory(pi);
-      const invoke = tools.find((t) => t.name === "invoke_operation");
-      expect(invoke).toBeDefined();
+      const invoke = tools.find((t) => t.name === "invoke_operation")!;
+      await invoke.execute("call_1", { operation_id: "listAgents" });
 
-      // Serialized, the body holds `"notifications/initialized"` verbatim: it
-      // passes the substring gate, and only the parsed `method` tells it apart.
-      const args = { method: "notifications/initialized" };
-      await invoke!.execute("call_1", args);
-
-      // The handshake's notification and its standalone SSE GET (fired, not
-      // awaited, after it) never reached the transport; the tool call did.
-      expect(transport.rpc).toEqual(["initialize", "tools/list", "tools/call"]);
+      expect(transport.rpc).toEqual(["server/discover", "tools/list", "tools/call"]);
       expect(transport.seen.filter((h) => h.method !== "POST")).toEqual([]);
-      expect(transport.toolCalls).toMatchObject([{ name: "invoke_operation", arguments: args }]);
+      expect(transport.toolCalls).toMatchObject([
+        { name: "invoke_operation", arguments: { operation_id: "listAgents" } },
+      ]);
+    } finally {
+      await built.close();
+    }
+  });
+
+  it("cancels a tool call in flight when its signal aborts", async () => {
+    const transport = seamFetch(["held"]);
+    const built = await buildTurn(transport);
+
+    try {
+      const { pi, tools } = capturePi();
+      for (const factory of built.extensionFactories) factory(pi);
+      const held = tools.find((t) => t.name === "held")!;
+      const stop = new AbortController();
+      const call = held.execute("call_1", {}, stop.signal);
+      while (transport.toolCalls.length === 0) await new Promise((r) => setTimeout(r, 1));
+      stop.abort(new Error("stopped"));
+      await expect(call).rejects.toThrow();
+      while (transport.cancelled.length === 0) await new Promise((r) => setTimeout(r, 1));
+      expect(transport.cancelled).toEqual(["held"]);
     } finally {
       await built.close();
     }

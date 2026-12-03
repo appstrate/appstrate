@@ -33,12 +33,12 @@ import { runPiChat, type PiChatInput } from "../src/pi-chat/engine.ts";
 import type { PiChatSession } from "../src/pi-chat/turn-control.ts";
 import type { OrgModel } from "../src/llm.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
+import { stubPlatformMcp } from "./pi-turn.ts";
 
 const ORGANIZATION = inertTurnSpaces();
 
 /** Nothing listens here — every hop must go through the injected transport. */
 const ORIGIN = "http://127.0.0.1:1";
-const MCP_URL = `${ORIGIN}/api/mcp/o/org_teardown`;
 
 /**
  * The engine's own bound on a session wind-down (`SESSION_ABORT_GRACE_MS`),
@@ -60,40 +60,19 @@ const WIND_DOWN_GRACE_MS = 100;
  *
  * The SDK's Streamable-HTTP transport hands every POST the signal of its own
  * `AbortController` and aborts it in `close()` — the one externally visible
- * trace of the client being closed, since the standalone SSE GET that used to
- * show it is answered locally now (`answerStatelessHopsLocally`).
+ * trace of the client being closed: a 2026-07-28 client opens no standalone stream.
  */
 function mcpTransport() {
-  const postSignals: AbortSignal[] = [];
-  const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const req = new Request(input, init);
-    if (req.method === "POST" && init?.signal) postSignals.push(init.signal);
-    if (req.method === "GET") return new Response(null, { status: 405 });
-    if (req.method === "DELETE") return new Response(null, { status: 202 });
-    const msg = (await req.json()) as { id?: unknown; method?: string };
-    if (!("id" in msg) || msg.id === undefined) return new Response(null, { status: 202 });
-    const reply = (result: unknown, extra?: Record<string, string>) =>
-      new Response(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }), {
-        status: 200,
-        headers: { "content-type": "application/json", ...extra },
-      });
-    if (msg.method === "initialize") {
-      return reply(
-        {
-          protocolVersion: "2025-06-18",
-          capabilities: { tools: {} },
-          serverInfo: { name: "stub-platform-mcp", version: "1.0.0" },
-        },
-        { "mcp-session-id": "sess_teardown" },
-      );
-    }
-    if (msg.method === "tools/list") return reply({ tools: [] });
-    return reply({});
-  }) as typeof fetch;
+  const signals: AbortSignal[] = [];
+  const platform = stubPlatformMcp([]);
   return {
-    fetch: impl,
+    url: platform.url,
+    fetch: ((input, init) => {
+      if (init?.signal) signals.push(init.signal);
+      return platform.fetch(input, init);
+    }) as typeof fetch,
     /** The client's transport was opened AND closed. */
-    closed: () => postSignals.length > 0 && postSignals.every((s) => s.aborted),
+    closed: () => signals.length > 0 && signals.every((s) => s.aborted),
   };
 }
 
@@ -206,7 +185,7 @@ async function runStubbedTurn(abortSettles: boolean, leadingChunks?: UIMessageCh
     system: "You are a helpful assistant.",
     generation: {},
     platformMcp: {
-      url: MCP_URL,
+      url: transport.url,
       headers: {},
       organization: ORGANIZATION,
       fetch: transport.fetch,
