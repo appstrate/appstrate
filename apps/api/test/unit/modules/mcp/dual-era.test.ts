@@ -7,13 +7,18 @@ import {
   ErrorCode,
   McpError,
   parseMcpPost,
+  type AppstratePromptProvider,
   type AppstrateRequestExtra,
   type AppstrateResourceProvider,
   type AppstrateSkillProvider,
   type AppstrateToolDefinition,
-} from "../src/index.ts";
-import { createDualEraPostServer } from "../src/dual-era.ts";
-import { forgetProtocolEras, handlerFetch, MODERN_PROTOCOL_VERSION } from "../src/testing.ts";
+} from "@appstrate/mcp-transport";
+import {
+  forgetProtocolEras,
+  handlerFetch,
+  MODERN_PROTOCOL_VERSION,
+} from "@appstrate/mcp-transport/testing";
+import { createDualEraPostServer } from "../../../../src/modules/mcp/dual-era.ts";
 
 const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 const URL_ = "http://mcp.test/mcp";
@@ -31,6 +36,7 @@ const ENTRY: SkillEntry = {
 };
 
 const resources: AppstrateResourceProvider = {
+  list: () => [{ uri: ENTRY.uri, name: "refunds", mimeType: "text/markdown" }],
   read: (uri) => {
     if (uri !== ENTRY.uri) {
       throw new McpError(-32002, "Resource not found", { uri });
@@ -44,6 +50,15 @@ const skills: AppstrateSkillProvider = {
   get: (uri) => {
     if (uri === ENTRY.uri) return ENTRY;
     throw new McpError(ErrorCode.InvalidParams, `Unknown skill: ${uri}`);
+  },
+};
+
+const prompts: AppstratePromptProvider = {
+  list: () => [{ name: "greet", arguments: [{ name: "who", required: true }] }],
+  get: (name, args) => {
+    if (name !== "greet")
+      throw new McpError(ErrorCode.InvalidParams, `Invalid prompt name: ${name}`);
+    return { messages: [{ role: "user", content: { type: "text", text: `Hello ${args.who}` } }] };
   },
 };
 
@@ -87,19 +102,24 @@ const tools: AppstrateToolDefinition[] = [
 const errors: Error[] = [];
 const serve = createDualEraPostServer((error) => errors.push(error));
 
-/** The endpoint as the platform router drives it: body read first, then served. */
-async function endpoint(request: Request): Promise<Response> {
+/** The endpoint as the platform router drives it: body read first, then served with `served`. */
+async function endpointWith(
+  served: AppstrateToolDefinition[],
+  request: Request,
+): Promise<Response> {
   if (request.method !== "POST") return new Response(null, { status: 405 });
   const body = await request.arrayBuffer();
   return serve({
-    tools,
+    tools: served,
     serverInfo: { name: "dual", version: "1.2.3" },
-    options: { instructions: "Use the tools.", resources, skills },
+    options: { instructions: "Use the tools.", resources, skills, prompts },
     request,
     body,
     post: parseMcpPost(body),
   });
 }
+
+const endpoint = (request: Request) => endpointWith(tools, request);
 
 const META_KEYS = {
   "io.modelcontextprotocol/protocolVersion": MODERN_PROTOCOL_VERSION,
@@ -199,6 +219,12 @@ describe("createDualEraPostServer — Appstrate's own client, both eras", () => 
         expect(await client.listSkills()).toEqual({ skills: [ENTRY] });
         expect(await client.readResource({ uri: ENTRY.uri })).toMatchObject({
           contents: [{ uri: ENTRY.uri, text: "# Refunds" }],
+        });
+        expect(await client.listPrompts()).toEqual({
+          prompts: [{ name: "greet", arguments: [{ name: "who", required: true }] }],
+        });
+        expect(await client.getPrompt({ name: "greet", arguments: { who: "Ada" } })).toMatchObject({
+          messages: [{ role: "user", content: { type: "text", text: "Hello Ada" } }],
         });
       } finally {
         await client.close();
@@ -316,6 +342,55 @@ describe("createDualEraPostServer — modern wire", () => {
     controller.abort();
     await pending;
     expect(held.extra.signal.aborted).toBe(true);
+  });
+});
+
+describe("createDualEraPostServer — per-request surfaces", () => {
+  it("lists the same resources on both eras", async () => {
+    const modern = await callModern("resources/list");
+    const legacy = await rpc(
+      await endpoint(
+        legacyRequest({ jsonrpc: "2.0", id: 1, method: "resources/list", params: {} }),
+      ),
+    );
+    const listed = [{ uri: ENTRY.uri, name: "refunds", mimeType: "text/markdown" }];
+    expect(modern.result.resources).toEqual(listed);
+    expect(legacy.result.resources).toEqual(listed);
+  });
+
+  it("serves each of two concurrent modern requests its own surface", async () => {
+    const inFlight = endpointWith(
+      tools,
+      modernRequest("tools/call", { name: "held" }, { name: "held" }),
+    );
+    while (!held.release) await new Promise((r) => setTimeout(r, 5));
+    const other = await rpc(await endpointWith([tools[0]!], modernRequest("tools/list")));
+    expect(other.result.tools.map((t: { name: string }) => t.name)).toEqual(["echo"]);
+    held.release();
+    expect((await rpc(await inFlight)).result.content).toEqual([
+      { type: "text", text: "released" },
+    ]);
+    const full = await rpc(await endpoint(modernRequest("tools/list")));
+    expect(full.result.tools).toHaveLength(3);
+  });
+
+  it("throws a registration error to the caller on both eras", async () => {
+    const duplicated = [tools[0]!, tools[0]!];
+    const initialize = legacyRequest({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "t", version: "1" },
+      },
+    });
+    for (const request of [initialize, modernRequest("server/discover")]) {
+      await expect(endpointWith(duplicated, request)).rejects.toThrow(
+        "duplicate tool registration for 'echo'",
+      );
+    }
   });
 });
 

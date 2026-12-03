@@ -55,14 +55,13 @@ import {
   type CreateMcpServerOptions,
 } from "./surface.ts";
 
-export { isMcpToolName } from "./surface.ts";
+export { createMcpSurface, isMcpToolName } from "./surface.ts";
 export type {
   AppstratePromptProvider,
   AppstrateRequestExtra,
   AppstrateResourceProvider,
   AppstrateSkillProvider,
   AppstrateToolDefinition,
-  AppstrateToolHandler,
   CreateMcpServerOptions,
 } from "./surface.ts";
 

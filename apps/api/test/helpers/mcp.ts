@@ -2,6 +2,7 @@
 
 /** Calling the platform's per-org MCP endpoint (`/api/mcp/o/:org`) from a test. */
 
+import { MODERN_PROTOCOL_VERSION } from "@appstrate/mcp-transport/testing";
 import { orgOnlyHeaders, type TestContext } from "./auth.ts";
 import { getMcpOrgResourceUri } from "../../src/lib/audiences.ts";
 import { internalDispatchHeader } from "../../src/lib/internal-dispatch.ts";
@@ -69,8 +70,6 @@ export function mcpRpc(app: RequestTarget) {
   };
 }
 
-export const MODERN_MCP_VERSION = "2026-07-28";
-
 /**
  * A request of MCP 2026-07-28 to the caller's endpoint on `app`, shaped as Claude Code sends it:
  * version, client identity and capabilities (the Skills extension included) in `_meta`, mirrored
@@ -90,7 +89,7 @@ export function mcpModernRpc(app: RequestTarget) {
         ...mcpHeaders(headers),
         "content-type": "application/json",
         Accept: MCP_ACCEPT,
-        "MCP-Protocol-Version": MODERN_MCP_VERSION,
+        "MCP-Protocol-Version": MODERN_PROTOCOL_VERSION,
         "Mcp-Method": method,
         ...(typeof target === "string" ? { "Mcp-Name": target } : {}),
       },
@@ -101,7 +100,7 @@ export function mcpModernRpc(app: RequestTarget) {
         params: {
           ...params,
           _meta: {
-            "io.modelcontextprotocol/protocolVersion": MODERN_MCP_VERSION,
+            "io.modelcontextprotocol/protocolVersion": MODERN_PROTOCOL_VERSION,
             "io.modelcontextprotocol/clientInfo": { name: "claude-code", version: "2.1.335" },
             "io.modelcontextprotocol/clientCapabilities": {
               extensions: { "io.modelcontextprotocol/skills": {} },

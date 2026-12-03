@@ -5,8 +5,9 @@
  * An authenticated MCP endpoint speaking both protocol eras from one surface:
  * 2025 traffic (the `initialize` handshake) on the v1 SDK, exactly as
  * {@link serveAuthenticatedStatelessPost} serves it, and 2026-07-28 traffic on
- * the v2 SDK's `createMcpHandler`. A subpath of its own, so the sidecar and the
- * runtime never load the v2 server.
+ * the v2 SDK's `createMcpHandler`. Lives beside its one consumer, so
+ * `@appstrate/mcp-transport` (shipped in the runtime image) never depends on
+ * the v2 server.
  */
 
 import {
@@ -18,14 +19,17 @@ import {
   type ServerContext,
 } from "@modelcontextprotocol/server";
 import type { Implementation, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
-import { createMcpServer } from "./index.ts";
-import { serveAuthenticatedStatelessPost, type McpPost } from "./streamable-post.ts";
 import {
+  createMcpServer,
   createMcpSurface,
+  ErrorCode,
+  McpError,
+  serveAuthenticatedStatelessPost,
   type AppstrateRequestExtra,
   type AppstrateToolDefinition,
   type CreateMcpServerOptions,
-} from "./surface.ts";
+  type McpPost,
+} from "@appstrate/mcp-transport";
 
 /** Skills results are per caller and no `list_changed` tells a client to refetch. */
 const SKILLS_CACHE = { ttlMs: 0, cacheScope: "private" } as const;
@@ -84,7 +88,7 @@ function createModernServer(
       if (request.method === "skills/get") {
         return { skill: await getSkill(request.params?.uri, requestExtra(ctx)), ...SKILLS_CACHE };
       }
-      throw Object.assign(new Error("Method not found"), { code: -32601 });
+      throw new McpError(ErrorCode.MethodNotFound, "Method not found");
     };
   }
 
@@ -103,20 +107,21 @@ export interface DualEraPost {
 }
 
 /**
- * The server of one endpoint. `onError` receives the modern leg's out-of-band
- * errors and the requests it rejects; it never alters a response.
+ * The server of one endpoint. `onError` receives what the modern leg reports
+ * out of band: the requests its validation ladder rejects (version, headers,
+ * media type) and transport failures; it never alters a response.
  */
 export function createDualEraPostServer(
   onError: (error: Error) => void,
 ): (input: DualEraPost) => Promise<Response> {
-  // The handler outlives the request; the surface is the caller's, keyed by the
+  // The handler outlives the request; the server is the caller's, keyed by the
   // exact `Request` handed to `fetch`, which the factory receives as `requestInfo`.
-  const pending = new WeakMap<Request, () => Server>();
+  const pending = new WeakMap<Request, Server>();
   const modern = createMcpHandler(
     ({ requestInfo }) => {
-      const build = requestInfo && pending.get(requestInfo);
-      if (!build) throw new Error("No MCP surface was registered for this request");
-      return build();
+      const server = requestInfo && pending.get(requestInfo);
+      if (!server) throw new Error("No MCP server was registered for this request");
+      return server;
     },
     { legacy: "reject", onerror: onError },
   );
@@ -130,7 +135,8 @@ export function createDualEraPostServer(
         post,
       );
     }
-    pending.set(request, () => createModernServer(tools, serverInfo, options));
+    // Built before `fetch`: a registration error throws to the caller, as on the legacy leg.
+    pending.set(request, createModernServer(tools, serverInfo, options));
     return modern.fetch(request, { parsedBody: post.payload });
   };
 }

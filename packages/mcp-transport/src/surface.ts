@@ -44,7 +44,7 @@ export interface AppstrateRequestExtra {
  * errors that the model should still see should be returned as
  * `{ content: [...], isError: true }` instead of being thrown.
  */
-export type AppstrateToolHandler = (
+type AppstrateToolHandler = (
   args: Record<string, unknown>,
   extra: AppstrateRequestExtra,
 ) => Promise<CallToolResult>;
@@ -159,7 +159,7 @@ export interface CreateMcpServerOptions {
   /** Prompt provider — when omitted, no `prompts/*` capability is advertised. */
   prompts?: AppstratePromptProvider;
   /**
-   * Server `instructions` returned in the `initialize` result. MCP clients
+   * Server `instructions` returned by `initialize` and `server/discover`. MCP clients
    * (Claude Code, Cursor, VSCode, Goose) inject this into the system prompt
    * before the model sees any tool schema — the canonical place for
    * cross-cutting guidance a single tool description can't carry. Keep it to

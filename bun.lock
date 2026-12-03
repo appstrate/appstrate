@@ -65,6 +65,7 @@
         "@better-auth/oauth-provider": "1.7.28",
         "@hono/swagger-ui": "^0.6.2",
         "@modelcontextprotocol/sdk": "^1.32.2",
+        "@modelcontextprotocol/server": "^2.4.0",
         "ajv": "^8.20.0",
         "better-auth": "1.7.28",
         "bullmq": "^6.7.10",
@@ -309,7 +310,6 @@
         "@appstrate/core": "workspace:*",
         "@modelcontextprotocol/client": "^2.4.0",
         "@modelcontextprotocol/sdk": "^1.32.2",
-        "@modelcontextprotocol/server": "^2.4.0",
       },
     },
     "packages/module-billing": {

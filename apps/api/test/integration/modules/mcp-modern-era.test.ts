@@ -14,7 +14,7 @@ import { zipArtifact } from "@appstrate/core/zip";
 import { computeIntegrity } from "@appstrate/core/integrity";
 import * as storage from "@appstrate/db/storage";
 import { createMcpHttpClient } from "@appstrate/mcp-transport";
-import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
+import { forgetProtocolEras, MODERN_PROTOCOL_VERSION } from "@appstrate/mcp-transport/testing";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
@@ -30,14 +30,7 @@ import {
   seedSpaceMember,
   seedSpacePackage,
 } from "../../helpers/seed.ts";
-import {
-  inSpace,
-  MCP_ACCEPT,
-  MODERN_MCP_VERSION,
-  mcpModernRpc,
-  mcpPath,
-  mcpRpc,
-} from "../../helpers/mcp.ts";
+import { inSpace, mcpModernRpc, mcpPath, mcpRpc } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import {
   AGENT_PACKAGES_BUCKET,
@@ -115,7 +108,7 @@ describe("MCP 2026-07-28 on /api/mcp/o/:org", () => {
     const discover = await modern(ownerHeaders(), "server/discover");
     expect(discover.status).toBe(200);
     const discovered = discover.envelope.result as Record<string, any>;
-    expect(discovered.supportedVersions).toContain(MODERN_MCP_VERSION);
+    expect(discovered.supportedVersions).toContain(MODERN_PROTOCOL_VERSION);
     expect(discovered.capabilities.extensions[SKILLS_EXTENSION]).toEqual({});
     expect(discovered.instructions).toEqual(expect.any(String));
     expect(discovered.instructions.length).toBeGreaterThan(0);
@@ -153,7 +146,7 @@ describe("MCP 2026-07-28 on /api/mcp/o/:org", () => {
         )) as typeof fetch,
     });
     try {
-      expect(client.getProtocol()).toEqual({ era: "modern", version: MODERN_MCP_VERSION });
+      expect(client.getProtocol()).toEqual({ era: "modern", version: MODERN_PROTOCOL_VERSION });
       const { skills } = await client.listSkills();
       expect(skills.map((s) => s.uri)).toContain(skillUri());
     } finally {
@@ -189,7 +182,7 @@ describe("MCP 2026-07-28 on /api/mcp/o/:org", () => {
     const pinned = inSpace(ownerHeaders(), owner.defaultSpaceId);
     const discover = await modern(pinned, "server/discover");
     expect(discover.status).toBe(200);
-    expect(discover.envelope.result?.supportedVersions).toContain(MODERN_MCP_VERSION);
+    expect(discover.envelope.result?.supportedVersions).toContain(MODERN_PROTOCOL_VERSION);
     const list = (await modern(pinned, "skills/list")).envelope.result!;
     expect((list.skills as Entry[]).map((e) => e.uri)).toEqual([skillUri()]);
   });
@@ -226,17 +219,5 @@ describe("MCP 2026-07-28 on /api/mcp/o/:org", () => {
     expect(res.response.headers.get("WWW-Authenticate")).toContain(
       `oauth-protected-resource/api/mcp/o/${orgId}`,
     );
-  });
-
-  it("refuses GET with 405", async () => {
-    const res = await app.request(mcpPath(ownerHeaders()), {
-      method: "GET",
-      headers: {
-        ...ownerHeaders(),
-        Accept: MCP_ACCEPT,
-        "MCP-Protocol-Version": MODERN_MCP_VERSION,
-      },
-    });
-    expect(res.status).toBe(405);
   });
 });

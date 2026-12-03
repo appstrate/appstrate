@@ -61,7 +61,7 @@ import {
   type AppstrateResourceProvider,
   type McpPost,
 } from "@appstrate/mcp-transport";
-import { createDualEraPostServer } from "@appstrate/mcp-transport/dual-era";
+import { createDualEraPostServer } from "./dual-era.ts";
 import { CHAT_LOOPBACK_AUTH_METHOD, OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
 import { RUN_AND_WAIT_RESUME_INSTRUCTION } from "@appstrate/core/run-and-wait-client";
 import { requireModulePermission } from "@appstrate/core/permissions";

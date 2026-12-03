@@ -26,18 +26,11 @@ browser) and **browser OAuth** (CIMD / DCR, zero manual client registration).
 
 ## Protocol revisions
 
-One handler table serves two MCP revisions at the same URL:
-
-- **2026-07-28**, stateless: `server/discover`, and the protocol version and
-  client info in each request's `_meta` (with the `MCP-Protocol-Version`,
-  `Mcp-Method` and `Mcp-Name` headers). Served by the v2 SDK
-  (`@modelcontextprotocol/server`).
-- **2025**, the `initialize` handshake. Served by the v1 SDK, for clients that
-  have not moved.
-
-The SDK's classifier (`isLegacyRequest`) routes each request: one carrying the
-per-request protocol-version claim is 2026-07-28, any other is 2025. On
-2026-07-28, `server/discover` and the list results (`tools/list`,
+The endpoint answers two MCP revisions at the same URL: 2026-07-28 (stateless,
+`server/discover`) and the 2025 `initialize` handshake. A request that carries
+the 2026-07-28 per-request protocol version (in its `_meta` and the
+`MCP-Protocol-Version` header) is answered in that revision, any other in the
+2025 one. On 2026-07-28, `server/discover` and the list results (`tools/list`,
 `prompts/list`, `resources/list`, `skills/list`) carry `ttlMs: 0` and
 `cacheScope: "private"`: the catalog is per caller and nothing announces a
 change, so a client must not reuse or share it. The 2025 results carry no cache
@@ -272,11 +265,9 @@ or its `initialize` result (2025), together with the `resources` capability.
 Claude Code (v2.1.331+, public beta) loads a server's skills natively only from
 a server that speaks 2026-07-28 and declares the extension: a connected
 Appstrate server offers its skills as `/<server-name>:<skill>`, with no plugin
-and no sync. Claude Code's own limits apply: not in `claude -p`, the Agent SDK,
-cloud sessions or GitHub Actions, nor for servers configured in the Desktop app;
-off by default on Team and Enterprise until an administrator turns it on; at
-most 100 skills per server and 400 KB per skill; frontmatter fields such as
-`allowed-tools`, `hooks` and `model` are ignored.
+and no sync. Whether they load depends on Claude Code (surface, plan,
+administrator settings); its [MCP documentation](https://code.claude.com/docs/en/mcp)
+has the current conditions.
 
 - **`skills/list`** returns the published definition of every skill you may
   read in the spaces the connection reaches (the space of a space URL, every
