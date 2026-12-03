@@ -10,6 +10,7 @@ import {
   authorizationCodeFlow,
   type TestAppLike,
 } from "../../src/modules/oidc/test/helpers/authorization-code-flow.ts";
+import { overrideJwks } from "../../src/modules/oidc/services/enduser-token.ts";
 
 export const MCP_ACCEPT = "application/json, text/event-stream";
 
@@ -85,6 +86,9 @@ const INSTANCE_REDIRECT_URI = "http://localhost:9917/callback";
 async function mintMcpInstanceToken(app: TestAppLike, ctx: TestContext): Promise<string> {
   // The org's MCP audience row, as the module writes it when the org is created.
   await mcpModule.events!.onOrgCreate!(ctx.orgId, ctx.user.email);
+  // `truncateAll` deleted the signing key the verifier cached: drop the cached key set, which it
+  // otherwise re-reads at most once per 30 s.
+  overrideJwks(null);
   const registered = await app.request("/api/auth/oauth2/register", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
