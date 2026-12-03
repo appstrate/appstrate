@@ -16,7 +16,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage, seedSpaceClientChoice } from "../../helpers/seed.ts";
+import { seedOAuthClient, seedPackage } from "../../helpers/seed.ts";
 import { integrationOauthClients } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import {
@@ -109,20 +109,16 @@ describe("public OAuth client is declared, not inferred", () => {
    * biconditional CHECK accepts it) but not one this key opens. The state a
    * rotated `CONNECTION_ENCRYPTION_KEY` leaves behind.
    */
-  async function seedUnreadableRow(clientId = "corrupt-cid"): Promise<string> {
-    const [row] = await db
-      .insert(integrationOauthClients)
-      .values({
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        integrationId: INTEGRATION,
-        authKey: AUTH_KEY,
-        clientId,
-        clientSecretEncrypted: "v1.notarealkid.bm90LWEtcmVhbC1jaXBoZXJ0ZXh0",
-      })
-      .returning({ id: integrationOauthClients.id });
-    await seedSpaceClientChoice(ctx.defaultSpaceId, INTEGRATION, AUTH_KEY, row!.id);
-    return row!.id;
+  function seedUnreadableRow(clientId = "corrupt-cid"): Promise<string> {
+    return seedOAuthClient({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      integrationId: INTEGRATION,
+      authKey: AUTH_KEY,
+      clientId,
+      clientSecretEncrypted: "v1.notarealkid.bm90LWEtcmVhbC1jaXBoZXJ0ZXh0",
+      isDefault: true,
+    });
   }
 
   /**

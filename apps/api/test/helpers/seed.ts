@@ -14,6 +14,7 @@ import { db } from "./db.ts";
 import { prefixedId, SPACE_ID_RE } from "@appstrate/db/ids";
 import {
   packages,
+  integrationOauthClients,
   orgPackageOffers,
   spacePackages,
   runs,
@@ -205,6 +206,60 @@ export async function spaceClientChoice(
     .from(spacePackages)
     .where(and(eq(spacePackages.spaceId, spaceId), eq(spacePackages.packageId, integrationId)));
   return row?.choices[authKey];
+}
+
+/**
+ * Insert an integration OAuth client row directly; returns its id. `spaceId: null` is an org row.
+ * `isDefault` makes it its tier's default as the platform stores one: the `is_default` flag on an
+ * org row, the space's choice (`seedSpaceClientChoice`) for a space row — never the flag there.
+ * `systemClientRef` adopts a platform client: no credential of its own is stored.
+ */
+export async function seedOAuthClient(opts: {
+  orgId: string;
+  spaceId: string | null;
+  integrationId: string;
+  authKey: string;
+  /** Ignored for an adoption, which stores no `client_id`. */
+  clientId?: string;
+  /** Default `${clientId}-secret`; `null` stores none (a public client). */
+  clientSecret?: string | null;
+  /** A stored ciphertext as is, in place of encrypting `clientSecret` (an unreadable one). */
+  clientSecretEncrypted?: string;
+  systemClientRef?: string;
+  isDefault?: boolean;
+  autoProvisioned?: boolean;
+  tokenEndpointAuthMethod?: string | null;
+  redirectUri?: string | null;
+  issuer?: string | null;
+}): Promise<string> {
+  const adopts = opts.systemClientRef !== undefined;
+  const clientId = adopts ? "" : (opts.clientId ?? `client-${crypto.randomUUID()}`);
+  const secret = opts.clientSecret === undefined ? `${clientId}-secret` : opts.clientSecret;
+  const [row] = await db
+    .insert(integrationOauthClients)
+    .values({
+      orgId: opts.orgId,
+      spaceId: opts.spaceId,
+      integrationId: opts.integrationId,
+      authKey: opts.authKey,
+      clientId,
+      clientSecretEncrypted:
+        opts.clientSecretEncrypted ??
+        (adopts || secret === null ? "" : encryptCredentials({ client_secret: secret })),
+      ...(adopts ? { systemClientRef: opts.systemClientRef } : {}),
+      isDefault: opts.spaceId === null && (opts.isDefault ?? false),
+      autoProvisioned: opts.autoProvisioned ?? false,
+      ...(opts.tokenEndpointAuthMethod !== undefined
+        ? { tokenEndpointAuthMethod: opts.tokenEndpointAuthMethod }
+        : {}),
+      ...(opts.redirectUri !== undefined ? { redirectUri: opts.redirectUri } : {}),
+      ...(opts.issuer !== undefined ? { issuer: opts.issuer } : {}),
+    })
+    .returning({ id: integrationOauthClients.id });
+  if (opts.spaceId !== null && opts.isDefault) {
+    await seedSpaceClientChoice(opts.spaceId, opts.integrationId, opts.authKey, row!.id);
+  }
+  return row!.id;
 }
 
 /** Offer a package to its organization (`org_package_offers`) in `mode`, bypassing the door. */

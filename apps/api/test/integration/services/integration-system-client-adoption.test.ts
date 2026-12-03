@@ -113,7 +113,6 @@ interface Descriptor {
   client_ref: string;
   source: string;
   client_id: string;
-  is_default: boolean;
   system_client_ref: string | null;
   available: boolean;
 }
@@ -159,12 +158,19 @@ describe("platform OAuth client adoption", () => {
     return ((await res.json()) as { id: string }).id;
   }
 
-  async function list(tier: "org" | "space"): Promise<Descriptor[]> {
+  async function listEnvelope(tier: "org" | "space") {
     const res = await app.request(`${tier === "org" ? ORG() : SPACE()}/auths/google/clients`, {
       headers: tier === "org" ? orgOnlyHeaders(ctx) : authHeaders(ctx),
     });
     expect(res.status).toBe(200);
-    return ((await res.json()) as { data: Descriptor[] }).data;
+    return (await res.json()) as {
+      data: Descriptor[];
+      default: { client_ref: string; inherited: boolean } | null;
+    };
+  }
+
+  async function list(tier: "org" | "space"): Promise<Descriptor[]> {
+    return (await listEnvelope(tier)).data;
   }
 
   const connectStart = () =>
@@ -207,16 +213,16 @@ describe("platform OAuth client adoption", () => {
           expect(await spaceClientChoice(ctx.defaultSpaceId, GMAIL, "google")).toBe(body.id);
         }
 
-        const listed = await list("space");
-        expect(listed).toEqual([
+        const listed = await listEnvelope("space");
+        expect(listed.data).toEqual([
           expect.objectContaining({
             client_ref: body.id,
             source: tier,
             system_client_ref: SYS,
             available: true,
-            is_default: true,
           }),
         ]);
+        expect(listed.default).toEqual({ client_ref: body.id, inherited: tier === "org" });
 
         // Connectable with the PLATFORM credentials.
         const start = await connectStart();

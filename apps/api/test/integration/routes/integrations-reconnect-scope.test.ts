@@ -12,23 +12,18 @@ import type { Hono } from "hono";
 import type { AppstrateModule, AuthResolution } from "@appstrate/core/module";
 import type { AppEnv } from "../../../src/types/index.ts";
 import { eq } from "drizzle-orm";
-import { integrationConnections, integrationOauthClients, packages } from "@appstrate/db/schema";
+import { integrationConnections, packages } from "@appstrate/db/schema";
 import type {
   IntegrationAuthStatus,
   IntegrationConnection,
   MeConnectionSourceGroup,
 } from "@appstrate/shared-types";
-import { encryptCredentialEnvelope, encryptCredentials } from "@appstrate/connect";
+import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
-import {
-  seedApiKey,
-  seedPackage,
-  seedSpaceClientChoice,
-  seedSpacePackage,
-} from "../../helpers/seed.ts";
+import { seedApiKey, seedOAuthClient, seedPackage, seedSpacePackage } from "../../helpers/seed.ts";
 import {
   httpHeaderDelivery,
   localIntegrationManifest,
@@ -76,20 +71,14 @@ let orgAdoptionId = "";
 
 /** Adopt the platform client at the org tier: what connection rows through it pin as `client_ref`. */
 async function seedOrgAdoption(): Promise<string> {
-  const [row] = await db
-    .insert(integrationOauthClients)
-    .values({
-      orgId: ctx.orgId,
-      spaceId: null,
-      integrationId: INTEGRATION,
-      authKey: "google",
-      clientId: "",
-      clientSecretEncrypted: "",
-      systemClientRef: SYSTEM_ID,
-      isDefault: true,
-    })
-    .returning({ id: integrationOauthClients.id });
-  orgAdoptionId = row!.id;
+  orgAdoptionId = await seedOAuthClient({
+    orgId: ctx.orgId,
+    spaceId: null,
+    integrationId: INTEGRATION,
+    authKey: "google",
+    systemClientRef: SYSTEM_ID,
+    isDefault: true,
+  });
   return orgAdoptionId;
 }
 
@@ -437,20 +426,15 @@ describe("an org-scoped row reconnects through an org client", () => {
     }
   }
 
-  async function seedSpaceDefaultClient(): Promise<string> {
-    const [row] = await db
-      .insert(integrationOauthClients)
-      .values({
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        integrationId: INTEGRATION,
-        authKey: "google",
-        clientId: "space-client",
-        clientSecretEncrypted: encryptCredentials({ client_secret: "s" }),
-      })
-      .returning({ id: integrationOauthClients.id });
-    await seedSpaceClientChoice(ctx.defaultSpaceId, INTEGRATION, "google", row!.id);
-    return row!.id;
+  function seedSpaceDefaultClient(): Promise<string> {
+    return seedOAuthClient({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      integrationId: INTEGRATION,
+      authKey: "google",
+      clientId: "space-client",
+      isDefault: true,
+    });
   }
 
   /** Begin the reconnect from the origin space and persist what its callback would. */
@@ -494,12 +478,13 @@ describe("an org-scoped row reconnects through an org client", () => {
     const orgRow = await seedRow("google", null);
     const spaceRow = await seedRow("google", ctx.defaultSpaceId);
     // An old machine registration from before the auth became classic is not selectable.
-    await db.insert(integrationOauthClients).values({
+    await seedOAuthClient({
       orgId: ctx.orgId,
+      spaceId: null,
       integrationId: INTEGRATION,
       authKey: "google",
       clientId: "former-dcr",
-      clientSecretEncrypted: "",
+      clientSecret: null,
       tokenEndpointAuthMethod: "none",
       issuer: "https://accounts.example.com",
       autoProvisioned: true,
@@ -507,12 +492,12 @@ describe("an org-scoped row reconnects through an org client", () => {
     await expectListedRenewals();
     await seedSpaceDefaultClient();
     await expectListedRenewals(spaceRow.id);
-    await db.insert(integrationOauthClients).values({
+    await seedOAuthClient({
       orgId: ctx.orgId,
+      spaceId: null,
       integrationId: INTEGRATION,
       authKey: "google",
       clientId: "org-client",
-      clientSecretEncrypted: encryptCredentials({ client_secret: "s" }),
     });
     await expectListedRenewals(orgRow.id, spaceRow.id);
   });

@@ -8,7 +8,8 @@
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
-import { encryptCredentialEnvelope, encryptCredentials } from "@appstrate/connect";
+import { eq } from "drizzle-orm";
+import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
@@ -17,7 +18,15 @@ import {
   memberHolding,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedApiKey, seedPackage, seedSpacePackage } from "../../helpers/seed.ts";
+import {
+  seedApiKey,
+  seedOAuthClient,
+  seedPackage,
+  seedSpace,
+  seedSpacePackage,
+} from "../../helpers/seed.ts";
+import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import {
   httpHeaderDelivery,
   localIntegrationManifest,
@@ -42,26 +51,18 @@ const delivery = httpHeaderDelivery({
 
 let ctx: TestContext;
 
-async function seedClient(opts: {
+function seedClient(opts: {
   spaceId: string | null;
   clientId: string;
   isDefault?: boolean;
   systemClientRef?: string;
 }): Promise<string> {
-  const [row] = await db
-    .insert(integrationOauthClients)
-    .values({
-      orgId: ctx.orgId,
-      spaceId: opts.spaceId,
-      integrationId: INTEGRATION,
-      authKey: "google",
-      clientId: opts.systemClientRef ? "" : opts.clientId,
-      clientSecretEncrypted: opts.systemClientRef ? "" : encryptCredentials({ client_secret: "s" }),
-      ...(opts.systemClientRef ? { systemClientRef: opts.systemClientRef } : {}),
-      isDefault: opts.spaceId === null && (opts.isDefault ?? false),
-    })
-    .returning({ id: integrationOauthClients.id });
-  return row!.id;
+  return seedOAuthClient({
+    ...opts,
+    orgId: ctx.orgId,
+    integrationId: INTEGRATION,
+    authKey: "google",
+  });
 }
 
 async function seedRow(spaceId: string | null, userId: string, clientRef?: string) {
@@ -243,6 +244,84 @@ describe("who may choose", () => {
     }
   });
 
+  /**
+   * The doors × credentials that reach a choice: each credential, with the right to manage the
+   * space's clients or without it, on both connect doors. The rule is the caller's permission,
+   * whatever the transport.
+   */
+  const CREDENTIALS: Record<
+    string,
+    { headers: () => Promise<Record<string, string>>; mayChoose: boolean }
+  > = {
+    "the chat's loopback bearer of a member without integrations:configure": {
+      headers: async () => {
+        const member = await memberHolding(ctx, ["integrations:connect"]);
+        return {
+          ...loopbackHeaders(member, ctx.orgId, {
+            orgRole: "member",
+            permissions: ["integrations:connect"],
+            spaceIds: [ctx.defaultSpaceId],
+          }),
+          "X-Space-Id": ctx.defaultSpaceId,
+        };
+      },
+      mayChoose: false,
+    },
+    "the chat's loopback bearer of an administrator": {
+      headers: async () => ({
+        ...loopbackHeaders(ctx, ctx.orgId, {
+          orgRole: "owner",
+          permissions: ["integrations:connect", "integrations:configure"],
+          spaceIds: [ctx.defaultSpaceId],
+        }),
+        "X-Space-Id": ctx.defaultSpaceId,
+      }),
+      mayChoose: true,
+    },
+    "an MCP instance token of a member without integrations:configure": {
+      headers: async () => {
+        const member = await memberHolding(ctx, ["integrations:connect"]);
+        return {
+          ...(await mcpInstanceDispatchHeaders(app, member)),
+          "X-Space-Id": ctx.defaultSpaceId,
+        };
+      },
+      mayChoose: false,
+    },
+    "an MCP instance token of an administrator": {
+      headers: async () => ({
+        ...(await mcpInstanceDispatchHeaders(app, ctx)),
+        "X-Space-Id": ctx.defaultSpaceId,
+      }),
+      mayChoose: true,
+    },
+  };
+
+  for (const [credential, { headers, mayChoose }] of Object.entries(CREDENTIALS)) {
+    it(`${mayChoose ? "honours" : "refuses (403)"} the choice of ${credential}, on both doors`, async () => {
+      await seedClient({ spaceId: null, clientId: "org-default", isDefault: true });
+      const orgOther = await seedClient({ spaceId: null, clientId: "org-other" });
+      const sent = await headers();
+      for (const door of ["oauth2", "session"] as const) {
+        const res = await post(door, sent, { client_ref: orgOther });
+        if (!mayChoose) {
+          expect([door, res.status]).toEqual([door, 403]);
+          expect(((await res.json()) as { code: string }).code).toBe(
+            "oauth_client_choice_forbidden",
+          );
+          continue;
+        }
+        expect([door, res.status]).toEqual([door, 200]);
+        if (door === "oauth2") {
+          expect((await stateRecord(res))?.integration?.clientRef).toBe(orgOther);
+        } else {
+          const { connect_url } = (await res.json()) as { connect_url: string };
+          expect(connect_url).toContain("/connect/start");
+        }
+      }
+    });
+  }
+
   it("asks the org-level permission to choose when reconnecting an org-level row", async () => {
     const orgOther = await seedClient({ spaceId: null, clientId: "org-other", isDefault: true });
     const member = await memberHolding(ctx, ["integrations:connect", "integrations:configure"]);
@@ -262,6 +341,29 @@ describe("which client may be chosen", () => {
     const res = await post("oauth2", authHeaders(ctx), { client_ref: crypto.randomUUID() });
     expect(res.status).toBe(400);
     expect(JSON.stringify(await res.json())).toContain("client_ref");
+  });
+
+  it("refuses another space's client on both doors (400 on client_ref)", async () => {
+    await seedClient({ spaceId: null, clientId: "org-default", isDefault: true });
+    const other = await seedSpace({ orgId: ctx.orgId, name: "Other" });
+    const foreign = await seedClient({ spaceId: other.id, clientId: "other-space" });
+    for (const door of ["oauth2", "session"] as const) {
+      const res = await post(door, authHeaders(ctx), { client_ref: foreign });
+      expect([door, res.status]).toEqual([door, 400]);
+      expect(JSON.stringify(await res.json())).toContain("client_ref");
+    }
+  });
+
+  it("without a choice, refuses a space holding clients but no default, with no org default (403)", async () => {
+    await seedClient({ spaceId: ctx.defaultSpaceId, clientId: "space-own" });
+    const res = await post("oauth2", authHeaders(ctx), {});
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { code: string }).code).toBe("oauth_client_default_missing");
+    // An explicit choice of that client still connects through it.
+    const own = (await db.select().from(integrationOauthClients))[0]!.id;
+    const chosen = await post("oauth2", authHeaders(ctx), { client_ref: own });
+    expect(chosen.status).toBe(200);
+    expect((await stateRecord(chosen))?.integration?.clientRef).toBe(own);
   });
 
   it("refuses an adopted platform client the deployment no longer provides (409)", async () => {
@@ -301,6 +403,63 @@ describe("which client may be chosen", () => {
   });
 });
 
+describe("the connect doors refuse in order: authentication, target, permission, validation", () => {
+  const DOORS = ["oauth2", "session"] as const;
+
+  it("refuses a member's client_ref on permission (403) before validating it", async () => {
+    await seedClient({ spaceId: null, clientId: "org-default", isDefault: true });
+    const member = await memberHolding(ctx, ["integrations:connect"]);
+    for (const door of DOORS) {
+      const res = await post(door, authHeaders(member), { client_ref: crypto.randomUUID() });
+      expect([door, res.status]).toEqual([door, 403]);
+      expect(((await res.json()) as { code: string }).code).toBe("oauth_client_choice_forbidden");
+    }
+  });
+
+  it("refuses a member's unreachable target (404) before the permission to choose", async () => {
+    const orgDefault = await seedClient({
+      spaceId: null,
+      clientId: "org-default",
+      isDefault: true,
+    });
+    const member = await memberHolding(ctx, ["integrations:connect"]);
+    // Another person's own connection: out of the member's reach.
+    const foreign = await seedRow(ctx.defaultSpaceId, ctx.user.id, orgDefault);
+    for (const door of DOORS) {
+      const res = await post(door, authHeaders(member), {
+        connection_id: foreign.id,
+        client_ref: orgDefault,
+      });
+      expect([door, res.status]).toEqual([door, 404]);
+    }
+  });
+
+  it("refuses an administrator's bad target (404) before a bad client", async () => {
+    await seedClient({ spaceId: null, clientId: "org-default", isDefault: true });
+    for (const door of DOORS) {
+      const res = await post(door, authHeaders(ctx), {
+        connection_id: crypto.randomUUID(),
+        client_ref: crypto.randomUUID(),
+      });
+      expect([door, res.status]).toEqual([door, 404]);
+    }
+  });
+
+  it("refuses an unauthenticated caller (401) before anything else", async () => {
+    for (const door of DOORS) {
+      const res = await post(
+        door,
+        {},
+        {
+          connection_id: crypto.randomUUID(),
+          client_ref: crypto.randomUUID(),
+        },
+      );
+      expect([door, res.status]).toEqual([door, 401]);
+    }
+  });
+});
+
 describe("the hosted session carries the choice", () => {
   it("replays client_ref from the signed token at /connect/start", async () => {
     await seedClient({ spaceId: null, clientId: "org-default", isDefault: true });
@@ -313,5 +472,19 @@ describe("the hosted session carries the choice", () => {
     expect(start.status).toBe(302);
     const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
     expect((await oauthStateStore.get(state))?.integration?.clientRef).toBe(orgOther);
+  });
+
+  it("refuses at /connect/start (400) a chosen client deleted since the mint", async () => {
+    await seedClient({ spaceId: null, clientId: "org-default", isDefault: true });
+    const orgOther = await seedClient({ spaceId: null, clientId: "org-other" });
+    const minted = await post("session", authHeaders(ctx), { client_ref: orgOther });
+    expect(minted.status).toBe(200);
+    const { connect_url } = (await minted.json()) as { connect_url: string };
+    await db.delete(integrationOauthClients).where(eq(integrationOauthClients.id, orgOther));
+    const url = new URL(connect_url);
+    const start = await app.request(`${url.pathname}${url.search}`);
+    // Never the default in its stead: the refusal, with no redirect.
+    expect(start.status).toBe(400);
+    expect(start.headers.get("location")).toBeNull();
   });
 });

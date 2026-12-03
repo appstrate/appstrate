@@ -22,6 +22,7 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import {
+  seedOAuthClient,
   seedOrgOffer,
   seedPackage,
   seedPublishedVersion,
@@ -1087,16 +1088,34 @@ describe("OAuth client CRUD", () => {
     return { status: res.status, id: body.id ?? "" };
   }
 
-  async function listClients(): Promise<
-    Array<{ client_ref: string; source: string; is_default: boolean; client_id: string }>
-  > {
+  interface ClientList {
+    data: Array<{ client_ref: string; source: string; client_id: string }>;
+    default: { client_ref: string; inherited: boolean } | null;
+    org_default_ref: string | null;
+  }
+
+  async function listEnvelope(): Promise<ClientList> {
     const res = await app.request("/api/integrations/@myorg/gmail/auths/google/clients", {
       headers: authHeaders(ctx),
     });
-    const body = (await res.json()) as {
-      data: Array<{ client_ref: string; source: string; is_default: boolean; client_id: string }>;
-    };
-    return body.data;
+    expect(res.status).toBe(200);
+    return (await res.json()) as ClientList;
+  }
+
+  async function listClients(): Promise<ClientList["data"]> {
+    return (await listEnvelope()).data;
+  }
+
+  /** An org-level client flagged the org default, seeded directly; returns its id. */
+  function seedOrgDefault(clientId = "org-default"): Promise<string> {
+    return seedOAuthClient({
+      orgId: ctx.orgId,
+      spaceId: null,
+      integrationId: "@myorg/gmail",
+      authKey: "google",
+      clientId,
+      isDefault: true,
+    });
   }
 
   it("returns 404 listing clients for an unknown integration (no empty-list leak)", async () => {
@@ -1113,9 +1132,9 @@ describe("OAuth client CRUD", () => {
     expect(created.id).not.toBe("");
 
     // List — the custom client is present and is the default.
-    let clients = await listClients();
-    const custom = clients.find((c) => c.source === "space");
-    expect(custom).toMatchObject({ client_id: "abc", is_default: true });
+    const listed = await listEnvelope();
+    expect(listed.data.find((c) => c.source === "space")).toMatchObject({ client_id: "abc" });
+    expect(listed.default).toEqual({ client_ref: created.id, inherited: false });
 
     // Rotate the secret by id
     const rotate = await app.request(`/api/integrations/@myorg/gmail/oauth-clients/${created.id}`, {
@@ -1124,7 +1143,7 @@ describe("OAuth client CRUD", () => {
       body: JSON.stringify({ client_secret: "different" }),
     });
     expect(rotate.status).toBe(200);
-    clients = await listClients();
+    const clients = await listClients();
     expect(clients.find((c) => c.source === "space")?.client_id).toBe("abc");
 
     // Delete by id
@@ -1141,8 +1160,9 @@ describe("OAuth client CRUD", () => {
   });
 
   it("deleting a client cascades: connections pinned to it are deleted, others survive", async () => {
-    const target = await createClient("target", "s1");
+    // `other`, registered first, is the space's choice: `target` can go.
     const other = await createClient("other", "s2");
+    const target = await createClient("target", "s1");
 
     // Two connections pinned to `target` + one pinned to `other`. The `other`
     // one is the control: it must survive the `target` delete.
@@ -1203,12 +1223,10 @@ describe("OAuth client CRUD", () => {
     expect(a.status).toBe(201);
     expect(b.status).toBe(201);
 
-    let clients = await listClients();
-    const customs = clients.filter((c) => c.source === "space");
-    expect(customs).toHaveLength(2);
-    // First registered wins the default; exactly one is default.
-    expect(customs.filter((c) => c.is_default)).toHaveLength(1);
-    expect(clients.find((c) => c.is_default)?.client_ref).toBe(a.id);
+    const listed = await listEnvelope();
+    expect(listed.data.filter((c) => c.source === "space")).toHaveLength(2);
+    // First registered wins the default.
+    expect(listed.default).toEqual({ client_ref: a.id, inherited: false });
 
     // Promote the second.
     const setDefault = await app.request(
@@ -1220,10 +1238,12 @@ describe("OAuth client CRUD", () => {
       },
     );
     expect(setDefault.status).toBe(200);
-    clients = await listClients();
-    expect(clients.find((c) => c.is_default)?.client_ref).toBe(b.id);
-    // Still exactly one default (the one-default invariant holds).
-    expect(clients.filter((c) => c.source === "space" && c.is_default)).toHaveLength(1);
+    expect(((await setDefault.json()) as ClientList).default).toEqual({
+      client_ref: b.id,
+      inherited: false,
+    });
+    expect((await listEnvelope()).default).toEqual({ client_ref: b.id, inherited: false });
+    expect(await spaceClientChoice(ctx.defaultSpaceId, "@myorg/gmail", "google")).toBe(b.id);
   });
 
   it("rejects setting an unknown client_ref as default (400, no silent fallback)", async () => {
@@ -1265,44 +1285,43 @@ describe("OAuth client CRUD", () => {
     expect(res.status).toBe(400);
 
     // ctx's own default is untouched by the rejected cross-space attempt.
-    const clients = await listClients();
-    expect(clients.find((c) => c.is_default)?.client_ref).toBe(a.id);
+    expect((await listEnvelope()).default).toEqual({ client_ref: a.id, inherited: false });
   });
 
-  it("deleting the client the space chose returns it to inheriting: no promotion of the other", async () => {
+  it("deleting the client the space chose returns it to inheriting the org default: no promotion of the other", async () => {
+    const orgDefault = await seedOrgDefault();
     const a = await createClient("client-a", "sa");
     await createClient("client-b", "sb");
-    // `a` is the space's choice; delete it.
+    expect(await spaceClientChoice(ctx.defaultSpaceId, "@myorg/gmail", "google")).toBe(a.id);
     const del = await app.request(`/api/integrations/@myorg/gmail/oauth-clients/${a.id}`, {
       method: "DELETE",
       headers: authHeaders(ctx),
     });
     expect(del.status).toBe(204);
-    const clients = await listClients();
-    expect(clients.filter((c) => c.source === "space")).toHaveLength(1);
-    // The org holds no default: the space has none, and the remaining client is not promoted.
-    expect(clients.some((c) => c.is_default)).toBe(false);
+    const listed = await listEnvelope();
+    expect(listed.data.filter((c) => c.source === "space")).toHaveLength(1);
+    // The space inherits; the remaining client is not promoted to its choice.
+    expect(listed.default).toEqual({ client_ref: orgDefault, inherited: true });
     expect(await spaceClientChoice(ctx.defaultSpaceId, "@myorg/gmail", "google")).toBeUndefined();
   });
 
   it("lists the default envelope, and PUT default-client with null drops the space's choice", async () => {
+    const orgDefault = await seedOrgDefault();
     const a = await createClient("client-a", "sa");
-    const listEnvelope = async () => {
-      const res = await app.request("/api/integrations/@myorg/gmail/auths/google/clients", {
-        headers: authHeaders(ctx),
-      });
-      return ((await res.json()) as { default: { client_ref: string; inherited: boolean } | null })
-        .default;
-    };
-    expect(await listEnvelope()).toEqual({ client_ref: a.id, inherited: false });
+    expect(await listEnvelope()).toMatchObject({
+      default: { client_ref: a.id, inherited: false },
+      org_default_ref: orgDefault,
+    });
     const res = await app.request("/api/integrations/@myorg/gmail/auths/google/default-client", {
       method: "PUT",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
       body: JSON.stringify({ client_ref: null }),
     });
     expect(res.status).toBe(200);
-    expect(((await res.json()) as { default: unknown }).default).toBeNull();
-    expect(await listEnvelope()).toBeNull();
+    const inherited = { client_ref: orgDefault, inherited: true };
+    expect(((await res.json()) as ClientList).default).toEqual(inherited);
+    expect((await listEnvelope()).default).toEqual(inherited);
+    expect(await spaceClientChoice(ctx.defaultSpaceId, "@myorg/gmail", "google")).toBeUndefined();
   });
 
   // ─── "Public client" is a declaration, never an inference ────────────────
@@ -2291,11 +2310,11 @@ describe("multi-client: list + platform-client connect", () => {
       data: Array<{
         client_ref: string;
         source: string;
-        is_default: boolean;
         client_id: string;
         system_client_ref: string | null;
         available: boolean;
       }>;
+      default: { client_ref: string; inherited: boolean } | null;
     };
     expect(body.data).toHaveLength(1);
     expect(body.data[0]).toMatchObject({
@@ -2303,8 +2322,8 @@ describe("multi-client: list + platform-client connect", () => {
       source: "space",
       system_client_ref: SYSTEM_ID,
       available: true,
-      is_default: true,
     });
+    expect(body.default).toEqual({ client_ref: adopted.id, inherited: false });
     expect(JSON.stringify(body.data)).not.toContain("sys-secret");
     // Neither the secret NOR the real system client_id leaks — the descriptor
     // returns an opaque `sys_` fingerprint for adopted platform clients.
@@ -2323,23 +2342,14 @@ describe("multi-client: list + platform-client connect", () => {
     expect(put.status).toBe(201);
 
     const body = (await (await listClients()).json()) as {
-      data: Array<{
-        client_ref: string;
-        source: string;
-        is_default: boolean;
-        system_client_ref: string | null;
-      }>;
+      data: Array<{ client_ref: string; source: string; system_client_ref: string | null }>;
+      default: { client_ref: string; inherited: boolean } | null;
     };
     expect(body.data).toHaveLength(2);
     // The adoption was registered first, so it is the default; both are of the space tier.
     expect(body.data.every((c) => c.source === "space")).toBe(true);
-    expect(body.data.find((c) => c.system_client_ref === null)).toMatchObject({
-      is_default: false,
-    });
-    expect(body.data.find((c) => c.system_client_ref === SYSTEM_ID)).toMatchObject({
-      client_ref: adopted.id,
-      is_default: true,
-    });
+    expect(body.data.find((c) => c.system_client_ref === SYSTEM_ID)?.client_ref).toBe(adopted.id);
+    expect(body.default).toEqual({ client_ref: adopted.id, inherited: false });
   });
 
   it("connects with an adopted platform client, authorising with the PLATFORM client_id", async () => {
