@@ -8,7 +8,7 @@ import type { ProviderRegistryEntry } from "../hooks/use-model-provider-credenti
 export const CUSTOM_ENDPOINT_ID = "__custom_endpoint__";
 
 /** How a service is connected: its own entry's mode and those of every entry that joins it. */
-export type ConnectModes = readonly ("api_key" | "oauth2")[];
+type ConnectModes = readonly ("api_key" | "oauth2")[];
 
 type ProviderPickerRow<T> =
   | { kind: "provider"; featured: boolean; entry: T; modes: ConnectModes }

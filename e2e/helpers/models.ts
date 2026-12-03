@@ -85,7 +85,7 @@ export function modelChoiceDialog(page: Page): Locator {
 }
 
 /** « Connecter « … » », the step that follows the service of a new configuration. */
-export function connectDialog(page: Page): Locator {
+function connectDialog(page: Page): Locator {
   return page.getByRole("dialog", { name: /^Connecter « / });
 }
 
