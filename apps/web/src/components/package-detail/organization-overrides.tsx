@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
+import { cn } from "@appstrate/ui/cn";
 import { SpaceNameOf } from "../space-name";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import type { SpaceEntry } from "../../hooks/use-space-entry";
@@ -14,16 +15,22 @@ import type { SpaceEntry } from "../../hooks/use-space-entry";
 export function OverriddenIn({
   testId,
   count,
+  afterSettingRow = false,
   children,
 }: {
   testId: string;
   count: number;
+  /** Directly under a `SettingRow`: its bottom padding would detach the line from the field it is about. */
+  afterSettingRow?: boolean;
   children: ReactNode;
 }) {
   const { t } = useTranslation("settings");
   if (count === 0) return null;
   return (
-    <div className="mt-2 flex flex-col gap-1 text-xs" data-testid={testId}>
+    <div
+      className={cn("flex flex-col gap-1 text-xs", afterSettingRow ? "-mt-5 mb-6" : "mt-2")}
+      data-testid={testId}
+    >
       <p className="text-muted-foreground">{t("packageOrg.overridden", { count })}</p>
       <ul className="flex flex-col gap-1">{children}</ul>
     </div>

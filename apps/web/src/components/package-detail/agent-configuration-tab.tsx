@@ -419,7 +419,7 @@ function OrganizationModelEditor({
       pending={update.isPending}
       save={(modelId, generation) => update.mutateAsync(orgModelBody(modelId, generation))}
       footer={
-        <OverriddenIn testId="org-overrides-model" count={overriding.length}>
+        <OverriddenIn testId="org-overrides-model" count={overriding.length} afterSettingRow>
           {overriding.map((o) => (
             <AgentOverrideItem
               key={o.spaceId}
@@ -615,7 +615,7 @@ function ProxySection({
           options={orgProxies.map((p) => ({ value: p.id, label: p.label }))}
         />
       </SettingRow>
-      <OverriddenIn testId="org-overrides-proxy" count={overriding.length}>
+      <OverriddenIn testId="org-overrides-proxy" count={overriding.length} afterSettingRow>
         {overriding.map((o) => (
           <AgentOverrideItem
             key={o.spaceId}
