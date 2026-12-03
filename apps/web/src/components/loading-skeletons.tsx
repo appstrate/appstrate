@@ -61,6 +61,8 @@ import {
   resolveIntegrationSettingsSection,
 } from "../lib/integration-settings-sections";
 import { useSpacesFor } from "../hooks/use-space-action";
+import { useSpaces } from "../hooks/use-spaces";
+import { overviewOffered } from "../lib/space-lists";
 import { CardGridSkeleton } from "./card-grid";
 import { FileTileSkeleton } from "./file-tile";
 import { ShellHeaderActions } from "./shell-header-slots";
@@ -234,15 +236,18 @@ function ListTabBlocks({
 }
 
 /**
- * Whether a package's open tab starts with the space it is read in, in « Tous les espaces »
- * (`ConfigurationSpace`): the section the page opens (its own resolver, from the reader's grants
- * in any space, before the detail says which spaces are the package's), when it asks a permission
- * of its space: always for an agent's setting set there (not the model, proxy and inputs, which
- * open with the organization's group), else when the working space refuses it; an integration's
- * Connexions and its Authentification (its Règles de connexion open with the organization's).
+ * Whether a package's open tab starts with a line naming where it is set: « Niveau »
+ * (`SettingsLevelSelect`) over a section set at two levels (an agent's model, proxy and inputs, an
+ * integration's Règles de connexion) wherever « Tous les espaces » is offered, in the mode or out
+ * of it; otherwise, in the mode only, the space it is read in (`ConfigurationSpace`): the section
+ * the page opens (its own resolver, from the reader's grants in any space, before the detail says
+ * which spaces are the package's), when it asks a permission of its space: always for an agent's
+ * setting set there, else when the working space refuses it; an integration's Connexions and its
+ * Authentification.
  */
 function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
   const { on } = useOverviewMode();
+  const levelsOffered = overviewOffered(useSpaces().data);
   const { can } = usePermissions();
   const search = new URLSearchParams(useLocation().search);
   const configures = useSpacesFor({ permission: "agents:configure" }).offered;
@@ -250,8 +255,8 @@ function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
   const readsAgent = useSpacesFor({ permission: "agents:read" }).offered;
   const readsSchedules = useAdmittingSpaces("schedules").length > 0;
   const configuresIntegration = useSpacesFor({ permission: "integrations:configure" }).offered;
-  if (!on) return false;
-  if (type === "agent" && tab === "settings") {
+  if (tab !== "settings") return false;
+  if (type === "agent") {
     const grants: Record<string, boolean> = {
       "agents:configure": configures,
       "integrations:read": readsIntegrations,
@@ -266,21 +271,19 @@ function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
     };
     const section = resolveAgentSettingsSection(search.get("agentSettings"), sectionGrants);
     const permission = SECTION_PERMISSION[section];
-    return (
-      !!permission &&
-      agentSectionVisible(section, sectionGrants) &&
-      ((isSpaceSetting(section) && !isOrganizationLevelSection(section)) || !can(permission))
-    );
+    if (!permission || !agentSectionVisible(section, sectionGrants)) return false;
+    if (isOrganizationLevelSection(section)) return levelsOffered;
+    return on && (isSpaceSetting(section) || !can(permission));
   }
   if (type !== "integration") return false;
-  if (tab !== "settings") return false;
   // A section named in the address exists: the rail offers it.
   const section = resolveIntegrationSettingsSection(search.get("integrationSettings"), {
     canConfigure: configuresIntegration,
     isOwned: true,
     hasDefinition: true,
   });
-  return isIntegrationSpaceSection(section) && section !== "access";
+  if (section === "access") return levelsOffered;
+  return on && isIntegrationSpaceSection(section);
 }
 
 /**

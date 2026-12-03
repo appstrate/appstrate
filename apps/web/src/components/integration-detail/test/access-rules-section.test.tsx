@@ -123,7 +123,7 @@ describe("who may create connections", () => {
 
 describe("a restriction the organization imposes", () => {
   const TOGGLE = /<button[^>]*data-testid="block-user-connections-toggle"[^>]*>/;
-  const HINT = i18nModule.default.t("integration.admin.creation.imposed", { ns: "settings" });
+  const HINT = i18nModule.default.t("packageOrg.imposed", { ns: "settings" });
 
   it("shows the restricted option, disabled, with the hint", () => {
     // The effective flag is on: the organization blocks, whatever the space's own says.

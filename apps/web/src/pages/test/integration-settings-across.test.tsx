@@ -183,8 +183,9 @@ describe("an integration's access rules", () => {
   const ORG_SWITCH = 'data-testid="org-block-user-connections-section"';
   const SPACE_SWITCH = 'data-testid="block-user-connections-section"';
   const ORG_GROUP = settingsT("integration.clients.orgGroup");
-  const orgToggle = (html: string) =>
-    html.match(/<button[^>]*data-testid="org-block-user-connections-toggle"[^>]*>/)?.[0];
+  /** The two rules' radios. */
+  const orgRadios = (html: string) =>
+    html.match(/<button[^>]*data-testid="org-block-mode-[a-z-]+"[^>]*>/g) ?? [];
 
   it("opens with the organization's switch in « Tous les espaces », whatever the working space", () => {
     // The working space refuses configuring and the space line comes after the organization's group.
@@ -203,13 +204,17 @@ describe("an integration's access rules", () => {
   it("is read-only with the role notice without org-integrations:configure", () => {
     const html = settings(true, [], ["spc_a", "spc_b"], true, "access");
     expect(html).toContain(settingsT("packageOrg.block.roleLimit"));
-    expect(orgToggle(html)).toContain(' disabled=""');
+    expect(orgRadios(html)).toHaveLength(2);
+    for (const radio of orgRadios(html)) expect(radio).toContain("data-disabled");
   });
 
   it("is editable for a holder of org-integrations:configure", () => {
     const html = settings(true, ["org-integrations:configure"], ["spc_a", "spc_b"], true, "access");
     expect(html).not.toContain(settingsT("packageOrg.block.roleLimit"));
-    expect(orgToggle(html)).not.toContain(' disabled=""');
+    expect(orgRadios(html)).toHaveLength(2);
+    for (const radio of orgRadios(html)) expect(radio).not.toContain("data-disabled");
+    expect(html).toContain(settingsT("packageOrg.block.eachSpace"));
+    expect(html).toContain(settingsT("packageOrg.block.everywhere"));
   });
 
   it("lists the spaces that block by themselves, reverting where the reader configures", () => {
@@ -225,9 +230,9 @@ describe("an integration's access rules", () => {
       ],
     );
     expect(html).toContain('data-testid="org-overrides-block"');
-    expect(html).toContain(settingsT("packageOrg.overridden", { count: 2 }));
+    expect(html).toContain(settingsT("packageOrg.block.overridden", { count: 2 }));
     // Coffre grants configuring, Studio (the working space) does not: one revert.
-    expect(html.split(settingsT("packageOrg.revert")).length - 1).toBe(1);
+    expect(html.split(`>${settingsT("packageOrg.revert")}<`).length - 1).toBe(1);
   });
 
   it("draws no override line when no space blocks by itself", () => {
@@ -239,6 +244,26 @@ describe("an integration's access rules", () => {
     const html = settings(false, ["integrations:configure"], ["spc_a", "spc_b"], true, "access");
     expect(html).toContain(SPACE_SWITCH);
     expect(html).not.toContain(ORG_SWITCH);
+  });
+
+  it("opens with « Niveau », naming the organization in the mode and the space out of it", () => {
+    const level = (html: string) =>
+      html.match(/<button[^>]*data-testid="settings-level-select"[^>]*>.*?<\/button>/s)?.[0] ?? "";
+    const overview = settings(
+      true,
+      ["org-integrations:configure"],
+      ["spc_a", "spc_b"],
+      true,
+      "access",
+    );
+    expect(level(overview)).toContain(settingsT("packageOrg.level.organization"));
+    expect(overview.indexOf("settings-level-select")).toBeLessThan(overview.indexOf(ORG_SWITCH));
+    const inSpace = settings(false, ["integrations:configure"], ["spc_a", "spc_b"], true, "access");
+    expect(level(inSpace)).toContain(">Studio<");
+  });
+
+  it("CONTROL: opens Authentification without « Niveau »", () => {
+    expect(settings(false, ["integrations:configure"])).not.toContain("settings-level-select");
   });
 });
 

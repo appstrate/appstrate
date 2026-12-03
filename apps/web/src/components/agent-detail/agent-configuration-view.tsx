@@ -8,6 +8,7 @@ import { AgentConnectionsSection } from "../package-detail/agent-connections-sec
 import { AgentSchedulesTab } from "../package-detail/agent-tabs";
 import { SettingsHeading } from "../settings/settings-heading";
 import { ConfigurationSpace } from "../configuration-space";
+import { SettingsLevelSelect } from "../package-detail/settings-level-select";
 import { useAgentSpaceAction } from "../../hooks/use-agent-run-space";
 import { useOverviewMode, useWorkingSpaceWording } from "../../hooks/use-overview-mode";
 import { isOrganizationLevelSection, isSpaceSetting } from "../../lib/agent-settings-sections";
@@ -65,6 +66,23 @@ export function AgentConfigurationSpace({
   );
 }
 
+/**
+ * « Niveau » over a section set at two levels (model, proxy, inputs): the organization's, or one of
+ * the agent's active spaces granting `permission`, entered with the agent read there.
+ */
+function AgentSettingsLevel({
+  packageId,
+  spaceIds,
+  permission,
+}: {
+  packageId: string;
+  spaceIds: readonly string[];
+  permission: string;
+}) {
+  const enter = useAgentSpaceAction(packageId, permission, spaceIds);
+  return <SettingsLevelSelect spaceIds={spaceIds} permission={permission} enter={enter} />;
+}
+
 export function AgentConfigurationView({
   packageId,
   detail,
@@ -85,8 +103,10 @@ export function AgentConfigurationView({
   const { t } = useTranslation("agents");
   const { on: overview } = useOverviewMode();
   const spaceWording = useWorkingSpaceWording("agents");
-  // The model, proxy and inputs are the organization's in the mode: no space is named for them.
-  const atOrganization = overview && isOrganizationLevelSection(section);
+  // The model, proxy and inputs are the organization's in the mode: no space is named for them,
+  // and « Niveau » says which level is shown.
+  const twoLevels = isOrganizationLevelSection(section);
+  const atOrganization = overview && twoLevels;
   const namesSpace = overview && isSpaceSetting(section) && !atOrganization;
 
   const sectionBody = (() => {
@@ -119,6 +139,13 @@ export function AgentConfigurationView({
     <section className="min-w-0 p-6">
       {namesSpace && permission && (
         <AgentConfigurationSpace
+          packageId={packageId}
+          spaceIds={detail.space_ids}
+          permission={permission}
+        />
+      )}
+      {twoLevels && permission && (
+        <AgentSettingsLevel
           packageId={packageId}
           spaceIds={detail.space_ids}
           permission={permission}

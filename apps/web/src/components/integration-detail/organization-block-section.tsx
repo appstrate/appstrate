@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { OptionSelect } from "@/components/app-ui/option-select";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@appstrate/ui/components/field";
+import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
 import { RoleLimitNotice } from "../role-limit-notice";
 import { SettingsGroup } from "../settings/setting-row";
 import { SaveFeedback } from "../settings/save-feedback";
@@ -10,31 +19,28 @@ import { SettingsSkeleton } from "../loading-skeletons";
 import { usePermissions } from "../../hooks/use-permissions";
 import {
   useOrgPackageSettings,
-  useRevertToOrganization,
   useUpdateOrgPackageSettings,
 } from "../../hooks/use-org-package-settings";
-import { useIntegrationSpaceAction } from "./use-integration-space";
 import { blockOverrides, orgBlockBody } from "../../lib/org-package-settings";
 
-function BlockOverrideItem({ packageId, spaceId }: { packageId: string; spaceId: string }) {
-  const { t } = useTranslation("settings");
-  const entry = useIntegrationSpaceAction(packageId, "integrations:configure", [spaceId]);
-  const reverting = useRevertToOrganization(packageId);
-  return (
-    <OverrideItem
-      spaceId={spaceId}
-      value={t("packageOrg.block.admins")}
-      entry={entry}
-      reverting={reverting.isPending}
-      onRevert={() => reverting.mutate({ spaceId, revert: { kind: "block" } })}
-    />
-  );
-}
+/** The two rules, and their wording. */
+const BLOCK_MODES = [
+  {
+    value: "each-space",
+    label: "packageOrg.block.eachSpace",
+    hint: "packageOrg.block.eachSpaceHint",
+  },
+  {
+    value: "everywhere",
+    label: "packageOrg.block.everywhere",
+    hint: "packageOrg.block.everywhereHint",
+  },
+] as const;
 
 /**
- * Règles de connexion at the ORGANIZATION level, in « Tous les espaces »: who may create a
- * connection in every space. A space can only ADD the restriction for itself, never lift the
- * organization's; the spaces that do are listed under the field. Read-only without
+ * Members' personal connections at the ORGANIZATION level, in « Tous les espaces »: « Chaque espace
+ * décide » (allowed, a space may block them for itself) or « Bloquées partout » (no space can allow
+ * them again). The spaces that block them by themselves fold under the choice. Read-only without
  * `org-integrations:configure`, then from what the integration's own read says
  * (`organizationBlocks`).
  */
@@ -47,11 +53,12 @@ export function OrganizationBlockSection({
   organizationBlocks: boolean;
 }) {
   const { t } = useTranslation("settings");
+  const idPrefix = useId();
   const { can } = usePermissions();
   const canConfigure = can("org-integrations:configure");
   const settings = useOrgPackageSettings(packageId, canConfigure);
   const update = useUpdateOrgPackageSettings(packageId);
-  if (canConfigure && settings.isLoading) return <SettingsSkeleton rows={1} />;
+  if (canConfigure && settings.isLoading) return <SettingsSkeleton rows={2} />;
 
   const stored = canConfigure
     ? (settings.data?.block_user_connections ?? false)
@@ -59,6 +66,7 @@ export function OrganizationBlockSection({
   // Drives the control from server state: a pending write reads the about-to-be-applied value.
   const blocked = update.isPending ? (update.variables?.block_user_connections ?? stored) : stored;
   const overriding = blockOverrides(settings.data?.overrides ?? []);
+  const disabled = update.isPending || !canConfigure;
 
   return (
     <SettingsGroup title={t("integration.clients.orgGroup")}>
@@ -66,26 +74,52 @@ export function OrganizationBlockSection({
         <RoleLimitNotice className="mb-4">{t("packageOrg.block.roleLimit")}</RoleLimitNotice>
       )}
       <div className="min-w-0 md:max-w-md" data-testid="org-block-user-connections-section">
-        <p id="org-account-creation-label" className="mb-3 text-sm font-medium">
-          {t("integration.admin.creation.title")}
-        </p>
-        <OptionSelect
-          value={blocked ? "admins" : "members"}
-          disabled={update.isPending || !canConfigure}
-          onValueChange={(value) => update.mutate(orgBlockBody(value === "admins"))}
-          aria-labelledby="org-account-creation-label"
-          data-testid="org-block-user-connections-toggle"
-          options={[
-            { value: "members", label: t("packageOrg.block.members") },
-            { value: "admins", label: t("packageOrg.block.admins") },
-          ]}
-        />
-        <p className="text-muted-foreground mt-1.5 text-xs">{t("packageOrg.block.hint")}</p>
-        <OverriddenIn testId="org-overrides-block" count={overriding.length}>
-          {overriding.map((o) => (
-            <BlockOverrideItem key={o.spaceId} packageId={packageId} spaceId={o.spaceId} />
-          ))}
-        </OverriddenIn>
+        <FieldSet className="gap-3" disabled={disabled}>
+          <FieldLegend variant="label" className="mb-0">
+            {t("packageOrg.block.title")}
+          </FieldLegend>
+          <RadioGroup
+            value={blocked ? "everywhere" : "each-space"}
+            disabled={disabled}
+            aria-label={t("packageOrg.block.title")}
+            data-testid="org-block-user-connections-toggle"
+            onValueChange={(next) => update.mutate(orgBlockBody(next === "everywhere"))}
+          >
+            {BLOCK_MODES.map((mode) => (
+              <Field key={mode.value} orientation="horizontal" className="items-start">
+                <RadioGroupItem
+                  value={mode.value}
+                  id={`${idPrefix}-${mode.value}`}
+                  className="mt-1 shrink-0"
+                  data-testid={`org-block-mode-${mode.value}`}
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor={`${idPrefix}-${mode.value}`} className="text-foreground">
+                    {t(mode.label)}
+                  </FieldLabel>
+                  <FieldDescription>{t(mode.hint)}</FieldDescription>
+                </FieldContent>
+              </Field>
+            ))}
+          </RadioGroup>
+        </FieldSet>
+        <div className="mt-3">
+          <OverriddenIn
+            testId="org-overrides-block"
+            count={overriding.length}
+            summary={t("packageOrg.block.overridden", { count: overriding.length })}
+          >
+            {overriding.map((o) => (
+              <OverrideItem
+                key={o.spaceId}
+                packageId={packageId}
+                spaceId={o.spaceId}
+                permission="integrations:configure"
+                revert={{ kind: "block" }}
+              />
+            ))}
+          </OverriddenIn>
+        </div>
         <div className="mt-1.5">
           <SaveFeedback
             pending={update.isPending}

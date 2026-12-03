@@ -63,7 +63,7 @@ interface OwnInputSettings {
   locked_fields: string[];
 }
 
-/** `PUT …/input-settings` (a whole replacement): the space's own document without the field's value; its locks, and any dormant value under an organization lock, are kept. */
+/** `PUT …/input-settings` (a whole replacement): the space's own document without the field's value; its own locks are kept. */
 export function spaceInputResetBody(own: OwnInputSettings, fieldKey: string): OwnInputSettings {
   const values = { ...own.values };
   delete values[fieldKey];
@@ -99,6 +99,15 @@ export function blockOverrides(overrides: readonly SpaceOverride[]): SpaceOverri
 }
 
 // ─── What a space reads of the levels above it ───────────────────────────────────────────────────
+
+/** Where a space's setting takes its value from: its own, the organization's, or neither level. */
+export type SettingSourceState = "own" | "inherited" | null;
+
+/** The space's own value wins; else the organization's, when it sets one; else neither says anything. */
+export function settingSource(spaceSets: boolean, organizationSets: boolean): SettingSourceState {
+  if (spaceSets) return "own";
+  return organizationSets ? "inherited" : null;
+}
 
 /** The model pick a launch in the space resolves to, before the org-wide default: the space's own, else the organization's. */
 export function effectiveModelPick(model: {

@@ -96,7 +96,8 @@ describe("AgentInputForm locked fields", () => {
     expect(html).not.toContain("inbox");
     // A value display, not a disabled input: no form control is emitted for it.
     expect(html).not.toContain('name="folder"');
-    expect(html).not.toContain("disabled");
+    // No disabled attribute (the loaded form's classes carry `disabled:` variants).
+    expect(html).not.toContain(' disabled=""');
   });
 
   it("names the constraint in words, not just with an icon", () => {

@@ -3,8 +3,8 @@
 /**
  * An agent's model, proxy and inputs in « Tous les espaces »: the fields edit the ORGANIZATION
  * level every space inherits, read-only without `org-agents:configure`, with the spaces that
- * replace a field listed under it only when some do. Inside a space the same fields say what they
- * inherit.
+ * replace a field folded under it only when some do. Inside a space each field says where its value
+ * comes from. « Niveau » names the level shown in both.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
@@ -166,7 +166,9 @@ function renderSection(
 
 const SPACE_LABEL = () => t("detail.configuration.spaceLabel");
 const ORG_GROUP = () => ts("integration.clients.orgGroup");
-const REVERT = () => ts("packageOrg.revert");
+/** A « Rétablir » button's text (its accessible name also starts with it). */
+const REVERT = () => `>${ts("packageOrg.revert")}<`;
+const LEVEL = 'data-testid="settings-level-select"';
 const count = (html: string, text: string) => html.split(text).length - 1;
 
 describe("the proxy in « Tous les espaces »", () => {
@@ -208,9 +210,12 @@ describe("the proxy in « Tous les espaces »", () => {
     expect(html).toContain(ts("packageOrg.overridden", { count: 2 }));
     expect(html).toContain("Aucun proxy");
     expect(html).toContain("Proxy B");
-    // Studio grants configuring, Coffre does not: one revert, one open.
+    // Folded: the lines are in the page, hidden until the summary opens them.
+    expect(html).toMatch(/data-testid="org-overrides-proxy"[^>]*>.*aria-expanded="false"/s);
+    expect(html).toMatch(/hidden=""[^>]*>.*data-testid="org-override-spc_b"/s);
+    // Studio grants configuring, Coffre does not: one revert, and no way to open a space from here.
     expect(count(html, REVERT())).toBe(1);
-    expect(count(html, ts("packageOrg.open"))).toBe(1);
+    expect(html).toContain(ts("packageOrg.revertIn", { space: "Studio" }));
   });
 });
 
@@ -299,24 +304,115 @@ describe("what a space inherits, out of the mode", () => {
     expect(html).toContain(ts("proxies.agent.inheritOrg", { name: "Aucun proxy" }));
   });
 
-  it("shows a field the organization locks with the hint and without a lock checkbox", () => {
+  const lockBox = (html: string) => html.match(/<button[^>]*id="lock-city"[^>]*>/)?.[0] ?? "";
+
+  it("ticks and disables the lock of a field the organization locks, the field itself editable", () => {
     const html = renderSection(
       "inputs",
       { overview: false },
       detailWith({ organization: { values: { city: "Paris" }, locked_fields: ["city"] } }),
     );
-    expect(html).toContain(t("detail.inputSettings.lockedByOrganization"));
-    expect(html).not.toContain('id="lock-city"');
+    expect(lockBox(html)).toContain('aria-checked="true"');
+    expect(lockBox(html)).toContain(' disabled=""');
+    expect(html).toContain('data-testid="lock-imposed-city"');
+    expect(html).toContain(ts("packageOrg.imposed"));
+    // The value is the space's to give: inherited while it gives none.
+    expect(html).toContain(ts("packageOrg.source.inherited", { value: "Paris" }));
   });
 
-  it("shows the organization's value as the inherited default of an unlocked field", () => {
+  it("CONTROL: leaves the lock to the space where the organization does not lock", () => {
     const html = renderSection(
       "inputs",
       { overview: false },
       detailWith({ organization: { values: { city: "Paris" }, locked_fields: [] } }),
     );
-    expect(html).toContain(t("detail.inputSettings.organizationValue", { value: "Paris" }));
-    expect(html).toContain('id="lock-city"');
-    expect(html).not.toContain(t("detail.inputSettings.lockedByOrganization"));
+    expect(lockBox(html)).toContain('aria-checked="false"');
+    expect(lockBox(html)).not.toContain(' disabled=""');
+    expect(html).not.toContain("lock-imposed-city");
+  });
+
+  it("says a field's value is inherited from the organization while the space gives none", () => {
+    const html = renderSection(
+      "inputs",
+      { overview: false },
+      detailWith({ organization: { values: { city: "Paris" }, locked_fields: [] } }),
+    );
+    expect(html).toContain('data-source="inherited"');
+    expect(html).toContain(ts("packageOrg.source.inherited", { value: "Paris" }));
+    expect(html).not.toContain(ts("packageOrg.source.revert"));
+  });
+
+  it("says a field's value is the space's own, with the organization's and the way back", () => {
+    const html = renderSection(
+      "inputs",
+      { overview: false },
+      detailWith({
+        own: { values: { city: "Lyon" }, locked_fields: [] },
+        organization: { values: { city: "Paris" }, locked_fields: [] },
+      }),
+    );
+    expect(html).toContain('data-source="own"');
+    expect(html).toContain(ts("packageOrg.source.own"));
+    expect(html).toContain(ts("packageOrg.source.organization", { value: "Paris" }));
+    expect(html).toContain(ts("packageOrg.source.revert"));
+  });
+
+  it("says nothing of the source when neither level sets the field", () => {
+    const html = renderSection("inputs", { overview: false });
+    expect(html).not.toContain("setting-source-input-city");
+  });
+
+  it("says the space's model is its own, naming the organization's", () => {
+    const html = renderSection("model", {
+      overview: false,
+      agentModel: {
+        modelId: "mdl_studio",
+        generation: null,
+        organization: { modelId: "mdl_org", generation: null },
+      },
+    });
+    expect(html).toContain('data-testid="setting-source-model"');
+    expect(html).toContain(ts("packageOrg.source.organization", { value: "Modèle orga" }));
+    expect(html).toContain(ts("packageOrg.source.revert"));
+  });
+
+  it("says the space's proxy is inherited from the organization", () => {
+    const html = renderSection("proxy", {
+      overview: false,
+      agentProxy: { proxyId: null, resolved: true, organization: { proxyId: "px_1" } },
+    });
+    expect(html).toContain(ts("packageOrg.source.inherited", { value: "Proxy A" }));
+  });
+
+  it("CONTROL: says nothing of the proxy's source when neither level picks one", () => {
+    const html = renderSection("proxy", {
+      overview: false,
+      agentProxy: { proxyId: null, resolved: false, organization: { proxyId: null } },
+    });
+    expect(html).not.toContain("setting-source-proxy");
+  });
+});
+
+describe("« Niveau »", () => {
+  const trigger = (html: string) =>
+    html.match(/<button[^>]*data-testid="settings-level-select"[^>]*>.*?<\/button>/s)?.[0] ?? "";
+
+  it("shows the organization in « Tous les espaces »", () => {
+    const html = renderSection("proxy", {
+      overview: true,
+      workingExtra: ["org-agents:configure"],
+      org: {},
+    });
+    expect(html).toContain(LEVEL);
+    expect(trigger(html)).toContain(ts("packageOrg.level.organization"));
+    expect(html).toContain(ts("packageOrg.level.label"));
+  });
+
+  it("shows the working space out of the mode", () => {
+    const html = renderSection("proxy", {
+      overview: false,
+      agentProxy: { proxyId: null, resolved: false, organization: { proxyId: null } },
+    });
+    expect(trigger(html)).toContain(">Atelier<");
   });
 });

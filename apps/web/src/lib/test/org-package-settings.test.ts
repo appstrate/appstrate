@@ -18,6 +18,7 @@ import {
   orgModelBody,
   orgProxyBody,
   proxyOverrides,
+  settingSource,
   spaceBlockResetBody,
   spaceInputResetBody,
   spaceModelResetBody,
@@ -72,14 +73,6 @@ describe("a space going back to the organization", () => {
     // The document read is not mutated.
     expect(own.values).toEqual({ city: "Lyon", tone: "formal" });
   });
-
-  it("keeps a dormant value stored under a field the organization locks", () => {
-    const own = { values: { city: "Lyon", tone: "formal" }, locked_fields: ["city"] };
-    expect(spaceInputResetBody(own, "tone")).toEqual({
-      values: { city: "Lyon" },
-      locked_fields: ["city"],
-    });
-  });
 });
 
 describe("the spaces that replace the organization's setting", () => {
@@ -122,5 +115,20 @@ describe("what a space reads of the levels above it", () => {
     expect(effectiveProxyPick({ proxyId: "none", organization: { proxyId: "px_org" } })).toBe(
       "none",
     );
+  });
+});
+
+describe("where a space's setting comes from", () => {
+  it("is the space's own whenever it sets one, whatever the organization sets", () => {
+    expect(settingSource(true, true)).toBe("own");
+    expect(settingSource(true, false)).toBe("own");
+  });
+
+  it("is inherited while the space sets nothing and the organization sets something", () => {
+    expect(settingSource(false, true)).toBe("inherited");
+  });
+
+  it("says nothing when neither level sets anything", () => {
+    expect(settingSource(false, false)).toBeNull();
   });
 });

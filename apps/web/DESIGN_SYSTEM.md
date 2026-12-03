@@ -352,6 +352,15 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   reason (section 11), not for a setting the object cannot have.
 - "Inherit" is always an explicit option and names what it inherits
   (« Hériter (Mistral Medium) »).
+- **A setting set at two levels** (an agent's model, proxy and inputs, an integration's members'
+  personal connections): the section opens with « Niveau » (`SettingsLevelSelect`,
+  `package-detail/settings-level-select.tsx`, an `OptionSelect`: « Organisation », then the
+  package's spaces the caller configures), which shows and drives « Tous les espaces » and the
+  working space, never a state of its own. In a space, each setting says where its value comes from
+  (`SettingSource`, `package-detail/setting-source.tsx`: « Hérité de l’organisation : X », or
+  « Propre à cet espace » with the organization's value and « Revenir à l’héritage » through the
+  section's own save). At the organization, the spaces that replace a value fold under it
+  (`OverriddenIn`, a `Collapsible`: « Remplacé dans N espaces », each with « Rétablir »).
 - **An auth's default OAuth client** (`DefaultClientField`,
   `integration-detail/default-client-field.tsx`): two select fields above the clients table,
   applied at once with `SaveFeedback`. The space's (« Client par défaut de cet espace »: its own

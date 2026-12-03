@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The agent's model, set for the whole organization from « Tous les espaces » (#2542): the pick is
- * written at the organization level (`PATCH /api/org-packages/{scope}/{name}/settings`), a space
- * that picks its own model shows under « Remplacé dans N espaces » until « Revenir à
- * l'organisation » clears it, and a space that picks none reads the organization's pick as what it
- * inherits.
+ * The agent's model, set for the whole organization from « Tous les espaces » (#2542), the level
+ * « Niveau » shows as « Organisation »: the pick is written at the organization level
+ * (`PATCH /api/org-packages/{scope}/{name}/settings`), a space that picks its own model folds under
+ * « Remplacé dans N espaces » until « Rétablir » clears it, and a space that picks none reads the
+ * organization's pick as what it inherits, said under the field.
  *
  * Nothing reaches a model provider: the keys are rows, never used.
  */
@@ -63,6 +63,7 @@ test("the organization's model is set from « Tous les espaces », overridden by
   try {
     await page.goto(settingsUrl);
     await expect(page.getByText("Toute l’organisation", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("settings-level-select")).toContainText("Organisation");
     const picker = modelPicker(page);
     await expect(picker).toBeVisible();
 
@@ -90,11 +91,15 @@ test("the organization's model is set from « Tous les espaces », overridden by
     const overridden = page.getByTestId("org-overrides-model");
     await expect(overridden).toContainText("Remplacé dans 1 espace");
     await expect(overridden).not.toContainText("Remplacé dans 1 espaces");
+    // Folded until opened.
     const betaLine = page.getByTestId(`org-override-${beta.id}`);
+    await expect(betaLine).toBeHidden();
+    await overridden.getByRole("button", { name: "Remplacé dans 1 espace" }).click();
+    await expect(betaLine).toBeVisible();
     await expect(betaLine).toContainText(beta.name);
 
-    // « Revenir à l'organisation » clears Beta's pick: the line goes, and Beta holds none.
-    await betaLine.getByRole("button", { name: "Revenir à l’organisation" }).click();
+    // « Rétablir » clears Beta's pick: the line goes, and Beta holds none.
+    await betaLine.getByRole("button", { name: /^Rétablir/ }).click();
     await expect(page.getByTestId("org-overrides-model")).toHaveCount(0);
     const beforeRevert = await apiClient.withSpace(beta.id).get(`/agents/${scope}/${name}/model`);
     expect((await beforeRevert.json()).modelId).toBeNull();
@@ -109,6 +114,9 @@ test("the organization's model is set from « Tous les espaces », overridden by
     await spacePage.goto(settingsUrl);
     const picker = modelPicker(spacePage);
     await expect(picker).toContainText(`Hériter de l’organisation (${pickedLabel})`);
+    await expect(spacePage.getByTestId("setting-source-model")).toContainText(
+      `Hérité de l’organisation : ${pickedLabel}`,
+    );
     await picker.click();
     await expect(
       spacePage.getByRole("option", {

@@ -31,11 +31,8 @@ import { EmptyState } from "../page-states";
 import { useSaveInputSettings } from "../../hooks/use-mutations";
 import {
   useOrgPackageSettings,
-  useRevertToOrganization,
   useUpdateOrgPackageSettings,
-  type SpaceRevert,
 } from "../../hooks/use-org-package-settings";
-import { useAgentSpaceAction } from "../../hooks/use-agent-run-space";
 import { useSettingDraft } from "../../hooks/use-setting-draft";
 import { ManualSave } from "../settings/manual-save";
 import { authorDefaults, getOrderedKeys, type SchemaWrapper } from "@appstrate/core/form";
@@ -48,6 +45,7 @@ import {
   orgModelBody,
   orgProxyBody,
   proxyOverrides,
+  settingSource,
   type SpaceOverride,
 } from "../../lib/org-package-settings";
 import {
@@ -62,6 +60,7 @@ import { SaveFeedback } from "../settings/save-feedback";
 import { InputFieldRow } from "../settings/input-field-row";
 import { ModelGenerationFields } from "../model-generation-fields";
 import { OverriddenIn, OverrideItem } from "./organization-overrides";
+import { SettingSource } from "./setting-source";
 
 /**
  * The two levels a section is edited at: a space's own settings, or, in « Tous les espaces », the
@@ -82,30 +81,8 @@ interface OrganizationAgentSettings {
   overrides: SpaceOverride[];
 }
 
-/** One space that replaces an organization field, with its own value and the two actions on it. */
-function AgentOverrideItem({
-  packageId,
-  spaceId,
-  value,
-  revert,
-}: {
-  packageId: string;
-  spaceId: string;
-  value: ReactNode;
-  revert: SpaceRevert;
-}) {
-  const entry = useAgentSpaceAction(packageId, "agents:configure", [spaceId]);
-  const reverting = useRevertToOrganization(packageId);
-  return (
-    <OverrideItem
-      spaceId={spaceId}
-      value={value}
-      entry={entry}
-      reverting={reverting.isPending}
-      onRevert={() => reverting.mutate({ spaceId, revert })}
-    />
-  );
-}
+/** What clearing a space's own value of the agent asks of that space. */
+const SPACE_PERMISSION = "agents:configure";
 
 // ─── Input Settings Section ─────────────────────────────────────────
 
@@ -125,9 +102,10 @@ function AgentOverrideItem({
  * nothing behind it is the one refused combination (400
  * `locked_required_field_empty`), surfaced as a toast naming the field.
  *
- * In a space, what the organization sets shows through: a field it locks is disabled and shows the
- * organization's value, a value it gives is the inherited default under the field. The draft is saved
- * as loaded, so a dormant value the space keeps under such a lock stays untouched.
+ * In a space, each field says where its value comes from (`SettingSource`): the organization's
+ * value is inherited while the space gives none. A lock means « not set at launch », and the locks
+ * of both levels add up: a field the organization locks shows its checkbox ticked and disabled,
+ * while the draft's `locked_fields` stay the space's own.
  */
 function InputSettingsSection({
   wrapper,
@@ -162,7 +140,6 @@ function InputSettingsSection({
 
   const defaults = authorDefaults(wrapper.schema);
   const keys = getOrderedKeys(wrapper.schema, wrapper.property_order);
-  const organizationLocked = organization?.locked_fields ?? [];
 
   const setFieldValue = (key: string, next: unknown) => {
     draft.set((previous) => {
@@ -191,8 +168,12 @@ function InputSettingsSection({
               value={values[key]}
               authorDefault={defaults[key]}
               locked={locked.includes(key)}
-              organizationLocked={organizationLocked.includes(key)}
-              organizationValue={organization?.values[key]}
+              organization={
+                organization && {
+                  value: organization.values[key],
+                  locked: organization.locked_fields.includes(key),
+                }
+              }
               disabled={isHistorical || readOnly || pending}
               labels={labels}
               upload={upload}
@@ -224,8 +205,7 @@ function InputSettingRow({
   value,
   authorDefault,
   locked,
-  organizationLocked,
-  organizationValue,
+  organization,
   disabled,
   labels,
   upload,
@@ -237,59 +217,67 @@ function InputSettingRow({
   value: unknown;
   authorDefault: unknown;
   locked: boolean;
-  /** The organization locks the field: its value is shown, nothing here can change it. */
-  organizationLocked: boolean;
-  /** The organization's value, inherited while the space gives none. */
-  organizationValue: unknown;
+  /** In a space: the organization's value of the field (inherited while the space gives none) and its lock. */
+  organization?: { value: unknown; locked: boolean };
   disabled?: boolean;
   labels: ReturnType<typeof useSchemaFormLabels>;
   upload: ReturnType<typeof useUploadClient>;
   onValueChange: (next: unknown) => void;
   onLockChange: (locked: boolean) => void;
 }) {
-  const { t } = useTranslation(["agents"]);
-  const inheritsOrganization =
-    !organizationLocked && value === undefined && organizationValue !== undefined;
+  const { t } = useTranslation(["agents", "settings"]);
+  const organizationLocks = organization?.locked ?? false;
+  const source = organization
+    ? settingSource(value !== undefined, organization.value !== undefined)
+    : null;
   return (
     <InputFieldRow
       fieldKey={fieldKey}
       wrapper={wrapper}
-      value={organizationLocked ? organizationValue : value}
-      disabled={disabled || organizationLocked}
+      value={value}
+      disabled={disabled}
       labels={labels}
       upload={upload}
-      onValueChange={(next) => {
-        if (!organizationLocked) onValueChange(next);
-      }}
+      onValueChange={onValueChange}
       hint={
-        organizationLocked
-          ? t("detail.inputSettings.lockedByOrganization")
-          : inheritsOrganization
-            ? t("detail.inputSettings.organizationValue", {
-                value: formatInputValue(organizationValue),
-              })
-            : authorDefault !== undefined
-              ? t("detail.inputSettings.authorDefault", { value: formatInputValue(authorDefault) })
-              : undefined
+        source ? (
+          <SettingSource
+            state={source}
+            organizationValue={
+              organization?.value !== undefined ? formatInputValue(organization.value) : null
+            }
+            onRevert={() => onValueChange(undefined)}
+            disabled={disabled}
+            testId={`setting-source-input-${fieldKey}`}
+          />
+        ) : authorDefault !== undefined ? (
+          t("detail.inputSettings.authorDefault", { value: formatInputValue(authorDefault) })
+        ) : undefined
       }
       control={
-        organizationLocked ? undefined : (
-          <div className="flex items-center gap-1.5">
-            <Checkbox
-              id={`lock-${fieldKey}`}
-              checked={locked}
-              onCheckedChange={(checked) => onLockChange(Boolean(checked))}
-              disabled={disabled}
-            />
-            <Label
-              htmlFor={`lock-${fieldKey}`}
-              className="text-muted-foreground cursor-pointer text-xs font-normal whitespace-nowrap"
-              title={t("detail.inputSettings.lockHint")}
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          <Checkbox
+            id={`lock-${fieldKey}`}
+            checked={locked || organizationLocks}
+            onCheckedChange={(checked) => onLockChange(Boolean(checked))}
+            disabled={disabled || organizationLocks}
+          />
+          <Label
+            htmlFor={`lock-${fieldKey}`}
+            className="text-muted-foreground cursor-pointer text-xs font-normal whitespace-nowrap"
+            title={t("detail.inputSettings.lockHint")}
+          >
+            {t("detail.inputSettings.lock")}
+          </Label>
+          {organizationLocks && (
+            <span
+              className="text-muted-foreground text-xs whitespace-nowrap"
+              data-testid={`lock-imposed-${fieldKey}`}
             >
-              {t("detail.inputSettings.lock")}
-            </Label>
-          </div>
-        )
+              · {t("packageOrg.imposed", { ns: "settings" })}
+            </span>
+          )}
+        </div>
       }
     />
   );
@@ -310,8 +298,13 @@ interface ModelEditorProps {
   readOnly: boolean;
   pending: boolean;
   save: (modelId: string | null, generation: ModelGenerationSettings) => Promise<unknown>;
-  /** Under the model pick: the spaces that replace it (at the organization). */
-  footer?: ReactNode;
+  /** At the organization, under the model pick: the spaces that replace it. */
+  overrides?: ReactNode;
+  /**
+   * In a space: what the organization sets, as shown (`null` when nothing), for the line saying
+   * where the space's model comes from. Absent at the organization.
+   */
+  organizationValue?: string | null;
 }
 
 function ModelSection({
@@ -377,6 +370,13 @@ function SpaceModelEditor({
             : t("models.agent.inheritNoDefault")
       }
       inheritedGeneration={agentModel.organization.generation}
+      organizationValue={
+        orgPickId
+          ? (orgPick?.label ?? orgPickId)
+          : agentModel.organization.generation
+            ? t("packageOrg.ownGeneration")
+            : null
+      }
       readOnly={false}
       pending={setAgentModel.isPending}
       save={(modelId, generation) =>
@@ -418,22 +418,25 @@ function OrganizationModelEditor({
       readOnly={readOnly}
       pending={update.isPending}
       save={(modelId, generation) => update.mutateAsync(orgModelBody(modelId, generation))}
-      footer={
-        <OverriddenIn testId="org-overrides-model" count={overriding.length} afterSettingRow>
-          {overriding.map((o) => (
-            <AgentOverrideItem
-              key={o.spaceId}
-              packageId={packageId}
-              spaceId={o.spaceId}
-              revert={{ kind: "model" }}
-              value={
-                o.modelId !== undefined
-                  ? (orgModels.find((m) => m.id === o.modelId)?.label ?? o.modelId)
-                  : t("packageOrg.ownGeneration")
-              }
-            />
-          ))}
-        </OverriddenIn>
+      overrides={
+        overriding.length > 0 && (
+          <OverriddenIn testId="org-overrides-model" count={overriding.length}>
+            {overriding.map((o) => (
+              <OverrideItem
+                key={o.spaceId}
+                packageId={packageId}
+                spaceId={o.spaceId}
+                permission={SPACE_PERMISSION}
+                revert={{ kind: "model" }}
+                value={
+                  o.modelId !== undefined
+                    ? (orgModels.find((m) => m.id === o.modelId)?.label ?? o.modelId)
+                    : t("packageOrg.ownGeneration")
+                }
+              />
+            ))}
+          </OverriddenIn>
+        )
       }
     />
   );
@@ -449,7 +452,8 @@ function ModelEditor({
   readOnly,
   pending,
   save,
-  footer,
+  overrides,
+  organizationValue,
 }: ModelEditorProps) {
   const { t } = useTranslation(["settings", "agents"]);
   const draft = useSettingDraft({ modelId: initialModelId, generation: initialGeneration });
@@ -460,6 +464,26 @@ function ModelEditor({
   const inheritsGeneration =
     modelId === null && Object.keys(generation).length === 0 ? inheritedGeneration : null;
   const inheritOrganization = t("models.agent.generationInheritOrg", { ns: "settings" });
+  // Generation settings go with the model: the one line speaks for both.
+  const source =
+    organizationValue === undefined
+      ? null
+      : settingSource(
+          modelId !== null || Object.keys(generation).length > 0,
+          organizationValue !== null,
+        );
+  const status =
+    source !== null ? (
+      <SettingSource
+        state={source}
+        organizationValue={organizationValue ?? null}
+        onRevert={() => draft.set({ modelId: null, generation: {} })}
+        disabled={pending || readOnly}
+        testId="setting-source-model"
+      />
+    ) : (
+      overrides
+    );
 
   return (
     <>
@@ -475,6 +499,7 @@ function ModelEditor({
             )}
           </>
         }
+        status={status}
       >
         <ModelSelect
           models={orgModels}
@@ -493,7 +518,6 @@ function ModelEditor({
           disabled={pending || readOnly}
         />
       </SettingRow>
-      {footer}
       <ModelGenerationFields
         model={resolvedModel}
         value={generation}
@@ -583,55 +607,66 @@ function ProxySection({
   const current = atOrganization ? organization?.proxyId : agentProxy?.proxyId;
   const mutation = atOrganization ? updateOrganization : setAgentProxy;
   const overriding = atOrganization ? proxyOverrides(organization?.overrides ?? []) : [];
+  const source = atOrganization ? null : settingSource(current != null, orgPickId !== null);
 
   return (
-    <>
-      <SettingRow
-        label={t("detail.configuration.proxyRoute")}
-        description={t("detail.configuration.proxyDescription")}
-      >
-        <OptionSelect
-          value={current ?? INHERIT}
-          onValueChange={(v) => {
-            const next = v === INHERIT ? null : v;
-            if (atOrganization) updateOrganization.mutate(orgProxyBody(next));
-            else setAgentProxy.mutate(next);
-          }}
-          disabled={mutation.isPending || (atOrganization && !canConfigureOrganization)}
-          leading={[
-            {
-              value: INHERIT,
-              label: orgPickId
-                ? t("proxies.agent.inheritOrg", {
-                    ns: "settings",
-                    name: proxyLabelOf(orgProxies, orgPickId, noneLabel),
-                  })
-                : orgDefaultProxy
-                  ? t("proxies.agent.inherit", { ns: "settings", name: orgDefaultProxy.label })
-                  : t("models.default", { ns: "settings" }),
-            },
-            { value: NO_PROXY, label: noneLabel },
-          ]}
-          options={orgProxies.map((p) => ({ value: p.id, label: p.label }))}
-        />
-      </SettingRow>
-      <OverriddenIn testId="org-overrides-proxy" count={overriding.length} afterSettingRow>
-        {overriding.map((o) => (
-          <AgentOverrideItem
-            key={o.spaceId}
-            packageId={packageId}
-            spaceId={o.spaceId}
-            revert={{ kind: "proxy" }}
-            value={proxyLabelOf(orgProxies, o.proxyId ?? "", noneLabel)}
+    <SettingRow
+      label={t("detail.configuration.proxyRoute")}
+      description={t("detail.configuration.proxyDescription")}
+      status={
+        <div className="flex flex-col gap-1">
+          <SettingSource
+            state={source}
+            organizationValue={orgPickId ? proxyLabelOf(orgProxies, orgPickId, noneLabel) : null}
+            onRevert={() => setAgentProxy.mutate(null)}
+            disabled={mutation.isPending}
+            testId="setting-source-proxy"
           />
-        ))}
-      </OverriddenIn>
-      <SaveFeedback
-        pending={mutation.isPending}
-        success={mutation.isSuccess}
-        error={mutation.isError}
+          <OverriddenIn testId="org-overrides-proxy" count={overriding.length}>
+            {overriding.map((o) => (
+              <OverrideItem
+                key={o.spaceId}
+                packageId={packageId}
+                spaceId={o.spaceId}
+                permission={SPACE_PERMISSION}
+                revert={{ kind: "proxy" }}
+                value={proxyLabelOf(orgProxies, o.proxyId ?? "", noneLabel)}
+              />
+            ))}
+          </OverriddenIn>
+          <SaveFeedback
+            pending={mutation.isPending}
+            success={mutation.isSuccess}
+            error={mutation.isError}
+          />
+        </div>
+      }
+    >
+      <OptionSelect
+        value={current ?? INHERIT}
+        onValueChange={(v) => {
+          const next = v === INHERIT ? null : v;
+          if (atOrganization) updateOrganization.mutate(orgProxyBody(next));
+          else setAgentProxy.mutate(next);
+        }}
+        disabled={mutation.isPending || (atOrganization && !canConfigureOrganization)}
+        leading={[
+          {
+            value: INHERIT,
+            label: orgPickId
+              ? t("proxies.agent.inheritOrg", {
+                  ns: "settings",
+                  name: proxyLabelOf(orgProxies, orgPickId, noneLabel),
+                })
+              : orgDefaultProxy
+                ? t("proxies.agent.inherit", { ns: "settings", name: orgDefaultProxy.label })
+                : t("models.default", { ns: "settings" }),
+          },
+          { value: NO_PROXY, label: noneLabel },
+        ]}
+        options={orgProxies.map((p) => ({ value: p.id, label: p.label }))}
       />
-    </>
+    </SettingRow>
   );
 }
 
@@ -819,17 +854,22 @@ function InputsSection({
         overridesOf={(fieldKey) => {
           const overriding = inputOverrides(organization.overrides, fieldKey);
           return (
-            <OverriddenIn testId={`org-overrides-input-${fieldKey}`} count={overriding.length}>
-              {overriding.map(({ override, value }) => (
-                <AgentOverrideItem
-                  key={override.spaceId}
-                  packageId={packageId}
-                  spaceId={override.spaceId}
-                  revert={{ kind: "input", fieldKey }}
-                  value={formatInputValue(value)}
-                />
-              ))}
-            </OverriddenIn>
+            overriding.length > 0 && (
+              <div className="mt-2">
+                <OverriddenIn testId={`org-overrides-input-${fieldKey}`} count={overriding.length}>
+                  {overriding.map(({ override, value }) => (
+                    <OverrideItem
+                      key={override.spaceId}
+                      packageId={packageId}
+                      spaceId={override.spaceId}
+                      permission={SPACE_PERMISSION}
+                      revert={{ kind: "input", fieldKey }}
+                      value={formatInputValue(value)}
+                    />
+                  ))}
+                </OverriddenIn>
+              </div>
+            )
           );
         }}
       />

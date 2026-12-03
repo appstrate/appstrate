@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { Lock } from "lucide-react";
 import { OptionSelect } from "@/components/app-ui/option-select";
 import { SaveFeedback } from "../settings/save-feedback";
 import { useUpdateIntegrationSettings } from "../../hooks/use-integrations";
@@ -29,7 +30,7 @@ export function AccessRulesSection({
   blockUserConnections: boolean;
   /** The organization imposes it: the space cannot lift it. */
   organizationBlocks: boolean;
-  /** Off in « Tous les espaces », where the switch is the organization's (`OrganizationBlockSection`). */
+  /** Off in « Tous les espaces », where the rule is the organization's (`OrganizationBlockSection`). */
   showBlockToggle?: boolean;
   existingOnly?: boolean;
   scopeSets?: ReactNode;
@@ -90,8 +91,12 @@ function BlockUserConnectionsToggle({
           }))}
         />
         {imposed && (
-          <p className="text-muted-foreground mt-1.5 text-xs" data-testid="block-imposed-hint">
-            {t("integration.admin.creation.imposed")}
+          <p
+            className="text-muted-foreground mt-1.5 inline-flex items-center gap-1.5 text-xs"
+            data-testid="block-imposed-hint"
+          >
+            <Lock className="size-3.5" aria-hidden />
+            {t("packageOrg.imposed")}
           </p>
         )}
         <div className="mt-1.5">

@@ -70,6 +70,7 @@ import { ConnectionRequestsSection } from "../components/integration-detail/conn
 import { DefaultConnectionLine } from "../components/integration-detail/default-connection-section";
 import { IntegrationActivateButton } from "../components/integration-detail/integration-activate-button";
 import { ConfigurationSpace } from "../components/configuration-space";
+import { SettingsLevelSelect } from "../components/package-detail/settings-level-select";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { usePermissions, useHomeSpaceName } from "../hooks/use-permissions";
 import { toolSnapshot } from "../lib/integration-tool-snapshot";
@@ -336,9 +337,16 @@ export function IntegrationSettings({
             />
           </div>
         ) : isIntegrationSpaceSection(active) ? (
-          // In « Tous les espaces » Règles de connexion opens with the organization's switch, then
-          // the space it is set in; Authentification opens with the space.
+          // Règles de connexion opens with « Niveau »; in « Tous les espaces » the organization's
+          // rule comes next, then the space the rest is set in. Authentification opens with the space.
           <div className="p-6">
+            {active === "access" && (
+              <SettingsLevelSelect
+                spaceIds={spaceIds}
+                permission="integrations:configure"
+                enter={configureIn}
+              />
+            )}
             {organizationAccess && (
               <>
                 <SettingsHeading

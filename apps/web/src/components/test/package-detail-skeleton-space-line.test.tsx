@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A package page's skeleton in « Tous les espaces » draws the space line when the section the page
- * opens starts with one: the default section is the page's own (`resolveAgentSettingsSection`,
+ * A package page's skeleton draws the line its open section starts with: « Niveau » over a section
+ * set at two levels wherever « Tous les espaces » is offered, the space line of a section set in a
+ * space in the mode. The default section is the page's own (`resolveAgentSettingsSection`,
  * `resolveIntegrationSettingsSection`), not a guess.
  */
 
@@ -17,22 +18,29 @@ const { PackageDetailSkeleton } = await import("../loading-skeletons.tsx");
 
 await i18nReady;
 
-/** `SpaceLineBlocks`' row. */
+/** `SpaceLineBlocks`' row: the space line, or « Niveau ». */
 const SPACE_LINE = "mb-6 flex min-h-8 items-center gap-2";
 
-function skeleton(type: "agent" | "integration", grants: string[], entry: string) {
-  const queryClient = memberSpaceClient([testSpace("spc_a", grants), testSpace("spc_b", grants)]);
+function skeleton(
+  type: "agent" | "integration",
+  grants: string[],
+  entry: string,
+  { overview = true, spaces = 2 }: { overview?: boolean; spaces?: number } = {},
+) {
+  const queryClient = memberSpaceClient(
+    ["spc_a", "spc_b"].slice(0, spaces).map((id) => testSpace(id, grants)),
+  );
   return renderInSpace(<PackageDetailSkeleton type={type} />, {
-    overview: true,
+    overview,
     queryClient,
     initialEntries: [entry],
   });
 }
 
 describe("an agent's settings skeleton in « Tous les espaces »", () => {
-  it("draws none for the model, the section opened for a reader who configures it: it opens with the organization's group", () => {
+  it("draws « Niveau » for the model, the section opened for a reader who configures it", () => {
     const html = skeleton("agent", ["agents:read", "agents:configure"], "/agents/@a/b#settings");
-    expect(html).not.toContain(SPACE_LINE);
+    expect(html).toContain(SPACE_LINE);
   });
 
   it("draws none for a reader who configures it nowhere: the page opens the files", () => {
@@ -40,15 +48,26 @@ describe("an agent's settings skeleton in « Tous les espaces »", () => {
     expect(html).not.toContain(SPACE_LINE);
   });
 
-  it("draws none for the proxy and the inputs named in the address: the organization's, whatever the grants", () => {
+  it("draws « Niveau » for the proxy and the inputs named in the address, in the mode or out of it", () => {
     for (const section of ["proxy", "inputs"]) {
-      const configures = skeleton(
-        "agent",
-        ["agents:read", "agents:configure"],
-        `/agents/@a/b?agentSettings=${section}#settings`,
-      );
-      expect(configures).not.toContain(SPACE_LINE);
+      for (const overview of [true, false]) {
+        const html = skeleton(
+          "agent",
+          ["agents:read", "agents:configure"],
+          `/agents/@a/b?agentSettings=${section}#settings`,
+          { overview },
+        );
+        expect(html).toContain(SPACE_LINE);
+      }
     }
+  });
+
+  it("CONTROL: draws none for the model with a single space, where « Niveau » has nothing to offer", () => {
+    const html = skeleton("agent", ["agents:read", "agents:configure"], "/agents/@a/b#settings", {
+      overview: false,
+      spaces: 1,
+    });
+    expect(html).not.toContain(SPACE_LINE);
   });
 
   it("draws the line of a space-only setting named in the address, once a space grants it", () => {
@@ -77,12 +96,26 @@ describe("an integration's settings skeleton in « Tous les espaces »", () => {
     ).not.toContain(SPACE_LINE);
   });
 
-  it("draws none for the access rules, which open with the organization's switch", () => {
+  it("draws « Niveau » for the access rules, in the mode or out of it", () => {
+    for (const overview of [true, false]) {
+      expect(
+        skeleton(
+          "integration",
+          ["integrations:read", "integrations:configure"],
+          "/integrations/@a/b?integrationSettings=access#settings",
+          { overview },
+        ),
+      ).toContain(SPACE_LINE);
+    }
+  });
+
+  it("CONTROL: draws no line for Authentification out of the mode", () => {
     expect(
       skeleton(
         "integration",
         ["integrations:read", "integrations:configure"],
-        "/integrations/@a/b?integrationSettings=access#settings",
+        "/integrations/@a/b#settings",
+        { overview: false },
       ),
     ).not.toContain(SPACE_LINE);
   });
