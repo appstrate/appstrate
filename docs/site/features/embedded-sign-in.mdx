@@ -249,11 +249,11 @@ Two behaviors worth knowing:
 
 For each provider, register an OAuth app with Google or GitHub, then enter its credentials in the matching section.
 
-| Form field        | API field       | Notes                                                                                                                                       |
-| ----------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Client ID**     | `client_id`     | Required.                                                                                                                                   |
-| **Client Secret** | `client_secret` | Required on every save, because a save replaces the stored secret. It is never returned or displayed, so enter it again each time you save. |
-| **Scopes**        | `scopes`        | Optional, space-separated in the form, up to 32 entries. Empty means the provider's defaults.                                               |
+| Form field        | API field       | Notes                                                                                                                                             |
+| ----------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Client ID**     | `client_id`     | Required.                                                                                                                                         |
+| **Client Secret** | `client_secret` | Required on every save, because a save replaces the stored secret. It is never returned or displayed, so enter it again each time you save.       |
+| **Scopes**        | `scopes`        | Optional, space-separated in the form, up to 32 entries. Stored with the configuration; sign-ins currently request the provider's default scopes. |
 
 Register this redirect URI at the provider, with your own `APP_URL`: `https://your-instance/api/auth/callback/google` or `https://your-instance/api/auth/callback/github`. It is the same URI for every space of the instance, so each tenant's app registers it.
 
@@ -265,7 +265,7 @@ curl -X PUT https://your-instance/api/spaces/spc_.../social-providers/google \
   -d '{ "client_id": "...", "client_secret": "...", "scopes": ["openid", "email", "profile"] }'
 ```
 
-The provider is `google` or `github`, and `GET`, `PUT` and `DELETE` work as for SMTP (`getSpaceSocialProvider`, `upsertSpaceSocialProvider`, `deleteSpaceSocialProvider`). Once saved, the button appears on the sign-in page of the space's clients. Deleting the configuration hides it again.
+The provider is `google` or `github`, and `GET`, `PUT` and `DELETE` work as for SMTP (`getSpaceSocialProvider`, `upsertSpaceSocialProvider`, `deleteSpaceSocialProvider`). Once saved, the button appears on the sign-in page of the space's clients. Deleting the configuration hides it again, and a sign-in for one of the space's clients with a provider the space has not configured is refused (`social_provider_not_configured`): no account of the space is ever signed in through the instance's own Google or GitHub app.
 
 ### How the secrets are stored
 

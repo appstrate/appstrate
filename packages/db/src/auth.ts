@@ -5,6 +5,7 @@ import { BASE_ERROR_CODES, betterAuth, getCurrentAdapter } from "better-auth";
 import { APIError, createAuthMiddleware, getOAuthState, isAPIError } from "better-auth/api";
 import type { GenericEndpointContext } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import type { MicrosoftEntraIDProfile, MicrosoftOptions } from "better-auth/social-providers";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { createTransport, type Transporter } from "nodemailer";
 import { and, eq, gt } from "drizzle-orm";
@@ -19,7 +20,7 @@ import type { BeforeSignupContext, AfterSignupContext } from "@appstrate/core/mo
 import { db } from "./client.ts";
 import * as schema from "./schema/index.ts";
 import { profiles, orgInvitations, user } from "./schema/index.ts";
-import { getEnv } from "@appstrate/env";
+import { envSocialProviders, getEnv } from "@appstrate/env";
 import {
   evaluateSignupPolicy,
   evaluateUnprivilegedSignup,
@@ -157,8 +158,9 @@ async function maybeBootstrapOrgForOwner(
 // loader (`apps/api/src/lib/boot.ts`) which fans out to every registered
 // module's `beforeSignup` / `afterSignup` hook. Both signatures carry a
 // `ctx` with the request headers so modules that need to read request
-// state (e.g. the OIDC pending-client cookie in `auth/signup-guard.ts`)
-// can do so without adding a parallel hook channel.
+// state (e.g. the OIDC module's transaction binding, through
+// `resolvePendingClientBinding`) can do so without adding a parallel hook
+// channel.
 
 type BeforeSignupHook = (email: string, ctx: BeforeSignupContext) => void | Promise<void>;
 
@@ -244,9 +246,22 @@ async function readUserRealm(
 }
 
 // A magic link and a social callback sign in, and link an identity to, an account of their
-// transaction's realm only: asserted at Better Auth's writes. `readRealm` runs only on those two
-// legs with a resolver installed, so `account.delete` queries nothing elsewhere.
-const AUDIENCE_BOUND_PATHS: ReadonlySet<string> = new Set(["/magic-link/verify", "/callback/:id"]);
+// transaction's realm only: asserted at Better Auth's writes. An idToken sign-in or link
+// (`/sign-in/social`, `/link-social` with `idToken`) writes on its first leg, with no transaction:
+// its audience resolves to the platform, so the instance's OAuth App never opens an account of a
+// space. `readRealm` runs only on these legs with a resolver installed, so `account.delete` queries
+// nothing elsewhere.
+const AUDIENCE_BOUND_PATHS: ReadonlySet<string> = new Set([
+  "/magic-link/verify",
+  "/callback/:id",
+  "/sign-in/social",
+  "/link-social",
+]);
+/** The legs a browser follows: a refusal there redirects to the flow's error page. */
+const REDIRECTED_AUDIENCE_PATHS: ReadonlySet<string> = new Set([
+  "/magic-link/verify",
+  "/callback/:id",
+]);
 
 async function assertSignInAudience(
   readRealm: () => Promise<string | undefined>,
@@ -273,6 +288,11 @@ async function assertSignInAudience(
     expected,
     path: context.path,
   });
+  // An idToken sign-in answers JSON: the same code as a closed sign-up, which says nothing of the
+  // account's existence.
+  if (!REDIRECTED_AUDIENCE_PATHS.has(context.path)) {
+    throw new APIError("FORBIDDEN", { code: "signup_disabled", message: "signup_disabled" });
+  }
   // A magic link carries its error page in the query; a social callback, in the OAuth state its
   // sign-in stored.
   const raw = query.errorCallbackURL ?? query.callbackURL;
@@ -410,20 +430,22 @@ function formatFrom(override: SmtpOverride): string {
 //
 // Flows driven by a `level=space` OIDC client must redirect through the
 // TENANT's Google/GitHub OAuth App, not the platform's — so the consent
-// screen shows the tenant's branding, scopes are tenant-controlled, and
-// audit/revocation happen on the tenant's OAuth App. Like SMTP, we can't
+// screen shows the tenant's branding and audit/revocation happen on the
+// tenant's OAuth App. Only the client id and secret are overridden: the
+// space's stored `scopes` are not applied, and the provider's default scopes
+// are requested. Like SMTP, we can't
 // rebuild the BA singleton per request; instead the `socialProviders` entries
 // below expose `clientId` / `clientSecret` as **getters** that look up an
 // AsyncLocalStorage override before falling back to env. The OIDC module's
-// BA `before` hook calls `enterSocialOverride()` after reading the pending-
-// client cookie and resolving per-space creds — all subsequent BA property
+// BA `before` hook calls `enterSocialOverride()` after deciding which OIDC
+// client the transaction serves and resolving per-space creds — all subsequent BA property
 // accesses (in Google/GitHub provider factories, validate-authorization-code,
 // create-authorization-url) see the tenant's creds.
 //
 // BA calls its social provider factories once at init with the `options`
 // object (see `@better-auth/core/social-providers/google.mjs`). Each method
 // on the returned provider reads `options.clientId` / `options.clientSecret`
-// lazily via property access — confirmed in the 1.6.2 source. That's why the
+// lazily via property access — confirmed in the 1.7.28 source. That's why the
 // getters fire at request time rather than boot time.
 
 export interface SocialOverride {
@@ -434,27 +456,31 @@ export interface SocialOverride {
 const socialOverrideStore = new AsyncLocalStorage<SocialOverride>();
 
 /**
- * Set the active social-provider override for the CURRENT async context.
- * Uses `enterWith` (not `run`) because the BA `before` hook returns void
- * and cannot wrap downstream execution — the override must persist until
- * the async context naturally unwinds.
+ * Run one Better Auth request inside its own, empty social-override scope.
+ * The HTTP mount wraps every `/api/auth/*` request in it.
  *
- * Isolation contract (IMPORTANT):
- *   - The override is scoped to the async chain of the BA route handler
- *     (one chain per HTTP request in Hono + Bun).
- *   - Callers MUST NOT invoke `enterSocialOverride` outside a BA social/
- *     callback route — reusing the same async context across two logical
- *     operations would leak the first override into the second.
- *   - Each new BA request enters through `createAuthMiddleware` which Bun
- *     wraps in a fresh async context, so per-request isolation holds as
- *     long as we only call this from the OIDC module's social `before`
- *     hook (see `apps/api/src/modules/oidc/services/ba-social-override-plugin.ts`).
- *   - Tested by `apps/api/src/modules/oidc/test/unit/social-override-isolation.test.ts`
- *     which exercises two concurrent requests with distinct per-space creds
- *     and asserts no cross-contamination.
+ * The scope is a mutable object, not a value entered later: the OIDC
+ * module's `before` hook resolves the tenant's creds after `await`s, and an
+ * `AsyncLocalStorage.enterWith` made there does not reach the continuation
+ * Better Auth runs the endpoint in. Mutating the object this `run` installed
+ * does, and the object dies with the request, so two requests never share it
+ * (`apps/api/src/modules/oidc/test/unit/social-override-isolation.test.ts`).
+ */
+export function runWithSocialOverrideScope<T>(fn: () => Promise<T>): Promise<T> {
+  return socialOverrideStore.run({}, fn);
+}
+
+/**
+ * Set the tenant's creds for the current Better Auth request. Throws outside
+ * `runWithSocialOverrideScope`: a social sign-in reached without the scope
+ * would otherwise run on the instance's creds without anyone noticing.
+ * Called only from the OIDC module's social `before` hook
+ * (`apps/api/src/modules/oidc/services/ba-social-override-plugin.ts`).
  */
 export function enterSocialOverride(override: SocialOverride): void {
-  socialOverrideStore.enterWith(override);
+  const scope = socialOverrideStore.getStore();
+  if (!scope) throw new Error("enterSocialOverride called outside a social override scope");
+  Object.assign(scope, override);
 }
 
 /** Return the active social override, if any. Called from the getters below. */
@@ -704,6 +730,69 @@ function buildBasePlugins(env: ReturnType<typeof getEnv>, smtpTransport: Transpo
   ];
 }
 
+/** Microsoft's fixed tenant of personal accounts (Better Auth does not export it). */
+const MICROSOFT_CONSUMER_TENANT_ID = "9188040d-6c67-4c5b-b112-36a304b66dad";
+
+/** Whether `MICROSOFT_TENANT_ID` admits an account of tenant `tid`. */
+function microsoftTenantAdmits(tenant: string, tid: string): boolean {
+  if (tenant === "common") return true;
+  if (tenant === "organizations") return tid !== MICROSOFT_CONSUMER_TENANT_ID;
+  if (tenant === "consumers") return tid === MICROSOFT_CONSUMER_TENANT_ID;
+  return tid === tenant.toLowerCase();
+}
+
+/**
+ * The tenant first. In the redirect flow Better Auth decodes the id_token and
+ * checks neither its issuer nor its tenant: its `verifyClaims` serves only
+ * the id_token sign-in door, closed here. So this rule does: the issuer must
+ * name the token's own tenant, and `MICROSOFT_TENANT_ID` must admit that
+ * tenant. The signature is not checked, because the token comes straight
+ * from Microsoft's token endpoint over TLS (OIDC Core §3.1.3.7, step 6).
+ *
+ * Then the address. An Entra tenant admin can put ANY address in a user's
+ * `email` claim, a domain the tenant does not own included ("nOAuth").
+ * Microsoft's answer is `xms_edov` (email domain owner verified), an optional
+ * ID-token claim the app registration must request. It vouches for a member
+ * of the tenant only, so a guest (`idp` names another issuer) is refused
+ * whatever `xms_edov` says. A personal account gets it too, as the string "1"
+ * where a work account gets `true` (Better Auth types it boolean).
+ *
+ * A refused identity carries no email and stays unverified: Better Auth stops
+ * a sign-in at `email_not_found` before creating or linking any user, and
+ * refuses a link from the preferences because Microsoft is not one of
+ * `accountLinking.trustedProviders`. Adding it there would let a refused
+ * identity be linked.
+ */
+function microsoftProfileRule(tenant: string) {
+  return (
+    profile: MicrosoftEntraIDProfile,
+  ): { emailVerified: true } | { email: undefined; emailVerified: false } => {
+    const { tid } = profile;
+    const tenantAdmitted =
+      typeof tid === "string" &&
+      profile.iss === `https://login.microsoftonline.com/${tid}/v2.0` &&
+      microsoftTenantAdmits(tenant, tid);
+    // `idp` is absent for a member, or names the tenant itself, in its v1 or
+    // v2 issuer form.
+    const member =
+      !profile.idp ||
+      profile.idp === `https://sts.windows.net/${tid}/` ||
+      profile.idp === `https://login.microsoftonline.com/${tid}/v2.0`;
+    const xmsEdov: unknown = profile.xms_edov;
+    const verified = xmsEdov === true || xmsEdov === "1";
+    if (tenantAdmitted && member && verified) return { emailVerified: true };
+    logger.warn("auth: Microsoft sign-in refused", {
+      tenantId: tid,
+      reason: !tenantAdmitted
+        ? "tenant_not_admitted"
+        : !member
+          ? "guest_account"
+          : "email_domain_not_verified",
+    });
+    return { email: undefined, emailVerified: false };
+  };
+}
+
 // ─── Auth — lazy factory ──────────────────────────────────
 //
 // The Better Auth instance is constructed lazily by `createAuth()` during
@@ -735,29 +824,27 @@ function buildAuth(options: CreateAuthOptions) {
           auth: { user: env.SMTP_USER, pass: env.SMTP_PASS },
         })
     : null;
-  const googleEnvEnabled = !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
-  const githubEnvEnabled = !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
-  // Both providers are ALWAYS registered on BA so per-space credentials
+  const envSocial = envSocialProviders(env);
+  // Google and GitHub are ALWAYS registered on BA so per-space credentials
   // injected via `enterSocialOverride()` (OIDC module plugin, see
   // `apps/api/src/modules/oidc/services/ba-social-override-plugin.ts`) have a
   // live provider factory to flow through — even when the env vars are
   // absent. At the call site the getter returns the override's value if
   // present, else the env value, else the empty string (which makes the
-  // provider's own guard throw `CLIENT_ID_AND_SECRET_REQUIRED` — the BA
-  // error surfaced to the UI when a tenant hasn't configured creds).
+  // provider's own guard throw `CLIENT_ID_AND_SECRET_REQUIRED`). For a
+  // transaction serving a `level=space` OIDC client the OIDC plugin either
+  // sets the override or refuses the request before BA reads these.
   //
   // `anySocialEnabled` still gates account-linking on
   // env-configured providers only: per-space social applies exclusively to
   // `level=space` OIDC clients, which have their own auth surface —
   // the instance-wide account linking flag is an env concern.
-  const anySocialEnabled = googleEnvEnabled || githubEnvEnabled;
-  const socialProviders: Record<
-    string,
-    {
-      clientId: string;
-      clientSecret: string;
-    }
-  > = {
+  const anySocialEnabled = Object.values(envSocial).some(Boolean);
+  const socialProviders: {
+    google: { clientId: string; clientSecret: string };
+    github: { clientId: string; clientSecret: string };
+    microsoft?: MicrosoftOptions;
+  } = {
     google: {
       get clientId() {
         return getSocialOverride()?.google?.clientId ?? env.GOOGLE_CLIENT_ID ?? "";
@@ -774,6 +861,28 @@ function buildAuth(options: CreateAuthOptions) {
         return getSocialOverride()?.github?.clientSecret ?? env.GITHUB_CLIENT_SECRET ?? "";
       },
     },
+    // Instance-level only: no per-space override, so it is registered only
+    // when configured.
+    ...(envSocial.microsoft && {
+      microsoft: {
+        clientId: env.MICROSOFT_CLIENT_ID!,
+        clientSecret: env.MICROSOFT_CLIENT_SECRET!,
+        tenantId: env.MICROSOFT_TENANT_ID,
+        // Sign-in only: the SPA asks for no Graph access (`User.Read`) and no
+        // refresh token (`offline_access`); a request naming `scopes` still
+        // adds them, Better Auth appends those. The photo would land in
+        // `user.image` as a base64 data URL.
+        disableDefaultScope: true,
+        scope: ["openid", "profile", "email"],
+        disableProfilePhoto: true,
+        // Let the user pick the account: without it Microsoft silently reuses
+        // whichever account the browser is already signed in with.
+        prompt: "select_account",
+        // The SPA uses the redirect flow only: no client-supplied id_token door.
+        disableIdTokenSignIn: true,
+        mapProfileToUser: microsoftProfileRule(env.MICROSOFT_TENANT_ID),
+      },
+    }),
   };
   const basePlugins = buildBasePlugins(env, smtpTransport);
   const notifyPasswordChanged = async (account: { id: string; email: string }): Promise<void> => {

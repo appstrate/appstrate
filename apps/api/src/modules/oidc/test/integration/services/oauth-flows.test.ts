@@ -145,14 +145,9 @@ async function registerClient(
  * `/oauth2/authorize` → `/oauth2/consent` pair skips the login redirect.
  * Mirrors the pattern `apps/api/test/helpers/auth.ts` uses.
  *
- * The helper first hits the OIDC login page to obtain the signed
- * `oidc_pending_client` cookie, then forwards it on the BA sign-up call.
- * This is what the browser does in production (GET login → POST
- * register/sign-up with cookie) and is required since the realm
- * resolver uses the pending-client cookie to tag the new BA user with
- * `realm="end_user:<spaceId>"`. Without this, the realm guard at
- * token-mint rejects the flow because the user would default to
- * `realm="platform"`.
+ * It signs up through BA directly, outside any OIDC transaction, so the
+ * user is created in `realm="platform"`; the realm is then set by hand
+ * below, since the realm guard at token mint would otherwise reject it.
  */
 async function signUpEndUser(
   spaceId: string,
@@ -170,14 +165,10 @@ async function signUpEndUser(
   if (!match) throw new Error(`no session cookie: ${setCookie}`);
   const cookie = `better-auth.session_token=${match[1]}`;
   const body = (await res.json()) as { user: { id: string } };
-  // In production the realm is set by the OIDC module's BA create hook
-  // when the `oidc_pending_client` cookie pins a space-level
-  // client. Forging a signed cookie from tests would require
-  // reconstructing the HMAC from `BETTER_AUTH_SECRET` — overkill for a
-  // flow test focused on PKCE mechanics, not on realm resolution
-  // (which has dedicated coverage in `oauth-enduser-pages.test.ts`).
-  // Write the expected realm + the session's denormalized copy directly
-  // so the token-mint realm check passes.
+  // In production the realm is set by the OIDC module's BA create hook from
+  // the signup's transaction binding. This flow test is about PKCE
+  // mechanics, not realm resolution (covered in `oauth-enduser-pages.test.ts`),
+  // so it writes the expected realm directly for the token-mint realm check.
   await db
     .update(userTable)
     .set({ realm: `end_user:${spaceId}` })

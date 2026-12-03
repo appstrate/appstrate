@@ -7,9 +7,11 @@ import { client } from "../api/client";
 import { authStore, type AuthProfile } from "../stores/auth-store";
 import { toAuthError, toLoginError, toUnlinkError } from "../lib/auth-errors";
 import { EMAIL_CHANGE_CALLBACK_URL, emailWasChanged } from "../lib/auth-flow";
+import type { SocialAuthRequest } from "../lib/social-auth";
 import { clearSession } from "../lib/clear-session";
 import { readSession, rememberSignedIn, sessionExpected } from "../lib/session-read";
 import { registerSessionCheck } from "../lib/stale-authority";
+import type { InstanceSocialProviderId } from "../lib/social-providers";
 import i18n from "../i18n";
 
 async function fetchProfile(): Promise<AuthProfile | null> {
@@ -190,27 +192,19 @@ export function useAuth() {
     if (result.error) throw toAuthError(result.error);
   }, []);
 
+  // Bodies built in `lib/social-auth.ts`: their `errorCallbackURL` brings most refusals back
+  // to the page that started the flow (see there for the ones that still end on Better Auth's page).
   const signInWithSocial = useCallback(
-    async (provider: "google" | "github", callbackURL?: string) => {
+    async (request: SocialAuthRequest<InstanceSocialProviderId>) => {
       rememberSignedIn(true);
-      await authClient.signIn.social({
-        provider,
-        callbackURL: callbackURL ?? "/",
-      });
+      await authClient.signIn.social(request);
     },
     [],
   );
 
-  const linkSocial = useCallback(async (provider: "google" | "github") => {
-    await authClient.linkSocial({
-      provider,
-      callbackURL: "/preferences",
-    });
+  const linkSocial = useCallback(async (request: SocialAuthRequest<InstanceSocialProviderId>) => {
+    await authClient.linkSocial(request);
   }, []);
-
-  const linkGoogle = useCallback(() => linkSocial("google"), [linkSocial]);
-
-  const linkGithub = useCallback(() => linkSocial("github"), [linkSocial]);
 
   /**
    * Unlink ONE account by the `id` of its `listAccounts()` row (Better Auth's primary key). The
@@ -290,8 +284,6 @@ export function useAuth() {
     updatePassword,
     signInWithSocial,
     linkSocial,
-    linkGoogle,
-    linkGithub,
     unlinkAccount,
     resendVerificationEmail,
     requestPasswordReset,

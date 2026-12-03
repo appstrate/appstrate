@@ -33,6 +33,7 @@ const TRACKED = [
   "AFPS_SIGNATURE_POLICY",
   "MODEL_CATALOG_URL",
   "TRUSTED_ORIGINS",
+  "MICROSOFT_TENANT_ID",
   "MIGRATIONS_ON_BOOT",
   "DATABASE_URL",
 ] as const;
@@ -157,6 +158,21 @@ describe("empty string is universally treated as unset (compose `${VAR:-}` patte
     _resetCacheForTesting();
     process.env.MODEL_CATALOG_URL = "ftp://example.test/catalog";
     expect(() => getEnv()).toThrow(/MODEL_CATALOG_URL/);
+  });
+
+  // The Microsoft sign-in audience is the operator's choice; any other word
+  // fails boot instead of reaching Entra as a tenant name.
+  it("MICROSOFT_TENANT_ID: organizations by default, common/consumers/GUID accepted", () => {
+    delete process.env.MICROSOFT_TENANT_ID;
+    expect(getEnv().MICROSOFT_TENANT_ID).toBe("organizations");
+    for (const value of ["common", "consumers", "00000000-0000-4000-8000-0000000000aa"]) {
+      _resetCacheForTesting();
+      process.env.MICROSOFT_TENANT_ID = value;
+      expect(getEnv().MICROSOFT_TENANT_ID).toBe(value);
+    }
+    _resetCacheForTesting();
+    process.env.MICROSOFT_TENANT_ID = "contoso.onmicrosoft.com";
+    expect(() => getEnv()).toThrow(/MICROSOFT_TENANT_ID/);
   });
 
   it("TRUSTED_ORIGINS: unset or empty trusts no extra origin", () => {
