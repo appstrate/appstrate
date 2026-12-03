@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedEndUser, seedPackage, seedSpace } from "../../helpers/seed.ts";
@@ -31,7 +31,8 @@ import {
   promoteIntegrationOAuthClient,
   resolveConnectClient,
   resolveIntegrationClientById,
-  setDefaultIntegrationClient,
+  setOrgDefaultIntegrationClient,
+  setSpaceDefaultIntegrationClient,
   updateIntegrationOAuthClient,
 } from "../../../src/services/integration-connections.ts";
 import { ensureIntegrationOAuthClient } from "../../../src/services/integration-oauth-provisioning.ts";
@@ -497,11 +498,11 @@ describe("org-level integration OAuth clients", () => {
         isDefault: true,
       });
       expect(await spaceDefault()).toBe(own);
-      await setDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, orgOther);
+      await setSpaceDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, orgOther);
       expect(await spaceDefault()).toBe(orgOther);
-      await setDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, own);
+      await setSpaceDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, own);
       expect(await spaceDefault()).toBe(own);
-      await setDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, null);
+      await setSpaceDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, null);
       expect(await choiceOf(spaceA)).toBeUndefined();
       expect(await spaceDefault()).toBe(orgDefault);
       // The org's flag never moved.
@@ -517,7 +518,7 @@ describe("org-level integration OAuth clients", () => {
       const ofB = await seedClient({ spaceId: spaceB.spaceId, clientId: "space-b" });
       for (const ref of [ofB, crypto.randomUUID(), "does-not-exist"]) {
         await expect(
-          setDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, ref),
+          setSpaceDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, ref),
         ).rejects.toMatchObject({ status: 400 });
       }
     });
@@ -525,14 +526,14 @@ describe("org-level integration OAuth clients", () => {
     it("space tier: an auto-provisioned client cannot be chosen", async () => {
       const dcr = await seedClient({ spaceId: null, clientId: "dcr", autoProvisioned: true });
       await expect(
-        setDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, dcr),
+        setSpaceDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, dcr),
       ).rejects.toMatchObject({ status: 400 });
     });
 
     it("space tier: a space with no own client chooses an org adoption, writing no row but its choice", async () => {
       seedSystemClient();
       const adoption = await seedAdoption({ spaceId: null, isDefault: true });
-      await setDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, adoption);
+      await setSpaceDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, adoption);
       expect(await choiceOf(spaceA)).toBe(adoption);
       const spaceRows = await db
         .select({ id: integrationOauthClients.id })
@@ -546,7 +547,7 @@ describe("org-level integration OAuth clients", () => {
       const adoption = await seedAdoption({ spaceId: null, isDefault: true });
       __resetSystemIntegrationsForTest();
       await expect(
-        setDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, adoption),
+        setSpaceDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, adoption),
       ).rejects.toMatchObject({ status: 409, code: "system_client_unavailable" });
     });
 
@@ -570,19 +571,49 @@ describe("org-level integration OAuth clients", () => {
         (await listIntegrationClients(org, INTEGRATION, AUTH_KEY)).clients.find((c) => c.is_default)
           ?.client_ref;
       expect(await orgDefault()).toBe(first);
-      await setDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, second);
+      await setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, second);
       expect(await orgDefault()).toBe(second);
-      await setDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, adopted);
+      await setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, adopted);
       expect(await orgDefault()).toBe(adopted);
       // The org tier moved; spaceA (no choice) inherits it.
       expect(await spaceDefault()).toBe(adopted);
     });
 
-    it("org tier: the default cannot be cleared", async () => {
-      await seedClient({ spaceId: null, clientId: "org-client", isDefault: true });
+    it("a client deleted before the default is set is a 400, never a 500", async () => {
+      const orgDefault = await seedClient({ spaceId: null, clientId: "org-a", isDefault: true });
+      const gone = await seedClient({ spaceId: null, clientId: "org-b" });
+      const own = await seedClient({ spaceId: spaceA.spaceId, clientId: "space-a" });
+      await deleteIntegrationOAuthClient(org, INTEGRATION, gone);
+      await deleteIntegrationOAuthClient(spaceA, INTEGRATION, own);
+      for (const ref of [gone, own]) {
+        await expect(
+          setSpaceDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, ref),
+        ).rejects.toMatchObject({ status: 400 });
+      }
       await expect(
-        setDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, null),
+        setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, gone),
       ).rejects.toMatchObject({ status: 400 });
+      // The org default is untouched by the refused call.
+      const flagged = await db
+        .select({ id: integrationOauthClients.id })
+        .from(integrationOauthClients)
+        .where(
+          and(isNull(integrationOauthClients.spaceId), eq(integrationOauthClients.isDefault, true)),
+        );
+      expect(flagged.map((r) => r.id)).toEqual([orgDefault]);
+    });
+
+    it("concurrent first creates leave exactly one org default", async () => {
+      await Promise.all(
+        ["org-1", "org-2", "org-3"].map((clientId) =>
+          createIntegrationOAuthClient(org, INTEGRATION, AUTH_KEY, { clientId, clientSecret: "s" }),
+        ),
+      );
+      const rows = await db
+        .select({ isDefault: integrationOauthClients.isDefault })
+        .from(integrationOauthClients)
+        .where(isNull(integrationOauthClients.spaceId));
+      expect(rows.filter((r) => r.isDefault)).toHaveLength(1);
     });
 
     it("org tier: a bare platform client id is a 400 (a row UUID only)", async () => {
@@ -591,7 +622,7 @@ describe("org-level integration OAuth clients", () => {
       await seedAdoption({ spaceId: null });
       for (const ref of [SYSTEM_ID, SYSTEM_ID_2]) {
         await expect(
-          setDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, ref),
+          setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, ref),
         ).rejects.toMatchObject({ status: 400 });
       }
     });
@@ -604,7 +635,7 @@ describe("org-level integration OAuth clients", () => {
       });
       for (const ref of [own, "does-not-exist"]) {
         await expect(
-          setDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, ref),
+          setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, ref),
         ).rejects.toMatchObject({ status: 400 });
       }
     });
@@ -836,7 +867,7 @@ describe("org-level integration OAuth clients", () => {
       ).rejects.toMatchObject({ status: 409, code: "default_client_in_use" });
       expect(await db.select().from(integrationOauthClients)).toHaveLength(2);
       // Once another one is the default, the former can go; then the last one too.
-      await setDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, other);
+      await setOrgDefaultIntegrationClient(org, INTEGRATION, AUTH_KEY, other);
       await deleteIntegrationOAuthClient(org, INTEGRATION, orgDefault);
       await deleteIntegrationOAuthClient(org, INTEGRATION, other);
       expect(await db.select().from(integrationOauthClients)).toHaveLength(0);

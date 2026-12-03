@@ -24,6 +24,10 @@
  *   c. an org tier (org, integration, auth) with manual clients and none flagged flags its oldest;
  *   d. every space row's flag is cleared (the flag now means the org default).
  *
+ * It acts only while the boot guard would refuse (flagged space rows, or an org tier with manual
+ * clients and none flagged): a re-run after the release, when a space may legitimately hold own
+ * clients with no choice, writes nothing.
+ *
  * An auto-provisioned client is never a default and is left alone.
  */
 
@@ -68,6 +72,9 @@ export async function runExplicitOAuthClientDefaults(options: {
   const { apply, out } = options;
   // Imported here: `@appstrate/db/client` opens its database on import, after the entry point's guard.
   const { db, toRows } = await import("@appstrate/db/client");
+  // The boot guard's own predicate: the script acts only while the guard would refuse.
+  const { EXPLICIT_CLIENT_DEFAULTS_PENDING } =
+    await import("../../apps/api/src/lib/boot-guards/pending-data-scripts.ts");
   out(await describeDatabaseTarget());
 
   const result: ExplicitClientDefaults = {
@@ -76,10 +83,19 @@ export async function runExplicitOAuthClientDefaults(options: {
     orgDefaultsFlagged: [],
     spaceFlagsCleared: 0,
   };
+  let nothingPending = false;
   try {
     await db.transaction(async (tx) => {
       await tx.execute("SET LOCAL lock_timeout = '5s'");
       await tx.execute("SET LOCAL statement_timeout = '300s'");
+
+      const pending =
+        toRows<{ pending: number }>(await tx.execute(EXPLICIT_CLIENT_DEFAULTS_PENDING))[0]
+          ?.pending ?? 0;
+      if (pending === 0) {
+        nothingPending = true;
+        return;
+      }
 
       const flaggedSpace = toRows<Raw>(
         await tx.execute(sql`INSERT INTO integration_space_default_clients
@@ -165,6 +181,10 @@ export async function runExplicitOAuthClientDefaults(options: {
   } catch (error) {
     if (!(error instanceof DryRunRollback)) throw error;
     out("0065: DRY RUN — rolled back, nothing written. Re-run with --apply to commit.");
+    return result;
+  }
+  if (nothingPending) {
+    out("0065: nothing pending (the release already runs on explicit defaults) — nothing written.");
     return result;
   }
   out("0065: APPLIED — committed.");

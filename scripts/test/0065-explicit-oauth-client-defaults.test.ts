@@ -142,28 +142,28 @@ describe("0065 — OAuth client defaults become explicit", () => {
     expect(await pending()).toBe(0);
   });
 
-  it("a space with own clients, no choice and no org default is not pending, and the script still fixes it", async () => {
+  it("a re-run after the release writes nothing: a space that chose to inherit stays so", async () => {
     await db.delete(integrationOauthClients);
-    const only = await seed({ spaceId: ctx.defaultSpaceId, authKey: "bonly" });
+    await seed({ spaceId: ctx.defaultSpaceId, authKey: "bonly" });
     expect(await pending()).toBe(0);
     const result = await run(true);
-    expect(result.fallbackSpaceChoices).toHaveLength(1);
-    expect((await choices()).get(`${ctx.defaultSpaceId}|bonly`)).toBe(only);
+    expect(result.fallbackSpaceChoices).toEqual([]);
+    expect((await choices()).size).toBe(0);
+    expect(lines.at(-1)).toContain("nothing pending");
   });
 
-  it("does not override a space that already has a choice", async () => {
-    await db.delete(integrationOauthClients);
-    await seed({ spaceId: ctx.defaultSpaceId, authKey: "chosen" });
-    const second = await seed({ spaceId: ctx.defaultSpaceId, authKey: "chosen" });
+  it("does not override a space that already has a choice while other rows are pending", async () => {
+    const A = ctx.defaultSpaceId;
+    await seed({ spaceId: A, authKey: "chosen" });
+    const second = await seed({ spaceId: A, authKey: "chosen" });
     await db.insert(integrationSpaceDefaultClients).values({
       orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
+      spaceId: A,
       integrationId: INTEGRATION,
       authKey: "chosen",
       clientId: second,
     });
-    const result = await run(true);
-    expect(result.fallbackSpaceChoices).toEqual([]);
-    expect((await choices()).get(`${ctx.defaultSpaceId}|chosen`)).toBe(second);
+    await run(true);
+    expect((await choices()).get(`${A}|chosen`)).toBe(second);
   });
 });

@@ -33,7 +33,7 @@ import {
   listIntegrationClients,
   resolveIntegrationClientById,
   resolveConnectClient,
-  setDefaultIntegrationClient,
+  setSpaceDefaultIntegrationClient,
 } from "../../../src/services/integration-connections.ts";
 import { ensureIntegrationOAuthClient } from "../../../src/services/integration-oauth-provisioning.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
@@ -687,7 +687,7 @@ describe("integration multi-client", () => {
     });
   });
 
-  describe("setDefaultIntegrationClient (model-provider is_default analogue)", () => {
+  describe("setSpaceDefaultIntegrationClient (model-provider is_default analogue)", () => {
     async function defaultRef(): Promise<string | undefined> {
       const { clients } = await listIntegrationClients(scope, INTEGRATION, AUTH_KEY);
       return clients.find((c) => c.is_default)?.client_ref;
@@ -698,7 +698,7 @@ describe("integration multi-client", () => {
       const customId = await seedCustomClient("org-client", "org-secret");
       const adoptionId = await seedAdoption({ space: true, isDefault: false });
       expect(await defaultRef()).toBe(customId);
-      await setDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, adoptionId);
+      await setSpaceDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, adoptionId);
       expect(await defaultRef()).toBe(adoptionId);
       expect(await readChoice()).toBe(adoptionId);
     });
@@ -707,9 +707,9 @@ describe("integration multi-client", () => {
       seedSystemClient();
       const customId = await seedCustomClient("org-client", "org-secret");
       const adoptionId = await seedAdoption({ space: true, isDefault: false });
-      await setDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, adoptionId);
+      await setSpaceDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, adoptionId);
       expect(await defaultRef()).toBe(adoptionId);
-      await setDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, customId);
+      await setSpaceDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, customId);
       expect(await defaultRef()).toBe(customId);
     });
 
@@ -717,7 +717,7 @@ describe("integration multi-client", () => {
       seedSystemClient();
       await seedCustomClient("org-client", "org-secret");
       await expect(
-        setDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, "does-not-exist"),
+        setSpaceDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, "does-not-exist"),
       ).rejects.toThrow();
     });
 
@@ -725,7 +725,7 @@ describe("integration multi-client", () => {
       seedSystemClient();
       await seedAdoption({ space: true });
       await expect(
-        setDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, SYSTEM_ID),
+        setSpaceDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, SYSTEM_ID),
       ).rejects.toMatchObject({ status: 400 });
     });
 
@@ -734,7 +734,7 @@ describe("integration multi-client", () => {
       const orgAdoptionId = await seedAdoption({ space: false, isDefault: false });
       const customId = await seedCustomClient("org-client", "org-secret");
       expect(await defaultRef()).toBe(customId);
-      await setDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, orgAdoptionId);
+      await setSpaceDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, orgAdoptionId);
       expect(await readChoice()).toBe(orgAdoptionId);
       expect(await defaultRef()).toBe(orgAdoptionId);
       const [org] = await db
@@ -748,7 +748,7 @@ describe("integration multi-client", () => {
       seedSystemClient();
       const orgAdoptionId = await seedAdoption({ space: false });
       await seedCustomClient("org-client", "org-secret");
-      await setDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, null);
+      await setSpaceDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, null);
       expect(await readChoice()).toBeUndefined();
       expect(await defaultRef()).toBe(orgAdoptionId);
     });
@@ -758,7 +758,7 @@ describe("integration multi-client", () => {
       const adoptionId = await seedAdoption({ space: true, isDefault: false });
       __resetSystemIntegrationsForTest();
       await expect(
-        setDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, adoptionId),
+        setSpaceDefaultIntegrationClient(scope, INTEGRATION, AUTH_KEY, adoptionId),
       ).rejects.toMatchObject({ status: 409, code: "system_client_unavailable" });
     });
   });

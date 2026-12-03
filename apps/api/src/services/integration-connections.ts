@@ -63,13 +63,7 @@ import {
   placementReadFilter,
   placementRowJoin,
 } from "./package-placement.ts";
-import {
-  setExactlyOneDefault,
-  isUniqueViolation,
-  isUuid,
-  type DbOrTx,
-  type Tx,
-} from "../lib/db-helpers.ts";
+import { isUniqueViolation, isUuid, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { nextScheduleVersion } from "../lib/schedule-version.ts";
 import { logger } from "../lib/logger.ts";
 import {
@@ -1153,8 +1147,9 @@ async function loadClientTiers(
   packageId: string,
   authKey: string,
   rows: "selectable" | "all" = "selectable",
+  executor: DbOrTx = db,
 ): Promise<{ space: IntegrationOAuthClientWithSecret[]; org: IntegrationOAuthClientWithSecret[] }> {
-  const found = await db
+  const found = await executor
     .select()
     .from(integrationOauthClients)
     .where(
@@ -1185,6 +1180,7 @@ async function readSpaceChoice(
     .from(integrationSpaceDefaultClients)
     .where(
       and(
+        eq(integrationSpaceDefaultClients.orgId, scope.orgId),
         eq(integrationSpaceDefaultClients.spaceId, scope.spaceId),
         eq(integrationSpaceDefaultClients.integrationId, packageId),
         eq(integrationSpaceDefaultClients.authKey, authKey),
@@ -1277,6 +1273,22 @@ async function orgAdopted(
   return row !== undefined;
 }
 
+/**
+ * Serialise every write of one org tier `(org, integration, auth)` (create, adopt, promote, delete,
+ * set default): the "has a default" and "other clients" reads below it then hold until commit, so
+ * an org tier never ends with manual clients and no flagged one.
+ */
+async function lockOrgClientTier(
+  tx: Tx,
+  orgId: string,
+  integrationId: string,
+  authKey: string,
+): Promise<void> {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtext(${`integration-org-clients:${orgId}:${integrationId}:${authKey}`})::bigint)`,
+  );
+}
+
 /** Whether `owner`'s tier has a default for this auth: a flagged org row, or a space's choice. */
 async function hasTierDefault(
   owner: ClientOwner,
@@ -1362,10 +1374,8 @@ export async function createIntegrationOAuthClient(
   // An auto-provisioned client is never a default: the auto-provisioned path finds it by its
   // issuer (`getAutoProvisionedClient`), and no classic flow or default picker ever sees it. A
   // classic client becomes its tier's default only when the tier has none.
-  const isDefault = !autoProvisioned && !(await hasTierDefault(owner, packageId, authKey));
-
   const clientAuth = encodeClientAuthForStorage(input)!;
-  const row = await insertTierClient(owner, packageId, authKey, isDefault, {
+  const row = await insertTierClient(owner, packageId, authKey, !autoProvisioned, {
     clientId: input.clientId,
     clientSecretEncrypted: clientAuth.clientSecretEncrypted,
     tokenEndpointAuthMethod: clientAuth.tokenEndpointAuthMethod,
@@ -1376,19 +1386,16 @@ export async function createIntegrationOAuthClient(
   return projectClientWithSecret(row);
 }
 
-/** The unique index holding one org default per auth. */
-const ORG_DEFAULT_INDEX = "idx_ioc_one_org_default";
-
 /**
- * Insert a client row of `owner`'s tier and, when `makeDefault`, make it the tier's default: a
- * space's choice row (in the same transaction), or the org flag, left off when a concurrent
- * create took it first.
+ * Insert a client row of `owner`'s tier and, when `wantsDefault` and the tier has none yet (read
+ * inside the transaction, under the org tier's lock), make it the tier's default: a space's choice
+ * row, or the org flag.
  */
 async function insertTierClient(
   owner: ClientOwner,
   packageId: string,
   authKey: string,
-  makeDefault: boolean,
+  wantsDefault: boolean,
   values: Omit<
     typeof integrationOauthClients.$inferInsert,
     "orgId" | "spaceId" | "integrationId" | "authKey" | "isDefault" | "createdAt" | "updatedAt"
@@ -1404,41 +1411,30 @@ async function insertTierClient(
     createdAt: now,
     updatedAt: now,
   };
-  if (isSpaceOwner(owner)) {
-    return db.transaction(async (tx) => {
-      const [row] = await tx
-        .insert(integrationOauthClients)
-        .values({ ...base, isDefault: false })
-        .returning();
-      if (!row) throw new Error("insertTierClient: insert returned no row");
-      if (makeDefault) {
-        await tx
-          .insert(integrationSpaceDefaultClients)
-          .values({
-            orgId: owner.orgId,
-            spaceId: owner.spaceId,
-            integrationId: packageId,
-            authKey,
-            clientId: row.id,
-            createdAt: now,
-            updatedAt: now,
-          })
-          .onConflictDoNothing();
-      }
-      return row;
-    });
-  }
-  const insert = (asDefault: boolean) =>
-    db
+  return db.transaction(async (tx) => {
+    if (!isSpaceOwner(owner)) await lockOrgClientTier(tx, owner.orgId, packageId, authKey);
+    const makeDefault = wantsDefault && !(await hasTierDefault(owner, packageId, authKey, tx));
+    const [row] = await tx
       .insert(integrationOauthClients)
-      .values({ ...base, isDefault: asDefault })
+      .values({ ...base, isDefault: makeDefault && !isSpaceOwner(owner) })
       .returning();
-  const [row] = await insert(makeDefault).catch((err: unknown) => {
-    if (!makeDefault || !isUniqueViolation(err, ORG_DEFAULT_INDEX)) throw err;
-    return insert(false);
+    if (!row) throw new Error("insertTierClient: insert returned no row");
+    if (makeDefault && isSpaceOwner(owner)) {
+      await tx
+        .insert(integrationSpaceDefaultClients)
+        .values({
+          orgId: owner.orgId,
+          spaceId: owner.spaceId,
+          integrationId: packageId,
+          authKey,
+          clientId: row.id,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoNothing();
+    }
+    return row;
   });
-  if (!row) throw new Error("insertTierClient: insert returned no row");
-  return row;
 }
 
 /**
@@ -1460,8 +1456,7 @@ export async function adoptSystemIntegrationClient(
       "system_client_ref",
     );
   }
-  const isDefault = !(await hasTierDefault(owner, packageId, authKey));
-  const row = await insertTierClient(owner, packageId, authKey, isDefault, {
+  const row = await insertTierClient(owner, packageId, authKey, true, {
     systemClientRef,
     clientId: "",
     clientSecretEncrypted: "",
@@ -1579,22 +1574,6 @@ export async function promoteIntegrationOAuthClient(
   clientId: string,
 ): Promise<PromotedClient> {
   await assertSpaceInScope(scope);
-  try {
-    return await moveClientToOrg(scope, packageId, clientId, true);
-  } catch (err) {
-    // A concurrent write took the org tier's first default: land as non-default.
-    if (!isUniqueViolation(err)) throw err;
-    return moveClientToOrg(scope, packageId, clientId, false);
-  }
-}
-
-/** {@link promoteIntegrationOAuthClient}'s transaction; `mayDefault: false` lands it non-default. */
-function moveClientToOrg(
-  scope: SpaceScope,
-  packageId: string,
-  clientId: string,
-  mayDefault: boolean,
-): Promise<PromotedClient> {
   return db.transaction(async (tx) => {
     const [existing] = await tx
       .select()
@@ -1604,6 +1583,7 @@ function moveClientToOrg(
     if (!existing) {
       throw notFound(`OAuth client '${clientId}' not found`);
     }
+    await lockOrgClientTier(tx, scope.orgId, packageId, existing.authKey);
     if (existing.spaceId) await lockSpacesForKeyShare(tx, [existing.spaceId]);
     if (
       existing.autoProvisioned &&
@@ -1626,25 +1606,13 @@ function moveClientToOrg(
     // An auto-provisioned client is found by its issuer, never the default. Space choices naming
     // this client stay valid: the row keeps its id.
     const isDefault =
-      mayDefault &&
       !existing.autoProvisioned &&
       !(await hasTierDefault({ orgId: scope.orgId }, packageId, existing.authKey, tx));
-    const move = (executor: Tx, asDefault: boolean) =>
-      executor
-        .update(integrationOauthClients)
-        .set({ spaceId: null, isDefault: asDefault, updatedAt: new Date() })
-        .where(eq(integrationOauthClients.id, existing.id))
-        .returning();
-    // A savepoint, so a flag refused because a concurrent write took the org default since
-    // `hasTierDefault` read it leaves the transaction usable for the plain move.
-    const [row] = isDefault
-      ? await tx
-          .transaction((sp) => move(sp, true))
-          .catch((err: unknown) => {
-            if (!isUniqueViolation(err)) throw err;
-            return move(tx, false);
-          })
-      : await move(tx, false);
+    const [row] = await tx
+      .update(integrationOauthClients)
+      .set({ spaceId: null, isDefault, updatedAt: new Date() })
+      .where(eq(integrationOauthClients.id, existing.id))
+      .returning();
     const widened = await widenConnectionsToOrgScope(
       tx,
       eq(integrationConnections.clientRef, existing.id),
@@ -1790,6 +1758,18 @@ export interface ResolvedOAuthConnect {
   serverMetadata?: { issuer?: string; scopesSupported?: string[] };
 }
 
+/** An org-level connection is never reconnected through a space's client, chosen or default. */
+export function assertChoiceKeepsScope(
+  choice: IntegrationOAuthClientWithSecret,
+  reconnectsOrgRow: boolean,
+): void {
+  if (reconnectsOrgRow && choice.spaceId !== null) {
+    throw scopeNarrowingRefused(
+      "Choose an organization OAuth client, or create a new connection here.",
+    );
+  }
+}
+
 /**
  * Which OAuth client a connect flow uses: the space's default (its choice, else the org default);
  * an org-level connection takes the org default alone. For an auto-provisioned auth the machine
@@ -1805,11 +1785,7 @@ export function resolveConnectClient(
 ): ResolvedConnectClient {
   const autoProvisioned = usesAutoProvisionedClient(manifest, auth);
   // An org-scoped row is never narrowed onto a space's client, chosen or default.
-  if (reconnectsOrgRow && resolved.explicitChoice && resolved.explicitChoice.spaceId !== null) {
-    throw scopeNarrowingRefused(
-      "Choose an organization OAuth client, or create a new connection here.",
-    );
-  }
+  if (resolved.explicitChoice) assertChoiceKeepsScope(resolved.explicitChoice, reconnectsOrgRow);
   const picked =
     resolved.explicitChoice ??
     (reconnectsOrgRow ? resolved.orgDefault : (resolved.spaceChoice ?? resolved.orgDefault));
@@ -2127,6 +2103,13 @@ function describeClient(
   };
 }
 
+function unusableClient(clientRef: string, integrationId: string, authKey: string): ApiError {
+  return invalidRequest(
+    `OAuth client '${clientRef}' cannot be used for '${integrationId}' auth '${authKey}' here`,
+    "client_ref",
+  );
+}
+
 /**
  * The manual client `clientRef` names, when it can serve `owner`: a space's own or its org's, an
  * org's own. The one rule behind a default and a connect-time choice; 400 for a client that is
@@ -2137,15 +2120,17 @@ async function requireUsableClient(
   integrationId: string,
   authKey: string,
   clientRef: string,
+  executor: DbOrTx = db,
 ): Promise<IntegrationOAuthClientWithSecret> {
-  const { space, org } = await loadClientTiers(owner, integrationId, authKey);
+  const { space, org } = await loadClientTiers(
+    owner,
+    integrationId,
+    authKey,
+    "selectable",
+    executor,
+  );
   const chosen = (isSpaceOwner(owner) ? [...space, ...org] : org).find((c) => c.id === clientRef);
-  if (!chosen) {
-    throw invalidRequest(
-      `OAuth client '${clientRef}' cannot be used for '${integrationId}' auth '${authKey}' here`,
-      "client_ref",
-    );
-  }
+  if (!chosen) throw unusableClient(clientRef, integrationId, authKey);
   if (chosen.systemClientUnavailable) {
     throw conflict(
       "system_client_unavailable",
@@ -2177,44 +2162,44 @@ export async function resolveClientChoice(
 }
 
 /**
- * Set `owner`'s tier default. A space chooses any client usable in it, its own or its org's
- * (`clientRef: null` drops the choice: it inherits the org default); an org flags exactly one of
- * its own clients and cannot clear the flag.
+ * Set a space's default: any client usable in it, its own or its org's. `clientRef: null` drops
+ * the choice, so the space inherits the org default. The client row is locked while the choice is
+ * written, so a concurrent delete cannot leave a choice naming it.
  */
-export async function setDefaultIntegrationClient(
-  owner: ClientOwner,
+export async function setSpaceDefaultIntegrationClient(
+  scope: SpaceScope,
   integrationId: string,
   authKey: string,
   clientRef: string | null,
 ): Promise<void> {
-  await assertOwnerInScope(owner, integrationId, authKey);
+  await assertOwnerInScope(scope, integrationId, authKey);
   if (clientRef === null) {
-    if (!isSpaceOwner(owner)) {
-      throw invalidRequest(
-        "An organization's default OAuth client cannot be cleared: choose another one",
-        "client_ref",
-      );
-    }
     await db
       .delete(integrationSpaceDefaultClients)
       .where(
         and(
-          eq(integrationSpaceDefaultClients.spaceId, owner.spaceId),
+          eq(integrationSpaceDefaultClients.orgId, scope.orgId),
+          eq(integrationSpaceDefaultClients.spaceId, scope.spaceId),
           eq(integrationSpaceDefaultClients.integrationId, integrationId),
           eq(integrationSpaceDefaultClients.authKey, authKey),
         ),
       );
     return;
   }
-  const chosen = await requireUsableClient(owner, integrationId, authKey, clientRef);
-
-  const now = new Date();
-  if (isSpaceOwner(owner)) {
-    await db
+  await db.transaction(async (tx) => {
+    const chosen = await requireUsableClient(scope, integrationId, authKey, clientRef, tx);
+    const [locked] = await tx
+      .select({ id: integrationOauthClients.id })
+      .from(integrationOauthClients)
+      .where(eq(integrationOauthClients.id, chosen.id))
+      .for("share");
+    if (!locked) throw unusableClient(clientRef, integrationId, authKey);
+    const now = new Date();
+    await tx
       .insert(integrationSpaceDefaultClients)
       .values({
-        orgId: owner.orgId,
-        spaceId: owner.spaceId,
+        orgId: scope.orgId,
+        spaceId: scope.spaceId,
         integrationId,
         authKey,
         clientId: chosen.id,
@@ -2229,25 +2214,37 @@ export async function setDefaultIntegrationClient(
         ],
         set: { clientId: chosen.id, updatedAt: now },
       });
-    return;
-  }
-  await setExactlyOneDefault({
+  });
+}
+
+/** Flag one of an org's own clients as its default; the flag moves, it is never cleared. */
+export async function setOrgDefaultIntegrationClient(
+  org: OrgScope,
+  integrationId: string,
+  authKey: string,
+  clientRef: string,
+): Promise<void> {
+  await assertOwnerInScope(org, integrationId, authKey);
+  await db.transaction(async (tx) => {
+    await lockOrgClientTier(tx, org.orgId, integrationId, authKey);
+    const chosen = await requireUsableClient(org, integrationId, authKey, clientRef, tx);
+    const now = new Date();
     // Clear the flag first so the partial unique never sees two.
-    clear: (tx) =>
-      tx
-        .update(integrationOauthClients)
-        .set({ isDefault: false, updatedAt: now })
-        .where(
-          and(
-            tierAuthFilter(owner, integrationId, authKey),
-            eq(integrationOauthClients.isDefault, true),
-          ),
+    await tx
+      .update(integrationOauthClients)
+      .set({ isDefault: false, updatedAt: now })
+      .where(
+        and(
+          tierAuthFilter(org, integrationId, authKey),
+          eq(integrationOauthClients.isDefault, true),
         ),
-    set: (tx) =>
-      tx
-        .update(integrationOauthClients)
-        .set({ isDefault: true, updatedAt: now })
-        .where(eq(integrationOauthClients.id, chosen.id)),
+      );
+    const flagged = await tx
+      .update(integrationOauthClients)
+      .set({ isDefault: true, updatedAt: now })
+      .where(eq(integrationOauthClients.id, chosen.id))
+      .returning({ id: integrationOauthClients.id });
+    if (flagged.length === 0) throw unusableClient(clientRef, integrationId, authKey);
   });
 }
 
@@ -2272,6 +2269,14 @@ export async function deleteIntegrationOAuthClient(
     .from(integrationConnections)
     .where(and(eq(integrationConnections.clientRef, clientId), connectionSpaces));
   return db.transaction(async (tx) => {
+    if (!isSpaceOwner(owner)) {
+      const [tier] = await tx
+        .select({ authKey: integrationOauthClients.authKey })
+        .from(integrationOauthClients)
+        .where(clientByIdFilter(owner, packageId, clientId))
+        .limit(1);
+      if (tier) await lockOrgClientTier(tx, owner.orgId, packageId, tier.authKey);
+    }
     const schedulesByPin = await schedulesByPinNaming(
       tx,
       mintedBefore.map((c) => c.id),

@@ -1784,17 +1784,19 @@ release reads an org default from its flag alone and a space's default from its 
 `integration_space_default_clients`; a space with no row inherits the org default.
 
 `0065` writes down what the old rules produced, in one transaction, dry run by default (every row
-is printed), `--apply` commits, a second `--apply` writes nothing:
+is printed), `--apply` commits, a second `--apply` writes nothing. It acts only while the boot guard
+would refuse (a flagged space row, or an org tier with manual clients and none flagged): a re-run
+after the release writes nothing, since a space may then legitimately hold own clients with no
+choice. Run it once, at the release:
 
 - every flagged space client becomes a space choice;
-- a space with manual clients of its own, none flagged, whose org flags none for that auth, chooses
-  its oldest one. Only while no space has chosen anything yet: after the release, a space without a
-  choice inherits on purpose and the fallback is never recomputed;
+- a space with manual clients of its own, none flagged and no choice yet, whose org flags none for
+  that auth, chooses its oldest one;
 - an org tier with manual clients and none flagged flags its oldest manual client;
 - every space row's flag is cleared. An auto-provisioned client is never a default.
 
 `set -a && . ./.env && set +a && bun scripts/migration/0065-explicit-oauth-client-defaults.ts [--apply]`;
 under PGlite, the database named and the app stopped (`lib/database-target.ts`).
 
-Rollback: restore the backup. The previous release ignores the new table; before starting it, set
-`is_default` on the client each space chose (the rows of `integration_space_default_clients`).
+Rollback: restore the `pg_dump`. A space choice can name an organization client, which the previous
+release cannot express (it only knows a flag on a space's own row), so there is no reverse script.

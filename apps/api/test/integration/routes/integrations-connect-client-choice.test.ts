@@ -198,6 +198,18 @@ describe("an administrator chooses the client of a connect", () => {
     });
     expect(narrowed.status).toBe(409);
     expect(((await narrowed.json()) as { code: string }).code).toBe("connection_scope_narrowing");
+    // The hosted door refuses it at the mint, not at the start of the flow.
+    const minted = await post("session", authHeaders(ctx), {
+      connection_id: row.id,
+      client_ref: spaceClient,
+    });
+    expect(minted.status).toBe(409);
+    expect(((await minted.json()) as { code: string }).code).toBe("connection_scope_narrowing");
+    const okSession = await post("session", authHeaders(ctx), {
+      connection_id: row.id,
+      client_ref: orgOther,
+    });
+    expect(okSession.status).toBe(200);
   });
 });
 

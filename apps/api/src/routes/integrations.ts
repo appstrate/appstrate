@@ -160,11 +160,12 @@ import {
   promoteIntegrationOAuthClient,
   readIntegrationAuth,
   resolveIntegrationActivations,
+  assertChoiceKeepsScope,
   resolveClientChoice,
   resolveIntegrationClientById,
   serializeIntegrationConnection,
   connectionViewOf,
-  setDefaultIntegrationClient,
+  setSpaceDefaultIntegrationClient,
   toPublicClient,
   updateIntegrationOAuthClient,
   type IntegrationConnectionSummary,
@@ -570,7 +571,11 @@ async function clientList(scope: SpaceScope | OrgScope, packageId: string, authK
 export function oauthClientHandlers(
   scopeOf: (c: Context<AppEnv>) => SpaceScope | OrgScope,
   packageIdOf: (c: Context<AppEnv>) => string,
-  defaultBody: typeof setDefaultClientSchema | typeof setOrgDefaultClientSchema,
+  setDefaultClient: (
+    c: Context<AppEnv>,
+    packageId: string,
+    authKey: string,
+  ) => Promise<SpaceScope | OrgScope>,
 ) {
   return {
     async list(c: Context<AppEnv>) {
@@ -585,9 +590,7 @@ export function oauthClientHandlers(
     async setDefault(c: Context<AppEnv>) {
       const packageId = packageIdOf(c);
       const authKey = c.req.param("authKey")!;
-      const scope = scopeOf(c);
-      const body = await readJsonBody(c, defaultBody);
-      await setDefaultIntegrationClient(scope, packageId, authKey, body.client_ref);
+      const scope = await setDefaultClient(c, packageId, authKey);
       await recordAuditFromContext(c, {
         action: "integration.default_client.set",
         resourceType: "integration",
@@ -1371,13 +1374,18 @@ export function createIntegrationsRouter() {
 
   // ─── OAuth client registration (admin) ─────
 
-  // The space's OAuth clients plus the org default it inherits; new
-  // connections always use the default — there is no per-connect picker.
-  // Deleting a client deletes the connections it minted.
+  // The space's OAuth clients plus the org default it inherits; new connections use the effective
+  // default unless a caller who manages the clients chooses one (`client_ref` of the connect
+  // doors). Deleting a client deletes the connections it minted.
   const clients = oauthClientHandlers(
     getSpaceScope,
     (c) => c.req.param("packageId")!,
-    setDefaultClientSchema,
+    async (c, packageId, authKey) => {
+      const scope = getSpaceScope(c);
+      const body = await readJsonBody(c, setDefaultClientSchema);
+      await setSpaceDefaultIntegrationClient(scope, packageId, authKey, body.client_ref);
+      return scope;
+    },
   );
   const configure = requirePermission("integrations", "configure");
   router.get(
@@ -1508,6 +1516,7 @@ export function createIntegrationsRouter() {
       const scope = getSpaceScope(c);
       const writer = connectWriter(c);
       const body = await readJsonBody(c, connectOAuthSchema, { allowEmpty: true });
+      const { auth, manifest } = await readIntegrationAuth(scope, packageId, authKey);
       // The connection_id is carried into the OAuth state and honored at callback-time write.
       const target = await connectTarget(
         {
@@ -1518,9 +1527,7 @@ export function createIntegrationsRouter() {
         },
         writer,
       );
-
       if (body.client_ref) assertMayChooseClient(c, target);
-      const { auth, manifest } = await readIntegrationAuth(scope, packageId, authKey);
       if (auth.type !== "oauth2" || acquiresByConnectLogin(auth)) {
         throw invalidRequest(
           auth.type === "oauth2"
@@ -1572,6 +1579,8 @@ export function createIntegrationsRouter() {
       const scope = getSpaceScope(c);
       const writer = connectWriter(c);
       const body = await readJsonBody(c, connectSessionSchema, { allowEmpty: true });
+      // Validate the auth exists (404/409 surfaced now, not after the redirect).
+      const { auth, manifest } = await readIntegrationAuth(scope, packageId, authKey);
       // The connection_id is minted into the hosted-connect capability token and honored at write.
       const target = await connectTarget(
         {
@@ -1582,8 +1591,6 @@ export function createIntegrationsRouter() {
         },
         writer,
       );
-      // Validate the auth exists (404/409 surfaced now, not after the redirect).
-      const { auth, manifest } = await readIntegrationAuth(scope, packageId, authKey);
       // `scopes` and the client choice are checked HERE, at the mint: `/connect/start` replays
       // our own signed claims, so it re-checks no permission.
       assertScopesInAuthCatalog(auth, authKey, body.scopes);
@@ -1595,7 +1602,15 @@ export function createIntegrationsRouter() {
             "client_ref",
           );
         }
-        await resolveClientChoice(scope, packageId, authKey, manifest, auth, body.client_ref);
+        const chosen = await resolveClientChoice(
+          scope,
+          packageId,
+          authKey,
+          manifest,
+          auth,
+          body.client_ref,
+        );
+        assertChoiceKeepsScope(chosen, target?.spaceId === null);
       }
       const { connectUrl, expiresAt } = buildConnectUrl(
         connectClaimsFor({
