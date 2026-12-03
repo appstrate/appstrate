@@ -2,6 +2,7 @@
 
 import { packageSourceValues } from "@appstrate/db/schema";
 import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
+import { ASSIGNABLE_ORG_ROLES } from "@appstrate/shared-types";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
 import { APPEARANCE_PROPERTIES, INACTIVE_REQUIRED_INTEGRATIONS } from "../schemas.ts";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
@@ -239,6 +240,81 @@ export const mePaths = {
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+      },
+    },
+  },
+  "/api/me/invitations": {
+    get: {
+      operationId: "listMyInvitations",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Invitations"],
+      summary: "List the pending invitations addressed to the caller",
+      description:
+        "The pending, unexpired organization invitations addressed to the caller's email, newest " +
+        "first. Only a **verified** email lists any: without the invitation link, verification is " +
+        "the proof that the caller reads the invited mailbox. Each item carries the `token` that " +
+        "`POST /invite/{token}/accept` takes, so it answers a dashboard session only (any other " +
+        "credential: `403 dashboard_session_required`). **Does NOT require `X-Org-Id`**: the list " +
+        "belongs to the account and crosses organizations.",
+      responses: {
+        "200": {
+          description: "Pending invitations",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["object", "data", "hasMore"],
+                properties: {
+                  object: { type: "string", enum: ["list"] },
+                  data: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      required: ["token", "org", "role", "inviter_name"],
+                      properties: {
+                        token: {
+                          type: "string",
+                          description: "The invitation's token, as `/invite/{token}` takes it.",
+                        },
+                        org: {
+                          type: "object",
+                          description: "The inviting organization, as a client draws it.",
+                          required: ["id", "name", "icon", "color"],
+                          properties: {
+                            id: { type: "string" },
+                            name: { type: "string" },
+                            ...APPEARANCE_PROPERTIES,
+                          },
+                        },
+                        role: { type: "string", enum: [...ASSIGNABLE_ORG_ROLES] },
+                        inviter_name: {
+                          type: ["string", "null"],
+                          description: "Null once the inviter's account no longer exists.",
+                        },
+                      },
+                    },
+                  },
+                  hasMore: { type: "boolean" },
+                },
+              },
+              example: {
+                object: "list",
+                hasMore: false,
+                data: [
+                  {
+                    token: "8f2c…",
+                    org: { id: "org_abc123", name: "Acme Corp", icon: null, color: null },
+                    role: "member",
+                    inviter_name: "Alice Martin",
+                  },
+                ],
+              },
+            },
+          },
+        },
+        "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": { $ref: "#/components/responses/Forbidden" },
       },
     },
   },

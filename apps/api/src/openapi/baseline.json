@@ -19602,6 +19602,112 @@
         }
       }
     },
+    "/api/me/invitations": {
+      "get": {
+        "operationId": "listMyInvitations",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Invitations"],
+        "summary": "List the pending invitations addressed to the caller",
+        "description": "The pending, unexpired organization invitations addressed to the caller's email, newest first. Only a **verified** email lists any: without the invitation link, verification is the proof that the caller reads the invited mailbox. Each item carries the `token` that `POST /invite/{token}/accept` takes, so it answers a dashboard session only (any other credential: `403 dashboard_session_required`). **Does NOT require `X-Org-Id`**: the list belongs to the account and crosses organizations.",
+        "responses": {
+          "200": {
+            "description": "Pending invitations",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["object", "data", "hasMore"],
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": ["list"]
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["token", "org", "role", "inviter_name"],
+                        "properties": {
+                          "token": {
+                            "type": "string",
+                            "description": "The invitation's token, as `/invite/{token}` takes it."
+                          },
+                          "org": {
+                            "type": "object",
+                            "description": "The inviting organization, as a client draws it.",
+                            "required": ["id", "name", "icon", "color"],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "icon": {
+                                "type": ["string", "null"],
+                                "description": "The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`). An agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse."
+                              },
+                              "color": {
+                                "type": ["string", "null"],
+                                "description": "The colour, a palette key: `neutral`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral`); `neutral` is an explicit choice. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
+                              }
+                            }
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": ["guest", "member", "admin"]
+                          },
+                          "inviter_name": {
+                            "type": ["string", "null"],
+                            "description": "Null once the inviter's account no longer exists."
+                          }
+                        }
+                      }
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "object": "list",
+                  "hasMore": false,
+                  "data": [
+                    {
+                      "token": "8f2c…",
+                      "org": {
+                        "id": "org_abc123",
+                        "name": "Acme Corp",
+                        "icon": null,
+                        "color": null
+                      },
+                      "role": "member",
+                      "inviter_name": "Alice Martin"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/api/me/connections": {
       "get": {
         "operationId": "listMyConnections",

@@ -143,6 +143,10 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
     category: "user-only",
     reason: "Better Auth session whose email matches the invitation",
   },
+  listMyInvitations: {
+    category: "user-only",
+    reason: "requireDashboardSession; rows matched to the caller's own verified email",
+  },
   listMyAccessGrants: {
     category: "user-only",
     reason: "Better Auth session only (getSessionFromCtx)",

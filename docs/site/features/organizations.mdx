@@ -63,6 +63,7 @@ curl -X POST https://your-instance/api/orgs/<org id>/members \
 - `space_assignments` (optional) lists the spaces the person joins, with a preset or custom role each. They are applied when the invitation is accepted.
 - When SMTP is configured, an email is sent. Otherwise the response carries a token to share yourself, and the invite page is `/invite/<token>`.
 - A second invitation for the same email answers `409` with the `invitation_id` to edit instead.
+- A person who signs up without opening the link still finds the invitation: an account with no organization is shown the pending invitations addressed to its **verified** email (`GET /api/me/invitations`) and joins from there. Without a verified email, the link is the only way in.
 - `PATCH /api/orgs/{orgId}/invitations/{invitationId}` changes the role or the assignments of a pending invitation, `DELETE` cancels it.
 
 ## Managing members

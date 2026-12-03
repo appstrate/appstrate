@@ -4,7 +4,8 @@ import { db } from "@appstrate/db/client";
 import { orgInvitations, organizations, user, profiles } from "@appstrate/db/schema";
 import type { SpaceAssignment } from "@appstrate/core/permissions";
 import type { AssignableOrgRole } from "@appstrate/shared-types";
-import { eq, and, lt, lte, gt, desc } from "drizzle-orm";
+import { eq, and, lt, lte, gt, desc, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { getEnv } from "@appstrate/env";
 import { getAppConfig } from "../lib/app-config.ts";
 import { sendEmail } from "./email.ts";
@@ -118,7 +119,7 @@ export async function createInvitation({
       email: normalizedEmail,
       inviteUrl,
       orgName,
-      inviterName,
+      inviterName: inviterName ?? "Un membre",
       role,
       locale: "fr",
     });
@@ -158,6 +159,50 @@ export async function getOrgInvitations(orgId: string) {
     .from(orgInvitations)
     .where(scopedWhere(orgInvitations, { orgId, extra: [eq(orgInvitations.status, "pending")] }))
     .orderBy(desc(orgInvitations.createdAt));
+}
+
+/**
+ * The pending, unexpired invitations addressed to `userId`'s email, newest
+ * first — and none unless that address is VERIFIED. An invitation link proves
+ * its bearer reads the invited mailbox; here there is no link, so verification
+ * is the only such proof. It crosses organizations by design: the caller is a
+ * member of none of them yet. `token` is the handle `POST /invite/:token/accept`
+ * takes, the one door that joins.
+ */
+export async function listPendingInvitationsForUser(userId: string) {
+  const inviter = alias(user, "inviter");
+  const rows = await db
+    .select({
+      token: orgInvitations.token,
+      role: orgInvitations.role,
+      org: {
+        id: organizations.id,
+        name: organizations.name,
+        icon: organizations.icon,
+        color: organizations.color,
+      },
+      displayName: profiles.displayName,
+      name: inviter.name,
+    })
+    .from(orgInvitations)
+    .innerJoin(
+      user,
+      and(
+        eq(user.id, userId),
+        eq(user.emailVerified, true),
+        // `createInvitation` stores the address lower-cased and trimmed.
+        eq(sql`lower(${user.email})`, orgInvitations.email),
+      ),
+    )
+    .innerJoin(organizations, eq(organizations.id, orgInvitations.orgId))
+    .leftJoin(inviter, eq(inviter.id, orgInvitations.invitedBy))
+    .leftJoin(profiles, eq(profiles.id, inviter.id))
+    .where(and(eq(orgInvitations.status, "pending"), gt(orgInvitations.expiresAt, new Date())))
+    .orderBy(desc(orgInvitations.createdAt));
+  return rows.map(({ displayName, name, ...invitation }) => ({
+    ...invitation,
+    inviterName: inviterNameOf({ displayName, name }),
+  }));
 }
 
 /**
@@ -233,14 +278,20 @@ export async function getOrgName(orgId: string): Promise<string> {
   return row?.name ?? "Organisation";
 }
 
-export async function getInviterName(userId: string): Promise<string> {
+/** The name an inviter is shown under: their display name, else their account's. */
+function inviterNameOf(row?: { displayName: string | null; name: string | null }): string | null {
+  return row?.displayName || row?.name || null;
+}
+
+/** Null once the inviter's account is gone (`invited_by` is SET NULL): each caller words that. */
+export async function getInviterName(userId: string): Promise<string | null> {
   const [row] = await db
     .select({ displayName: profiles.displayName, name: user.name })
     .from(user)
     .leftJoin(profiles, eq(profiles.id, user.id))
     .where(eq(user.id, userId))
     .limit(1);
-  return row?.displayName || row?.name || "Un membre";
+  return inviterNameOf(row);
 }
 
 export async function expireOldInvitations() {
