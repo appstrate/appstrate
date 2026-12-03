@@ -119,10 +119,12 @@ picks a **protocol era**; other documents link here rather than restate it.
   says more than the probe did (an auth refusal, a fault of the injected
   `fetch`, a 5xx); otherwise the probe's is, so a transient 5xx stays
   retryable.
-- **Legacy verdict cache**: an origin found legacy, by the probe or by that
-  fallback, is remembered for 15 minutes. Its next connects skip the probe.
+- **Legacy verdict cache**: an endpoint (origin and path, without query or
+  fragment) found legacy, by the probe or by that fallback, is remembered for
+  15 minutes. Its next connects skip the probe; another path on the same host
+  is probed on its own, since one host can serve both eras.
   The verdict is never renewed by those connects, so a server that upgrades is
-  re-probed when it expires. A remembered origin that refuses `initialize`
+  re-probed when it expires. A remembered endpoint that refuses `initialize`
   with a 4xx other than 401/403 is re-probed at once; an outage (refused
   connection, timeout, 5xx) keeps the verdict and surfaces its own error.
 - **`era: "legacy"`** skips the probe, for a first-party server legacy by
@@ -169,7 +171,7 @@ Fake servers of each era as `Request → Response` handlers, for consumer
 tests: `legacyMcpHandler` (v1 SDK, stateless), `modernMcpHandler` (written
 from the 2026-07-28 spec; `legacy` makes it dual-era, `refuseFirst` answers
 -32022 first), both paginating by `pageSize`, `handlerFetch`, and
-`forgetProtocolEras()` to reset the per-origin era cache between tests.
+`forgetProtocolEras()` to reset the per-endpoint era cache between tests.
 
 ### Re-exports from the SDK
 

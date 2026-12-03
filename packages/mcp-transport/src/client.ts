@@ -53,24 +53,30 @@ const DEFAULT_CLIENT_INFO: Implementation = {
 };
 
 /**
- * Origins found legacy: their next connect skips the probe. A legacy verdict cannot expire on its
- * own (an upgraded dual-era server still answers `initialize`), hence the TTL.
+ * Endpoints found legacy: their next connect skips the probe. Keyed by endpoint, not origin: one
+ * host can serve both eras on different paths. A legacy verdict cannot expire on its own (an
+ * upgraded dual-era server still answers `initialize`), hence the TTL.
  */
-const legacyOrigins = createCache<true>({
-  name: "mcp-transport.legacy-origins",
+const legacyEndpoints = createCache<true>({
+  name: "mcp-transport.legacy-endpoints",
   ttlMs: 15 * 60_000,
 });
 
-const isRememberedLegacy = (origin: string) => legacyOrigins.peek(origin) === true;
+/** The endpoint an era verdict belongs to: origin and path; query and fragment do not pick a server. */
+const eraKey = (url: URL) => `${url.origin}${url.pathname}`;
 
-function forgetLegacy(origin: string): void {
+const isRememberedLegacy = (url: URL) => legacyEndpoints.peek(eraKey(url)) === true;
+
+const rememberLegacy = (url: URL) => legacyEndpoints.set(eraKey(url), true);
+
+function forgetLegacy(url: URL): void {
   // `invalidate` broadcasts: not on every modern connect.
-  if (isRememberedLegacy(origin)) legacyOrigins.invalidate(origin);
+  if (isRememberedLegacy(url)) legacyEndpoints.invalidate(eraKey(url));
 }
 
-/** Forget every era verdict: each origin's next connect probes. For tests (`./testing`). */
+/** Forget every era verdict: each endpoint's next connect probes. For tests (`./testing`). */
 export function forgetProtocolEras(): void {
-  legacyOrigins.clear();
+  legacyEndpoints.clear();
 }
 
 /** Bound on the era probe, which the SDK would otherwise let run its 60 s default. */
@@ -208,7 +214,7 @@ export async function createMcpHttpClient(
 }
 
 /**
- * One connect, era included. An origin remembered legacy connects with `initialize`; only a 4xx
+ * One connect, era included. An endpoint remembered legacy connects with `initialize`; only a 4xx
  * that refuses the request itself (the server stopped speaking it) drops the verdict and probes
  * again. An auth refusal, an outage or a retryable 408/429 keeps the verdict and surfaces its own
  * error: none says anything of the era, and a re-probe would only wait it out twice.
@@ -219,8 +225,7 @@ async function connectOnce(
   options: McpHttpClientOptions,
 ): Promise<AppstrateMcpClient> {
   if (options.era === "legacy") return connectAttempt(targetUrl, headers, options, "legacy");
-  const origin = targetUrl.origin;
-  if (isRememberedLegacy(origin)) {
+  if (isRememberedLegacy(targetUrl)) {
     try {
       return await connectAttempt(targetUrl, headers, options, "legacy");
     } catch (err) {
@@ -228,7 +233,7 @@ async function connectOnce(
       const refused =
         status !== undefined && status >= 400 && status < 500 && !RETRYABLE_4XX.has(status);
       if (options.signal?.aborted || !refused || isAuthRefusal(err)) throw err;
-      forgetLegacy(origin);
+      forgetLegacy(targetUrl);
     }
   }
   return probeThenFallback(targetUrl, headers, options);
@@ -251,7 +256,7 @@ async function probeThenFallback(
     if (!(err instanceof ProbeInconclusive) || options.signal?.aborted) throw err;
     try {
       const connected = await connectAttempt(targetUrl, headers, options, "legacy");
-      legacyOrigins.set(targetUrl.origin, true);
+      rememberLegacy(targetUrl);
       return connected;
     } catch (fallback) {
       if (options.signal?.aborted) throw fallback;
@@ -335,11 +340,11 @@ async function connectAttempt(
     if (era === "auto" && !pastProbe && isInconclusiveProbe(err)) throw new ProbeInconclusive(err);
     throw err;
   }
-  // Only a probe sets the verdict: never renewed on the cached path (a busy origin would never
+  // Only a probe sets the verdict: never renewed on the cached path (a busy endpoint would never
   // be re-probed), never set by a caller's pin.
   if (era === "auto") {
-    if (client.getProtocolEra() === "legacy") legacyOrigins.set(targetUrl.origin, true);
-    else forgetLegacy(targetUrl.origin);
+    if (client.getProtocolEra() === "legacy") rememberLegacy(targetUrl);
+    else forgetLegacy(targetUrl);
   }
   return buildClient(
     dualEraSession(client, options.onWarning),

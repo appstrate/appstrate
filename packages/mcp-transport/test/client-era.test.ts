@@ -4,7 +4,7 @@
  * `createMcpHttpClient` speaks both protocol eras (#2082): MCP 2026-07-28 (stateless,
  * `server/discover`, version and identity in each request's `_meta`) and the 2025 `initialize`
  * handshake, choosing per the spec's backward-compatibility rules and remembering a legacy
- * verdict per origin. Each test uses its own origin: the verdict cache is process-wide.
+ * verdict per endpoint. Each test uses its own host: the verdict cache is process-wide.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -74,8 +74,8 @@ function recorded(handler: McpHandler): { fetch: typeof fetch; seen: Seen[] } {
   return { fetch: fetcher, seen };
 }
 
-let originSeq = 0;
-const freshUrl = () => new URL(`http://era-${++originSeq}.test.invalid/mcp`);
+let hostSeq = 0;
+const freshUrl = () => new URL(`http://era-${++hostSeq}.test.invalid/mcp`);
 const methods = (seen: Seen[]) => seen.map((s) => s.method);
 
 describe("createMcpHttpClient — protocol eras", () => {
@@ -171,7 +171,7 @@ describe("createMcpHttpClient — protocol eras", () => {
     }
   });
 
-  it("remembers a legacy origin: the next connect skips the probe", async () => {
+  it("remembers a legacy endpoint: the next connect skips the probe", async () => {
     const url = freshUrl();
     const { fetch, seen } = recorded(legacyMcpHandler({ tools: [echo] }));
     await (await createMcpHttpClient(url, { fetch })).close();
@@ -185,7 +185,40 @@ describe("createMcpHttpClient — protocol eras", () => {
     }
   });
 
-  it("re-probes an origin remembered legacy once it refuses initialize", async () => {
+  it("keys the legacy verdict by path: another path of the host still probes", async () => {
+    const host = freshUrl().origin;
+    const legacyUrl = new URL(`${host}/api/runs/run_1/mcp`);
+    const modernUrl = new URL(`${host}/api/mcp/o/org_1`);
+    const legacy = legacyMcpHandler({ tools: [echo] });
+    const modern = modernMcpHandler({ tools: [echo] });
+    const { fetch, seen } = recorded((request) =>
+      new URL(request.url).pathname === legacyUrl.pathname ? legacy(request) : modern(request),
+    );
+    await (await createMcpHttpClient(legacyUrl, { fetch })).close();
+
+    seen.length = 0;
+    const other = await createMcpHttpClient(modernUrl, { fetch });
+    try {
+      expect(other.getProtocol()?.era).toBe("modern");
+      expect(methods(seen)[0]).toBe("server/discover");
+      expect(methods(seen)).not.toContain("initialize");
+    } finally {
+      await other.close();
+    }
+
+    // The query does not name another endpoint: the verdict still applies.
+    seen.length = 0;
+    const same = await createMcpHttpClient(new URL(`${legacyUrl.href}?x=1`), { fetch });
+    try {
+      expect(same.getProtocol()?.era).toBe("legacy");
+      expect(methods(seen)[0]).toBe("initialize");
+      expect(methods(seen)).not.toContain("server/discover");
+    } finally {
+      await same.close();
+    }
+  });
+
+  it("re-probes an endpoint remembered legacy once it refuses initialize", async () => {
     const url = freshUrl();
     let handler: McpHandler = legacyMcpHandler({ tools: [echo] });
     const { fetch, seen } = recorded((request) => handler(request));
@@ -302,7 +335,7 @@ describe("createMcpHttpClient — inconclusive probes and the era cache", () => 
       const caught = await createMcpHttpClient(url, { fetch }).catch((err: unknown) => err);
       expect(httpStatusOf(caught)).toBe(status);
       expect(methods(seen)).toEqual(["initialize"]);
-      // The verdict survived: once back, the origin still skips the probe.
+      // The verdict survived: once back, the endpoint still skips the probe.
       handler = legacy;
       seen.length = 0;
       await (await createMcpHttpClient(url, { fetch })).close();
@@ -315,7 +348,7 @@ describe("createMcpHttpClient — inconclusive probes and the era cache", () => 
     ["refuses connections", "ConnectionRefused"],
     ["times out", "ETIMEDOUT"],
   ] as const) {
-    it(`makes one attempt at a remembered legacy origin that ${what}`, async () => {
+    it(`makes one attempt at a remembered legacy endpoint that ${what}`, async () => {
       const url = freshUrl();
       let down = false;
       let attempts = 0;
