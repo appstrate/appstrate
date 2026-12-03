@@ -11,6 +11,7 @@ import {
 } from "@appstrate/core/connect-handshake";
 import { ApiError } from "../../api/errors";
 import { toastError } from "../../lib/mutation-error";
+import { connectSessionBody } from "../../lib/integration-client-choice";
 import {
   invalidateIntegrationQueries,
   useInitiateIntegrationConnect,
@@ -38,6 +39,8 @@ export function useHostedConnectPopup() {
       scopes?: string[];
       forceAccountSelect?: boolean;
       connectionId?: string;
+      /** The OAuth client chosen over the default; only a manager of the target's clients sends one. */
+      clientRef?: string;
       /** Where the kickoff acts when it is not the working org and space (the account surface). */
       space?: { orgId: string; spaceId: string };
     }): Promise<boolean> => {
@@ -54,11 +57,7 @@ export function useHostedConnectPopup() {
             ...(input.space
               ? { headers: { "X-Org-Id": input.space.orgId, "X-Space-Id": input.space.spaceId } }
               : {}),
-            body: {
-              ...(input.scopes ? { scopes: input.scopes } : {}),
-              ...(input.forceAccountSelect ? { force_account_select: true } : {}),
-              ...(input.connectionId ? { connection_id: input.connectionId } : {}),
-            },
+            body: connectSessionBody(input),
           });
           popup.location.href = session.connect_url;
           scopesDenied = await new Promise<string[]>((resolve, reject) => {
@@ -121,7 +120,9 @@ export function useHostedConnectPopup() {
         // help, so the reason is the message.
         if (
           err instanceof ApiError &&
-          (err.code === "connection_blocked_by_admin" || err.code === "scope_not_in_catalog")
+          (err.code === "connection_blocked_by_admin" ||
+            err.code === "scope_not_in_catalog" ||
+            err.code === "oauth_client_choice_forbidden")
         ) {
           toastError(err);
           return false;

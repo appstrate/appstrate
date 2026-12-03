@@ -33,7 +33,11 @@ import {
   useConnectionShareAllSpaces,
   useAgentsConsumingIntegration,
   useIntegrationPins,
+  useIntegrationClients,
 } from "../../hooks/use-integrations";
+import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
+import { clientChoiceOffered, clientChoiceOptions } from "../../lib/integration-client-choice";
+import { OAuthClientChoiceModal } from "../integration-connect/oauth-client-choice-modal";
 import { useCurrentOrgId } from "../../hooks/use-org";
 import type { ConnectionRow } from "../../lib/connection-rows";
 import { spaceHeader } from "../../lib/scoping-headers";
@@ -231,6 +235,7 @@ export function ConnectionActionsCell({
   methodReady,
   canCreate,
   canRenew,
+  clientChoosable = false,
   isOwn,
   isAdmin,
   renaming,
@@ -242,6 +247,7 @@ export function ConnectionActionsCell({
   methodReady: boolean;
   canCreate: boolean;
   canRenew: boolean;
+  clientChoosable?: boolean;
   isOwn: boolean;
   isAdmin: boolean;
   renaming: boolean;
@@ -250,7 +256,32 @@ export function ConnectionActionsCell({
   const { t } = useTranslation(["settings", "common"]);
   const { openPopup, isPending: reconnecting } = useHostedConnectPopup();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [choosingClient, setChoosingClient] = useState(false);
   const { canRename, lockKey, spaceId } = useRowGrants(connection, isAdmin);
+  // Whoever manages the clients of what the reconnect lands in may pick the client: an
+  // organization-level connection is the org admins', a space's the space admins'.
+  const orgLevel = connection.scope === "org";
+  const grants = useRowSpaceGrants();
+  const { can } = usePermissions();
+  const mayChooseClient =
+    clientChoosable &&
+    canRenew &&
+    (orgLevel ? can("org-integrations:configure") : grants(spaceId, "integrations:configure"));
+  const clientList = useIntegrationClients(
+    orgLevel ? "org" : "space",
+    mayChooseClient ? packageId : undefined,
+    authKey,
+    spaceId,
+  );
+  const clientOptions = clientList.data ? clientChoiceOptions(clientList.data, orgLevel) : null;
+  const askClient =
+    !!clientOptions &&
+    clientChoiceOffered({
+      mayChoose: mayChooseClient,
+      oauth2: clientChoosable,
+      autoProvisioned: false,
+      choices: clientOptions.choices,
+    });
   const orgId = useCurrentOrgId();
   // The kickoff runs in the row's space: its OAuth client is that space's.
   const space = orgId ? { orgId, spaceId } : undefined;
@@ -282,7 +313,9 @@ export function ConnectionActionsCell({
             label: t("btn.reconnect", { ns: "common" }),
             icon: RefreshCw,
             onSelect: () =>
-              void openPopup({ packageId, authKey, connectionId: connection.id, space }),
+              askClient
+                ? setChoosingClient(true)
+                : void openPopup({ packageId, authKey, connectionId: connection.id, space }),
             hidden: !canRenew,
             testId: `connection-reconnect-${connection.id}`,
           },
@@ -353,6 +386,23 @@ export function ConnectionActionsCell({
         open={confirmDelete}
         onClose={() => setConfirmDelete(false)}
       />
+      {choosingClient && clientOptions && (
+        <OAuthClientChoiceModal
+          options={clientOptions}
+          onClose={() => setChoosingClient(false)}
+          // Opened from the Continue click itself: nothing awaits before the popup.
+          onContinue={(clientRef) => {
+            void openPopup({
+              packageId,
+              authKey,
+              connectionId: connection.id,
+              space,
+              ...(clientRef ? { clientRef } : {}),
+            });
+            setChoosingClient(false);
+          }}
+        />
+      )}
     </>
   );
 }

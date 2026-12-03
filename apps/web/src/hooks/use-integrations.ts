@@ -543,13 +543,50 @@ export interface IntegrationClientList {
   org_default_ref: string | null;
 }
 
+function toClientList(envelope: {
+  data: IntegrationClient[];
+  default: IntegrationClientDefault;
+  org_default_ref: string | null;
+}): IntegrationClientList {
+  return {
+    clients: envelope.data,
+    default: envelope.default,
+    org_default_ref: envelope.org_default_ref,
+  };
+}
+
+/**
+ * The working space's client lists of several auths at once (the add action offers one per
+ * method), keyed by auth key; an auth whose list is not read, or not loaded yet, is absent.
+ */
+export function useSpaceClientLists(
+  packageId: string,
+  authKeys: readonly string[],
+  enabled: boolean,
+): Record<string, IntegrationClientList | undefined> {
+  const scope = useSpaceReadScope("integrations:read");
+  const results = useQueries({
+    queries: authKeys.map((authKey) =>
+      $api.queryOptions(
+        "get",
+        SPACE_CLIENTS,
+        { params: { path: { packageId, authKey }, header: scope.header } },
+        { enabled: enabled && scope.enabled, select: toClientList },
+      ),
+    ),
+  });
+  return Object.fromEntries(authKeys.map((authKey, i) => [authKey, results[i]?.data]));
+}
+
 /** The space's own clients plus the org's usable in it; on the org tier, the org's. New connections use `default`. */
 export function useIntegrationClients(
   tier: IntegrationClientTier,
   packageId: string | undefined,
   authKey: string | undefined,
+  /** Reads the list as this space does (a row's space); the working space when omitted. */
+  spaceId?: string,
 ) {
-  const spaceScope = useSpaceReadScope("integrations:read");
+  const spaceScope = useSpaceReadScope("integrations:read", spaceId);
   const orgScope = useOrgOnlyScope();
   const path = { packageId: packageId ?? "", authKey: authKey ?? "" };
   const ready = !!packageId && !!authKey;

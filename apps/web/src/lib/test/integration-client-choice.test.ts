@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it } from "bun:test";
+import type { IntegrationClient, IntegrationClientList } from "../../hooks/use-integrations";
+import {
+  clientChoiceOffered,
+  clientChoiceOptions,
+  clientChoiceRef,
+  connectSessionBody,
+  initialClientChoice,
+} from "../integration-client-choice";
+
+function client(ref: string, source: IntegrationClient["source"], over = {}): IntegrationClient {
+  return {
+    client_ref: ref,
+    source,
+    client_id: `${ref}.apps.example.com`,
+    is_default: false,
+    auto_provisioned: false,
+    has_client_secret: true,
+    token_endpoint_auth_method: null,
+    redirect_uri: null,
+    system_client_ref: null,
+    available: true,
+    connection_count: 0,
+    ...over,
+  };
+}
+
+const list: IntegrationClientList = {
+  clients: [client("sp_1", "space"), client("org_a", "org", { is_default: true })],
+  default: { client_ref: "org_a", inherited: true },
+  org_default_ref: "org_a",
+};
+
+describe("clientChoiceOptions", () => {
+  it("offers a space target every usable client, preselecting its effective default", () => {
+    const options = clientChoiceOptions(list, false);
+
+    expect(options.choices.map((c) => c.clientRef)).toEqual(["sp_1", "org_a"]);
+    expect(options.defaultRef).toBe("org_a");
+  });
+
+  it("offers an org-level reconnect only org clients, defaulting to the org default", () => {
+    const orgList: IntegrationClientList = {
+      clients: [client("org_a", "org", { is_default: true }), client("org_b", "org")],
+      default: { client_ref: "org_a", inherited: false },
+      org_default_ref: "org_a",
+    };
+    const options = clientChoiceOptions(orgList, true);
+
+    expect(options.choices.map((c) => c.clientRef)).toEqual(["org_a", "org_b"]);
+    expect(options.defaultRef).toBe("org_a");
+  });
+
+  it("leaves out an unavailable or auto-provisioned client", () => {
+    const options = clientChoiceOptions(
+      {
+        ...list,
+        clients: [
+          ...list.clients,
+          client("gone", "org", { available: false }),
+          client("auto", "space", { auto_provisioned: true }),
+        ],
+      },
+      false,
+    );
+
+    expect(options.choices.map((c) => c.clientRef)).toEqual(["sp_1", "org_a"]);
+  });
+});
+
+describe("clientChoiceOffered", () => {
+  const two = clientChoiceOptions(list, false).choices;
+  const base = { mayChoose: true, oauth2: true, autoProvisioned: false, choices: two };
+
+  it("is offered to a manager of an oauth2 auth with two clients", () => {
+    expect(clientChoiceOffered(base)).toBe(true);
+  });
+
+  it("is never offered to someone the server would refuse", () => {
+    expect(clientChoiceOffered({ ...base, mayChoose: false })).toBe(false);
+  });
+
+  it("is not offered with fewer than two clients, on a non-oauth2 or an auto-provisioned auth", () => {
+    expect(clientChoiceOffered({ ...base, choices: two.slice(0, 1) })).toBe(false);
+    expect(clientChoiceOffered({ ...base, choices: [] })).toBe(false);
+    expect(clientChoiceOffered({ ...base, oauth2: false })).toBe(false);
+    expect(clientChoiceOffered({ ...base, autoProvisioned: true })).toBe(false);
+  });
+
+  it("counts only the clients of the target: an org row sees org clients only", () => {
+    const orgOnly = clientChoiceOptions(list, true).choices;
+    expect(orgOnly).toHaveLength(1);
+    expect(clientChoiceOffered({ ...base, choices: orgOnly })).toBe(false);
+  });
+});
+
+describe("the chosen client", () => {
+  const options = clientChoiceOptions(list, false);
+
+  it("preselects the default, else the first client", () => {
+    expect(initialClientChoice(options)).toBe("org_a");
+    expect(initialClientChoice({ ...options, defaultRef: null })).toBe("sp_1");
+  });
+
+  it("sends the reference only when it differs from the default", () => {
+    expect(clientChoiceRef("org_a", "org_a")).toBeUndefined();
+    expect(clientChoiceRef("sp_1", "org_a")).toBe("sp_1");
+    expect(clientChoiceRef("sp_1", null)).toBe("sp_1");
+  });
+});
+
+describe("connectSessionBody", () => {
+  it("carries client_ref only when a client was chosen", () => {
+    expect(connectSessionBody({})).toEqual({});
+    expect(connectSessionBody({ clientRef: "sp_1" })).toEqual({ client_ref: "sp_1" });
+  });
+
+  it("keeps the other fields beside it", () => {
+    expect(
+      connectSessionBody({
+        scopes: ["a"],
+        forceAccountSelect: true,
+        connectionId: "conn_1",
+        clientRef: "sp_1",
+      }),
+    ).toEqual({
+      scopes: ["a"],
+      force_account_select: true,
+      connection_id: "conn_1",
+      client_ref: "sp_1",
+    });
+  });
+});

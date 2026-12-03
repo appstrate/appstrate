@@ -20,4 +20,6 @@ export interface ConnectionAuthContext {
   canCreate: boolean;
   /** The caller may renew this connection in place (`reconnect` action) and the method can. */
   canRenew: boolean;
+  /** An oauth2 method whose client an admin registers: its client may be chosen at connect time. */
+  clientChoosable?: boolean;
 }
