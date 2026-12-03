@@ -302,7 +302,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
     mode). A single text field uses `InlineTextSetting` (Save or Enter, Cancel or
     Escape). Keep API and permission boundaries explicit.
   - At once: theme, language, cards/table choice, column widths and visibility, the
-    chat's model/generation choices and composer switches, an agent's proxy, a space's visibility
+    chat's model/generation choices and composer switches, an agent's proxy, an auth's default OAuth client, a space's visibility
     and default role, the icon and colour of an organization or a space, activating a
     package in a space, a space member's role, sharing a connection, an organization
     policy switch, and the deeds (Send, Run, Delete, Connect, Set as default). One whose effect reaches others asks first with a
@@ -352,6 +352,15 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   reason (section 11), not for a setting the object cannot have.
 - "Inherit" is always an explicit option and names what it inherits
   (« Hériter (Mistral Medium) »).
+- **An auth's default OAuth client** (`DefaultClientField`,
+  `integration-detail/default-client-field.tsx`): two select fields above the clients table,
+  applied at once with `SaveFeedback`. The space's (« Client par défaut de cet espace »: its own
+  pick, or « Hériter de l’organisation (client) ») shows only inside that space, never in « Tous
+  les espaces »; the organization's sits in its own `SettingsGroup` for whoever holds
+  `org-integrations:configure`. A choice the server would refuse stays listed, disabled, its label
+  saying why (« Hériter de l’organisation (aucun client par défaut) »); a stored default that can
+  no longer be chosen stays listed, disabled, under its name and « Indisponible », never as its id.
+  Picking a default never moves a row of the table.
 - **Choosing connections: text plus a modal, two lists of boxes.** No menu of modes.
   - the **agent's** and a **schedule's** Connexions (`IntegrationConnectionPicker`, fed by the
     readiness verdict, rules in `use-connection-picker.ts`): the cell reads what binds as text
@@ -750,6 +759,12 @@ surface that picks a model uses this component.
 { replace: true })` from a URL modal. A state modal belongs to its component: when
     the destination keeps that component mounted (a detail page reused for another id),
     key the page on the id (`PackageDetailBody`, `RunDetailBody`) or close the modal first.
+- **Choosing the OAuth client at connect** is an administrator's: for whoever may configure the
+  target, with at least two usable clients, the field (`OAuthClientChoiceField`) stands above the
+  scopes in the connect-scopes dialog, else in a `FormModal` of its own (`OAuthClientChoiceModal`)
+  opened before the popup, the default preselected. A member connects through the default with no
+  step; « Ajouter » (pending) and a row's « Reconnecter » (disabled) wait while an administrator's
+  client list loads.
 - **A queue to decide one by one** (the tools waiting for a review) is one state `Modal`, opened
   from a row (`rowAction`) or from the warning notice that counts the queue, never a stack of
   cards under the table. It follows its item by identity, not by position, keys its body on it

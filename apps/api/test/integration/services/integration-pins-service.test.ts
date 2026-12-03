@@ -1673,7 +1673,6 @@ describe("integration-pins-service — DB access/ownership", () => {
         authKey: "google",
         clientId: "byo-app",
         clientSecretEncrypted: "x",
-        isDefault: true,
       });
       const { removed } = await withdrawFrom(id, scope.spaceId, viewer(ctx.user.id, true));
       expect(removed).toBe(true);
@@ -1688,7 +1687,6 @@ describe("integration-pins-service — DB access/ownership", () => {
         authKey: "google",
         clientId: "byo-app",
         clientSecretEncrypted: "x",
-        isDefault: true,
       });
       const madeHere = await seedConnection({
         spaceId: scope.spaceId,

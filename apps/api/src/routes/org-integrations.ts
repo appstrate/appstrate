@@ -14,7 +14,10 @@ import type { AppEnv } from "../types/index.ts";
 import { getOrgScope } from "../lib/scope.ts";
 import { getActor } from "../lib/actor.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
-import { loadManifestOrThrow } from "../services/integration-connections.ts";
+import {
+  loadManifestOrThrow,
+  setOrgDefaultIntegrationClient,
+} from "../services/integration-connections.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
 import {
   auditedScopeSet,
@@ -23,7 +26,12 @@ import {
   listScopeSets,
   updateScopeSet,
 } from "../services/integration-scope-sets.ts";
-import { oauthClientHandlers, toolPolicyHandlers, toolPolicyWriteGuards } from "./integrations.ts";
+import {
+  oauthClientHandlers,
+  setOrgDefaultClientSchema,
+  toolPolicyHandlers,
+  toolPolicyWriteGuards,
+} from "./integrations.ts";
 
 const scopeSetNameSchema = z.string().trim().min(1).max(80);
 const scopeSetDescriptionSchema = z.string().trim().max(300);
@@ -59,7 +67,10 @@ const descriptionOrNull = (value: string | null | undefined) => value || null;
 export function createOrgIntegrationsRouter() {
   const router = new Hono<AppEnv>();
   const packageIdOf = (c: Context<AppEnv>) => `${c.req.param("scope")!}/${c.req.param("name")!}`;
-  const clients = oauthClientHandlers(getOrgScope, packageIdOf);
+  const clients = oauthClientHandlers(getOrgScope, packageIdOf, async (c, packageId, authKey) => {
+    const body = await readJsonBody(c, setOrgDefaultClientSchema);
+    await setOrgDefaultIntegrationClient(getOrgScope(c), packageId, authKey, body.client_ref);
+  });
   const configure = requirePermission("org-integrations", "configure");
   router.get("/:scope{@[^/]+}/:name/auths/:authKey/clients", configure, clients.list);
   router.put("/:scope{@[^/]+}/:name/auths/:authKey/default-client", configure, clients.setDefault);

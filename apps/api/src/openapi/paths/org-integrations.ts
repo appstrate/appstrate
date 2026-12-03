@@ -21,7 +21,7 @@ import {
   scopeSetCreateBodySchema,
   scopeSetIdParam,
   scopeSetUpdateBodySchema,
-  setDefaultClientBodySchema,
+  setOrgDefaultClientBodySchema,
   toolNameParam,
   toolPolicyViewSchema,
   toolPolicyWrite403,
@@ -68,7 +68,8 @@ export const orgIntegrationsPaths = {
       summary: "List the org-level OAuth clients of an integration auth",
       description:
         "Returns the org's own clients (`org`, oldest first): an org inherits none. " +
-        "`is_default` marks the org-tier default. Secrets are never returned. Only oauth2 auths " +
+        "`default` names the org default; `default_in_space_ids` names, per client, the spaces " +
+        "the caller can see that explicitly chose it. Secrets are never returned. Only oauth2 auths " +
         "whose client is not auto-provisioned (client metadata document or DCR) are listed here — the org's machine " +
         "client of an auto-provisioned auth is not chosen by an admin; " +
         `any other auth is a 400. ${PERMISSION_NOTE}`,
@@ -92,11 +93,12 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Set the org-level default OAuth client of an integration auth",
       description:
-        "Selecting an org client flags it default for every space that has not " +
-        "flagged one of its own. Any other `client_ref` is a 400. Returns the refreshed org clients list. " +
+        "Selecting an org client flags it the org default, which every space that has not " +
+        "chosen its own default inherits. The default cannot be cleared. Any other `client_ref` is a 400. " +
+        "Returns the refreshed org clients list. " +
         PERMISSION_NOTE,
       parameters: [...packageParams, authKeyParam],
-      requestBody: jsonBody(setDefaultClientBodySchema),
+      requestBody: jsonBody(setOrgDefaultClientBodySchema),
       responses: {
         "200": {
           description: "Default set; org-level OAuth clients (re-badged)",
@@ -185,7 +187,10 @@ export const orgIntegrationsPaths = {
       summary: "Delete an org-level OAuth client",
       description:
         "Deletes one org-level client by id (a space client id is a 404 here), " +
-        "with every connection it minted in any space of the org. Refused with 409 " +
+        "with every connection it minted in any space of the org; a space that chose it as its " +
+        "default inherits the org default again; when it was the last org client, every space holding " +
+        "usable clients of its own and no choice gets its oldest one as its default. Refused with 409 `default_client_in_use` while it is " +
+        "the org default and other org clients exist (deleting the last one is allowed), and with 409 " +
         "`connection_pinned` while an admin pin or an org default (enforced or soft) names one of them. " +
         `${droppedPinEffect} ` +
         PERMISSION_NOTE,
@@ -195,7 +200,8 @@ export const orgIntegrationsPaths = {
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
-          description: "A connection the client minted is named by an admin pin or an org default",
+          description:
+            "`default_client_in_use`: the client is the org default and other org clients exist. `connection_pinned`: a connection the client minted is named by an admin pin or an org default",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {

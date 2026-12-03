@@ -70,7 +70,6 @@ function clientRow(
     client_ref: `${level}_a`,
     source: level,
     client_id: `${level}_a.apps.example.com`,
-    is_default: false,
     auto_provisioned: autoProvisioned,
     has_client_secret: true,
     token_endpoint_auth_method: null,
@@ -78,13 +77,15 @@ function clientRow(
     system_client_ref: null,
     available: true,
     connection_count: 0,
+    createdAt: "2026-01-01T00:00:00.000Z",
     ...over,
   };
   return {
     client,
     level,
-    usedHere: false,
+    spaceChoice: false,
     orgDefault: false,
+    defaultSpaceIds: [],
     inSpaceList: true,
     inOrgList: false,
     connectionCount: client.connection_count,
@@ -149,13 +150,10 @@ function clientColumnCell(id: string): DataColumn<ClientRow>["cell"] {
   let columns: DataColumn<ClientRow>[] = [];
   function Probe(): ReactElement | null {
     columns = useIntegrationClientColumns({
-      canUseHere: true,
       canManageOrg: true,
       canDeleteOrgMachineClients: true,
-      canChooseOrgDefault: true,
       pendingClientRef: null,
-      onUseHere: () => {},
-      onUseForOrg: () => {},
+      deleteLockReason: () => undefined,
       onEdit: () => {},
       onPromote: () => {},
       onDelete: () => {},
@@ -165,7 +163,6 @@ function clientColumnCell(id: string): DataColumn<ClientRow>["cell"] {
   render(<Probe />);
   return columns.find((column) => column.id === id)!.cell;
 }
-const levelCell = () => clientColumnCell("level");
 const clientCell = () => clientColumnCell("client");
 
 /** The row's action menu entries, by id, with whether each is offered. */
@@ -176,11 +173,8 @@ function offeredActions(
   let columns: DataColumn<ClientRow>[] = [];
   function Probe(): ReactElement | null {
     columns = useIntegrationClientColumns({
-      canUseHere: true,
-      canChooseOrgDefault: true,
       pendingClientRef: null,
-      onUseHere: () => {},
-      onUseForOrg: () => {},
+      deleteLockReason: () => undefined,
       onEdit: () => {},
       onPromote: () => {},
       onDelete: () => {},
@@ -196,11 +190,9 @@ function offeredActions(
 }
 
 describe("the actions of an auto-provisioned org client, for an org integrations admin", () => {
-  it("offers Delete, never use-here, use-for-org, edit or promote", () => {
+  it("offers Delete, never edit or promote", () => {
     const row = { ...clientRow("org", true), inSpaceList: true, inOrgList: true };
     expect(offeredActions(row, { canManageOrg: false, canDeleteOrgMachineClients: true })).toEqual({
-      "use-here": false,
-      "use-for-org": false,
       promote: false,
       edit: false,
       delete: true,
@@ -218,10 +210,10 @@ describe("the actions of an auto-provisioned org client, for an org integrations
 describe("an adopted platform client", () => {
   const flags = { canManageOrg: true, canDeleteOrgMachineClients: true };
 
-  it("keeps its real level and is badged Platform", () => {
+  it("keeps its real level and is badged Platform next to its name", () => {
     const row = clientRow("space", false, ADOPTED);
     expect(clientLevelKey(row)).toBe("source.space");
-    expect(renderToStaticMarkup(<>{levelCell()(row)}</>)).toContain(
+    expect(renderToStaticMarkup(<>{clientCell()(row)}</>)).toContain(
       i18n.t("integration.clients.platformBadge", { ns: "settings" }),
     );
   });
@@ -236,7 +228,7 @@ describe("an adopted platform client", () => {
   });
 
   it("carries no Platform badge on a client with its own credentials", () => {
-    const html = renderToStaticMarkup(<>{levelCell()(clientRow("space"))}</>);
+    const html = renderToStaticMarkup(<>{clientCell()(clientRow("space"))}</>);
     expect(html).not.toContain(i18n.t("integration.clients.platformBadge", { ns: "settings" }));
   });
 });
@@ -245,8 +237,6 @@ describe("an adopted platform client the deployment no longer provides", () => {
   it("is badged Unavailable and only offers delete", () => {
     const row = { ...clientRow("space", false, UNAVAILABLE), inSpaceList: true };
     expect(offeredActions(row, { canManageOrg: true, canDeleteOrgMachineClients: true })).toEqual({
-      "use-here": false,
-      "use-for-org": false,
       promote: false,
       edit: false,
       delete: true,
@@ -260,5 +250,35 @@ describe("an adopted platform client the deployment no longer provides", () => {
     expect(
       renderToStaticMarkup(<>{clientCell()(clientRow("space", false, ADOPTED))}</>),
     ).not.toContain(i18n.t("integration.clients.unavailable", { ns: "settings" }));
+  });
+});
+
+describe("the default-in and connections columns", () => {
+  const orgRow: ClientRow = {
+    ...clientRow("org"),
+    orgDefault: true,
+    inOrgList: true,
+    connectionCount: 3,
+  };
+
+  it("badges the org default and counts an org row in the organization", async () => {
+    await i18n.changeLanguage("fr");
+    expect(render(<>{clientColumnCell("defaultIn")(orgRow)}</>)).toContain("Organisation");
+    expect(render(<>{clientColumnCell("connections")(orgRow)}</>)).toContain(
+      "3 dans l’organisation",
+    );
+  });
+
+  it("CONTROL: draws nothing for a client that is no default", async () => {
+    await i18n.changeLanguage("fr");
+    const html = render(<>{clientColumnCell("defaultIn")(clientRow("space"))}</>);
+    expect(html).not.toContain("Organisation");
+    expect(html).not.toContain("oauth-client-default-in-");
+  });
+
+  it("counts a space row in the working space", async () => {
+    await i18n.changeLanguage("fr");
+    const row = { ...clientRow("space"), connectionCount: 1 };
+    expect(render(<>{clientColumnCell("connections")(row)}</>)).toContain("1 dans cet espace");
   });
 });

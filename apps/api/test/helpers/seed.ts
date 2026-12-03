@@ -14,6 +14,7 @@ import { db } from "./db.ts";
 import { prefixedId, SPACE_ID_RE } from "@appstrate/db/ids";
 import {
   packages,
+  integrationOauthClients,
   orgPackageOffers,
   spacePackages,
   runs,
@@ -32,7 +33,7 @@ import {
   user as userTable,
 } from "@appstrate/db/schema";
 import type { ModelConfigProvidedBy, OrgOfferMode } from "@appstrate/db/schema";
-import { and, eq, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
+import { and, eq, sql, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
 import { zipArtifact } from "@appstrate/core/zip";
 import type { CredentialDeathCause } from "@appstrate/core/sidecar-types";
 import { computeIntegrity } from "@appstrate/core/integrity";
@@ -165,6 +166,100 @@ export async function seedPackageShare(
     .insert(spacePackages)
     .values({ spaceId, packageId, enabled: false, sharedBy })
     .onConflictDoNothing();
+}
+
+/**
+ * The space chooses `clientId` as its default OAuth client for `authKey` of `integrationId`, on
+ * its placement row (`oauth_client_defaults`), bypassing the door. A missing row is created
+ * switched OFF, as configuring never activates; an existing row keeps its state.
+ */
+export async function seedSpaceClientChoice(
+  spaceId: string,
+  integrationId: string,
+  authKey: string,
+  clientId: string,
+): Promise<void> {
+  await db
+    .insert(spacePackages)
+    .values({
+      spaceId,
+      packageId: integrationId,
+      enabled: false,
+      oauthClientDefaults: { [authKey]: clientId },
+    })
+    .onConflictDoUpdate({
+      target: [spacePackages.spaceId, spacePackages.packageId],
+      set: {
+        oauthClientDefaults: sql`${spacePackages.oauthClientDefaults} || jsonb_build_object(${authKey}::text, ${clientId}::text)`,
+      },
+    });
+}
+
+/** The client the space chose for `authKey` of `integrationId`, or `undefined` when it inherits. */
+export async function spaceClientChoice(
+  spaceId: string,
+  integrationId: string,
+  authKey: string,
+): Promise<string | undefined> {
+  const [row] = await db
+    .select({ choices: spacePackages.oauthClientDefaults })
+    .from(spacePackages)
+    .where(and(eq(spacePackages.spaceId, spaceId), eq(spacePackages.packageId, integrationId)));
+  return row?.choices[authKey];
+}
+
+/**
+ * Insert an integration OAuth client row directly; returns its id. `spaceId: null` is an org row.
+ * `isDefault` makes it its tier's default as the platform stores one: the `is_default` flag on an
+ * org row, the space's choice (`seedSpaceClientChoice`) for a space row — never the flag there.
+ * `systemClientRef` adopts a platform client: no credential of its own is stored.
+ */
+export async function seedOAuthClient(opts: {
+  orgId: string;
+  spaceId: string | null;
+  integrationId: string;
+  authKey: string;
+  /** Ignored for an adoption, which stores no `client_id`. */
+  clientId?: string;
+  /** Default `${clientId}-secret`; `null` stores none (a public client). */
+  clientSecret?: string | null;
+  /** A stored ciphertext as is, in place of encrypting `clientSecret` (an unreadable one). */
+  clientSecretEncrypted?: string;
+  systemClientRef?: string;
+  isDefault?: boolean;
+  autoProvisioned?: boolean;
+  tokenEndpointAuthMethod?: string | null;
+  redirectUri?: string | null;
+  issuer?: string | null;
+}): Promise<string> {
+  const adopts = opts.systemClientRef !== undefined;
+  const clientId = adopts ? "" : (opts.clientId ?? `client-${crypto.randomUUID()}`);
+  const secret = opts.clientSecret === undefined ? `${clientId}-secret` : opts.clientSecret;
+  const [row] = await db
+    .insert(integrationOauthClients)
+    .values({
+      orgId: opts.orgId,
+      spaceId: opts.spaceId,
+      integrationId: opts.integrationId,
+      authKey: opts.authKey,
+      clientId,
+      clientSecretEncrypted:
+        opts.clientSecretEncrypted ??
+        (adopts || secret === null ? "" : encryptCredentials({ client_secret: secret })),
+      ...(adopts ? { systemClientRef: opts.systemClientRef } : {}),
+      isDefault: opts.spaceId === null && (opts.isDefault ?? false),
+      autoProvisioned: opts.autoProvisioned ?? false,
+      ...(opts.tokenEndpointAuthMethod !== undefined
+        ? { tokenEndpointAuthMethod: opts.tokenEndpointAuthMethod }
+        : {}),
+      ...(opts.redirectUri !== undefined ? { redirectUri: opts.redirectUri } : {}),
+      ...(opts.issuer !== undefined ? { issuer: opts.issuer } : {}),
+    })
+    .returning({ id: integrationOauthClients.id });
+  if (opts.spaceId !== null && opts.isDefault) {
+    await seedSpaceClientChoice(opts.spaceId, opts.integrationId, opts.authKey, row!.id);
+  }
+  return row!.id;
 }
 
 /** Offer a package to its organization (`org_package_offers`) in `mode`, bypassing the door. */

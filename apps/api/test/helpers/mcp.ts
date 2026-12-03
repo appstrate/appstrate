@@ -3,6 +3,14 @@
 /** Calling the platform's per-org MCP endpoint (`/api/mcp/o/:org`) from a test. */
 
 import { orgOnlyHeaders, type TestContext } from "./auth.ts";
+import { getMcpOrgResourceUri } from "../../src/lib/audiences.ts";
+import { internalDispatchHeader } from "../../src/lib/internal-dispatch.ts";
+import mcpModule from "../../src/modules/mcp/index.ts";
+import {
+  authorizationCodeFlow,
+  type TestAppLike,
+} from "../../src/modules/oidc/test/helpers/authorization-code-flow.ts";
+import { overrideJwks } from "../../src/modules/oidc/services/enduser-token.ts";
 
 export const MCP_ACCEPT = "application/json, text/event-stream";
 
@@ -67,4 +75,54 @@ export function sseMessages(text: string): Array<JsonRpcEnvelope & { method?: st
     .split("\n")
     .filter((line) => line.startsWith("data:"))
     .map((line) => JSON.parse(line.slice("data:".length)) as JsonRpcEnvelope & { method?: string });
+}
+
+const INSTANCE_REDIRECT_URI = "http://localhost:9917/callback";
+
+/**
+ * A real MCP instance token for `ctx.user` in `ctx.orgId` (a DCR client, the authorization-code
+ * flow, the org's MCP audience): the `user` principal an external MCP client holds.
+ */
+async function mintMcpInstanceToken(app: TestAppLike, ctx: TestContext): Promise<string> {
+  // The org's MCP audience row, as the module writes it when the org is created.
+  await mcpModule.events!.onOrgCreate!(ctx.orgId, ctx.user.email);
+  // `truncateAll` deleted the signing key the verifier cached: drop the cached key set, which it
+  // otherwise re-reads at most once per 30 s.
+  overrideJwks(null);
+  const registered = await app.request("/api/auth/oauth2/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_name: "MCP client (test)",
+      redirect_uris: [INSTANCE_REDIRECT_URI],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    }),
+  });
+  const { client_id: clientId } = (await registered.json()) as { client_id: string };
+  const { token } = await authorizationCodeFlow(app, {
+    cookie: ctx.cookie,
+    clientId,
+    redirectUri: INSTANCE_REDIRECT_URI,
+    scope: "openid mcp:read mcp:invoke",
+    resource: getMcpOrgResourceUri(ctx.orgId),
+  });
+  return String(token.access_token);
+}
+
+/**
+ * The headers an MCP instance token reaches a REST route with when `invoke_operation` re-enters
+ * in-process: the bearer, the org, and the dispatch marker.
+ */
+export async function mcpInstanceDispatchHeaders(
+  app: TestAppLike,
+  ctx: TestContext,
+): Promise<Record<string, string>> {
+  const [name, value] = internalDispatchHeader();
+  return {
+    Authorization: `Bearer ${await mintMcpInstanceToken(app, ctx)}`,
+    "X-Org-Id": ctx.orgId,
+    [name]: value,
+  };
 }

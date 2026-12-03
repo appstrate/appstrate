@@ -10,7 +10,7 @@
  * keeps the row; only `withdrawPlacement` deletes it.
  */
 
-import { eq, and, inArray, sql } from "drizzle-orm";
+import { eq, and, inArray, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn, PgSelect } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import {
@@ -1065,13 +1065,22 @@ export async function getResolvedRunConfig(
 }
 
 /**
- * Update the per-space settings row: model, proxy, generation settings and input
- * values. Never `enabled` (activation doors own it). The org check shares the
- * write's transaction.
+ * Update the per-space settings row: model, proxy, generation settings, input
+ * values and an integration's default OAuth client per auth (`clientId: null`
+ * removes the auth's entry, so the space inherits the org default). Never
+ * `enabled` (activation doors own it). The org check shares the write's
+ * transaction.
  *
  *   - `requirePlacement: true`: a local row or an organization offer must already exist.
  *   - default: update the row; with none, create it only where the package is
  *     placed without one (home, system or organization offer), preserving the default activation.
+ *
+ * Recording an OAuth client choice where the integration is placed without a row creates the row
+ * with its default activation, which then holds like any other per-space setting (model, proxy).
+ * Clearing a choice there, with no other update, writes nothing. `keepExisting` records a choice
+ * only if the auth has none yet: the stored one wins. Withdrawing the placement
+ * (`withdrawPlacement`) deletes the row and its OAuth client choices with it, like the model and
+ * proxy settings: the space then inherits the org default.
  */
 export async function updateSpacePackage(
   scope: SpaceScope,
@@ -1081,6 +1090,7 @@ export async function updateSpacePackage(
     modelId?: string | null;
     generationConfig?: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
     proxyId?: string | null;
+    oauthClientDefault?: { authKey: string; clientId: string | null; keepExisting?: true };
   },
   /** `tx`: join the caller's transaction instead of opening one. */
   opts?: { requirePlacement?: boolean; tx?: Tx },
@@ -1091,6 +1101,7 @@ export async function updateSpacePackage(
     modelId: string | null;
     generationConfig: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
     proxyId: string | null;
+    oauthClientDefaults: SQL;
   }> = { updatedAt: new Date() };
   // The column's byte cap is enforced here, the one write path, not in a route schema.
   const inputSettings =
@@ -1101,6 +1112,15 @@ export async function updateSpacePackage(
   if (updates.modelId !== undefined) set.modelId = updates.modelId;
   if (updates.generationConfig !== undefined) set.generationConfig = updates.generationConfig;
   if (updates.proxyId !== undefined) set.proxyId = updates.proxyId;
+  const clientDefault = updates.oauthClientDefault;
+  if (clientDefault !== undefined) {
+    set.oauthClientDefaults =
+      clientDefault.clientId === null
+        ? sql`${spacePackages.oauthClientDefaults} - ${clientDefault.authKey}::text`
+        : clientDefault.keepExisting
+          ? sql`jsonb_build_object(${clientDefault.authKey}::text, ${clientDefault.clientId}::text) || ${spacePackages.oauthClientDefaults}`
+          : sql`${spacePackages.oauthClientDefaults} || jsonb_build_object(${clientDefault.authKey}::text, ${clientDefault.clientId}::text)`;
+  }
 
   const work = async (tx: Tx) => {
     // `FOR SHARE`: the home read below decides whether a row may be created.
@@ -1120,6 +1140,12 @@ export async function updateSpacePackage(
     if (opts?.requirePlacement ? pkg.orgOffer === null : !placedWithoutRow(pkg, scope.spaceId)) {
       throw notFound(`Package '${packageId}' is not placed in this space`);
     }
+    // Clearing a choice that no row holds changes nothing: do not pin the default activation.
+    if (
+      clientDefault?.clientId === null &&
+      Object.values(updates).filter((v) => v !== undefined).length === 1
+    )
+      return;
     await tx
       .insert(spacePackages)
       .values({
@@ -1133,6 +1159,9 @@ export async function updateSpacePackage(
           ? { generationConfig: updates.generationConfig }
           : {}),
         ...(updates.proxyId !== undefined ? { proxyId: updates.proxyId } : {}),
+        ...(clientDefault?.clientId
+          ? { oauthClientDefaults: { [clientDefault.authKey]: clientDefault.clientId } }
+          : {}),
         updatedAt: new Date(),
       })
       .onConflictDoUpdate({

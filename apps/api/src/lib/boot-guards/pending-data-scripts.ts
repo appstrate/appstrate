@@ -35,7 +35,7 @@ async function count(database: PendingDatabase, query: SQL): Promise<number> {
  *
  * No ledger table: each `pending` predicate reads the data the script fixes, with EXACTLY the
  * script's own `WHERE`, so a half-applied script is caught and the script always clears the
- * refusal it causes.
+ * refusal it causes. `0065` also acts beyond its predicate, while no space choice exists anywhere.
  */
 export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   {
@@ -247,6 +247,41 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "`SYSTEM_INTEGRATIONS` client id, which no longer names a client (`0064` not run). They would " +
       "read as healthy until their token expires, then fail every refresh.",
     removeWhen: "the release after the one that ships `0064`: delete this entry and its test case.",
+  },
+  {
+    script: "scripts/migration/0065-explicit-oauth-client-defaults.ts",
+    after: "0125",
+    // `0065`'s `PENDING`, verbatim (its test holds the two equal): flagged space rows (steps a and
+    // d) and org tiers with manual clients and none flagged (step c). Step b's fallback is not
+    // counted: after the release a space with own clients, no choice and no org default is
+    // legitimate (it chose to inherit, or its chosen client was deleted).
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT (
+      (SELECT count(*) FROM integration_oauth_clients WHERE space_id IS NOT NULL AND is_default)
+      + (SELECT count(*) FROM (
+          SELECT DISTINCT g.org_id, g.integration_package_id, g.auth_key
+          FROM integration_oauth_clients g
+          WHERE g.space_id IS NULL
+            AND NOT g.auto_provisioned
+            AND NOT EXISTS (SELECT 1 FROM integration_oauth_clients f
+              WHERE f.org_id = g.org_id AND f.space_id IS NULL
+                AND f.integration_package_id = g.integration_package_id
+                AND f.auth_key = g.auth_key
+                AND f.is_default)
+        ) AS unflagged)
+    )::int AS pending`,
+      ),
+    consequence:
+      "OAuth client defaults still implicit: space clients carry the default flag, and org tiers have no flagged client (migration 0125 applied, `0065` " +
+      "not). The release reads an org default from its flag and a space default from the choice on its placement row, " +
+      "so until it runs, spaces and organizations with several clients lose the default they had " +
+      "and new connections are refused with `oauth_client_default_missing`.",
+    removeWhen:
+      "the release after the one that ships `0065`: delete this entry, its test case and the README note, " +
+      "and add the drizzle migration adding `CHECK (space_id IS NULL OR NOT is_default)` on " +
+      "`integration_oauth_clients` (validating, no data script: `0065` cleared every space flag).",
   },
 ];
 

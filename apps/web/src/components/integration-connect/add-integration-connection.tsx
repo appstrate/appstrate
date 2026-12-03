@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ComponentProps, ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Plus, Settings2 } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
@@ -11,7 +11,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@appstrate/ui/components/dropdown-menu";
-import type { IntegrationDetailWire, IntegrationAuthStatus } from "../../hooks/use-integrations";
+import {
+  useSpaceClientLists,
+  type IntegrationDetailWire,
+  type IntegrationAuthStatus,
+} from "../../hooks/use-integrations";
+import { usePermissions } from "../../hooks/use-permissions";
+import { clientChoiceOffered, clientChoiceOptions } from "../../lib/integration-client-choice";
+import { OAuthClientChoiceModal } from "./oauth-client-choice-modal";
 import { authMethodLabel } from "../../lib/integration-presentation";
 import { TOOLBAR_ACTION } from "../../lib/toolbar-button";
 import { connectableAuthKeys } from "./connectable-auth-keys";
@@ -39,7 +46,9 @@ type AddProps = {
 /**
  * Single action for an integration; only genuinely multi-auth packages need a picker. An oauth2
  * method with a `scope_catalog` asks which permissions to request first, in a modal
- * (`?connectScopes=<method>`); any other connects at once.
+ * (`?connectScopes=<method>`). Someone who manages the space's OAuth clients, with two or more to
+ * pick from, is asked which client: in that modal when it opens, else in a dialog of its own; any
+ * other connects at once.
  */
 export function AddIntegrationConnection(props: AddProps) {
   const { packageId, detail, userId } = props;
@@ -47,25 +56,63 @@ export function AddIntegrationConnection(props: AddProps) {
     companions: CONNECT_SCOPES_COMPANIONS,
   });
   const { openPopup, isPending } = useHostedConnectPopup();
+  const mayChooseClient = usePermissions().can("integrations:configure");
+  // Only someone who may choose reads the lists: a member connects through the default.
+  const clientLists = useSpaceClientLists(
+    packageId,
+    mayChooseClient
+      ? detail.auths
+          .filter((auth) => auth.type === "oauth2" && !auth.client_auto_provisioned)
+          .map((auth) => auth.auth_key)
+      : [],
+  );
+  const [choosingClient, setChoosingClient] = useState<IntegrationAuthStatus | null>(null);
+  /** The clients to ask about before connecting through `auth`; null for the one-click flow. */
+  const clientChoiceFor = (auth: IntegrationAuthStatus) => {
+    const list = clientLists.lists[auth.auth_key];
+    if (!list) return null;
+    const options = clientChoiceOptions(list, false);
+    return clientChoiceOffered({
+      mayChoose: mayChooseClient,
+      oauth2: auth.type === "oauth2",
+      autoProvisioned: auth.client_auto_provisioned,
+      choices: options.choices,
+    })
+      ? options
+      : null;
+  };
   const forceAccountSelect = (auth: IntegrationAuthStatus) =>
     auth.connections.some((connection) => isConnectionOwnedBy(connection, userId));
+  const popupInput = (auth: IntegrationAuthStatus) =>
+    connectPopupInput(
+      { packageId, authKey: auth.auth_key, choice: null },
+      [],
+      forceAccountSelect(auth),
+    );
   const connect = (auth: IntegrationAuthStatus) => {
     if (!connectableAuthKeys(detail.manifest, detail.auths).has(auth.auth_key)) return;
     if (scopeChoiceFor(detail.manifest.auths?.[auth.auth_key])) modal.open(auth.auth_key);
-    else
-      void openPopup(
-        connectPopupInput(
-          { packageId, authKey: auth.auth_key, choice: null },
-          [],
-          forceAccountSelect(auth),
-        ),
-      );
+    else if (clientChoiceFor(auth)) setChoosingClient(auth);
+    else void openPopup(popupInput(auth));
   };
+  const choosingOptions = choosingClient && clientChoiceFor(choosingClient);
   const asked = modal.target;
   const choice = asked && scopeChoiceFor(detail.manifest.auths?.[asked.auth_key]);
   return (
     <>
-      <AddButton {...props} connect={connect} isPending={isPending} />
+      {/* Until the lists answer, a click could not ask which client: it waits. */}
+      <AddButton {...props} connect={connect} isPending={isPending || clientLists.loading} />
+      {choosingClient && choosingOptions && (
+        <OAuthClientChoiceModal
+          options={choosingOptions}
+          onClose={() => setChoosingClient(null)}
+          // Opened from the Continue click itself: nothing awaits before the popup.
+          onContinue={(clientRef) => {
+            void openPopup({ ...popupInput(choosingClient), ...(clientRef ? { clientRef } : {}) });
+            setChoosingClient(null);
+          }}
+        />
+      )}
       {asked && choice && (
         <ConnectScopesModal
           packageId={packageId}
@@ -74,6 +121,7 @@ export function AddIntegrationConnection(props: AddProps) {
           choice={choice}
           tools={detail.tool_catalog ?? []}
           forceAccountSelect={forceAccountSelect(asked)}
+          clientOptions={clientChoiceFor(asked)}
         />
       )}
     </>

@@ -20,19 +20,20 @@ import { Badge } from "@appstrate/ui/components/badge";
 import { InfoTip } from "@appstrate/ui/components/info-tip";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpFromLine, Building2, CircleCheck, Pencil, Trash2 } from "lucide-react";
+import { ArrowUpFromLine, Pencil, Trash2 } from "lucide-react";
 import type { DataColumn } from "../data-table";
 import { TableRowActions } from "../table-row-actions";
 import { rowActionsColumn } from "../row-actions-column";
-import { CellDate, CellEmpty, CellPlaceholder, CellText } from "../table-cells";
+import { CellDate, CellEmpty, CellText } from "../table-cells";
 import { isConnectionOwnedBy } from "../integration-connect/connection-ownership";
 import type { ConnectionAuthContext } from "../../lib/integration-presentation";
 import type { IntegrationManifestView } from "../../hooks/use-integrations";
 import type { ConnectionRow } from "../../lib/connection-rows";
 import { useRowSpacesColumn } from "../space-column";
-import { useWorkingSpaceWording } from "../../hooks/use-overview-mode";
 import { ScopeSummaryText } from "../integration-connect/scope-summary-text";
-import { clientDisplayName, type ClientRow } from "../../lib/integration-clients";
+import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { clientDisplayName, defaultBadges, type ClientRow } from "../../lib/integration-clients";
+import { ConnectionsCell, DefaultInCell } from "./client-cells";
 import {
   AccountCell,
   ConnectionActionsCell,
@@ -76,12 +77,12 @@ export function clientDeeds(
 }
 
 /**
- * The OAuth client column set: which client, at what level, whether this space
- * uses it, and what may be done to it.
+ * The OAuth client column set: which client, at what level, where it is the default, how many
+ * connections it minted, and what may be done to it.
  *
  * ONE table for both tiers (`lib/integration-clients.ts` merges the space's and
- * the organization's lists): a client appears once, and "used here" is the
- * single verdict that matters for a new connection.
+ * the organization's lists): a client appears once. Defaults are chosen in the two fields above the
+ * table, never from a row.
  *
  * What a row offers follows its level: a space's own client can be edited,
  * shared with the organization or deleted by whoever configures the space; an
@@ -89,35 +90,28 @@ export function clientDeeds(
  * the deployment no longer provides is only deleted.
  */
 export function useIntegrationClientColumns({
-  canUseHere,
   canManageOrg,
   canDeleteOrgMachineClients,
-  canChooseOrgDefault,
   pendingClientRef,
-  onUseHere,
-  onUseForOrg,
+  deleteLockReason,
   onEdit,
   onPromote,
   onDelete,
 }: {
-  /** Choosing one only means something when the space can mint with more than one. */
-  canUseHere: boolean;
   /** The caller holds `org-integrations:configure`, on an auth with an org list (not auto-provisioned). */
   canManageOrg: boolean;
   /** The caller holds `org-integrations:configure`: it may delete the org's auto-provisioned client. */
   canDeleteOrgMachineClients: boolean;
-  /** Same rule for the organization's own choice. */
-  canChooseOrgDefault: boolean;
   /** The row with a write in flight — only that row shows pending. */
   pendingClientRef: string | null;
-  onUseHere: (row: ClientRow) => void;
-  onUseForOrg: (row: ClientRow) => void;
+  /** Why the server would refuse deleting the row's client (a default another client must replace first). */
+  deleteLockReason: (row: ClientRow) => string | undefined;
   onEdit: (row: ClientRow) => void;
   onPromote: (row: ClientRow) => void;
   onDelete: (row: ClientRow) => void;
 }): DataColumn<ClientRow>[] {
   const { t } = useTranslation("settings");
-  const spaceWording = useWorkingSpaceWording("settings");
+  const workingSpaceId = useCurrentSpaceId();
 
   return [
     {
@@ -132,6 +126,11 @@ export function useIntegrationClientColumns({
             <CellText title={name} className="min-w-0 text-sm">
               {name}
             </CellText>
+            {client.system_client_ref !== null && (
+              <Badge variant="secondary" className="shrink-0">
+                {t("integration.clients.platformBadge")}
+              </Badge>
+            )}
             {!client.available && (
               <>
                 <Badge
@@ -151,75 +150,37 @@ export function useIntegrationClientColumns({
     {
       id: "level",
       header: t("integration.clients.col.level"),
-      width: 200,
+      width: 130,
+      cell: (row) => <CellText>{t(clientLevelKey(row))}</CellText>,
+    },
+    {
+      id: "defaultIn",
+      header: t("integration.clients.col.defaultIn"),
+      width: 180,
+      elastic: true,
       cell: (row) => (
-        <span className="flex items-center gap-2">
-          <CellText>{t(clientLevelKey(row))}</CellText>
-          {row.client.system_client_ref !== null && (
-            <Badge variant="secondary" className="shrink-0">
-              {t("integration.clients.platformBadge")}
-            </Badge>
-          )}
-        </span>
+        <DefaultInCell
+          badges={defaultBadges(row, workingSpaceId)}
+          clientRef={row.client.client_ref}
+        />
       ),
     },
     {
-      id: "use",
-      header: t("integration.clients.col.use"),
-      width: 168,
-      placeholder: <CellPlaceholder twoLines />,
-      // The default it is, then the connections it made: deleting it deletes them.
-      cell: (row) => (
-        <span className="flex min-w-0 flex-col items-start gap-0.5">
-          {row.usedHere ? (
-            <Badge variant="success">
-              {spaceWording("integration.clients.usedHere", "integration.clients.usedIn")}
-            </Badge>
-          ) : row.orgDefault ? (
-            <CellText>{t("integration.clients.orgDefault")}</CellText>
-          ) : null}
-          <span
-            className="text-muted-foreground text-xs tabular-nums"
-            data-testid={`oauth-client-connections-${row.client.client_ref}`}
-          >
-            {t("integration.clients.connections", { count: row.connectionCount })}
-          </span>
-        </span>
-      ),
+      id: "connections",
+      header: t("integration.clients.col.connections"),
+      width: 170,
+      cell: (row) => <ConnectionsCell row={row} />,
     },
     rowActionsColumn((row) => {
       const { client, level } = row;
       const { editable, deletable } = clientDeeds(row, canManageOrg, canDeleteOrgMachineClients);
       const promotable =
         level === "space" && !client.auto_provisioned && client.available && canManageOrg;
-      // An auto-provisioned client, or an adopted one the platform no longer provides, is listed
-      // for display and deletion, never chosen as a default.
-      const choosable = !client.auto_provisioned && client.available;
-      const useHere = choosable && canUseHere && row.inSpaceList && !row.usedHere;
-      const useForOrg = choosable && canChooseOrgDefault && row.inOrgList && !row.orgDefault;
       return (
         <TableRowActions
           menuLabel={t("providers.moreActions", { name: clientDisplayName(client) })}
           isPending={pendingClientRef === client.client_ref}
           actions={[
-            {
-              id: "use-here",
-              label: spaceWording("integration.clients.useHere", "integration.clients.useIn"),
-              icon: CircleCheck,
-              onSelect: () => onUseHere(row),
-              disabled: pendingClientRef !== null,
-              hidden: !useHere,
-              testId: `set-default-client-${client.client_ref}`,
-            },
-            {
-              id: "use-for-org",
-              label: t("integration.clients.useForOrg"),
-              icon: Building2,
-              onSelect: () => onUseForOrg(row),
-              disabled: pendingClientRef !== null,
-              hidden: !useForOrg,
-              testId: `org-set-default-client-${client.client_ref}`,
-            },
             {
               id: "promote",
               label: t("integration.clients.promote.action"),
@@ -242,6 +203,7 @@ export function useIntegrationClientColumns({
               icon: Trash2,
               onSelect: () => onDelete(row),
               disabled: pendingClientRef === client.client_ref,
+              reason: deleteLockReason(row),
               destructive: true,
               hidden: !deletable,
               testId: `oauth-client-delete-${client.client_ref}`,

@@ -109,6 +109,7 @@ export function ConnectionsTable({
         authKey: connection.auth_key,
         methodReady,
         canRenew: (connection.allowed_actions ?? []).includes("reconnect"),
+        clientChoosable: auth?.type === "oauth2" && !auth.client_auto_provisioned,
         canCreate: methodReady && grants(connection.rowSpaceId, "integrations:connect") && !blocked,
       };
     },

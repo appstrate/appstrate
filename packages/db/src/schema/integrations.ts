@@ -301,11 +301,12 @@ export const integrationConnectionShares = pgTable(
 );
 
 /**
- * OAuth2 clients of integration auths: a space row overrides the org rows
- * (`space_id IS NULL`) every space inherits (space > org). A row either holds its
- * own credentials (BYO-app) or ADOPTS a client the deployment ships
- * (`system_client_ref`), in which case it holds none. At most one `is_default`
- * per tier and `(integration, auth)`. The service keeps a space row's `org_id`
+ * OAuth2 clients of integration auths: a space row serves its space, the org rows
+ * (`space_id IS NULL`) serve every space. A row either holds its own credentials
+ * (BYO-app) or ADOPTS a client the deployment ships (`system_client_ref`), in
+ * which case it holds none. `is_default` flags the ORG default only, at most one per
+ * `(org, integration, auth)`; a space's own choice lives in
+ * `space_packages.oauth_client_defaults`. The service keeps a space row's `org_id`
  * equal to its space's org.
  */
 export const integrationOauthClients = pgTable(
@@ -381,10 +382,7 @@ export const integrationOauthClients = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
-    // One default per tier: space rows here, org rows (NULL `space_id`) below.
-    uniqueIndex("idx_ioc_one_default")
-      .on(table.spaceId, table.integrationId, table.authKey)
-      .where(sql`${table.isDefault}`),
+    // One org default per (org, integration, auth); space rows are never flagged.
     uniqueIndex("idx_ioc_one_org_default")
       .on(table.orgId, table.integrationId, table.authKey)
       .where(sql`${table.isDefault} AND ${table.spaceId} IS NULL`),

@@ -679,6 +679,7 @@ column space_packages.generation_config jsonb
 column space_packages.input_settings jsonb not null default '{"locked": [], "values": {}}'::jsonb
 column space_packages.installed_at timestamp with time zone not null default now()
 column space_packages.model_id text
+column space_packages.oauth_client_defaults jsonb not null default '{}'::jsonb
 column space_packages.package_id text not null
 column space_packages.placed_by_offer boolean not null default false
 column space_packages.proxy_id text
@@ -1333,7 +1334,6 @@ index CREATE UNIQUE INDEX idx_integration_org_defaults_unique ON public.integrat
 index CREATE UNIQUE INDEX idx_integration_pins_unique ON public.integration_pins USING btree (space_id, package_id, integration_package_id, COALESCE(user_id, ''::text))
 index CREATE UNIQUE INDEX idx_ioc_one_adoption ON public.integration_oauth_clients USING btree (org_id, COALESCE(space_id, ''::text), integration_package_id, auth_key, system_client_ref) WHERE (system_client_ref IS NOT NULL)
 index CREATE UNIQUE INDEX idx_ioc_one_auto ON public.integration_oauth_clients USING btree (org_id, COALESCE(space_id, ''::text), integration_package_id, auth_key, COALESCE(issuer, ''::text)) WHERE auto_provisioned
-index CREATE UNIQUE INDEX idx_ioc_one_default ON public.integration_oauth_clients USING btree (space_id, integration_package_id, auth_key) WHERE is_default
 index CREATE UNIQUE INDEX idx_ioc_one_org_default ON public.integration_oauth_clients USING btree (org_id, integration_package_id, auth_key) WHERE (is_default AND (space_id IS NULL))
 index CREATE UNIQUE INDEX idx_space_roles_org_key ON public.space_roles USING btree (org_id, key)
 index CREATE UNIQUE INDEX idx_spaces_one_default ON public.spaces USING btree (org_id) WHERE (is_default = true)

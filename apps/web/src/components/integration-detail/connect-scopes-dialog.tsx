@@ -32,6 +32,12 @@ import {
 } from "./connect-scope-choice";
 import { ConnectionRequestNotice } from "./connection-request-notice";
 import { ScopeComposer } from "./scope-composer";
+import { OAuthClientChoiceField } from "../integration-connect/oauth-client-choice-modal";
+import {
+  clientChoiceRef,
+  selectedClientChoice,
+  type ClientChoiceOptions,
+} from "../../lib/integration-client-choice";
 
 /**
  * The request named in the URL when it is still waiting for the caller on this integration auth,
@@ -62,25 +68,35 @@ function useRequestedConnection({ packageId, authKey }: ScopeTarget) {
  * Two panes when the integration has tools that need scopes: what the connection must allow
  * (its tools, the space's agents) and, beside it, the scopes that will be requested, which the
  * person can still tick by hand. Without such a tool, the scopes alone, then the agents.
+ *
+ * `clientOptions`, when someone who manages the OAuth clients may pick one, adds the client field
+ * above the scopes: one step, never a second dialog.
  */
 export function ConnectScopesModal({
   forceAccountSelect,
+  clientOptions,
   ...target
-}: ScopeTarget & { forceAccountSelect: boolean }) {
+}: ScopeTarget & { forceAccountSelect: boolean; clientOptions: ClientChoiceOptions | null }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
   const modal = useUrlModal(CONNECT_SCOPES_PARAM, CONNECT_SCOPES_COMPANIONS);
   const { openPopup } = useHostedConnectPopup();
+  const [pickedClient, setPickedClient] = useState<string | null>(null);
   const { request, set, pending } = useRequestedConnection(target);
   const decline = useDeclineConnectionRequest();
   const formId = `connect-scopes-${target.authKey}`;
 
   if (modal.value !== target.authKey) return null;
   const options = toolOptions(target);
+  const selectedClient = clientOptions ? selectedClientChoice(clientOptions, pickedClient) : "";
+  const close = () => {
+    setPickedClient(null);
+    modal.close();
+  };
 
   return (
     <Modal
       className={options.length > 0 ? "sm:max-w-3xl" : undefined}
-      onClose={modal.close}
+      onClose={close}
       preventClose={decline.isPending}
       title={t("integration.auth.scopeChoice.title")}
       actions={
@@ -92,18 +108,13 @@ export function ConnectScopesModal({
               pending={decline.isPending}
               data-testid={`${formId}-decline`}
               onClick={() =>
-                decline.mutate({ params: { path: { id: request.id } } }, { onSuccess: modal.close })
+                decline.mutate({ params: { path: { id: request.id } } }, { onSuccess: close })
               }
             >
               {t("integration.connectionRequests.decline")}
             </PendingButton>
           )}
-          <Button
-            variant="outline"
-            type="button"
-            onClick={modal.close}
-            disabled={decline.isPending}
-          >
+          <Button variant="outline" type="button" onClick={close} disabled={decline.isPending}>
             {t("common:btn.cancel")}
           </Button>
           <Button
@@ -122,14 +133,28 @@ export function ConnectScopesModal({
       ) : (
         <>
           {request && <ConnectionRequestNotice request={request} className="mb-4" />}
+          {clientOptions && (
+            <div className="mb-4">
+              <OAuthClientChoiceField
+                options={clientOptions}
+                selected={selectedClient}
+                onChange={setPickedClient}
+              />
+            </div>
+          )}
           <ConnectScopesForm
             formId={formId}
             options={options}
             initial={request && initialSelectionForRequest(target, set)}
             onSubmit={(ticked) => {
-              modal.close();
+              const clientRef =
+                clientOptions && clientChoiceRef(selectedClient, clientOptions.defaultRef);
+              close();
               // Called from a submit, so the popup opens inside the user gesture.
-              void openPopup(connectPopupInput(target, ticked, forceAccountSelect));
+              void openPopup({
+                ...connectPopupInput(target, ticked, forceAccountSelect),
+                ...(clientRef ? { clientRef } : {}),
+              });
             }}
             {...target}
           />
