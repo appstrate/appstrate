@@ -315,7 +315,7 @@ describe("what a space inherits, out of the mode", () => {
     expect(lockBox(html)).toContain('aria-checked="true"');
     expect(lockBox(html)).toContain(' disabled=""');
     expect(html).toContain('data-testid="lock-imposed-city"');
-    expect(html).toContain(ts("packageOrg.imposed"));
+    expect(html).toContain(t("detail.inputSettings.lockedByOrganization"));
     // The value is the space's to give: inherited while it gives none.
     expect(html).toContain(ts("packageOrg.source.inherited", { value: "Paris" }));
   });

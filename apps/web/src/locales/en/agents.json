@@ -795,6 +795,7 @@
   "ownership.readOnly": "Read-only system package. Fork it to customize.",
   "ownership.forkedFrom": "Forked from ",
   "detail.inputSettings.lock": "Lock",
+  "detail.inputSettings.lockedByOrganization": "Locked by the organization",
   "detail.inputSettings.lockHint": "The parameter is no longer asked at launch, and a call that sets it is refused.",
   "detail.inputSettings.authorDefault": "Author default: {{value}}",
   "error.lockedInputField": "Parameter “{{field}}” is locked on this agent and cannot be set at launch.",

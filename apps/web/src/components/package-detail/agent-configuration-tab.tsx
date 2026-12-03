@@ -255,7 +255,7 @@ function InputSettingRow({
         ) : undefined
       }
       control={
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <Checkbox
             id={`lock-${fieldKey}`}
             checked={locked || organizationLocks}
@@ -266,17 +266,12 @@ function InputSettingRow({
             htmlFor={`lock-${fieldKey}`}
             className="text-muted-foreground cursor-pointer text-xs font-normal whitespace-nowrap"
             title={t("detail.inputSettings.lockHint")}
+            data-testid={organizationLocks ? `lock-imposed-${fieldKey}` : undefined}
           >
-            {t("detail.inputSettings.lock")}
+            {organizationLocks
+              ? t("detail.inputSettings.lockedByOrganization")
+              : t("detail.inputSettings.lock")}
           </Label>
-          {organizationLocks && (
-            <span
-              className="text-muted-foreground text-xs whitespace-nowrap"
-              data-testid={`lock-imposed-${fieldKey}`}
-            >
-              · {t("packageOrg.imposed", { ns: "settings" })}
-            </span>
-          )}
         </div>
       }
     />
