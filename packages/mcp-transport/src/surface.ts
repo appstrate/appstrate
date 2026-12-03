@@ -2,9 +2,10 @@
 // Copyright 2026 Appstrate
 
 /**
- * The SDK-neutral half of an Appstrate MCP server: tool and provider types,
- * registration checks and one async handler per MCP method. A binding to a
- * given SDK only maps its request shapes onto these handlers.
+ * The era-neutral half of an Appstrate MCP server: tool and provider types,
+ * registration checks and one async handler per MCP method, typed on the v1
+ * SDK. A binding to a protocol era only maps its request shapes onto these
+ * handlers.
  */
 
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
@@ -77,7 +78,7 @@ export function isMcpToolName(name: string): boolean {
 function validateDescriptor(descriptor: Tool): void {
   if (typeof descriptor.name !== "string" || !isMcpToolName(descriptor.name)) {
     throw new Error(
-      `createMcpServer: tool name must match ${TOOL_NAME_PATTERN} (got '${String(descriptor.name)}')`,
+      `MCP server: tool name must match ${TOOL_NAME_PATTERN} (got '${String(descriptor.name)}')`,
     );
   }
   // MCP spec (2025-06-18+) requires `inputSchema` to be a JSON-Schema
@@ -88,7 +89,7 @@ function validateDescriptor(descriptor: Tool): void {
   const schema = descriptor.inputSchema as Record<string, unknown> | undefined;
   if (!schema || typeof schema !== "object" || schema.type !== "object") {
     throw new Error(
-      `createMcpServer: tool '${descriptor.name}' must declare inputSchema with { type: "object" }`,
+      `MCP server: tool '${descriptor.name}' must declare inputSchema with { type: "object" }`,
     );
   }
 }
@@ -103,8 +104,9 @@ function validateDescriptor(descriptor: Tool): void {
  *   typically return `[]` and rely on `resource_link` from tool results.
  * - `read(uri, extra)` is called for `resources/read`. Return one or
  *   more `contents` blocks — never silently empty. Throw an `McpError`
- *   with `-32002` for an unknown resource (MCP 2025-11-25) and
- *   `ErrorCode.InvalidParams` (-32602) for a malformed URI.
+ *   with `-32002` for an unknown resource (MCP 2025-11-25; the 2026-07-28
+ *   codec sends it as -32602) and `ErrorCode.InvalidParams` (-32602) for a
+ *   malformed URI.
  */
 export interface AppstrateResourceProvider {
   list?: (extra: AppstrateRequestExtra) => Promise<Resource[]> | Resource[];
@@ -200,8 +202,8 @@ function assertToolOutput(descriptor: Tool, result: CallToolResult): void {
 }
 
 /**
- * One Appstrate MCP server, independent of the SDK that serves it. A method's
- * handler is present only when its provider was given, so a binding registers
+ * One Appstrate MCP server, independent of the era that serves it. A method
+ * group is present only when its provider was given, so a binding registers
  * exactly the methods the capabilities advertise.
  */
 interface McpSurface {
@@ -213,17 +215,23 @@ interface McpSurface {
     args: Record<string, unknown> | undefined,
     extra: AppstrateRequestExtra,
   ): Promise<CallToolResult>;
-  listResources?(extra: AppstrateRequestExtra): Promise<Resource[]>;
-  readResource?(uri: string, extra: AppstrateRequestExtra): Promise<ReadResourceResult>;
-  listPrompts?(extra: AppstrateRequestExtra): Promise<Prompt[]>;
-  getPrompt?(
-    name: string,
-    args: Record<string, string> | undefined,
-    extra: AppstrateRequestExtra,
-  ): Promise<GetPromptResult>;
-  listSkills?(extra: AppstrateRequestExtra): Promise<SkillEntry[]>;
-  /** `uri` is the raw request parameter: a missing or empty one is refused here. */
-  getSkill?(uri: unknown, extra: AppstrateRequestExtra): Promise<SkillEntry>;
+  resources?: {
+    list(extra: AppstrateRequestExtra): Promise<Resource[]>;
+    read(uri: string, extra: AppstrateRequestExtra): Promise<ReadResourceResult>;
+  };
+  prompts?: {
+    list(extra: AppstrateRequestExtra): Promise<Prompt[]>;
+    get(
+      name: string,
+      args: Record<string, string> | undefined,
+      extra: AppstrateRequestExtra,
+    ): Promise<GetPromptResult>;
+  };
+  skills?: {
+    list(extra: AppstrateRequestExtra): Promise<SkillEntry[]>;
+    /** `uri` is the raw request parameter: a missing or empty one is refused here. */
+    get(uri: unknown, extra: AppstrateRequestExtra): Promise<SkillEntry>;
+  };
 }
 
 /**
@@ -239,13 +247,13 @@ export function createMcpSurface(
   for (const tool of tools) {
     validateDescriptor(tool.descriptor);
     if (registry.has(tool.descriptor.name)) {
-      throw new Error(`createMcpServer: duplicate tool registration for '${tool.descriptor.name}'`);
+      throw new Error(`MCP server: duplicate tool registration for '${tool.descriptor.name}'`);
     }
     registry.set(tool.descriptor.name, tool);
   }
 
   if (options.skills && !options.resources) {
-    throw new Error("createMcpServer: the skills extension requires a resource provider");
+    throw new Error("MCP server: the skills extension requires a resource provider");
   }
 
   const capabilities: Record<string, unknown> = { tools: { listChanged: false } };
@@ -281,20 +289,26 @@ export function createMcpSurface(
 
   const { resources, prompts, skills } = options;
   if (resources) {
-    surface.listResources = async (extra) => (await resources.list?.(extra)) ?? [];
-    surface.readResource = async (uri, extra) => resources.read(uri, extra);
+    surface.resources = {
+      list: async (extra) => (await resources.list?.(extra)) ?? [],
+      read: async (uri, extra) => resources.read(uri, extra),
+    };
   }
   if (prompts) {
-    surface.listPrompts = async (extra) => prompts.list(extra);
-    surface.getPrompt = async (name, args, extra) => prompts.get(name, args ?? {}, extra);
+    surface.prompts = {
+      list: async (extra) => prompts.list(extra),
+      get: async (name, args, extra) => prompts.get(name, args ?? {}, extra),
+    };
   }
   if (skills) {
-    surface.listSkills = async (extra) => skills.list(extra);
-    surface.getSkill = async (uri, extra) => {
-      if (typeof uri !== "string" || uri === "") {
-        throw new McpError(ErrorCode.InvalidParams, "skills/get requires a `uri`");
-      }
-      return skills.get(uri, extra);
+    surface.skills = {
+      list: async (extra) => skills.list(extra),
+      get: async (uri, extra) => {
+        if (typeof uri !== "string" || uri === "") {
+          throw new McpError(ErrorCode.InvalidParams, "skills/get requires a `uri`");
+        }
+        return skills.get(uri, extra);
+      },
     };
   }
 

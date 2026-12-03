@@ -27,12 +27,14 @@ browser) and **browser OAuth** (CIMD / DCR, zero manual client registration).
 ## Protocol revisions
 
 The endpoint answers two MCP revisions at the same URL: 2026-07-28 (stateless,
-`server/discover`) and the 2025 `initialize` handshake. A request that carries
-the 2026-07-28 per-request protocol version (in its `_meta` and the
-`MCP-Protocol-Version` header) is answered in that revision, any other in the
-2025 one. On 2026-07-28, `server/discover` and the list results (`tools/list`,
-`prompts/list`, `resources/list`, `skills/list`) carry `ttlMs: 0` and
-`cacheScope: "private"`: the catalog is per caller and nothing announces a
+`server/discover`) and the 2025 `initialize` handshake. Routing is by the
+per-request protocol version: a request that names none is a 2025 request. One
+that claims 2026-07-28 but names an unsupported version is refused (`-32022`),
+as is one with the 2026 `MCP-Protocol-Version` header but no `_meta` envelope
+(`-32602`): a malformed or unsupported 2026-era request is refused, not
+downgraded to 2025. On 2026-07-28, the results that carry cache attributes
+(`server/discover`, the lists, `skills/get`, `resources/read`) carry `ttlMs: 0`
+and `cacheScope: "private"`: the catalog is per caller and nothing announces a
 change, so a client must not reuse or share it. The 2025 results carry no cache
 attributes.
 
@@ -325,8 +327,8 @@ files and once from the server. Both are the same published bytes. Appstrate has
 no setting that hides one of them. In Claude Code, keep one copy by turning the
 server off in `/mcp` (this also removes its tools and agent prompts), or stop
 syncing and rely on the native list. An administrator can turn MCP skills off for
-the organization with the `disableDirectMcpSkills` managed setting. The sync stays for the surfaces MCP skills do not
-cover.
+the organization with the `disableDirectMcpSkills` managed setting. The sync stays
+for the surfaces MCP skills do not cover.
 
 ## The tool surface
 

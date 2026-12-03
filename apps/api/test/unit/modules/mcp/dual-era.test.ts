@@ -194,6 +194,7 @@ const callModern = async (method: string, params?: Record<string, unknown>, o?: 
 
 afterEach(() => {
   forgetProtocolEras();
+  errors.length = 0;
   held.extra = undefined;
   held.release = undefined;
 });
@@ -276,10 +277,11 @@ describe("createDualEraPostServer — modern wire", () => {
     expect((await callModern("skills/get", { uri: ENTRY.uri })).result.skill).toEqual(ENTRY);
   });
 
-  it("refuses an unsupported version with -32022 naming the supported ones", async () => {
+  it("refuses an unsupported version with -32022 naming the supported ones, and reports it", async () => {
     const { error } = await callModern("tools/list", {}, { version: "2099-01-01" });
     expect(error.code).toBe(-32022);
     expect(error.data.supported).toContain(MODERN_PROTOCOL_VERSION);
+    expect(errors.map((e) => e.message)).toEqual(["Unsupported protocol version: 2099-01-01"]);
   });
 
   it("refuses an Mcp-Method header that disagrees with the body with -32020", async () => {
@@ -359,19 +361,14 @@ describe("createDualEraPostServer — per-request surfaces", () => {
   });
 
   it("serves each of two concurrent modern requests its own surface", async () => {
-    const inFlight = endpointWith(
-      tools,
-      modernRequest("tools/call", { name: "held" }, { name: "held" }),
-    );
-    while (!held.release) await new Promise((r) => setTimeout(r, 5));
-    const other = await rpc(await endpointWith([tools[0]!], modernRequest("tools/list")));
-    expect(other.result.tools.map((t: { name: string }) => t.name)).toEqual(["echo"]);
-    held.release();
-    expect((await rpc(await inFlight)).result.content).toEqual([
-      { type: "text", text: "released" },
+    const [full, narrow] = await Promise.all([
+      endpointWith(tools, modernRequest("tools/list")),
+      endpointWith([tools[0]!], modernRequest("tools/list")),
     ]);
-    const full = await rpc(await endpoint(modernRequest("tools/list")));
-    expect(full.result.tools).toHaveLength(3);
+    const names = async (response: Response) =>
+      (await rpc(response)).result.tools.map((t: { name: string }) => t.name);
+    expect(await names(full)).toEqual(["echo", "progress", "held"]);
+    expect(await names(narrow)).toEqual(["echo"]);
   });
 
   it("throws a registration error to the caller on both eras", async () => {

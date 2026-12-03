@@ -15,19 +15,12 @@
  * lets us pass the descriptor through verbatim, which is what `tools/list`
  * carries anyway.
  *
- * What this module exposes:
- *
- * - `AppstrateToolDefinition` — the shape callers use to register tools.
- * - `createMcpServer(tools, info?)` — returns a `Server` with `tools/list`
- *   and `tools/call` handlers wired to the supplied registry.
- * - `createInProcessPair(tools, info?)` — convenience helper that returns a
- *   `Server` and `Client` already connected via `InMemoryTransport`. The
- *   default surface for first-party tools where subprocess overhead is
- *   unjustifiable.
- *
- * What it deliberately does *not* re-export: JSON-RPC envelope types, error
- * codes, transport implementations. Callers depend on the SDK directly for
- * those — duplicating them in this package would just create drift.
+ * The server half: `createMcpSurface` builds the era-neutral handler table
+ * (`surface.ts`), `createMcpServer` binds it to the v1 SDK (the 2025
+ * `initialize` handshake), and `createInProcessPair` connects such a server to
+ * a client over `InMemoryTransport`. The rest of the file re-exports the HTTP
+ * client, the stateless POST helpers and the wire constants shared by the
+ * sidecar, runtime-pi and the platform.
  */
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -97,33 +90,33 @@ export function createMcpServer(
     surface.callTool(request.params.name, request.params.arguments, extra),
   );
 
-  const { listResources, readResource, listPrompts, getPrompt, listSkills, getSkill } = surface;
-  if (listResources && readResource) {
+  const { resources, prompts, skills } = surface;
+  if (resources) {
     server.setRequestHandler(ListResourcesRequestSchema, async (_req, extra) => ({
-      resources: await listResources(extra),
+      resources: await resources.list(extra),
     }));
     server.setRequestHandler(ReadResourceRequestSchema, async (req, extra) =>
-      readResource(req.params.uri, extra),
+      resources.read(req.params.uri, extra),
     );
   }
 
-  if (listSkills && getSkill) {
+  if (skills) {
     // `skills/*` are extension methods the SDK has no request schema for.
     server.fallbackRequestHandler = async (request, extra) => {
-      if (request.method === "skills/list") return { skills: await listSkills(extra) };
+      if (request.method === "skills/list") return { skills: await skills.list(extra) };
       if (request.method === "skills/get") {
-        return { skill: await getSkill(request.params?.uri, extra) };
+        return { skill: await skills.get(request.params?.uri, extra) };
       }
       throw new McpError(ErrorCode.MethodNotFound, "Method not found");
     };
   }
 
-  if (listPrompts && getPrompt) {
+  if (prompts) {
     server.setRequestHandler(ListPromptsRequestSchema, async (_req, extra) => ({
-      prompts: await listPrompts(extra),
+      prompts: await prompts.list(extra),
     }));
     server.setRequestHandler(GetPromptRequestSchema, async (req, extra) =>
-      getPrompt(req.params.name, req.params.arguments, extra),
+      prompts.get(req.params.name, req.params.arguments, extra),
     );
   }
 

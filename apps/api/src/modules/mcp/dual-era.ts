@@ -3,13 +3,21 @@
 
 /**
  * An authenticated MCP endpoint speaking both protocol eras from one surface:
- * 2025 traffic (the `initialize` handshake) on the v1 SDK, exactly as
- * {@link serveAuthenticatedStatelessPost} serves it, and 2026-07-28 traffic on
- * the v2 SDK's `createMcpHandler`. Lives beside its one consumer, so
- * `@appstrate/mcp-transport` (shipped in the runtime image) never depends on
- * the v2 server.
+ * 2026-07-28 traffic on the v2 SDK's `createMcpHandler`, 2025 traffic (the
+ * `initialize` handshake) on the v1 SDK through
+ * {@link serveAuthenticatedStatelessPost}, routed by `isLegacyRequest`.
+ *
+ * The handler's own `legacy: "stateless"` leg builds its transport without a
+ * JSON-response mode, so it would answer every 2025 request over SSE; the v1
+ * leg answers JSON unless the request carries a progress token, and opens an
+ * SSE body with a comment so Bun sends its headers at once. The SDK's leg can
+ * replace it once it offers a JSON answer.
+ *
+ * Lives beside its one consumer, so `@appstrate/mcp-transport` (shipped in the
+ * runtime image) never depends on the v2 server.
  */
 
+import { z } from "zod";
 import {
   createMcpHandler,
   isLegacyRequest,
@@ -22,8 +30,6 @@ import type { Implementation, ServerNotification } from "@modelcontextprotocol/s
 import {
   createMcpServer,
   createMcpSurface,
-  ErrorCode,
-  McpError,
   serveAuthenticatedStatelessPost,
   type AppstrateRequestExtra,
   type AppstrateToolDefinition,
@@ -33,6 +39,8 @@ import {
 
 /** Skills results are per caller and no `list_changed` tells a client to refetch. */
 const SKILLS_CACHE = { ttlMs: 0, cacheScope: "private" } as const;
+const SKILLS_LIST_PARAMS = z.object({});
+const SKILLS_GET_PARAMS = z.object({ uri: z.string() });
 
 function requestExtra(ctx: ServerContext): AppstrateRequestExtra {
   return {
@@ -49,7 +57,7 @@ function createModernServer(
 ): Server {
   const surface = createMcpSurface(tools, options);
   const server = new Server(serverInfo, {
-    // The surface's capabilities are SDK-neutral records of the same wire shape.
+    // The surface types its capabilities on the v1 SDK; the wire shape is the same.
     capabilities: surface.capabilities as ServerCapabilities,
     instructions: surface.instructions,
   });
@@ -62,47 +70,50 @@ function createModernServer(
     surface.callTool(request.params.name, request.params.arguments, requestExtra(ctx)),
   );
 
-  const { listResources, readResource, listPrompts, getPrompt, listSkills, getSkill } = surface;
-  if (listResources && readResource) {
+  const { resources, prompts, skills } = surface;
+  if (resources) {
     server.setRequestHandler("resources/list", async (_request, ctx) => ({
-      resources: await listResources(requestExtra(ctx)),
+      resources: await resources.list(requestExtra(ctx)),
     }));
     server.setRequestHandler("resources/read", async (request, ctx) =>
-      readResource(request.params.uri, requestExtra(ctx)),
+      resources.read(request.params.uri, requestExtra(ctx)),
     );
   }
-  if (listPrompts && getPrompt) {
+  if (prompts) {
     server.setRequestHandler("prompts/list", async (_request, ctx) => ({
-      prompts: await listPrompts(requestExtra(ctx)),
+      prompts: await prompts.list(requestExtra(ctx)),
     }));
     server.setRequestHandler("prompts/get", async (request, ctx) =>
-      getPrompt(request.params.name, request.params.arguments, requestExtra(ctx)),
+      prompts.get(request.params.name, request.params.arguments, requestExtra(ctx)),
     );
   }
-  if (listSkills && getSkill) {
+  if (skills) {
     // The SDK adds the cache fields to spec results only; `skills/*` require them too.
-    server.fallbackRequestHandler = async (request, ctx) => {
-      if (request.method === "skills/list") {
-        return { skills: await listSkills(requestExtra(ctx)), ...SKILLS_CACHE };
-      }
-      if (request.method === "skills/get") {
-        return { skill: await getSkill(request.params?.uri, requestExtra(ctx)), ...SKILLS_CACHE };
-      }
-      throw new McpError(ErrorCode.MethodNotFound, "Method not found");
-    };
+    server.setRequestHandler(
+      "skills/list",
+      { params: SKILLS_LIST_PARAMS },
+      async (_params, ctx) => ({
+        skills: await skills.list(requestExtra(ctx)),
+        ...SKILLS_CACHE,
+      }),
+    );
+    server.setRequestHandler("skills/get", { params: SKILLS_GET_PARAMS }, async (params, ctx) => ({
+      skill: await skills.get(params.uri, requestExtra(ctx)),
+      ...SKILLS_CACHE,
+    }));
   }
 
   return server;
 }
 
 /** One authenticated POST: what the caller may do, and the request with its bytes already read. */
-export interface DualEraPost {
+interface DualEraPost {
   tools: ReadonlyArray<AppstrateToolDefinition>;
   serverInfo: Implementation;
   options: CreateMcpServerOptions;
   request: Request;
   body: ArrayBuffer;
-  /** {@link parseMcpPost} of `body`. */
+  /** `parseMcpPost` of `body`. */
   post: McpPost | null;
 }
 
