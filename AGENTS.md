@@ -335,7 +335,8 @@ loudly.
 (`scripts/lib/drizzle-snapshots.ts`) onward, and none below: drizzle-kit only diffs against the
 newest, and `scripts/check-index-drift.ts` needs the one matching a database's own watermark, so the
 floor is the journal tip of the oldest release with a documented upgrade path. Below it the script
-refuses and sends the operator to that release's checkout. To raise the floor once an upgrade origin
+refuses: that release's own checkout carries the matching snapshot and, when it ships the script, its
+copy of it — a release older than the script has no drift check. To raise the floor once an upgrade origin
 is retired, bump the constant and `git rm` the snapshots under it in the same PR —
 `scripts/test/check-index-drift.test.ts` fails on a snapshot below the floor or a gap above it. The
 `.sql` files and `_journal.json` are never pruned: boot replays the whole chain.

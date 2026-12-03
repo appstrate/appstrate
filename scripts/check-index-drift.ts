@@ -39,8 +39,8 @@
  *
  * Snapshots below `CORE_SNAPSHOT_FLOOR_IDX` are pruned from the tree. A database
  * whose watermark sits below the floor is REFUSED, never diffed against the
- * oldest snapshot kept: the release that database runs carries its own snapshot,
- * and its own copy of this script.
+ * oldest snapshot kept: the release that database runs carries its own snapshot
+ * and, when it ships this script at all, its own copy — older ones have no check.
  *
  * Actual set: every index and every column in `public` EXCEPT those on a table a workspace module
  * owns, read from that module's own drizzle snapshot (`scripts/lib/drizzle-snapshots.ts`), never
@@ -386,9 +386,11 @@ export async function runCheck(input: {
       "release with a documented upgrade path. Diffing against a later snapshot would compare the",
     );
     lines.push(
-      "database to a schema it never had — run this script from the checkout of the release the",
+      "database to a schema it never had. The checkout of the release the database runs carries the",
     );
-    lines.push("database runs: that tree still carries the matching snapshot.");
+    lines.push(
+      "matching snapshot and, when that release ships this script, its copy; older ones have no check.",
+    );
     return { exitCode: 1, lines };
   }
 

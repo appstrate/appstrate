@@ -410,7 +410,10 @@ describe("runCheck — refusals never read as a clean result", () => {
     );
     const report = lines.join(" ");
     expect(report).toContain("from 0040_snapshot.json onward");
-    expect(report).toContain("from the checkout of the release the database runs");
+    expect(report).toContain(
+      "The checkout of the release the database runs carries the matching snapshot and, when " +
+        "that release ships this script, its copy; older ones have no check.",
+    );
   });
 
   it("diffs a database sitting exactly on the retention floor", async () => {
