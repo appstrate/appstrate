@@ -646,7 +646,7 @@ export const oauthClientUpdateBodySchema = {
   additionalProperties: false,
 } as const;
 
-export const setDefaultClientBodySchema = {
+const setDefaultClientBodySchema = {
   type: "object",
   required: ["client_ref"],
   properties: {
