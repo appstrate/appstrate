@@ -11,7 +11,7 @@
  */
 
 import { PendingButton } from "@/components/app-ui/pending-button";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { KeyRound, Link2 } from "lucide-react";
@@ -30,11 +30,13 @@ import {
   useUpdateModelProviderCredential,
   type ModelProviderCredentialInfo,
 } from "../hooks/use-model-provider-credentials";
-import type { ConnectChoice, ModelConfigInfo } from "../lib/model-configs";
+import type { ConnectChoice, MadeConnection, ModelConfigInfo } from "../lib/model-configs";
 import { connectionBody, connectionTestBody, keyUpdateBody } from "../lib/model-configs";
 import { errorMessage } from "../lib/mutation-error";
-import { FormModal } from "./form-modal";
+import { usePairingDismissConfirm } from "../hooks/use-pairing-dismiss-confirm";
+import { FormBody } from "./form-modal";
 import { Modal } from "./modal";
+import { OAuthPairingBody } from "./oauth-pairing-body";
 import { PairingModal } from "./pairing-modal";
 import { TestResultSpan } from "./test-result-span";
 
@@ -50,13 +52,7 @@ export type ConnectionFormTarget =
     }
   | { kind: "edit"; credential: ModelProviderCredentialInfo };
 
-/** A connection just made: a key can list the endpoint's models, a subscription never does. */
-export interface MadeConnection {
-  id: string;
-  authMode: "api_key" | "oauth2";
-}
-
-/** One way to connect, picked. */
+/** One way to connect, picked, or an existing connection. */
 type FormTarget =
   | { kind: "create"; config: Pick<ModelConfigInfo, "id" | "label">; choice: ConnectChoice }
   | { kind: "edit"; credential: ModelProviderCredentialInfo };
@@ -74,29 +70,107 @@ export function CredentialFormModal({
   onConnected?: (connection: MadeConnection) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const [picked, setPicked] = useState<ConnectChoice | null>(() =>
-    target.kind === "create" && target.choices.length === 1 ? (target.choices[0] ?? null) : null,
-  );
-  const connected = onConnected ?? (() => onClose());
+  const [pending, setPending] = useState(false);
+  const dismiss = usePairingDismissConfirm(onClose);
 
-  if (target.kind === "edit") {
-    return <ConnectionForm target={target} onClose={onClose} onConnected={connected} />;
-  }
-  if (!picked) {
+  if (target.kind === "create") {
     return (
-      <Modal
+      <>
+        <Modal
+          onClose={dismiss.requestClose}
+          preventClose={pending}
+          title={t("modelConfigs.connect.title", { label: target.config.label })}
+        >
+          <ConnectSteps
+            config={target.config}
+            choices={target.choices}
+            onConnected={onConnected ?? (() => onClose())}
+            onCancel={onClose}
+            onBusyChange={dismiss.onBusyChange}
+            onPendingChange={setPending}
+          />
+        </Modal>
+        {dismiss.confirmDialog}
+      </>
+    );
+  }
+  if (target.credential.authMode === "oauth2") {
+    // The menu opens this only for a caller holding the connection's `reconnect` action.
+    return (
+      <PairingModal
+        title={t("credentials.form.reconnectTitle", { label: target.credential.label })}
         onClose={onClose}
-        title={t("modelConfigs.connect.title", { label: target.config.label })}
-      >
-        <ConnectMethodBody choices={target.choices} onPick={setPicked} onClose={onClose} />
-      </Modal>
+        providerId={target.credential.providerId ?? ""}
+        target={{ credentialId: target.credential.id }}
+        onConnected={() => onClose()}
+      />
     );
   }
   return (
-    <ConnectionForm
-      target={{ kind: "create", config: target.config, choice: picked }}
+    <Modal
       onClose={onClose}
-      onConnected={connected}
+      preventClose={pending}
+      title={t("credentials.form.editTitle", { label: target.credential.label })}
+    >
+      <ApiKeyBody
+        target={target}
+        onClose={onClose}
+        onConnected={() => onClose()}
+        onPendingChange={setPending}
+      />
+    </Modal>
+  );
+}
+
+/**
+ * A new connection without a frame: the way to connect (asked first when several), then its key
+ * form or its pairing. The frame owns the title (`modelConfigs.connect.title`) and its close: `onBusyChange` is
+ * a pairing in flight (guard the close with `usePairingDismissConfirm`), `onPendingChange` a key
+ * being saved (refuse the close). `onCancel` is the key form's and the method step's Annuler.
+ */
+export function ConnectSteps({
+  config,
+  choices,
+  onConnected,
+  onCancel,
+  onBusyChange,
+  onPendingChange,
+}: {
+  config: Pick<ModelConfigInfo, "id" | "label">;
+  choices: readonly ConnectChoice[];
+  onConnected: (connection: MadeConnection) => void;
+  onCancel: () => void;
+  onBusyChange?: (busy: boolean) => void;
+  onPendingChange?: (pending: boolean) => void;
+}) {
+  const { t } = useTranslation(["settings", "common"]);
+  const [picked, setPicked] = useState<ConnectChoice | null>(() =>
+    choices.length === 1 ? (choices[0] ?? null) : null,
+  );
+
+  if (!picked) {
+    return <ConnectMethodBody choices={choices} onPick={setPicked} onClose={onCancel} />;
+  }
+  if (picked.provider.authMode === "oauth2") {
+    return (
+      <div className="flex flex-col gap-4">
+        <p className="text-muted-foreground text-sm">{payerSentence(t, picked.owner, true)}</p>
+        <OAuthPairingBody
+          key={picked.provider.providerId}
+          providerId={picked.provider.providerId}
+          target={{ ownerType: picked.owner, configId: config.id }}
+          onConnected={(id) => onConnected({ id, authMode: "oauth2" })}
+          onBusyChange={onBusyChange}
+        />
+      </div>
+    );
+  }
+  return (
+    <ApiKeyBody
+      target={{ kind: "create", config, choice: picked }}
+      onClose={onCancel}
+      onConnected={onConnected}
+      onPendingChange={onPendingChange}
     />
   );
 }
@@ -174,48 +248,6 @@ export function ConnectMethodBody({
   );
 }
 
-function ConnectionForm({
-  target,
-  onClose,
-  onConnected,
-}: {
-  target: FormTarget;
-  onClose: () => void;
-  /** A new connection was made (an edit closes instead). */
-  onConnected: (connection: MadeConnection) => void;
-}) {
-  const { t } = useTranslation(["settings", "common"]);
-
-  if (target.kind === "create" && target.choice.provider.authMode === "oauth2") {
-    return (
-      <PairingModal
-        title={t("modelConfigs.connect.title", { label: target.config.label })}
-        onClose={onClose}
-        providerId={target.choice.provider.providerId}
-        target={{ ownerType: target.choice.owner, configId: target.config.id }}
-        onConnected={(id) => onConnected({ id, authMode: "oauth2" })}
-      >
-        <p className="text-muted-foreground text-sm">
-          {payerSentence(t, target.choice.owner, true)}
-        </p>
-      </PairingModal>
-    );
-  }
-  if (target.kind === "edit" && target.credential.authMode === "oauth2") {
-    // The menu opens this only for a caller holding the connection's `reconnect` action.
-    return (
-      <PairingModal
-        title={t("credentials.form.reconnectTitle", { label: target.credential.label })}
-        onClose={onClose}
-        providerId={target.credential.providerId ?? ""}
-        target={{ credentialId: target.credential.id }}
-        onConnected={() => onClose()}
-      />
-    );
-  }
-  return <ApiKeyForm target={target} onClose={onClose} onConnected={onConnected} />;
-}
-
 /** Who pays, and what that connection serves: an organization subscription serves less than its key. */
 function payerSentence(
   t: (key: string) => string,
@@ -226,34 +258,36 @@ function payerSentence(
   return t(subscription ? "modelConfigs.payer.orgSubscription" : "modelConfigs.payer.org");
 }
 
-function ApiKeyForm({
+function ApiKeyBody({
   target,
   onClose,
   onConnected,
+  onPendingChange,
 }: {
   target: FormTarget;
   onClose: () => void;
   onConnected: (connection: MadeConnection) => void;
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const { credential, providerId, configId, title } =
+  const { credential, providerId, configId } =
     target.kind === "edit"
       ? {
           credential: target.credential,
           providerId: target.credential.providerId ?? "",
           configId: target.credential.config_id,
-          title: t("credentials.form.editTitle", { label: target.credential.label }),
         }
       : {
           credential: null,
           providerId: target.choice.provider.providerId,
           configId: target.config.id,
-          title: t("modelConfigs.connect.title", { label: target.config.label }),
         };
 
   const create = useCreateModelProviderCredential({ errorHandledByCaller: true });
   const update = useUpdateModelProviderCredential({ errorHandledByCaller: true });
   const mutation = credential ? update : create;
+  const isPending = mutation.isPending;
+  useEffect(() => onPendingChange?.(isPending), [isPending, onPendingChange]);
 
   const {
     register,
@@ -308,12 +342,11 @@ function ApiKeyForm({
   });
 
   return (
-    <FormModal
+    <FormBody
       onClose={onClose}
-      title={title}
       onSubmit={onSubmit}
       error={mutation.error ? errorMessage(mutation.error) : null}
-      isPending={mutation.isPending}
+      isPending={isPending}
       formProps={{ noValidate: true }}
       secondaryActions={
         <PendingButton
@@ -358,6 +391,6 @@ function ApiKeyForm({
           />
         </div>
       )}
-    </FormModal>
+    </FormBody>
   );
 }

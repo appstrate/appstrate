@@ -150,6 +150,12 @@ export function repairableConnections<
   );
 }
 
+/** A connection just made: a key can list the endpoint's models, a subscription never does. */
+export interface MadeConnection {
+  id: string;
+  authMode: "api_key" | "oauth2";
+}
+
 /** A way to connect a configuration: who owns the connection, and which kind of secret. */
 export interface ConnectChoice {
   owner: "org" | "user";

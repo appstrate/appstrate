@@ -170,18 +170,7 @@ function ChoiceFooter({
   );
 }
 
-/**
- * The models of a configuration. Mounted only while open. `tickNew`: the configuration was just
- * made, its recommended models start ticked.
- */
-export function ModelChoiceDialog({
-  config,
-  keyId = null,
-  tickNew = false,
-  onClose,
-  onSaved,
-  onAdvanced,
-}: {
+interface ModelChoiceBodyProps {
   config: ModelConfigInfo;
   /**
    * A key just connected to this configuration (the add flow's connect step): the listing asks
@@ -189,13 +178,27 @@ export function ModelChoiceDialog({
    */
   keyId?: string | null;
   tickNew?: boolean;
-  /** Cancel, Escape, the close button: nothing was saved. */
+  /** Cancel: nothing was saved. */
   onClose: () => void;
   /** A save went through; absent, `onClose` runs. */
   onSaved?: () => void;
   /** Where a saved model's finer settings open (the model form), by the model's id. */
   onAdvanced?: (modelId: string) => void;
-}) {
+}
+
+/**
+ * The models of a configuration and their footer, frameless: waiting, refused or listed, so a
+ * host that owns the `Modal` needs only the configuration. `tickNew`: the configuration was just
+ * made, its recommended models start ticked.
+ */
+export function ModelChoiceBody({
+  config,
+  keyId = null,
+  tickNew = false,
+  onClose,
+  onSaved,
+  onAdvanced,
+}: ModelChoiceBodyProps) {
   const { t } = useTranslation(["settings", "common"]);
   const registryQuery = useProvidersRegistry();
   const modelsQuery = useModels();
@@ -209,32 +212,41 @@ export function ModelChoiceDialog({
     (c) => c.authMode === "api_key" && !c.needs_reconnection,
   );
 
+  if (error || !registry || !models || !provider || credentialsQuery.isLoading) {
+    return (
+      <>
+        {error ? (
+          <ErrorState error={error} compact />
+        ) : registry && models && !credentialsQuery.isLoading ? (
+          <ErrorState message={t("models.form.providerUnavailable")} compact />
+        ) : (
+          <TextSkeleton lines={4} className="py-2" />
+        )}
+        <ChoiceFooter onClose={onClose} submitDisabled />
+      </>
+    );
+  }
+  return (
+    <ChoiceBody
+      config={config}
+      provider={provider}
+      existing={modelsOfConfig(models, config.id)}
+      discoverKeyId={keyId ?? orgKey?.id ?? null}
+      tickNew={tickNew}
+      onClose={onClose}
+      onSaved={onSaved}
+      onAdvanced={onAdvanced}
+    />
+  );
+}
+
+/** The models of a configuration. Mounted only while open. */
+export function ModelChoiceDialog({ config, onClose, ...body }: ModelChoiceBodyProps) {
+  const { t } = useTranslation("settings");
   return (
     // The configuration's label is known before the lists: the title does not change when they arrive.
     <Modal onClose={onClose} title={t("modelConfigs.choice.title", { label: config.label })}>
-      {error || !registry || !models || !provider || credentialsQuery.isLoading ? (
-        <>
-          {error ? (
-            <ErrorState error={error} compact />
-          ) : registry && models && !credentialsQuery.isLoading ? (
-            <ErrorState message={t("models.form.providerUnavailable")} compact />
-          ) : (
-            <TextSkeleton lines={4} className="py-2" />
-          )}
-          <ChoiceFooter onClose={onClose} submitDisabled />
-        </>
-      ) : (
-        <ChoiceBody
-          config={config}
-          provider={provider}
-          existing={modelsOfConfig(models, config.id)}
-          discoverKeyId={keyId ?? orgKey?.id ?? null}
-          tickNew={tickNew}
-          onClose={onClose}
-          onSaved={onSaved}
-          onAdvanced={onAdvanced}
-        />
-      )}
+      <ModelChoiceBody config={config} onClose={onClose} {...body} />
     </Modal>
   );
 }

@@ -5,7 +5,7 @@
  * l'endpoint » and « Changer qui fournit la connexion ».
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Input } from "@appstrate/ui/components/input";
@@ -24,7 +24,8 @@ import {
 } from "../../lib/model-configs";
 import { errorMessage } from "../../lib/mutation-error";
 import { getProviderById } from "../../lib/provider-registry-helpers";
-import { FormModal } from "../form-modal";
+import { FormBody, FormModal } from "../form-modal";
+import { Modal } from "../modal";
 import { EndpointFields } from "../model-form/endpoint-fields";
 import { ProviderPicker } from "../model-form/provider-picker";
 import { ProvidedByOptions } from "./provided-by-options";
@@ -51,12 +52,43 @@ export function AddModelConfigDialog({
   /** The new configuration: its models are chosen next. */
   onCreated: (config: ModelConfigInfo) => void;
 }) {
+  const { t } = useTranslation("settings");
+  const [pending, setPending] = useState(false);
+  return (
+    <Modal onClose={onClose} preventClose={pending} title={t("modelConfigs.add.title")}>
+      <AddModelConfigBody
+        registry={registry}
+        onClose={onClose}
+        onCreated={onCreated}
+        onPendingChange={setPending}
+      />
+    </Modal>
+  );
+}
+
+/** The add form and its footer, frameless: the host owns the `Modal` and its close guard. */
+export function AddModelConfigBody({
+  registry,
+  onClose,
+  onCreated,
+  onPendingChange,
+}: {
+  registry: readonly ProviderRegistryEntry[];
+  /** Cancel. */
+  onClose: () => void;
+  /** The new configuration: its models are chosen next. */
+  onCreated: (config: ModelConfigInfo) => void;
+  /** The creation is in flight: the frame must not close. */
+  onPendingChange?: (pending: boolean) => void;
+}) {
   const { t } = useTranslation(["settings", "common"]);
   const create = useCreateModelConfig({ errorHandledByCaller: true });
   const [providerId, setProviderId] = useState("");
   const [providedBy, setProvidedBy] = useState<ModelConfigInfo["provided_by"]>("organization");
   const provider = getProviderById(providerId, registry);
   const gateway = provider?.baseUrlOverridable === true;
+  const isPending = create.isPending;
+  useEffect(() => onPendingChange?.(isPending), [isPending, onPendingChange]);
 
   const {
     register,
@@ -89,9 +121,8 @@ export function AddModelConfigDialog({
   });
 
   return (
-    <FormModal
+    <FormBody
       onClose={onClose}
-      title={t("modelConfigs.add.title")}
       onSubmit={onSubmit}
       error={create.error ? errorMessage(create.error) : null}
       isPending={create.isPending}
@@ -130,7 +161,7 @@ export function AddModelConfigDialog({
           <ProvidedByOptions value={providedBy} onValueChange={setProvidedBy} />
         </>
       )}
-    </FormModal>
+    </FormBody>
   );
 }
 
