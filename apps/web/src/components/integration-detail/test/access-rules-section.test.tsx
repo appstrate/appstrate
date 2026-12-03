@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Paramètres › Gestion des connexions: who may create connections is the integration's
+ * Paramètres › Règles de connexion: who may create connections is the integration's
  * `block_user_connections` switch alone (an enforced space default does not lock it), beside the
  * permission sets, the space default and the per-agent exceptions.
  */

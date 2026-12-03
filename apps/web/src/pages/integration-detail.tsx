@@ -626,7 +626,7 @@ export function IntegrationDetailPage() {
           />
         )}
         {/* With one space selected, the account a call naming none uses there; its default and
-            exceptions are set in Paramètres › Gestion des connexions. */}
+            exceptions are set in Paramètres › Règles de connexion. */}
         {!overview && active && detail.auths.length > 0 && (
           <DefaultConnectionLine
             detail={detail}

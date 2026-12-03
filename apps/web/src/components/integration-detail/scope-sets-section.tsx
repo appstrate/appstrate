@@ -22,7 +22,7 @@ import { ScopeSetEditorModal } from "./scope-set-editor";
 import { useScopeSetColumns } from "./scope-set-columns";
 
 /**
- * Paramètres › Gestion des connexions: the organization's permission sets, one table per oauth2
+ * Paramètres › Règles de connexion: the organization's permission sets, one table per oauth2
  * auth with permissions to choose from, for its integration admins. Several such auths name
  * theirs in the heading.
  */

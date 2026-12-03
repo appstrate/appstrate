@@ -9,7 +9,7 @@ import { OrgDefaultSection } from "./org-default-section";
 import { PinManagementSection } from "./pin-management-section";
 
 /**
- * Paramètres › Gestion des connexions: who may create a connection, the permission sets proposed
+ * Paramètres › Règles de connexion: who may create a connection, the permission sets proposed
  * when one is created (`scopeSets`), the space's default and the per-agent exceptions. Set by a
  * configurer.
  *
