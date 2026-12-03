@@ -304,12 +304,15 @@ describe("org-level integration OAuth clients", () => {
       await seedClient({ spaceId: null, clientId: "org-unflagged" });
       await seedClient({ spaceId: spaceA.spaceId, clientId: "space-unchosen" });
       await expect(connectClientId(spaceA)).rejects.toMatchObject({
-        status: 403,
+        status: 409,
         code: "oauth_client_default_missing",
       });
       // The env declares a platform client nobody adopted: no tier of the cascade either.
       seedSystemClient();
-      await expect(connectClientId(spaceA)).rejects.toMatchObject({ status: 403 });
+      await expect(connectClientId(spaceA)).rejects.toMatchObject({
+        status: 409,
+        code: "oauth_client_default_missing",
+      });
     });
 
     it("a space may choose an org client that is not the org default", async () => {

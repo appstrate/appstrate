@@ -1080,12 +1080,12 @@ const CONNECT_LOGIN_502 =
   "A declarative login (`connect.login`) could not complete: the service could not be reached, or answered 429 or 5xx (`login_upstream_unavailable`). A `Retry-After` the service sent is relayed, as the header and as `retry_after`, except on an oauth2 auth, whose token request relays none. On an oauth2 auth, `login_upstream_unavailable` also covers any other 4xx (a 403 is often a firewall refusing the client), an unusable 2xx (no `access_token`, or a `token_type` absent or other than `Bearer`, compared case-insensitively), and an `issuer` whose metadata cannot be read, refused before anything is sent. On an oauth2 auth, an OAuth client its token endpoint refuses is `oauth_client_rejected`. Once an oauth2 token request may have redeemed the grant — a timeout, a 5xx, an unusable 2xx, or any refusal after a successful token request, whatever its status (400, 404, 500 or 502) — the problem carries the extension member `grant_may_be_redeemed: true` and its detail says so; it is absent when the answer was a 4xx or the request was never sent.";
 /** How an oauth2 auth with no usable OAuth client refuses a connect. */
 const NO_USABLE_OAUTH_CLIENT =
-  "the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`, or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden`.";
+  "the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing` (409), or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden`.";
 const CONNECT_LOGIN_403 = `oauth2 declaring \`connect.login\`: ${NO_USABLE_OAUTH_CLIENT}`;
 /** An oauth2 `connect.login` whose chosen OAuth client is gone by the token request, on both connect surfaces. */
 const CONNECT_LOGIN_409 = {
   description:
-    "`identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). An auth with no usable OAuth client is the 403.",
+    "`identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). An auth with no registered OAuth client is the 403; clients registered with none the default here is `oauth_client_default_missing`.",
   content: {
     "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
   },
@@ -2462,7 +2462,7 @@ export const integrationsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description).",
+            "`system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description). `oauth_client_default_missing` without one: the space holds OAuth clients of its own and no default (no choice of its own, no organization default to inherit).",
           content: {
             "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
           },

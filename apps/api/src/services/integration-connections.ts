@@ -1803,12 +1803,10 @@ export function resolveConnectClient(
 
 /** The space holds clients of its own but no default: no choice, and no org default to inherit. */
 function oauthClientDefaultMissing(integrationId: string, authKey: string): ApiError {
-  return new ApiError({
-    status: 403,
-    code: "oauth_client_default_missing",
-    title: "Forbidden",
-    detail: `OAuth clients are registered for '${integrationId}' auth '${authKey}' but none is the default here: an administrator chooses one in the integration's settings.`,
-  });
+  return conflict(
+    "oauth_client_default_missing",
+    `OAuth clients are registered for '${integrationId}' auth '${authKey}' but none is the default here: an administrator chooses one in the integration's settings.`,
+  );
 }
 
 /**

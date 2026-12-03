@@ -354,10 +354,10 @@ describe("which client may be chosen", () => {
     }
   });
 
-  it("without a choice, refuses a space holding clients but no default, with no org default (403)", async () => {
+  it("without a choice, refuses a space holding clients but no default, with no org default (409)", async () => {
     await seedClient({ spaceId: ctx.defaultSpaceId, clientId: "space-own" });
     const res = await post("oauth2", authHeaders(ctx), {});
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe("oauth_client_default_missing");
     // An explicit choice of that client still connects through it.
     const own = (await db.select().from(integrationOauthClients))[0]!.id;
