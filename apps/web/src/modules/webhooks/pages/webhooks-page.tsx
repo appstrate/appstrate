@@ -36,7 +36,7 @@ export function WebhooksPage() {
 
   return (
     <div>
-      <SettingsPageActions actions={[create]} />
+      <SettingsPageActions primary={create} />
 
       <DataTable
         tableId="webhooks"

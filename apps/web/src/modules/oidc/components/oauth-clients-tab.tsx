@@ -61,7 +61,7 @@ export function OAuthClientsTab({ level }: OAuthClientsTabProps) {
               : "settings:oauthClients.introOrg",
           )}
         </p>
-        <SettingsPageActions actions={[create]} />
+        <SettingsPageActions primary={create} />
       </div>
 
       <DataTable

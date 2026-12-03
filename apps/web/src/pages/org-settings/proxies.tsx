@@ -79,7 +79,7 @@ export function OrgSettingsProxiesPage() {
       {/* The page's own action, in the treatment every list bar uses: a white
           surface, not a filled blue. A screen whose table now looks like every
           other table cannot keep the one button that does not. */}
-      <SettingsPageActions actions={[create]} />
+      <SettingsPageActions primary={create} />
 
       <DataTable
         tableId="proxies"

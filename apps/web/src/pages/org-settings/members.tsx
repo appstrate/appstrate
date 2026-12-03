@@ -141,7 +141,7 @@ export function OrgSettingsMembersPage() {
 
   return (
     <>
-      <SettingsPageActions actions={[inviteAction]} />
+      <SettingsPageActions primary={inviteAction} />
 
       {/* The invitation is one form wherever it is made: the org role, then the
           spaces it opens and the role in each — which is what a guest needs,

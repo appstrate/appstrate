@@ -190,7 +190,7 @@ function SpaceMembersTable({ spaceId }: { spaceId: string }) {
 
   return (
     <>
-      <SettingsPageActions actions={[add, viewAs]} />
+      <SettingsPageActions primary={add} actions={[viewAs]} />
 
       <p className="text-muted-foreground mb-6 max-w-2xl text-sm leading-relaxed">
         {t("spaceMembers.accessHint")}

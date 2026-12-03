@@ -159,7 +159,7 @@ function pageFor(
 describe("invite-only space member access", () => {
   it("opens the add action but disables member fetching and hides previously cached rows", () => {
     const result = pageFor(["space-members:invite"]);
-    expect(result.html).toContain("data-page-actions-trigger");
+    expect(result.html).toContain('data-page-action="add"');
     expect(result.queryEnabled).toBe(false);
     expect(result.html).not.toContain("Private cached member");
     expect(result.html).not.toContain("private@example.com");
@@ -168,7 +168,7 @@ describe("invite-only space member access", () => {
 
   it("does not block the invite action behind a member loading or empty state", () => {
     const result = pageFor(["space-members:invite"], false);
-    expect(result.html).toContain("data-page-actions-trigger");
+    expect(result.html).toContain('data-page-action="add"');
     expect(result.queryEnabled).toBe(false);
     expect(result.html).not.toContain("<table");
   });
@@ -178,7 +178,7 @@ describe("invite-only space member access", () => {
     expect(result.html).toContain("Private cached member");
     expect(result.html).toContain("Attribué");
     expect(result.queryEnabled).toBe(true);
-    expect(result.html).not.toContain("data-page-actions-trigger");
+    expect(result.html).not.toContain('data-page-action="add"');
   });
 
   it("does not mount the member page in a personal space, whatever its owner holds", () => {
@@ -196,7 +196,7 @@ describe("invite-only space member access", () => {
 
   it("refuses a caller holding neither permission before mounting the member page", () => {
     const result = pageFor([], false);
-    expect(result.html).not.toContain("data-page-actions-trigger");
+    expect(result.html).not.toContain('data-page-action="add"');
     expect(result.html).not.toContain("Private cached member");
     expect(result.queryEnabled).toBeUndefined();
   });

@@ -88,7 +88,7 @@ export function OrgSettingsSpacesPage() {
 
   return (
     <>
-      <SettingsPageActions actions={[create]} />
+      <SettingsPageActions primary={create} />
 
       <DataTable
         tableId="spaces"

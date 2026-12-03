@@ -119,6 +119,7 @@ describe("end-users settings", () => {
     const html = renderAs(<EndUsersPage />, { permissions: ["end-users:read"] });
     expect(html).toContain("Rechercher");
     expect(html).not.toContain(ACTIONS_TRIGGER);
+    expect(html).not.toContain('data-page-action="create"');
     expect(html).not.toContain("Nouvel utilisateur final");
   });
 
@@ -126,7 +127,7 @@ describe("end-users settings", () => {
     const html = renderAs(<EndUsersPage />, {
       permissions: ["end-users:read", "end-users:write"],
     });
-    expect(html).toContain(ACTIONS_TRIGGER);
+    expect(html).toContain('data-page-action="create"');
   });
 });
 

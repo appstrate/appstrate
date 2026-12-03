@@ -157,7 +157,7 @@ export function OrgSettingsModelsPage() {
 
   return (
     <>
-      <SettingsPageActions actions={[addConfig]} />
+      <SettingsPageActions primary={addConfig} />
 
       {error ? (
         <ErrorState error={error} />

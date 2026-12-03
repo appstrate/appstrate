@@ -95,7 +95,7 @@ function EndUsersPageContent() {
   // `end-users:write`, deleting `end-users:delete` (the row menu checks it).
   return (
     <div>
-      <SettingsPageActions actions={[create]} />
+      <SettingsPageActions primary={create} />
 
       <ListToolbar
         search={{

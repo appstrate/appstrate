@@ -64,8 +64,8 @@ export function ApiKeysPage() {
   return (
     <div>
       <SettingsPageActions
+        primary={create}
         actions={[
-          create,
           {
             id: "api-docs",
             icon: ExternalLink,
