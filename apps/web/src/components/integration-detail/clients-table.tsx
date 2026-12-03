@@ -25,7 +25,7 @@ import { DataTable } from "../data-table";
 import { EmptyState } from "../page-states";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
-import { useWorkingSpaceWording } from "../../hooks/use-overview-mode";
+import { useOverviewMode, useWorkingSpaceWording } from "../../hooks/use-overview-mode";
 import { SettingsGroup } from "../settings/setting-row";
 import { DefaultClientField, type DefaultClientOption } from "./default-client-field";
 import { clientDeeds, useIntegrationClientColumns } from "./integration-columns";
@@ -371,6 +371,8 @@ export function ClientsTable({
 }) {
   const { t } = useTranslation("settings");
   const spaceWording = useWorkingSpaceWording("settings");
+  // A space's own setting is set from inside that space, never from « Tous les espaces ».
+  const { on: overview } = useOverviewMode();
   const { can } = usePermissions();
   const canConfigure = can("integrations:configure");
   // An auto-provisioned auth has no org list to manage (no client an admin registers or chooses
@@ -510,7 +512,7 @@ export function ClientsTable({
       </div>
 
       {/* The two defaults, above the table they are chosen from. */}
-      {loading && (
+      {loading && (!overview || canManageOrg) && (
         <div
           className="mb-4 flex flex-col gap-2"
           data-testid={`oauth-client-defaults-loading-${authKey}`}
@@ -519,7 +521,7 @@ export function ClientsTable({
           <Skeleton className="h-10 w-full max-w-md" />
         </div>
       )}
-      {!loading && !autoProvisioned && spaceChoices.length > 0 && (
+      {!loading && !overview && !autoProvisioned && spaceChoices.length > 0 && (
         <div className="mb-4" data-testid={`oauth-client-space-default-${authKey}`}>
           <DefaultClientField
             label={t("integration.clients.spaceDefault.label")}
