@@ -5,6 +5,7 @@ import { BASE_ERROR_CODES, betterAuth, getCurrentAdapter } from "better-auth";
 import { APIError, createAuthMiddleware, getOAuthState, isAPIError } from "better-auth/api";
 import type { GenericEndpointContext } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import type { MicrosoftEntraIDProfile, MicrosoftOptions } from "better-auth/social-providers";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { createTransport, type Transporter } from "nodemailer";
 import { and, eq, gt } from "drizzle-orm";
@@ -19,7 +20,7 @@ import type { BeforeSignupContext, AfterSignupContext } from "@appstrate/core/mo
 import { db } from "./client.ts";
 import * as schema from "./schema/index.ts";
 import { profiles, orgInvitations, user } from "./schema/index.ts";
-import { getEnv } from "@appstrate/env";
+import { envSocialProviders, getEnv } from "@appstrate/env";
 import {
   evaluateSignupPolicy,
   evaluateUnprivilegedSignup,
@@ -704,6 +705,69 @@ function buildBasePlugins(env: ReturnType<typeof getEnv>, smtpTransport: Transpo
   ];
 }
 
+/** Microsoft's fixed tenant of personal accounts (Better Auth does not export it). */
+const MICROSOFT_CONSUMER_TENANT_ID = "9188040d-6c67-4c5b-b112-36a304b66dad";
+
+/** Whether `MICROSOFT_TENANT_ID` admits an account of tenant `tid`. */
+function microsoftTenantAdmits(tenant: string, tid: string): boolean {
+  if (tenant === "common") return true;
+  if (tenant === "organizations") return tid !== MICROSOFT_CONSUMER_TENANT_ID;
+  if (tenant === "consumers") return tid === MICROSOFT_CONSUMER_TENANT_ID;
+  return tid === tenant.toLowerCase();
+}
+
+/**
+ * The tenant first. In the redirect flow Better Auth decodes the id_token and
+ * checks neither its issuer nor its tenant: its `verifyClaims` serves only
+ * the id_token sign-in door, closed here. So this rule does: the issuer must
+ * name the token's own tenant, and `MICROSOFT_TENANT_ID` must admit that
+ * tenant. The signature is not checked, because the token comes straight
+ * from Microsoft's token endpoint over TLS (OIDC Core §3.1.3.7, step 6).
+ *
+ * Then the address. An Entra tenant admin can put ANY address in a user's
+ * `email` claim, a domain the tenant does not own included ("nOAuth").
+ * Microsoft's answer is `xms_edov` (email domain owner verified), an optional
+ * ID-token claim the app registration must request. It vouches for a member
+ * of the tenant only, so a guest (`idp` names another issuer) is refused
+ * whatever `xms_edov` says. A personal account gets it too, as the string "1"
+ * where a work account gets `true` (Better Auth types it boolean).
+ *
+ * A refused identity carries no email and stays unverified: Better Auth stops
+ * a sign-in at `email_not_found` before creating or linking any user, and
+ * refuses a link from the preferences because Microsoft is not one of
+ * `accountLinking.trustedProviders`. Adding it there would let a refused
+ * identity be linked.
+ */
+function microsoftProfileRule(tenant: string) {
+  return (
+    profile: MicrosoftEntraIDProfile,
+  ): { emailVerified: true } | { email: undefined; emailVerified: false } => {
+    const { tid } = profile;
+    const tenantAdmitted =
+      typeof tid === "string" &&
+      profile.iss === `https://login.microsoftonline.com/${tid}/v2.0` &&
+      microsoftTenantAdmits(tenant, tid);
+    // `idp` is absent for a member, or names the tenant itself, in its v1 or
+    // v2 issuer form.
+    const member =
+      !profile.idp ||
+      profile.idp === `https://sts.windows.net/${tid}/` ||
+      profile.idp === `https://login.microsoftonline.com/${tid}/v2.0`;
+    const xmsEdov: unknown = profile.xms_edov;
+    const verified = xmsEdov === true || xmsEdov === "1";
+    if (tenantAdmitted && member && verified) return { emailVerified: true };
+    logger.warn("auth: Microsoft sign-in refused", {
+      tenantId: tid,
+      reason: !tenantAdmitted
+        ? "tenant_not_admitted"
+        : !member
+          ? "guest_account"
+          : "email_domain_not_verified",
+    });
+    return { email: undefined, emailVerified: false };
+  };
+}
+
 // ─── Auth — lazy factory ──────────────────────────────────
 //
 // The Better Auth instance is constructed lazily by `createAuth()` during
@@ -735,9 +799,8 @@ function buildAuth(options: CreateAuthOptions) {
           auth: { user: env.SMTP_USER, pass: env.SMTP_PASS },
         })
     : null;
-  const googleEnvEnabled = !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
-  const githubEnvEnabled = !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
-  // Both providers are ALWAYS registered on BA so per-space credentials
+  const envSocial = envSocialProviders(env);
+  // Google and GitHub are ALWAYS registered on BA so per-space credentials
   // injected via `enterSocialOverride()` (OIDC module plugin, see
   // `apps/api/src/modules/oidc/services/ba-social-override-plugin.ts`) have a
   // live provider factory to flow through — even when the env vars are
@@ -750,14 +813,12 @@ function buildAuth(options: CreateAuthOptions) {
   // env-configured providers only: per-space social applies exclusively to
   // `level=space` OIDC clients, which have their own auth surface —
   // the instance-wide account linking flag is an env concern.
-  const anySocialEnabled = googleEnvEnabled || githubEnvEnabled;
-  const socialProviders: Record<
-    string,
-    {
-      clientId: string;
-      clientSecret: string;
-    }
-  > = {
+  const anySocialEnabled = Object.values(envSocial).some(Boolean);
+  const socialProviders: {
+    google: { clientId: string; clientSecret: string };
+    github: { clientId: string; clientSecret: string };
+    microsoft?: MicrosoftOptions;
+  } = {
     google: {
       get clientId() {
         return getSocialOverride()?.google?.clientId ?? env.GOOGLE_CLIENT_ID ?? "";
@@ -774,6 +835,28 @@ function buildAuth(options: CreateAuthOptions) {
         return getSocialOverride()?.github?.clientSecret ?? env.GITHUB_CLIENT_SECRET ?? "";
       },
     },
+    // Instance-level only: no per-space override, so it is registered only
+    // when configured.
+    ...(envSocial.microsoft && {
+      microsoft: {
+        clientId: env.MICROSOFT_CLIENT_ID!,
+        clientSecret: env.MICROSOFT_CLIENT_SECRET!,
+        tenantId: env.MICROSOFT_TENANT_ID,
+        // Sign-in only: the SPA asks for no Graph access (`User.Read`) and no
+        // refresh token (`offline_access`); a request naming `scopes` still
+        // adds them, Better Auth appends those. The photo would land in
+        // `user.image` as a base64 data URL.
+        disableDefaultScope: true,
+        scope: ["openid", "profile", "email"],
+        disableProfilePhoto: true,
+        // Let the user pick the account: without it Microsoft silently reuses
+        // whichever account the browser is already signed in with.
+        prompt: "select_account",
+        // The SPA uses the redirect flow only: no client-supplied id_token door.
+        disableIdTokenSignIn: true,
+        mapProfileToUser: microsoftProfileRule(env.MICROSOFT_TENANT_ID),
+      },
+    }),
   };
   const basePlugins = buildBasePlugins(env, smtpTransport);
   const notifyPasswordChanged = async (account: { id: string; email: string }): Promise<void> => {

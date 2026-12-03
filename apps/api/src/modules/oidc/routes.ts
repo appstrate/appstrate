@@ -110,7 +110,7 @@ import {
   resolveOrCreateEndUser,
   loadSpaceById,
 } from "./services/enduser-mapping.ts";
-import { getEnv } from "@appstrate/env";
+import { envSocialProviders, getEnv, type SocialProviderFlags } from "@appstrate/env";
 import { renderLoginPage } from "./pages/login.ts";
 import { renderRegisterPage } from "./pages/register.ts";
 import { renderMagicLinkPage } from "./pages/magic-link.ts";
@@ -257,7 +257,7 @@ interface PageContext {
   client: OAuthClientRecord;
   branding: Awaited<ReturnType<typeof resolveBrandingForClient>>;
   csrfToken: string;
-  features: { smtp: boolean; socialGoogle: boolean; socialGithub: boolean };
+  features: { smtp: boolean };
   smtp: ResolvedSmtpConfig | null;
   /**
    * Per-client social-provider availability, passed verbatim to
@@ -265,9 +265,10 @@ interface PageContext {
    * clients, reflects `space_social_providers` rows — buttons appear
    * only when the tenant has configured creds for that provider. For
    * `level=org` / `level=instance`, reflects env presence — those flows
-   * authenticate against the platform's own shared OAuth App.
+   * authenticate against the platform's own shared OAuth App. Microsoft is
+   * platform-level only (env pair): `level=space` clients never get it.
    */
-  socialProviders: { google: boolean; github: boolean };
+  socialProviders: SocialProviderFlags;
 }
 
 /**
@@ -335,8 +336,7 @@ async function loadPageContext(
   // disabled for this flow; a space-level client does NOT fall through to the
   // instance transport.
   let smtp: Awaited<ReturnType<typeof resolveSmtpForClient>>;
-  let socialGoogle: boolean;
-  let socialGithub: boolean;
+  let socialProviders: PageContext["socialProviders"];
   try {
     smtp = await resolveSmtpForClient(record);
     // Space clients read their own provider rows; org/instance ones the platform's env pair.
@@ -345,12 +345,9 @@ async function loadPageContext(
         resolveSocialProviderForClient(record, "google"),
         resolveSocialProviderForClient(record, "github"),
       ]);
-      socialGoogle = !!g;
-      socialGithub = !!gh;
+      socialProviders = { google: !!g, github: !!gh, microsoft: false };
     } else {
-      const env = getEnv();
-      socialGoogle = !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
-      socialGithub = !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
+      socialProviders = envSocialProviders(getEnv());
     }
   } catch (err) {
     // A browser page, not a JSON client: the 503 of a key missing from the keyring as a page.
@@ -373,9 +370,9 @@ async function loadPageContext(
       client: record,
       branding: await resolveBrandingForClient(record),
       csrfToken: issueCsrfToken(c),
-      features: { smtp: !!smtp, socialGoogle, socialGithub },
+      features: { smtp: !!smtp },
       smtp,
-      socialProviders: { google: socialGoogle, github: socialGithub },
+      socialProviders,
     },
   };
 }
@@ -453,7 +450,7 @@ function mapLoginErrorCode(code: string): string {
     case "new_user_signup_disabled":
       return "Aucun compte n'existe pour cette adresse email. Créez un compte ou utilisez un autre fournisseur de connexion.";
     case "email_not_found":
-      return "Le fournisseur n'a pas retourné d'adresse email. Veuillez réessayer avec un autre compte.";
+      return "Le fournisseur n'a pas fourni d'adresse email vérifiée. Veuillez réessayer avec un autre compte.";
     case "account_already_linked_to_different_user":
       return "Ce compte est déjà lié à un autre utilisateur.";
     case "unable_to_link_account":

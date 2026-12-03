@@ -10,6 +10,7 @@ import { EMAIL_CHANGE_CALLBACK_URL, emailWasChanged } from "../lib/auth-flow";
 import { clearSession } from "../lib/clear-session";
 import { readSession, rememberSignedIn, sessionExpected } from "../lib/session-read";
 import { registerSessionCheck } from "../lib/stale-authority";
+import type { InstanceSocialProviderId } from "../lib/social-providers";
 import i18n from "../i18n";
 
 async function fetchProfile(): Promise<AuthProfile | null> {
@@ -191,7 +192,7 @@ export function useAuth() {
   }, []);
 
   const signInWithSocial = useCallback(
-    async (provider: "google" | "github", callbackURL?: string) => {
+    async (provider: InstanceSocialProviderId, callbackURL?: string) => {
       rememberSignedIn(true);
       await authClient.signIn.social({
         provider,
@@ -201,16 +202,12 @@ export function useAuth() {
     [],
   );
 
-  const linkSocial = useCallback(async (provider: "google" | "github") => {
+  const linkSocial = useCallback(async (provider: InstanceSocialProviderId) => {
     await authClient.linkSocial({
       provider,
       callbackURL: "/preferences",
     });
   }, []);
-
-  const linkGoogle = useCallback(() => linkSocial("google"), [linkSocial]);
-
-  const linkGithub = useCallback(() => linkSocial("github"), [linkSocial]);
 
   /**
    * Unlink ONE account by the `id` of its `listAccounts()` row (Better Auth's primary key). The
@@ -290,8 +287,6 @@ export function useAuth() {
     updatePassword,
     signInWithSocial,
     linkSocial,
-    linkGoogle,
-    linkGithub,
     unlinkAccount,
     resendVerificationEmail,
     requestPasswordReset,

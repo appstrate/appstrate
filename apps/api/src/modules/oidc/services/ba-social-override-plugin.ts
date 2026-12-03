@@ -30,12 +30,10 @@
  *
  * No-op when the pending-client cookie is missing, the referenced client is
  * not `level=space`, or no per-space creds are configured. In that last
- * case the getters fall through to env — which, for a space-level client
- * that hasn't configured the provider, will be empty. The provider factory's
- * own `CLIENT_ID_AND_SECRET_REQUIRED` guard then rejects the request — but
- * that path should never execute because the login page's feature-flag
- * gating (`features.socialGoogle` / `features.socialGithub`) prevents the
- * button from being rendered in the first place.
+ * case the getters fall through to the instance's env credentials, and a
+ * provider registered only at instance level (Microsoft) is never
+ * overridden: a space-level client's pages offer neither, but a direct
+ * `POST /sign-in/social` naming one still runs on the instance's OAuth App.
  */
 
 import { APIError, createAuthMiddleware } from "better-auth/api";
