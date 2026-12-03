@@ -51,7 +51,10 @@ import {
   announceRequestedScopes,
 } from "./credential-reconnection.ts";
 import { issuerOfClientMetadataDocumentRef } from "../lib/integration-client-metadata.ts";
-import { resolveSystemClientForAuth } from "./integration-client-registry.ts";
+import {
+  listSystemIntegrationClientsFor,
+  resolveSystemClientForAuth,
+} from "./integration-client-registry.ts";
 import { isActiveHere, placementVia, type PlacementVia } from "./package-activation.ts";
 import {
   listOfferedToSpaceOrg,
@@ -1605,7 +1608,7 @@ function assertConnectClientUsable(client: IntegrationOAuthClientWithSecret): vo
   if (client.systemClientUnavailable) {
     throw conflict(
       "system_client_unavailable",
-      `OAuth client '${client.id}' for '${client.integration_package_id}' auth '${client.auth_key}' uses the platform's client '${client.system_client_ref}', which this deployment no longer provides. An administrator removes this client and registers another.`,
+      `OAuth client '${client.id}' for '${client.integration_package_id}' auth '${client.auth_key}' uses the platform's client '${client.system_client_ref}', which this deployment no longer provides. An administrator chooses another default client (PUT .../default-client), and the connections it minted reconnect through that one; deleting it deletes them.`,
     );
   }
   if (client.secretKeyUnavailable) {
@@ -1748,9 +1751,26 @@ export function resolveConnectClient(
   }
 
   // `ensureIntegrationOAuthClient` throws when it provisions no client for an auto-provisioned auth.
-  throw forbidden(
-    `Administrator must register OAuth client credentials for '${integrationId}' auth '${authKey}' before connection`,
-  );
+  throw oauthClientNotRegistered(integrationId, authKey);
+}
+
+/**
+ * No client to connect with. A platform client is never used until adopted (#2509), so when the
+ * deployment offers one the refusal names it as the remedy; 403, a refusal no retry changes.
+ */
+function oauthClientNotRegistered(integrationId: string, authKey: string): ApiError {
+  const offered = listSystemIntegrationClientsFor(integrationId, authKey).map((def) => def.id);
+  const remedy =
+    offered.length > 0
+      ? ` (its own, or by adopting the platform client ${offered.map((id) => `'${id}'`).join(" or ")}: POST .../auths/${authKey}/oauth-clients with system_client_ref)`
+      : "";
+  return new ApiError({
+    status: 403,
+    code: "oauth_client_not_registered",
+    title: "Forbidden",
+    detail: `Administrator must register OAuth client credentials for '${integrationId}' auth '${authKey}' before connection${remedy}`,
+    extensions: { system_client_refs: offered },
+  });
 }
 
 /**
