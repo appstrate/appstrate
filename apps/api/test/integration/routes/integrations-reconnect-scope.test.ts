@@ -12,12 +12,7 @@ import type { Hono } from "hono";
 import type { AppstrateModule, AuthResolution } from "@appstrate/core/module";
 import type { AppEnv } from "../../../src/types/index.ts";
 import { eq } from "drizzle-orm";
-import {
-  integrationConnections,
-  integrationOauthClients,
-  integrationSpaceDefaultClients,
-  packages,
-} from "@appstrate/db/schema";
+import { integrationConnections, integrationOauthClients, packages } from "@appstrate/db/schema";
 import type {
   IntegrationAuthStatus,
   IntegrationConnection,
@@ -28,7 +23,12 @@ import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
-import { seedApiKey, seedPackage, seedSpacePackage } from "../../helpers/seed.ts";
+import {
+  seedApiKey,
+  seedPackage,
+  seedSpaceClientChoice,
+  seedSpacePackage,
+} from "../../helpers/seed.ts";
 import {
   httpHeaderDelivery,
   localIntegrationManifest,
@@ -449,13 +449,7 @@ describe("an org-scoped row reconnects through an org client", () => {
         clientSecretEncrypted: encryptCredentials({ client_secret: "s" }),
       })
       .returning({ id: integrationOauthClients.id });
-    await db.insert(integrationSpaceDefaultClients).values({
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      integrationId: INTEGRATION,
-      authKey: "google",
-      clientId: row!.id,
-    });
+    await seedSpaceClientChoice(ctx.defaultSpaceId, INTEGRATION, "google", row!.id);
     return row!.id;
   }
 

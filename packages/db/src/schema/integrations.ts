@@ -306,7 +306,7 @@ export const integrationConnectionShares = pgTable(
  * (BYO-app) or ADOPTS a client the deployment ships (`system_client_ref`), in
  * which case it holds none. `is_default` flags the ORG default only, at most one per
  * `(org, integration, auth)`; a space's own choice lives in
- * {@link integrationSpaceDefaultClients}. The service keeps a space row's `org_id`
+ * `space_packages.oauth_client_defaults`. The service keeps a space row's `org_id`
  * equal to its space's org.
  */
 export const integrationOauthClients = pgTable(
@@ -450,50 +450,5 @@ export const integrationOauthClients = pgTable(
       table.integrationId,
       table.authKey,
     ),
-  ],
-);
-
-/**
- * The OAuth client a space chose as its default for `(integration, auth)`: one of its own
- * clients or one of its org's. A space with no row inherits the org default. Deleting the
- * chosen client deletes the row, which returns the space to inheriting.
- */
-export const integrationSpaceDefaultClients = pgTable(
-  "integration_space_default_clients",
-  {
-    orgId: uuid("org_id").notNull(),
-    spaceId: text("space_id").notNull(),
-    integrationId: text("integration_package_id").notNull(),
-    authKey: text("auth_key").notNull(),
-    clientId: uuid("client_id").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-  },
-  (table) => [
-    primaryKey({
-      name: "integration_space_default_clients_pk",
-      columns: [table.spaceId, table.integrationId, table.authKey],
-    }),
-    index("idx_isdc_client").on(table.clientId),
-    foreignKey({
-      name: "isdc_org_fk",
-      columns: [table.orgId],
-      foreignColumns: [organizations.id],
-    }).onDelete("cascade"),
-    foreignKey({
-      name: "isdc_space_fk",
-      columns: [table.spaceId],
-      foreignColumns: [spaces.id],
-    }).onDelete("cascade"),
-    foreignKey({
-      name: "isdc_package_fk",
-      columns: [table.integrationId],
-      foreignColumns: [packages.id],
-    }).onDelete("cascade"),
-    foreignKey({
-      name: "isdc_client_fk",
-      columns: [table.clientId],
-      foreignColumns: [integrationOauthClients.id],
-    }).onDelete("cascade"),
   ],
 );

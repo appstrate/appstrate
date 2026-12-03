@@ -26,14 +26,9 @@ import {
   orgOnlyHeaders,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedOrgOffer, seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { seedOrgOffer, seedPackage, seedSpace, spaceClientChoice } from "../../helpers/seed.ts";
 import { expectProblem } from "../../helpers/assertions.ts";
-import {
-  auditEvents,
-  integrationConnections,
-  integrationOauthClients,
-  integrationSpaceDefaultClients,
-} from "@appstrate/db/schema";
+import { auditEvents, integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import {
   initSystemIntegrations,
@@ -209,11 +204,7 @@ describe("platform OAuth client adoption", () => {
           isDefault: tier === "org",
         });
         if (tier === "space") {
-          const [choice] = await db
-            .select()
-            .from(integrationSpaceDefaultClients)
-            .where(eq(integrationSpaceDefaultClients.spaceId, ctx.defaultSpaceId));
-          expect(choice?.clientId).toBe(body.id);
+          expect(await spaceClientChoice(ctx.defaultSpaceId, GMAIL, "google")).toBe(body.id);
         }
 
         const listed = await list("space");
@@ -263,11 +254,7 @@ describe("platform OAuth client adoption", () => {
     it("a second adoption in a space does not replace the space's choice", async () => {
       const first = await adopt("space", SYS);
       await adopt("space", SYS_2);
-      const choices = await db
-        .select()
-        .from(integrationSpaceDefaultClients)
-        .where(eq(integrationSpaceDefaultClients.spaceId, ctx.defaultSpaceId));
-      expect(choices.map((c) => c.clientId)).toEqual([first]);
+      expect(await spaceClientChoice(ctx.defaultSpaceId, GMAIL, "google")).toBe(first);
     });
   });
 

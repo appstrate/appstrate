@@ -3,9 +3,9 @@
 /** Script `0065` against the test database: implicit OAuth client defaults become explicit. */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { integrationOauthClients, integrationSpaceDefaultClients } from "@appstrate/db/schema";
+import { integrationOauthClients, spacePackages } from "@appstrate/db/schema";
 import { runExplicitOAuthClientDefaults } from "../migration/0065-explicit-oauth-client-defaults.ts";
 import {
   assertNoPendingDataScripts,
@@ -13,9 +13,15 @@ import {
 } from "../../apps/api/src/lib/boot-guards/pending-data-scripts.ts";
 import { truncateAll } from "../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../apps/api/test/helpers/auth.ts";
-import { seedPackage, seedSpace } from "../../apps/api/test/helpers/seed.ts";
+import {
+  seedPackage,
+  seedSpace,
+  seedOrgOffer,
+  seedSpaceClientChoice,
+  seedSpacePackage,
+} from "../../apps/api/test/helpers/seed.ts";
 
-const ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.after === "0124")!;
+const ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.after === "0125")!;
 const INTEGRATION = "@mig0065/service";
 const lines: string[] = [];
 const run = (apply: boolean) =>
@@ -29,17 +35,27 @@ const pending = async () => {
 };
 const choices = async () =>
   new Map(
-    (await db.select().from(integrationSpaceDefaultClients)).map((r) => [
-      `${r.spaceId}|${r.authKey}`,
-      r.clientId,
-    ]),
+    (await db.select().from(spacePackages)).flatMap((r) =>
+      Object.entries(r.oauthClientDefaults).map(([authKey, clientId]) => [
+        `${r.spaceId}|${authKey}`,
+        clientId,
+      ]),
+    ),
   );
+const placementOf = async (spaceId: string) =>
+  (
+    await db
+      .select()
+      .from(spacePackages)
+      .where(and(eq(spacePackages.spaceId, spaceId), eq(spacePackages.packageId, INTEGRATION)))
+  )[0];
 const rowOf = async (id: string) =>
   (await db.select().from(integrationOauthClients).where(eq(integrationOauthClients.id, id)))[0]!;
 
 describe("0065 — OAuth client defaults become explicit", () => {
   let ctx: TestContext;
   let spaceB: string;
+  let spaceC: string;
   let clock = 0;
 
   const seed = async (opts: {
@@ -76,7 +92,10 @@ describe("0065 — OAuth client defaults become explicit", () => {
     clock = 0;
     ctx = await createTestContext({ orgSlug: "mig0065" });
     spaceB = (await seedSpace({ orgId: ctx.orgId, name: "B" })).id;
+    spaceC = (await seedSpace({ orgId: ctx.orgId, name: "C" })).id;
+    // Homed in A (placed there without a row), shared into B (a row), placed nowhere in C.
     await seedPackage({ id: INTEGRATION, orgId: ctx.orgId, type: "integration", source: "local" });
+    await seedSpacePackage(spaceB, INTEGRATION, { enabled: true });
     const A = ctx.defaultSpaceId;
 
     // a: a flagged space row (not the oldest) beside an org flag → choice = the flagged row.
@@ -96,6 +115,8 @@ describe("0065 — OAuth client defaults become explicit", () => {
     await seed({ spaceId: null, authKey: "orgfallback" });
     // Another space, own manual client, org tier with no clients at all.
     ids.otherSpace = await seed({ spaceId: spaceB, authKey: "solo" });
+    // A space the integration is not placed in: its choice cannot be written.
+    ids.unplaced = await seed({ spaceId: spaceC, authKey: "solo", isDefault: true });
   });
 
   it("a dry run writes nothing", async () => {
@@ -106,12 +127,13 @@ describe("0065 — OAuth client defaults become explicit", () => {
     expect(dry.flaggedSpaceChoices).toHaveLength(1);
     expect((await choices()).size).toBe(0);
     expect((await rowOf(ids.flagged!)).isDefault).toBe(true);
+    expect(await placementOf(ctx.defaultSpaceId)).toBeUndefined();
     expect(await pending()).toBe(before);
   });
 
   it("--apply preserves the effective defaults the old rules gave", async () => {
     const A = ctx.defaultSpaceId;
-    await run(true);
+    const result = await run(true);
     expect(lines.at(-1)).toBe("0065: APPLIED — committed.");
     const chosen = await choices();
     // a: the flagged row, not the oldest.
@@ -124,6 +146,16 @@ describe("0065 — OAuth client defaults become explicit", () => {
     // c: the oldest manual org client is flagged; a flagged one stays.
     expect((await rowOf(ids.orgOldest!)).isDefault).toBe(true);
     expect((await rowOf(ids.orgFlagged!)).isDefault).toBe(true);
+    // A placed without a row: the row is created with the default `enabled` (off), never activated.
+    expect(await placementOf(A)).toMatchObject({ enabled: false, placedByOffer: false });
+    // B's existing row keeps its state.
+    expect((await placementOf(spaceB))!.enabled).toBe(true);
+    // C: no placement, no choice, reported.
+    expect(await placementOf(spaceC)).toBeUndefined();
+    expect(result.unplacedSpaceChoices).toEqual([
+      { integrationId: INTEGRATION, authKey: "solo", clientId: ids.unplaced!, spaceId: spaceC },
+    ]);
+    expect(result.placementRowsCreated).toBe(1);
     // d: no space row is flagged any more.
     const flaggedSpaceRows = (await db.select().from(integrationOauthClients)).filter(
       (r) => r.spaceId !== null && r.isDefault,
@@ -156,14 +188,15 @@ describe("0065 — OAuth client defaults become explicit", () => {
     const A = ctx.defaultSpaceId;
     await seed({ spaceId: A, authKey: "chosen" });
     const second = await seed({ spaceId: A, authKey: "chosen" });
-    await db.insert(integrationSpaceDefaultClients).values({
-      orgId: ctx.orgId,
-      spaceId: A,
-      integrationId: INTEGRATION,
-      authKey: "chosen",
-      clientId: second,
-    });
+    await seedSpaceClientChoice(A, INTEGRATION, "chosen", second);
     await run(true);
     expect((await choices()).get(`${A}|chosen`)).toBe(second);
+  });
+
+  it("an offer places it without a row: the created row follows the offer's mode", async () => {
+    await seedOrgOffer(ctx.orgId, INTEGRATION, "on_by_default");
+    await run(true);
+    expect(await placementOf(spaceC)).toMatchObject({ enabled: true, placedByOffer: true });
+    expect((await choices()).get(`${spaceC}|solo`)).toBe(ids.unplaced!);
   });
 });

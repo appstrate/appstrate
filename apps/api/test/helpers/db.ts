@@ -108,7 +108,6 @@ const CORE_TABLES = [
   "connection_requests",
   "integration_scope_sets",
   "integration_connections",
-  "integration_space_default_clients",
   "integration_oauth_clients",
   "package_schedules",
   "org_models",

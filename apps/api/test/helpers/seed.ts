@@ -32,7 +32,7 @@ import {
   user as userTable,
 } from "@appstrate/db/schema";
 import type { ModelConfigProvidedBy, OrgOfferMode } from "@appstrate/db/schema";
-import { and, eq, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
+import { and, eq, sql, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
 import { zipArtifact } from "@appstrate/core/zip";
 import type { CredentialDeathCause } from "@appstrate/core/sidecar-types";
 import { computeIntegrity } from "@appstrate/core/integrity";
@@ -165,6 +165,46 @@ export async function seedPackageShare(
     .insert(spacePackages)
     .values({ spaceId, packageId, enabled: false, sharedBy })
     .onConflictDoNothing();
+}
+
+/**
+ * The space chooses `clientId` as its default OAuth client for `authKey` of `integrationId`, on
+ * its placement row (`oauth_client_defaults`), bypassing the door. A missing row is created
+ * switched OFF, as configuring never activates; an existing row keeps its state.
+ */
+export async function seedSpaceClientChoice(
+  spaceId: string,
+  integrationId: string,
+  authKey: string,
+  clientId: string,
+): Promise<void> {
+  await db
+    .insert(spacePackages)
+    .values({
+      spaceId,
+      packageId: integrationId,
+      enabled: false,
+      oauthClientDefaults: { [authKey]: clientId },
+    })
+    .onConflictDoUpdate({
+      target: [spacePackages.spaceId, spacePackages.packageId],
+      set: {
+        oauthClientDefaults: sql`${spacePackages.oauthClientDefaults} || jsonb_build_object(${authKey}::text, ${clientId}::text)`,
+      },
+    });
+}
+
+/** The client the space chose for `authKey` of `integrationId`, or `undefined` when it inherits. */
+export async function spaceClientChoice(
+  spaceId: string,
+  integrationId: string,
+  authKey: string,
+): Promise<string | undefined> {
+  const [row] = await db
+    .select({ choices: spacePackages.oauthClientDefaults })
+    .from(spacePackages)
+    .where(and(eq(spacePackages.spaceId, spaceId), eq(spacePackages.packageId, integrationId)));
+  return row?.choices[authKey];
 }
 
 /** Offer a package to its organization (`org_package_offers`) in `mode`, bypassing the door. */

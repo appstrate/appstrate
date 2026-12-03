@@ -35,7 +35,6 @@ import {
   integrationConnections,
   integrationConnectionShares,
   integrationOauthClients,
-  integrationSpaceDefaultClients,
   integrationOrgDefaults,
   integrationPins,
   packages,
@@ -188,6 +187,7 @@ import {
   readPublishedIntegrationManifests,
 } from "./integration-service.ts";
 import { assertSpaceInScope } from "./spaces.ts";
+import { updateSpacePackage } from "./space-packages.ts";
 import { recordAudit, trackAudit } from "./audit.ts";
 
 // ─────────────────────────────────────────────
@@ -1177,14 +1177,16 @@ async function readSpaceChoice(
   executor: DbOrTx = db,
 ): Promise<string | null> {
   const [row] = await executor
-    .select({ clientId: integrationSpaceDefaultClients.clientId })
-    .from(integrationSpaceDefaultClients)
+    .select({
+      clientId: sql<string | null>`${spacePackages.oauthClientDefaults} ->> ${authKey}::text`,
+    })
+    .from(spacePackages)
+    .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
     .where(
       and(
-        eq(integrationSpaceDefaultClients.orgId, scope.orgId),
-        eq(integrationSpaceDefaultClients.spaceId, scope.spaceId),
-        eq(integrationSpaceDefaultClients.integrationId, packageId),
-        eq(integrationSpaceDefaultClients.authKey, authKey),
+        eq(spaces.orgId, scope.orgId),
+        eq(spacePackages.spaceId, scope.spaceId),
+        eq(spacePackages.packageId, packageId),
       ),
     )
     .limit(1);
@@ -1389,8 +1391,8 @@ export async function createIntegrationOAuthClient(
 
 /**
  * Insert a client row of `owner`'s tier and, when `wantsDefault` and the tier has none yet (read
- * inside the transaction, under the org tier's lock), make it the tier's default: a space's choice
- * row, or the org flag.
+ * inside the transaction, under the org tier's lock), make it the tier's default: the space's choice
+ * on its placement row (none where the integration is not placed), or the org flag.
  */
 async function insertTierClient(
   owner: ClientOwner,
@@ -1421,18 +1423,12 @@ async function insertTierClient(
       .returning();
     if (!row) throw new Error("insertTierClient: insert returned no row");
     if (makeDefault && isSpaceOwner(owner)) {
-      await tx
-        .insert(integrationSpaceDefaultClients)
-        .values({
-          orgId: owner.orgId,
-          spaceId: owner.spaceId,
-          integrationId: packageId,
-          authKey,
-          clientId: row.id,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .onConflictDoNothing();
+      await updateSpacePackage(
+        owner,
+        packageId,
+        { oauthClientDefault: { authKey, clientId: row.id } },
+        { ifPlaced: true, tx },
+      );
     }
     return row;
   });
@@ -2036,21 +2032,19 @@ async function spacesChoosing(
 ): Promise<Map<string, string[]>> {
   const rows = await db
     .select({
-      clientId: integrationSpaceDefaultClients.clientId,
-      spaceId: integrationSpaceDefaultClients.spaceId,
+      clientId: sql<string>`${spacePackages.oauthClientDefaults} ->> ${authKey}::text`,
+      spaceId: spacePackages.spaceId,
     })
-    .from(integrationSpaceDefaultClients)
+    .from(spacePackages)
+    .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
     .where(
       and(
-        eq(integrationSpaceDefaultClients.orgId, owner.orgId),
-        eq(integrationSpaceDefaultClients.integrationId, packageId),
-        eq(integrationSpaceDefaultClients.authKey, authKey),
+        eq(spaces.orgId, owner.orgId),
+        eq(spacePackages.packageId, packageId),
+        sql`${spacePackages.oauthClientDefaults} ? ${authKey}::text`,
       ),
     )
-    .orderBy(
-      asc(integrationSpaceDefaultClients.createdAt),
-      asc(integrationSpaceDefaultClients.spaceId),
-    );
+    .orderBy(asc(spacePackages.spaceId));
   const byClient = new Map<string, string[]>();
   for (const row of rows) {
     byClient.set(row.clientId, [...(byClient.get(row.clientId) ?? []), row.spaceId]);
@@ -2167,8 +2161,9 @@ export async function resolveClientChoice(
 
 /**
  * Set a space's default: any client usable in it, its own or its org's. `clientRef: null` drops
- * the choice, so the space inherits the org default. The client row is locked while the choice is
- * written, so a concurrent delete cannot leave a choice naming it.
+ * the choice, so the space inherits the org default. Written on the integration's placement row
+ * through {@link updateSpacePackage}: 404 where it is not placed here. The client row is locked
+ * while the choice is written, so a concurrent delete cannot leave a choice naming it.
  */
 export async function setSpaceDefaultIntegrationClient(
   scope: SpaceScope,
@@ -2177,47 +2172,22 @@ export async function setSpaceDefaultIntegrationClient(
   clientRef: string | null,
 ): Promise<void> {
   await assertOwnerInScope(scope, integrationId, authKey);
-  if (clientRef === null) {
-    await db
-      .delete(integrationSpaceDefaultClients)
-      .where(
-        and(
-          eq(integrationSpaceDefaultClients.orgId, scope.orgId),
-          eq(integrationSpaceDefaultClients.spaceId, scope.spaceId),
-          eq(integrationSpaceDefaultClients.integrationId, integrationId),
-          eq(integrationSpaceDefaultClients.authKey, authKey),
-        ),
-      );
-    return;
-  }
   await db.transaction(async (tx) => {
-    const chosen = await requireUsableClient(scope, integrationId, authKey, clientRef, tx);
-    const [locked] = await tx
-      .select({ id: integrationOauthClients.id })
-      .from(integrationOauthClients)
-      .where(eq(integrationOauthClients.id, chosen.id))
-      .for("share");
-    if (!locked) throw unusableClient(clientRef, integrationId, authKey);
-    const now = new Date();
-    await tx
-      .insert(integrationSpaceDefaultClients)
-      .values({
-        orgId: scope.orgId,
-        spaceId: scope.spaceId,
-        integrationId,
-        authKey,
-        clientId: chosen.id,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: [
-          integrationSpaceDefaultClients.spaceId,
-          integrationSpaceDefaultClients.integrationId,
-          integrationSpaceDefaultClients.authKey,
-        ],
-        set: { clientId: chosen.id, updatedAt: now },
-      });
+    if (clientRef !== null) {
+      const chosen = await requireUsableClient(scope, integrationId, authKey, clientRef, tx);
+      const [locked] = await tx
+        .select({ id: integrationOauthClients.id })
+        .from(integrationOauthClients)
+        .where(eq(integrationOauthClients.id, chosen.id))
+        .for("share");
+      if (!locked) throw unusableClient(clientRef, integrationId, authKey);
+    }
+    await updateSpacePackage(
+      scope,
+      integrationId,
+      { oauthClientDefault: { authKey, clientId: clientRef } },
+      { tx },
+    );
   });
 }
 
@@ -2332,6 +2302,23 @@ export async function deleteIntegrationOAuthClient(
       .delete(integrationOauthClients)
       .where(eq(integrationOauthClients.id, client.id))
       .returning();
+    // The spaces that chose it inherit again: a space client can be chosen only by its space.
+    await tx
+      .update(spacePackages)
+      .set({
+        oauthClientDefaults: sql`${spacePackages.oauthClientDefaults} - ${client.authKey}::text`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(spacePackages.packageId, packageId),
+          inArray(
+            spacePackages.spaceId,
+            db.select({ id: spaces.id }).from(spaces).where(eq(spaces.orgId, owner.orgId)),
+          ),
+          sql`${spacePackages.oauthClientDefaults} ->> ${client.authKey}::text = ${client.id}::text`,
+        ),
+      );
     // Cascade: a connection whose minting client is gone can never refresh, so it is deleted in
     // the same transaction (as an IdP revokes an app's tokens). `client_ref` holds the client's
     // UUID, which no system id collides with; the DELETE trigger notifies the UI.

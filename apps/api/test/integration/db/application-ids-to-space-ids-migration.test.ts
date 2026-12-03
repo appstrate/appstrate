@@ -493,11 +493,10 @@ describe("scripts/migration/0003 — `app_` ids and the `application` vocabulary
       SELECT 'audit_events.space_id',
              (SELECT count(*)::int FROM audit_events WHERE space_id LIKE 'app\\_%')
     `);
-    // 21 single-column FKs (integration_space_default_clients since 0123) plus
-    // audit_events.space_id. Composite space FKs (including run_reads and
-    // oauth_grant_states since 0113) are restored after this rehearsal of the
-    // earlier 0003 schema.
-    expect(survivors.length).toBe(22);
+    // 20 single-column FKs plus audit_events.space_id. Composite space FKs
+    // (including run_reads and oauth_grant_states since 0113) are restored
+    // after this rehearsal of the earlier 0003 schema.
+    expect(survivors.length).toBe(21);
     expect(survivors.filter((r) => r.n !== 0)).toEqual([]);
   });
 
@@ -508,7 +507,7 @@ describe("scripts/migration/0003 — `app_` ids and the `application` vocabulary
        WHERE contype = 'f' AND confrelid = 'public.spaces'::regclass
        ORDER BY 1, 2
     `);
-    expect(before.length).toBe(21);
+    expect(before.length).toBe(20);
 
     await replayScript();
 

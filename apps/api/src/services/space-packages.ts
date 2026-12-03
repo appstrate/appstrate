@@ -10,7 +10,7 @@
  * keeps the row; only `withdrawPlacement` deletes it.
  */
 
-import { eq, and, inArray, sql } from "drizzle-orm";
+import { eq, and, inArray, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn, PgSelect } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import {
@@ -1055,13 +1055,16 @@ export async function getResolvedRunConfig(
 }
 
 /**
- * Update the per-space settings row: model, proxy, generation settings and input
- * values. Never `enabled` (activation doors own it). The org check shares the
- * write's transaction.
+ * Update the per-space settings row: model, proxy, generation settings, input
+ * values and an integration's default OAuth client per auth (`clientId: null`
+ * removes the auth's entry, so the space inherits the org default). Never
+ * `enabled` (activation doors own it). The org check shares the write's
+ * transaction.
  *
  *   - `requirePlacement: true`: a local row or an organization offer must already exist.
  *   - default: update the row; with none, create it only where the package is
  *     placed without one (home, system or organization offer), preserving the default activation.
+ *   - `ifPlaced: true`: where the package is not placed here, write nothing instead of a 404.
  */
 export async function updateSpacePackage(
   scope: SpaceScope,
@@ -1071,9 +1074,10 @@ export async function updateSpacePackage(
     modelId?: string | null;
     generationConfig?: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
     proxyId?: string | null;
+    oauthClientDefault?: { authKey: string; clientId: string | null };
   },
   /** `tx`: join the caller's transaction instead of opening one. */
-  opts?: { requirePlacement?: boolean; tx?: Tx },
+  opts?: { requirePlacement?: boolean; ifPlaced?: boolean; tx?: Tx },
 ): Promise<void> {
   const set: Partial<{
     updatedAt: Date;
@@ -1081,6 +1085,7 @@ export async function updateSpacePackage(
     modelId: string | null;
     generationConfig: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
     proxyId: string | null;
+    oauthClientDefaults: SQL;
   }> = { updatedAt: new Date() };
   // The column's byte cap is enforced here, the one write path, not in a route schema.
   const inputSettings =
@@ -1091,6 +1096,13 @@ export async function updateSpacePackage(
   if (updates.modelId !== undefined) set.modelId = updates.modelId;
   if (updates.generationConfig !== undefined) set.generationConfig = updates.generationConfig;
   if (updates.proxyId !== undefined) set.proxyId = updates.proxyId;
+  const clientDefault = updates.oauthClientDefault;
+  if (clientDefault !== undefined) {
+    set.oauthClientDefaults =
+      clientDefault.clientId === null
+        ? sql`${spacePackages.oauthClientDefaults} - ${clientDefault.authKey}::text`
+        : sql`${spacePackages.oauthClientDefaults} || jsonb_build_object(${clientDefault.authKey}::text, ${clientDefault.clientId}::text)`;
+  }
 
   const work = async (tx: Tx) => {
     // `FOR SHARE`: the home read below decides whether a row may be created.
@@ -1108,6 +1120,7 @@ export async function updateSpacePackage(
     }
     // The public settings door accepts a local row or a current organization offer.
     if (opts?.requirePlacement ? pkg.orgOffer === null : !placedWithoutRow(pkg, scope.spaceId)) {
+      if (opts?.ifPlaced) return;
       throw notFound(`Package '${packageId}' is not placed in this space`);
     }
     await tx
@@ -1123,6 +1136,9 @@ export async function updateSpacePackage(
           ? { generationConfig: updates.generationConfig }
           : {}),
         ...(updates.proxyId !== undefined ? { proxyId: updates.proxyId } : {}),
+        ...(clientDefault?.clientId
+          ? { oauthClientDefaults: { [clientDefault.authKey]: clientDefault.clientId } }
+          : {}),
         updatedAt: new Date(),
       })
       .onConflictDoUpdate({

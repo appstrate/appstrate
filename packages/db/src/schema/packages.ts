@@ -91,6 +91,15 @@ export const spacePackages = pgTable(
     // because the gate is per-(space, integration) and spacePackages
     // already keys on those (when type=integration).
     blockUserConnections: boolean("block_user_connections").notNull().default(false),
+    // The space's choice of default OAuth client per auth of an integration
+    // package: auth key → `integration_oauth_clients.id` (its own client or its
+    // org's). An absent key means the space inherits the org default. No
+    // foreign key (jsonb): deleting a client clears the entries naming it in
+    // the same transaction.
+    oauthClientDefaults: jsonb("oauth_client_defaults")
+      .$type<Record<string, string>>()
+      .notNull()
+      .default({}),
     enabled: boolean("enabled").notNull(),
     sharedBy: text("shared_by").references(() => user.id, { onDelete: "set null" }),
     // A row outside the package's home that exists only because the package is

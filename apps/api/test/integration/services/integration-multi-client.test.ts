@@ -19,14 +19,10 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage } from "../../helpers/seed.ts";
+import { seedPackage, seedSpaceClientChoice, spaceClientChoice } from "../../helpers/seed.ts";
 import { encryptCredentials } from "@appstrate/connect";
 import { EncryptionKeyUnavailableError } from "../../../src/lib/stored-credential.ts";
-import {
-  integrationConnections,
-  integrationOauthClients,
-  integrationSpaceDefaultClients,
-} from "@appstrate/db/schema";
+import { integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import {
   saveIntegrationConnection,
@@ -90,31 +86,11 @@ describe("integration multi-client", () => {
 
   /** The default space chooses `clientId` (its own client or an org client) for the auth. */
   async function chooseForSpace(clientId: string): Promise<void> {
-    await db
-      .insert(integrationSpaceDefaultClients)
-      .values({
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        integrationId: INTEGRATION,
-        authKey: AUTH_KEY,
-        clientId,
-      })
-      .onConflictDoUpdate({
-        target: [
-          integrationSpaceDefaultClients.spaceId,
-          integrationSpaceDefaultClients.integrationId,
-          integrationSpaceDefaultClients.authKey,
-        ],
-        set: { clientId },
-      });
+    await seedSpaceClientChoice(ctx.defaultSpaceId, INTEGRATION, AUTH_KEY, clientId);
   }
 
   async function readChoice(): Promise<string | undefined> {
-    const [row] = await db
-      .select({ clientId: integrationSpaceDefaultClients.clientId })
-      .from(integrationSpaceDefaultClients)
-      .where(eq(integrationSpaceDefaultClients.spaceId, ctx.defaultSpaceId));
-    return row?.clientId;
+    return spaceClientChoice(ctx.defaultSpaceId, INTEGRATION, AUTH_KEY);
   }
 
   /**
@@ -1009,23 +985,11 @@ describe("integration multi-client", () => {
       expect(rows.filter((r) => r.isDefault)).toHaveLength(1);
     });
 
-    it("holds one choice per space and auth, and drops it with its client", async () => {
-      const a = await seedCustomClient("a", "sa", true);
+    it("holds one choice per space and auth", async () => {
+      await seedCustomClient("a", "sa", true);
       const b = await seedCustomClient("b", "sb", false);
-      await expect(
-        db
-          .insert(integrationSpaceDefaultClients)
-          .values({
-            orgId: ctx.orgId,
-            spaceId: ctx.defaultSpaceId,
-            integrationId: INTEGRATION,
-            authKey: AUTH_KEY,
-            clientId: b,
-          })
-          .then(() => undefined),
-      ).rejects.toThrow();
-      await db.delete(integrationOauthClients).where(eq(integrationOauthClients.id, a));
-      expect(await readChoice()).toBeUndefined();
+      await chooseForSpace(b);
+      expect(await readChoice()).toBe(b);
     });
 
     it("rejects a second auto-provisioned client for the same auth (one-auto)", async () => {

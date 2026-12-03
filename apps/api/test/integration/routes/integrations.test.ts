@@ -27,6 +27,7 @@ import {
   seedPublishedVersion,
   seedSpace,
   seedUnreachableSpace,
+  spaceClientChoice,
 } from "../../helpers/seed.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
@@ -37,7 +38,6 @@ import {
   integrationConnectionShares,
   integrationConnections,
   integrationOauthClients,
-  integrationSpaceDefaultClients,
   integrationPins,
   packages,
   spacePackages,
@@ -1282,11 +1282,7 @@ describe("OAuth client CRUD", () => {
     expect(clients.filter((c) => c.source === "space")).toHaveLength(1);
     // The org holds no default: the space has none, and the remaining client is not promoted.
     expect(clients.some((c) => c.is_default)).toBe(false);
-    const rows = await db
-      .select()
-      .from(integrationSpaceDefaultClients)
-      .where(eq(integrationSpaceDefaultClients.integrationId, "@myorg/gmail"));
-    expect(rows).toHaveLength(0);
+    expect(await spaceClientChoice(ctx.defaultSpaceId, "@myorg/gmail", "google")).toBeUndefined();
   });
 
   it("lists the default envelope, and PUT default-client with null drops the space's choice", async () => {
