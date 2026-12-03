@@ -15118,6 +15118,8 @@ export interface operations {
                              */
                             token_endpoint_auth_method: "client_secret_post" | "client_secret_basic" | "none" | null;
                             redirect_uri: string | null;
+                            /** @description The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection. */
+                            connection_count: number;
                         }[];
                     };
                 };
@@ -15501,6 +15503,8 @@ export interface operations {
                              */
                             token_endpoint_auth_method: "client_secret_post" | "client_secret_basic" | "none" | null;
                             redirect_uri: string | null;
+                            /** @description The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection. */
+                            connection_count: number;
                         }[];
                     };
                 };
@@ -21895,6 +21899,8 @@ export interface operations {
                              */
                             token_endpoint_auth_method: "client_secret_post" | "client_secret_basic" | "none" | null;
                             redirect_uri: string | null;
+                            /** @description The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection. */
+                            connection_count: number;
                         }[];
                     };
                 };
@@ -21969,6 +21975,8 @@ export interface operations {
                              */
                             token_endpoint_auth_method: "client_secret_post" | "client_secret_basic" | "none" | null;
                             redirect_uri: string | null;
+                            /** @description The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection. */
+                            connection_count: number;
                         }[];
                     };
                 };

@@ -17,6 +17,7 @@ function client(
   ref: string,
   source: IntegrationClient["source"],
   isDefault = false,
+  connectionCount = 0,
 ): IntegrationClient {
   return {
     client_ref: ref,
@@ -29,6 +30,7 @@ function client(
     redirect_uri: null,
     system_client_ref: null,
     available: true,
+    connection_count: connectionCount,
   };
 }
 
@@ -51,6 +53,17 @@ describe("mergeClientTiers", () => {
 
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ level: "org", usedHere: true, orgDefault: false });
+  });
+
+  it("counts an org client's connections from the org list, where deleting it acts", () => {
+    const space = [client("org_a", "org", true, 1), client("sp_1", "space", false, 3)];
+    const rows = mergeClientTiers(space, [client("org_a", "org", true, 5)]);
+
+    expect(rows.map((r) => [r.client.client_ref, r.connectionCount])).toEqual([
+      ["sp_1", 3],
+      ["org_a", 5],
+    ]);
+    expect(mergeClientTiers(space, undefined).map((r) => r.connectionCount)).toEqual([3, 1]);
   });
 });
 

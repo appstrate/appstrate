@@ -35,6 +35,11 @@ export interface ClientRow {
   inSpaceList: boolean;
   /** An org admin may choose it. */
   inOrgList: boolean;
+  /**
+   * The connections it minted that serve the level its actions act on: the org list's count when
+   * the caller reads it (an org client is deleted there, in every space), else the space's.
+   */
+  connectionCount: number;
 }
 
 const LEVEL_ORDER: Record<ClientLevel, number> = { space: 0, org: 1 };
@@ -53,6 +58,7 @@ export function mergeClientTiers(
       orgDefault: false,
       inSpaceList: true,
       inOrgList: false,
+      connectionCount: client.connection_count,
     });
   }
   for (const client of orgClients ?? []) {
@@ -60,6 +66,7 @@ export function mergeClientTiers(
     if (row) {
       row.inOrgList = true;
       row.orgDefault = client.is_default;
+      row.connectionCount = client.connection_count;
     } else {
       rows.set(client.client_ref, {
         client,
@@ -68,6 +75,7 @@ export function mergeClientTiers(
         orgDefault: client.is_default,
         inSpaceList: false,
         inOrgList: true,
+        connectionCount: client.connection_count,
       });
     }
   }

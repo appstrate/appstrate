@@ -176,6 +176,20 @@ export function useIntegrationClientColumns({
           <CellText>{t("integration.clients.orgDefault")}</CellText>
         ) : null,
     },
+    {
+      id: "connections",
+      header: t("integration.clients.col.connections"),
+      width: 120,
+      align: "end",
+      cell: (row) => (
+        <span
+          className="text-sm tabular-nums"
+          data-testid={`oauth-client-connections-${row.client.client_ref}`}
+        >
+          {row.connectionCount}
+        </span>
+      ),
+    },
     rowActionsColumn((row) => {
       const { client, level } = row;
       const { editable, deletable } = clientDeeds(row, canManageOrg, canDeleteOrgMachineClients);

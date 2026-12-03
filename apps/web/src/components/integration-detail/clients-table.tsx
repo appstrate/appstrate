@@ -568,9 +568,14 @@ export function ClientsTable({
         title={t("integration.oauthClient.delete.title")}
         confirmLabel={t("btn.delete", { ns: "common" })}
         description={
-          confirmDelete && tierOf(confirmDelete) === "org"
-            ? t("integration.oauthClient.delete.confirmOrg")
-            : t("integration.oauthClient.delete.confirm")
+          confirmDelete
+            ? t(
+                tierOf(confirmDelete) === "org"
+                  ? "integration.oauthClient.delete.confirmOrg"
+                  : "integration.oauthClient.delete.confirm",
+                { count: confirmDelete.connectionCount },
+              )
+            : ""
         }
         isPending={deleteMutation.isPending}
         onConfirm={() => {

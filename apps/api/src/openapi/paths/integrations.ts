@@ -452,6 +452,7 @@ export const integrationClientsListSchema = {
           "has_client_secret",
           "token_endpoint_auth_method",
           "redirect_uri",
+          "connection_count",
         ],
         properties: {
           client_ref: { type: "string", format: "uuid" },
@@ -490,6 +491,12 @@ export const integrationClientsListSchema = {
               "Method declared for this client, overriding the manifest's. `none` = PUBLIC client (no secret at the provider). `null` = undeclared.",
           },
           redirect_uri: { type: ["string", "null"] },
+          connection_count: {
+            type: "integer",
+            minimum: 0,
+            description:
+              "The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection.",
+          },
         },
       },
     },

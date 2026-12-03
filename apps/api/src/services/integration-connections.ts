@@ -1077,6 +1077,19 @@ export function tierAuthFilter(owner: ClientOwner, packageId: string, authKey: s
   )!;
 }
 
+/**
+ * The connections serving `owner`'s tier: a space's own and its org's org-level rows, or every
+ * row of the org. A connection is never wider than its minting client, so on the tier that owns a
+ * client this is exactly what deleting it deletes: the count a client lists and the delete share it.
+ */
+function connectionsInOwnerReach(owner: ClientOwner): SQL {
+  if (!isSpaceOwner(owner)) return eq(integrationConnections.orgId, owner.orgId);
+  return and(
+    eq(integrationConnections.orgId, owner.orgId),
+    or(eq(integrationConnections.spaceId, owner.spaceId), isNull(integrationConnections.spaceId)),
+  )!;
+}
+
 function clientByIdFilter(owner: ClientOwner, packageId: string, clientId: string): SQL {
   return and(
     tierFilter(owner),
@@ -1856,6 +1869,8 @@ interface IntegrationClientDescriptor {
   token_endpoint_auth_method: string | null;
   /** Pre-registered redirect URI override, or null. */
   redirect_uri: string | null;
+  /** The connections it minted that serve the listed tier ({@link connectionsInOwnerReach}). */
+  connection_count: number;
 }
 
 /** An opaque, stable display fingerprint of a system client_id, which is a deployment secret. */
@@ -1885,12 +1900,39 @@ export async function listIntegrationClients(
   const defaultRef = pickDefault(space, org)?.id;
   const inherited = inheritedDefault(owner, space, org);
   const listed = inherited ? [inherited, ...own] : own;
-  return listed.map((c) => describeClient(c, c.id === defaultRef));
+  const counts = await countMintedConnections(
+    owner,
+    listed.map((c) => c.id),
+  );
+  return listed.map((c) => describeClient(c, c.id === defaultRef, counts.get(c.id) ?? 0));
+}
+
+/** Per client id, the connections in `owner`'s reach it minted (`client_ref`). */
+async function countMintedConnections(
+  owner: ClientOwner,
+  clientIds: readonly string[],
+): Promise<Map<string, number>> {
+  if (clientIds.length === 0) return new Map();
+  const rows = await db
+    .select({
+      clientRef: integrationConnections.clientRef,
+      count: sql<number>`count(*)::int`,
+    })
+    .from(integrationConnections)
+    .where(
+      and(
+        inArray(integrationConnections.clientRef, [...clientIds]),
+        connectionsInOwnerReach(owner),
+      ),
+    )
+    .groupBy(integrationConnections.clientRef);
+  return new Map(rows.flatMap((r) => (r.clientRef ? [[r.clientRef, r.count] as const] : [])));
 }
 
 function describeClient(
   client: IntegrationOAuthClientWithSecret,
   isDefault: boolean,
+  connectionCount: number,
 ): IntegrationClientDescriptor {
   return {
     client_ref: client.id,
@@ -1903,6 +1945,7 @@ function describeClient(
     has_client_secret: client.has_client_secret,
     token_endpoint_auth_method: client.token_endpoint_auth_method,
     redirect_uri: client.redirect_uri,
+    connection_count: connectionCount,
   };
 }
 
@@ -1967,9 +2010,7 @@ export async function deleteIntegrationOAuthClient(
   disabledScheduleIds: string[];
 }> {
   if (isSpaceOwner(owner)) await assertSpaceInScope(owner);
-  const connectionSpaces = isSpaceOwner(owner)
-    ? eq(integrationConnections.spaceId, owner.spaceId)
-    : eq(integrationConnections.orgId, owner.orgId);
+  const connectionSpaces = connectionsInOwnerReach(owner);
   const mintedBefore = await db
     .select({ id: integrationConnections.id, userId: integrationConnections.userId })
     .from(integrationConnections)
