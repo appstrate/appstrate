@@ -1,0 +1,2 @@
+# Drizzle snapshots: one full schema copy per migration (~10k lines each). Search them with `rg --no-ignore`.
+packages/db/drizzle/meta/*_snapshot.json
