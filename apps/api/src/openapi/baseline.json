@@ -21109,6 +21109,7 @@
                     "space": [
                       "connections",
                       "connectable_integrations",
+                      "unauthenticated_integrations",
                       "recent_runs",
                       "agents",
                       "skills"
@@ -21179,6 +21180,60 @@
                           "description": "The entries, whole; empty when `truncated` is true.",
                           "items": {
                             "type": "string"
+                          }
+                        },
+                        "truncated": {
+                          "type": "boolean",
+                          "description": "True when more than 15 entries exist and `data` was withheld."
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "How many entries there are, listed or withheld."
+                        }
+                      }
+                    },
+                    "unauthenticated_integrations": {
+                      "type": "object",
+                      "description": "The integrations active in the current space that declare no authentication (AFPS §7.2), sorted by id, the runtime-bound ones left out. They bind no connection, so `connections` and `connectable_integrations` never name them. Empty unless the caller holds `integrations:read`.",
+                      "required": ["data", "truncated", "total"],
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "description": "The entries, whole; empty when `truncated` is true.",
+                          "items": {
+                            "type": "object",
+                            "required": ["integration_package_id", "name", "published"],
+                            "properties": {
+                              "integration_package_id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "published": {
+                                "type": "boolean",
+                                "description": "False: the integration has no published version, so only a run of a draft reaches it and none of its tools is called outside a run."
+                              },
+                              "version": {
+                                "type": "string",
+                                "description": "The version of the manifest that governs it: the published one, the draft's while none is published."
+                              },
+                              "default_tools": {
+                                "description": "AFPS §4.4 `default_tools`: what an agent inherits without a `tools` selection.",
+                                "oneOf": [
+                                  {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": ["*"]
+                                  }
+                                ]
+                              }
+                            }
                           }
                         },
                         "truncated": {
@@ -21492,6 +21547,18 @@
                   ],
                   "connectable_integrations": {
                     "data": ["@appstrate/slack"],
+                    "truncated": false,
+                    "total": 1
+                  },
+                  "unauthenticated_integrations": {
+                    "data": [
+                      {
+                        "integration_package_id": "@acme/public-docs",
+                        "name": "Public docs",
+                        "published": true,
+                        "version": "1.0.0"
+                      }
+                    ],
                     "truncated": false,
                     "total": 1
                   },

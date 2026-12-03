@@ -19029,6 +19029,18 @@ export interface operations {
                      *         "truncated": false,
                      *         "total": 1
                      *       },
+                     *       "unauthenticated_integrations": {
+                     *         "data": [
+                     *           {
+                     *             "integration_package_id": "@acme/public-docs",
+                     *             "name": "Public docs",
+                     *             "published": true,
+                     *             "version": "1.0.0"
+                     *           }
+                     *         ],
+                     *         "truncated": false,
+                     *         "total": 1
+                     *       },
                      *       "recent_runs": [
                      *         {
                      *           "packageId": "@appstrate/triage",
@@ -19098,6 +19110,24 @@ export interface operations {
                         connectable_integrations?: {
                             /** @description The entries, whole; empty when `truncated` is true. */
                             data: string[];
+                            /** @description True when more than 15 entries exist and `data` was withheld. */
+                            truncated: boolean;
+                            /** @description How many entries there are, listed or withheld. */
+                            total: number;
+                        };
+                        /** @description The integrations active in the current space that declare no authentication (AFPS §7.2), sorted by id, the runtime-bound ones left out. They bind no connection, so `connections` and `connectable_integrations` never name them. Empty unless the caller holds `integrations:read`. */
+                        unauthenticated_integrations?: {
+                            /** @description The entries, whole; empty when `truncated` is true. */
+                            data: {
+                                integration_package_id: string;
+                                name: string;
+                                /** @description False: the integration has no published version, so only a run of a draft reaches it and none of its tools is called outside a run. */
+                                published: boolean;
+                                /** @description The version of the manifest that governs it: the published one, the draft's while none is published. */
+                                version?: string;
+                                /** @description AFPS §4.4 `default_tools`: what an agent inherits without a `tools` selection. */
+                                default_tools?: string[] | "*";
+                            }[];
                             /** @description True when more than 15 entries exist and `data` was withheld. */
                             truncated: boolean;
                             /** @description How many entries there are, listed or withheld. */

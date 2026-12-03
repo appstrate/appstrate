@@ -1200,6 +1200,124 @@ describe("Me API (/api/me)", () => {
       });
     });
 
+    describe("unauthenticated_integrations", () => {
+      type Entry = {
+        integration_package_id: string;
+        name: string;
+        published: boolean;
+        version?: string;
+        default_tools?: string[] | "*";
+      };
+      const seedActive = async (id: string, draftManifest: Record<string, unknown>) => {
+        await seedPackage({
+          id,
+          orgId: ctx.orgId,
+          type: "integration",
+          source: "local",
+          draftManifest: { name: id, version: "0.1.0", type: "integration", ...draftManifest },
+        });
+        await seedSpacePackage(ctx.defaultSpaceId, id);
+      };
+      const read = async (headers: Record<string, string> = authHeaders(ctx)) => {
+        const res = await app.request("/api/me/context", { headers });
+        expect(res.status).toBe(200);
+        return (await res.json()) as {
+          connections: { integration_package_id: string }[];
+          connectable_integrations: { data: string[] };
+          unauthenticated_integrations: { data: Entry[]; truncated: boolean; total: number };
+        };
+      };
+
+      it("names the active integrations that declare no auths, which no other list holds", async () => {
+        // Draft only: the draft governs, and says so.
+        await seedActive("@ctx/open-draft", { display_name: "Open draft", default_tools: "*" });
+        // Published: the published manifest governs, whatever the draft became.
+        await seedActive("@ctx/open-pub", { auths: { k: { type: "api_key" } } });
+        await seedPublishedVersion("@ctx/open-pub", "1.2.0", {
+          manifest: {
+            ...localIntegrationManifest({ name: "@ctx/open-pub", version: "1.2.0", auths: {} }),
+            auths: undefined,
+            default_tools: ["search"],
+          } as never,
+        });
+        // Declares an auth: connectable, not unauthenticated.
+        await seedActive("@ctx/keyed", { auths: { k: { type: "api_key" } } });
+        // Runtime-bound: the platform wires it into runs, nobody picks it.
+        await seedActive("@ctx/bound", { _meta: { "dev.appstrate/platform": {} } });
+        // Declares no auths but is switched off here.
+        await seedPackage({
+          id: "@ctx/open-off",
+          orgId: ctx.orgId,
+          type: "integration",
+          source: "local",
+          draftManifest: { name: "@ctx/open-off", version: "0.1.0", type: "integration" },
+        });
+        await seedSpacePackage(ctx.defaultSpaceId, "@ctx/open-off", { enabled: false });
+
+        const body = await read();
+        expect(body.unauthenticated_integrations).toEqual({
+          data: [
+            {
+              integration_package_id: "@ctx/open-draft",
+              name: "Open draft",
+              published: false,
+              version: "0.1.0",
+              default_tools: "*",
+            },
+            {
+              integration_package_id: "@ctx/open-pub",
+              name: "@ctx/open-pub",
+              published: true,
+              version: "1.2.0",
+              default_tools: ["search"],
+            },
+          ],
+          truncated: false,
+          total: 2,
+        });
+        expect(body.connectable_integrations.data).toEqual(["@ctx/keyed"]);
+        expect(body.connections).toEqual([]);
+      });
+
+      it("needs integrations:read alone", async () => {
+        await seedActive("@ctx/open", {});
+        const keyWith = async (scopes: string[]) =>
+          (
+            await seedApiKey({
+              createdBy: ctx.user.id,
+              orgId: ctx.orgId,
+              spaceId: ctx.defaultSpaceId,
+              scopes,
+            })
+          ).rawKey;
+        const reader = await read({
+          Authorization: `Bearer ${await keyWith(["integrations:read"])}`,
+        });
+        expect(
+          reader.unauthenticated_integrations.data.map((e) => e.integration_package_id),
+        ).toEqual(["@ctx/open"]);
+        const blind = await read({
+          Authorization: `Bearer ${await keyWith(["integrations:connect"])}`,
+        });
+        expect(blind.unauthenticated_integrations).toEqual({
+          data: [],
+          truncated: false,
+          total: 0,
+        });
+      });
+
+      it("withholds the whole list past the cap, never a prefix", async () => {
+        for (let i = 0; i < 16; i++) {
+          await seedActive(`@ctx/n${String(i).padStart(2, "0")}`, {});
+        }
+        expect((await read()).unauthenticated_integrations).toEqual({
+          data: [],
+          truncated: true,
+          total: 16,
+        });
+      });
+    });
+
     it("returns 401 without authentication", async () => {
       const res = await app.request("/api/me/context");
       expect(res.status).toBe(401);
