@@ -126,6 +126,8 @@ describe("Model Provider Keys API", () => {
       expect(byId.get("openai")).toBe("openai");
       expect(byId.get("opencode-go")).toBe("opencode-go");
       expect(byId.get(PUBLIC_LISTING_PROVIDER_ID)).toBe("opencode-go");
+      // A family that is no registered provider (`fireworks`) leaves the provider on itself.
+      expect(byId.get("fireworks-ai")).toBe("fireworks-ai");
     });
 
     it("serves null for a model the catalog leaves unpriced", async () => {

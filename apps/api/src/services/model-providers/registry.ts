@@ -52,10 +52,16 @@ const _byId = new Map<string, ModelProviderDefinition>();
  * Also throws when an `authMode: "oauth2"` provider omits
  * `modelDiscovery: { mode: "static" }` — see {@link assertSubscriptionNeverEnumerated} —
  * when an api-key provider's shape is not one the LLM proxy serves — see
- * {@link assertApiKeyShapeProxied} — and when any provider declares the alias
- * client dialect — see {@link assertNotAliasClientShape}.
+ * {@link assertApiKeyShapeProxied} — when any provider declares the alias
+ * client dialect — see {@link assertNotAliasClientShape} — and when two providers would share a
+ * family no registered provider stands for — see {@link assertOneConfigurationProviderPerFamily}.
  */
 export function registerModelProvider(def: ModelProviderDefinition): void {
+  addModelProvider(def);
+  assertOneConfigurationProviderPerFamily();
+}
+
+function addModelProvider(def: ModelProviderDefinition): void {
   if (_byId.has(def.providerId)) {
     throw new Error(
       `Model provider ${JSON.stringify(def.providerId)} is already registered. ` +
@@ -156,7 +162,39 @@ function validateCatalogReferences(def: ModelProviderDefinition): void {
  * Each entry goes through `registerModelProvider()`.
  */
 export function registerModelProviders(defs: readonly ModelProviderDefinition[]): void {
-  for (const def of defs) registerModelProvider(def);
+  for (const def of defs) addModelProvider(def);
+  // Once the batch is in: a family's own provider may come after its members.
+  assertOneConfigurationProviderPerFamily();
+}
+
+/** The catalog family a provider's models belong to (a wrapper serves its catalog provider's ids). */
+export function catalogFamilyOf(providerId: string): string {
+  return _byId.get(providerId)?.catalogProviderId ?? providerId;
+}
+
+/**
+ * A configuration is stored under its family's provider (`configProviderOf`) and accepts every
+ * connection of that family (`connectionFitsConfig`). Both agree only if a family that is no
+ * registered provider (`openai-codex`) has a single member: with two, each would store
+ * configurations of its own that accept the other's connections.
+ */
+function assertOneConfigurationProviderPerFamily(): void {
+  const members = new Map<string, string[]>();
+  for (const def of _byId.values()) {
+    const family = catalogFamilyOf(def.providerId);
+    if (_byId.has(family)) continue;
+    members.set(family, [...(members.get(family) ?? []), def.providerId]);
+  }
+  for (const [family, ids] of members) {
+    if (ids.length > 1) {
+      throw new Error(
+        `Model providers ${ids.map((id) => JSON.stringify(id)).join(", ")} share the catalog ` +
+          `family ${JSON.stringify(family)}, which is no registered provider: their ` +
+          `configurations could not tell apart. Register ${JSON.stringify(family)} itself, or ` +
+          `give them distinct families.`,
+      );
+    }
+  }
 }
 
 /**
