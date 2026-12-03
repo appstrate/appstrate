@@ -15,15 +15,21 @@
  * output; if it read those as the operator's answers it would write them back
  * as overrides, and the row would silently stop following the catalog. The
  * intercepted request body is where that is either true or false.
+ *
+ * Needs `@appstrate/module-claude-code` in `MODULES`: Anthropic's connect step asks between a key
+ * and a subscription (`KEY_MODE`).
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import {
+  KEY_MODE,
   SAVE,
   addConfiguration,
   configRow,
   connectDialog,
   connectWithKey,
+  cornerClose,
+  footerClose,
   listModels,
   modelChoiceDialog,
   modelRow,
@@ -83,7 +89,7 @@ async function addConfigWithOneModel(page: Page): Promise<void> {
  */
 async function connectKey(page: Page): Promise<Locator> {
   await addConfiguration(page, PROVIDER);
-  return connectWithKey(page, "sk-e2e", /^Clé API/);
+  return connectWithKey(page, "sk-e2e", KEY_MODE);
 }
 
 /** From the configuration's row, open its model list, then the saved model's « Réglages avancés ». */
@@ -134,17 +140,22 @@ test.describe("Catalogued model — UI", () => {
     expect(models.filter((m) => m.source !== "built-in")).toHaveLength(1);
   });
 
-  test("quits the whole flow when the connect step is cancelled, closed or escaped", async ({
+  test("quits the whole flow when the connect step is closed, dismissed or escaped", async ({
     authedPage: page,
   }) => {
+    // The configuration is created at the service step: each exit leaves it waiting for its
+    // connection, one more « À connecter » on the page each time (a repeated label may be
+    // numbered by the server, so the count is the page's, not one row's).
+    const waiting = page.getByText("À connecter", { exact: true });
+
+    // « Fermer », the footer dismiss of the add flow (« Annuler » outside it), is not « go on »:
+    // no model list opens.
     await addConfiguration(page, PROVIDER);
     const connect = connectDialog(page);
-    await connect.getByRole("button", { name: "Annuler", exact: true }).click();
-
-    // Cancelling is not « go on »: no model list opens, the configuration waits for its connection.
+    await footerClose(connect).click();
     await expect(connect).toBeHidden();
     await expect(modelChoiceDialog(page)).toHaveCount(0);
-    await expect(configRow(page, PROVIDER).getByText("À connecter", { exact: true })).toBeVisible();
+    await expect(waiting).toHaveCount(1);
 
     // Escape ends the flow the same way.
     await addConfiguration(page, PROVIDER);
@@ -152,12 +163,14 @@ test.describe("Catalogued model — UI", () => {
     await page.keyboard.press("Escape");
     await expect(connectDialog(page)).toBeHidden();
     await expect(modelChoiceDialog(page)).toHaveCount(0);
+    await expect(waiting).toHaveCount(2);
 
-    // So does the corner close button.
+    // So does the corner ✕, which has the same name as the footer button.
     await addConfiguration(page, PROVIDER);
-    await connectDialog(page).getByRole("button", { name: "Fermer", exact: true }).click();
+    await cornerClose(connectDialog(page)).click();
     await expect(connectDialog(page)).toBeHidden();
     await expect(modelChoiceDialog(page)).toHaveCount(0);
+    await expect(waiting).toHaveCount(3);
   });
 
   test("renames a catalogued row without freezing its catalog values", async ({

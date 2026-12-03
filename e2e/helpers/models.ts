@@ -7,9 +7,12 @@
  * The flow is one dialog whose title follows the step: the service (and a gateway's API type and
  * base URL), then « Connecter « … » », the organization's connection, then « Choisir les modèles
  * de « … » ». The configuration is written by the first, the connection by the second, the models
- * by the third, whose listing asks with the key the second just saved. A locator by title is
- * therefore hidden as soon as the next step's title replaces it. Only buttons advance: « Annuler »
- * quits, « Connecter plus tard » skips the connection.
+ * by the third, whose listing asks with the key the second just saved (for a key connection only:
+ * a skipped connection, or a subscription still being paired, leaves the listing without a key).
+ * A locator by title is therefore hidden as soon as the next step's title replaces it. Only
+ * buttons advance: « Connecter plus tard » skips the connection; « Fermer » (the corner ✕ too)
+ * quits the flow, whereas outside it (a row's « Connecter », the standalone model list) the
+ * dismiss button reads « Annuler ».
  */
 
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -95,12 +98,42 @@ export function connectDialog(page: Page): Locator {
 }
 
 /**
+ * The tiles of « Comment vous connecter ? », matched on the tile title (the radio's accessible
+ * name; the rest is its description). The subscription way, hence the choice itself, exists only
+ * with `@appstrate/module-claude-code` in `MODULES`: every spec that picks a tile needs it.
+ */
+export const KEY_MODE = /^Clé API/;
+export const SUBSCRIPTION_MODE = /^Abonnement Claude Code/;
+
+/**
  * « Comment vous connecter ? », the connect step of a configuration that accepts several ways
  * (Anthropic: a key or a Claude Code subscription): pick one, by the start of its tile, and go on.
  */
 export async function pickConnectMode(dialog: Locator, mode: RegExp): Promise<void> {
   await dialog.getByRole("radio", { name: mode }).click();
   await dialog.getByRole("button", { name: "Continuer", exact: true }).click();
+}
+
+/** The dialog's corner ✕, named « Fermer » like the footer dismiss. */
+export function cornerClose(dialog: Locator): Locator {
+  return dialog.locator('[data-slot="dialog-close"]');
+}
+
+/** The footer's « Fermer » (the connect and models steps of the add flow): not the corner ✕. */
+export function footerClose(dialog: Locator): Locator {
+  return dialog
+    .getByRole("button", { name: "Fermer", exact: true })
+    .and(dialog.locator(':not([data-slot="dialog-close"])'));
+}
+
+/** A row's « Connecter » button: its accessible name carries the configuration's label. */
+export function rowConnect(row: Locator, label: string): Locator {
+  return row.getByRole("button", { name: `Connecter « ${label} »`, exact: true });
+}
+
+/** The loaded body of a model list: its « Détecter les modèles » button, absent from the skeleton. */
+export async function expectListLoaded(dialog: Locator): Promise<void> {
+  await expect(dialog.getByRole("button", { name: "Détecter les modèles" })).toBeVisible();
 }
 
 /** The checkbox of one model in the list, matched on its id (a substring of its accessible name). */

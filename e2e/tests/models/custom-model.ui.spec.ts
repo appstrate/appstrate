@@ -17,6 +17,7 @@ import {
   SAVE,
   addConfiguration,
   connectWithKey,
+  expectListLoaded,
   listConnections,
   listModels,
   modelChoiceDialog,
@@ -111,6 +112,8 @@ async function openCustomEndpointList(
 ): Promise<Locator> {
   await addConfiguration(page, CUSTOM_ENDPOINT, { apiType, baseUrl });
   const dialog = await connectWithKey(page, apiKey);
+  // Past the loading skeleton, or the absent key field proves nothing.
+  await expectListLoaded(dialog);
   await expect(dialog.locator("#model-choice-key")).toHaveCount(0);
   return dialog;
 }
@@ -121,7 +124,8 @@ async function openSavedList(page: Page, label: string): Promise<Locator> {
   await row.getByRole("button", { name: "Choisir les modèles" }).click();
   const dialog = modelChoiceDialog(page);
   await expect(dialog).toBeVisible();
-  // The configuration's key detects: none is asked for.
+  // The configuration's key detects: none is asked for (once the list has loaded).
+  await expectListLoaded(dialog);
   await expect(dialog.locator("#model-choice-key")).toHaveCount(0);
   return dialog;
 }
@@ -191,6 +195,7 @@ test.describe("Custom endpoint model — UI", () => {
     });
     // The key joined the configuration the models belong to.
     const keys = await listConnections(apiClient);
+    expect(created).toBeDefined();
     expect(keys.filter((k) => k.config_id === created!.config_id)).toHaveLength(1);
   });
 
@@ -291,6 +296,7 @@ test.describe("Custom endpoint model — UI", () => {
     await saveNewList(dialog);
     // The typed key served the one listing and was never saved.
     const created = (await listModels(apiClient)).find((m) => m.modelId === SERVED_MODEL);
+    expect(created).toBeDefined();
     const keys = await listConnections(apiClient);
     expect(keys.filter((k) => k.config_id === created!.config_id)).toHaveLength(0);
   });

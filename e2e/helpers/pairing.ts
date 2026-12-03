@@ -8,7 +8,7 @@
 
 import { expect, type APIResponse, type Locator, type Page } from "@playwright/test";
 import type { ApiClient } from "./api-client.ts";
-import { pickConnectMode } from "./models.ts";
+import { SUBSCRIPTION_MODE, cornerClose, pickConnectMode, rowConnect } from "./models.ts";
 
 /**
  * A personal subscription is added from Preferences › « Mes clés de modèles », on the row of the
@@ -21,8 +21,6 @@ export const SUCCESS_TOAST = "Abonnement connecté avec succès";
 const CREDENTIAL_LABEL = "E2E pairing";
 
 const PROVIDER_ID = "claude-code";
-/** The subscription's tile in « Comment vous connecter ? ». */
-const SUBSCRIPTION_MODE = /^Abonnement Claude Code/;
 /** Any provider but the pairing's: the redeem route refuses the mismatch. */
 const OTHER_PROVIDER_ID = "codex";
 
@@ -53,7 +51,7 @@ export function credentialDialog(page: Page): Locator {
  * returns the command it shows: a fresh mint, or the pending pairing it resumes.
  */
 export async function openPairingModal(page: Page): Promise<DisplayedPairing> {
-  await anthropicRow(page).getByRole("button", { name: "Connecter", exact: true }).click();
+  await rowConnect(anthropicRow(page), CONFIG_LABEL).click();
   const dialog = credentialDialog(page);
   await pickConnectMode(dialog, SUBSCRIPTION_MODE);
 
@@ -66,18 +64,23 @@ export async function openPairingModal(page: Page): Promise<DisplayedPairing> {
   return { token: token as string, command };
 }
 
-/**
- * Closes the modal while busy, then confirms the guard. The busy modal has no footer, so its
- * corner ✕ is the way out; the guard is an alert dialog, which has no ✕ of its own, so the
- * « Fermer » it shows is its confirm button.
- */
+/** The guard shown when a pairing in flight is closed: an alert dialog, no ✕ of its own. */
+export function pairingGuard(page: Page): Locator {
+  return page.getByRole("alertdialog", { name: CONFIRM_DIALOG });
+}
+
+/** Confirm the guard (its « Fermer » is its confirm button) and wait for the dialog to be gone. */
+export async function confirmPairingGuard(page: Page, dialog: Locator): Promise<void> {
+  const guard = pairingGuard(page);
+  await expect(guard).toBeVisible();
+  await guard.getByRole("button", { name: "Fermer", exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
+/** Closes the modal through its corner ✕ while a pairing is in flight, then confirms the guard. */
 export async function closePairingModal(page: Page): Promise<void> {
-  await credentialDialog(page).getByRole("button", { name: "Fermer", exact: true }).click();
-  await page
-    .getByRole("alertdialog", { name: CONFIRM_DIALOG })
-    .getByRole("button", { name: "Fermer", exact: true })
-    .click();
-  await expect(credentialDialog(page)).toBeHidden();
+  await cornerClose(credentialDialog(page)).click();
+  await confirmPairingGuard(page, credentialDialog(page));
 }
 
 function postRedeem(

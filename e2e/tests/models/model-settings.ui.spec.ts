@@ -7,16 +7,21 @@
  * member connecting a personal API key from Preferences › Models.
  *
  * Nothing here talks to a model provider: the keys are rows, never used.
+ *
+ * Needs `@appstrate/module-claude-code` in `MODULES`: the member's connect step asks between a key
+ * and a subscription (`KEY_MODE`).
  */
 
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import {
+  KEY_MODE,
   MODELS_SETTINGS_PATH,
   SAVE,
   configRow,
   listModels,
   pickConnectMode,
   provideModelByMembers,
+  rowConnect,
   seedModel,
 } from "../../helpers/models.ts";
 import { createOrgOnlyClient, type ApiClient } from "../../helpers/api-client.ts";
@@ -152,10 +157,10 @@ test.describe("Model settings — UI", () => {
         row.getByText("Chaque membre fournit sa connexion : connectez la vôtre"),
       ).toBeVisible();
 
-      await row.getByRole("button", { name: "Connecter", exact: true }).click();
+      await rowConnect(row, "Anthropic").click();
       const dialog = page.getByRole("dialog", { name: "Connecter « Anthropic »" });
       // Anthropic takes a key or a Claude Code subscription: the step asks which.
-      await pickConnectMode(dialog, /^Clé API/);
+      await pickConnectMode(dialog, KEY_MODE);
       await dialog.getByPlaceholder("sk-...").fill("sk-ant-member-e2e");
       await dialog.getByRole("button", { name: SAVE, exact: true }).click();
       await expect(dialog).toBeHidden();
