@@ -67,11 +67,7 @@ import {
   OrgSignupConfigurationError,
   resolveOrCreateOrgMembership,
 } from "./services/orgmember-mapping.ts";
-import {
-  issuePendingClientCookie,
-  clearPendingClientCookie,
-  headersWithAuthoritativePendingClient,
-} from "./services/pending-client-cookie.ts";
+import { headersWithAuthoritativePendingClient } from "./services/pending-client-cookie.ts";
 import {
   issueLoginNoticeCookie,
   readAndClearLoginNoticeCookie,
@@ -92,7 +88,7 @@ import {
   upsertSocialProvider,
   deleteSocialProvider,
   resolveSocialProviderForClient,
-  SOCIAL_PROVIDER_IDS,
+  socialProviderIdSchema,
   type SocialProviderId,
 } from "./services/social.ts";
 import { isBlockedHost, resolveAndCheckHost } from "@appstrate/core/ssrf";
@@ -227,8 +223,6 @@ export const smtpConfigTestSchema = z
     to: z.email(),
   })
   .strict();
-
-const socialProviderIdSchema = z.enum(SOCIAL_PROVIDER_IDS);
 
 export const socialProviderUpsertSchema = z
   .object({
@@ -1004,10 +998,6 @@ export function createOidcRouter() {
       // `exp`/`sig` and mints a fresh link.
       return c.redirect(`/api/auth/oauth2/authorize${url.search}`, 302);
     }
-    // Pin the pending client_id in a signed cookie so the BA `beforeSignup`
-    // hook can enforce the signup policy on social / magic-link flows that
-    // bypass our own POST handlers. See `services/pending-client-cookie.ts`.
-    issuePendingClientCookie(c, ctx.client.clientId);
     // Better Auth appends `?error=<code>` to `errorCallbackURL` when the
     // social callback fails — including when our `beforeSignup` guard throws
     // `signup_disabled` for a closed org-level client. Surface a friendly
@@ -1199,7 +1189,6 @@ export function createOidcRouter() {
       // branded interstitial as post-signup — clicking the link resumes
       // the OAuth flow.
       if (authResponse.status === 403 && bodyText.includes("EMAIL_NOT_VERIFIED")) {
-        clearPendingClientCookie(c);
         const sentPage = renderVerifyEmailSentPage({
           queryString: url.search,
           branding: ctx.branding,
@@ -1327,9 +1316,6 @@ export function createOidcRouter() {
       firstParty: ctx.client.isFirstParty,
       email,
     });
-    // Clear the pending-client cookie — the signup policy guard has done
-    // its job (or was never needed for this login of an existing member).
-    clearPendingClientCookie(c);
     return c.redirect(`/api/auth/oauth2/authorize${url.search}`, 302);
   });
 
@@ -1357,9 +1343,6 @@ export function createOidcRouter() {
         403,
       );
     }
-    // Same pending-client cookie as GET /api/oauth/login — covers the social
-    // sign-in buttons surfaced on the register page.
-    issuePendingClientCookie(c, ctx.client.clientId);
     // OIDC `login_hint` pins the email (invitation flow) — pre-fill + lock it.
     const loginHint = url.searchParams.get("login_hint")?.toLowerCase().trim() || undefined;
     const body = renderRegisterPage({
@@ -1565,7 +1548,6 @@ export function createOidcRouter() {
       isInstanceSmtpEnabled()
     ) {
       logger.info("oidc: registration pending email verification (instance SMTP)", { email });
-      clearPendingClientCookie(c);
       const sentPage = renderVerifyEmailSentPage({
         queryString: url.search,
         branding: ctx.branding,
@@ -1623,7 +1605,6 @@ export function createOidcRouter() {
     }
 
     logger.info("oidc: registration success", { email });
-    clearPendingClientCookie(c);
     // With SMTP enabled, BA's `requireEmailVerification: true` means
     // `signUpEmail` does NOT create a session — there are no cookies to
     // forward and the subsequent `/authorize` redirect would land on the
@@ -1670,11 +1651,6 @@ export function createOidcRouter() {
     });
     if (page instanceof Response) return page;
     const { url, ctx } = page;
-    // The pending cookie pins the client_id so the BA `beforeSignup` guard
-    // (`oidcBeforeSignupGuard`) applies the org-level signup policy at
-    // verify time: creation is allowed for instance/space clients and for
-    // org-level clients with `allowSignup: true`, and blocked otherwise.
-    issuePendingClientCookie(c, ctx.client.clientId);
     const body = renderMagicLinkPage({
       queryString: url.search,
       branding: ctx.branding,

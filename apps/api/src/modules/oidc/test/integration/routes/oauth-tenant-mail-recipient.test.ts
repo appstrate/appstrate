@@ -31,7 +31,10 @@ import {
   enableSmtpForSuite,
   firstLink,
 } from "../../../../../../test/helpers/smtp.ts";
-import { AUTHORITATIVE_PENDING_CLIENT_HEADER } from "../../../services/pending-client-cookie.ts";
+import {
+  AUTHORITATIVE_PENDING_CLIENT_HEADER,
+  headersWithAuthoritativePendingClient,
+} from "../../../services/pending-client-cookie.ts";
 import {
   createClient,
   deleteClient,
@@ -232,15 +235,11 @@ describe("OIDC per-space SMTP — who a tenant transport may write to", () => {
       _resetCacheForTesting();
     });
 
-    /** Visit the space's hosted sign-in, then ask the dashboard for a link and open it. */
+    /** With a space's signed pending-client value in the browser, ask the dashboard for a link and open it. */
     async function openDashboardLink(email: string, extraHeaders: Record<string, string> = {}) {
-      const { qs } = await spaceWithOwnSmtp();
-      const visit = await app.request(`/api/oauth/login${qs}`);
-      const cookie = visit.headers
-        .getSetCookie()
-        .map((c) => c.split(";")[0])
-        .join("; ");
-      expect(cookie).toContain("oidc_pending_client");
+      const { clientId } = await spaceWithOwnSmtp();
+      // A validly signed value for the space's client, as a browser could still hold one.
+      const cookie = headersWithAuthoritativePendingClient(new Headers(), clientId).get("cookie")!;
       const sent = await captureMails(async () => {
         await app.request("/api/auth/sign-in/magic-link", {
           method: "POST",

@@ -6,7 +6,7 @@
  * not configured.
  *
  * The `socialProviders` block in `packages/db/src/auth.ts` exposes `clientId`
- * and `clientSecret` as getters that first consult an AsyncLocalStorage
+ * and `clientSecret` as getters that first consult the request's social
  * override (`getSocialOverride()`) and otherwise read the instance env
  * (`GOOGLE_CLIENT_*` / `GITHUB_CLIENT_*`). This plugin is where that override
  * gets set: a `before` hook on BA's social endpoints decides which OIDC client
@@ -14,20 +14,23 @@
  * provider, and calls `enterSocialOverride()`. Every downstream BA method that
  * touches `options.clientId` / `options.clientSecret` (verified lazy-read in
  * `@better-auth/core/social-providers/{google,github}.mjs` 1.7.28) then sees
- * the tenant's creds instead of the env's.
+ * the tenant's creds instead of the env's. The override only reaches the
+ * endpoint because the `/api/auth/*` mount wraps each request in
+ * `runWithSocialOverrideScope` (`lib/auth-pipeline.ts`): this hook sets it
+ * after `await`s, where an `AsyncLocalStorage.enterWith` would be lost.
  *
  * Authority: the transaction's destination, the same one the realm resolver
  * and the sign-in audience check read (`analyzeOAuthCallbackURL`, see
- * `oauth-transaction-binding.ts`) — never the `oidc_pending_client` cookie,
- * which the browser can withhold or a second tab can overwrite. A destination
- * that is not the authorize endpoint is a platform flow (dashboard sign-in,
- * account linking): env creds, whatever cookie rides along.
+ * `oauth-transaction-binding.ts`) — never a cookie the browser holds. A
+ * destination that is not the authorize endpoint is a platform flow
+ * (dashboard sign-in, account linking): env creds.
  *
  * Matchers (BA hands hooks the endpoint's route pattern as `ctx.path`):
  *  - `/sign-in/social`, `/link-social` — outbound leg. The destination is
  *    `body.callbackURL`, which BA stores as the transaction's state; the
- *    provider is `body.provider`. An `idToken` request has no transaction
- *    and no destination: it stays on the env creds.
+ *    provider is `body.provider`. An `idToken` request has no transaction:
+ *    it stays on the env creds, and its user is created in the platform
+ *    realm whatever `callbackURL` it names.
  *  - `/callback/:id` — return leg. The destination is the stored state's
  *    `callbackURL`, read here without consuming it (BA parses and checks it,
  *    state cookie included, right after this hook); the provider is
@@ -38,20 +41,14 @@
  *  - a provider BA registers but the space has no readable
  *    `space_social_providers` row for (absent, undecryptable, or a provider
  *    only the instance can configure): `social_provider_not_configured` —
- *    a JSON 403 on the outbound leg, a redirect to the transaction's
- *    `errorURL` on the callback (the space's configuration went away
- *    mid-flow). A provider BA does not register is left to BA's own
- *    `PROVIDER_NOT_FOUND`.
+ *    a JSON 403 on the outbound leg, a redirect to the transaction's error
+ *    page on the callback (the space's configuration went away mid-flow, or
+ *    the state was replayed on another provider's callback). A provider BA
+ *    does not register is left to BA's own `PROVIDER_NOT_FOUND`.
  *  - a secret under a missing key: `503 encryption_key_unavailable`.
  * An authorize destination without a resolvable client serves no space: it
- * gets no override, and the callback's realm resolution and audience check
- * refuse it.
- *
- * AsyncLocalStorage propagation invariant: BA dispatches `before` hooks
- * within the request's async context, and the provider factory reads
- * `options.clientId` / `options.clientSecret` lazily inside the same context,
- * so the `enterSocialOverride()` call below stays visible for the rest of the
- * request — no explicit `run()` wrapper is required.
+ * gets no override (the instance's OAuth App), and the callback's realm
+ * resolution and audience check refuse it, so no identity is issued for it.
  */
 
 import { getAuthStateVerificationIdentifier } from "better-auth";
@@ -61,23 +58,17 @@ import { logger } from "../../../lib/logger.ts";
 import { EncryptionKeyUnavailableError } from "../../../lib/stored-credential.ts";
 import { getClientCached, type OAuthClientRecord } from "./oauth-admin.ts";
 import { analyzeOAuthCallbackURL } from "./oauth-transaction-binding.ts";
-import {
-  resolveSocialProviderForClient,
-  SOCIAL_PROVIDER_IDS,
-  type SocialProviderId,
-} from "./social.ts";
+import { resolveSocialProviderForClient, socialProviderIdSchema } from "./social.ts";
 
 const OUTBOUND_PATHS = new Set(["/sign-in/social", "/link-social"]);
 const CALLBACK_PATH = "/callback/:id";
-const NOT_CONFIGURED = "social_provider_not_configured";
 
 type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
 
 /**
  * The `level=space` client a transaction headed for `callbackURL` serves, or `null` when it
- * serves none: a platform destination, an org/instance client (env creds), or an authorize
- * destination without a resolvable client (no override; the callback's realm resolution and
- * audience check refuse it, redirecting to the transaction's error page).
+ * serves none: a platform destination, an org/instance client, or an authorize destination
+ * without a resolvable client.
  */
 async function spaceClientOf(callbackURL: string): Promise<OAuthClientRecord | null> {
   const analyzed = analyzeOAuthCallbackURL(callbackURL);
@@ -86,64 +77,58 @@ async function spaceClientOf(callbackURL: string): Promise<OAuthClientRecord | n
   return client?.level === "space" && client.referencedSpaceId ? client : null;
 }
 
-function isSocialProviderId(value: unknown): value is SocialProviderId {
-  return (SOCIAL_PROVIDER_IDS as readonly unknown[]).includes(value);
-}
-
-function isRegisteredProvider(ctx: HookContext, provider: unknown): boolean {
-  return ctx.context.socialProviders.some((p) => p.id === provider);
-}
-
-/** The space's creds for `provider`, or `null` when it has none it can use. */
-async function spaceCreds(
-  client: OAuthClientRecord,
+/**
+ * Set the override for a transaction headed for `callbackURL` that names `provider`.
+ * `"not_configured"` when it serves a space that has no creds it can use for a provider BA
+ * registers; `"applied"` otherwise, override set or not needed.
+ */
+async function applySpaceCreds(
+  ctx: HookContext,
+  callbackURL: string,
   provider: unknown,
-): Promise<{ provider: SocialProviderId; clientId: string; clientSecret: string } | null> {
-  if (!isSocialProviderId(provider)) return null;
-  try {
-    const resolved = await resolveSocialProviderForClient(client, provider);
-    return resolved
-      ? { provider, clientId: resolved.clientId, clientSecret: resolved.clientSecret }
-      : null;
-  } catch (err) {
-    // A missing key is an outage, not "not configured": answer 503, never the instance creds.
-    if (err instanceof EncryptionKeyUnavailableError) {
-      throw new APIError("SERVICE_UNAVAILABLE", { code: err.code, message: err.message });
+): Promise<"applied" | "not_configured"> {
+  const client = await spaceClientOf(callbackURL);
+  if (!client || !ctx.context.socialProviders.some((p) => p.id === provider)) return "applied";
+  const parsed = socialProviderIdSchema.safeParse(provider);
+  let resolved: Awaited<ReturnType<typeof resolveSocialProviderForClient>> = null;
+  if (parsed.success) {
+    try {
+      resolved = await resolveSocialProviderForClient(client, parsed.data);
+    } catch (err) {
+      // A missing key is an outage, not "not configured": answer 503, never the instance creds.
+      if (err instanceof EncryptionKeyUnavailableError) {
+        throw new APIError("SERVICE_UNAVAILABLE", { code: err.code, message: err.message });
+      }
+      throw err;
     }
-    throw err;
   }
-}
-
-function logRefusal(ctx: HookContext, client: OAuthClientRecord, provider: unknown): void {
-  logger.info("oidc: refused a social sign-in the space has not configured", {
-    module: "oidc",
-    clientId: client.clientId,
-    spaceId: client.referencedSpaceId,
-    provider: typeof provider === "string" ? provider : null,
-    path: ctx.path,
+  if (!parsed.success || !resolved) {
+    logger.info("oidc: refused a social sign-in the space has not configured", {
+      module: "oidc",
+      clientId: client.clientId,
+      spaceId: client.referencedSpaceId,
+      provider: typeof provider === "string" ? provider : null,
+      path: ctx.path,
+    });
+    return "not_configured";
+  }
+  enterSocialOverride({
+    [parsed.data]: { clientId: resolved.clientId, clientSecret: resolved.clientSecret },
   });
+  return "applied";
 }
 
 async function onOutbound(ctx: HookContext): Promise<void> {
   const body = (ctx.body ?? {}) as { provider?: unknown; callbackURL?: unknown; idToken?: unknown };
-  if (body.idToken !== undefined) return;
-  // Without one BA heads the transaction for its base URL: a platform flow.
-  if (typeof body.callbackURL !== "string" || body.callbackURL === "") return;
-
-  const client = await spaceClientOf(body.callbackURL);
-  if (!client || !isRegisteredProvider(ctx, body.provider)) return;
-  const creds = await spaceCreds(client, body.provider);
-  if (!creds) {
-    logRefusal(ctx, client, body.provider);
+  // Without a `callbackURL` BA heads the transaction for its base URL: a platform flow.
+  if (body.idToken !== undefined || typeof body.callbackURL !== "string") return;
+  if ((await applySpaceCreds(ctx, body.callbackURL, body.provider)) === "not_configured") {
     // `message` carries the code too: BA reads `.message` when it reports the error.
     throw new APIError("FORBIDDEN", {
       code: "social_provider_not_configured",
       message: "social_provider_not_configured",
     });
   }
-  enterSocialOverride({
-    [creds.provider]: { clientId: creds.clientId, clientSecret: creds.clientSecret },
-  });
 }
 
 /** The stored state of this callback, read without consuming it; `null` when BA will reject it. */
@@ -178,19 +163,14 @@ async function peekCallbackState(
 async function onCallback(ctx: HookContext): Promise<void> {
   const state = await peekCallbackState(ctx);
   if (!state) return;
-  const client = await spaceClientOf(state.callbackURL);
-  const provider = ctx.params?.id;
-  if (!client || !isRegisteredProvider(ctx, provider)) return;
-  const creds = await spaceCreds(client, provider);
-  if (!creds) {
-    logRefusal(ctx, client, provider);
-    const target = new URL(state.errorURL ?? "/", ctx.context.baseURL);
-    target.searchParams.set("error", NOT_CONFIGURED);
+  if ((await applySpaceCreds(ctx, state.callbackURL, ctx.params?.id)) === "not_configured") {
+    // The error page BA itself redirects a failed callback to.
+    const errorURL =
+      state.errorURL ?? ctx.context.options.onAPIError?.errorURL ?? `${ctx.context.baseURL}/error`;
+    const target = new URL(errorURL, ctx.context.baseURL);
+    target.searchParams.set("error", "social_provider_not_configured");
     throw ctx.redirect(target.toString());
   }
-  enterSocialOverride({
-    [creds.provider]: { clientId: creds.clientId, clientSecret: creds.clientSecret },
-  });
 }
 
 /**
