@@ -335,6 +335,7 @@ export function IntegrationSettings({
                 {active === "authentication" && (
                   <OrganizationClients packageId={packageId} detail={detail} />
                 )}
+                {active === "access" && <ScopeSetsSection packageId={packageId} detail={detail} />}
               </div>
             ) : !detail.active ? (
               <ActivationHint />

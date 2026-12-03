@@ -244,7 +244,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    {space} » for the one space granting it, « Configurer dans… » as the menu of several), entered
    through the page's `useSpaceEntry`; picking one enters it AND leaves the mode. What belongs to
    the organization on the same page stays (an integration's organization OAuth clients:
-   `ClientsTable`'s `organizationOnly`). A section the working space's role refuses but another
+   `ClientsTable`'s `organizationOnly`; its permission sets: `ScopeSetsSection`). A section the working space's role refuses but another
    space opens still starts with the space it is read in (`ConfigurationSpace`, same file).
 3. **The band** between the header and the tabs, for a **present state that
    blocks and asks for an act** only: a model missing, an agent switched off

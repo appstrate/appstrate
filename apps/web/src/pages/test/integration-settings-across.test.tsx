@@ -145,6 +145,66 @@ describe("an integration's configuration in « Tous les espaces »", () => {
   });
 });
 
+describe("an integration's organization level in « Tous les espaces »", () => {
+  /** An oauth2 auth with a permission to choose: the organization's permission sets apply to it. */
+  const OAUTH_DETAIL = {
+    ...DETAIL,
+    auths: [{ auth_key: "oauth", type: "oauth2", connections: [] }],
+    manifest: {
+      auths: {
+        oauth: {
+          type: "oauth2",
+          scope_catalog: [{ value: "crm.read" }, { value: "crm.write" }],
+        },
+      },
+    },
+  } as unknown as IntegrationDetailWire;
+
+  function OrgLevel({ spaceIds }: { spaceIds: string[] }) {
+    const configureIn = useIntegrationSpaceAction("@acme/crm", "integrations:configure", spaceIds);
+    return (
+      <IntegrationSettings
+        packageId="@acme/crm"
+        detail={OAUTH_DETAIL}
+        blockUserConnections={false}
+        spaceIds={spaceIds}
+        configureIn={configureIn}
+        published
+        isOwned={false}
+        versionGrants={{ canRestore: false, canDelete: false }}
+      />
+    );
+  }
+
+  /** `extra`: the working space's effective set carries the organization's grants too. */
+  function access(extra: string[]) {
+    const queryClient = memberSpaceClient([
+      testSpace("spc_a", ["integrations:read", "integrations:configure", ...extra], "Studio"),
+      testSpace("spc_b", ["integrations:read"], "Coffre"),
+    ]);
+    return renderInSpace(<OrgLevel spaceIds={["spc_a"]} />, {
+      overview: true,
+      queryClient,
+      initialEntries: ["/integrations/@acme/crm?integrationSettings=access#settings"],
+    });
+  }
+
+  const SCOPE_SETS = 'data-testid="scope-sets-list-oauth"';
+
+  it("keeps the organization's permission sets beside the note of Accès", () => {
+    const html = access(["org-integrations:configure"]);
+    expect(html).toContain(NOTICE);
+    expect(html).toContain(SCOPE_SETS);
+  });
+
+  it("draws no permission set for a reader who cannot configure the organization's level", () => {
+    // CONTROL: the same page without the organization's grant keeps the note alone.
+    const html = access([]);
+    expect(html).toContain(NOTICE);
+    expect(html).not.toContain(SCOPE_SETS);
+  });
+});
+
 describe("an integration's configuration with a space selected", () => {
   it("follows the working space's grant alone", () => {
     expect(settings(false, [])).not.toContain(GROUP);
