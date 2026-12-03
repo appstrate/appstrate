@@ -377,8 +377,8 @@ export async function searchIntegrationTools(
   if (pendingShown.length > 0) {
     notes.push(
       "`pending_approval` lists the remote integrations whose server lists tools (`tools`: how " +
-        "many) the space has yet to approve: none is offered until someone who configures the " +
-        "space's integrations reviews them in the integration's settings.",
+        "many) the space has yet to approve: those tools are not offered until someone who " +
+        "configures the space's integrations reviews them in the integration's settings.",
     );
   }
   if (unpublishedShown.length > 0) {
