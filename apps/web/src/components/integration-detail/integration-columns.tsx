@@ -24,7 +24,7 @@ import { ArrowUpFromLine, Building2, CircleCheck, Pencil, Trash2 } from "lucide-
 import type { DataColumn } from "../data-table";
 import { TableRowActions } from "../table-row-actions";
 import { rowActionsColumn } from "../row-actions-column";
-import { CellDate, CellEmpty, CellText } from "../table-cells";
+import { CellDate, CellEmpty, CellPlaceholder, CellText } from "../table-cells";
 import { isConnectionOwnedBy } from "../integration-connect/connection-ownership";
 import type { ConnectionAuthContext } from "../../lib/integration-presentation";
 import type { IntegrationManifestView } from "../../hooks/use-integrations";
@@ -167,26 +167,24 @@ export function useIntegrationClientColumns({
       id: "use",
       header: t("integration.clients.col.use"),
       width: 168,
-      cell: (row) =>
-        row.usedHere ? (
-          <Badge variant="success">
-            {spaceWording("integration.clients.usedHere", "integration.clients.usedIn")}
-          </Badge>
-        ) : row.orgDefault ? (
-          <CellText>{t("integration.clients.orgDefault")}</CellText>
-        ) : null,
-    },
-    {
-      id: "connections",
-      header: t("integration.clients.col.connections"),
-      width: 120,
-      align: "end",
+      placeholder: <CellPlaceholder twoLines />,
+      // What the client serves: the default it is, then the connections it made, which deleting
+      // it deletes. One column, the table's width unchanged.
       cell: (row) => (
-        <span
-          className="text-sm tabular-nums"
-          data-testid={`oauth-client-connections-${row.client.client_ref}`}
-        >
-          {row.connectionCount}
+        <span className="flex min-w-0 flex-col items-start gap-0.5">
+          {row.usedHere ? (
+            <Badge variant="success">
+              {spaceWording("integration.clients.usedHere", "integration.clients.usedIn")}
+            </Badge>
+          ) : row.orgDefault ? (
+            <CellText>{t("integration.clients.orgDefault")}</CellText>
+          ) : null}
+          <span
+            className="text-muted-foreground text-xs tabular-nums"
+            data-testid={`oauth-client-connections-${row.client.client_ref}`}
+          >
+            {t("integration.clients.connections", { count: row.connectionCount })}
+          </span>
         </span>
       ),
     },
