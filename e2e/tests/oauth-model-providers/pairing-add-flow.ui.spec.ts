@@ -29,7 +29,9 @@ import {
   confirmPairingGuard,
   deleteCredential,
   helperRedeem,
+  pairingCommand,
   pairingGuard,
+  readPairing,
 } from "../../helpers/pairing.ts";
 import type { Locator, Page } from "@playwright/test";
 
@@ -41,14 +43,10 @@ async function startPairing(page: Page): Promise<{ dialog: Locator; token: strin
   const dialog = connectDialog(page);
   await pickConnectMode(dialog, SUBSCRIPTION_MODE);
 
-  // The pairing replaces the choice in the same dialog: no tiles, the helper's command.
-  const code = dialog.locator("code");
-  await expect(code).toContainText("npx @appstrate/connect-helper", { timeout: 15_000 });
+  // The pairing replaces the choice in the same dialog: the helper's command, no tiles.
+  const { token } = await readPairing(dialog);
   await expect(dialog.getByRole("radio")).toHaveCount(0);
-  const command = (await code.innerText()).trim();
-  const token = command.match(/appp_[\w.-]+/)?.[0];
-  expect(token, `bearer token parsed from "${command}"`).toBeTruthy();
-  return { dialog, token: token as string };
+  return { dialog, token };
 }
 
 test.describe("Add a configuration — subscription pairing", () => {
@@ -64,9 +62,7 @@ test.describe("Add a configuration — subscription pairing", () => {
 
     // Pick it again, then leave the connection for later: the models follow.
     await pickConnectMode(dialog, SUBSCRIPTION_MODE);
-    await expect(dialog.locator("code")).toContainText("npx @appstrate/connect-helper", {
-      timeout: 15_000,
-    });
+    await expect(pairingCommand(dialog)).toBeVisible({ timeout: 15_000 });
     await dialog.getByRole("button", { name: "Connecter plus tard", exact: true }).click();
 
     await expect(modelChoiceDialog(page)).toBeVisible();
@@ -110,9 +106,7 @@ test.describe("Add a configuration — subscription pairing", () => {
       // Asked first: the pairing is still shown behind the guard (which hides the dialog from
       // the accessibility tree, so it is found by its command, not by its role).
       await expect(pairingGuard(page)).toBeVisible();
-      await expect(
-        page.locator("code", { hasText: "npx @appstrate/connect-helper" }),
-      ).toBeVisible();
+      await expect(pairingCommand(page)).toBeVisible();
       await confirmPairingGuard(page, dialog);
 
       // The flow is over: neither the connect nor the model step follows.

@@ -55,13 +55,24 @@ export async function openPairingModal(page: Page): Promise<DisplayedPairing> {
   const dialog = credentialDialog(page);
   await pickConnectMode(dialog, SUBSCRIPTION_MODE);
 
-  // The modal holds other inline code (the `node -v` check): pick the command by its text.
-  const code = dialog.locator("code", { hasText: "npx @appstrate/connect-helper" });
+  return readPairing(dialog);
+}
+
+/**
+ * The helper's command a pairing view shows. The view holds other inline code (the `node -v`
+ * check): the command is picked by its text.
+ */
+export function pairingCommand(dialog: Locator | Page): Locator {
+  return dialog.locator("code", { hasText: "npx @appstrate/connect-helper" });
+}
+
+/** Waits for the pairing's command (minted on open) and reads its bearer token off it. */
+export async function readPairing(dialog: Locator): Promise<DisplayedPairing> {
+  const code = pairingCommand(dialog);
   await expect(code).toBeVisible({ timeout: 15_000 });
   const command = (await code.innerText()).trim();
   const token = command.match(/appp_[\w.-]+/)?.[0];
   expect(token, `bearer token parsed from "${command}"`).toBeTruthy();
-
   return { token: token as string, command };
 }
 
