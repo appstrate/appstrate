@@ -8951,7 +8951,7 @@
                                 },
                                 "client_ref": {
                                   "type": ["string", "null"],
-                                  "description": "The OAuth client that minted this connection: a system env id, a custom `integration_oauth_clients.id`, or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting."
+                                  "description": "The OAuth client that minted this connection: an `integration_oauth_clients.id` (own credentials or an adopted platform client), or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting."
                                 },
                                 "variables": {
                                   "type": ["object", "null"],
@@ -9898,7 +9898,8 @@
                           "auto_provisioned",
                           "has_client_secret",
                           "token_endpoint_auth_method",
-                          "redirect_uri"
+                          "redirect_uri",
+                          "connection_count"
                         ],
                         "properties": {
                           "client_ref": {
@@ -9939,6 +9940,11 @@
                           },
                           "redirect_uri": {
                             "type": ["string", "null"]
+                          },
+                          "connection_count": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection."
                           }
                         }
                       }
@@ -10048,7 +10054,8 @@
                           "auto_provisioned",
                           "has_client_secret",
                           "token_endpoint_auth_method",
-                          "redirect_uri"
+                          "redirect_uri",
+                          "connection_count"
                         ],
                         "properties": {
                           "client_ref": {
@@ -10089,6 +10096,11 @@
                           },
                           "redirect_uri": {
                             "type": ["string", "null"]
+                          },
+                          "connection_count": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection."
                           }
                         }
                       }
@@ -10363,7 +10375,7 @@
                     },
                     "client_ref": {
                       "type": ["string", "null"],
-                      "description": "The OAuth client that minted this connection: a system env id, a custom `integration_oauth_clients.id`, or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting."
+                      "description": "The OAuth client that minted this connection: an `integration_oauth_clients.id` (own credentials or an adopted platform client), or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting."
                     },
                     "variables": {
                       "type": ["object", "null"],
@@ -10391,7 +10403,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
-            "description": "Insufficient permissions. oauth2 declaring `connect.login`: the auth has no usable OAuth client — none registered, or one whose secret cannot be decrypted (`forbidden`); an administrator must register one."
+            "description": "Insufficient permissions. oauth2 declaring `connect.login`: the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); one whose secret cannot be decrypted is `forbidden`."
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -10588,7 +10600,14 @@
             "$ref": "#/components/responses/ValidationError"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "description": "Insufficient permissions, or the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); one whose secret cannot be decrypted is `forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -11117,7 +11136,7 @@
                         },
                         "client_ref": {
                           "type": ["string", "null"],
-                          "description": "The OAuth client that minted this connection: a system env id, a custom `integration_oauth_clients.id`, or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting."
+                          "description": "The OAuth client that minted this connection: an `integration_oauth_clients.id` (own credentials or an adopted platform client), or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting."
                         },
                         "variables": {
                           "type": ["object", "null"],
@@ -11159,7 +11178,7 @@
             "description": "Invalid body, CSRF token, credentials or variables. oauth2: any other 400 refusal of the flow is `connection_not_ready`, with a generic detail. A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent. The page session survives and the form can be submitted again, unless an oauth2 `connect.login` token request was sent (a `login_rejected` from the token endpoint, a refusal after it)."
           },
           "403": {
-            "description": "oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. oauth2 declaring `connect.login`: the auth has no usable OAuth client — none registered, or one whose secret cannot be decrypted (`forbidden`); an administrator must register one.",
+            "description": "oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. oauth2 declaring `connect.login`: the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); one whose secret cannot be decrypted is `forbidden`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11489,7 +11508,7 @@
                           },
                           "client_ref": {
                             "type": ["string", "null"],
-                            "description": "The OAuth client that minted this connection: a system env id, a custom `integration_oauth_clients.id`, or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting."
+                            "description": "The OAuth client that minted this connection: an `integration_oauth_clients.id` (own credentials or an adopted platform client), or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting."
                           },
                           "variables": {
                             "type": ["object", "null"],
@@ -11743,7 +11762,7 @@
                     },
                     "client_ref": {
                       "type": ["string", "null"],
-                      "description": "The OAuth client that minted this connection: a system env id, a custom `integration_oauth_clients.id`, or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting."
+                      "description": "The OAuth client that minted this connection: an `integration_oauth_clients.id` (own credentials or an adopted platform client), or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting."
                     },
                     "variables": {
                       "type": ["object", "null"],
@@ -12335,7 +12354,7 @@
                                 },
                                 "client_ref": {
                                   "type": ["string", "null"],
-                                  "description": "The OAuth client that minted this connection: a system env id, a custom `integration_oauth_clients.id`, or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting."
+                                  "description": "The OAuth client that minted this connection: an `integration_oauth_clients.id` (own credentials or an adopted platform client), or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting."
                                 },
                                 "variables": {
                                   "type": ["object", "null"],
@@ -13251,7 +13270,8 @@
                           "auto_provisioned",
                           "has_client_secret",
                           "token_endpoint_auth_method",
-                          "redirect_uri"
+                          "redirect_uri",
+                          "connection_count"
                         ],
                         "properties": {
                           "client_ref": {
@@ -13292,6 +13312,11 @@
                           },
                           "redirect_uri": {
                             "type": ["string", "null"]
+                          },
+                          "connection_count": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection."
                           }
                         }
                       }
@@ -13400,7 +13425,8 @@
                           "auto_provisioned",
                           "has_client_secret",
                           "token_endpoint_auth_method",
-                          "redirect_uri"
+                          "redirect_uri",
+                          "connection_count"
                         ],
                         "properties": {
                           "client_ref": {
@@ -13441,6 +13467,11 @@
                           },
                           "redirect_uri": {
                             "type": ["string", "null"]
+                          },
+                          "connection_count": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection."
                           }
                         }
                       }
@@ -21724,7 +21755,7 @@
                     },
                     "client_ref": {
                       "type": ["string", "null"],
-                      "description": "The OAuth client that minted this connection: a system env id, a custom `integration_oauth_clients.id`, or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting."
+                      "description": "The OAuth client that minted this connection: an `integration_oauth_clients.id` (own credentials or an adopted platform client), or the URL of this instance's client metadata document (its `client_id`, under `/oauth/client-metadata`). Null for non-oauth2 auths. The connection is bound to it — changing it requires reconnecting."
                     },
                     "variables": {
                       "type": ["object", "null"],

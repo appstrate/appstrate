@@ -52,7 +52,10 @@ import {
   announceRequestedScopes,
 } from "./credential-reconnection.ts";
 import { issuerOfClientMetadataDocumentRef } from "../lib/integration-client-metadata.ts";
-import { resolveSystemClientForAuth } from "./integration-client-registry.ts";
+import {
+  listSystemIntegrationClientsFor,
+  resolveSystemClientForAuth,
+} from "./integration-client-registry.ts";
 import { isActiveHere, placementVia, type PlacementVia } from "./package-activation.ts";
 import {
   listOfferedToSpaceOrg,
@@ -1078,6 +1081,19 @@ export function tierAuthFilter(owner: ClientOwner, packageId: string, authKey: s
   )!;
 }
 
+/**
+ * The connections serving `owner`'s tier: a space's own and its org's org-level rows, or every
+ * row of the org. A connection is never wider than its minting client, so on the tier that owns a
+ * client this is exactly what deleting it deletes: the count a client lists and the delete share it.
+ */
+function connectionsInOwnerReach(owner: ClientOwner): SQL {
+  if (!isSpaceOwner(owner)) return eq(integrationConnections.orgId, owner.orgId);
+  return and(
+    eq(integrationConnections.orgId, owner.orgId),
+    or(eq(integrationConnections.spaceId, owner.spaceId), isNull(integrationConnections.spaceId)),
+  )!;
+}
+
 function clientByIdFilter(owner: ClientOwner, packageId: string, clientId: string): SQL {
   return and(
     tierFilter(owner),
@@ -1593,7 +1609,7 @@ function assertConnectClientUsable(client: IntegrationOAuthClientWithSecret): vo
   if (client.systemClientUnavailable) {
     throw conflict(
       "system_client_unavailable",
-      `OAuth client '${client.id}' for '${client.integration_package_id}' auth '${client.auth_key}' uses the platform's client '${client.system_client_ref}', which this deployment no longer provides. An administrator removes this client and registers another.`,
+      `OAuth client '${client.id}' for '${client.integration_package_id}' auth '${client.auth_key}' uses the platform's client '${client.system_client_ref}', which this deployment no longer provides. An administrator chooses another default client; the connections it minted reconnect through that one.`,
     );
   }
   if (client.secretKeyUnavailable) {
@@ -1736,9 +1752,26 @@ export function resolveConnectClient(
   }
 
   // `ensureIntegrationOAuthClient` throws when it provisions no client for an auto-provisioned auth.
-  throw forbidden(
-    `Administrator must register OAuth client credentials for '${integrationId}' auth '${authKey}' before connection`,
-  );
+  throw oauthClientNotRegistered(integrationId, authKey);
+}
+
+/**
+ * No client to connect with. A platform client is never used until adopted, so when the deployment
+ * offers one the refusal names it as the remedy.
+ */
+function oauthClientNotRegistered(integrationId: string, authKey: string): ApiError {
+  const offered = listSystemIntegrationClientsFor(integrationId, authKey).map((def) => def.id);
+  const remedy =
+    offered.length > 0
+      ? `, its own or by adopting the platform client ${offered.map((id) => `'${id}'`).join(" or ")}`
+      : "";
+  return new ApiError({
+    status: 403,
+    code: "oauth_client_not_registered",
+    title: "Forbidden",
+    detail: `Administrator must register OAuth client credentials for '${integrationId}' auth '${authKey}' before connection${remedy}`,
+    extensions: { system_client_refs: offered },
+  });
 }
 
 /**
@@ -1834,7 +1867,7 @@ export async function resolveIntegrationClientById(
 
 /** A client that can connect an integration auth, as the UI lists it; never its secret. */
 interface IntegrationClientDescriptor {
-  /** `client_ref` to pass back at connect time. */
+  /** The client's id: the `client_ref` of PUT .../default-client and of the connections it mints. */
   client_ref: string;
   /** The owning tier: `"org"` (org-level) or `"space"`. */
   source: "org" | "space";
@@ -1844,7 +1877,7 @@ interface IntegrationClientDescriptor {
   available: boolean;
   /** The registered `client_id`; for an adopted platform client an opaque fingerprint (display only). */
   client_id: string;
-  /** True for the client used when no explicit `client_ref` is given at connect. */
+  /** True for the client new connections use: there is no per-connect choice. */
   is_default: boolean;
   /** True for a DCR machine client — read-only in the UI (no manual edit). */
   auto_provisioned: boolean;
@@ -1857,6 +1890,8 @@ interface IntegrationClientDescriptor {
   token_endpoint_auth_method: string | null;
   /** Pre-registered redirect URI override, or null. */
   redirect_uri: string | null;
+  /** The connections it minted that serve the listed tier ({@link connectionsInOwnerReach}). */
+  connection_count: number;
 }
 
 /** An opaque, stable display fingerprint of a system client_id, which is a deployment secret. */
@@ -1886,12 +1921,45 @@ export async function listIntegrationClients(
   const defaultRef = pickDefault(space, org)?.id;
   const inherited = inheritedDefault(owner, space, org);
   const listed = inherited ? [inherited, ...own] : own;
-  return listed.map((c) => describeClient(c, c.id === defaultRef));
+  const counts = await countMintedConnections(
+    owner,
+    packageId,
+    authKey,
+    listed.map((c) => c.id),
+  );
+  return listed.map((c) => describeClient(c, c.id === defaultRef, counts.get(c.id) ?? 0));
+}
+
+/** Per client id, the connections of the auth in `owner`'s reach it minted (`client_ref`). */
+async function countMintedConnections(
+  owner: ClientOwner,
+  packageId: string,
+  authKey: string,
+  clientIds: string[],
+): Promise<Map<string, number>> {
+  if (clientIds.length === 0) return new Map();
+  const rows = await db
+    .select({
+      clientRef: integrationConnections.clientRef,
+      count: sql<number>`count(*)::int`,
+    })
+    .from(integrationConnections)
+    .where(
+      and(
+        connectionsInOwnerReach(owner),
+        eq(integrationConnections.integrationId, packageId),
+        eq(integrationConnections.authKey, authKey),
+        inArray(integrationConnections.clientRef, clientIds),
+      ),
+    )
+    .groupBy(integrationConnections.clientRef);
+  return new Map(rows.flatMap((r) => (r.clientRef ? [[r.clientRef, r.count] as const] : [])));
 }
 
 function describeClient(
   client: IntegrationOAuthClientWithSecret,
   isDefault: boolean,
+  connectionCount: number,
 ): IntegrationClientDescriptor {
   return {
     client_ref: client.id,
@@ -1904,6 +1972,7 @@ function describeClient(
     has_client_secret: client.has_client_secret,
     token_endpoint_auth_method: client.token_endpoint_auth_method,
     redirect_uri: client.redirect_uri,
+    connection_count: connectionCount,
   };
 }
 
@@ -1968,9 +2037,7 @@ export async function deleteIntegrationOAuthClient(
   disabledScheduleIds: string[];
 }> {
   if (isSpaceOwner(owner)) await assertSpaceInScope(owner);
-  const connectionSpaces = isSpaceOwner(owner)
-    ? eq(integrationConnections.spaceId, owner.spaceId)
-    : eq(integrationConnections.orgId, owner.orgId);
+  const connectionSpaces = connectionsInOwnerReach(owner);
   const mintedBefore = await db
     .select({ id: integrationConnections.id, userId: integrationConnections.userId })
     .from(integrationConnections)

@@ -676,6 +676,57 @@ describe("org-level integration OAuth clients", () => {
     });
   });
 
+  describe("connection_count", () => {
+    it("counts per tier the connections each client minted, and the org delete removes that many", async () => {
+      const orgRow = await seedClient({ spaceId: null, clientId: "org-client", isDefault: true });
+      const spaceRow = await seedClient({ spaceId: spaceA.spaceId, clientId: "space-a" });
+      const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: spaceB.spaceId });
+      // Org client: one org-level row, one space-B row, and another org's row it never counts.
+      await seedConnection({
+        spaceId: null,
+        originSpaceId: spaceA.spaceId,
+        userId: ctx.user.id,
+        clientRef: orgRow,
+      });
+      await seedConnection({ spaceId: spaceB.spaceId, endUserId: endUser.id, clientRef: orgRow });
+      await seedConnection({
+        spaceId: null,
+        orgId: other.orgId,
+        userId: other.user.id,
+        clientRef: orgRow,
+      });
+      // Space client: two rows in space A.
+      for (const label of ["Connexion 1", "Connexion 2"]) {
+        await seedConnection({
+          spaceId: spaceA.spaceId,
+          userId: ctx.user.id,
+          clientRef: spaceRow,
+          label,
+        });
+      }
+
+      const countsOf = async (owner: SpaceScope | OrgScope) =>
+        Object.fromEntries(
+          (await listIntegrationClients(owner, INTEGRATION, AUTH_KEY)).map((c) => [
+            c.client_ref,
+            c.connection_count,
+          ]),
+        );
+      // Space A serves the org-level row and its own; space B its own and the org-level row.
+      expect(await countsOf(spaceA)).toEqual({ [orgRow]: 1, [spaceRow]: 2 });
+      expect(await countsOf(spaceB)).toEqual({ [orgRow]: 2 });
+      // The org list counts every row of the org, and its delete removes exactly that many.
+      expect(await countsOf(org)).toEqual({ [orgRow]: 2 });
+      expect(await deleteIntegrationOAuthClient(org, INTEGRATION, orgRow)).toMatchObject({
+        deletedConnections: 2,
+      });
+      expect(await countsOf(spaceA)).toEqual({ [spaceRow]: 2 });
+      expect(await deleteIntegrationOAuthClient(spaceA, INTEGRATION, spaceRow)).toMatchObject({
+        deletedConnections: 2,
+      });
+    });
+  });
+
   describe("promote", () => {
     it("moves a space client to the org; its connections still refresh from every space", async () => {
       const id = await seedClient({

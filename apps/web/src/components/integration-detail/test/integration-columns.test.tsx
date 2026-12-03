@@ -77,9 +77,18 @@ function clientRow(
     redirect_uri: null,
     system_client_ref: null,
     available: true,
+    connection_count: 0,
     ...over,
   };
-  return { client, level, usedHere: false, orgDefault: false, inSpaceList: true, inOrgList: false };
+  return {
+    client,
+    level,
+    usedHere: false,
+    orgDefault: false,
+    inSpaceList: true,
+    inOrgList: false,
+    connectionCount: client.connection_count,
+  };
 }
 
 const ADOPTED = { system_client_ref: "sys_a", client_id: "sys_9f2c" };

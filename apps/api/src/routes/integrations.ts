@@ -1310,7 +1310,7 @@ export function createIntegrationsRouter() {
 
   // ─── OAuth client registration (admin) ─────
 
-  // The space's OAuth clients plus the default it inherits (org or system); new
+  // The space's OAuth clients plus the org default it inherits; new
   // connections always use the default — there is no per-connect picker.
   // Deleting a client deletes the connections it minted.
   const clients = oauthClientHandlers(getSpaceScope, (c) => c.req.param("packageId")!);

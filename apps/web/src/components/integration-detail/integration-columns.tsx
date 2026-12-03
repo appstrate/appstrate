@@ -24,7 +24,7 @@ import { ArrowUpFromLine, Building2, CircleCheck, Pencil, Trash2 } from "lucide-
 import type { DataColumn } from "../data-table";
 import { TableRowActions } from "../table-row-actions";
 import { rowActionsColumn } from "../row-actions-column";
-import { CellDate, CellEmpty, CellText } from "../table-cells";
+import { CellDate, CellEmpty, CellPlaceholder, CellText } from "../table-cells";
 import { isConnectionOwnedBy } from "../integration-connect/connection-ownership";
 import type { ConnectionAuthContext } from "../../lib/integration-presentation";
 import type { IntegrationManifestView } from "../../hooks/use-integrations";
@@ -167,14 +167,25 @@ export function useIntegrationClientColumns({
       id: "use",
       header: t("integration.clients.col.use"),
       width: 168,
-      cell: (row) =>
-        row.usedHere ? (
-          <Badge variant="success">
-            {spaceWording("integration.clients.usedHere", "integration.clients.usedIn")}
-          </Badge>
-        ) : row.orgDefault ? (
-          <CellText>{t("integration.clients.orgDefault")}</CellText>
-        ) : null,
+      placeholder: <CellPlaceholder twoLines />,
+      // The default it is, then the connections it made: deleting it deletes them.
+      cell: (row) => (
+        <span className="flex min-w-0 flex-col items-start gap-0.5">
+          {row.usedHere ? (
+            <Badge variant="success">
+              {spaceWording("integration.clients.usedHere", "integration.clients.usedIn")}
+            </Badge>
+          ) : row.orgDefault ? (
+            <CellText>{t("integration.clients.orgDefault")}</CellText>
+          ) : null}
+          <span
+            className="text-muted-foreground text-xs tabular-nums"
+            data-testid={`oauth-client-connections-${row.client.client_ref}`}
+          >
+            {t("integration.clients.connections", { count: row.connectionCount })}
+          </span>
+        </span>
+      ),
     },
     rowActionsColumn((row) => {
       const { client, level } = row;

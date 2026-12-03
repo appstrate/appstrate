@@ -766,6 +766,37 @@ describe("integration multi-client", () => {
       ).toThrow(/Administrator must register OAuth client credentials/);
     });
 
+    it("names the offered platform client in the refusal, under its own code", () => {
+      seedSystemClient("sys-secret");
+      expect(() =>
+        resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, {
+          spaceClients: [],
+          orgClients: [],
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          status: 403,
+          code: "oauth_client_not_registered",
+          extensions: { system_client_refs: [SYSTEM_ID] },
+          message: expect.stringContaining(`adopting the platform client '${SYSTEM_ID}'`),
+        }),
+      );
+    });
+
+    it("offers no platform client when the deployment provides none", () => {
+      expect(() =>
+        resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, {
+          spaceClients: [],
+          orgClients: [],
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          code: "oauth_client_not_registered",
+          extensions: { system_client_refs: [] },
+        }),
+      );
+    });
+
     it("connects through an inherited org adoption, pinning the ROW's id and the platform client_id", async () => {
       seedSystemClient("sys-secret");
       const adoptionId = await seedAdoption({ space: false });

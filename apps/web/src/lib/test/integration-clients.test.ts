@@ -17,6 +17,7 @@ function client(
   ref: string,
   source: IntegrationClient["source"],
   isDefault = false,
+  connectionCount = 0,
 ): IntegrationClient {
   return {
     client_ref: ref,
@@ -29,21 +30,42 @@ function client(
     redirect_uri: null,
     system_client_ref: null,
     available: true,
+    connection_count: connectionCount,
   };
 }
 
 describe("mergeClientTiers", () => {
-  it("lists each client once, space first, and keeps both verdicts", () => {
+  it("lists each client once, space first then org in creation order, and keeps both verdicts", () => {
     const space = [client("org_a", "org"), client("sp_1", "space", true), client("sp_2", "space")];
     const org = [client("org_b", "org"), client("org_a", "org", true)];
 
     const rows = mergeClientTiers(space, org);
 
-    expect(rows.map((r) => r.client.client_ref)).toEqual(["sp_1", "sp_2", "org_a", "org_b"]);
+    expect(rows.map((r) => r.client.client_ref)).toEqual(["sp_1", "sp_2", "org_b", "org_a"]);
     expect(rows.find((r) => r.usedHere)?.client.client_ref).toBe("sp_1");
     expect(rows.find((r) => r.orgDefault)?.client.client_ref).toBe("org_a");
     const orgRow = rows.find((r) => r.client.client_ref === "org_a")!;
     expect(orgRow.inSpaceList && orgRow.inOrgList).toBe(true);
+  });
+
+  it("moves no row when the default changes", () => {
+    const refs = (spaceDefault: string, orgDefault: string) =>
+      mergeClientTiers(
+        [
+          client(orgDefault, "org", spaceDefault === orgDefault),
+          client("sp_1", "space", spaceDefault === "sp_1"),
+          client("sp_2", "space", spaceDefault === "sp_2"),
+        ],
+        [
+          client("org_a", "org", orgDefault === "org_a"),
+          client("org_b", "org", orgDefault === "org_b"),
+        ],
+      ).map((r) => r.client.client_ref);
+    const order = ["sp_1", "sp_2", "org_a", "org_b"];
+
+    expect(refs("org_a", "org_a")).toEqual(order);
+    expect(refs("org_b", "org_b")).toEqual(order);
+    expect(refs("sp_2", "org_b")).toEqual(order);
   });
 
   it("without the org tier, shows what the space list carries", () => {
@@ -51,6 +73,17 @@ describe("mergeClientTiers", () => {
 
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ level: "org", usedHere: true, orgDefault: false });
+  });
+
+  it("counts an org client's connections from the org list, where deleting it acts", () => {
+    const space = [client("org_a", "org", true, 1), client("sp_1", "space", false, 3)];
+    const rows = mergeClientTiers(space, [client("org_a", "org", true, 5)]);
+
+    expect(rows.map((r) => [r.client.client_ref, r.connectionCount])).toEqual([
+      ["sp_1", 3],
+      ["org_a", 5],
+    ]);
+    expect(mergeClientTiers(space, undefined).map((r) => r.connectionCount)).toEqual([3, 1]);
   });
 });
 

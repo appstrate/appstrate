@@ -414,7 +414,7 @@ function expiresWithinLeadWindow(expiresAt: Date | null): boolean {
 
 /**
  * Build the OAuth2 {@link IntegrationRefreshContext} for an integration
- * auth from the connection's pinned client (system, org or space). Returns
+ * auth from the connection's pinned client (org or space row, or metadata document). Returns
  * `null` (the auth is not refreshable) for: non-oauth2 auths, auths without a
  * `tokenUrl`, a pinned client that no longer resolves, and an unreadable client secret
  * (a missing key throws the 503).
@@ -440,8 +440,9 @@ export async function buildIntegrationOAuthRefreshContext(
   if (authDef.type !== "oauth2") return null;
   const { clientRef, oauthResource } = connection;
 
-  // Resolve the SAME client that minted the connection by its pinned id (system
-  // env or space/org custom row), with the cross-scope escalation guard.
+  // Resolve the SAME client that minted the connection by its pinned id (a space/org
+  // row, adopted platform client included, or a metadata document), with the cross-scope
+  // escalation guard.
   // Null → since-removed / remapped / cross-scope id: skip (needs_reconnection).
   const client =
     clientRef === null
