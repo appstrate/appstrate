@@ -89,13 +89,7 @@ export function PageActionsMenu({
  * `inSpaces`, held back with its `reason`. Marked `data-page-action` with its id, like the menu
  * entry it replaces.
  */
-export function PageActionButton({
-  action,
-  filled = false,
-}: {
-  action: MenuAction;
-  filled?: boolean;
-}) {
+function PageActionButton({ action, filled = false }: { action: MenuAction; filled?: boolean }) {
   if (action.hidden) return null;
   const Icon = action.icon;
   const disabled = action.disabled || !!action.reason;
