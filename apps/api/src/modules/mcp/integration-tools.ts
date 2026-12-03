@@ -202,9 +202,10 @@ const isReadable = (tool: CallableTool) => !(tool.kind === "remote" && tool.cata
 /**
  * The listings of the spaces of an org-wide call, or the one of a pinned connection, as one: a
  * tool listed in several spaces once, under `granted_in`, with the union of its connection ids
- * and missing scopes and the readable descriptor if any space read it; a connection, `not_ready`
+ * and missing scopes and the readable descriptor if any space read it; a connection, `not_ready`,
  * `unlisted`, `unreachable` or `pending_approval` entry the same in several spaces once, under
- * `granted_in`; an uncached or unpublished integration once, under the spaces that report it. Each truncated catalog keeps its space and count.
+ * `granted_in`; an uncached or unpublished integration once, under the spaces that report it.
+ * Each truncated catalog keeps its space and count.
  * A space whose listing was refused is reported apart; all refused answers the first.
  */
 async function readAcrossSpaces(
@@ -334,20 +335,16 @@ export async function searchIntegrationTools(
   })).map(({ item }) => item);
   const shown = matches.slice(0, limit);
   const reached = new Set(shown.flatMap((tool) => tool.connection_ids));
-  // An uncached integration relates to the search by its id or by a tool of it shown.
-  const uncachedShown = read.uncached.filter(
-    (e) =>
-      about(e.integration_package_id) ||
-      shown.some((tool) => tool.integration_package_id === e.integration_package_id),
-  );
-  const connectionsShown = read.connections.filter((c) => reached.has(c.connection_id));
-  // Why an integration the search relates to offers fewer tools than its server holds, or none.
+  // An integration relates to the search by its id or by a tool of it shown.
   const related = <T extends { integration_package_id: string }>(entries: readonly T[]) =>
     entries.filter(
       (e) =>
         about(e.integration_package_id) ||
         shown.some((tool) => tool.integration_package_id === e.integration_package_id),
     );
+  const uncachedShown = related(read.uncached);
+  const connectionsShown = read.connections.filter((c) => reached.has(c.connection_id));
+  // Why such an integration offers fewer tools than its server holds, or none.
   const unreachableShown = related(read.unreachable);
   const pendingShown = related(read.pending_approval);
   const unpublishedShown = related(read.unpublished);

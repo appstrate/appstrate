@@ -21,7 +21,6 @@ import { createCache } from "@appstrate/core/cache";
 import { getErrorMessage } from "@appstrate/core/errors";
 import {
   allowsUndeclaredTools,
-  hiddenToolNames,
   isUnauthenticatedIntegration,
   resolveIntegrationToolCatalog,
   type IntegrationManifest,
@@ -47,6 +46,7 @@ import {
 import {
   approvedFingerprintsByTool,
   loadToolSpacePolicy,
+  resolveEffectiveToolCatalog,
   type ToolSpacePolicy,
   toolBlockedInSpace,
   unblockedApprovedToolNames,
@@ -403,11 +403,7 @@ export interface RemoteToolCatalog {
   listingFailure?: string;
   /** How many tools were read when the server lists more; `null` when all were. */
   truncatedAt: number | null;
-  /**
-   * How many tools the server lists that are not offered until the space approves them: an
-   * undeclared tool of a closed catalog, or one whose listed definition no approval covers. Hidden,
-   * blocked and the platform's own tools are not counted. 0 when the server was not listed.
-   */
+  /** How many listed tools are `pending` ({@link resolveEffectiveToolCatalog}); 0 when unlisted. */
   pendingApproval: number;
 }
 
@@ -529,11 +525,20 @@ export async function listRemoteTools(
       pendingApproval: 0,
     };
   }
-  const withheld = new Set([
-    ...policy.blocks,
-    ...syntheticToolNames(manifest),
-    ...hiddenToolNames(manifest),
-  ]);
+  const judged = resolveEffectiveToolCatalog({
+    integration: manifest,
+    policy,
+    snapshots: [
+      {
+        tools: described.tools.map(({ tool, fingerprint }) => ({
+          name: tool.name,
+          fingerprint,
+          changed_at: null,
+        })),
+        truncated: described.truncated,
+      },
+    ],
+  });
   return {
     tools: described.tools
       .filter(({ tool }) => offered.has(tool.name))
@@ -548,9 +553,7 @@ export async function listRemoteTools(
     connectionId,
     listed: true,
     truncatedAt: described.truncated ? described.tools.length : null,
-    pendingApproval: described.tools.filter(
-      ({ tool }) => !offered.has(tool.name) && !withheld.has(tool.name),
-    ).length,
+    pendingApproval: judged.filter((entry) => entry.status === "pending").length,
   };
 }
 

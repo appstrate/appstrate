@@ -1174,11 +1174,11 @@ async function storedToolStanding(
     connectionIds: [null],
   });
   const count = (status: string) => catalog.filter((entry) => entry.status === status).length;
-  const listedAt = snapshots.map((s) => s.listedAt.getTime());
   return {
     available: count("available"),
     pending_approval: count("pending"),
-    listed_at: listedAt.length > 0 ? new Date(Math.max(...listedAt)).toISOString() : null,
+    // One target (no connection), so at most one snapshot.
+    listed_at: snapshots[0]?.listedAt.toISOString() ?? null,
   };
 }
 

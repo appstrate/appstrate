@@ -149,7 +149,6 @@ describe("formatSpaceDetails", () => {
     const open = (id: string, standing: "pending" | "unread" | "empty") => ({
       id,
       name: id,
-      published: true,
       standing,
     });
     const { text } = formatSpaceDetails(
@@ -174,8 +173,7 @@ describe("formatSpaceDetails", () => {
     const open = (published: boolean) => ({
       id: "@acme/docs",
       name: "Docs",
-      published,
-      standing: "usable" as const,
+      standing: published ? ("usable" as const) : ("draft" as const),
     });
     const { text, shown } = formatSpaceDetails(
       [
@@ -371,7 +369,7 @@ describe("readSpaceDetails", () => {
         ],
         connectable: ["@appstrate/slack"],
         connectableTotal: 1,
-        unauthenticated: [{ id: "@acme/docs", name: "Docs", published: true, standing: "usable" }],
+        unauthenticated: [{ id: "@acme/docs", name: "Docs", standing: "usable" }],
         unauthenticatedTotal: 1,
         agents: [agent("@acme/a", { name: "A" })],
         agentsTotal: 1,
