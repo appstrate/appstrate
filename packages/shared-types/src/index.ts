@@ -274,6 +274,7 @@ export type EnrichedRun = RunWireDto & {
 export interface AppConfigFeatures {
   googleAuth: boolean;
   githubAuth: boolean;
+  microsoftAuth: boolean;
   smtp: boolean;
   /** AUTH_DISABLE_SIGNUP — webapp hides "Create account" links and copy. */
   signupDisabled: boolean;
@@ -533,6 +534,8 @@ export interface OrgInvitation {
   /** Space memberships applied when the invitation is accepted (RBAC spec §5). */
   space_assignments: SpaceAssignment[];
   token: string;
+  /** `declined`: the invitee turned it down; listed until it would have expired. */
+  status: "pending" | "declined";
   expiresAt: string;
   createdAt: string;
 }

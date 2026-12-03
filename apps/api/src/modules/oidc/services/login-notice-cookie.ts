@@ -29,10 +29,9 @@
  * Forging it at worst shows a banner (and suppresses one restart bounce) — it
  * grants no access, pins no realm, and is never trusted for any security
  * decision. We still sign it under the auth keyring so a malformed /
- * tampered value is cleanly rejected rather than parsed, but unlike the
- * pending-client cookie there is nothing to protect, so we skip the
- * production insecure-`Secure`-flag warning: an unencrypted notice cookie
- * leaks nothing worth warning about.
+ * tampered value is cleanly rejected rather than parsed. There is nothing to
+ * protect, so no warning is logged when it goes out without `Secure`: an
+ * unencrypted notice cookie leaks nothing worth warning about.
  *
  * Scoped to `Path=/api/oauth` — the only routes that issue and read it.
  */

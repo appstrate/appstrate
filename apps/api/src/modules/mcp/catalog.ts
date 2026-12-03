@@ -102,6 +102,12 @@ const CONNECTION_REQUEST_WRITES: ReadonlySet<string> = new Set([
   "DELETE /api/connection-requests/{id}",
 ]);
 
+/** The invitations waiting for an account and the door that declines one: answering them is a person's click on the dashboard. */
+const PENDING_INVITATIONS_PATHS: ReadonlySet<string> = new Set([
+  "/api/me/invitations",
+  "/api/me/invitations/{token}/decline",
+]);
+
 /** The served-skill routes of the package API, which `appstrate code sync` reads. */
 const SERVED_SKILLS_PATHS: ReadonlySet<string> = new Set([
   "/api/packages/skills/served",
@@ -120,8 +126,9 @@ const RUN_TOOLS_MCP_PATHS: ReadonlySet<string> = new Set(["/internal/mcp", "/api
  * already serves piecewise, and the credential proxy and its tool routes, which
  * `call_integration_tool` and the `integration_tool` kind of `search` and `describe`
  * alone reach (`integration-tools.ts`), and the writes of a space's or the organization's tool policy
- * and the creation and cancellation of connection requests, which only the dashboard's own session
- * makes (`requireDashboardSession` refuses them here regardless; kept out of the catalog for
+ * and the creation and cancellation of connection requests and the listing of an account's pending
+ * invitations and their decline, which only the dashboard's own session makes
+ * (`requireDashboardSession` refuses them here regardless; kept out of the catalog for
  * discoverability).
  */
 function isExcludedOperation(method: string, pathTemplate: string): boolean {
@@ -136,6 +143,7 @@ function isExcludedOperation(method: string, pathTemplate: string): boolean {
     pathTemplate === CREDENTIAL_PROXY_PATH ||
     pathTemplate === INTEGRATION_TOOLS_PATH ||
     pathTemplate === REMOTE_TOOLS_CALL_PATH ||
+    PENDING_INVITATIONS_PATHS.has(pathTemplate) ||
     TOOL_POLICY_WRITE_PREFIXES.some((prefix) => pathTemplate.startsWith(prefix))
   );
 }

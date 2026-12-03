@@ -7,7 +7,8 @@
  * switches to it at once, in « Tous les espaces », and leaves the panel open on its workspaces:
  * closing it there keeps that context, picking a workspace narrows it and closes the panel. The
  * current context keeps the tinted fill (and `aria-current`). Every row leads to its own settings,
- * entering its organization or space first.
+ * entering its organization or space first. The invitations waiting for the account sit under its
+ * organizations, and a dot on the closed control says there is one.
  */
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -25,6 +26,11 @@ import { useCurrentSpaceId, useSpaceSwitcher } from "../hooks/use-current-space"
 import { requestScopeChange } from "../hooks/use-unsaved-changes";
 import { useEnterSpace } from "../hooks/use-enter-space";
 import { useCanCreateOrg } from "../hooks/use-auth";
+import {
+  useInvitationAnswers,
+  usePendingInvitationCount,
+  usePendingInvitations,
+} from "../hooks/use-invitations";
 import { useViewer } from "../hooks/use-viewer";
 import { useOverviewMode } from "../hooks/use-overview-mode";
 import { useContextNames } from "../hooks/use-context-names";
@@ -36,6 +42,7 @@ import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { useSidebar } from "@appstrate/ui/components/sidebar";
 import { cn } from "@appstrate/ui/cn";
 import { IdentityTile } from "@appstrate/ui/components/identity-tile";
+import { PendingButton } from "./app-ui/pending-button";
 import { NEW_SPACE_PARAM } from "./space-create-modal";
 import { SpaceName } from "./space-name";
 
@@ -169,6 +176,75 @@ function SpaceRowsSkeleton() {
   );
 }
 
+/**
+ * The invitations waiting for the signed-in account, under the organizations it already has:
+ * drawn only when there is one, each with the role offered and who sent it. Joining is a click,
+ * and opens the organization as picking it does (`onJoined`); declining, the quieter action
+ * before it, takes the invitation off the list. One answer at a time. The two actions go under
+ * the name where the row is too narrow to keep them beside it (a phone).
+ */
+export function SwitcherInvitations({
+  query,
+  onJoined,
+}: {
+  query: string;
+  onJoined: (orgId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const invitations = usePendingInvitations().data ?? [];
+  const { joining, declining, busy, join, decline } = useInvitationAnswers(onJoined);
+
+  const shown = invitations.filter(({ org }) => matchesSearch(query, [org.name]));
+  if (shown.length === 0) return null;
+  return (
+    <div className="mt-1 border-t pt-1">
+      <ColumnHeader label={t("switcher.invitations")} />
+      <ul aria-label={t("switcher.invitations")} className="flex flex-col gap-1">
+        {shown.map(({ token, org, role, inviter_name }) => (
+          <li key={token} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-2 py-1">
+            <span className="flex min-w-32 flex-1 items-center gap-2.5">
+              <IdentityTile {...orgTile(org)} className="size-6" />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-sm font-medium">{org.name}</span>
+                {/* Wraps instead of truncating: who invites is not repeated anywhere else. */}
+                <span className="text-muted-foreground text-xs">
+                  {t(`switcher.role.${role}`)}
+                  {inviter_name &&
+                    ` · ${t("invite.from", { ns: "settings", inviter: inviter_name })}`}
+                </span>
+              </span>
+            </span>
+            <span className="ml-auto flex shrink-0 items-center gap-1">
+              <PendingButton
+                variant="ghost"
+                size="sm"
+                className="desktop-pointer:h-7 text-muted-foreground h-11 px-2.5 text-xs"
+                pending={declining === token}
+                disabled={busy}
+                aria-label={t("invite.declineOrg", { ns: "settings", org: org.name })}
+                onClick={() => decline(token)}
+              >
+                {t("invite.decline", { ns: "settings" })}
+              </PendingButton>
+              <PendingButton
+                variant="outline"
+                size="sm"
+                className="desktop-pointer:h-7 h-11 px-2.5 text-xs"
+                pending={joining === token}
+                disabled={busy}
+                aria-label={t("invite.joinOrg", { ns: "settings", org: org.name })}
+                onClick={() => join(token)}
+              >
+                {t("invite.join", { ns: "settings" })}
+              </PendingButton>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** Where a space is created: the organization's spaces settings, its creation dialog open. */
 const NEW_SPACE_ADDRESS = `/org-settings/spaces?${NEW_SPACE_PARAM}=1`;
 
@@ -194,6 +270,7 @@ export function OrgSwitcher() {
   const { isMobile, setOpenMobile } = useSidebar();
   const canCreateOrg = useCanCreateOrg();
   const overview = useOverviewMode();
+  const invitationCount = usePendingInvitationCount();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -282,6 +359,7 @@ export function OrgSwitcher() {
         closeSwitcherAndSidebar();
       });
   };
+  const switcherLabel = t("switcher.ariaLabel", { current: contextNames });
   const overviewLabel = t("overview.title");
   // Offered by nearly every listing, so it shows while the spaces load; only their rows wait.
   const offersOverview =
@@ -313,7 +391,11 @@ export function OrgSwitcher() {
           <button
             type="button"
             data-testid="org-switcher-button"
-            aria-label={t("switcher.ariaLabel", { current: contextNames })}
+            aria-label={
+              invitationCount > 0
+                ? t("switcher.pendingInvitations", { label: switcherLabel, count: invitationCount })
+                : switcherLabel
+            }
             className={cn(
               // No hover fill: the chevron answers the pointer, a focus ring the keyboard.
               "group/trigger focus-visible:ring-ring flex items-center gap-2 rounded-lg px-2 text-sm outline-none focus-visible:ring-2",
@@ -322,8 +404,14 @@ export function OrgSwitcher() {
           />
         }
       >
-        {/* The organization's tile, the space's as a badge on its corner. */}
-        <OrgSpaceTile ring="ring-sidebar" className="mr-1" />
+        {/* The organization's tile, the space's as a badge on its corner, a pending
+            invitation's dot on the opposite one. */}
+        <span className="relative mr-1 shrink-0">
+          <OrgSpaceTile ring="ring-sidebar" />
+          {invitationCount > 0 && (
+            <span className="ring-sidebar bg-destructive pointer-events-none absolute -top-1 -right-1 size-2 rounded-full ring-2" />
+          )}
+        </span>
         {/* Two lines, each truncating by itself: a long organization name never hides the space. */}
         <span className="flex min-w-0 flex-col text-left leading-tight md:flex-1">
           <span className="truncate font-semibold" title={currentOrg.name}>
@@ -353,7 +441,14 @@ export function OrgSwitcher() {
             aria-label={t("switcher.searchAriaLabel")}
           />
 
-          <div className={cn("grid", isMobile ? "grid-cols-1" : "grid-cols-2")}>
+          {/* cmdk answers Enter for its own items and cancels the key: the rows here are plain
+              buttons and links, which it must reach. */}
+          <div
+            className={cn("grid", isMobile ? "grid-cols-1" : "grid-cols-2")}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.stopPropagation();
+            }}
+          >
             <div className="flex min-h-0 flex-col p-2">
               <ColumnHeader label={t("switcher.orgsColumn")} />
               <div className={cn("flex flex-col gap-1", !isMobile && LIST_BOX)}>
@@ -385,6 +480,7 @@ export function OrgSwitcher() {
                     </PickerRow>
                   );
                 })}
+                <SwitcherInvitations query={query} onJoined={chooseOrg} />
               </div>
               {/* Whether this user may create one is the server's rule, not a flag. Without
                   the state the create step forwards a user who already has an org. */}

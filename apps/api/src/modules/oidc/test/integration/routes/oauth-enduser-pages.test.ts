@@ -670,16 +670,6 @@ describe("Public end-user pages — /api/oauth/*", () => {
       expect(html).not.toContain('name="password"');
     });
 
-    it("GET /register issues the pending-client cookie when allowSignup=true", async () => {
-      const { clientId } = await registerOrgClient(ctx, { allowSignup: true });
-      const res = await app.request(
-        `/api/oauth/register?client_id=${encodeURIComponent(clientId)}&state=x`,
-      );
-      expect(res.status).toBe(200);
-      const setCookie = res.headers.get("set-cookie") ?? "";
-      expect(setCookie).toContain("oidc_pending_client=");
-    });
-
     it("GET /login hides the register CTA when allowSignup=false, keeps social + magic-link", async () => {
       const { clientId } = await registerOrgClient(ctx, { allowSignup: false });
       const res = await app.request(
@@ -1080,8 +1070,8 @@ describe("Public end-user pages — /api/oauth/*", () => {
   // ─── Realm assignment at signup — full hook → adapter → DB round-trip ────
   //
   // These tests exercise the real browser-equivalent flow:
-  //   GET /api/oauth/register → captures the signed `oidc_pending_client`
-  //   cookie → POST /api/oauth/register with that cookie + form fields →
+  //   GET /api/oauth/register → captures the CSRF cookie →
+  //   POST /api/oauth/register with it + form fields →
   //   SELECT realm FROM "user" (and "session"). They are the canonical
   //   coverage for the `setRealmResolver` → `user.create.before` hook →
   //   BA drizzle-adapter INSERT path.
@@ -1114,8 +1104,8 @@ describe("Public end-user pages — /api/oauth/*", () => {
       const { clientId } = await registerClient(ctx);
       const email = `realm-roundtrip+${crypto.randomUUID().slice(0, 8)}@example.com`;
 
-      // GET /register → capture the signed `oidc_pending_client` cookie
-      // and the CSRF token that the form includes in its hidden field.
+      // GET /register → capture the CSRF cookie and the token the form
+      // includes in its hidden field.
       const getRes = await app.request(
         `/api/oauth/register?client_id=${encodeURIComponent(clientId)}&state=x`,
       );
@@ -1127,15 +1117,13 @@ describe("Public end-user pages — /api/oauth/*", () => {
         .getSetCookie;
       const setCookies =
         typeof getSetCookie === "function" ? getSetCookie.call(getRes.headers) : [];
-      const pendingCookie = setCookies.find((c) => c.startsWith("oidc_pending_client="));
       const csrfCookie = setCookies.find((c) => c.startsWith("oidc_csrf="));
-      expect(pendingCookie).toBeDefined();
       expect(csrfCookie).toBeDefined();
       const html = await getRes.text();
       const csrfToken = html.match(/name="_csrf"\s+value="([^"]+)"/)?.[1];
       expect(csrfToken).toBeDefined();
 
-      // POST /register with both cookies + password fields.
+      // POST /register with the CSRF cookie + password fields.
       const form = new URLSearchParams({
         _csrf: csrfToken!,
         name: "Roundtrip User",
@@ -1148,7 +1136,7 @@ describe("Public end-user pages — /api/oauth/*", () => {
           method: "POST",
           headers: {
             "Content-Type": "application/x-www-form-urlencoded",
-            cookie: `${pendingCookie!.split(";")[0]}; ${csrfCookie!.split(";")[0]}`,
+            cookie: csrfCookie!.split(";")[0]!,
           },
           body: form.toString(),
         },

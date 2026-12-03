@@ -6,6 +6,8 @@ import { user } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import { ApiError, gone } from "../lib/errors.ts";
 import {
+  assertInvitationExists,
+  assertInvitationUsable,
   getInvitationByToken,
   markInvitationAccepted,
   getInviterName,
@@ -22,31 +24,6 @@ import { listedOrgPermissions } from "../lib/permissions.ts";
 
 const router = new Hono();
 
-function assertInvitationExists(
-  invitation: Awaited<ReturnType<typeof getInvitationByToken>>,
-): asserts invitation is NonNullable<typeof invitation> {
-  if (!invitation) {
-    throw new ApiError({
-      status: 404,
-      code: "invitation_not_found",
-      title: "Not Found",
-      detail: "Invitation not found",
-    });
-  }
-}
-
-function assertInvitationUsable(invitation: { status: string; expiresAt: Date }): void {
-  if (invitation.status === "accepted") {
-    throw gone("invitation_accepted", "Invitation already accepted");
-  }
-  if (invitation.status === "cancelled") {
-    throw gone("invitation_cancelled", "Invitation cancelled");
-  }
-  if (invitation.status === "expired" || invitation.expiresAt < new Date()) {
-    throw gone("invitation_expired", "Invitation expired");
-  }
-}
-
 // GET /invite/:token/info — public metadata for invitation
 router.get("/:token/info", async (c) => {
   const token = c.req.param("token");
@@ -56,7 +33,7 @@ router.get("/:token/info", async (c) => {
 
   const [orgName, inviterName, [existingUser]] = await Promise.all([
     getOrgName(invitation.orgId),
-    invitation.invitedBy ? getInviterName(invitation.invitedBy) : Promise.resolve("A member"),
+    invitation.invitedBy ? getInviterName(invitation.invitedBy) : null,
     db.select({ id: user.id }).from(user).where(eq(user.email, invitation.email)).limit(1),
   ]);
 
@@ -65,7 +42,7 @@ router.get("/:token/info", async (c) => {
     org_name: orgName,
     role: invitation.role,
     space_assignments: invitation.spaceAssignments,
-    inviter_name: inviterName,
+    inviter_name: inviterName ?? "A member",
     expiresAt: invitation.expiresAt.toISOString(),
     is_new_user: !existingUser,
   });

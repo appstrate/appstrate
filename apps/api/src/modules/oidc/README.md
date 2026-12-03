@@ -61,16 +61,16 @@ Appstrate shares a single Better Auth `user` table across audiences — platform
 
 The `user.realm` column (declared in `packages/db/src/schema/auth.ts`, created by `packages/db/drizzle/0000_init.sql`) tags every BA row with its intended audience:
 
-- `"platform"` — dashboard users, org members, instance/org-level OIDC clients. Default for any signup that does not carry an `oidc_pending_client` cookie pointing at an `space`-level client.
-- `"end_user:<spaceId>"` — end-user of the named space. Assigned by the OIDC module's realm resolver (`services/oidc-realm-resolver.ts`) during `user.create.before` when the in-flight signup's pending-client cookie resolves to an `space`-level client.
+- `"platform"` — dashboard users, org members, instance/org-level OIDC clients. Default for any signup whose transaction is bound to no `space`-level client.
+- `"end_user:<spaceId>"` — end-user of the named space. Assigned by the OIDC module's realm resolver (`services/oidc-realm-resolver.ts`) during `user.create.before` when the in-flight signup's transaction is bound to a `space`-level client.
 
 ### Assignment — BA `user.create.before` hook
 
 The module's `init()` installs the resolver via `setRealmResolver()` in `packages/db/src/auth.ts`. At user creation time, BA calls the hook with the request headers; the resolver:
 
-1. Reads the signed `oidc_pending_client` cookie (same plumbing as `oidcBeforeSignupGuard`).
+1. Resolves the OAuth client the signup's transaction is bound to (`resolvePendingClientBinding`, same plumbing as `oidcBeforeSignupGuard`): the OAuth `state` on the social callback, the token binding on magic-link verify, the server-written `oidc_pending_client` header on the in-process register and magic-link paths.
 2. Looks up the client's signup policy via `loadClientSignupPolicy`.
-3. Returns `"end_user:<spaceId>"` when the client is `level: "space"`, `"platform"` otherwise (no cookie, unknown client, org/instance level).
+3. Returns `"end_user:<spaceId>"` when the client is `level: "space"`, `"platform"` for no binding or an org/instance client, and refuses (`oidc_realm_unresolved`) an incoherent binding or an unknown client.
 
 The resulting realm is written into `user.realm` before the row is inserted. Production flows never need to update `realm` after creation — the audience is fixed at signup.
 
@@ -396,16 +396,16 @@ Making that a real ceiling — minting instance tokens with the consented scope 
 
 ## Per-space social auth
 
-For `level=space` OIDC clients, Google/GitHub sign-in routes through the **tenant's** OAuth App — not the platform's. The tenant controls branding on the consent screen, requested scopes, and audit/revocation; the platform's env `GOOGLE_CLIENT_*` / `GITHUB_CLIENT_*` never touch a space-level flow. When a tenant hasn't configured credentials for a provider, that provider's button is hidden on the tenant's login/register pages (no fallback).
+For `level=space` OIDC clients, Google/GitHub sign-in routes through the **tenant's** OAuth App — not the platform's. The tenant controls branding on the consent screen and audit/revocation. The stored `scopes` are not applied: the request carries the provider defaults Better Auth configures. When a tenant hasn't configured credentials for a provider, that provider's button is hidden on the tenant's login/register pages, and a sign-in naming it anyway is refused with `social_provider_not_configured` — no fallback to the instance's OAuth App, whether through the env getters or through a provider registered at instance level only (Microsoft). No identity of a space is ever issued through the instance's OAuth App. Two requests naming a space client still run on it, because neither serves the space: an `idToken` sign-in or link (it has no transaction, so the sign-in audience check in `packages/db/src/auth.ts` lets it create, open or link platform accounts only, and answers `403 signup_disabled` for an account of a space) and an authorize destination whose client does not resolve (the callback's realm resolution and audience check refuse it).
 
 **Storage**: `space_social_providers` keyed on `(space_id, provider)` with `client_id` + AES-256-GCM-encrypted `client_secret_encrypted` + optional `scopes[]`. ON DELETE CASCADE with `spaces`.
 
 **Runtime wiring**:
 
 - `services/social.ts` — resolver with a 60s/30s TTL in-memory cache. Invalidated on every upsert/delete so admin changes are visible within one request.
-- `services/ba-social-override-plugin.ts` — a Better Auth plugin whose `before` hook matches `/sign-in/social` + `/callback/:provider`. It reads the signed `oidc_pending_client` cookie, looks up the OIDC client, resolves per-space creds, and calls `enterSocialOverride()` (AsyncLocalStorage).
-- `packages/db/src/auth.ts` — the `socialProviders.{google,github}.{clientId,clientSecret}` entries are **getters** that first consult `getSocialOverride()` and fall back to env. This relies on Better Auth's provider factories (`@better-auth/core/social-providers/{google,github}.mjs`) reading `options.clientId` / `options.clientSecret` lazily via property access inside `createAuthorizationURL` / `validateAuthorizationCode` rather than destructuring at init time — verified against BA 1.6.2.
-- `loadPageContext` in `routes.ts` populates `ctx.features.socialGoogle` / `.socialGithub` per-client: `space` → resolver result, `org`/`instance` → env presence.
+- `services/ba-social-override-plugin.ts` — a Better Auth plugin whose `before` hook matches `/sign-in/social`, `/link-social` and `/callback/:id`. It decides which OIDC client the transaction serves from its destination — `body.callbackURL` on the outbound leg, the stored state's `callbackURL` on the callback (read without consuming it) — through `analyzeOAuthCallbackURL`, the authority the realm resolver and the sign-in audience check use. No browser cookie plays a part: the browser can withhold it and a second tab can overwrite it. For a `level=space` client it resolves the space's creds for the requested provider and calls `enterSocialOverride()`. A provider Better Auth registers that the space has no readable row for is refused: a JSON `403` on the outbound leg, a redirect to the transaction's `errorURL` with `?error=social_provider_not_configured` on the callback (shown by the login page's banner). The callback's redirect also covers a state replayed on another provider's callback, and falls back to Better Auth's own error page (`${baseURL}/error`) when the sign-in named none. A secret under a missing key answers `503 encryption_key_unavailable`, on either leg. An authorize destination without a resolvable client and an `idToken` sign-in get no override (see above). A destination other than the authorize endpoint (dashboard sign-in, account linking) and org/instance clients stay on the env creds.
+- `packages/db/src/auth.ts` — the `socialProviders.{google,github}.{clientId,clientSecret}` entries are **getters** that first consult `getSocialOverride()` and fall back to env. This relies on Better Auth's provider factories (`@better-auth/core/social-providers/{google,github}.mjs`) reading `options.clientId` / `options.clientSecret` lazily via property access inside `createAuthorizationURL` / `validateAuthorizationCode` rather than destructuring at init time — verified against BA 1.7.28. The override lives in a mutable scope the HTTP mount installs per request (`runWithSocialOverrideScope`, `lib/auth-pipeline.ts`): the hook sets it after `await`s, where an `AsyncLocalStorage.enterWith` would not reach the endpoint's continuation.
+- `loadPageContext` in `routes.ts` populates `ctx.socialProviders` per client: `space` → resolver result for Google and GitHub, Microsoft never (it is platform-level only); `org`/`instance` → env presence (`envSocialProviders`). The pages render a button only for those providers; hiding a button is not an access control (see the plugin's own comment).
 
 **Tenant setup**:
 

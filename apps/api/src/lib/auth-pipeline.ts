@@ -21,7 +21,7 @@ import type { AuthStrategy } from "@appstrate/core/module";
 import { PRINCIPAL_KINDS } from "@appstrate/core/module";
 import { parseBearer } from "@appstrate/core/bearer";
 import { eq } from "drizzle-orm";
-import { getAuth } from "@appstrate/db/auth";
+import { getAuth, runWithSocialOverrideScope } from "@appstrate/db/auth";
 import { db } from "@appstrate/db/client";
 import { organizations } from "@appstrate/db/schema";
 import { API_KEY_PREFIX, validateApiKey } from "../services/api-keys.ts";
@@ -140,7 +140,8 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
     // middleware), and both rewrites below copy the inbound headers, so the
     // address Better Auth reads survives them.
     const req = withPublicAppOrigin(await maybeTransformDeviceFlowFormBody(c.req.raw));
-    return oauthRateLimitResponse(c.req.path, await getAuth().handler(req));
+    const res = await runWithSocialOverrideScope(() => getAuth().handler(req));
+    return oauthRateLimitResponse(c.req.path, res);
   });
 
   // Auth middleware: module strategies → Bearer API key → session cookie.
@@ -553,6 +554,10 @@ function skipOrgContext(path: string): boolean {
   // resolved. Other `/api/me/*` routes (e.g. `/api/me/integration-pins`) DO
   // require org context and are intentionally not listed here.
   if (path === "/api/me/orgs" || path === "/api/me/orgs/") return true;
+  // `/api/me/invitations` lists what the caller may join, and `…/:token/decline`
+  // turns one down: they belong to the account and cross organizations, so no
+  // `X-Org-Id` selects them.
+  if (/^\/api\/me\/invitations(\/[^/]+\/decline)?\/?$/.test(path)) return true;
   // `/api/me/connections` is the unified user-scope connection view: it
   // crosses orgs/spaces by design, so requiring `X-Org-Id` would be
   // both wrong (no single org represents the caller's full inventory) and

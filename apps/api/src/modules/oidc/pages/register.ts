@@ -11,7 +11,8 @@
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@appstrate/db/password-policy";
 import { html, type RawHtml } from "./html.ts";
 import { renderLayout } from "./layout.ts";
-import { renderSocialButtons, renderSocialSignInScript } from "./social-sign-in-script.ts";
+import type { SocialProviderFlags } from "@appstrate/env";
+import { renderSocialButtons } from "./social-sign-in-script.ts";
 import type { ResolvedSpaceBranding } from "../services/branding.ts";
 
 interface RegisterPageProps {
@@ -21,7 +22,7 @@ interface RegisterPageProps {
   name?: string;
   csrfToken: string;
   branding: ResolvedSpaceBranding;
-  socialProviders?: { google?: boolean; github?: boolean };
+  socialProviders?: SocialProviderFlags;
   /**
    * Kept for type-parity with `LoginPageProps.allowSignup` so route
    * handlers can pass a single `allowSignupForClient(...)` result to every
@@ -42,13 +43,6 @@ interface RegisterPageProps {
 export function renderRegisterPage(props: RegisterPageProps): RawHtml {
   const action = `/api/oauth/register${props.queryString}`;
   const title = `Créer un compte — ${props.branding.name}`;
-
-  // Social sign-in is wired client-side via `renderSocialSignInScript()`
-  // — see login.ts for the full rationale (BA's native endpoint is
-  // POST-only, so we match the `authClient.signIn.social()` SDK pattern).
-  const google = props.socialProviders?.google ?? false;
-  const github = props.socialProviders?.github ?? false;
-  const hasSocial = google || github;
 
   const loginUrl = `/api/oauth/login${props.queryString}`;
 
@@ -84,11 +78,10 @@ export function renderRegisterPage(props: RegisterPageProps): RawHtml {
       />
       <button type="submit">Créer mon compte</button>
     </form>
-    ${renderSocialButtons({ google, github })}
+    ${renderSocialButtons({ socialProviders: props.socialProviders })}
     <div class="footer-links">
       <a href="${loginUrl}">Déjà un compte ? Se connecter</a>
     </div>
-    ${hasSocial ? renderSocialSignInScript() : null}
   `;
   return renderLayout({ branding: props.branding, title, maxWidth: 400, bodyHtml });
 }

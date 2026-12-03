@@ -1139,7 +1139,7 @@ constraint webhooks webhooks_space_id_spaces_id_fk FOREIGN KEY (space_id) REFERE
 enum credential_source system,org,user
 enum file_purpose user_upload,agent_output
 enum inference_route proxy,sidecar
-enum invitation_status pending,accepted,expired,cancelled
+enum invitation_status pending,accepted,expired,cancelled,declined
 enum llm_usage_source proxy,runner
 enum org_role owner,admin,member,guest
 enum package_source local,system

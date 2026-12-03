@@ -1,91 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Pending-client signed cookie — plumbs the OAuth `client_id` from the
- * server-rendered entry pages (`/api/oauth/login`, `/api/oauth/register`,
- * `/api/oauth/magic-link`) through the subsequent Better Auth round-trip.
+ * Authoritative pending-client binding for the server-driven signup paths.
  *
- * ROLE (post CRIT-15): the cookie is NOT the authority for realm/signup
- * decisions on the BA-driven create legs anymore — the browser controls
- * whether it presents the cookie, and the single global cookie is clobbered
- * by a concurrent flow in a second tab. Authority lives in the transaction
- * binding (`services/oauth-transaction-binding.ts`): OAuth `state` for the
- * social callback, the single-use token binding for magic-link verify, and
- * the server-authored authoritative cookie header
- * (`headersWithAuthoritativePendingClient`) for the in-process register /
- * magic-link-request paths. The browser cookie remains load-bearing for the
- * per-space social credential override (`ba-social-override-plugin`).
+ * `POST /api/oauth/register` and the magic-link request call Better Auth
+ * in-process with the request's headers. The realm resolver and the signup
+ * guard, which run inside Better Auth with nothing but those headers, then
+ * read which OAuth client the signup serves from them. This module writes
+ * that answer into the forwarded headers (`headersWithAuthoritativePendingClient`)
+ * and reads it back (`readPendingClientCookieFromHeaders`, honoured only
+ * behind `hasAuthoritativePendingClient`).
  *
- * Why a cookie and not AsyncLocalStorage: the social sign-in flow bounces the
- * browser off a third-party IdP (Google, GitHub) and lands on
- * `/api/auth/callback/:provider` minutes later — the original Node async
- * context is long gone. A signed cookie survives the redirect chain,
- * requires no server-side state (no Redis key), and is readable from any
- * request that carries it.
+ * The binding travels as a signed `oidc_pending_client` entry of the
+ * forwarded `Cookie` header, never as a cookie set on the browser: a value
+ * the browser holds is one it can withhold or a second tab can overwrite
+ * (CRIT-15). The other legs read their own server-side authority instead —
+ * the OAuth `state` for the social callback and the social credential
+ * override, the single-use token binding for magic-link verify
+ * (`services/oauth-transaction-binding.ts`). A browser that still sends an
+ * `oidc_pending_client` cookie has it replaced on the in-process paths and
+ * ignored everywhere else.
  *
  * Security:
- *   - Signed under the auth keyring so a client cannot forge a `clientId`.
- *   - `HttpOnly` to keep it out of JS.
- *   - `SameSite=Lax` — MUST NOT be `Strict`, otherwise the cookie is dropped
- *     on the cross-site POST → redirect from BA's social callback.
- *   - `Secure` conditional on `APP_URL` scheme (same pattern as CSRF).
- *   - 10 minute TTL — enough for a full social round-trip (user typing
- *     password on Google + consent) but short enough that a stale cookie
- *     cannot be replayed weeks later.
- *
- * The cookie is set on `/api/oauth` (the OIDC entry pages issue it) but read
- * on `/api/auth/*` (Better Auth's routes). The `Path=/` attribute covers
- * both.
+ *   - Signed under the auth keyring, so a caller cannot forge a `clientId`.
+ *   - Marked by a per-process proof header, so a signed value replayed from
+ *     the browser is not mistaken for one the server wrote.
+ *   - Expires after 10 minutes, past which a captured value is inert.
  */
 
-import { setCookie, deleteCookie } from "hono/cookie";
-import type { Context } from "hono";
-import { getEnv } from "@appstrate/env";
-import { logger } from "../../../lib/logger.ts";
 import { signKeyringToken, verifyKeyringToken } from "@appstrate/afps-shared/signed-token";
 import { authKeyring } from "../../../lib/auth-secrets.ts";
-import type { AppEnv } from "../../../types/index.ts";
-
-let insecureCookieWarned = false;
 
 const COOKIE_NAME = "oidc_pending_client";
-const COOKIE_MAX_AGE = 10 * 60; // 10 minutes
+const BINDING_MAX_AGE = 10 * 60; // 10 minutes
 const PENDING_CLIENT_TOKEN_DOMAIN = "oidc-pending-client.v1.";
 
 /**
- * Sign `clientId` + `exp` with HMAC-SHA256 and set the cookie. Safe to call
- * multiple times on the same request — the latest call wins (browsers
- * overwrite by (name, path, domain)).
- */
-export function issuePendingClientCookie(c: Context<AppEnv>, clientId: string): void {
-  const value = buildSignedPendingClientValue(clientId);
-  const env = getEnv();
-  const secure = env.APP_URL.startsWith("https://");
-  if (!secure && process.env.NODE_ENV === "production" && !insecureCookieWarned) {
-    // An operator who mistyped `APP_URL` or fronts the platform with HTTP in
-    // production will ship the pending-client cookie unencrypted. Warn once
-    // per process so it surfaces in logs without flooding.
-    logger.warn(
-      "oidc: APP_URL is not https in production — pending-client cookie will be sent without Secure flag",
-      { appUrl: env.APP_URL },
-    );
-    insecureCookieWarned = true;
-  }
-  setCookie(c, COOKIE_NAME, value, {
-    httpOnly: true,
-    sameSite: "Lax",
-    secure,
-    path: "/",
-    maxAge: COOKIE_MAX_AGE,
-  });
-}
-
-/**
- * Read + verify the `oidc_pending_client` cookie directly from a `Headers`
- * object. Returns the decoded `clientId` on success, `null` on any failure
- * (missing, expired, bad sig). Used by the `databaseHooks.user.create.before`
- * guard, which is invoked from Better Auth's internal context and only has
- * access to the request headers (not a Hono context).
+ * Read + verify the `oidc_pending_client` entry of a `Cookie` header. Returns
+ * the decoded `clientId` on success, `null` on any failure (missing, expired,
+ * bad sig). Callers honour it only behind `hasAuthoritativePendingClient`.
  */
 export function readPendingClientCookieFromHeaders(headers: Headers | null): string | null {
   if (!headers) return null;
@@ -93,11 +46,6 @@ export function readPendingClientCookieFromHeaders(headers: Headers | null): str
   if (!cookieHeader) return null;
   const raw = parseCookieHeader(cookieHeader, COOKIE_NAME);
   return raw ? parseAndVerify(raw) : null;
-}
-
-/** Remove the cookie. Called after a successful login/register POST. */
-export function clearPendingClientCookie(c: Context<AppEnv>): void {
-  deleteCookie(c, COOKIE_NAME, { path: "/" });
 }
 
 /** Mark of headers minted by `headersWithAuthoritativePendingClient`: a per-process secret. */
@@ -108,9 +56,9 @@ export function hasAuthoritativePendingClient(headers: Headers | null): boolean 
   return headers?.get(AUTHORITATIVE_PENDING_CLIENT_HEADER) === AUTHORITY_PROOF;
 }
 
-/** The signed value shared by `issuePendingClientCookie` and `headersWithAuthoritativePendingClient`. */
+/** The signed value `headersWithAuthoritativePendingClient` writes. */
 function buildSignedPendingClientValue(clientId: string): string {
-  const exp = Math.floor(Date.now() / 1000) + COOKIE_MAX_AGE;
+  const exp = Math.floor(Date.now() / 1000) + BINDING_MAX_AGE;
   return signKeyringToken(PENDING_CLIENT_TOKEN_DOMAIN, { clientId, exp }, authKeyring());
 }
 
@@ -135,9 +83,9 @@ function buildSignedPendingClientValue(clientId: string): string {
  * cookie. All other cookies on the request (the BA session, CSRF, …) are
  * preserved untouched.
  *
- * The value is percent-encoded to match what a browser round-trips through
- * `Set-Cookie` → `Cookie`, so the out-of-band reader (`parseCookieHeader`,
- * which `decodeURIComponent`s) recovers the identical signed string.
+ * The value is percent-encoded, as a cookie value is, so the reader
+ * (`parseCookieHeader`, which `decodeURIComponent`s) recovers the identical
+ * signed string.
  */
 export function headersWithAuthoritativePendingClient(source: Headers, clientId: string): Headers {
   const headers = new Headers(source);
@@ -171,8 +119,7 @@ function parseAndVerify(raw: string): string | null {
  * Minimal cookie-header parser — we can't pull in a heavy dep just to read
  * one cookie out of band. Matches `name=value; name2=value2` format,
  * respects spaces and quoted values (RFC 6265 §5.4). The value is
- * URL-decoded to mirror what hono's `getCookie` does on the context path —
- * Set-Cookie serialization runs every value through `encodeURIComponent`.
+ * URL-decoded: the writer runs it through `encodeURIComponent`.
  */
 function parseCookieHeader(header: string, name: string): string | null {
   const target = `${name}=`;

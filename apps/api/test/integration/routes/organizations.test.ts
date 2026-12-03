@@ -1240,8 +1240,10 @@ describe("Organizations API", () => {
         "id",
         "role",
         "space_assignments",
+        "status",
         "token",
       ]);
+      expect(body.status).toBe("pending");
 
       // Persisted
       await assertDbHas(

@@ -24,6 +24,7 @@ import {
 } from "../../helpers/auth.ts";
 import {
   seedApiKey,
+  seedInvitation,
   seedPackage,
   seedPublishedVersion,
   seedSpacePackage,
@@ -52,6 +53,8 @@ import {
   integrationOauthClients,
   integrationPins,
   organizations,
+  profiles,
+  user,
 } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import { encryptCredentials } from "@appstrate/connect";
@@ -221,6 +224,159 @@ describe("Me API (/api/me)", () => {
 
     it("returns 401 without authentication", async () => {
       const res = await app.request("/api/me/orgs");
+      expect(res.status).toBe(401);
+    });
+  });
+
+  describe("GET /api/me/invitations", () => {
+    let ctx: TestContext;
+    beforeEach(async () => {
+      ctx = await createTestContext({ orgSlug: "inviting-org" });
+    });
+
+    async function list(headers: Record<string, string>) {
+      const res = await app.request("/api/me/invitations", { headers });
+      const body = (await res.json()) as {
+        data: Array<{
+          token: string;
+          org: { id: string; name: string; icon: string | null; color: string | null };
+          role: string;
+          inviter_name: string | null;
+        }>;
+      };
+      return { status: res.status, data: body.data };
+    }
+
+    it("lists the pending invitation of a verified, org-less account, without X-Org-Id", async () => {
+      const invitee = await createTestUser({ emailVerified: true });
+      await db
+        .update(profiles)
+        .set({ displayName: "Inviter Display" })
+        .where(eq(profiles.id, ctx.user.id));
+      await db
+        .update(organizations)
+        .set({ name: "Inviting Org", icon: "emoji:🚀", color: "blue" })
+        .where(eq(organizations.id, ctx.orgId));
+      const inv = await seedInvitation({
+        orgId: ctx.orgId,
+        email: invitee.email,
+        invitedBy: ctx.user.id,
+        role: "admin",
+      });
+
+      const { status, data } = await list({ Cookie: invitee.cookie });
+
+      expect(status).toBe(200);
+      expect(data).toEqual([
+        {
+          token: inv.token,
+          org: { id: ctx.orgId, name: "Inviting Org", icon: "emoji:🚀", color: "blue" },
+          role: "admin",
+          inviter_name: "Inviter Display",
+        },
+      ]);
+    });
+
+    it("lists nothing while the address is unverified", async () => {
+      const invitee = await createTestUser({ emailVerified: false });
+      await seedInvitation({ orgId: ctx.orgId, email: invitee.email, invitedBy: ctx.user.id });
+
+      const { status, data } = await list({ Cookie: invitee.cookie });
+
+      expect(status).toBe(200);
+      expect(data).toEqual([]);
+    });
+
+    it("lists the usable invitation alone, beside expired, cancelled, accepted and someone else's", async () => {
+      const invitee = await createTestUser({ emailVerified: true });
+      const other = await createTestOrg(ctx.user.id, { slug: "other-inviting-org" });
+      const usable = await createTestOrg(ctx.user.id, { slug: "usable-inviting-org" });
+      await seedInvitation({
+        orgId: ctx.orgId,
+        email: invitee.email,
+        expiresAt: new Date(Date.now() - 1000),
+      });
+      await seedInvitation({ orgId: other.org.id, email: invitee.email, status: "cancelled" });
+      await seedInvitation({ orgId: other.org.id, email: invitee.email, status: "accepted" });
+      await seedInvitation({ orgId: ctx.orgId, email: "someone-else@test.com" });
+      const pending = await seedInvitation({ orgId: usable.org.id, email: invitee.email });
+
+      const { data } = await list({ Cookie: invitee.cookie });
+
+      expect(data.map((item) => item.token)).toEqual([pending.token]);
+    });
+
+    it("matches the address whatever its case", async () => {
+      const invitee = await createTestUser({ emailVerified: true, email: "mixed-case@test.com" });
+      await db.update(user).set({ email: "Mixed-Case@Test.com" }).where(eq(user.id, invitee.id));
+      const inv = await seedInvitation({ orgId: ctx.orgId, email: "mixed-case@test.com" });
+
+      const { data } = await list({ Cookie: invitee.cookie });
+
+      expect(data.map((item) => item.token)).toEqual([inv.token]);
+    });
+
+    it("lists the newest invitation first", async () => {
+      const invitee = await createTestUser({ emailVerified: true });
+      const other = await createTestOrg(ctx.user.id, { slug: "older-inviting-org" });
+      const older = await seedInvitation({
+        orgId: other.org.id,
+        email: invitee.email,
+        createdAt: new Date(Date.now() - 60_000),
+      });
+      const newer = await seedInvitation({ orgId: ctx.orgId, email: invitee.email });
+
+      const { data } = await list({ Cookie: invitee.cookie });
+
+      expect(data.map((item) => item.token)).toEqual([newer.token, older.token]);
+    });
+
+    it("names no inviter once that account is gone", async () => {
+      const invitee = await createTestUser({ emailVerified: true });
+      await seedInvitation({ orgId: ctx.orgId, email: invitee.email, invitedBy: null });
+
+      const { data } = await list({ Cookie: invitee.cookie });
+
+      expect(data[0]?.inviter_name).toBeNull();
+    });
+
+    it("hands out the token the accept door takes, and stops listing it once accepted", async () => {
+      const invitee = await createTestUser({ emailVerified: true });
+      await seedInvitation({ orgId: ctx.orgId, email: invitee.email, invitedBy: ctx.user.id });
+      const { data } = await list({ Cookie: invitee.cookie });
+
+      const accept = await app.request(`/invite/${data[0]!.token}/accept`, {
+        method: "POST",
+        headers: { Cookie: invitee.cookie },
+      });
+
+      expect(accept.status).toBe(200);
+      expect((await list({ Cookie: invitee.cookie })).data).toEqual([]);
+    });
+
+    // Every other door: `modules/mcp/test/integration/pending-invitations-doors.test.ts`.
+    it("refuses an API key with dashboard_session_required", async () => {
+      await db.update(user).set({ emailVerified: true }).where(eq(user.id, ctx.user.id));
+      const elsewhere = await createTestContext({ orgSlug: "elsewhere-org" });
+      await seedInvitation({ orgId: elsewhere.orgId, email: ctx.user.email });
+      const apiKey = await seedApiKey({
+        createdBy: ctx.user.id,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        scopes: [],
+      });
+
+      const res = await app.request("/api/me/invitations", {
+        headers: { Authorization: `Bearer ${apiKey.rawKey}` },
+      });
+
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { code: string }).code).toBe("dashboard_session_required");
+      expect((await list({ Cookie: ctx.cookie })).data).toHaveLength(1);
+    });
+
+    it("returns 401 without authentication", async () => {
+      const res = await app.request("/api/me/invitations");
       expect(res.status).toBe(401);
     });
   });

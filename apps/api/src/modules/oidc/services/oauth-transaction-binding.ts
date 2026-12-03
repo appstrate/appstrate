@@ -86,8 +86,8 @@ const MAGIC_LINK_BINDING_PREFIX = "oidc-pending-client:";
 /**
  * Magic-link tokens live 15 minutes (`expiresIn` in `packages/db/src/auth.ts`).
  * The binding must strictly outlive the token so a still-valid link can never
- * dangle without its binding (which would downgrade a space signup to
- * the cookie fallback).
+ * dangle without its binding (which would downgrade a space signup to the
+ * platform realm).
  */
 const MAGIC_LINK_BINDING_TTL_MS = 16 * 60 * 1000;
 

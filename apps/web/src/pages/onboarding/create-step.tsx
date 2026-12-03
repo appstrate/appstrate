@@ -8,18 +8,24 @@ import { useWatch } from "react-hook-form";
 import { useAppForm } from "../../hooks/use-app-form";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
+import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { FieldError } from "@appstrate/ui/components/field";
+import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { FormItem } from "@/components/app-ui/form-item";
 import { $api, ApiError } from "../../api/client";
 import { useOrg } from "../../hooks/use-org";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useAuth, useCanCreateOrg } from "../../hooks/use-auth";
-import { createStepRedirect } from "../../lib/onboarding-entry";
+import { usePendingInvitations } from "../../hooks/use-invitations";
+import { createStepRedirect, createStepView } from "../../lib/onboarding-entry";
 import { toSlug, toLiveSlug } from "../../lib/strings";
 import { OnboardingLayout, useOnboardingNav } from "../../components/onboarding-layout";
 import { orgKeys } from "../../lib/query-keys";
 import { errorMessage, errorField } from "../../lib/mutation-error";
-import { TextSkeleton } from "../../components/loading-skeletons";
+import { Waiting } from "../../components/loading-skeletons";
+import { SkeletonLine } from "../../components/skeleton-line";
+import { RetryAlert } from "../../components/retry-alert";
+import { PendingInvitationList } from "./pending-invitations";
 
 function suggestOrgDefaults(
   user: { email: string; name?: string },
@@ -49,15 +55,28 @@ export function OnboardingCreateStep() {
   const location = useLocation();
   const fromSwitcher = (location.state as { fromSwitcher?: boolean })?.fromSwitcher;
 
-  // If org already created (back navigation), skip to next step
-  // Use currentOrg (resolved from API) instead of raw localStorage orgId
-  // to avoid redirect loops with stale IDs from deleted orgs
-  // When arriving from the org switcher, let the user create a new org
+  // A first organization is not always one to create: an account that signed up
+  // without opening its invitation link is shown the invitation before the form.
+  const invitationsQuery = usePendingInvitations(
+    !fromSwitcher && canCreateOrg && !loading && orgs.length === 0,
+  );
+  const invitations = invitationsQuery.data ?? [];
+  const [createInstead, setCreateInstead] = useState(false);
+  const view = createStepView({
+    loading,
+    hasOrg: orgs.length > 0,
+    fromSwitcher: !!fromSwitcher,
+    canCreateOrg,
+    invitationsLoading: invitationsQuery.isLoading,
+    invitationCount: invitations.length,
+    createInstead,
+  });
+
+  // Organization already created (back navigation): skip to the next step. Waits for
+  // `currentOrg` (resolved from the API), not the stored id of a deleted organization.
   useEffect(() => {
-    if (!loading && currentOrg && !fromSwitcher && nextRoute) {
-      navigate(nextRoute, { replace: true });
-    }
-  }, [currentOrg, loading, navigate, fromSwitcher, nextRoute]);
+    if (view === "next" && currentOrg && nextRoute) navigate(nextRoute, { replace: true });
+  }, [view, currentOrg, navigate, nextRoute]);
 
   const {
     register,
@@ -127,14 +146,37 @@ export function OnboardingCreateStep() {
     ? null
     : createStepRedirect({ canCreateOrg, hasOrg: orgs.length > 0, fromSwitcher: !!fromSwitcher });
   if (redirect) return <Navigate to={redirect} replace />;
-  if (!canCreateOrg && loading)
+  if (view === "invitations")
     return (
       <OnboardingLayout
         step="create"
-        title={t("onboarding.createTitle")}
-        subtitle={t("onboarding.createSubtitle")}
+        title={t("onboarding.invitationsTitle", { count: invitations.length })}
+        subtitle={t("onboarding.invitationsSubtitle", { count: invitations.length })}
+        nav={false}
       >
-        <TextSkeleton lines={3} className="py-4" />
+        <PendingInvitationList
+          invitations={invitations}
+          onCreateOwn={() => setCreateInstead(true)}
+        />
+      </OnboardingLayout>
+    );
+  // The form's frame, which most accounts get. No heading yet: the step opens on
+  // the invitations or on the form, each under its own.
+  if (view === "skeleton")
+    return (
+      <OnboardingLayout
+        step="create"
+        onNext={() => {}}
+        nextDisabled
+        nextLabel={t("common:btn.create")}
+      >
+        <Waiting className="flex flex-col gap-4">
+          <div className="flex flex-col gap-2">
+            <SkeletonLine className="w-12 text-sm leading-none font-medium" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+          <SkeletonLine className="w-56 text-sm" />
+        </Waiting>
       </OnboardingLayout>
     );
 
@@ -150,6 +192,33 @@ export function OnboardingCreateStep() {
     >
       <form onSubmit={handleSubmit(onSubmit)}>
         <div className="flex flex-col gap-4">
+          {invitationsQuery.isError && (
+            <RetryAlert
+              message={t("onboarding.invitationsLoadError")}
+              onRetry={() => void invitationsQuery.refetch()}
+            />
+          )}
+          {createInstead && invitations.length > 0 && (
+            <Alert
+              role="note"
+              variant="info"
+              size="sm"
+              action={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setCreateInstead(false)}
+                >
+                  {t("onboarding.invitationsNoticeView", { count: invitations.length })}
+                </Button>
+              }
+            >
+              <AlertDescription>
+                {t("onboarding.invitationsNotice", { count: invitations.length })}
+              </AlertDescription>
+            </Alert>
+          )}
           <FormItem
             id="org-name"
             label={t("spaces.nameLabel")}
