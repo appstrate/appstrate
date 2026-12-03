@@ -24,8 +24,8 @@ import { replacingNavigation, type MenuAction } from "../lib/menu-action";
  * carrying the rest — `actions` first, then any `children` (an entry `MenuAction`
  * cannot say). A menu with nothing left to offer draws no trigger. `disabled` keeps
  * the trigger where it always is when the caller may not act (wrap it in a
- * `DisabledReasonTooltip`); `contentClassName` widens the menu. Both carry an icon (« … » for the
- * trigger) and shrink to it on a phone, the words kept as their accessible names.
+ * `DisabledReasonTooltip`); `contentClassName` widens the menu. Both carry an icon (« … » for
+ * the trigger) and shrink to it on a phone, the words kept as their accessible names.
  */
 export function PageActionsMenu({
   primary,
@@ -90,38 +90,34 @@ export function PageActionsMenu({
  * A page's primary deed as a header button (`HeaderActionButton`, `filled` for Activer), read
  * from the same `MenuAction` a menu entry would be: a link for `to`/`href`, a menu of spaces for
  * `inSpaces`, held back with its `reason`. Marked `data-page-action` with its id, like the menu
- * entry it replaces.
+ * entry it replaces. The caller skips a `hidden` one.
  */
-function PageActionButton({ action, filled = false }: { action: MenuAction; filled?: boolean }) {
-  if (action.hidden) return null;
+function PageActionButton({ action, filled }: { action: MenuAction; filled: boolean }) {
   const Icon = action.icon;
-  const disabled = action.disabled || !!action.reason;
-  const marks = {
+  const button = {
+    primary: filled,
+    className: TOOLBAR_PHONE_ICON,
     "data-page-action": action.id,
     ...(action.testId ? { "data-testid": action.testId } : {}),
+    children: (
+      <>
+        <Icon />
+        <span className={TOOLBAR_PHONE_LABEL}>{action.label}</span>
+      </>
+    ),
   };
-  const body = (
-    <>
-      <Icon />
-      <span className={TOOLBAR_PHONE_LABEL}>{action.label}</span>
-    </>
-  );
 
-  if (disabled) {
+  if (action.disabled || action.reason) {
     return (
       <DisabledReasonTooltip reason={action.reason}>
-        <HeaderActionButton primary={filled} className={TOOLBAR_PHONE_ICON} disabled {...marks}>
-          {body}
-        </HeaderActionButton>
+        <HeaderActionButton {...button} disabled />
       </DisabledReasonTooltip>
     );
   }
   if (action.inSpaces) {
     return (
       <SpaceChoiceDropdown choice={action.inSpaces}>
-        <HeaderActionButton primary={filled} className={TOOLBAR_PHONE_ICON} {...marks}>
-          {body}
-        </HeaderActionButton>
+        <HeaderActionButton {...button} />
       </SpaceChoiceDropdown>
     );
   }
@@ -132,14 +128,6 @@ function PageActionButton({ action, filled = false }: { action: MenuAction; fill
       <a href={action.href} target="_blank" rel="noopener noreferrer" />
     ) : undefined;
   return (
-    <HeaderActionButton
-      primary={filled}
-      className={TOOLBAR_PHONE_ICON}
-      render={link}
-      onClick={link ? undefined : action.onSelect}
-      {...marks}
-    >
-      {body}
-    </HeaderActionButton>
+    <HeaderActionButton {...button} render={link} onClick={link ? undefined : action.onSelect} />
   );
 }

@@ -127,7 +127,10 @@ export function AddIntegrationConnection(props: AddProps) {
   );
 }
 
-/** The add action's button in every state: a deed of the detail header (`HeaderActionButton`), its icon alone on a phone. */
+/**
+ * The add action's button in every state: a header deed (`HeaderActionButton`), its icon alone
+ * on a phone.
+ */
 function AddConnectionButton({
   icon,
   label,

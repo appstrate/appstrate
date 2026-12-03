@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The integration header's « Ajouter une connexion », its primary deed once the integration is
- * active in the working space. It owns the connect dialogs (`?connectScopes`), so a connection
- * request's invitation opens them from any tab.
+ * « Ajouter une connexion » for the caller: what they may do (`integrations:connect` /
+ * `integrations:configure`) and the space's `block_user_connections` gate, read once for every
+ * place that offers it (the integration header, the integration wizard). In the header it owns
+ * the connect dialogs (`?connectScopes`), so a connection request's invitation opens them from
+ * any tab.
  */
 
 import { useTranslation } from "react-i18next";
-import { AddIntegrationConnection } from "../integration-connect/add-integration-connection";
+import { AddIntegrationConnection } from "./add-integration-connection";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useAuth } from "../../hooks/use-auth";
 import type { IntegrationDetailWire } from "../../hooks/use-integrations";

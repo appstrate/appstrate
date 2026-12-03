@@ -206,8 +206,9 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    object's id in `meta`, the page's ancestors in `trail`, the `tabs`, and in
    `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`),
    so a caller passes siblings and never wraps them. They come in one order: the
-   page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une connexion), then the
-   Actions menu (which holds « Voir dans le catalogue », `useCatalogueEntry`). Every one is
+   page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une connexion), then
+   the Actions menu (which holds « Voir dans le catalogue », `useCatalogueEntry`).
+   Every one is
    `TOOLBAR_ACTION` (`lib/toolbar-button.ts`: outline, 32 px, `bg-card`) — a
    `HeaderActionButton` (`components/header-action-button.tsx`), `RunAgentButton`
    given that class, or the menu's own trigger.
@@ -231,7 +232,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    `primary` `MenuAction` of `PageActionsMenu` / `SettingsPageActions`, drawn by
    `PageActionButton` (outline `HeaderActionButton`; `filled` only for « Activer »)
    and marked `data-page-action` like the entry it replaces. It is the deed the page
-   exists for: the create of a settings page (Inviter un membre, Créer un espace,
+   exists for: the create of a settings page (Inviter un membre, Nouvel espace,
    Nouveau webhook…), « Nouvelle planification », « Parcourir le catalogue » on an
    index, a schedule's enable/disable, a skill's « Activer ». The menu keeps the
    rest; a menu left empty draws no trigger. Upkeep (Tout marquer comme lu),
@@ -677,9 +678,9 @@ surface that picks a model uses this component.
   journal, memory, devices and CLI sessions, shares, tools of a catalogue, files) and
   an empty state that is a fault or a locked page.
 - Adding something is one gesture: the surface (white) outline button with a `+`
-  icon (the page's primary deed, or an empty state's), or an item in the Actions menu,
-  opening a modal; when « create » means a
-  whole editor (agent, skill) it is a link to that page.
+  icon (the page's primary deed, or an empty state's), or an item in the Actions
+  menu, opening a modal; when « create » means a whole editor (agent, skill) it is
+  a link to that page.
 
 ## 8. Cards, badges, atoms
 
@@ -1063,9 +1064,11 @@ movement uses `motion-reduce:animate-pulse`. No animation library.
 Every screen at 390 px: no horizontal page scroll, a grid has a single-column
 variant (`max-md:grid-cols-1`, `lg:grid-cols-…`; a card grid is `CardGrid`),
 header actions wrap (`PageHeader wrapActions`: the group of badges and buttons
-wraps under the title as a whole), a page's primary deed and its « Actions » trigger
-shrink to their icon below `sm` (« … », which the trigger carries beside its label from `sm` up; `TOOLBAR_PHONE_ICON` +
-`TOOLBAR_PHONE_LABEL`, the label kept as the accessible name) so the title row stays one line, the sidebar becomes a sheet, a panel overlay
+wraps under the title as a whole), a page's primary deed and its « Actions »
+trigger shrink to their icon below `sm` (the trigger's is « … », drawn beside its
+label from `sm` up; `TOOLBAR_PHONE_ICON` + `TOOLBAR_PHONE_LABEL`, the label kept
+as the accessible name) so the title row stays one line, the sidebar becomes a
+sheet, a panel overlay
 covers the page (`OverlayFrame` goes full screen below `sm`), and below `md` its
 rail is not drawn: settings shows the list of sections as a scope's index, each
 page leading back to it from the band (« ‹ Paramètres »), and the catalogue puts

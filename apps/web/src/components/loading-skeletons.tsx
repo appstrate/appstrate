@@ -111,12 +111,12 @@ export function TextSkeleton({ lines = 3, className }: { lines?: number; classNa
  */
 function HeaderBlocks({
   breadcrumbs,
-  actions = true,
+  deeds = 1,
   description = false,
 }: {
   breadcrumbs: BreadcrumbEntry[];
-  /** A page with no deed draws no placeholder where its menu will not land. */
-  actions?: boolean;
+  /** The header's buttons: its primary deed and its « Actions » trigger (`PageActionsMenu`). */
+  deeds?: 0 | 1 | 2;
   /** The page draws one line under its title (`PageHeader`'s `description`). */
   description?: boolean;
 }) {
@@ -125,8 +125,14 @@ function HeaderBlocks({
     <div data-page-header className="mb-4">
       <div className="flex min-h-9 items-center justify-between gap-4">
         <Skeleton className="h-7 w-44" />
-        {/* On a phone the deeds are 32px icon squares (a primary deed and « … »). */}
-        {actions && <Skeleton className="h-8 w-24 shrink-0 max-sm:w-18" />}
+        {deeds > 0 && (
+          <div className="flex shrink-0 gap-2">
+            {/* On a phone each deed is a 32px icon square (`TOOLBAR_PHONE_ICON`). */}
+            {Array.from({ length: deeds }, (_, i) => (
+              <Skeleton key={i} className="h-8 w-28 max-sm:w-8" />
+            ))}
+          </div>
+        )}
       </div>
       {description && <SkeletonLine className="mt-1 w-56 text-sm" />}
     </div>
@@ -542,21 +548,21 @@ export function ScheduleDetailSkeleton() {
 export function ListPageSkeleton({
   list,
   titleKey,
-  actions = true,
+  deeds = 1,
   views = false,
 }: {
   list?: string;
   /** The namespaced key of the page's title, published as its crumb like the page does. */
   titleKey?: string;
-  /** Whether the page has an Actions menu (`/files` has none). */
-  actions?: boolean;
+  /** The header's buttons (`HeaderBlocks`): `/files` has none, an index its catalogue and menu. */
+  deeds?: 0 | 1 | 2;
   /** The bar ends with the cards-or-table switch. */
   views?: boolean;
 }) {
   const { t } = useTranslation(["common", "settings", "agents"]);
   return (
     <Waiting>
-      <HeaderBlocks breadcrumbs={titleKey ? [{ label: t(titleKey) }] : []} actions={actions} />
+      <HeaderBlocks breadcrumbs={titleKey ? [{ label: t(titleKey) }] : []} deeds={deeds} />
       {list ? <ViewedCollectionBlocks list={list} views={views} /> : <CollectionBlocks columns />}
     </Waiting>
   );
