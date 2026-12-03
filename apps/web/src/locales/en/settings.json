@@ -611,7 +611,7 @@
   "credentials.oauth.pairingExpired": "This command has expired (5 minutes). Generate a new one to continue.",
   "credentials.oauth.regenerateCommand": "Generate a new command",
   "credentials.form.reconnectTitle": "Reconnect \"{{label}}\"",
-  "credentials.oauth.cliStepNode": "Node.js 22.19 or later must be installed on this computer (check with “node -v”).",
+  "credentials.oauth.cliStepNode": "Node.js 22.19 or later must be installed on this computer: check with <code>node -v</code>.",
   "credentials.oauth.cliStepBrowser": "Your browser opens the provider's sign-in page: sign in and grant access.",
   "credentials.oauth.cliStepKeepOpen": "Keep the terminal open until it prints \"Connected\": this window then closes by itself.",
   "models.form.discoverButton": "Detect models",

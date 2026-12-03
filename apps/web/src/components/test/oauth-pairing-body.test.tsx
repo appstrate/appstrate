@@ -91,6 +91,12 @@ describe("OAuthPairingBody", () => {
     expect(html).not.toContain(GENERATING);
   });
 
+  it("states the helper's Node.js floor and how to check it", () => {
+    const html = renderBody();
+    expect(html).toContain("Node.js 22.19");
+    expect(html).toMatch(/<code[^>]*>node -v<\/code>/);
+  });
+
   it("generates a command when no pairing is in flight", () => {
     removePendingPairing(PAIRING_ID);
     const html = renderBody();
