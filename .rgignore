@@ -1,2 +1,4 @@
-# Drizzle snapshots: one full schema copy per migration (~10k lines each). Search them with `rg --no-ignore`.
-packages/db/drizzle/meta/*_snapshot.json
+# Drizzle snapshots: one full schema copy per migration (~10k lines each); search them with
+# `rg --no-ignore`. A bare name on purpose: ripgrep 14 misses a path pattern of a parent
+# ignore file when the search starts in a subdirectory.
+*_snapshot.json
