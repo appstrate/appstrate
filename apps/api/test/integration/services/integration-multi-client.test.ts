@@ -595,6 +595,7 @@ describe("integration multi-client", () => {
       expect(await listIntegrationClients(scope, INTEGRATION, AUTH_KEY)).toEqual({
         clients: [],
         default: null,
+        org_default_ref: null,
       });
     });
 

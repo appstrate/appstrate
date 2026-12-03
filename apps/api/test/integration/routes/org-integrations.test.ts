@@ -328,12 +328,16 @@ describe("/api/org-integrations — org-level OAuth clients", () => {
       ),
     ).toBe("org-b");
 
+    const chosenEnvelope = (await (
+      await app.request(`${SPACE_BASE}/auths/google/clients`, { headers: spaceJson })
+    ).json()) as { org_default_ref: string | null };
+    expect(chosenEnvelope.org_default_ref).toBe(a);
+
     const inherit = await putDefault(SPACE_BASE, spaceJson, null);
     expect(inherit.status).toBe(200);
-    expect(((await inherit.json()) as { default: unknown }).default).toEqual({
-      client_ref: a,
-      inherited: true,
-    });
+    const inherited = (await inherit.json()) as { default: unknown; org_default_ref: unknown };
+    expect(inherited.default).toEqual({ client_ref: a, inherited: true });
+    expect(inherited.org_default_ref).toBe(a);
     expect((await listOrg()).every((c) => c.default_in_space_ids!.length === 0)).toBe(true);
   });
 

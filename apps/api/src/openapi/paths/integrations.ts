@@ -433,10 +433,16 @@ export const integrationConnectionSchema = {
 // round-trip.
 export const integrationClientsListSchema = {
   type: "object",
-  required: ["object", "data", "hasMore", "default"],
+  required: ["object", "data", "hasMore", "default", "org_default_ref"],
   properties: {
     object: { type: "string", enum: ["list"] },
     hasMore: { type: "boolean" },
+    org_default_ref: {
+      type: ["string", "null"],
+      format: "uuid",
+      description:
+        "The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own.",
+    },
     default: {
       type: ["object", "null"],
       description:

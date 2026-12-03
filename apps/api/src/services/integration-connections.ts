@@ -2000,6 +2000,8 @@ interface IntegrationClientList {
   clients: IntegrationClientDescriptor[];
   /** The effective default: a space's choice (`inherited: false`) or the org default it inherits. */
   default: { client_ref: string; inherited: boolean } | null;
+  /** The org default, which a space inherits when it chooses none. */
+  org_default_ref: string | null;
 }
 
 /**
@@ -2043,6 +2045,7 @@ export async function listIntegrationClients(
     default: effective
       ? { client_ref: effective.id, inherited: spaceChoice === null && isSpaceOwner(owner) }
       : null,
+    org_default_ref: orgDefault?.id ?? null,
   };
 }
 

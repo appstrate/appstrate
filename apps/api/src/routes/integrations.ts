@@ -555,10 +555,10 @@ function assertOAuthClientRowId(clientId: string): string {
   return clientId;
 }
 
-/** The client list envelope: the clients, and the default a connect uses. */
+/** The client list envelope: the clients, the default a connect uses and the org default. */
 async function clientList(scope: SpaceScope | OrgScope, packageId: string, authKey: string) {
-  const { clients, default: effective } = await listIntegrationClients(scope, packageId, authKey);
-  return { ...listResponse(clients), default: effective };
+  const { clients, ...defaults } = await listIntegrationClients(scope, packageId, authKey);
+  return { ...listResponse(clients), ...defaults };
 }
 
 /**
