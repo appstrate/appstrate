@@ -7,7 +7,6 @@ import { acquiresByConnectLogin } from "@appstrate/core/integration";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
 import { CheckboxField } from "../app-ui/checkbox-field";
-import { Skeleton } from "@appstrate/ui/components/skeleton";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,6 +22,8 @@ import { FormModal } from "../form-modal";
 import { errorMessage } from "../../lib/mutation-error";
 import { DataTable } from "../data-table";
 import { EmptyState } from "../page-states";
+import { SettingsSkeleton } from "../loading-skeletons";
+import { SkeletonLine } from "../skeleton-line";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { useOverviewMode, useWorkingSpaceWording } from "../../hooks/use-overview-mode";
@@ -33,7 +34,10 @@ import {
   EDIT_OAUTH_CLIENT_PARAM,
   integrationClientModalRef,
   integrationClientModalValue,
+  clientChoiceLabel,
   clientDisplayName,
+  defaultClient,
+  inheritRefused,
   mergeClientTiers,
   adoptableSystemClientRefs,
   inheritedOrgDefaultName,
@@ -44,6 +48,7 @@ import {
   INHERIT_ORG_DEFAULT,
   initialClientOrigin,
   lockedOrgDefaultRef,
+  lockedSpaceChoiceRef,
   oauthClientCreateBody,
   oauthClientFormState,
   type ClientOrigin,
@@ -330,18 +335,31 @@ function OAuthClientModal({
 // OAuth clients — CRUD hub
 // ─────────────────────────────────────────────
 
-/** The options of a field: its leading entry (« inherit »), then each client as « name · level ». */
+/**
+ * The options of a field: its leading entry (« inherit »), then each client as « name · level »,
+ * then the stored default when it may no longer be chosen (an adopted platform client gone), kept
+ * so the field names it rather than its id.
+ */
 function useDefaultClientOptions(
   choices: readonly DefaultClientChoice[],
+  current: ClientRow | undefined,
   leading?: DefaultClientOption,
 ): DefaultClientOption[] {
   const { t } = useTranslation("settings");
+  const stale =
+    current && !choices.some((choice) => choice.clientRef === current.client.client_ref)
+      ? [
+          {
+            value: current.client.client_ref,
+            label: `${clientChoiceLabel({ name: clientDisplayName(current.client), level: current.level }, t)} · ${t("integration.clients.unavailable")}`,
+            disabled: true,
+          },
+        ]
+      : [];
   return [
     ...(leading ? [leading] : []),
-    ...choices.map((choice) => ({
-      value: choice.clientRef,
-      label: `${choice.name} · ${t(choice.level === "org" ? "source.org" : "source.space")}`,
-    })),
+    ...choices.map((choice) => ({ value: choice.clientRef, label: clientChoiceLabel(choice, t) })),
+    ...stale,
   ];
 }
 
@@ -413,18 +431,32 @@ export function ClientsTable({
     },
   );
   const loading = spaceClients.isLoading || (canManageOrg && orgClients.isLoading);
-  const inUse = rows.find((row) => row.client.is_default && row.inSpaceList);
+  const inUse = defaultClient(spaceClients.data);
   const orgListRead = canManageOrg && orgClients.data !== undefined;
   const spaceChoices = spaceDefaultChoices(rows);
   const orgChoices = orgDefaultChoices(rows);
-  const spaceOptions = useDefaultClientOptions(spaceChoices, {
-    value: INHERIT_ORG_DEFAULT,
-    label: t("integration.clients.inheritFrom", {
-      client: inheritedOrgDefaultName(rows) ?? t("integration.clients.inheritNone"),
-    }),
-  });
-  const orgOptions = useDefaultClientOptions(orgChoices);
-  const orgDefaultRef = rows.find((row) => row.orgDefault && row.inOrgList)?.client.client_ref;
+  const orgDefaultName = inheritedOrgDefaultName(rows);
+  const spaceOptions = useDefaultClientOptions(
+    spaceChoices,
+    rows.find((row) => row.spaceChoice),
+    // With no org default, the server refuses « inherit » once the space has a client of its own.
+    inheritRefused(rows)
+      ? {
+          value: INHERIT_ORG_DEFAULT,
+          label: t("integration.clients.inheritRefused"),
+          disabled: true,
+        }
+      : {
+          value: INHERIT_ORG_DEFAULT,
+          label: t("integration.clients.inheritFrom", {
+            client: orgDefaultName ?? t("integration.clients.inheritNone"),
+          }),
+        },
+  );
+  const orgDefaultRow = rows.find((row) => row.orgDefault && row.inOrgList);
+  const orgOptions = useDefaultClientOptions(orgChoices, orgDefaultRow);
+  const lockedOrgRef = lockedOrgDefaultRef(rows);
+  const lockedSpaceRef = lockedSpaceChoiceRef(rows);
   const hasAutoClient = rows.some((row) => row.client.auto_provisioned);
   // Classic auths always allow registering more clients; auto-provisioned
   // auths only via the opt-in escape hatch (and only when none is registered yet).
@@ -454,7 +486,15 @@ export function ClientsTable({
     canManageOrg,
     canDeleteOrgMachineClients,
     pendingClientRef,
-    lockedDefaultRef: lockedOrgDefaultRef(rows),
+    deleteLockReason: ({ client }) =>
+      client.client_ref === lockedOrgRef
+        ? t("integration.clients.orgDefault.deleteLocked")
+        : client.client_ref === lockedSpaceRef
+          ? spaceWording(
+              "integration.clients.spaceDefault.deleteLocked",
+              "integration.clients.spaceDefault.deleteLockedIn",
+            )
+          : undefined,
     onEdit: (row) => editClient.open(integrationClientModalValue(authKey, row.client.client_ref)),
     onPromote: (row) => setConfirmPromote(row),
     onDelete: (row) => setConfirmDelete(row),
@@ -511,14 +551,16 @@ export function ClientsTable({
         {registerClient(false)}
       </div>
 
-      {/* The two defaults, above the table they are chosen from. */}
-      {loading && (!overview || canManageOrg) && (
-        <div
-          className="mb-4 flex flex-col gap-2"
-          data-testid={`oauth-client-defaults-loading-${authKey}`}
-        >
-          <Skeleton className="h-4 w-56 max-w-full" />
-          <Skeleton className="h-10 w-full max-w-md" />
+      {/* The two defaults, above the table they are chosen from; each field waits in its place. */}
+      {loading && !autoProvisioned && (!overview || canManageOrg) && (
+        <div data-testid={`oauth-client-defaults-loading-${authKey}`}>
+          {!overview && <SettingsSkeleton rows={1} className="mb-4" />}
+          {canManageOrg && (
+            <div className="mb-4">
+              <SkeletonLine className="mb-4 w-32 text-base font-semibold" />
+              <SettingsSkeleton rows={1} />
+            </div>
+          )}
         </div>
       )}
       {!loading && !overview && !autoProvisioned && spaceChoices.length > 0 && (
@@ -541,12 +583,12 @@ export function ClientsTable({
         </div>
       )}
       {!loading && orgListRead && orgChoices.length > 0 && (
-        <SettingsGroup title={t("integration.clients.registerOrg")} className="mb-4">
+        <SettingsGroup title={t("integration.clients.orgGroup")} className="mb-4">
           <DefaultClientField
             label={t("integration.clients.orgDefault.label")}
             description={t("integration.clients.orgDefault.description")}
             options={orgOptions}
-            value={orgDefaultRef ?? null}
+            value={orgDefaultRow?.client.client_ref ?? null}
             placeholder={t("integration.clients.orgDefault.none")}
             canWrite
             mutation={setOrgDefault}
@@ -560,13 +602,13 @@ export function ClientsTable({
           />
         </SettingsGroup>
       )}
-      {/* The effective default mints nothing: say so instead of leaving the field to look fine. */}
-      {inUse && !inUse.client.available && (
+      {/* The space's default mints nothing: said beside its field, so only where the field is. */}
+      {!overview && inUse && !inUse.available && (
         <p
           className="text-destructive mb-3 text-sm"
           data-testid={`oauth-client-in-use-unavailable-${authKey}`}
         >
-          {t("integration.clients.inUseUnavailable", { client: clientDisplayName(inUse.client) })}
+          {t("integration.clients.inUseUnavailable", { client: clientDisplayName(inUse) })}
         </p>
       )}
 

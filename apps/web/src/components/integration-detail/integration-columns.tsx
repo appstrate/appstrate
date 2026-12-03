@@ -93,7 +93,7 @@ export function useIntegrationClientColumns({
   canManageOrg,
   canDeleteOrgMachineClients,
   pendingClientRef,
-  lockedDefaultRef,
+  deleteLockReason,
   onEdit,
   onPromote,
   onDelete,
@@ -104,8 +104,8 @@ export function useIntegrationClientColumns({
   canDeleteOrgMachineClients: boolean;
   /** The row with a write in flight — only that row shows pending. */
   pendingClientRef: string | null;
-  /** The org default while other org clients exist: the server refuses its deletion. */
-  lockedDefaultRef: string | null;
+  /** Why the server would refuse deleting the row's client (a default another client must replace first). */
+  deleteLockReason: (row: ClientRow) => string | undefined;
   onEdit: (row: ClientRow) => void;
   onPromote: (row: ClientRow) => void;
   onDelete: (row: ClientRow) => void;
@@ -203,10 +203,7 @@ export function useIntegrationClientColumns({
               icon: Trash2,
               onSelect: () => onDelete(row),
               disabled: pendingClientRef === client.client_ref,
-              reason:
-                lockedDefaultRef === client.client_ref
-                  ? t("integration.clients.orgDefault.deleteLocked")
-                  : undefined,
+              reason: deleteLockReason(row),
               destructive: true,
               hidden: !deletable,
               testId: `oauth-client-delete-${client.client_ref}`,

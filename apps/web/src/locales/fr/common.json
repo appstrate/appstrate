@@ -248,7 +248,7 @@
   "apiError.personal_space_immutable": "Un espace personnel est toujours privé : seul son nom peut être modifié.",
   "apiError.personal_space_not_deletable": "Un espace personnel est supprimé au départ de son propriétaire. Convertissez-le en espace d'équipe pour conserver son contenu.",
   "apiError.default_space_not_deletable": "L'espace par défaut ne peut pas être supprimé : tous les membres de l'organisation y arrivent.",
-  "apiError.default_client_in_use": "Ce client est le client par défaut de l'organisation et d'autres clients existent. Choisissez d'abord un autre client par défaut.",
+  "apiError.default_client_in_use": "Ce client est le client par défaut ici et un autre client peut le remplacer. Choisissez d'abord un autre client par défaut.",
   "apiError.system_client_unavailable": "Le client OAuth de la plateforme adopté ici n'est plus fourni par ce déploiement. Un administrateur doit choisir un autre client : les connexions se reconnecteront avec lui.",
   "apiError.oauth_client_choice_forbidden": "Seuls les administrateurs qui gèrent les clients OAuth de cet espace peuvent choisir le client de la connexion.",
   "apiError.oauth_client_default_missing": "Des clients OAuth sont enregistrés pour cette intégration, mais aucun n'est choisi par défaut ici : un administrateur doit en choisir un dans les réglages de l'intégration.",

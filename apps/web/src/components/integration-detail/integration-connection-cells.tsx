@@ -36,7 +36,11 @@ import {
   useIntegrationClients,
 } from "../../hooks/use-integrations";
 import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
-import { clientChoiceOffered, clientChoiceOptions } from "../../lib/integration-client-choice";
+import {
+  clientChoiceOffered,
+  clientChoiceOptions,
+  clientListsLoading,
+} from "../../lib/integration-client-choice";
 import { OAuthClientChoiceModal } from "../integration-connect/oauth-client-choice-modal";
 import { useCurrentOrgId } from "../../hooks/use-org";
 import type { ConnectionRow } from "../../lib/connection-rows";
@@ -274,6 +278,8 @@ export function ConnectionActionsCell({
     spaceId,
   );
   const clientOptions = clientList.data ? clientChoiceOptions(clientList.data, orgLevel) : null;
+  // Until the list answers, a click could not ask which client: the reconnect waits.
+  const awaitingClients = clientListsLoading(!!mayChooseClient, [clientList]);
   const askClient =
     !!clientOptions &&
     clientChoiceOffered({
@@ -316,6 +322,7 @@ export function ConnectionActionsCell({
               askClient
                 ? setChoosingClient(true)
                 : void openPopup({ packageId, authKey, connectionId: connection.id, space }),
+            disabled: awaitingClients,
             hidden: !canRenew,
             testId: `connection-reconnect-${connection.id}`,
           },

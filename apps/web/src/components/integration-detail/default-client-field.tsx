@@ -18,6 +18,8 @@ import { SettingRow } from "../settings/setting-row";
 export interface DefaultClientOption {
   value: string;
   label: string;
+  /** Shown, not choosable: the server would refuse it, and the label says why. */
+  disabled?: boolean;
 }
 
 export function DefaultClientField({
@@ -74,7 +76,7 @@ export function DefaultClientField({
               </SelectTrigger>
               <SelectContent>
                 {options.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
+                  <SelectItem key={option.value} value={option.value} disabled={option.disabled}>
                     {option.label}
                   </SelectItem>
                 ))}

@@ -9,7 +9,7 @@ import {
   connectPopupName,
   listenConnectCompletion,
 } from "@appstrate/core/connect-handshake";
-import { ApiError } from "../../api/errors";
+import { isTransientError } from "../../api/errors";
 import { toastError } from "../../lib/mutation-error";
 import { connectSessionBody } from "../../lib/integration-client-choice";
 import {
@@ -116,14 +116,9 @@ export function useHostedConnectPopup() {
           toast.error(t("integration.popup.timeout"));
           return false;
         }
-        // The space's admin gate, or a scope the auth's catalog does not offer: retrying cannot
+        // A refusal (an admin gate, a scope or a client the server will not take): retrying cannot
         // help, so the reason is the message.
-        if (
-          err instanceof ApiError &&
-          (err.code === "connection_blocked_by_admin" ||
-            err.code === "scope_not_in_catalog" ||
-            err.code === "oauth_client_choice_forbidden")
-        ) {
+        if (!isTransientError(err)) {
           toastError(err);
           return false;
         }

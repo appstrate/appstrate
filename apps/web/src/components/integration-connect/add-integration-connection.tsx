@@ -57,17 +57,19 @@ export function AddIntegrationConnection(props: AddProps) {
   });
   const { openPopup, isPending } = useHostedConnectPopup();
   const mayChooseClient = usePermissions().can("integrations:configure");
+  // Only someone who may choose reads the lists: a member connects through the default.
   const clientLists = useSpaceClientLists(
     packageId,
-    detail.auths
-      .filter((auth) => auth.type === "oauth2" && !auth.client_auto_provisioned)
-      .map((auth) => auth.auth_key),
-    mayChooseClient,
+    mayChooseClient
+      ? detail.auths
+          .filter((auth) => auth.type === "oauth2" && !auth.client_auto_provisioned)
+          .map((auth) => auth.auth_key)
+      : [],
   );
   const [choosingClient, setChoosingClient] = useState<IntegrationAuthStatus | null>(null);
   /** The clients to ask about before connecting through `auth`; null for the one-click flow. */
   const clientChoiceFor = (auth: IntegrationAuthStatus) => {
-    const list = clientLists[auth.auth_key];
+    const list = clientLists.lists[auth.auth_key];
     if (!list) return null;
     const options = clientChoiceOptions(list, false);
     return clientChoiceOffered({
@@ -98,7 +100,8 @@ export function AddIntegrationConnection(props: AddProps) {
   const choice = asked && scopeChoiceFor(detail.manifest.auths?.[asked.auth_key]);
   return (
     <>
-      <AddButton {...props} connect={connect} isPending={isPending} />
+      {/* Until the lists answer, a click could not ask which client: it waits. */}
+      <AddButton {...props} connect={connect} isPending={isPending || clientLists.loading} />
       {choosingClient && choosingOptions && (
         <OAuthClientChoiceModal
           options={choosingOptions}

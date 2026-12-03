@@ -70,7 +70,6 @@ function clientRow(
     client_ref: `${level}_a`,
     source: level,
     client_id: `${level}_a.apps.example.com`,
-    is_default: false,
     auto_provisioned: autoProvisioned,
     has_client_secret: true,
     token_endpoint_auth_method: null,
@@ -154,7 +153,7 @@ function clientColumnCell(id: string): DataColumn<ClientRow>["cell"] {
       canManageOrg: true,
       canDeleteOrgMachineClients: true,
       pendingClientRef: null,
-      lockedDefaultRef: null,
+      deleteLockReason: () => undefined,
       onEdit: () => {},
       onPromote: () => {},
       onDelete: () => {},
@@ -175,7 +174,7 @@ function offeredActions(
   function Probe(): ReactElement | null {
     columns = useIntegrationClientColumns({
       pendingClientRef: null,
-      lockedDefaultRef: null,
+      deleteLockReason: () => undefined,
       onEdit: () => {},
       onPromote: () => {},
       onDelete: () => {},

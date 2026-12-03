@@ -35,7 +35,7 @@ import { ScopeComposer } from "./scope-composer";
 import { OAuthClientChoiceField } from "../integration-connect/oauth-client-choice-modal";
 import {
   clientChoiceRef,
-  initialClientChoice,
+  selectedClientChoice,
   type ClientChoiceOptions,
 } from "../../lib/integration-client-choice";
 
@@ -87,7 +87,7 @@ export function ConnectScopesModal({
 
   if (modal.value !== target.authKey) return null;
   const options = toolOptions(target);
-  const selectedClient = pickedClient ?? (clientOptions ? initialClientChoice(clientOptions) : "");
+  const selectedClient = clientOptions ? selectedClientChoice(clientOptions, pickedClient) : "";
   const close = () => {
     setPickedClient(null);
     modal.close();

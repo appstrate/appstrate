@@ -13,6 +13,17 @@ import {
   type DefaultClientChoice,
 } from "./integration-clients";
 
+/**
+ * Whether a connect entry waits for its client lists: they are read only by whoever may choose
+ * (`reading`), and until they answer a click could not ask which client.
+ */
+export function clientListsLoading(
+  reading: boolean,
+  results: readonly { isPending: boolean }[],
+): boolean {
+  return reading && results.some((result) => result.isPending);
+}
+
 /** The clients a connect may go through and the one it uses without a choice. */
 export interface ClientChoiceOptions {
   choices: DefaultClientChoice[];
@@ -30,13 +41,7 @@ export function clientChoiceOptions(
 ): ClientChoiceOptions {
   return orgLevel
     ? {
-        choices: orgDefaultChoices(
-          mergeClientTiers(
-            [],
-            list.clients.filter((c) => c.source === "org"),
-            list,
-          ),
-        ),
+        choices: orgDefaultChoices(mergeClientTiers([], list.clients, list)),
         defaultRef: list.org_default_ref,
       }
     : {
@@ -61,6 +66,13 @@ export function clientChoiceOffered(input: {
 /** The client preselected: the default when it may be chosen, else the first. */
 export function initialClientChoice({ choices, defaultRef }: ClientChoiceOptions): string {
   return choices.find((c) => c.clientRef === defaultRef)?.clientRef ?? choices[0]?.clientRef ?? "";
+}
+
+/** The client in the field: the one picked while the list still offers it, else the preselected one. */
+export function selectedClientChoice(options: ClientChoiceOptions, picked: string | null): string {
+  return picked && options.choices.some((choice) => choice.clientRef === picked)
+    ? picked
+    : initialClientChoice(options);
 }
 
 /** The reference to send: none when the default is kept, so the server applies its own rule. */

@@ -13,9 +13,10 @@ import { FieldLabel } from "@appstrate/ui/components/field";
 import { FormModal } from "../form-modal";
 import {
   clientChoiceRef,
-  initialClientChoice,
+  selectedClientChoice,
   type ClientChoiceOptions,
 } from "../../lib/integration-client-choice";
+import { clientChoiceLabel } from "../../lib/integration-clients";
 
 /**
  * The step before the hosted popup for someone who manages the target's OAuth clients: which client
@@ -33,7 +34,8 @@ export function OAuthClientChoiceModal({
   onClose: () => void;
 }) {
   const { t } = useTranslation("settings");
-  const [selected, setSelected] = useState(() => initialClientChoice(options));
+  const [picked, setPicked] = useState<string | null>(null);
+  const selected = selectedClientChoice(options, picked);
   return (
     <FormModal
       onClose={onClose}
@@ -45,7 +47,7 @@ export function OAuthClientChoiceModal({
         onContinue(clientChoiceRef(selected, options.defaultRef));
       }}
     >
-      <OAuthClientChoiceField options={options} selected={selected} onChange={setSelected} />
+      <OAuthClientChoiceField options={options} selected={selected} onChange={setPicked} />
     </FormModal>
   );
 }
@@ -63,7 +65,7 @@ export function OAuthClientChoiceField({
   const { t } = useTranslation("settings");
   const choices = options.choices.map((choice) => ({
     ...choice,
-    label: `${choice.name} · ${t(choice.level === "org" ? "source.org" : "source.space")}`,
+    label: clientChoiceLabel(choice, t),
   }));
   const chosen = choices.find((choice) => choice.clientRef === selected);
   return (

@@ -6,8 +6,10 @@ import {
   clientChoiceOffered,
   clientChoiceOptions,
   clientChoiceRef,
+  clientListsLoading,
   connectSessionBody,
   initialClientChoice,
+  selectedClientChoice,
 } from "../integration-client-choice";
 
 function client(ref: string, source: IntegrationClient["source"], over = {}): IntegrationClient {
@@ -15,7 +17,6 @@ function client(ref: string, source: IntegrationClient["source"], over = {}): In
     client_ref: ref,
     source,
     client_id: `${ref}.apps.example.com`,
-    is_default: false,
     auto_provisioned: false,
     has_client_secret: true,
     token_endpoint_auth_method: null,
@@ -30,7 +31,7 @@ function client(ref: string, source: IntegrationClient["source"], over = {}): In
 }
 
 const list: IntegrationClientList = {
-  clients: [client("sp_1", "space"), client("org_a", "org", { is_default: true })],
+  clients: [client("sp_1", "space"), client("org_a", "org")],
   default: { client_ref: "org_a", inherited: true },
   org_default_ref: "org_a",
 };
@@ -45,7 +46,7 @@ describe("clientChoiceOptions", () => {
 
   it("offers an org-level reconnect only org clients, defaulting to the org default", () => {
     const orgList: IntegrationClientList = {
-      clients: [client("org_a", "org", { is_default: true }), client("org_b", "org")],
+      clients: [client("org_a", "org"), client("org_b", "org")],
       default: { client_ref: "org_a", inherited: false },
       org_default_ref: "org_a",
     };
@@ -91,8 +92,11 @@ describe("clientChoiceOffered", () => {
     expect(clientChoiceOffered({ ...base, autoProvisioned: true })).toBe(false);
   });
 
-  it("counts only the clients of the target: an org row sees org clients only", () => {
-    const orgOnly = clientChoiceOptions(list, true).choices;
+  it("counts only the clients of the target: an org row reads the org list", () => {
+    const orgOnly = clientChoiceOptions(
+      { clients: [client("org_a", "org")], default: null, org_default_ref: null },
+      true,
+    ).choices;
     expect(orgOnly).toHaveLength(1);
     expect(clientChoiceOffered({ ...base, choices: orgOnly })).toBe(false);
   });
@@ -104,6 +108,12 @@ describe("the chosen client", () => {
   it("preselects the default, else the first client", () => {
     expect(initialClientChoice(options)).toBe("org_a");
     expect(initialClientChoice({ ...options, defaultRef: null })).toBe("sp_1");
+  });
+
+  it("keeps the picked client while the list offers it, else falls back to the preselected one", () => {
+    expect(selectedClientChoice(options, null)).toBe("org_a");
+    expect(selectedClientChoice(options, "sp_1")).toBe("sp_1");
+    expect(selectedClientChoice(options, "deleted")).toBe("org_a");
   });
 
   it("sends the reference only when it differs from the default", () => {
@@ -133,5 +143,13 @@ describe("connectSessionBody", () => {
       connection_id: "conn_1",
       client_ref: "sp_1",
     });
+  });
+});
+
+describe("clientListsLoading", () => {
+  it("waits only for lists the caller reads, until each has answered", () => {
+    expect(clientListsLoading(true, [{ isPending: false }, { isPending: true }])).toBe(true);
+    expect(clientListsLoading(true, [{ isPending: false }])).toBe(false);
+    expect(clientListsLoading(false, [{ isPending: true }])).toBe(false);
   });
 });
