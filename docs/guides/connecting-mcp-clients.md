@@ -272,14 +272,21 @@ a server that speaks 2026-07-28 and declares the extension: a connected
 Appstrate server offers its skills as `/<server-name>:<skill>`, with no plugin
 and no sync. Whether they load depends on Claude Code (surface, plan,
 administrator settings); its [MCP documentation](https://code.claude.com/docs/en/mcp)
-has the current conditions.
+has the current conditions. When signed in on a Team or Enterprise plan, MCP
+skills are off until an administrator turns them on (for servers other than
+claude.ai connectors, by setting `disableDirectMcpSkills` to `false` in managed
+settings).
 
 - **`skills/list`** returns the published definition of every skill you may
   read in the spaces the connection reaches (the space of a space URL, every
   space of an organization URL), each skill under its own space's permissions:
   `skills:read` in that space (a delegated credential is held to its scopes),
   or, on the chat's own connection, a skill the current turn injected. No
-  pagination. With the request `_meta` `{"dev.appstrate/definition": "draft"}`,
+  pagination. A skill installed in several of the spaces reached is listed
+  once, as the copy of the first of those spaces in which you may read it (the
+  spaces are taken in listing order); the `skill://` URI of that skill in the
+  other spaces is not listed but still answers `skills/get` and
+  `resources/read`. With the request `_meta` `{"dev.appstrate/definition": "draft"}`,
   it returns the drafts you may read instead, at their `@draft` URIs, each
   entry carrying `_meta["dev.appstrate/lock_version"]`: the package
   `lock_version` its files were read at.
@@ -326,13 +333,18 @@ has the current conditions.
 **Each skill appears twice in Claude Code.** The Claude Code plugin syncs the
 skills to disk (`appstrate code sync`, `/appstrate:<skill>`) and also ships this
 MCP server, so with MCP skills on, every skill is listed once from the plugin's
-files and once from the server. Both are the same published bytes. Appstrate has
-no setting that hides one of them. In Claude Code, turn the plugin's server off in
-`/mcp` (this also removes its tools and the `run-<agent>` commands), or drop the
-plugin and add the server by hand with `claude mcp add` (native skills only, no
-synced files). An administrator can turn MCP skills off for the organization
-with the `disableDirectMcpSkills` managed setting. The sync stays for the
-surfaces MCP skills do not cover.
+files and once from the server. Both are the same published bytes. To keep one
+copy and keep the server's tools and the `run-<agent>` commands, add a Claude
+Code `deny` permission rule on the server's skills, in `/permissions`:
+`Skill(mcp__<server>__*)` hides every skill of the server named `<server>`, and
+`Skill(<server>:<skill>)` hides one. `<server>` is the name Claude Code shows
+for the server in `/mcp` (a server shipped by a plugin has a longer name than
+one added by hand). Alternatively, drop the plugin and add the server by hand
+with `claude mcp add` (native skills only, no synced files). An administrator
+can turn MCP skills off for the organization with the `disableDirectMcpSkills`
+managed setting. The sync stays: it also feeds the targets MCP skills do not
+reach (`appstrate code sync --target codex` and `--target claude-user`) and the
+setups where Claude Code does not load MCP skills.
 
 ## The tool surface
 
