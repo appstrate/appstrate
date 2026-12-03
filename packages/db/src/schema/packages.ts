@@ -95,7 +95,9 @@ export const spacePackages = pgTable(
     // package: auth key → `integration_oauth_clients.id` (its own client or its
     // org's). An absent key means the space inherits the org default. No
     // foreign key (jsonb): deleting a client clears the entries naming it in
-    // the same transaction.
+    // the same transaction. Where the integration is placed without a row,
+    // recording a choice creates the row with its default activation, which
+    // then holds like any other per-space setting (model, proxy).
     oauthClientDefaults: jsonb("oauth_client_defaults")
       .$type<Record<string, string>>()
       .notNull()

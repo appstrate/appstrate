@@ -199,4 +199,31 @@ describe("0065 — OAuth client defaults become explicit", () => {
     expect(await placementOf(spaceC)).toMatchObject({ enabled: true, placedByOffer: true });
     expect((await choices()).get(`${spaceC}|solo`)).toBe(ids.unplaced!);
   });
+
+  it("a system integration is placed without a row: the row is created off, not offered", async () => {
+    const SYSTEM = "@mig0065/system";
+    await seedPackage({ id: SYSTEM, orgId: null, type: "integration", source: "system" });
+    const [client] = await db
+      .insert(integrationOauthClients)
+      .values({
+        orgId: ctx.orgId,
+        spaceId: spaceC,
+        integrationId: SYSTEM,
+        authKey: "solo",
+        clientId: "sys-c",
+        clientSecretEncrypted: "x",
+        isDefault: true,
+      })
+      .returning({ id: integrationOauthClients.id });
+    await run(true);
+    const [row] = await db
+      .select()
+      .from(spacePackages)
+      .where(and(eq(spacePackages.spaceId, spaceC), eq(spacePackages.packageId, SYSTEM)));
+    expect(row).toMatchObject({
+      enabled: false,
+      placedByOffer: false,
+      oauthClientDefaults: { solo: client!.id },
+    });
+  });
 });

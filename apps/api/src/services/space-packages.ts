@@ -1064,7 +1064,11 @@ export async function getResolvedRunConfig(
  *   - `requirePlacement: true`: a local row or an organization offer must already exist.
  *   - default: update the row; with none, create it only where the package is
  *     placed without one (home, system or organization offer), preserving the default activation.
- *   - `ifPlaced: true`: where the package is not placed here, write nothing instead of a 404.
+ *
+ * Recording an OAuth client choice where the integration is placed without a row creates the row
+ * with its default activation, which then holds like any other per-space setting (model, proxy).
+ * Clearing a choice there, with no other update, writes nothing. `keepExisting` records a choice
+ * only if the auth has none yet: the stored one wins.
  */
 export async function updateSpacePackage(
   scope: SpaceScope,
@@ -1074,10 +1078,10 @@ export async function updateSpacePackage(
     modelId?: string | null;
     generationConfig?: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
     proxyId?: string | null;
-    oauthClientDefault?: { authKey: string; clientId: string | null };
+    oauthClientDefault?: { authKey: string; clientId: string | null; keepExisting?: true };
   },
   /** `tx`: join the caller's transaction instead of opening one. */
-  opts?: { requirePlacement?: boolean; ifPlaced?: boolean; tx?: Tx },
+  opts?: { requirePlacement?: boolean; tx?: Tx },
 ): Promise<void> {
   const set: Partial<{
     updatedAt: Date;
@@ -1101,7 +1105,9 @@ export async function updateSpacePackage(
     set.oauthClientDefaults =
       clientDefault.clientId === null
         ? sql`${spacePackages.oauthClientDefaults} - ${clientDefault.authKey}::text`
-        : sql`${spacePackages.oauthClientDefaults} || jsonb_build_object(${clientDefault.authKey}::text, ${clientDefault.clientId}::text)`;
+        : clientDefault.keepExisting
+          ? sql`jsonb_build_object(${clientDefault.authKey}::text, ${clientDefault.clientId}::text) || ${spacePackages.oauthClientDefaults}`
+          : sql`${spacePackages.oauthClientDefaults} || jsonb_build_object(${clientDefault.authKey}::text, ${clientDefault.clientId}::text)`;
   }
 
   const work = async (tx: Tx) => {
@@ -1120,9 +1126,14 @@ export async function updateSpacePackage(
     }
     // The public settings door accepts a local row or a current organization offer.
     if (opts?.requirePlacement ? pkg.orgOffer === null : !placedWithoutRow(pkg, scope.spaceId)) {
-      if (opts?.ifPlaced) return;
       throw notFound(`Package '${packageId}' is not placed in this space`);
     }
+    // Clearing a choice that no row holds changes nothing: do not pin the default activation.
+    if (
+      clientDefault?.clientId === null &&
+      Object.values(updates).filter((v) => v !== undefined).length === 1
+    )
+      return;
     await tx
       .insert(spacePackages)
       .values({

@@ -1392,7 +1392,7 @@ export async function createIntegrationOAuthClient(
 /**
  * Insert a client row of `owner`'s tier and, when `wantsDefault` and the tier has none yet (read
  * inside the transaction, under the org tier's lock), make it the tier's default: the space's choice
- * on its placement row (none where the integration is not placed), or the org flag.
+ * on its placement row (404 where the integration is not placed, rolling the insert back), or the org flag.
  */
 async function insertTierClient(
   owner: ClientOwner,
@@ -1426,8 +1426,8 @@ async function insertTierClient(
       await updateSpacePackage(
         owner,
         packageId,
-        { oauthClientDefault: { authKey, clientId: row.id } },
-        { ifPlaced: true, tx },
+        { oauthClientDefault: { authKey, clientId: row.id, keepExisting: true } },
+        { tx },
       );
     }
     return row;

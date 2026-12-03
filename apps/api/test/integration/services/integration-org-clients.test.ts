@@ -29,6 +29,7 @@ import {
   spacePackages,
 } from "@appstrate/db/schema";
 import { withdrawPlacement } from "../../../src/services/package-placement.ts";
+import { updateSpacePackage } from "../../../src/services/space-packages.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import {
   adoptSystemIntegrationClient,
@@ -934,6 +935,45 @@ describe("org-level integration OAuth clients", () => {
       await expect(
         setSpaceDefaultIntegrationClient(spaceB, INTEGRATION, AUTH_KEY, null),
       ).rejects.toMatchObject({ status: 404 });
+      expect(await placementOf(spaceB)).toBeUndefined();
+    });
+
+    it("keepExisting leaves a stored choice alone; without it the choice is replaced", async () => {
+      const stored = crypto.randomUUID();
+      const next = crypto.randomUUID();
+      await chooseFor(spaceA, stored);
+      await updateSpacePackage(spaceA, INTEGRATION, {
+        oauthClientDefault: { authKey: AUTH_KEY, clientId: next, keepExisting: true },
+      });
+      expect(await choiceOf(spaceA)).toBe(stored);
+      await updateSpacePackage(spaceA, INTEGRATION, {
+        oauthClientDefault: { authKey: "other", clientId: next, keepExisting: true },
+      });
+      expect(await spaceClientChoice(spaceA.spaceId, INTEGRATION, "other")).toBe(next);
+      await updateSpacePackage(spaceA, INTEGRATION, {
+        oauthClientDefault: { authKey: AUTH_KEY, clientId: next },
+      });
+      expect(await choiceOf(spaceA)).toBe(next);
+    });
+
+    it("inheriting where the integration is placed without a row creates no row", async () => {
+      expect(await placementOf(spaceA)).toBeUndefined();
+      await setSpaceDefaultIntegrationClient(spaceA, INTEGRATION, AUTH_KEY, null);
+      expect(await placementOf(spaceA)).toBeUndefined();
+    });
+
+    it("creating a space client where the integration is not placed is a 404 and leaves no client", async () => {
+      await expect(
+        createIntegrationOAuthClient(spaceB, INTEGRATION, AUTH_KEY, {
+          clientId: "space-b",
+          clientSecret: "secret",
+        }),
+      ).rejects.toMatchObject({ status: 404 });
+      const rows = await db
+        .select()
+        .from(integrationOauthClients)
+        .where(eq(integrationOauthClients.spaceId, spaceB.spaceId));
+      expect(rows).toEqual([]);
       expect(await placementOf(spaceB)).toBeUndefined();
     });
 
