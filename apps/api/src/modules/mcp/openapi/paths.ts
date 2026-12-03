@@ -33,7 +33,7 @@ const spacePathParameter = {
 
 /** The tool surface, shared by the organization and space endpoints. */
 const MCP_TOOLS_DESCRIPTION =
-  "Accepts JSON-RPC 2.0 messages (`initialize`, `tools/list`, `tools/call`). The tools it " +
+  "Accepts JSON-RPC 2.0 messages (`server/discover` or `initialize`, `tools/list`, `tools/call`). The tools it " +
   "declares follow the caller's permissions: the read-only set (`search`, " +
   "`describe`, `read` and `get_me`) is always present, " +
   "while the acting tools — `invoke_operation` (`mcp:invoke`), " +

@@ -126,7 +126,9 @@ picks a **protocol era**; other documents link here rather than restate it.
   with a 4xx other than 401/403 is re-probed at once; an outage (refused
   connection, timeout, 5xx) keeps the verdict and surfaces its own error.
 - **`era: "legacy"`** skips the probe, for a first-party server legacy by
-  construction (the sidecar's `/mcp`, the platform MCP module).
+  construction (the sidecar's `/mcp`) or one that must be driven as 2025
+  (the chat's loopback to the platform endpoint, which answers
+  `notifications/initialized` locally and dispatches in-process).
 
 `getProtocol()` says which era was negotiated.
 

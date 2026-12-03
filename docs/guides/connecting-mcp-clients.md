@@ -24,6 +24,25 @@ browser) and **browser OAuth** (CIMD / DCR, zero manual client registration).
 > design: least privilege per org, the same way Notion and Slack issue one OAuth
 > grant per workspace.
 
+## Protocol revisions
+
+One handler table serves two MCP revisions at the same URL:
+
+- **2026-07-28**, stateless: `server/discover`, and the protocol version and
+  client info in each request's `_meta` (with the `MCP-Protocol-Version`,
+  `Mcp-Method` and `Mcp-Name` headers). Served by the v2 SDK
+  (`@modelcontextprotocol/server`).
+- **2025**, the `initialize` handshake. Served by the v1 SDK, for clients that
+  have not moved.
+
+The SDK's classifier (`isLegacyRequest`) routes each request: one carrying the
+per-request protocol-version claim is 2026-07-28, any other is 2025. On
+2026-07-28, `server/discover` and the list results (`tools/list`,
+`prompts/list`, `resources/list`, `skills/list`) carry `ttlMs: 0` and
+`cacheScope: "private"`: the catalog is per caller and nothing announces a
+change, so a client must not reuse or share it. The 2025 results carry no cache
+attributes.
+
 ---
 
 ## Path A — API key (no browser)
@@ -248,8 +267,16 @@ is still a `run_and_wait` call, which your client may ask you to approve.
 ## Skills
 
 The server declares the MCP Skills extension (`io.modelcontextprotocol/skills`,
-SEP-2640) in `capabilities.extensions` of its `initialize` result, together with
-the `resources` capability. Results carry no cache attributes.
+SEP-2640) in `capabilities.extensions` of its `server/discover` result (2026-07-28)
+or its `initialize` result (2025), together with the `resources` capability.
+Claude Code (v2.1.331+, public beta) loads a server's skills natively only from
+a server that speaks 2026-07-28 and declares the extension: a connected
+Appstrate server offers its skills as `/<server-name>:<skill>`, with no plugin
+and no sync. Claude Code's own limits apply: not in `claude -p`, the Agent SDK,
+cloud sessions or GitHub Actions, nor for servers configured in the Desktop app;
+off by default on Team and Enterprise until an administrator turns it on; at
+most 100 skills per server and 400 KB per skill; frontmatter fields such as
+`allowed-tools`, `hooks` and `model` are ignored.
 
 - **`skills/list`** returns the published definition of every skill you may
   read in the spaces the connection reaches (the space of a space URL, every
@@ -283,8 +310,9 @@ the `resources` capability. Results carry no cache attributes.
   by `skills/get` and `resources/read`, and logged (`mcp.skill_unservable`).
   Within that total, a file of any size is served.
 - **Errors.** `skills/get` answers `-32602` for a URI that names no skill you
-  may read; `resources/read` answers `-32002` for a `skill://` URI that names no
-  file you may read.
+  may read; `resources/read` answers, for a `skill://` URI that names no file you
+  may read, `-32002` on the 2025 revision and `-32602` (with `data.uri`) on
+  2026-07-28, as each revision specifies.
 - **A skill the chat turn injected.** Outside `skills:read`, the chat turn's
   own bearer reads a skill its prompt injected, at the definition injected (a
   draft only at the `lock_version` injected, else `-32600` with
@@ -298,6 +326,16 @@ the `resources` capability. Results carry no cache attributes.
   `?definition=draft`, the drafts you may read, at their `@draft` URIs) and
   `GET /api/packages/skills/served/archive?uri=` (a ZIP of every file
   `resources/read` serves for the skill whose `SKILL.md` is at `uri`).
+
+**Each skill appears twice in Claude Code.** The Claude Code plugin syncs the
+skills to disk (`appstrate code sync`, `/appstrate:<skill>`) and also ships this
+MCP server, so with MCP skills on, every skill is listed once from the plugin's
+files and once from the server. Both are the same published bytes. Appstrate has
+no setting that hides one of them. In Claude Code, keep one copy by turning the
+server off in `/mcp` (this also removes its tools and agent prompts), by denying
+`Skill(mcp__<server>__*)` in its permission rules, or by setting the
+`disableDirectMcpSkills` managed setting; or stop syncing and rely on the native
+list. The sync stays for the surfaces MCP skills do not cover.
 
 ## The tool surface
 

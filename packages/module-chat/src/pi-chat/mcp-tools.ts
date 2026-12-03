@@ -310,7 +310,7 @@ type BuildPlatformMcpToolsOptions = {
   /**
    * Transport for every platform hop the tool layer makes. Production passes the
    * platform's in-process dispatch, so the MCP handshake (`initialize` / `tools/list`,
-   * no era probe: the platform's server is legacy by construction)
+   * no era probe: the chat drives the platform endpoint as 2025, in-process)
    * AND each `run_and_wait`'s launch
    * POST + poll loop re-enter the Hono app directly instead of opening real
    * loopback TCP connections to this same process. `run_and_wait` is the heavier
@@ -407,7 +407,8 @@ export function connectPlatformMcp(opts: {
 }): Promise<AppstrateMcpClient> {
   return createMcpHttpClient(opts.url, {
     clientInfo: { name: "appstrate-chat-pi", version: "1.0" },
-    // The platform's MCP module is on the v1 SDK, legacy by construction: no era probe.
+    // The platform endpoint serves both revisions; the chat pins 2025: no era probe, and
+    // `answerStatelessHopsLocally` answers the 2025 `notifications/initialized` and the SSE GET itself.
     era: "legacy",
     extraHeaders: opts.headers,
     ...(opts.signal ? { signal: opts.signal } : {}),
