@@ -21,6 +21,14 @@ import {
   type OAuthClientFormInput,
 } from "../integration-clients";
 
+/** Creation dates interleaving the two levels; any other ref was created first. */
+const CREATED: Record<string, string> = {
+  org_a: "2026-01-01T00:00:01.000Z",
+  sp_1: "2026-01-01T00:00:02.000Z",
+  org_b: "2026-01-01T00:00:03.000Z",
+  sp_2: "2026-01-01T00:00:04.000Z",
+};
+
 function client(
   ref: string,
   source: IntegrationClient["source"],
@@ -41,17 +49,18 @@ function client(
     available: true,
     connection_count: connectionCount,
     ...(spaceIds ? { default_in_space_ids: spaceIds } : {}),
+    createdAt: CREATED[ref] ?? "2026-01-01T00:00:00.000Z",
   };
 }
 
 describe("mergeClientTiers", () => {
-  it("lists each client once, space first then org in creation order, and keeps both verdicts", () => {
+  it("lists each client once, in creation order across levels, and keeps both verdicts", () => {
     const space = [client("org_a", "org"), client("sp_1", "space", true), client("sp_2", "space")];
     const org = [client("org_b", "org"), client("org_a", "org", true)];
 
     const rows = mergeClientTiers(space, org, DEFS("sp_1", false));
 
-    expect(rows.map((r) => r.client.client_ref)).toEqual(["sp_1", "sp_2", "org_b", "org_a"]);
+    expect(rows.map((r) => r.client.client_ref)).toEqual(["org_a", "sp_1", "org_b", "sp_2"]);
     expect(rows.find((r) => r.spaceChoice)?.client.client_ref).toBe("sp_1");
     expect(rows.find((r) => r.orgDefault)?.client.client_ref).toBe("org_a");
     const orgRow = rows.find((r) => r.client.client_ref === "org_a")!;
@@ -72,11 +81,27 @@ describe("mergeClientTiers", () => {
         ],
         DEFS(spaceDefault, spaceDefault === orgDefault),
       ).map((r) => r.client.client_ref);
-    const order = ["sp_1", "sp_2", "org_a", "org_b"];
+    const order = ["org_a", "sp_1", "org_b", "sp_2"];
 
     expect(refs("org_a", "org_a")).toEqual(order);
     expect(refs("org_b", "org_b")).toEqual(order);
     expect(refs("sp_2", "org_b")).toEqual(order);
+  });
+
+  it("moves no row when a space client is shared with the organization", () => {
+    const before = mergeClientTiers(
+      [client("org_a", "org", true), client("sp_1", "space"), client("sp_2", "space")],
+      [client("org_a", "org", true), client("org_b", "org")],
+      DEFS("org_a", true),
+    );
+    const after = mergeClientTiers(
+      [client("org_a", "org", true), client("sp_1", "org"), client("sp_2", "space")],
+      [client("org_a", "org", true), client("sp_1", "org"), client("org_b", "org")],
+      DEFS("org_a", true),
+    );
+
+    expect(after.map((r) => r.client.client_ref)).toEqual(before.map((r) => r.client.client_ref));
+    expect(after.find((r) => r.client.client_ref === "sp_1")?.level).toBe("org");
   });
 
   it("without the org tier, shows what the space list carries", () => {
@@ -111,10 +136,10 @@ describe("mergeClientTiers", () => {
     const rows = mergeClientTiers(space, [client("org_a", "org", true, 5)]);
 
     expect(rows.map((r) => [r.client.client_ref, r.connectionCount])).toEqual([
-      ["sp_1", 3],
       ["org_a", 5],
+      ["sp_1", 3],
     ]);
-    expect(mergeClientTiers(space, undefined).map((r) => r.connectionCount)).toEqual([3, 1]);
+    expect(mergeClientTiers(space, undefined).map((r) => r.connectionCount)).toEqual([1, 3]);
   });
 });
 
@@ -196,8 +221,8 @@ describe("default client choices", () => {
 
   it("offers the space every usable manual client, never an auto-provisioned or unavailable one", () => {
     expect(spaceDefaultChoices(rows).map((c) => [c.clientRef, c.level])).toEqual([
-      ["sp_1", "space"],
       ["org_a", "org"],
+      ["sp_1", "space"],
       ["org_b", "org"],
     ]);
   });

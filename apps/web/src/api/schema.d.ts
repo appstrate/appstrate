@@ -15158,6 +15158,11 @@ export interface operations {
                             redirect_uri: string | null;
                             /** @description The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection. */
                             connection_count: number;
+                            /**
+                             * Format: date-time
+                             * @description When the client was registered. Sharing a space client with the organization keeps it, so it orders a client list the same way at every tier.
+                             */
+                            createdAt: string;
                         }[];
                     };
                 };
@@ -15600,6 +15605,11 @@ export interface operations {
                             redirect_uri: string | null;
                             /** @description The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection. */
                             connection_count: number;
+                            /**
+                             * Format: date-time
+                             * @description When the client was registered. Sharing a space client with the organization keeps it, so it orders a client list the same way at every tier.
+                             */
+                            createdAt: string;
                         }[];
                     };
                 };
@@ -22089,6 +22099,11 @@ export interface operations {
                             redirect_uri: string | null;
                             /** @description The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection. */
                             connection_count: number;
+                            /**
+                             * Format: date-time
+                             * @description When the client was registered. Sharing a space client with the organization keeps it, so it orders a client list the same way at every tier.
+                             */
+                            createdAt: string;
                         }[];
                     };
                 };
@@ -22178,6 +22193,11 @@ export interface operations {
                             redirect_uri: string | null;
                             /** @description The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection. */
                             connection_count: number;
+                            /**
+                             * Format: date-time
+                             * @description When the client was registered. Sharing a space client with the organization keeps it, so it orders a client list the same way at every tier.
+                             */
+                            createdAt: string;
                         }[];
                     };
                 };

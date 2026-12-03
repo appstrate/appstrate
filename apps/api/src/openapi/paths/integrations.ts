@@ -470,6 +470,7 @@ export const integrationClientsListSchema = {
           "token_endpoint_auth_method",
           "redirect_uri",
           "connection_count",
+          "createdAt",
         ],
         properties: {
           client_ref: { type: "string", format: "uuid" },
@@ -519,6 +520,12 @@ export const integrationClientsListSchema = {
             minimum: 0,
             description:
               "The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection.",
+          },
+          createdAt: {
+            type: "string",
+            format: "date-time",
+            description:
+              "When the client was registered. Sharing a space client with the organization keeps it, so it orders a client list the same way at every tier.",
           },
         },
       },

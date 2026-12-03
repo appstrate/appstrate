@@ -51,9 +51,8 @@ export interface ClientRow {
 }
 
 /**
- * Space, then org; within a level, the order the server lists them in (creation), never the
- * default: choosing a default moves no row. The space list leads with the org default it
- * inherits, so the org rows take the org list's order when the caller reads it.
+ * One row per client, in creation order across both levels: neither choosing a default nor
+ * sharing a space client with the organization (which keeps its creation date) moves a row.
  * `orgClients` is undefined when the caller may not read the org tier.
  */
 export function mergeClientTiers(
@@ -98,11 +97,10 @@ export function mergeClientTiers(
       });
     }
   }
-  const spaceLevel = spaceClients.filter((c) => c.source === "space");
-  const orgLevel = orgClients ?? spaceClients.filter((c) => c.source === "org");
-  const position = new Map([...spaceLevel, ...orgLevel].map((c, i) => [c.client_ref, i]));
   return [...rows.values()].sort(
-    (a, b) => position.get(a.client.client_ref)! - position.get(b.client.client_ref)!,
+    (a, b) =>
+      a.client.createdAt.localeCompare(b.client.createdAt) ||
+      a.client.client_ref.localeCompare(b.client.client_ref),
   );
 }
 

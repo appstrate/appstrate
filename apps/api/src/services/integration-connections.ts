@@ -1963,6 +1963,8 @@ interface IntegrationClientDescriptor {
   connection_count: number;
   /** Org lists only: the spaces that chose this client as their own default (not the ones inheriting it). */
   default_in_space_ids?: string[];
+  /** When the client was registered; kept by a promotion, so lists can order clients by it. */
+  createdAt: string;
 }
 
 /** An opaque, stable display fingerprint of a system client_id, which is a deployment secret. */
@@ -2100,6 +2102,7 @@ function describeClient(
     redirect_uri: client.redirect_uri,
     connection_count: connectionCount,
     ...(defaultInSpaceIds ? { default_in_space_ids: defaultInSpaceIds } : {}),
+    createdAt: client.createdAt,
   };
 }
 

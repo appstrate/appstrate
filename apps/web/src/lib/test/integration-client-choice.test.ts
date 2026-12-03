@@ -23,6 +23,8 @@ function client(ref: string, source: IntegrationClient["source"], over = {}): In
     system_client_ref: null,
     available: true,
     connection_count: 0,
+    // The space's own clients were registered first: they lead the choices.
+    createdAt: source === "space" ? "2026-01-01T00:00:00.000Z" : "2026-01-02T00:00:00.000Z",
     ...over,
   };
 }
