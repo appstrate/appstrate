@@ -9,6 +9,7 @@
 
 import { createHash } from "node:crypto";
 import { SKILL_DEFINITION_META_KEY, type SkillEntry } from "@appstrate/core/skill-uri";
+import { chatLoopbackStrategy } from "../src/loopback-auth.ts";
 import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
 
 export interface FakeSkill {
@@ -76,6 +77,11 @@ function entryOf(skill: FakeSkill, draft: boolean): SkillEntry {
   };
 }
 
+/** What the server lists: the skills of the bearer's spaces, when it names any. */
+function servedSkills(skills: FakeSkill[], reach: readonly string[] | undefined): FakeSkill[] {
+  return reach ? skills.filter((skill) => reach.includes(skill.space)) : skills;
+}
+
 /**
  * A dispatch answering the platform MCP server's requests as `opts` scripts them; a request to
  * any other path goes to `fallback` when one is given.
@@ -106,8 +112,12 @@ export function fakePlatformMcp(
         const draft = meta?.[SKILL_DEFINITION_META_KEY] === "draft";
         if (opts.failedSkillList === (draft ? "draft" : "published"))
           throw new RpcError(-32603, "listing failed");
+        const reach = (await chatLoopbackStrategy.authenticate({ headers: req.headers } as never))
+          ?.spaceIds;
         return {
-          skills: ((draft ? opts.drafts : opts.skills) ?? []).map((skill) => entryOf(skill, draft)),
+          skills: servedSkills((draft ? opts.drafts : opts.skills) ?? [], reach).map((skill) =>
+            entryOf(skill, draft),
+          ),
         };
       }
       case "resources/read": {

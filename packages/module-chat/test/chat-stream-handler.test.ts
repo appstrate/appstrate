@@ -2840,13 +2840,12 @@ describe("handleChatStream", () => {
             ],
           }));
 
-        it("lists one skill per package, the first space in reach order winning, each with its own URI", async () => {
-          // The server lists Beta's copy first: only the reach order decides.
+        it("lists the one entry the server serves per package, each with its own URI", async () => {
+          // The server lists a package once, at the first space of its reach that serves it.
           const { res, calls } = await turn(
             mintSessionId(),
             {
               dispatch: skillsDispatch([
-                [spaceB, TONE],
                 [spaceB, ONLY_B],
                 [ctx.defaultSpaceId, TONE],
               ]),

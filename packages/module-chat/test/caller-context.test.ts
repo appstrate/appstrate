@@ -846,12 +846,7 @@ describe("buildCallerContextBlock", () => {
     const B = "skill://spc_1/acme/b@draft/b/SKILL.md";
     const C = "skill://spc_1/acme/c/c/SKILL.md";
     const skills = fakeSkillsClient({
-      published: [
-        skillEntry("skill://spc_1/acme/a/a/SKILL.md", "1.0.0"),
-        skillEntry(C, "2.0.0"),
-        // Another space's entry never stands for a skill of this one.
-        skillEntry("skill://spc_2/acme/other/other/SKILL.md", "1.0.0"),
-      ],
+      published: [skillEntry("skill://spc_1/acme/a/a/SKILL.md", "1.0.0"), skillEntry(C, "2.0.0")],
       // `@acme/b`'s draft entry lacks its `lock_version`: malformed.
       drafts: [skillEntry(A, null, 7), skillEntry(B, null)],
       texts: { [A]: "a draft body", [B]: "b draft body", [C]: "c body" },
@@ -1084,8 +1079,6 @@ describe("buildCallerContextBlock", () => {
       published: [
         skillEntry("skill://spc_1/acme/a/a/SKILL.md", "1.0.0"),
         skillEntry("skill://spc_1/acme/c/c/SKILL.md", "2.0.0"),
-        // Another space's entry is not this space's skill.
-        skillEntry("skill://spc_2/acme/other/other/SKILL.md", "1.0.0"),
       ],
       drafts: [skillEntry("skill://spc_1/acme/a@draft/a/SKILL.md", null, 7)],
       texts: {},
@@ -1099,7 +1092,6 @@ describe("buildCallerContextBlock", () => {
     expect(out).toContain(
       "- `@acme/a` `skill://spc_1/acme/a@draft/a/SKILL.md` — A\n- `@acme/c` (v2.0.0) `skill://spc_1/acme/c/c/SKILL.md` — A",
     );
-    expect(out).not.toContain("@acme/other");
     expect(out).not.toContain("<skill");
     expect(injected).toEqual({ skills: {} });
 
