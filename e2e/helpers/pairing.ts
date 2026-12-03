@@ -56,8 +56,9 @@ export async function openPairingModal(page: Page): Promise<DisplayedPairing> {
 
   const dialog = credentialDialog(page);
 
-  const code = dialog.locator("code");
-  await expect(code).toContainText("npx @appstrate/connect-helper", { timeout: 15_000 });
+  // The modal holds other inline code (the `node -v` check): pick the command by its text.
+  const code = dialog.locator("code", { hasText: "npx @appstrate/connect-helper" });
+  await expect(code).toBeVisible({ timeout: 15_000 });
   const command = (await code.innerText()).trim();
   const token = command.match(/appp_[\w.-]+/)?.[0];
   expect(token, `bearer token parsed from "${command}"`).toBeTruthy();
