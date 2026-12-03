@@ -24,8 +24,9 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 
 /**
- * What a handler may read from the request it serves. Structural, so any SDK's
- * per-request context that carries these members can be passed straight through.
+ * What a handler may read from the request it serves. Structural: the v1 SDK's
+ * per-request context carries these members and passes straight through; another
+ * SDK's context is mapped onto it.
  */
 export interface AppstrateRequestExtra {
   /** Aborted when the client cancels the request or disconnects. */

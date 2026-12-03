@@ -14,7 +14,13 @@ import { zipArtifact } from "@appstrate/core/zip";
 import { computeIntegrity } from "@appstrate/core/integrity";
 import * as storage from "@appstrate/db/storage";
 import { createMcpHttpClient } from "@appstrate/mcp-transport";
-import { forgetProtocolEras, MODERN_PROTOCOL_VERSION } from "@appstrate/mcp-transport/testing";
+import {
+  forgetProtocolEras,
+  handlerFetch,
+  MODERN_PROTOCOL_VERSION,
+} from "@appstrate/mcp-transport/testing";
+import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
+import { getEnv } from "@appstrate/env";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
@@ -140,10 +146,7 @@ describe("MCP 2026-07-28 on /api/mcp/o/:org", () => {
   it("negotiates the modern era with Appstrate's own client and lists the skill", async () => {
     const client = await createMcpHttpClient(`http://localhost${mcpPath(ownerHeaders())}`, {
       extraHeaders: ownerHeaders(),
-      fetch: ((input: string | URL | Request, init?: RequestInit) =>
-        app.request(
-          input instanceof Request ? input : new Request(String(input), init),
-        )) as typeof fetch,
+      fetch: handlerFetch(async (request) => app.request(request)),
     });
     try {
       expect(client.getProtocol()).toEqual({ era: "modern", version: MODERN_PROTOCOL_VERSION });
@@ -176,6 +179,25 @@ describe("MCP 2026-07-28 on /api/mcp/o/:org", () => {
     });
     expect((list.envelope.result?.skills as Entry[]).map((e) => e.uri)).toContain(skillUri());
     expect(list.envelope.result?.cacheScope).toBeUndefined();
+  });
+
+  it("lists an author's draft at its @draft URI under dev.appstrate/definition", async () => {
+    const draftUri = `skill://${owner.defaultSpaceId}/modernera/tone@draft/tone/SKILL.md`;
+    const listed = await modern(ownerHeaders(), "skills/list", {
+      _meta: { [SKILL_DEFINITION_META_KEY]: "draft" },
+    });
+    expect(listed.envelope.result).toMatchObject({ ttlMs: 0, cacheScope: "private" });
+    expect((listed.envelope.result!.skills as Entry[]).map((e) => e.uri)).toContain(draftUri);
+    const published = (await modern(ownerHeaders(), "skills/list")).envelope.result!;
+    expect((published.skills as Entry[]).map((e) => e.uri)).not.toContain(draftUri);
+  });
+
+  it("accepts a request over the SDK's 4 MB default, up to API_BODY_LIMIT_BYTES", async () => {
+    const size = 4 * 1024 * 1024 + 1024;
+    expect(getEnv().API_BODY_LIMIT_BYTES).toBeGreaterThan(size);
+    const res = await modern(ownerHeaders(), "tools/list", { pad: "x".repeat(size) });
+    expect(res.status).toBe(200);
+    expect(toolNames(res.envelope.result)).toContain("get_me");
   });
 
   it("serves a space-pinned URL", async () => {

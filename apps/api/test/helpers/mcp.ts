@@ -100,6 +100,7 @@ export function mcpModernRpc(app: RequestTarget) {
         params: {
           ...params,
           _meta: {
+            ...(params._meta as Record<string, unknown> | undefined),
             "io.modelcontextprotocol/protocolVersion": MODERN_PROTOCOL_VERSION,
             "io.modelcontextprotocol/clientInfo": { name: "claude-code", version: "2.1.335" },
             "io.modelcontextprotocol/clientCapabilities": {

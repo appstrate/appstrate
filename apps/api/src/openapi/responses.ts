@@ -110,6 +110,34 @@ export const mcpTransportResponses = {
 } as const;
 
 /**
+ * The same refusals on an endpoint that also serves MCP 2026-07-28, plus that leg's own: it
+ * requires no `Accept` and answers an unknown method with HTTP 404.
+ */
+export const mcpDualEraTransportResponses = {
+  ...mcpTransportResponses,
+  "404": {
+    description:
+      "2026-07-28 requests only: the method is not one this server handles (`-32601`), as a " +
+      "JSON-RPC error carrying the request's `id`.",
+    content: {
+      "application/json": {
+        schema: {
+          ...jsonRpcErrorContent["application/json"].schema,
+          properties: {
+            ...jsonRpcErrorContent["application/json"].schema.properties,
+            id: { type: ["string", "number"] },
+          },
+        },
+      },
+    },
+  },
+  "406": jsonRpcTransportError(
+    "2025-era requests only: `Accept` does not list both `application/json` and " +
+      "`text/event-stream` (`-32000`). A 2026-07-28 request needs no `Accept`.",
+  ),
+} as const;
+
+/**
  * Reusable OpenAPI response definitions — RFC 9457 Problem Details format.
  */
 export const responses = {

@@ -18,7 +18,8 @@ import {
   handlerFetch,
   MODERN_PROTOCOL_VERSION,
 } from "@appstrate/mcp-transport/testing";
-import { createDualEraPostServer } from "../../../../src/modules/mcp/dual-era.ts";
+import { UnsupportedProtocolVersionError } from "@modelcontextprotocol/server";
+import { isRequestRejection, serveDualEraPost } from "../../../../src/modules/mcp/dual-era.ts";
 
 const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 const URL_ = "http://mcp.test/mcp";
@@ -99,8 +100,8 @@ const tools: AppstrateToolDefinition[] = [
   },
 ];
 
-const errors: Error[] = [];
-const serve = createDualEraPostServer((error) => errors.push(error));
+/** What the modern leg reported, with the status it answered. */
+const reports: { error: Error; status: number | undefined }[] = [];
 
 /** The endpoint as the platform router drives it: body read first, then served with `served`. */
 async function endpointWith(
@@ -109,14 +110,17 @@ async function endpointWith(
 ): Promise<Response> {
   if (request.method !== "POST") return new Response(null, { status: 405 });
   const body = await request.arrayBuffer();
-  return serve({
-    tools: served,
-    serverInfo: { name: "dual", version: "1.2.3" },
-    options: { instructions: "Use the tools.", resources, skills, prompts },
-    request,
-    body,
-    post: parseMcpPost(body),
-  });
+  return serveDualEraPost(
+    {
+      tools: served,
+      serverInfo: { name: "dual", version: "1.2.3" },
+      options: { instructions: "Use the tools.", resources, skills, prompts },
+      request,
+      body,
+      post: parseMcpPost(body),
+    },
+    (error, status) => reports.push({ error, status }),
+  );
 }
 
 const endpoint = (request: Request) => endpointWith(tools, request);
@@ -194,12 +198,12 @@ const callModern = async (method: string, params?: Record<string, unknown>, o?: 
 
 afterEach(() => {
   forgetProtocolEras();
-  errors.length = 0;
+  reports.length = 0;
   held.extra = undefined;
   held.release = undefined;
 });
 
-describe("createDualEraPostServer — Appstrate's own client, both eras", () => {
+describe("serveDualEraPost — Appstrate's own client, both eras", () => {
   for (const era of ["auto", "legacy"] as const) {
     const expected = era === "auto" ? "modern" : "legacy";
 
@@ -250,7 +254,7 @@ describe("createDualEraPostServer — Appstrate's own client, both eras", () => 
   });
 });
 
-describe("createDualEraPostServer — modern wire", () => {
+describe("serveDualEraPost — modern wire", () => {
   it("answers server/discover with the version, capabilities, instructions and identity", async () => {
     const { result } = await callModern("server/discover");
     expect(result.supportedVersions).toContain(MODERN_PROTOCOL_VERSION);
@@ -264,13 +268,18 @@ describe("createDualEraPostServer — modern wire", () => {
     });
   });
 
-  it("marks tools/list, skills/list and skills/get private and uncached", async () => {
+  it("marks every per-caller result private and uncached", async () => {
     for (const [method, params] of [
+      ["server/discover", {}],
       ["tools/list", {}],
+      ["resources/list", {}],
+      ["resources/read", { uri: ENTRY.uri }],
+      ["prompts/list", {}],
       ["skills/list", {}],
       ["skills/get", { uri: ENTRY.uri }],
     ] as const) {
-      const { result } = await callModern(method, params);
+      const name = method === "resources/read" ? ENTRY.uri : undefined;
+      const { result } = await callModern(method, params, name ? { name } : {});
       expect(result).toMatchObject({ resultType: "complete", ttlMs: 0, cacheScope: "private" });
     }
     expect((await callModern("skills/list")).result.skills).toEqual([ENTRY]);
@@ -281,18 +290,58 @@ describe("createDualEraPostServer — modern wire", () => {
     const { error } = await callModern("tools/list", {}, { version: "2099-01-01" });
     expect(error.code).toBe(-32022);
     expect(error.data.supported).toContain(MODERN_PROTOCOL_VERSION);
-    expect(errors.map((e) => e.message)).toEqual(["Unsupported protocol version: 2099-01-01"]);
+    expect(reports).toHaveLength(1);
+    expect(reports[0]!.error).toBeInstanceOf(UnsupportedProtocolVersionError);
+    expect(reports[0]!.error).toMatchObject({ code: -32022 });
+    expect(reports[0]!.status).toBe(400);
+  });
+
+  it("serves a request without an Accept header", async () => {
+    const headers = new Headers(modernRequest("tools/list").headers);
+    headers.delete("accept");
+    const request = new Request(modernRequest("tools/list"), { headers });
+    expect(request.headers.has("accept")).toBe(false);
+    const response = await endpoint(request);
+    expect(response.status).toBe(200);
+    expect((await rpc(response)).result.tools).toHaveLength(3);
+  });
+
+  it("refuses a modern version header without the _meta envelope with -32602", async () => {
+    const request = new Request(URL_, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": MODERN_PROTOCOL_VERSION,
+        "mcp-method": "tools/list",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list", params: {} }),
+    });
+    const { error } = await rpc(await endpoint(request));
+    expect(error.code).toBe(ErrorCode.InvalidParams);
   });
 
   it("refuses an Mcp-Method header that disagrees with the body with -32020", async () => {
     const { error } = await callModern("tools/list", {}, { headerMethod: "prompts/list" });
     expect(error.code).toBe(-32020);
+    // A plain `Error` from the SDK: only the answer's 4xx says it is the client's mistake.
+    expect(reports.map((r) => isRequestRejection(r.status))).toEqual([true]);
   });
 
-  it("answers an unknown method with -32601 and an unknown tool with -32602", async () => {
-    expect((await callModern("skills/nope")).error.code).toBe(ErrorCode.MethodNotFound);
+  it("tells a refused request from a fault by the status it was answered", () => {
+    for (const status of [400, 404, 406, 413, 415]) expect(isRequestRejection(status)).toBe(true);
+    for (const status of [200, 202, 500, undefined]) expect(isRequestRejection(status)).toBe(false);
+  });
+
+  it("answers an unknown method with HTTP 404 and -32601, an unknown tool with -32602", async () => {
+    const unknownMethod = await endpoint(modernRequest("skills/nope"));
+    expect(unknownMethod.status).toBe(404);
+    expect((await rpc(unknownMethod)).error.code).toBe(ErrorCode.MethodNotFound);
     const unknownTool = await callModern("tools/call", { name: "nope" }, { name: "nope" });
-    expect(unknownTool.error.code).toBe(ErrorCode.InvalidParams);
+    expect(unknownTool.error).toMatchObject({
+      code: ErrorCode.InvalidParams,
+      message: "Unknown tool: nope",
+    });
   });
 
   it("refuses skills/get without a uri with -32602", async () => {
@@ -302,8 +351,12 @@ describe("createDualEraPostServer — modern wire", () => {
   it("answers an unknown resource with -32602 carrying the data on modern, -32002 on legacy", async () => {
     const uri = "skill://space/acme/other/other/SKILL.md";
     const modern = await callModern("resources/read", { uri }, { name: uri });
-    expect(modern.error.code).toBe(ErrorCode.InvalidParams);
-    expect(modern.error.data).toEqual({ uri });
+    // The code is re-encoded and the message names none: no stale `MCP error -32002:` prefix.
+    expect(modern.error).toEqual({
+      code: ErrorCode.InvalidParams,
+      message: "Resource not found",
+      data: { uri },
+    });
 
     const legacy = await rpc(
       await endpoint(
@@ -347,7 +400,7 @@ describe("createDualEraPostServer — modern wire", () => {
   });
 });
 
-describe("createDualEraPostServer — per-request surfaces", () => {
+describe("serveDualEraPost — per-request surfaces", () => {
   it("lists the same resources on both eras", async () => {
     const modern = await callModern("resources/list");
     const legacy = await rpc(
@@ -360,7 +413,7 @@ describe("createDualEraPostServer — per-request surfaces", () => {
     expect(legacy.result.resources).toEqual(listed);
   });
 
-  it("serves each of two concurrent modern requests its own surface", async () => {
+  it("answers two concurrent modern requests each from the surface it was served with", async () => {
     const [full, narrow] = await Promise.all([
       endpointWith(tools, modernRequest("tools/list")),
       endpointWith([tools[0]!], modernRequest("tools/list")),
@@ -391,7 +444,7 @@ describe("createDualEraPostServer — per-request surfaces", () => {
   });
 });
 
-describe("createDualEraPostServer — legacy wire", () => {
+describe("serveDualEraPost — legacy wire", () => {
   it("answers initialize as JSON with the skills extension declared", async () => {
     const response = await endpoint(
       legacyRequest({

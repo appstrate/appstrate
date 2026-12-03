@@ -314,13 +314,13 @@ type BuildPlatformMcpToolsOptions = {
    * AND each `run_and_wait`'s launch
    * POST + poll loop re-enter the Hono app directly instead of opening real
    * loopback TCP connections to this same process. `run_and_wait` is the heavier
-   * half by far — the connect is at most two hops per turn, a single run is one
+   * half by far — a turn's connect is `server/discover` plus, on an uncached surface,
+   * `tools/list` (an inconclusive probe adds the legacy `initialize` handshake), a single run is one
    * launch plus a poll per ~55 s of wait. Auth and RBAC still run on every hop —
    * `dispatch` goes through the full pipeline — so this trades sockets for
    * latency, not safety.
    *
-   * Omitted (tests, and any caller without a dispatcher) → global `fetch`, i.e.
-   * the previous behaviour.
+   * Omitted (tests, and any caller without a dispatcher) → global `fetch`.
    */
   fetch?: typeof fetch;
   surfaceKey?: string;
@@ -363,15 +363,6 @@ export function withTurnBudgetNote(result: PiToolResult, budget: PiTurnBudget): 
   };
 }
 
-/**
- * Open the platform MCP client, discover its tools, and build one Pi extension
- * factory per tool. Caller owns the returned `close()` (call it in the turn's
- * finally). Throws if the MCP handshake or tool listing fails — the chat's whole
- * value is the meta-tools, so a failure here is a genuine misconfiguration, not
- * a silently-degraded no-tools chat. On a cache hit the client opens on the first
- * `tools/call`; a failed lazy connect fails that call and evicts the entry unless
- * the turn was stopped, so the next turn handshakes eagerly and fails loudly.
- */
 /** A connected client of the platform MCP server at `opts.url`, authenticated by `opts.headers`. */
 export function connectPlatformMcp(opts: {
   url: string;
@@ -388,6 +379,15 @@ export function connectPlatformMcp(opts: {
   });
 }
 
+/**
+ * Open the platform MCP client, discover its tools, and build one Pi extension
+ * factory per tool. Caller owns the returned `close()` (call it in the turn's
+ * finally). Throws if the MCP handshake or tool listing fails — the chat's whole
+ * value is the meta-tools, so a failure here is a genuine misconfiguration, not
+ * a silently-degraded no-tools chat. On a cache hit the client opens on the first
+ * `tools/call`; a failed lazy connect fails that call and evicts the entry unless
+ * the turn was stopped, so the next turn handshakes eagerly and fails loudly.
+ */
 export async function buildPlatformMcpTools(
   opts: BuildPlatformMcpToolsOptions,
 ): Promise<PlatformMcpTools> {
