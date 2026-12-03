@@ -105,13 +105,13 @@ test("a skill the assistant read is pinned from its chip, and unpinned from the 
   // The pill counts what the next turn loads: `tone`, and `fresh` pending.
   await expect(page.getByTestId("skill-pill-pinned")).toHaveText(/^\s*2 épinglées\s*$/);
 
-  // The chip's action pins the skill read: only the skill read is touched.
+  // The chip's toggle pins the skill read: only the skill read is touched, and it stays, pressed.
   const pinned = page.waitForRequest((req) => req.method() === "PATCH");
   await load.getByTestId("skill-load-pin").click();
   expect((await pinned).postDataJSON()).toEqual({
     pin: { id: "@acme/read", pinned: true },
   });
-  await expect(load.getByTestId("skill-load-pin")).toHaveCount(0);
+  await expect(load.getByTestId("skill-load-pin")).toHaveAttribute("aria-pressed", "true");
 
   // Unchecking a pin touches only that skill.
   await openSkillsPicker(page);

@@ -111,7 +111,7 @@ footer line for changes pending until the next message, one uncheck hint, the di
 a gauge of the 64 000-character budget (the pins plus the skills the draft cites) that warns before
 a pin would exceed it. The client state is the session
 DTO; realtime session updates cover the owner's other clients. An assistant `SKILL.md` read renders
-in the thread as a « Lue pour ce message » chip with an « Épingler » action.
+in the thread as the skill's chip with an « Épingler » toggle, pressed once pinned.
 
 ## Commands
 

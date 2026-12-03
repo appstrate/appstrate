@@ -3,13 +3,14 @@
 /**
  * A skill the assistant read (its `SKILL.md`), drawn with the chip a user message draws for a
  * cited skill, in view under its activity group's line. The read serves the turn that made it and
- * pins nothing; an « Épingler » action pins the skill to the conversation. A failed read is a muted chip whose error is written for
- * the model, never shown.
+ * pins nothing; an « Épingler » toggle pins the skill to the conversation and stays, pressed, once
+ * it is pinned. A failed read is a muted chip whose error is written for the model, never shown.
  */
 
 import { useId } from "react";
 import { PinIcon } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
+import { cn } from "@appstrate/ui/cn";
 import { SKILL_DIRECTIVE } from "../directives.ts";
 import {
   effectiveSkills,
@@ -36,22 +37,23 @@ const CHIP_CLASS: Record<SkillLoadState, string | undefined> = {
 type ResourceReadProps = ToolPartProps;
 
 /**
- * Pins the skill read to the conversation: offered once the server holds the conversation and
- * while the skill is not pinned. When its listed size would take the pins past their budget it
- * stays focusable and says why it cannot; an unlisted size pins.
+ * Pins the skill read to the conversation, or unpins it: a toggle offered once the server holds the
+ * conversation, pressed while the skill is pinned, so the line keeps its shape either way. When the
+ * skill's listed size would take the pins past their budget it stays focusable and says why it
+ * cannot; an unlisted size pins.
  */
-function PinAction({ skill }: { skill: { packageId: string; name: string } }) {
+function PinToggle({ skill }: { skill: { packageId: string; name: string } }) {
   const { t } = useChatHost();
   const conversation = useConversationSkillsContext();
   const catalogue = useChatCommands(!!conversation?.held);
   const reasonId = useId();
   if (!conversation?.held) return null;
   const { skills, setPin } = conversation;
-  if (skills.pins.some((pin) => pin.id === skill.packageId)) return null;
+  const pinned = skills.pins.some((pin) => pin.id === skill.packageId);
   const listed = catalogue.data?.skills ?? [];
   const budget = skillBudget(skills, effectiveSkills(pinIds(skills), []), listed);
   const bytes = listed.find((s) => s.id === skill.packageId)?.bytes ?? null;
-  const overBudget = exceedsBudget(budget, bytes);
+  const overBudget = !pinned && exceedsBudget(budget, bytes);
   const reason = t("skills.budget.wouldExceed");
   return (
     <>
@@ -60,14 +62,18 @@ function PinAction({ skill }: { skill: { packageId: string; name: string } }) {
         variant="ghost"
         size="sm"
         data-testid="skill-load-pin"
+        aria-pressed={pinned}
         aria-label={t("skills.load.pinLabel", { name: skill.name })}
         aria-describedby={overBudget ? reasonId : undefined}
         title={overBudget ? reason : undefined}
-        onClick={() => setPin(skill.packageId, true)}
-        className="h-6 gap-1 px-1.5 text-xs"
+        onClick={() => setPin(skill.packageId, !pinned)}
+        className={cn(
+          "h-5 gap-1 px-1 text-xs font-normal",
+          pinned ? "text-foreground" : "text-muted-foreground",
+        )}
       >
-        <PinIcon className="size-3" />
-        {t("skills.load.pin")}
+        <PinIcon className={cn("size-3", pinned && "fill-current")} aria-hidden="true" />
+        {t(pinned ? "skills.load.pinned" : "skills.load.pin")}
       </Button>
       {overBudget && (
         <span id={reasonId} className="sr-only">
@@ -97,16 +103,16 @@ function SkillLoad({
           label={skill.name}
           className={CHIP_CLASS[state]}
         />
-        {state !== "running" && (
+        {state === "error" && (
           <span
             aria-hidden="true"
             data-testid="skill-load-state"
             className="text-muted-foreground text-xs"
           >
-            {t(state === "read" ? "skills.load.read" : "skills.load.error")}
+            {t("skills.load.error")}
           </span>
         )}
-        {state === "read" && <PinAction skill={skill} />}
+        {state === "read" && <PinToggle skill={skill} />}
       </span>
       {/* Present from the start, so the outcome is read out when it lands. */}
       <span aria-live="polite" data-testid="skill-load-live" className="sr-only">
