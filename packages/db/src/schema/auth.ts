@@ -10,9 +10,9 @@ import { pgTable, text, timestamp, boolean, index } from "drizzle-orm/pg-core";
  *     OIDC end-user flow.
  *   - `"end_user:<spaceId>"` — end-user of a third-party product whose
  *     space uses Appstrate as its OIDC IdP at `level=space`. Assigned by
- *     the OIDC module's realm resolver when the `oidc_pending_client`
- *     cookie points to a space-level OAuth client at BA user
- *     creation time.
+ *     the OIDC module's realm resolver at BA user creation time, when the
+ *     transaction (social state, magic-link binding, or the server's own
+ *     binding on an in-process sign-up) names a space-level OAuth client.
  *
  * The realm guards prevent audience collision: a session minted via the
  * OIDC end-user flow cannot be replayed against platform routes, and an

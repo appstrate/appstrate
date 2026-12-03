@@ -21,7 +21,7 @@ import type { AuthStrategy } from "@appstrate/core/module";
 import { PRINCIPAL_KINDS } from "@appstrate/core/module";
 import { parseBearer } from "@appstrate/core/bearer";
 import { eq } from "drizzle-orm";
-import { getAuth } from "@appstrate/db/auth";
+import { getAuth, runWithSocialOverrideScope } from "@appstrate/db/auth";
 import { db } from "@appstrate/db/client";
 import { organizations } from "@appstrate/db/schema";
 import { API_KEY_PREFIX, validateApiKey } from "../services/api-keys.ts";
@@ -140,7 +140,8 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
     // middleware), and both rewrites below copy the inbound headers, so the
     // address Better Auth reads survives them.
     const req = withPublicAppOrigin(await maybeTransformDeviceFlowFormBody(c.req.raw));
-    return oauthRateLimitResponse(c.req.path, await getAuth().handler(req));
+    const res = await runWithSocialOverrideScope(() => getAuth().handler(req));
+    return oauthRateLimitResponse(c.req.path, res);
   });
 
   // Auth middleware: module strategies → Bearer API key → session cookie.
