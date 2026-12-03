@@ -188,6 +188,7 @@ import {
   readPublishedIntegrationManifests,
 } from "./integration-service.ts";
 import { assertSpaceInScope } from "./spaces.ts";
+import { userConnectionsBlocked } from "./package-settings.ts";
 import { updateSpacePackage } from "./space-packages.ts";
 import { recordAudit, trackAudit } from "./audit.ts";
 
@@ -867,7 +868,7 @@ function resolutionConflict(error: ConnectionResolutionError): ApiError {
   });
 }
 
-/** An integration's activation in a space; `blockUserConnections` is `false` without a row. */
+/** An integration's activation in a space; `blockUserConnections` is the effective flag (organization OR space), `false` without either. */
 interface IntegrationActivation {
   active: boolean;
   /** Why the integration is placed in the space (`placementVia`); `null`: it is not placed there. */
@@ -899,12 +900,22 @@ export async function resolveIntegrationActivations(
       packageId: spacePackages.packageId,
       enabled: spacePackages.enabled,
       placedByOffer: spacePackages.placedByOffer,
-      blockUserConnections: spacePackages.blockUserConnections,
     })
     .from(packages)
     .leftJoin(spacePackages, placementRowJoin(packages.id, spaceId))
     .where(inArray(packages.id, packageIds as string[]));
   const byId = new Map(rows.map((r) => [r.id, r]));
+  // The effective flag, organization's or space's (`package-settings.ts`).
+  const blockedRows = await db
+    .select({ id: packages.id })
+    .from(packages)
+    .where(
+      and(
+        inArray(packages.id, packageIds as string[]),
+        userConnectionsBlocked(spaceId, packages.id),
+      ),
+    );
+  const blocked = new Set(blockedRows.map((r) => r.id));
   const offered = await listOfferedToSpaceOrg(spaceId, packageIds);
   for (const id of packageIds) {
     const found = byId.get(id);
@@ -921,7 +932,7 @@ export async function resolveIntegrationActivations(
     result.set(id, {
       active: isActiveHere(pkg, row),
       via: placementVia(pkg, spaceId, row),
-      blockUserConnections: found?.blockUserConnections === true,
+      blockUserConnections: blocked.has(id),
     });
   }
   return result;
@@ -4249,10 +4260,10 @@ export async function getIntegrationAuthStatuses(
     orgRole,
     reconnectMethods(new Map([[packageId, manifest]]), oauthClients),
   );
-  const [settings] = await db
-    .select({ blocked: spacePackages.blockUserConnections })
-    .from(spacePackages)
-    .where(and(eq(spacePackages.packageId, packageId), eq(spacePackages.spaceId, scope.spaceId)));
+  const [blocked] = await db
+    .select({ id: spaces.id })
+    .from(spaces)
+    .where(and(eq(spaces.id, scope.spaceId), userConnectionsBlocked(scope.spaceId, packageId)));
   const { catalog: toolCatalog, snapshots } = await loadEffectiveToolCatalog({
     orgId: scope.orgId,
     spaceId: scope.spaceId,
@@ -4287,7 +4298,7 @@ export async function getIntegrationAuthStatuses(
     tool_snapshot: summariseToolSnapshot(snapshots, toolCatalog),
     default_tools: readDefaultTools(manifest),
     allow_undeclared_tools: allowsUndeclaredTools(manifest),
-    block_user_connections: settings?.blocked === true,
+    block_user_connections: blocked !== undefined,
     platform_redirect_uri: integrationCallbackUrl(),
     proxy_connection: await proxyConnectionVerdict(
       packageId,

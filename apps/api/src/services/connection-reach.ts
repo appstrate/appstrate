@@ -28,7 +28,6 @@ import { displayAccountId } from "@appstrate/core/integration";
 import {
   integrationConnectionShares as shares,
   integrationConnections as c,
-  spacePackages,
   spaces,
 } from "@appstrate/db/schema";
 import { actorFilter, actorOwns, type Actor } from "../lib/actor.ts";
@@ -39,6 +38,7 @@ import {
   type ConnectionPrincipal,
 } from "../lib/connection-principal.ts";
 import type { Permission } from "../lib/permissions.ts";
+import { userConnectionsBlocked } from "./package-settings.ts";
 
 function orgOf(spaceId: string): SQL {
   return sql`(SELECT ${spaces.orgId} FROM ${spaces} WHERE ${spaces.id} = ${spaceId})`;
@@ -68,13 +68,6 @@ function spacesWhere(
     sql`, `,
   );
   return sql<string[]>`array_remove(ARRAY[${cases}], NULL)`;
-}
-
-/** The space's own `space_packages` row locks members' connections to the integration. */
-export function userConnectionsBlocked(spaceId: string, integrationId: SQLWrapper | string): SQL {
-  return sql`EXISTS (SELECT 1 FROM ${spacePackages}
-    WHERE ${spacePackages.spaceId} = ${spaceId} AND ${spacePackages.packageId} = ${integrationId}
-    AND ${spacePackages.blockUserConnections})`;
 }
 
 /** An own row may be bound in `spaceId`: unblocked there, or made there. */

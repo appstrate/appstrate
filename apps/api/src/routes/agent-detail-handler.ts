@@ -202,10 +202,10 @@ export async function buildAgentDetailDto(
     declaredBy: { packageId: agent.id, spaceId },
   });
 
-  const { values: storedValues, locked: lockedFields } = await getSpacePackageSettings(
-    { orgId, spaceId },
-    agent.id,
-  );
+  // The space's own stored document, as its editor writes it (`own`).
+  const { values: storedValues, locked: lockedFields } = (
+    await getSpacePackageSettings({ orgId, spaceId }, agent.id)
+  ).own;
 
   // Both are the CALLER's view of the agent's activity: without
   // `runs:read-all` the last run and the in-flight count are the caller's own

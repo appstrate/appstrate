@@ -405,7 +405,8 @@ export function createAgentsRouter() {
     requireAgent(),
     async (c) => {
       const agent = c.get("package");
-      const { proxyId } = await getSpacePackageSettings(getSpaceScope(c), agent.id);
+      // The space's own pick (`own`), not what a run resolves to: this is the setting it edits.
+      const { proxyId } = (await getSpacePackageSettings(getSpaceScope(c), agent.id)).own;
 
       return c.json({ proxyId, resolved: proxyId !== "none" });
     },
@@ -480,7 +481,7 @@ export function createAgentsRouter() {
 
       // Return the bare proxy-setting resource — same shape and read path
       // (`getSpacePackageSettings`) as GET /agents/:scope/:name/proxy.
-      const { proxyId } = await getSpacePackageSettings(scope, agent.id);
+      const { proxyId } = (await getSpacePackageSettings(scope, agent.id)).own;
       return c.json({ proxyId, resolved: proxyId !== "none" });
     },
   );
@@ -490,7 +491,9 @@ export function createAgentsRouter() {
   // run will resolve to, and the body carries no manifest and no prompt.
   router.get(`/${SCOPED_PACKAGE_ROUTE}/model`, requireAgentRead, requireAgent(), async (c) => {
     const agent = c.get("package");
-    const { modelId, generationConfig } = await getSpacePackageSettings(getSpaceScope(c), agent.id);
+    const { modelId, generationConfig } = (
+      await getSpacePackageSettings(getSpaceScope(c), agent.id)
+    ).own;
 
     return c.json({ modelId, generation: generationConfig });
   });
@@ -506,7 +509,7 @@ export function createAgentsRouter() {
       const data = await readJsonBody(c, modelIdSchema);
 
       // Reject unknown/cross-org ids like run and schedule overrides do; null clears.
-      const current = await getSpacePackageSettings(scope, agent.id);
+      const current = (await getSpacePackageSettings(scope, agent.id)).own;
       const explicitModel = await assertExplicitModelExists(scope.orgId, data.modelId);
       const selectedModel =
         explicitModel ?? (await resolveModel(scope.orgId, agent.id, data.modelId, null));
@@ -537,7 +540,7 @@ export function createAgentsRouter() {
 
       // Return the bare model-setting resource — same shape and read path
       // (`getSpacePackageSettings`) as GET /agents/:scope/:name/model.
-      const { modelId, generationConfig } = await getSpacePackageSettings(scope, agent.id);
+      const { modelId, generationConfig } = (await getSpacePackageSettings(scope, agent.id)).own;
       return c.json({ modelId, generation: generationConfig });
     },
   );

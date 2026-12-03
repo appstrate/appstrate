@@ -3,7 +3,7 @@
 import { and, eq, inArray, ne, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { type PgColumn, type PgTable } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
-import { organizations, spacePackages, spaces } from "@appstrate/db/schema";
+import { orgPackageSettings, organizations, spacePackages, spaces } from "@appstrate/db/schema";
 import { findCause } from "@appstrate/core/error-cause";
 import { notFound } from "./errors.ts";
 import { logger } from "./logger.ts";
@@ -315,8 +315,8 @@ interface DefaultPointer {
   setDefaultIfUnset(tx: Tx, orgId: string, id: string): Promise<boolean>;
   /**
    * After rows are deleted, clear the two pointers that still name a deleted
-   * id: the org default and each agent's per-space setting
-   * (`space_packages`). A schedule's or a run's own override is NOT cleared —
+   * id: the org default and each agent's per-space and per-organization
+   * setting (`space_packages`, `org_package_settings`). A schedule's or a run's own override is NOT cleared —
    * that is governed state, and resolution falls through a missing id.
    * `executor` lets a deletion clear them in its own transaction.
    */
@@ -330,7 +330,7 @@ interface DefaultPointer {
 /** Org `organizations` columns usable as a default pointer (nullable `text`). */
 type OrgPointerField = "defaultModelId" | "defaultProxyId";
 
-/** The `space_packages` column holding an agent's own pick of the same domain. */
+/** The `space_packages` / `org_package_settings` column holding an agent's own pick of the same domain. */
 const PLACEMENT_FIELD = {
   defaultModelId: "modelId",
   defaultProxyId: "proxyId",
@@ -437,6 +437,12 @@ export function createDefaultPointer(opts: CreateDefaultPointerOptions): Default
             executor.select({ id: spaces.id }).from(spaces).where(eq(spaces.orgId, orgId)),
           ),
         ),
+      );
+    await executor
+      .update(orgPackageSettings)
+      .set({ [placementField]: null, updatedAt: new Date() })
+      .where(
+        and(eq(orgPackageSettings.orgId, orgId), inArray(orgPackageSettings[placementField], ids)),
       );
   }
 
