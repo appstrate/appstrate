@@ -68,10 +68,8 @@ export function createOrgIntegrationsRouter() {
   const router = new Hono<AppEnv>();
   const packageIdOf = (c: Context<AppEnv>) => `${c.req.param("scope")!}/${c.req.param("name")!}`;
   const clients = oauthClientHandlers(getOrgScope, packageIdOf, async (c, packageId, authKey) => {
-    const org = getOrgScope(c);
     const body = await readJsonBody(c, setOrgDefaultClientSchema);
-    await setOrgDefaultIntegrationClient(org, packageId, authKey, body.client_ref);
-    return org;
+    await setOrgDefaultIntegrationClient(getOrgScope(c), packageId, authKey, body.client_ref);
   });
   const configure = requirePermission("org-integrations", "configure");
   router.get("/:scope{@[^/]+}/:name/auths/:authKey/clients", configure, clients.list);

@@ -68,8 +68,8 @@ export const orgIntegrationsPaths = {
       summary: "List the org-level OAuth clients of an integration auth",
       description:
         "Returns the org's own clients (`org`, oldest first): an org inherits none. " +
-        "`is_default` marks the org default; `default_in_space_ids` names, per client, the spaces " +
-        "that explicitly chose it. Secrets are never returned. Only oauth2 auths " +
+        "`default` names the org default; `default_in_space_ids` names, per client, the spaces " +
+        "the caller can see that explicitly chose it. Secrets are never returned. Only oauth2 auths " +
         "whose client is not auto-provisioned (client metadata document or DCR) are listed here — the org's machine " +
         "client of an auto-provisioned auth is not chosen by an admin; " +
         `any other auth is a 400. ${PERMISSION_NOTE}`,
@@ -188,7 +188,8 @@ export const orgIntegrationsPaths = {
       description:
         "Deletes one org-level client by id (a space client id is a 404 here), " +
         "with every connection it minted in any space of the org; a space that chose it as its " +
-        "default inherits the org default again. Refused with 409 `default_client_in_use` while it is " +
+        "default inherits the org default again; when it was the last org client, every space holding " +
+        "usable clients of its own and no choice gets its oldest one as its default. Refused with 409 `default_client_in_use` while it is " +
         "the org default and other org clients exist (deleting the last one is allowed), and with 409 " +
         "`connection_pinned` while an admin pin or an org default (enforced or soft) names one of them. " +
         `${droppedPinEffect} ` +

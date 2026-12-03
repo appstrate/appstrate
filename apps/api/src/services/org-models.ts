@@ -894,8 +894,7 @@ export async function seedOrgModelsForConfig(
 /**
  * Set (or clear, with `null`) the org's default model. The id may name a system
  * model OR one of the org's own rows — picking any row makes exactly that row
- * the default (the integration `setDefaultIntegrationClient` analogue). An
- * unknown custom id is rejected, never stored. A single pointer write — no
+ * the default. An unknown custom id is rejected, never stored. A single pointer write — no
  * per-row flag flip — made under the target row's lock, the one
  * {@link updateOrgModel} takes to refuse disabling the default.
  */

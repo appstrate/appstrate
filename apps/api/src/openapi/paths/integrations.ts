@@ -446,7 +446,7 @@ export const integrationClientsListSchema = {
     default: {
       type: ["object", "null"],
       description:
-        "The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`).",
+        "The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default.",
       required: ["client_ref", "inherited"],
       properties: {
         client_ref: { type: "string", format: "uuid" },
@@ -464,7 +464,6 @@ export const integrationClientsListSchema = {
           "system_client_ref",
           "available",
           "client_id",
-          "is_default",
           "auto_provisioned",
           "has_client_secret",
           "token_endpoint_auth_method",
@@ -495,16 +494,11 @@ export const integrationClientsListSchema = {
             description:
               "The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`.",
           },
-          is_default: {
-            type: "boolean",
-            description:
-              "True for the client a connect uses by default at the listed tier: on a space list the space's effective default (its own choice, else the inherited organization default), on an organization list the organization default. Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default.",
-          },
           default_in_space_ids: {
             type: "array",
             items: { type: "string" },
             description:
-              "Organization list only: the ids of the spaces that explicitly chose this client as their default. A space inheriting the organization default is not listed.",
+              "Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed.",
           },
           auto_provisioned: { type: "boolean" },
           has_client_secret: { type: "boolean" },
@@ -1086,7 +1080,7 @@ const CONNECT_LOGIN_502 =
   "A declarative login (`connect.login`) could not complete: the service could not be reached, or answered 429 or 5xx (`login_upstream_unavailable`). A `Retry-After` the service sent is relayed, as the header and as `retry_after`, except on an oauth2 auth, whose token request relays none. On an oauth2 auth, `login_upstream_unavailable` also covers any other 4xx (a 403 is often a firewall refusing the client), an unusable 2xx (no `access_token`, or a `token_type` absent or other than `Bearer`, compared case-insensitively), and an `issuer` whose metadata cannot be read, refused before anything is sent. On an oauth2 auth, an OAuth client its token endpoint refuses is `oauth_client_rejected`. Once an oauth2 token request may have redeemed the grant — a timeout, a 5xx, an unusable 2xx, or any refusal after a successful token request, whatever its status (400, 404, 500 or 502) — the problem carries the extension member `grant_may_be_redeemed: true` and its detail says so; it is absent when the answer was a 4xx or the request was never sent.";
 /** How an oauth2 auth with no usable OAuth client refuses a connect. */
 const NO_USABLE_OAUTH_CLIENT =
-  "the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); clients registered but none chosen as the default (in the space or, for an org-level reconnect, the organization) is `oauth_client_default_missing`; one whose secret cannot be decrypted is `forbidden`.";
+  "the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`, or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden`.";
 const CONNECT_LOGIN_403 = `oauth2 declaring \`connect.login\`: ${NO_USABLE_OAUTH_CLIENT}`;
 /** An oauth2 `connect.login` whose chosen OAuth client is gone by the token request, on both connect surfaces. */
 const CONNECT_LOGIN_409 = {
@@ -2164,7 +2158,9 @@ export const integrationsPaths = {
       description:
         "Deletes one of this space's custom clients by id (an org-level client " +
         "id is a 404 here), with the connections it minted. If it was the space's " +
-        "chosen default, the space inherits the org default again. Refused with 409 `connection_pinned` while an admin pin or an org default " +
+        "chosen default, the space inherits the org default again; refused with 409 `default_client_in_use` " +
+        "while the space holds other usable clients and the organization has no default to inherit (choose " +
+        "another default first). Refused with 409 `connection_pinned` while an admin pin or an org default " +
         "(enforced or soft) names one of the connections it minted; a member pin does not block it. " +
         "Each deleted connection is dropped from its owner's member pins (a pin left empty is removed) " +
         "and from its owner's schedules' `connection_overrides` (a schedule whose set for an integration " +
@@ -2187,7 +2183,8 @@ export const integrationsPaths = {
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
-          description: "A connection the client minted is named by an admin pin or an org default",
+          description:
+            "`default_client_in_use`: the client is the space's default, the space holds other usable clients and the organization has no default to inherit. `connection_pinned`: a connection the client minted is named by an admin pin or an org default",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {
@@ -2273,9 +2270,9 @@ export const integrationsPaths = {
       summary: "List the OAuth clients registered for an integration auth",
       description:
         "Returns every client usable in this space: its own (`space`, oldest first) and the " +
-        "organization's (`org`). `is_default` marks the space's effective default: its own choice " +
-        "or, with none, the organization default it inherits; `default` repeats it with whether it " +
-        "is inherited (`null` when there is no default). Secrets are never returned. " +
+        "organization's (`org`). `default` names the space's effective default: its own choice " +
+        "or, with none, the organization default it inherits, and whether it is inherited " +
+        "(`null` when there is no default). Secrets are never returned. " +
         "Org-level clients are managed on `/api/org-integrations`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -2302,7 +2299,9 @@ export const integrationsPaths = {
       description:
         "Choose which client mints NEW connections in this space (the model-provider " +
         "`setDefaultModel` analogue): one of the space's own clients or one of the organization's. " +
-        "`client_ref: null` drops the choice and the space inherits the organization default again. " +
+        "`client_ref: null` drops the choice and the space inherits the organization default again; " +
+        "refused with 409 `oauth_client_default_missing` while the space holds usable clients of its own " +
+        "and the organization has no default to inherit. " +
         "Any `client_ref` not usable in the space is a 400. Existing connections are bound " +
         "to the client that minted them and are unaffected. Returns the refreshed " +
         "clients list. Requires `integrations:configure`, which is never granted to an API key.",
@@ -2331,7 +2330,7 @@ export const integrationsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides",
+            "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides. `oauth_client_default_missing`: `client_ref: null` while the space holds usable clients of its own and the organization has no default to inherit; choose one of the space's clients instead.",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {

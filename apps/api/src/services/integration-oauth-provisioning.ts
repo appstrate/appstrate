@@ -246,7 +246,8 @@ function metadataDocumentClient(issuer: string): ResolvedConnectClient {
  * one and the instance can serve it, else RFC 7591 Dynamic Client Registration, its server found by
  * `source.remote.url` → RFC 9728 → RFC 8414; a server chosen per connection (AFPS §7.3) goes to
  * {@link ensurePerConnectionOAuthClient}. Throws when no client can be provisioned. A classic auth
- * gets its registered clients, and the checked metadata of a remote source's declared issuer.
+ * gets the client the caller chose (`resolveClientChoice`, which refuses a choice for any other
+ * auth), else its defaults, and the checked metadata of a remote source's declared issuer.
  */
 export async function ensureIntegrationOAuthClient(
   scope: SpaceScope,
@@ -255,25 +256,19 @@ export async function ensureIntegrationOAuthClient(
   manifest: IntegrationManifest,
   auth: AfpsManifestAuth,
   variables: ConnectionVariables = {},
+  explicitChoice?: IntegrationOAuthClientWithSecret,
 ): Promise<ResolvedOAuthConnect> {
   if (hasPerConnectionAuthServer(manifest, auth)) {
     return ensurePerConnectionOAuthClient(scope, packageId, authKey, manifest, auth, variables);
   }
-  // Classic: the space's choice and the org default (the connect resolver picks one); the caller
-  // takes the endpoints from the manifest.
+  // Classic: the caller's choice, else the space's choice and the org default (the connect
+  // resolver picks one); the caller takes the endpoints from the manifest.
   if (!usesAutoProvisionedClient(manifest, auth)) {
-    const { spaceChoice, orgDefault, manualClients } = await loadConnectDefaults(
-      scope,
-      packageId,
-      authKey,
-    );
+    const clients = explicitChoice
+      ? { spaceChoice: null, orgDefault: null, explicitChoice }
+      : await loadConnectDefaults(scope, packageId, authKey);
     const serverMetadata = await preRegisteredServerMetadata(packageId, authKey, manifest, auth);
-    return {
-      spaceChoice,
-      orgDefault,
-      manualClients,
-      ...(serverMetadata ? { serverMetadata } : {}),
-    };
+    return { ...clients, ...(serverMetadata ? { serverMetadata } : {}) };
   }
 
   // RFC 9728 metadata is authoritative for the `resource` (the token's audience: a mismatch makes
@@ -502,7 +497,7 @@ async function provisionClient(
   metadata: ServerMetadata & { issuer: string },
   connect: Omit<
     ResolvedOAuthConnect,
-    "spaceChoice" | "orgDefault" | "manualClients" | "authorizationServer"
+    "spaceChoice" | "orgDefault" | "spaceHasOwnClients" | "authorizationServer"
   >,
   chosenPerConnection: boolean,
 ): Promise<ResolvedOAuthConnect> {

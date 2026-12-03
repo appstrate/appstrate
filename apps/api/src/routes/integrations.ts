@@ -155,7 +155,6 @@ import {
   promoteIntegrationOAuthClient,
   readIntegrationAuth,
   resolveIntegrationActivations,
-  assertChoiceKeepsScope,
   resolveClientChoice,
   resolveIntegrationClientById,
   serializeIntegrationConnection,
@@ -550,9 +549,26 @@ function assertOAuthClientRowId(clientId: string): string {
   return clientId;
 }
 
-/** The client list envelope: the clients, the default a connect uses and the org default. */
-async function clientList(scope: SpaceScope | OrgScope, packageId: string, authKey: string) {
-  const { clients, ...defaults } = await listIntegrationClients(scope, packageId, authKey);
+/**
+ * The client list envelope: the clients, the default a connect uses and the org default. An org
+ * list names only the choosing spaces the caller can see (a member's personal space is not one).
+ */
+async function clientList(
+  c: Context<AppEnv>,
+  scope: SpaceScope | OrgScope,
+  packageId: string,
+  authKey: string,
+) {
+  const spacesSeen =
+    "spaceId" in scope
+      ? undefined
+      : new Set((await callerSpacesSeen(c, scope.orgId, c.get("orgRole"))).map((s) => s.id));
+  const { clients, ...defaults } = await listIntegrationClients(
+    scope,
+    packageId,
+    authKey,
+    spacesSeen,
+  );
   return { ...listResponse(clients), ...defaults };
 }
 
@@ -565,11 +581,7 @@ async function clientList(scope: SpaceScope | OrgScope, packageId: string, authK
 export function oauthClientHandlers(
   scopeOf: (c: Context<AppEnv>) => SpaceScope | OrgScope,
   packageIdOf: (c: Context<AppEnv>) => string,
-  setDefaultClient: (
-    c: Context<AppEnv>,
-    packageId: string,
-    authKey: string,
-  ) => Promise<SpaceScope | OrgScope>,
+  setDefaultClient: (c: Context<AppEnv>, packageId: string, authKey: string) => Promise<void>,
 ) {
   return {
     async list(c: Context<AppEnv>) {
@@ -578,19 +590,26 @@ export function oauthClientHandlers(
       const scope = scopeOf(c);
       // 404 an unknown integration/auth rather than list nothing (the org tier's service does).
       if ("spaceId" in scope) await readIntegrationAuth(scope, packageId, authKey);
-      return c.json(await clientList(scope, packageId, authKey));
+      return c.json(await clientList(c, scope, packageId, authKey));
     },
 
     async setDefault(c: Context<AppEnv>) {
       const packageId = packageIdOf(c);
       const authKey = c.req.param("authKey")!;
-      const scope = await setDefaultClient(c, packageId, authKey);
+      await setDefaultClient(c, packageId, authKey);
+      const scope = scopeOf(c);
+      const list = await clientList(c, scope, packageId, authKey);
       await recordAuditFromContext(c, {
         action: "integration.default_client.set",
         resourceType: "integration",
         resourceId: `${packageId}#${authKey}`,
+        // `clientRef: null`: the space inherits the org default.
+        after: {
+          clientRef: list.default && !list.default.inherited ? list.default.client_ref : null,
+          level: "spaceId" in scope ? "space" : "org",
+        },
       });
-      return c.json(await clientList(scope, packageId, authKey));
+      return c.json(list);
     },
 
     async create(c: Context<AppEnv>) {
@@ -679,14 +698,13 @@ function connectWriter(c: Context<AppEnv>) {
  * space the connection lands in, or the organization for an org-level row's reconnect.
  */
 function assertMayChooseClient(c: Context<AppEnv>, target: ReconnectTarget | null): void {
-  const required =
-    target?.spaceId === null ? "org-integrations:configure" : "integrations:configure";
-  if (!c.get("permissions")?.has(required)) {
+  const orgLevel = target?.spaceId === null;
+  if (!canConfigureIntegrations(c, orgLevel)) {
     throw new ApiError({
       status: 403,
       code: "oauth_client_choice_forbidden",
       title: "Forbidden",
-      detail: `Choosing the OAuth client of a connection requires ${required}`,
+      detail: `Choosing the OAuth client of a connection requires ${orgLevel ? "org-integrations:configure" : "integrations:configure"}`,
     });
   }
 }
@@ -1361,10 +1379,8 @@ export function createIntegrationsRouter() {
     getSpaceScope,
     (c) => c.req.param("packageId")!,
     async (c, packageId, authKey) => {
-      const scope = getSpaceScope(c);
       const body = await readJsonBody(c, setDefaultClientSchema);
-      await setSpaceDefaultIntegrationClient(scope, packageId, authKey, body.client_ref);
-      return scope;
+      await setSpaceDefaultIntegrationClient(getSpaceScope(c), packageId, authKey, body.client_ref);
     },
   );
   const configure = requirePermission("integrations", "configure");
@@ -1496,7 +1512,6 @@ export function createIntegrationsRouter() {
       const scope = getSpaceScope(c);
       const writer = connectWriter(c);
       const body = await readJsonBody(c, connectOAuthSchema, { allowEmpty: true });
-      const { auth, manifest } = await readIntegrationAuth(scope, packageId, authKey);
       // The connection_id is carried into the OAuth state and honored at callback-time write.
       const target = await connectTarget(
         {
@@ -1508,6 +1523,7 @@ export function createIntegrationsRouter() {
         writer,
       );
       if (body.client_ref) assertMayChooseClient(c, target);
+      const { auth, manifest } = await readIntegrationAuth(scope, packageId, authKey);
       if (auth.type !== "oauth2" || acquiresByConnectLogin(auth)) {
         throw invalidRequest(
           auth.type === "oauth2"
@@ -1559,8 +1575,6 @@ export function createIntegrationsRouter() {
       const scope = getSpaceScope(c);
       const writer = connectWriter(c);
       const body = await readJsonBody(c, connectSessionSchema, { allowEmpty: true });
-      // Validate the auth exists (404/409 surfaced now, not after the redirect).
-      const { auth, manifest } = await readIntegrationAuth(scope, packageId, authKey);
       // The connection_id is minted into the hosted-connect capability token and honored at write.
       const target = await connectTarget(
         {
@@ -1573,24 +1587,20 @@ export function createIntegrationsRouter() {
       );
       // `scopes` and the client choice are checked HERE, at the mint: `/connect/start` replays
       // our own signed claims, so it re-checks no permission.
+      if (body.client_ref) assertMayChooseClient(c, target);
+      // Validate the auth exists (404/409 surfaced now, not after the redirect).
+      const { auth, manifest } = await readIntegrationAuth(scope, packageId, authKey);
       assertScopesInAuthCatalog(auth, authKey, body.scopes);
       if (body.client_ref) {
-        assertMayChooseClient(c, target);
-        if (auth.type !== "oauth2" || acquiresByConnectLogin(auth)) {
-          throw invalidRequest(
-            `Auth '${authKey}' is not an authorization-flow oauth2 auth`,
-            "client_ref",
-          );
-        }
-        const chosen = await resolveClientChoice(
+        await resolveClientChoice(
           scope,
           packageId,
           authKey,
           manifest,
           auth,
           body.client_ref,
+          target?.spaceId === null,
         );
-        assertChoiceKeepsScope(chosen, target?.spaceId === null);
       }
       const { connectUrl, expiresAt } = buildConnectUrl(
         connectClaimsFor({
@@ -2146,8 +2156,11 @@ export function createIntegrationsRouter() {
  * governance mutations carry `requirePermission("integrations", "configure")`
  * as middleware instead.
  */
-function canConfigureIntegrations(c: import("hono").Context<AppEnv>): boolean {
-  return c.get("permissions")?.has("integrations:configure") ?? false;
+function canConfigureIntegrations(c: import("hono").Context<AppEnv>, orgLevel = false): boolean {
+  return (
+    c.get("permissions")?.has(orgLevel ? "org-integrations:configure" : "integrations:configure") ??
+    false
+  );
 }
 
 /**

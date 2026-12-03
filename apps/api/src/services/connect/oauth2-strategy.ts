@@ -329,19 +329,20 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
           manifest,
           auth,
           opts.clientRef,
+          ctx.target?.spaceId === null,
         )
       : undefined;
     // The client, provisioned for a remote MCP auth, and the endpoints/resource (discovered, else
     // the manifest's), checked against the server's metadata.
-    const provisioned = await ensureIntegrationOAuthClient(
+    const resolved = await ensureIntegrationOAuthClient(
       ctx.scope,
       ctx.integrationId,
       ctx.authKey,
       manifest,
       auth,
       variables ?? {},
+      explicitChoice,
     );
-    const resolved = explicitChoice ? { ...provisioned, explicitChoice } : provisioned;
     // The chosen client, else the default; its `clientRef` is pinned so refresh resolves the same credentials.
     const {
       clientId,

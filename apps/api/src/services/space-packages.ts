@@ -1078,7 +1078,9 @@ export async function getResolvedRunConfig(
  * Recording an OAuth client choice where the integration is placed without a row creates the row
  * with its default activation, which then holds like any other per-space setting (model, proxy).
  * Clearing a choice there, with no other update, writes nothing. `keepExisting` records a choice
- * only if the auth has none yet: the stored one wins.
+ * only if the auth has none yet: the stored one wins. Withdrawing the placement
+ * (`withdrawPlacement`) deletes the row and its OAuth client choices with it, like the model and
+ * proxy settings: the space then inherits the org default.
  */
 export async function updateSpacePackage(
   scope: SpaceScope,
