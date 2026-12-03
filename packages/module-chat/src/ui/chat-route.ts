@@ -6,10 +6,11 @@
  * uploads, run reads) keep the host's working-space headers.
  */
 
-import { DefaultChatTransport, type UIMessage } from "ai";
+import { DefaultChatTransport, type UIMessage, type UIMessageChunk } from "ai";
 import type { ChatSkillSelection } from "../skills.ts";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { actsIn, type ChatTransport } from "./runtime-context.ts";
+import type { StreamObserver } from "./stream-recovery.ts";
 
 /** The chat route `suffix` (`/sessions`, `` for the turn) of the transport's organization. */
 export function chatPath(transport: Pick<ChatTransport, "orgId">, suffix = ""): string {
@@ -82,11 +83,15 @@ export function turnBody(args: {
  * so everything it sends is read at request time: the route (a conversation can mount before the
  * host's transport is ready), the headers and the body. Resume targets the per-session stream
  * endpoint (the chat id is the conversation id).
+ *
+ * `observer` is told what the server answered and whether the stream it handed over carried the
+ * turn's end, which the SDK's own callbacks do not tell apart (`stream-recovery.ts`).
  */
 export function createTurnTransport(read: {
   getTransport: () => ChatTransport | undefined;
   headers: () => Record<string, string>;
   body: (request: { id: string; messages: UIMessage[]; body: object | undefined }) => object;
+  observer?: StreamObserver;
 }): DefaultChatTransport<UIMessage> {
   // A turn needs the organization's route: without the host's transport there is nowhere to send it.
   const transport = (): ChatTransport => {
@@ -94,7 +99,33 @@ export function createTurnTransport(read: {
     if (!current) throw new Error("module-chat: a turn was sent before the host's transport");
     return current;
   };
-  return new DefaultChatTransport<UIMessage>({
+  // The server ends every turn with a `finish` chunk, after an `error` chunk when it failed.
+  const observed = (stream: ReadableStream<UIMessageChunk>): ReadableStream<UIMessageChunk> =>
+    stream.pipeThrough(
+      new TransformStream({
+        transform(chunk, controller) {
+          if (chunk.type === "finish" || chunk.type === "error") read.observer?.settled();
+          controller.enqueue(chunk);
+        },
+      }),
+    );
+  class TurnTransport extends DefaultChatTransport<UIMessage> {
+    override async sendMessages(
+      options: Parameters<DefaultChatTransport<UIMessage>["sendMessages"]>[0],
+    ): Promise<ReadableStream<UIMessageChunk>> {
+      const stream = await super.sendMessages(options);
+      read.observer?.opened();
+      return observed(stream);
+    }
+    override async reconnectToStream(
+      options: Parameters<DefaultChatTransport<UIMessage>["reconnectToStream"]>[0],
+    ): Promise<ReadableStream<UIMessageChunk> | null> {
+      const stream = await super.reconnectToStream(options);
+      read.observer?.reconnected(stream !== null);
+      return stream && observed(stream);
+    }
+  }
+  return new TurnTransport({
     credentials: "include",
     headers: read.headers,
     prepareSendMessagesRequest: (request) => ({
