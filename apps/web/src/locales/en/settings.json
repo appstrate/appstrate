@@ -21,7 +21,7 @@
   "integration.health.adminRequired": "An administrator must configure this method.",
   "integration.tabs.overview": "Overview",
   "integration.presentation.authentication": "Authentication",
-  "integration.presentation.authenticationDescription": "Configure the authentication methods used to connect accounts to this integration.",
+  "integration.presentation.authenticationDescription": "Configure the connection methods used to connect accounts to this integration.",
   "integration.presentation.method": "Method",
   "integration.presentation.configureAuth": "Configure authentication",
   "integration.presentation.addConnection": "Add a connection",

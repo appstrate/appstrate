@@ -21,7 +21,7 @@
   "integration.health.adminRequired": "Un administrateur doit configurer cette méthode.",
   "integration.tabs.overview": "Vue d’ensemble",
   "integration.presentation.authentication": "Authentification",
-  "integration.presentation.authenticationDescription": "Configurez les méthodes d’authentification utilisées pour connecter des comptes à cette intégration.",
+  "integration.presentation.authenticationDescription": "Configurez les méthodes de connexion utilisées pour connecter des comptes à cette intégration.",
   "integration.presentation.method": "Méthode",
   "integration.presentation.configureAuth": "Configurer l’authentification",
   "integration.presentation.addConnection": "Ajouter une connexion",

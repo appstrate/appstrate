@@ -875,7 +875,7 @@
   "integrationEditor.description.auths": "The ways to connect the service account.",
   "integrationEditor.description.tools": "The tools exposed to agents and the rights each one asks for, as defined in the manifest.",
   "detail.settings.definitionGroup": "AFPS package",
-  "integrationEditor.tabAuthMethods": "Authentication methods",
+  "integrationEditor.tabAuthMethods": "Connection methods",
   "editor.editFile": "Edit {{name}}",
   "detail.settings.exploreGroup": "Explore",
   "editor.resourceAddTitle": "Add: {{kind}}",
