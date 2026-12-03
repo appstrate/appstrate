@@ -35,6 +35,22 @@ const integrationEntry = z.looseObject({
   default_tools: z.union([z.array(z.string()), z.literal("*")]).optional(),
 });
 
+/** An active integration that declares no auths (AFPS §7.2): it binds no connection. */
+const unauthenticatedIntegration = z.looseObject({
+  integration_package_id: z.string(),
+  name: z.string(),
+  published: z.boolean(),
+  version: z.string().optional(),
+  default_tools: z.union([z.array(z.string()), z.literal("*")]).optional(),
+  tools: z
+    .looseObject({
+      available: z.number(),
+      pending_approval: z.number(),
+      listed_at: z.string().nullable(),
+    })
+    .optional(),
+});
+
 const agentEntry = z.looseObject({
   packageId: z.string(),
   display_name: z.string(),
@@ -65,7 +81,14 @@ const recentRun = z.looseObject({
 });
 
 /** The space-level part of the body comes whole or not at all. */
-const SPACE_LEVEL = ["connections", "connectable_integrations", "recent_runs", "agents", "skills"];
+const SPACE_LEVEL = [
+  "connections",
+  "connectable_integrations",
+  "unauthenticated_integrations",
+  "recent_runs",
+  "agents",
+  "skills",
+];
 
 /** The body of `GET /api/me/context`. */
 export const meContextSchema = z
@@ -84,6 +107,7 @@ export const meContextSchema = z
     space: z.looseObject({ id: z.string(), name: z.string(), personal: z.boolean() }).optional(),
     connections: z.array(integrationEntry).optional(),
     connectable_integrations: cappedList(z.string()).optional(),
+    unauthenticated_integrations: cappedList(unauthenticatedIntegration).optional(),
     recent_runs: z.array(recentRun).optional(),
     agents: cappedList(agentEntry).optional(),
     skills: cappedList(skillEntry).optional(),

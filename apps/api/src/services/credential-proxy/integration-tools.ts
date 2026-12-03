@@ -110,6 +110,18 @@ interface TruncatedCatalog {
   listed_tools: number;
 }
 
+interface UnreachableIntegration {
+  integration_package_id: string;
+  /** Why, when known: the proxy's problem code, or `timeout`. */
+  listing_failure?: string;
+}
+
+interface PendingApproval {
+  integration_package_id: string;
+  /** How many tools its server lists that the space has yet to approve. */
+  tools: number;
+}
+
 export interface IntegrationToolListing {
   tools: IntegrationTool[];
   /** The integrations of `tools`, once each. */
@@ -121,6 +133,15 @@ export interface IntegrationToolListing {
   truncated_catalogs: TruncatedCatalog[];
   /** The remote integrations whose catalog a cache-only listing did not find in the cache. */
   uncached: string[];
+  /**
+   * The remote integrations whose server did not answer the listing: only their declared tools
+   * are listed (`catalog_unreadable`), none when they declare none.
+   */
+  unreachable: UnreachableIntegration[];
+  /** The remote integrations whose server lists tools the space has yet to approve. */
+  pending_approval: PendingApproval[];
+  /** The integrations active here with no published version that resolves: a call outside a run reaches none of their tools. */
+  unpublished: string[];
 }
 
 interface IntegrationToolQuery {
@@ -356,8 +377,17 @@ async function readRemoteCatalog(
 }
 
 type RemoteListing =
-  | { tools: RemoteTool[]; truncatedAt: number | null; listingFailure?: string }
+  | {
+      tools: RemoteTool[];
+      truncatedAt: number | null;
+      /** Set when the server was not listed: why, when known. */
+      unread?: { listingFailure?: string };
+      pendingApproval: number;
+    }
   | { unlisted: UnlistedIntegration };
+
+/** A remote integration that offers no tool under `name`, without a server read. */
+const NO_REMOTE_TOOL: RemoteListing = { tools: [], truncatedAt: null, pendingApproval: 0 };
 
 /**
  * Whether `name` may be one of a remote integration's tools, its server unread: any name of its
@@ -391,7 +421,7 @@ async function remoteTools(
     isUnauthenticatedIntegration(manifest)
   ) {
     // A call naming a connection of an integration that binds none: refused before any exchange.
-    if (!mayNameRemoteTool(entry, query.name)) return { tools: [], truncatedAt: null };
+    if (!mayNameRemoteTool(entry, query.name)) return NO_REMOTE_TOOL;
     return {
       unlisted: {
         integration_package_id: integrationId,
@@ -407,7 +437,7 @@ async function remoteTools(
   } catch (err) {
     if (!(err instanceof ApiError)) throw err;
     if (query.name !== undefined && !mayNameRemoteTool(entry, query.name)) {
-      return { tools: [], truncatedAt: null };
+      return NO_REMOTE_TOOL;
     }
     return {
       unlisted: {
@@ -473,7 +503,7 @@ async function remoteTools(
     // is its own; any other name needs the catalog.
     const upstream = selfNamedUpstream(namespace, named);
     if (upstream !== undefined && policy.blocks.includes(upstream)) {
-      return { tools: [], truncatedAt: null };
+      return NO_REMOTE_TOOL;
     }
     if (upstream === undefined) {
       return {
@@ -490,7 +520,10 @@ async function remoteTools(
   return {
     tools,
     truncatedAt: catalog.truncatedAt,
-    ...(catalog.listingFailure ? { listingFailure: catalog.listingFailure } : {}),
+    ...(catalog.listed
+      ? {}
+      : { unread: catalog.listingFailure ? { listingFailure: catalog.listingFailure } : {} }),
+    pendingApproval: catalog.pendingApproval,
   };
 }
 
@@ -582,6 +615,9 @@ export async function listIntegrationTools(
       unlisted: [],
       truncated_catalogs: [],
       uncached: [],
+      unreachable: [],
+      pending_approval: [],
+      unpublished: [],
     };
   }
 
@@ -623,6 +659,8 @@ export async function listIntegrationTools(
   const unlisted: UnlistedIntegration[] = [];
   const truncatedCatalogs: TruncatedCatalog[] = [];
   const uncached: string[] = [];
+  const unreachable: UnreachableIntegration[] = [];
+  const pendingApproval: PendingApproval[] = [];
   for (const { id } of integrations) {
     tools.push(...httpTools.get(id)!);
     const result = listed.get(id);
@@ -633,7 +671,16 @@ export async function listIntegrationTools(
       continue;
     }
     tools.push(...result.tools);
-    if (result.listingFailure === "not_cached") uncached.push(id);
+    if (result.unread?.listingFailure === "not_cached") uncached.push(id);
+    else if (result.unread) {
+      unreachable.push({
+        integration_package_id: id,
+        ...(result.unread.listingFailure ? { listing_failure: result.unread.listingFailure } : {}),
+      });
+    }
+    if (result.pendingApproval > 0) {
+      pendingApproval.push({ integration_package_id: id, tools: result.pendingApproval });
+    }
     if (result.truncatedAt !== null) {
       truncatedCatalogs.push({ integration_package_id: id, listed_tools: result.truncatedAt });
     }
@@ -647,5 +694,12 @@ export async function listIntegrationTools(
     unlisted,
     truncated_catalogs: query.name === undefined ? truncatedCatalogs : [],
     uncached,
+    unreachable: listingByName ? [] : unreachable,
+    pending_approval: listingByName ? [] : pendingApproval,
+    unpublished: listingByName
+      ? []
+      : (query.integrationId !== undefined ? [query.integrationId] : activeIds)
+          .filter((id) => !manifests.has(id))
+          .sort(),
   };
 }

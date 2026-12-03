@@ -131,6 +131,9 @@ describe("GET /api/credential-proxy/tools", () => {
         unlisted: [],
         truncated_catalogs: [],
         uncached: [],
+        unreachable: [],
+        pending_approval: [],
+        unpublished: [],
       });
       expect(body.not_ready[0]!.refusal).not.toHaveProperty("connect_url");
     });

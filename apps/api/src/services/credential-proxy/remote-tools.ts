@@ -46,6 +46,7 @@ import {
 import {
   approvedFingerprintsByTool,
   loadToolSpacePolicy,
+  resolveEffectiveToolCatalog,
   type ToolSpacePolicy,
   toolBlockedInSpace,
   unblockedApprovedToolNames,
@@ -402,6 +403,8 @@ export interface RemoteToolCatalog {
   listingFailure?: string;
   /** How many tools were read when the server lists more; `null` when all were. */
   truncatedAt: number | null;
+  /** How many listed tools are `pending` ({@link resolveEffectiveToolCatalog}); 0 when unlisted. */
+  pendingApproval: number;
 }
 
 /**
@@ -505,10 +508,12 @@ export async function listRemoteTools(
       }
     }
   }
+  const policy =
+    input.policy ?? (await loadToolSpacePolicy(input.scope, input.integrationId, manifest));
   const offered = offeredRemoteToolNames(
     manifest,
     described?.tools.map(({ tool, fingerprint }) => ({ ...tool, fingerprint })),
-    input.policy ?? (await loadToolSpacePolicy(input.scope, input.integrationId, manifest)),
+    policy,
   );
   if (described === undefined) {
     return {
@@ -517,8 +522,23 @@ export async function listRemoteTools(
       listed: false,
       ...(listingFailure ? { listingFailure } : {}),
       truncatedAt: null,
+      pendingApproval: 0,
     };
   }
+  const judged = resolveEffectiveToolCatalog({
+    integration: manifest,
+    policy,
+    snapshots: [
+      {
+        tools: described.tools.map(({ tool, fingerprint }) => ({
+          name: tool.name,
+          fingerprint,
+          changed_at: null,
+        })),
+        truncated: described.truncated,
+      },
+    ],
+  });
   return {
     tools: described.tools
       .filter(({ tool }) => offered.has(tool.name))
@@ -533,6 +553,7 @@ export async function listRemoteTools(
     connectionId,
     listed: true,
     truncatedAt: described.truncated ? described.tools.length : null,
+    pendingApproval: judged.filter((entry) => entry.status === "pending").length,
   };
 }
 

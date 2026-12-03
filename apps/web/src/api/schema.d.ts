@@ -13653,6 +13653,20 @@ export interface operations {
                         }[];
                         /** @description With `catalogs=cached`: the remote integrations whose catalog the cache did not hold, listed by their declared tools. Empty otherwise. */
                         uncached: string[];
+                        /** @description The remote integrations whose server did not answer the listing: only the tools their manifest declares are listed (`catalog_unreadable`), none when it declares none. A refusal of the proxy is an entry of `unlisted` instead, and a cold catalog under `catalogs=cached` one of `uncached`. Empty when `name` is given. */
+                        unreachable: {
+                            integration_package_id: string;
+                            /** @description Why, when known: the proxy's problem code (`upstream_unreachable`, `upstream_unresolvable`, …) or `timeout`. */
+                            listing_failure?: string;
+                        }[];
+                        /** @description The remote integrations whose server lists tools the space has yet to approve: an undeclared tool of an integration that does not set `allow_undeclared_tools`, or one whose listed definition no approval covers. They are not in `tools`. Hidden tools, the platform's own and those the space blocked are not counted. Empty when `name` is given. */
+                        pending_approval: {
+                            integration_package_id: string;
+                            /** @description How many such tools the server lists. */
+                            tools: number;
+                        }[];
+                        /** @description The integrations active in the space (the one `integration_package_id` names, when given) with no published version that resolves: a call outside a run reaches none of their tools. Sorted by id. Empty when `name` is given. */
+                        unpublished: string[];
                     };
                 };
             };
@@ -19592,6 +19606,18 @@ export interface operations {
                      *         "truncated": false,
                      *         "total": 1
                      *       },
+                     *       "unauthenticated_integrations": {
+                     *         "data": [
+                     *           {
+                     *             "integration_package_id": "@acme/public-docs",
+                     *             "name": "Public docs",
+                     *             "published": true,
+                     *             "version": "1.0.0"
+                     *           }
+                     *         ],
+                     *         "truncated": false,
+                     *         "total": 1
+                     *       },
                      *       "recent_runs": [
                      *         {
                      *           "packageId": "@appstrate/triage",
@@ -19661,6 +19687,36 @@ export interface operations {
                         connectable_integrations?: {
                             /** @description The entries, whole; empty when `truncated` is true. */
                             data: string[];
+                            /** @description True when more than 15 entries exist and `data` was withheld. */
+                            truncated: boolean;
+                            /** @description How many entries there are, listed or withheld. */
+                            total: number;
+                        };
+                        /** @description The integrations active in the current space that declare no authentication (AFPS §7.2), sorted by id, the runtime-bound ones left out. They bind no connection, so `connections` and `connectable_integrations` never name them. Empty unless the caller holds `integrations:read`. */
+                        unauthenticated_integrations?: {
+                            /** @description The entries, whole; empty when `truncated` is true. */
+                            data: {
+                                integration_package_id: string;
+                                name: string;
+                                /** @description False: the integration has no published version, so only a run of a draft reaches it and none of its tools is called outside a run. */
+                                published: boolean;
+                                /** @description The version of the manifest that governs it: the published one, the draft's while none is published. */
+                                version?: string;
+                                /** @description AFPS §4.4 `default_tools`: what an agent inherits without a `tools` selection. */
+                                default_tools?: string[] | "*";
+                                /** @description A remote integration only: its tools as the space's approvals and blocks judge the last stored listing of its server. Read from what is stored: its server is not contacted, so one that stopped answering since still shows its last counts. */
+                                tools?: {
+                                    /** @description Tools offered in this space. */
+                                    available: number;
+                                    /** @description Tools its server lists that are not offered until someone who configures the space's integrations approves them. */
+                                    pending_approval: number;
+                                    /**
+                                     * Format: date-time
+                                     * @description When its server was last listed; null when it never was, the counts then covering the declared tools alone.
+                                     */
+                                    listed_at: string | null;
+                                };
+                            }[];
                             /** @description True when more than 15 entries exist and `data` was withheld. */
                             truncated: boolean;
                             /** @description How many entries there are, listed or withheld. */

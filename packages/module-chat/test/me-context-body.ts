@@ -6,6 +6,7 @@ export const meBody = (rest: Record<string, unknown>) => ({
   org: { id: "org_1", role: "admin", name: "Acme", slug: "acme" },
   connections: [],
   connectable_integrations: { data: [], truncated: false, total: 0 },
+  unauthenticated_integrations: { data: [], truncated: false, total: 0 },
   recent_runs: [],
   agents: { data: [], truncated: false, total: 0 },
   skills: { data: [], truncated: false, total: 0 },

@@ -102,7 +102,7 @@ import { logger } from "../lib/logger.ts";
 import {
   listActiveAgentHints,
   listActiveSkills,
-  listConnectableIntegrations,
+  listUnconnectedIntegrations,
 } from "../services/space-packages.ts";
 import { homeWireForCaller, packageAccessSpaces } from "../lib/package-access.ts";
 import { listRecentForActor } from "../services/state/runs.ts";
@@ -576,38 +576,45 @@ router.get("/context", optionalSpaceContext(), async (c) => {
     return (pkg: Parameters<typeof homeWireForCaller>[0]) =>
       homeWireForCaller(pkg, accessible).home_writable;
   };
-  // What a connect flow would make usable here: only for a caller who may run one.
-  const noneConnectable = { data: [] as string[], truncated: false, total: 0 };
+  // Beside the connections: what a connect flow would make usable here, for a caller who may run
+  // one, and the integrations that bind no connection, which no connection row can name.
+  const none = { data: [], truncated: false, total: 0 };
   const integrationsRead = mayReadIntegrations
     ? listUsableIntegrationsForActor(scope, actor).then(async (usable) => ({
         usable,
-        connectable: permissions.has("integrations:connect")
-          ? await listConnectableIntegrations(
-              scope,
-              new Set(usable.map((entry) => entry.integration_package_id)),
-              { canConfigure: permissions.has("integrations:configure") },
-            )
-          : noneConnectable,
+        ...(await listUnconnectedIntegrations(
+          scope,
+          new Set(usable.map((entry) => entry.integration_package_id)),
+          {
+            canConnect: permissions.has("integrations:connect"),
+            canConfigure: permissions.has("integrations:configure"),
+          },
+        )),
       }))
     : Promise.resolve({
         usable: [] as Awaited<ReturnType<typeof listUsableIntegrationsForActor>>,
-        connectable: noneConnectable,
+        connectable: none,
+        unauthenticated: none,
       });
-  const [{ usable: connections, connectable }, runnable, activeSkills, recentRuns] =
-    await Promise.all([
-      integrationsRead,
-      canRun
-        ? withHomeWritable().then((homeWritable) => listActiveAgentHints(scope, { homeWritable }))
-        : Promise.resolve({ data: [], truncated: false, total: 0 }),
-      canReadSkills
-        ? withHomeWritable().then((homeWritable) => listActiveSkills(scope, { homeWritable }))
-        : Promise.resolve({ data: [], truncated: false, total: 0 }),
-      // Actor-scoped, but still a runs read: the same permission `GET /api/runs`
-      // asks for (`runs:read` ∨ `runs:read-all`, `canReadRuns`).
-      mayReadRuns
-        ? listRecentForActor(scope, actor)
-        : Promise.resolve([] as Awaited<ReturnType<typeof listRecentForActor>>),
-    ]);
+  const [
+    { usable: connections, connectable, unauthenticated },
+    runnable,
+    activeSkills,
+    recentRuns,
+  ] = await Promise.all([
+    integrationsRead,
+    canRun
+      ? withHomeWritable().then((homeWritable) => listActiveAgentHints(scope, { homeWritable }))
+      : Promise.resolve({ data: [], truncated: false, total: 0 }),
+    canReadSkills
+      ? withHomeWritable().then((homeWritable) => listActiveSkills(scope, { homeWritable }))
+      : Promise.resolve({ data: [], truncated: false, total: 0 }),
+    // Actor-scoped, but still a runs read: the same permission `GET /api/runs`
+    // asks for (`runs:read` ∨ `runs:read-all`, `canReadRuns`).
+    mayReadRuns
+      ? listRecentForActor(scope, actor)
+      : Promise.resolve([] as Awaited<ReturnType<typeof listRecentForActor>>),
+  ]);
 
   return c.json({
     user: identity,
@@ -616,6 +623,7 @@ router.get("/context", optionalSpaceContext(), async (c) => {
     space: { id: space.id, name: space.name, personal: space.ownerUserId !== null },
     connections,
     connectable_integrations: connectable,
+    unauthenticated_integrations: unauthenticated,
     recent_runs: recentRuns,
     agents: runnable,
     skills: activeSkills,

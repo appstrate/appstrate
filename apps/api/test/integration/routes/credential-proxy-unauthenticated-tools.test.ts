@@ -19,7 +19,7 @@ import { withEnv as withTestEnv } from "../../helpers/env.ts";
 import { drainJournal, journaledCalls } from "../../helpers/connection-calls.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
-import { seedApiKey } from "../../helpers/seed.ts";
+import { seedApiKey, seedPackage } from "../../helpers/seed.ts";
 import { flushRedis } from "../../helpers/redis.ts";
 import {
   authHeaders,
@@ -121,6 +121,9 @@ interface Listing {
   connections: unknown[];
   not_ready: { integration_package_id: string; proxy_connection: { status: string } }[];
   unlisted: { integration_package_id: string; refusal: { code: string; detail: string } }[];
+  unreachable: { integration_package_id: string; listing_failure?: string }[];
+  pending_approval: { integration_package_id: string; tools: number }[];
+  unpublished: string[];
   code?: string;
 }
 
@@ -734,5 +737,82 @@ describe("the typed tools of an unauthenticated remote integration", () => {
     const called = await call({ name: "read_media_file" });
     expect([called.status, called.body.code]).toEqual([404, "credential_not_found"]);
     expect(server.requests).toEqual([]);
+  });
+  describe("says why it offers no tool", () => {
+    /** Declares no tool: every tool it offers is one its server lists. */
+    const undeclaring = (url = server.url): IntegrationManifest =>
+      remoteIntegrationManifest({ name: ID, displayName: "Files", url });
+    const none = { unreachable: [], pending_approval: [], unpublished: [] };
+
+    it("names a server that did not answer the listing, with the cause", async () => {
+      // Nothing listens there.
+      await seedProxyIntegration(ctx, undeclaring("http://127.0.0.1:9/mcp"));
+
+      const { status, body } = await list();
+      expect(status).toBe(200);
+      expect(body.tools).toEqual([]);
+      expect(body.unlisted).toEqual([]);
+      expect(body).toMatchObject({
+        ...none,
+        unreachable: [{ integration_package_id: ID, listing_failure: "upstream_unreachable" }],
+      });
+    });
+
+    it("counts the tools its server lists that the space has yet to approve", async () => {
+      await seedProxyIntegration(ctx, undeclaring());
+
+      const { body } = await list();
+      expect(body.tools).toEqual([]);
+      expect(body).toMatchObject({
+        ...none,
+        pending_approval: [{ integration_package_id: ID, tools: 2 }],
+      });
+    });
+
+    it("offers a declared tool and counts only the others", async () => {
+      await seedProxyIntegration(ctx, unauthenticated());
+
+      const { body } = await list();
+      expect(body.tools.map((tool) => tool.name)).toEqual([TOOL]);
+      expect(body).toMatchObject({
+        ...none,
+        pending_approval: [{ integration_package_id: ID, tools: 1 }],
+      });
+    });
+
+    it("counts none on a catalog open to undeclared tools", async () => {
+      await seedProxyIntegration(
+        ctx,
+        remoteIntegrationManifest({ name: ID, url: server.url, allowUndeclaredTools: true }),
+      );
+
+      const { body } = await list();
+      expect(body.tools.map((tool) => tool.remote_name)).toEqual(["read_media_file", "write_file"]);
+      expect(body).toMatchObject(none);
+    });
+
+    it("names an active integration with no published version, and reads no server", async () => {
+      await seedPackage({
+        id: ID,
+        orgId: ctx.orgId,
+        type: "integration",
+        source: "local",
+        draftManifest: undeclaring(),
+      });
+      await db
+        .insert(spacePackages)
+        .values({ enabled: true, spaceId: ctx.defaultSpaceId, packageId: ID });
+
+      const queries: Record<string, string>[] = [{}, { integration_package_id: ID }];
+      for (const query of queries) {
+        const { status, body } = await list(query);
+        expect(status).toBe(200);
+        expect(body.tools).toEqual([]);
+        expect(body).toMatchObject({ ...none, unpublished: [ID] });
+      }
+      expect(server.requests).toEqual([]);
+      // A listing by name resolves one tool: it reports no integration.
+      expect((await list({ name: TOOL })).body).toMatchObject(none);
+    });
   });
 });
