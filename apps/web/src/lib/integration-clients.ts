@@ -42,9 +42,12 @@ export interface ClientRow {
   connectionCount: number;
 }
 
-const LEVEL_ORDER: Record<ClientLevel, number> = { space: 0, org: 1 };
-
-/** Space, then org; server order within a level. `orgClients` is undefined when the caller may not read the org tier. */
+/**
+ * Space, then org; within a level, the order the server lists them in (creation), never the
+ * default: choosing a default moves no row. The space list leads with the org default it
+ * inherits, so the org rows take the org list's order when the caller reads it.
+ * `orgClients` is undefined when the caller may not read the org tier.
+ */
 export function mergeClientTiers(
   spaceClients: readonly IntegrationClient[],
   orgClients: readonly IntegrationClient[] | undefined,
@@ -79,7 +82,12 @@ export function mergeClientTiers(
       });
     }
   }
-  return [...rows.values()].sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level]);
+  const spaceLevel = spaceClients.filter((c) => c.source === "space");
+  const orgLevel = orgClients ?? spaceClients.filter((c) => c.source === "org");
+  const position = new Map([...spaceLevel, ...orgLevel].map((c, i) => [c.client_ref, i]));
+  return [...rows.values()].sort(
+    (a, b) => position.get(a.client.client_ref)! - position.get(b.client.client_ref)!,
+  );
 }
 
 /**
