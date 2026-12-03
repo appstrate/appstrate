@@ -296,7 +296,7 @@
   "spaceAuth.socialHint": "Enregistrez les identifiants OAuth de votre application {{provider}}. Sans configuration, le bouton est masqué sur les pages de connexion des applications de cet espace.",
   "spaceAuth.socialSecretReuploadHint": "Le secret enregistré n'est jamais affiché : saisissez-le à nouveau à chaque enregistrement.",
   "spaceAuth.socialScopes": "Scopes (optionnel)",
-  "spaceAuth.socialScopesHint": "Liste séparée par des espaces. Vide = scopes par défaut du provider.",
+  "spaceAuth.socialScopesHint": "Liste séparée par des espaces, enregistrée avec la configuration. Les connexions demandent pour l'instant les scopes par défaut du fournisseur.",
   "spaceAuth.socialDeleteTitle": "Supprimer cette configuration ?",
   "spaceAuth.socialDeleteConfirm": "Le bouton de connexion {{provider}} sera masqué sur les pages de connexion des clients OAuth liés à cet espace.",
   "oauthClients.empty": "Aucun client OAuth enregistré.",

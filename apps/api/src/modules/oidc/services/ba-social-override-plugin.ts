@@ -1,94 +1,182 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Better Auth plugin — inject per-space social OAuth credentials into the
- * Google/GitHub provider configs on `level=space` flows.
+ * Better Auth plugin — run every social sign-in of a `level=space` OIDC
+ * transaction on the space's own OAuth App, and refuse the ones the space has
+ * not configured.
  *
  * The `socialProviders` block in `packages/db/src/auth.ts` exposes `clientId`
- * and `clientSecret` as getters that first consult an AsyncLocalStorage
- * override (`getSocialOverride()`). This plugin is where that override gets
- * set: a `before` hook matching BA's social sign-in + callback endpoints
- * reads the pending-client cookie, resolves per-space creds, and calls
- * `enterSocialOverride()`. Every downstream BA method that touches
- * `options.clientId` / `options.clientSecret` (verified lazy-read across
- * `@better-auth/core/social-providers/{google,github}.mjs`, `oauth2/*.mjs`
- * in version 1.6.2) then sees the tenant's creds instead of the env's.
+ * and `clientSecret` as getters that first consult the request's social
+ * override (`getSocialOverride()`) and otherwise read the instance env
+ * (`GOOGLE_CLIENT_*` / `GITHUB_CLIENT_*`). This plugin is where that override
+ * gets set: a `before` hook on BA's social endpoints decides which OIDC client
+ * the transaction serves, resolves that space's creds for the requested
+ * provider, and calls `enterSocialOverride()`. Every downstream BA method that
+ * touches `options.clientId` / `options.clientSecret` (verified lazy-read in
+ * `@better-auth/core/social-providers/{google,github}.mjs` 1.7.28) then sees
+ * the tenant's creds instead of the env's. The override only reaches the
+ * endpoint because the `/api/auth/*` mount wraps each request in
+ * `runWithSocialOverrideScope` (`lib/auth-pipeline.ts`): this hook sets it
+ * after `await`s, where an `AsyncLocalStorage.enterWith` would be lost.
  *
- * Matchers:
- *  - `/sign-in/social` — outbound leg (redirect to Google/GitHub)
- *  - `/callback/:provider` — return leg (token exchange + profile fetch)
- *  - `/oauth2-callback/:provider` — alternative BA callback path
+ * Authority: the transaction's destination, the same one the realm resolver
+ * and the sign-in audience check read (`analyzeOAuthCallbackURL`, see
+ * `oauth-transaction-binding.ts`) — never a cookie the browser holds. A
+ * destination that is not the authorize endpoint is a platform flow
+ * (dashboard sign-in, account linking): env creds.
  *
- * AsyncLocalStorage propagation invariant: BA dispatches `before` hooks
- * synchronously within the Hono request stack, and the downstream provider
- * factory (`@better-auth/core/social-providers/{google,github}.mjs`) reads
- * `options.clientId` / `options.clientSecret` lazily inside the same async
- * context. Because Node's `AsyncLocalStorage` propagates across all awaited
- * continuations rooted in the hook's execution, the `enterSocialOverride()`
- * call below remains visible for the entire request — no explicit `run()`
- * wrapper is required.
+ * Matchers (BA hands hooks the endpoint's route pattern as `ctx.path`):
+ *  - `/sign-in/social`, `/link-social` — outbound leg. The destination is
+ *    `body.callbackURL`, which BA stores as the transaction's state; the
+ *    provider is `body.provider`. An `idToken` request has no transaction:
+ *    it stays on the env creds, and the sign-in audience check
+ *    (`packages/db/src/auth.ts`) lets it open or link platform accounts only,
+ *    whatever `callbackURL` it names.
+ *  - `/callback/:id` — return leg. The destination is the stored state's
+ *    `callbackURL`, read here without consuming it (BA parses and checks it,
+ *    state cookie included, right after this hook); the provider is
+ *    `params.id`. The token exchange must use the creds the code was minted
+ *    for, which the outbound leg chose from that same destination.
  *
- * No-op when the pending-client cookie is missing, the referenced client is
- * not `level=space`, or no per-space creds are configured. In that last
- * case the getters fall through to the instance's env credentials, and a
- * provider registered only at instance level (Microsoft) is never
- * overridden: a space-level client's pages offer neither, but a direct
- * `POST /sign-in/social` naming one still runs on the instance's OAuth App.
+ * Refusals, for a destination naming a `level=space` client:
+ *  - a provider BA registers but the space has no readable
+ *    `space_social_providers` row for (absent, undecryptable, or a provider
+ *    only the instance can configure, such as Microsoft):
+ *    `social_provider_not_configured` —
+ *    a JSON 403 on the outbound leg, a redirect to the transaction's error
+ *    page on the callback (the space's configuration went away mid-flow, or
+ *    the state was replayed on another provider's callback). A provider BA
+ *    does not register is left to BA's own `PROVIDER_NOT_FOUND`.
+ *  - a secret under a missing key: `503 encryption_key_unavailable`.
+ * An authorize destination without a resolvable client serves no space: it
+ * gets no override (the instance's OAuth App), and the callback's realm
+ * resolution and audience check refuse it, so no identity is issued for it.
  */
 
+import { getAuthStateVerificationIdentifier } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
-import { enterSocialOverride, type SocialOverride } from "@appstrate/db/auth";
+import { enterSocialOverride } from "@appstrate/db/auth";
 import { logger } from "../../../lib/logger.ts";
 import { EncryptionKeyUnavailableError } from "../../../lib/stored-credential.ts";
-import { getClientCached } from "./oauth-admin.ts";
-import { readPendingClientCookieFromHeaders } from "./pending-client-cookie.ts";
-import { resolveSocialProviderForClient } from "./social.ts";
-import { getErrorMessage } from "@appstrate/core/errors";
+import { getClientCached, type OAuthClientRecord } from "./oauth-admin.ts";
+import { analyzeOAuthCallbackURL } from "./oauth-transaction-binding.ts";
+import { resolveSocialProviderForClient, socialProviderIdSchema } from "./social.ts";
 
-async function applyOverride(ctx: { request?: Request }): Promise<void> {
-  const pendingClientId = readPendingClientCookieFromHeaders(ctx.request?.headers ?? null);
-  if (!pendingClientId) return;
+const OUTBOUND_PATHS = new Set(["/sign-in/social", "/link-social"]);
+const CALLBACK_PATH = "/callback/:id";
+const NOT_CONFIGURED = { code: "social_provider_not_configured" } as const;
 
-  const client = await getClientCached(pendingClientId);
-  if (!client || client.level !== "space" || !client.referencedSpaceId) return;
+type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
 
-  try {
-    const [google, github] = await Promise.all([
-      resolveSocialProviderForClient(client, "google"),
-      resolveSocialProviderForClient(client, "github"),
-    ]);
-    const override: SocialOverride = {};
-    if (google) {
-      override.google = { clientId: google.clientId, clientSecret: google.clientSecret };
+/**
+ * The `level=space` client a transaction headed for `callbackURL` serves, or `null` when it
+ * serves none: a platform destination, an org/instance client, or an authorize destination
+ * without a resolvable client.
+ */
+async function spaceClientOf(callbackURL: string): Promise<OAuthClientRecord | null> {
+  const analyzed = analyzeOAuthCallbackURL(callbackURL);
+  if (analyzed.kind !== "oidc") return null;
+  const client = await getClientCached(analyzed.clientId);
+  return client?.level === "space" && client.referencedSpaceId ? client : null;
+}
+
+/**
+ * Set the override for a transaction headed for `callbackURL` that names `provider`:
+ * `"applied"` when it serves a space with creds for it, `"not_configured"` when that space has
+ * none it can use for a provider BA registers, `"not_space"` when the transaction serves no space
+ * or BA does not register the provider (the instance's creds, or BA's own refusal).
+ */
+async function applySpaceCreds(
+  ctx: HookContext,
+  callbackURL: string,
+  provider: unknown,
+): Promise<"applied" | "not_configured" | "not_space"> {
+  const client = await spaceClientOf(callbackURL);
+  if (!client || !ctx.context.socialProviders.some((p) => p.id === provider)) return "not_space";
+  const parsed = socialProviderIdSchema.safeParse(provider);
+  let resolved: Awaited<ReturnType<typeof resolveSocialProviderForClient>> = null;
+  if (parsed.success) {
+    try {
+      resolved = await resolveSocialProviderForClient(client, parsed.data);
+    } catch (err) {
+      // A missing key is an outage, not "not configured": answer 503, never the instance creds.
+      if (err instanceof EncryptionKeyUnavailableError) {
+        throw new APIError("SERVICE_UNAVAILABLE", { code: err.code, message: err.message });
+      }
+      throw err;
     }
-    if (github) {
-      override.github = { clientId: github.clientId, clientSecret: github.clientSecret };
-    }
-    if (Object.keys(override).length > 0) {
-      enterSocialOverride(override);
-    }
-  } catch (err) {
-    // A missing key must not fall back to the instance's GOOGLE_*/GITHUB_* creds below.
-    if (err instanceof EncryptionKeyUnavailableError) {
-      throw new APIError("SERVICE_UNAVAILABLE", { code: err.code, message: err.message });
-    }
-    // Any other failure sets no override, so the getters fall back to the instance env creds.
-    logger.warn("oidc: failed to resolve per-space social credentials", {
+  }
+  if (!parsed.success || !resolved) {
+    logger.info("oidc: refused a social sign-in the space has not configured", {
       module: "oidc",
-      clientId: pendingClientId,
+      clientId: client.clientId,
       spaceId: client.referencedSpaceId,
-      error: getErrorMessage(err),
+      provider: typeof provider === "string" ? provider : null,
+      path: ctx.path,
     });
+    return "not_configured";
+  }
+  enterSocialOverride({
+    [parsed.data]: { clientId: resolved.clientId, clientSecret: resolved.clientSecret },
+  });
+  return "applied";
+}
+
+async function onOutbound(ctx: HookContext): Promise<void> {
+  const body = (ctx.body ?? {}) as { provider?: unknown; callbackURL?: unknown; idToken?: unknown };
+  // Without a `callbackURL` BA heads the transaction for its base URL: a platform flow.
+  if (body.idToken !== undefined || typeof body.callbackURL !== "string") return;
+  if ((await applySpaceCreds(ctx, body.callbackURL, body.provider)) === "not_configured") {
+    // `message` carries the code too: BA reads `.message` when it reports the error.
+    throw new APIError("FORBIDDEN", { ...NOT_CONFIGURED, message: NOT_CONFIGURED.code });
   }
 }
 
-function matchesSocialPath(path?: string): boolean {
-  if (!path) return false;
-  return (
-    path === "/sign-in/social" ||
-    path.startsWith("/callback/") ||
-    path.startsWith("/oauth2-callback/")
+/**
+ * The stored state of this callback, read without consuming it; `null` when BA will reject it
+ * (absent, expired or unreadable), so BA's own refusal answers.
+ */
+async function peekCallbackState(
+  ctx: HookContext,
+): Promise<{ callbackURL: string; errorURL?: string } | null> {
+  const query = (ctx.query ?? {}) as { state?: unknown };
+  const body = (ctx.body ?? {}) as { state?: unknown };
+  const state = query.state ?? body.state;
+  if (typeof state !== "string") return null;
+  if (ctx.context.oauthConfig.storeStateStrategy !== "database") {
+    // The cookie strategy keeps the state where this hook cannot read it; the platform always
+    // configures a database, so reaching this is a configuration change to handle, not a fallback.
+    throw new Error("oidc: social override needs Better Auth's database state strategy");
+  }
+  const row = await ctx.context.internalAdapter.findVerificationValue(
+    getAuthStateVerificationIdentifier(state),
   );
+  if (!row || row.expiresAt <= new Date()) return null;
+  try {
+    const parsed = JSON.parse(row.value) as { callbackURL?: unknown; errorURL?: unknown };
+    if (typeof parsed.callbackURL !== "string") return null;
+    return {
+      callbackURL: parsed.callbackURL,
+      ...(typeof parsed.errorURL === "string" ? { errorURL: parsed.errorURL } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function onCallback(ctx: HookContext): Promise<void> {
+  const state = await peekCallbackState(ctx);
+  if (!state) return;
+  if ((await applySpaceCreds(ctx, state.callbackURL, ctx.params?.id)) === "not_configured") {
+    // The error page BA itself redirects a failed callback to, with BA's own fallback. Its
+    // `appendQueryParams` sits behind `@better-auth/core/*`, which the lint keeps out of reach.
+    const errorURL =
+      state.errorURL ??
+      (ctx.context.options.onAPIError?.errorURL || `${ctx.context.baseURL}/error`);
+    const target = new URL(errorURL, ctx.context.baseURL);
+    target.searchParams.set("error", NOT_CONFIGURED.code);
+    throw ctx.redirect(target.toString());
+  }
 }
 
 /**
@@ -102,9 +190,11 @@ export function socialOverridePlugin() {
     hooks: {
       before: [
         {
-          matcher: (ctx: { path?: string }) => matchesSocialPath(ctx.path),
+          matcher: (ctx: { path?: string }) =>
+            !!ctx.path && (OUTBOUND_PATHS.has(ctx.path) || ctx.path === CALLBACK_PATH),
           handler: createAuthMiddleware(async (ctx) => {
-            await applyOverride(ctx as { request?: Request });
+            if (ctx.path === CALLBACK_PATH) await onCallback(ctx);
+            else await onOutbound(ctx);
           }),
         },
       ],

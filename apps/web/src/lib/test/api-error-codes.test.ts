@@ -208,6 +208,9 @@ const NOT_SURFACED = new Set([
   "login_link_expired",
   "oidc_realm_unresolved",
   "signup_configuration_invalid",
+  // A space client's social sign-in: the hosted page shows its own alert, the callback redirects
+  // to the login page, whose banner words it (`mapLoginErrorCode`).
+  "social_provider_not_configured",
   // A launch warning, never a refusal: `lib/launch-warnings.ts` words the toast.
   "integration_unbound",
   // Warnings of integration discovery and server sync (`POST /api/integrations/discover`,

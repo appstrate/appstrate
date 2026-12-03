@@ -23,6 +23,7 @@
  */
 
 import { eq, and } from "drizzle-orm";
+import { z } from "zod";
 import { db } from "@appstrate/db/client";
 import { decryptCredentials, encryptCredentials } from "@appstrate/connect";
 import type { SocialProviderId, SocialProviderView } from "@appstrate/shared-types";
@@ -53,15 +54,15 @@ interface UpsertSocialProviderInput {
  * the build if `SocialProviderId` gains a member that is not listed here, so
  * the list can never silently drift out of sync with the type.
  */
-export const SOCIAL_PROVIDER_IDS = [
-  "google",
-  "github",
-] as const satisfies readonly SocialProviderId[];
+const SOCIAL_PROVIDER_IDS = ["google", "github"] as const satisfies readonly SocialProviderId[];
 // If this line errors, a new SocialProviderId was added — append it above.
 type _AssertAllProvidersListed =
   Exclude<SocialProviderId, (typeof SOCIAL_PROVIDER_IDS)[number]> extends never ? true : never;
 const _assertAllProvidersListed: _AssertAllProvidersListed = true;
 void _assertAllProvidersListed;
+
+/** A provider a space can configure — the route parameter and the social override both parse with it. */
+export const socialProviderIdSchema = z.enum(SOCIAL_PROVIDER_IDS);
 
 const cache = createTtlCache<ResolvedSocialProvider>("oidc:social-cache-invalidate");
 
