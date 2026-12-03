@@ -541,13 +541,8 @@ export function IntegrationDetailPage() {
         isHistoricalVersion={false}
         tabs={tabs}
         status={
-          <>
-            {pkgLoading && <Skeleton className="h-5 w-16" />}
-            {/* The working space's switch: in « Tous les espaces » the spaces it is active in say it. */}
-            {!overview && (
-              <AvailabilityBadge type="integration" availability={detail.availability} />
-            )}
-          </>
+          // The working space's switch: in « Tous les espaces » the spaces it is active in say it.
+          !overview && <AvailabilityBadge type="integration" availability={detail.availability} />
         }
         actions={
           <>

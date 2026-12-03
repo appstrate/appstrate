@@ -181,7 +181,7 @@ they start with `packages/` or `e2e/`.
   integration pages, and the skill and tool pages, through `DetailBar`,
   `components/detail-bar.tsx`) fills three slots the header
   exposes (`components/shell-header-slots.tsx`): the **lead** (identity tile,
-  title, version pill, then the id), the **actions** (the right end of the lead's
+  title and its pills, then the id), the **actions** (the right end of the lead's
   row) and the **tabs** (`HeaderTabBar`, underlined, on the band's rule).
   The slots are portals: the page keeps its context, so the tab bar still answers
   the page's own `<DetailTabs>`, which therefore wraps the whole page, header
@@ -202,7 +202,9 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    (`AgentIdentity`), a package's description, a run's trigger, start, cost and
    duration (`RunHeaderSummary`). A settings overlay's sub-page (a webhook) has no shell header behind its panel: it keeps the section heading and draws its tabs with `UnderlineTabList`.
 1. **`DetailBar`** (`components/detail-bar.tsx`): the identity tile in `icon`
-   (`PackageIcon`), the `title`, the status and version pills in `badge`, the
+   (`PackageIcon`), the `title`, its pills in `badge` (only what the reader would
+   not assume: a draft or « Modifié », an older version read-only, an availability
+   other than « active in its home space » — never the current version), the
    object's id in `meta`, the page's ancestors in `trail`, the `tabs`, and in
    `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`),
    so a caller passes siblings and never wraps them. They come in one order: the

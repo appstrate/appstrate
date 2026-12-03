@@ -35,8 +35,10 @@ interface PackageDetailBarDetail {
 
 /**
  * The page header of every package type but the agent, whose is `AgentDetailBar`:
- * title, version and state pills, trail, the spaces the package is active in and its id,
- * actions and tabs, in the shell header. The package's description is in its overview tab.
+ * title, state pills, trail, the spaces the package is active in and its id, actions and tabs,
+ * in the shell header. The package's description is in its overview tab. A pill says only
+ * what the reader would not assume: the current version is not one (the Versions tab lists it),
+ * an older one read-only is (`HistoricalVersionBadge`), and so are unpublished changes.
  */
 export function PackageDetailBar<T extends string>({
   detail,
@@ -49,7 +51,7 @@ export function PackageDetailBar<T extends string>({
   detail: PackageDetailBarDetail;
   isHistoricalVersion: boolean;
   hasUnarchivedChanges?: boolean;
-  /** Another pill after the version: an integration's activation, or its placeholder. */
+  /** Another pill: the package's availability in the working space (`AvailabilityBadge`). */
   status?: ReactNode;
   tabs: readonly DetailTab<T>[];
   actions?: ReactNode;
@@ -70,20 +72,14 @@ export function PackageDetailBar<T extends string>({
       title={detail.displayName}
       badge={
         <>
-          {detail.version && (
-            <Badge variant="secondary" className="shrink-0 font-mono">
-              v{detail.version}
-            </Badge>
-          )}
-          {hasUnarchivedChanges && !isHistoricalVersion && (
-            <Badge variant="warning" className="shrink-0">
-              {t("version.modified")}
-            </Badge>
-          )}
-          {isHistoricalVersion && (
-            <Badge variant="secondary" className="shrink-0">
-              {t("version.readOnly")}
-            </Badge>
+          {isHistoricalVersion ? (
+            <HistoricalVersionBadge version={detail.version} />
+          ) : (
+            hasUnarchivedChanges && (
+              <Badge variant="warning" className="shrink-0">
+                {t("version.modified")}
+              </Badge>
+            )
           )}
           {status}
         </>
@@ -105,5 +101,16 @@ export function PackageDetailBar<T extends string>({
       actions={actions}
       tabs={tabs}
     />
+  );
+}
+
+/** The pill of a page reading an older version: which one, and that it is read-only. */
+export function HistoricalVersionBadge({ version }: { version?: string | null }) {
+  const { t } = useTranslation("agents");
+  return (
+    <Badge variant="secondary" className="shrink-0">
+      {version && <span className="font-mono">v{version} · </span>}
+      {t("version.readOnly")}
+    </Badge>
   );
 }
