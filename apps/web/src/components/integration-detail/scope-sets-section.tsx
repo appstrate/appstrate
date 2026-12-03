@@ -10,7 +10,8 @@ import { EmptyState } from "../page-states";
 import { splitPackageRef } from "../../lib/package-paths";
 import { TOOLBAR_ACTION } from "../../lib/toolbar-button";
 import { usePermissions } from "../../hooks/use-permissions";
-import type { IntegrationDetailWire, IntegrationManifestAuth } from "../../hooks/use-integrations";
+import { authMethodLabel } from "../../lib/integration-presentation";
+import type { IntegrationDetailWire } from "../../hooks/use-integrations";
 import {
   useDeleteScopeSet,
   useOrgScopeSets,
@@ -21,37 +22,50 @@ import { ScopeSetEditorModal } from "./scope-set-editor";
 import { useScopeSetColumns } from "./scope-set-columns";
 
 /**
- * The organization's permission sets of one auth, for its integration admins: only an oauth2
- * auth with permissions to choose from has any.
+ * Paramètres › Gestion des connexions: the organization's permission sets, one table per oauth2
+ * auth with permissions to choose from, for its integration admins. Several such auths name
+ * theirs in the heading.
  */
 export function ScopeSetsSection({
   packageId,
   detail,
-  authKey,
-  authDecl,
 }: {
   packageId: string;
   detail: IntegrationDetailWire;
-  authKey: string;
-  authDecl: IntegrationManifestAuth;
 }) {
+  const { t } = useTranslation("settings");
   const { can } = usePermissions();
-  const choice = scopeChoiceFor(authDecl);
-  if (!can("org-integrations:configure") || !choice) return null;
+  if (!can("org-integrations:configure")) return null;
+  const targets = detail.auths.flatMap((status) => {
+    const authDecl = detail.manifest.auths?.[status.auth_key];
+    const choice = status.type === "oauth2" && authDecl ? scopeChoiceFor(authDecl) : null;
+    return choice ? [{ status, choice }] : [];
+  });
+  if (targets.length === 0) return null;
   return (
-    <ScopeSetsTable
-      target={{
-        packageId,
-        authKey,
-        manifest: detail.manifest,
-        choice,
-        tools: detail.tool_catalog ?? [],
-      }}
-    />
+    <div className="flex flex-col gap-8">
+      {targets.map(({ status, choice }) => (
+        <ScopeSetsTable
+          key={status.auth_key}
+          authLabel={
+            targets.length > 1
+              ? authMethodLabel(status, detail.auths, t(`integration.auth.type.${status.type}`))
+              : null
+          }
+          target={{
+            packageId,
+            authKey: status.auth_key,
+            manifest: detail.manifest,
+            choice,
+            tools: detail.tool_catalog ?? [],
+          }}
+        />
+      ))}
+    </div>
   );
 }
 
-function ScopeSetsTable({ target }: { target: ScopeTarget }) {
+function ScopeSetsTable({ target, authLabel }: { target: ScopeTarget; authLabel: string | null }) {
   const { t } = useTranslation(["settings", "common"]);
   const { packageId, authKey } = target;
   const list = useOrgScopeSets(packageId, authKey);
@@ -68,9 +82,13 @@ function ScopeSetsTable({ target }: { target: ScopeTarget }) {
   });
 
   return (
-    <div className="mt-6 mb-3" data-testid={`scope-sets-list-${authKey}`}>
+    <div data-testid={`scope-sets-list-${authKey}`}>
       <div className="mb-2 flex items-center justify-between gap-2">
-        <h4 className="text-sm font-medium">{t("integration.scopeSets.title")}</h4>
+        <h4 className="text-sm font-medium">
+          {authLabel
+            ? `${t("integration.scopeSets.title")} · ${authLabel}`
+            : t("integration.scopeSets.title")}
+        </h4>
         <Button
           type="button"
           variant="outline"

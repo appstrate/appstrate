@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { OptionSelect } from "@/components/app-ui/option-select";
 import { SaveFeedback } from "../settings/save-feedback";
@@ -8,8 +9,9 @@ import { OrgDefaultSection } from "./org-default-section";
 import { PinManagementSection } from "./pin-management-section";
 
 /**
- * Paramètres › Gestion des connexions: who may create a connection, the space's default and the
- * per-agent exceptions. Cross-cutting, not tied to one auth, and set by a configurer.
+ * Paramètres › Gestion des connexions: who may create a connection, the permission sets proposed
+ * when one is created (`scopeSets`), the space's default and the per-agent exceptions. Set by a
+ * configurer.
  *
  * `existingOnly` (no authentication method left): the default and the exceptions show only what
  * is stored, so a configurer can still remove it.
@@ -18,14 +20,17 @@ export function AccessRulesSection({
   packageId,
   blockUserConnections,
   existingOnly = false,
+  scopeSets,
 }: {
   packageId: string;
   blockUserConnections: boolean;
   existingOnly?: boolean;
+  scopeSets?: ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-8" data-testid="access-rules-section">
       <BlockUserConnectionsToggle packageId={packageId} initialBlocked={blockUserConnections} />
+      {scopeSets}
       <OrgDefaultSection packageId={packageId} existingOnly={existingOnly} />
       <PinManagementSection packageId={packageId} existingOnly={existingOnly} />
     </div>

@@ -62,6 +62,7 @@ import { isOwnedSource } from "../components/package-detail/owned-source";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
 import { ConfigAuthBlock } from "../components/integration-detail/config-auth-block";
 import { AccessRulesSection } from "../components/integration-detail/access-rules-section";
+import { ScopeSetsSection } from "../components/integration-detail/scope-sets-section";
 import { ConnectionsTable } from "../components/integration-detail/connections-table";
 import { ConnectionRequestInvites } from "../components/integration-detail/connection-request-invites";
 import { ConnectionRequestsSection } from "../components/integration-detail/connection-requests-section";
@@ -378,7 +379,6 @@ export function IntegrationSettings({
                             </div>
                             <ConfigAuthBlock
                               packageId={packageId}
-                              detail={detail}
                               status={status}
                               authDecl={authDecl}
                             />
@@ -393,6 +393,7 @@ export function IntegrationSettings({
                     packageId={packageId}
                     blockUserConnections={blockUserConnections}
                     existingOnly={detail.auths.length === 0}
+                    scopeSets={<ScopeSetsSection packageId={packageId} detail={detail} />}
                   />
                 )}
               </>
