@@ -351,18 +351,22 @@ export function createAgentsRouter() {
         agent.manifest.input?.schema ?? { type: "object" as const, properties: {} },
       );
 
-      // A field the organization locks has the organization's value in every space: a space
-      // value for it would be ignored, so it is refused rather than stored and misread. Locking
-      // it again here is harmless.
-      const { org } = await getSpacePackageSettings(scope, agent.id);
+      // The refusal protects a caller SETTING a value the organization's lock would ignore.
+      // A value the space already stores unchanged is dormant, not set: it passes and is kept.
+      const { org, own } = await getSpacePackageSettings(scope, agent.id);
       for (const field of org.locked) {
-        if (Object.hasOwn(body.values, field))
-          throw lockedFieldError(
-            field,
-            "space input settings",
-            `values.${field}`,
-            `Field '${field}' is locked by the organization and its value cannot be set here — remove it from the space input settings.`,
-          );
+        if (!Object.hasOwn(body.values, field)) continue;
+        if (
+          Object.hasOwn(own.values, field) &&
+          Bun.deepEquals(own.values[field], body.values[field])
+        )
+          continue;
+        throw lockedFieldError(
+          field,
+          "space input settings",
+          `values.${field}`,
+          `Field '${field}' is locked by the organization and its value cannot be set here — remove it from the space input settings.`,
+        );
       }
 
       // Judged against what the space will resolve to: the organization's values count too.
