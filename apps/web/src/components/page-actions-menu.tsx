@@ -3,14 +3,15 @@
 import { Children, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@appstrate/ui/components/dropdown-menu";
-import { TOOLBAR_ACTION } from "../lib/toolbar-button";
+import { cn } from "@appstrate/ui/cn";
+import { TOOLBAR_ACTION, TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../lib/toolbar-button";
 import { MenuActionItem } from "./menu-action";
 import { HeaderActionButton } from "./header-action-button";
 import { DisabledReasonTooltip } from "./disabled-reason-tooltip";
@@ -23,7 +24,8 @@ import { replacingNavigation, type MenuAction } from "../lib/menu-action";
  * carrying the rest — `actions` first, then any `children` (an entry `MenuAction`
  * cannot say). A menu with nothing left to offer draws no trigger. `disabled` keeps
  * the trigger where it always is when the caller may not act (wrap it in a
- * `DisabledReasonTooltip`); `contentClassName` widens the menu.
+ * `DisabledReasonTooltip`); `contentClassName` widens the menu. On a phone both shrink to
+ * their icon (« … » for the trigger), the words kept as their accessible names.
  */
 export function PageActionsMenu({
   primary,
@@ -51,12 +53,13 @@ export function PageActionsMenu({
       type="button"
       variant="outline"
       size="sm"
-      className={TOOLBAR_ACTION}
+      className={cn(TOOLBAR_ACTION, TOOLBAR_PHONE_ICON)}
       disabled={disabled}
       data-page-actions-trigger
     >
-      {t("pageActions.label")}
-      <ChevronDown />
+      <MoreHorizontal className="sm:hidden" />
+      <span className={TOOLBAR_PHONE_LABEL}>{t("pageActions.label")}</span>
+      <ChevronDown className="max-sm:hidden" />
     </Button>
   );
   const menu = disabled ? (
@@ -100,14 +103,14 @@ function PageActionButton({ action, filled = false }: { action: MenuAction; fill
   const body = (
     <>
       <Icon />
-      {action.label}
+      <span className={TOOLBAR_PHONE_LABEL}>{action.label}</span>
     </>
   );
 
   if (disabled) {
     return (
       <DisabledReasonTooltip reason={action.reason}>
-        <HeaderActionButton primary={filled} disabled {...marks}>
+        <HeaderActionButton primary={filled} className={TOOLBAR_PHONE_ICON} disabled {...marks}>
           {body}
         </HeaderActionButton>
       </DisabledReasonTooltip>
@@ -116,7 +119,7 @@ function PageActionButton({ action, filled = false }: { action: MenuAction; fill
   if (action.inSpaces) {
     return (
       <SpaceChoiceDropdown choice={action.inSpaces}>
-        <HeaderActionButton primary={filled} {...marks}>
+        <HeaderActionButton primary={filled} className={TOOLBAR_PHONE_ICON} {...marks}>
           {body}
         </HeaderActionButton>
       </SpaceChoiceDropdown>
@@ -131,6 +134,7 @@ function PageActionButton({ action, filled = false }: { action: MenuAction; fill
   return (
     <HeaderActionButton
       primary={filled}
+      className={TOOLBAR_PHONE_ICON}
       render={link}
       onClick={link ? undefined : action.onSelect}
       {...marks}

@@ -11,7 +11,7 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 
 describe("PageActionsMenu", () => {
-  it("keeps one labelled trigger at every width instead of rendering deeds directly", () => {
+  it("keeps one trigger, named Actions at every width, instead of rendering deeds directly", () => {
     const html = render(
       <PageActionsMenu>
         <DropdownMenuItem data-page-action="create">Create</DropdownMenuItem>
@@ -82,5 +82,18 @@ describe("PageActionsMenu", () => {
     expect(render(<PageActionsMenu primary={deed} />)).toContain("bg-card");
     expect(render(<PageActionsMenu primary={deed} />)).not.toContain("bg-primary");
     expect(render(<PageActionsMenu primary={deed} filled />)).toContain("bg-primary");
+  });
+
+  it("shrinks the primary deed and the trigger to their icon on a phone, keeping their names", () => {
+    const html = render(
+      <PageActionsMenu
+        primary={{ id: "catalogue", label: "Catalogue", icon: LibraryBig, to: "/catalogue" }}
+        actions={[{ id: "create", label: "Créer", icon: Plus, onSelect: () => {} }]}
+      />,
+    );
+
+    expect(html.match(/max-sm:size-8/g)).toHaveLength(2);
+    expect(html).toContain('<span class="max-sm:sr-only">Catalogue</span>');
+    expect(html).toContain('<span class="max-sm:sr-only">Actions</span>');
   });
 });

@@ -1063,7 +1063,9 @@ movement uses `motion-reduce:animate-pulse`. No animation library.
 Every screen at 390 px: no horizontal page scroll, a grid has a single-column
 variant (`max-md:grid-cols-1`, `lg:grid-cols-…`; a card grid is `CardGrid`),
 header actions wrap (`PageHeader wrapActions`: the group of badges and buttons
-wraps under the title as a whole), the sidebar becomes a sheet, a panel overlay
+wraps under the title as a whole), a page's primary deed and its « Actions » trigger
+shrink to their icon below `sm` (« … » for the trigger; `TOOLBAR_PHONE_ICON` +
+`TOOLBAR_PHONE_LABEL`, the label kept as the accessible name) so the title row stays one line, the sidebar becomes a sheet, a panel overlay
 covers the page (`OverlayFrame` goes full screen below `sm`), and below `md` its
 rail is not drawn: settings shows the list of sections as a scope's index, each
 page leading back to it from the band (« ‹ Paramètres »), and the catalogue puts

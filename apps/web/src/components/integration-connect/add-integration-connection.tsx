@@ -27,6 +27,7 @@ import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { connectPopupInput, scopeChoiceFor } from "../integration-detail/connect-scope-choice";
 import { ConnectScopesModal } from "../integration-detail/connect-scopes-dialog";
 import { CONNECT_SCOPES_COMPANIONS, CONNECT_SCOPES_PARAM } from "../../lib/connect-request-params";
+import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-button";
 
 type AddProps = {
   packageId: string;
@@ -126,7 +127,7 @@ export function AddIntegrationConnection(props: AddProps) {
   );
 }
 
-/** The add action's button in every state: a deed of the detail header (`HeaderActionButton`). */
+/** The add action's button in every state: a deed of the detail header (`HeaderActionButton`), its icon alone on a phone. */
 function AddConnectionButton({
   icon,
   label,
@@ -138,10 +139,10 @@ function AddConnectionButton({
   chevron?: boolean;
 }) {
   return (
-    <HeaderActionButton {...props}>
+    <HeaderActionButton className={TOOLBAR_PHONE_ICON} {...props}>
       {icon}
-      {label}
-      {chevron && <ChevronDown />}
+      <span className={TOOLBAR_PHONE_LABEL}>{label}</span>
+      {chevron && <ChevronDown className="max-sm:hidden" />}
     </HeaderActionButton>
   );
 }
