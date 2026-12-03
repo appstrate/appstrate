@@ -41,6 +41,9 @@ type RawIntegrationDetail =
 export type IntegrationDetailWire = Omit<RawIntegrationDetail, "manifest"> & {
   manifest: IntegrationManifestView;
 };
+/** The client a connect uses by default at a tier; `inherited` when a space follows the org's. */
+export type IntegrationClientDefault =
+  paths["/api/integrations/{packageId}/auths/{authKey}/clients"]["get"]["responses"]["200"]["content"]["application/json"]["default"];
 /** One OAuth client offered for an integration auth: an org or space client, own credentials or an adopted platform client. Secrets never present. */
 export type IntegrationClient = NonNullable<
   paths["/api/integrations/{packageId}/auths/{authKey}/clients"]["get"]["responses"]["200"]["content"]["application/json"]["data"]
@@ -520,8 +523,10 @@ type CreateOAuthClientBody =
   paths["/api/integrations/{packageId}/auths/{authKey}/oauth-clients"]["post"]["requestBody"]["content"]["application/json"];
 type UpdateOAuthClientBody =
   paths["/api/integrations/{packageId}/oauth-clients/{clientId}"]["patch"]["requestBody"]["content"]["application/json"];
-type SetDefaultClientBody =
+type SetSpaceDefaultClientBody =
   paths["/api/integrations/{packageId}/auths/{authKey}/default-client"]["put"]["requestBody"]["content"]["application/json"];
+type SetOrgDefaultClientBody =
+  paths["/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client"]["put"]["requestBody"]["content"]["application/json"];
 
 /** Refreshes both lists (an org change re-badges the space list). No toast when the table already shows the effect. */
 function useClientMutationSuccess() {
@@ -531,7 +536,14 @@ function useClientMutationSuccess() {
   };
 }
 
-/** A tier's own clients plus the org client the space inherits and uses. New connections always use the default. */
+/** A tier's clients, the one new connections use, and the org default a space inherits. */
+export interface IntegrationClientList {
+  clients: IntegrationClient[];
+  default: IntegrationClientDefault;
+  org_default_ref: string | null;
+}
+
+/** The space's own clients plus the org's usable in it; on the org tier, the org's. New connections use `default`. */
 export function useIntegrationClients(
   tier: IntegrationClientTier,
   packageId: string | undefined,
@@ -549,7 +561,11 @@ export function useIntegrationClients(
     { params: { path, header: spaceScope.header } },
     {
       enabled: tier === "space" && spaceScope.enabled && ready,
-      select: (envelope): IntegrationClient[] => envelope.data,
+      select: (envelope): IntegrationClientList => ({
+        clients: envelope.data,
+        default: envelope.default,
+        org_default_ref: envelope.org_default_ref,
+      }),
     },
   );
   const org = $api.useQuery(
@@ -558,7 +574,11 @@ export function useIntegrationClients(
     { params: { path: orgPath, header: orgScope.header } },
     {
       enabled: tier === "org" && orgScope.enabled && ready,
-      select: (envelope): IntegrationClient[] => envelope.data,
+      select: (envelope): IntegrationClientList => ({
+        clients: envelope.data,
+        default: envelope.default,
+        org_default_ref: envelope.org_default_ref,
+      }),
     },
   );
   return tier === "space" ? space : org;
@@ -606,21 +626,30 @@ export function useUpdateIntegrationOAuthClient(tier: IntegrationClientTier) {
   });
 }
 
-/** Choose the tier's default OAuth client for new connections; existing ones keep the client that minted them. */
-export function useSetDefaultIntegrationClient(tier: IntegrationClientTier) {
+/** Choose the space's default OAuth client for new connections, or `null` to inherit the organization's; existing connections keep the client that minted them. */
+export function useSetSpaceDefaultIntegrationClient() {
   const onSuccess = useClientMutationSuccess();
   return useMutation({
-    mutationFn: async (vars: { params: AuthPath; body: SetDefaultClientBody }) => {
-      const { data } =
-        tier === "space"
-          ? await client.PUT("/api/integrations/{packageId}/auths/{authKey}/default-client", vars)
-          : await client.PUT(
-              "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client",
-              {
-                params: { path: orgAuthPath(vars.params.path) },
-                body: vars.body,
-              },
-            );
+    mutationFn: async (vars: { params: AuthPath; body: SetSpaceDefaultClientBody }) => {
+      const { data } = await client.PUT(
+        "/api/integrations/{packageId}/auths/{authKey}/default-client",
+        vars,
+      );
+      return data;
+    },
+    onSuccess,
+  });
+}
+
+/** Choose the organization's default OAuth client, which every space that chose none inherits. */
+export function useSetOrgDefaultIntegrationClient() {
+  const onSuccess = useClientMutationSuccess();
+  return useMutation({
+    mutationFn: async (vars: { params: AuthPath; body: SetOrgDefaultClientBody }) => {
+      const { data } = await client.PUT(
+        "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client",
+        { params: { path: orgAuthPath(vars.params.path) }, body: vars.body },
+      );
       return data;
     },
     onSuccess,

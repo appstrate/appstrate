@@ -2,13 +2,17 @@
 
 /**
  * One table for an auth's OAuth clients, merged from the two API lists. A new connection uses the
- * space's flagged client, else the org's (`pickDefault`); an adopted platform client is a client of
- * one of those two levels. The SPACE list holds the space's clients plus the inherited one in use;
- * the ORG list the org's; each marks its tier's default. Shown separately the two repeat each other
- * under two "default" columns that mean different things.
+ * space's choice, else the org default; an adopted platform client is a client of one of those two
+ * levels. The SPACE list holds the space's clients plus the org's usable in it, `is_default` marking
+ * the effective default; the ORG list the org's, `is_default` marking the org default and
+ * `default_in_space_ids` the spaces that chose each. Shown separately the two repeat each other.
  */
 
-import type { IntegrationClient } from "../hooks/use-integrations";
+import type {
+  IntegrationClient,
+  IntegrationClientDefault,
+  IntegrationClientList,
+} from "../hooks/use-integrations";
 
 /** The two routes own the same published edit-modal parameter; only an integration scopes its value by auth. */
 export const EDIT_OAUTH_CLIENT_PARAM = "editOauthClient";
@@ -29,8 +33,12 @@ export type ClientLevel = IntegrationClient["source"];
 export interface ClientRow {
   client: IntegrationClient;
   level: ClientLevel;
-  usedHere: boolean;
+  /** The working space chose it itself. */
+  spaceChoice: boolean;
+  /** It is the organization default (read from the org list, else from what the space inherits). */
   orgDefault: boolean;
+  /** The spaces that chose it, as the org list reads them; empty when the caller cannot read it. */
+  defaultSpaceIds: readonly string[];
   /** The space may choose it. */
   inSpaceList: boolean;
   /** An org admin may choose it. */
@@ -51,14 +59,20 @@ export interface ClientRow {
 export function mergeClientTiers(
   spaceClients: readonly IntegrationClient[],
   orgClients: readonly IntegrationClient[] | undefined,
+  defaults: Pick<IntegrationClientList, "default" | "org_default_ref"> = {
+    default: null,
+    org_default_ref: null,
+  },
 ): ClientRow[] {
+  const inherited = defaults.default?.inherited === true;
   const rows = new Map<string, ClientRow>();
   for (const client of spaceClients) {
     rows.set(client.client_ref, {
       client,
       level: client.source,
-      usedHere: client.is_default,
-      orgDefault: false,
+      spaceChoice: client.is_default && !inherited,
+      orgDefault: client.client_ref === defaults.org_default_ref,
+      defaultSpaceIds: [],
       inSpaceList: true,
       inOrgList: false,
       connectionCount: client.connection_count,
@@ -69,13 +83,15 @@ export function mergeClientTiers(
     if (row) {
       row.inOrgList = true;
       row.orgDefault = client.is_default;
+      row.defaultSpaceIds = client.default_in_space_ids ?? [];
       row.connectionCount = client.connection_count;
     } else {
       rows.set(client.client_ref, {
         client,
         level: client.source,
-        usedHere: false,
+        spaceChoice: false,
         orgDefault: client.is_default,
+        defaultSpaceIds: client.default_in_space_ids ?? [],
         inSpaceList: false,
         inOrgList: true,
         connectionCount: client.connection_count,
@@ -88,6 +104,73 @@ export function mergeClientTiers(
   return [...rows.values()].sort(
     (a, b) => position.get(a.client.client_ref)! - position.get(b.client.client_ref)!,
   );
+}
+
+export type DefaultBadge = { kind: "org" } | { kind: "space"; spaceId: string; working: boolean };
+
+/**
+ * Where a client is the default: « Organisation » when it is the org default, then each space that
+ * chose it, the working space first. Without the org list only the working space's own choice and
+ * the org default it inherits are known.
+ */
+export function defaultBadges(row: ClientRow, workingSpaceId: string | null): DefaultBadge[] {
+  const chosen = new Set(row.defaultSpaceIds);
+  if (row.spaceChoice && workingSpaceId) chosen.add(workingSpaceId);
+  const spaceIds = [...chosen].sort(
+    (a, b) => Number(b === workingSpaceId) - Number(a === workingSpaceId),
+  );
+  return [
+    ...(row.orgDefault ? [{ kind: "org" } as const] : []),
+    ...spaceIds.map((spaceId) => ({
+      kind: "space" as const,
+      spaceId,
+      working: spaceId === workingSpaceId,
+    })),
+  ];
+}
+
+/** A client a default may be: registered by hand or adopted from the platform, and still served. */
+function mayBeDefault({ client }: ClientRow): boolean {
+  return !client.auto_provisioned && client.available;
+}
+
+export interface DefaultClientChoice {
+  clientRef: string;
+  name: string;
+  level: ClientLevel;
+}
+
+function choiceOf({ client, level }: ClientRow): DefaultClientChoice {
+  return { clientRef: client.client_ref, name: clientDisplayName(client), level };
+}
+
+/** The clients the working space may choose as its default: every usable one, in table order. */
+export function spaceDefaultChoices(rows: readonly ClientRow[]): DefaultClientChoice[] {
+  return rows.filter((row) => row.inSpaceList && mayBeDefault(row)).map(choiceOf);
+}
+
+/** The clients the organization may choose as its default, in table order. */
+export function orgDefaultChoices(rows: readonly ClientRow[]): DefaultClientChoice[] {
+  return rows.filter((row) => row.inOrgList && mayBeDefault(row)).map(choiceOf);
+}
+
+/** The value of the space field's « inherit » option; never sent, see {@link spaceDefaultBody}. */
+export const INHERIT_ORG_DEFAULT = "__inherit__";
+
+/** The space field's value: its own choice, else « inherit ». */
+export function spaceDefaultValue(spaceDefault: IntegrationClientDefault): string {
+  return spaceDefault && !spaceDefault.inherited ? spaceDefault.client_ref : INHERIT_ORG_DEFAULT;
+}
+
+/** The request body for the space field's value: « inherit » is `null`, never the sentinel. */
+export function spaceDefaultBody(value: string): { client_ref: string | null } {
+  return { client_ref: value === INHERIT_ORG_DEFAULT ? null : value };
+}
+
+/** The name the « inherit » option shows: the org default's, `null` when the org has none. */
+export function inheritedOrgDefaultName(rows: readonly ClientRow[]): string | null {
+  const orgDefault = rows.find((row) => row.orgDefault);
+  return orgDefault ? clientDisplayName(orgDefault.client) : null;
 }
 
 /**

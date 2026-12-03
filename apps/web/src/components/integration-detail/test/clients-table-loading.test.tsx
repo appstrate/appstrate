@@ -3,8 +3,8 @@
 /**
  * While the clients load the list is empty only because nothing has answered:
  * the manual-register toggle (shown for an auto-provisioned auth with no client)
- * must wait, and the « client utilisé » line holds its place as a skeleton so
- * the table is not pushed down when it lands.
+ * must wait, and the default-client fields hold their place as a skeleton so
+ * the table is not pushed down when they land.
  */
 
 import { describe, expect, it, spyOn } from "bun:test";
@@ -58,7 +58,7 @@ function table({ loaded }: { loaded: boolean }): string {
       $api.queryOptions("get", "/api/integrations/{packageId}/auths/{authKey}/clients", {
         params: { path: { packageId: PACKAGE, authKey: "primary" }, header: HEADER },
       }).queryKey,
-      { object: "list", hasMore: false, data: [] },
+      { object: "list", hasMore: false, default: null, org_default_ref: null, data: [] },
     );
   const orgSpy = spyOn(orgStore, "getInitialState").mockReturnValue({
     ...orgStore.getInitialState(),
@@ -82,7 +82,7 @@ function table({ loaded }: { loaded: boolean }): string {
 }
 
 describe("ClientsTable while its clients load", () => {
-  it("holds the manual-register toggle back and reserves the in-use line", () => {
+  it("holds the manual-register toggle back and reserves the default fields", () => {
     const html = table({ loaded: false });
     expect(html).not.toContain("oauth-client-manual-toggle-primary");
     expect(html).toContain("animate-pulse");
