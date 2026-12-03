@@ -65,6 +65,61 @@ describe("buildAppConfig — closed-mode projection", () => {
 });
 
 /**
+ * A social sign-in button reaches the SPA only when its provider's client id
+ * AND secret are both set: one without the other would start a flow the
+ * provider refuses.
+ */
+describe("buildAppConfig — social sign-in flags", () => {
+  const SOCIAL_KEYS = [
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "GITHUB_CLIENT_ID",
+    "GITHUB_CLIENT_SECRET",
+    "MICROSOFT_CLIENT_ID",
+    "MICROSOFT_CLIENT_SECRET",
+  ] as const;
+  const saved: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    for (const k of SOCIAL_KEYS) {
+      saved[k] = process.env[k];
+      delete process.env[k];
+    }
+    _resetCacheForTesting();
+  });
+
+  afterEach(() => {
+    for (const k of SOCIAL_KEYS) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+    _resetCacheForTesting();
+  });
+
+  it("switches each provider on only when both of its variables are set", () => {
+    process.env.GOOGLE_CLIENT_ID = "google-id";
+    process.env.GOOGLE_CLIENT_SECRET = "google-secret";
+    process.env.GITHUB_CLIENT_ID = "github-id";
+    process.env.MICROSOFT_CLIENT_ID = "microsoft-id";
+    process.env.MICROSOFT_CLIENT_SECRET = "microsoft-secret";
+    _resetCacheForTesting();
+    const { features } = buildAppConfig();
+    expect(features.googleAuth).toBe(true);
+    expect(features.githubAuth).toBe(false);
+    expect(features.microsoftAuth).toBe(true);
+  });
+
+  it("switches every provider off when none is configured", () => {
+    const { features } = buildAppConfig();
+    expect([features.googleAuth, features.githubAuth, features.microsoftAuth]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+});
+
+/**
  * `trustedOrigins` is the SPA's post-login `?redirect=` allowlist. `APP_URL`'s
  * own origin is on it whether or not `TRUSTED_ORIGINS` is set — an absolute
  * redirect back to the platform itself must not be silently dropped.

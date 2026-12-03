@@ -6,21 +6,14 @@ import { useLocation } from "react-router-dom";
 import { Button } from "@appstrate/ui/components/button";
 import { useAuth } from "../hooks/use-auth";
 import { socialSignInRequest } from "../lib/social-auth";
-import { GitHubIcon, GoogleIcon } from "./icons";
-
-type SocialProvider = "github" | "google";
-
-const PROVIDERS: Record<SocialProvider, { icon: React.ComponentType; labelKey: string }> = {
-  github: { icon: GitHubIcon, labelKey: "login.continueGithub" },
-  google: { icon: GoogleIcon, labelKey: "login.continueGoogle" },
-};
+import { SOCIAL_PROVIDERS, type InstanceSocialProviderId } from "../lib/social-providers";
 
 export function SocialSignInButton({
   provider,
   callbackURL: callbackURLProp,
   disabled,
 }: {
-  provider: SocialProvider;
+  provider: InstanceSocialProviderId;
   callbackURL?: string;
   disabled?: boolean;
 }) {
@@ -29,7 +22,7 @@ export function SocialSignInButton({
   const location = useLocation();
   const [loading, setLoading] = useState(false);
 
-  const { icon: Icon, labelKey } = PROVIDERS[provider];
+  const { icon: Icon, continueKey } = SOCIAL_PROVIDERS.find((p) => p.id === provider)!;
 
   return (
     <Button
@@ -47,7 +40,7 @@ export function SocialSignInButton({
       }}
     >
       <Icon />
-      {t(labelKey)}
+      {t(continueKey)}
     </Button>
   );
 }

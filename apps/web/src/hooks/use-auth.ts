@@ -11,6 +11,7 @@ import type { SocialAuthRequest } from "../lib/social-auth";
 import { clearSession } from "../lib/clear-session";
 import { readSession, rememberSignedIn, sessionExpected } from "../lib/session-read";
 import { registerSessionCheck } from "../lib/stale-authority";
+import type { InstanceSocialProviderId } from "../lib/social-providers";
 import i18n from "../i18n";
 
 async function fetchProfile(): Promise<AuthProfile | null> {
@@ -191,14 +192,17 @@ export function useAuth() {
     if (result.error) throw toAuthError(result.error);
   }, []);
 
-  // Bodies built in `lib/social-auth-error.ts`: their `errorCallbackURL` brings most refusals back
+  // Bodies built in `lib/social-auth.ts`: their `errorCallbackURL` brings most refusals back
   // to the page that started the flow (see there for the ones that still end on Better Auth's page).
-  const signInWithSocial = useCallback(async (request: SocialAuthRequest<"google" | "github">) => {
-    rememberSignedIn(true);
-    await authClient.signIn.social(request);
-  }, []);
+  const signInWithSocial = useCallback(
+    async (request: SocialAuthRequest<InstanceSocialProviderId>) => {
+      rememberSignedIn(true);
+      await authClient.signIn.social(request);
+    },
+    [],
+  );
 
-  const linkSocial = useCallback(async (request: SocialAuthRequest<"google" | "github">) => {
+  const linkSocial = useCallback(async (request: SocialAuthRequest<InstanceSocialProviderId>) => {
     await authClient.linkSocial(request);
   }, []);
 

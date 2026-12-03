@@ -15,6 +15,7 @@ import { Mail } from "lucide-react";
 import { SocialSignInButton } from "./social-sign-in-button";
 import { SocialAuthErrorAlert } from "./social-auth-error-alert";
 import { useSocialAuthError } from "../hooks/use-social-auth-error";
+import { enabledSocialProviders } from "../lib/social-providers";
 import { EmailField, PasswordField } from "./auth-fields";
 import { AuthLink } from "./auth-message";
 import { LegalFooter } from "./legal-footer";
@@ -107,7 +108,8 @@ export function LoginForm({
   const resolvedHeader = header === undefined ? defaultHeader : header;
   const resolvedFooter = footer === undefined ? defaultFooter : footer;
 
-  const hasSocialAuth = features.googleAuth || features.githubAuth || features.smtp;
+  const socialProviders = enabledSocialProviders(features);
+  const hasSocialAuth = socialProviders.length > 0 || features.smtp;
 
   return (
     <div className={cn("flex flex-col gap-6", className)} {...props}>
@@ -155,12 +157,13 @@ export function LoginForm({
             </div>
             <div className="flex flex-col gap-2">
               <SocialAuthErrorAlert refusal={socialRefusal} size="sm" />
-              {features.googleAuth && (
-                <SocialSignInButton provider="google" callbackURL={callbackURL} />
-              )}
-              {features.githubAuth && (
-                <SocialSignInButton provider="github" callbackURL={callbackURL} />
-              )}
+              {socialProviders.map((provider) => (
+                <SocialSignInButton
+                  key={provider.id}
+                  provider={provider.id}
+                  callbackURL={callbackURL}
+                />
+              ))}
               {features.smtp && (
                 <Button
                   variant="outline"

@@ -16,7 +16,6 @@ import { FormItem } from "@/components/app-ui/form-item";
 import { useAuth } from "../../hooks/use-auth";
 import { useAppConfig } from "../../hooks/use-app-config";
 import { client } from "../../api/client";
-import { GoogleIcon, GitHubIcon } from "../../components/icons";
 import { NewPasswordFields } from "../../components/auth-fields";
 import { ReauthModal } from "../../components/reauth-modal";
 import { SocialAuthErrorAlert } from "../../components/social-auth-error-alert";
@@ -24,6 +23,7 @@ import { useSocialAuthError } from "../../hooks/use-social-auth-error";
 import { SessionNotFreshError } from "../../lib/auth-errors";
 import { availableReauthMethods } from "../../lib/reauth-methods";
 import { linkSocialRequest } from "../../lib/social-auth";
+import { enabledSocialProviders } from "../../lib/social-providers";
 import { errorMessage, toastError } from "../../lib/mutation-error";
 import { ApiError } from "../../api/errors";
 import { SettingsSkeleton } from "../../components/loading-skeletons";
@@ -76,38 +76,12 @@ function LinkedAccountsSection({
     }
   };
 
-  if (!features.googleAuth && !features.githubAuth) return null;
+  const socialProviders = enabledSocialProviders(features);
+  if (socialProviders.length === 0) return null;
 
-  const googleAccount = accounts?.find((a) => a.providerId === "google");
-  const githubAccount = accounts?.find((a) => a.providerId === "github");
   const credentialAccount = accounts?.find((a) => a.providerId === "credential");
   const totalAccounts = accounts?.length ?? 0;
   const canUnlink = totalAccounts > 1;
-
-  const socialProviders = [
-    ...(features.googleAuth
-      ? [
-          {
-            id: "google" as const,
-            name: "Google",
-            icon: GoogleIcon,
-            account: googleAccount,
-            linkKey: "preferences.linkGoogle" as const,
-          },
-        ]
-      : []),
-    ...(features.githubAuth
-      ? [
-          {
-            id: "github" as const,
-            name: "GitHub",
-            icon: GitHubIcon,
-            account: githubAccount,
-            linkKey: "preferences.linkGithub" as const,
-          },
-        ]
-      : []),
-  ];
 
   return (
     <div className="mb-6">
@@ -139,7 +113,7 @@ function LinkedAccountsSection({
           {socialProviders.map((provider) => {
             const Icon = provider.icon;
             // Bound to a local so the narrowing survives into the click handlers.
-            const account = provider.account;
+            const account = accounts.find((a) => a.providerId === provider.id);
             return account ? (
               <Card key={provider.id} className="flex items-center justify-between p-4">
                 <div className="flex items-center gap-3">
@@ -163,7 +137,7 @@ function LinkedAccountsSection({
                     })
                   }
                 >
-                  {t("preferences.unlinkGoogle")}
+                  {t("preferences.unlink")}
                 </PendingButton>
               </Card>
             ) : (
@@ -200,7 +174,7 @@ function LinkedAccountsSection({
         onClose={() => setConfirmUnlink(null)}
         title={t("preferences.unlinkConfirmTitle", { provider: confirmUnlink?.name ?? "" })}
         description={t("preferences.unlinkConfirm", { provider: confirmUnlink?.name ?? "" })}
-        confirmLabel={t("preferences.unlinkGoogle")}
+        confirmLabel={t("preferences.unlink")}
         isPending={unlinking !== false}
         onConfirm={() => {
           if (!confirmUnlink) return;
