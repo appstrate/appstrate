@@ -7,16 +7,37 @@ import type { ProviderRegistryEntry } from "../hooks/use-model-provider-credenti
 /** Picker value of the one "custom endpoint" row every `baseUrlOverridable` entry collapses into; picker-only. */
 export const CUSTOM_ENDPOINT_ID = "__custom_endpoint__";
 
-type ProviderPickerRow<T> =
-  { kind: "provider"; featured: boolean; entry: T } | { kind: "customEndpoint"; featured: false };
+/** How a service is connected: its own entry's mode and those of every entry that joins it. */
+export type ConnectModes = readonly ("api_key" | "oauth2")[];
 
-/** Pinned-endpoint entries, then one custom-endpoint row (in the "other" group) if any qualifies. */
+type ProviderPickerRow<T> =
+  | { kind: "provider"; featured: boolean; entry: T; modes: ConnectModes }
+  | { kind: "customEndpoint"; featured: false };
+
+/**
+ * One row per SERVICE, a configuration's provider (`config_provider_id` is its own id): an entry
+ * that only connects another provider's family (`claude-code` → `anthropic`) is a mode of that
+ * row, never a row of its own, since both make the same configuration. Pinned-endpoint services,
+ * then one custom-endpoint row (in the "other" group) if any qualifies.
+ */
 export function buildProviderPickerRows<
-  T extends { featured: boolean; baseUrlOverridable: boolean },
+  T extends {
+    providerId: string;
+    config_provider_id: string;
+    authMode: "api_key" | "oauth2";
+    featured: boolean;
+    baseUrlOverridable: boolean;
+  },
 >(entries: readonly T[]): ProviderPickerRow<T>[] {
   const rows: ProviderPickerRow<T>[] = entries
-    .filter((e) => !e.baseUrlOverridable)
-    .map((entry) => ({ kind: "provider", featured: entry.featured, entry }));
+    .filter((e) => !e.baseUrlOverridable && e.config_provider_id === e.providerId)
+    .map((entry) => {
+      const family = entries.filter((e) => e.config_provider_id === entry.providerId);
+      const modes = (["api_key", "oauth2"] as const).filter((mode) =>
+        family.some((e) => e.authMode === mode),
+      );
+      return { kind: "provider", featured: family.some((e) => e.featured), entry, modes };
+    });
   if (entries.some((e) => e.baseUrlOverridable)) {
     rows.push({ kind: "customEndpoint", featured: false });
   }

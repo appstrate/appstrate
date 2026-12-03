@@ -24,6 +24,7 @@ export type ProviderRegistryEntry = RawProviderRegistryEntry &
       | "defaultBaseUrl"
       | "baseUrlOverridable"
       | "authMode"
+      | "config_provider_id"
       | "featured"
       | "live_model_search"
       | "models"

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Which provider a credential is for. The overridable entries collapse into one
- * "custom endpoint" row (the "API type" question picks among them), so the
- * shown value is not always the `providerId` the form holds.
+ * Which service a configuration is for. A service is one row whatever the number of ways to
+ * connect it (`buildProviderPickerRows`): the row names them, and the connect step asks which.
+ * The overridable entries collapse into one "custom endpoint" row (the "API type" question picks
+ * among them), so the shown value is not always the `providerId` the form holds.
  */
 
 import { useTranslation } from "react-i18next";
@@ -60,9 +61,13 @@ export function ProviderPicker({
       <span className="flex items-center gap-2">
         {Icon && <Icon className="size-4" />}
         {row.entry.displayName}
-        {row.entry.authMode === "oauth2" && (
-          <span className="text-muted-foreground ml-1 text-[0.7rem] uppercase">
-            {t("credentials.oauth.badgeOauth")}
+        {row.modes.includes("oauth2") && (
+          <span className="text-muted-foreground ml-1 text-xs">
+            {t(
+              row.modes.includes("api_key")
+                ? "models.form.connectModes.both"
+                : "models.form.connectModes.subscription",
+            )}
           </span>
         )}
       </span>

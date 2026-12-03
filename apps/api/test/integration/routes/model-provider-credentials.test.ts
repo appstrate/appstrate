@@ -111,6 +111,23 @@ describe("Model Provider Keys API", () => {
       expect(searched).toEqual(["openrouter"]);
     });
 
+    it("names the configuration each entry's family is stored under", async () => {
+      // A way to connect a family (its catalog is another provider's) joins that provider's configuration.
+      registerPublicListingProvider();
+      const res = await app.request(
+        "/api/model-provider-credentials/registry?fields=config_provider_id",
+        { headers: authHeaders(ctx) },
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        data: { providerId: string; config_provider_id: string }[];
+      };
+      const byId = new Map(body.data.map((p) => [p.providerId, p.config_provider_id]));
+      expect(byId.get("openai")).toBe("openai");
+      expect(byId.get("opencode-go")).toBe("opencode-go");
+      expect(byId.get(PUBLIC_LISTING_PROVIDER_ID)).toBe("opencode-go");
+    });
+
     it("serves null for a model the catalog leaves unpriced", async () => {
       const res = await app.request("/api/model-provider-credentials/registry", {
         headers: authHeaders(ctx),
