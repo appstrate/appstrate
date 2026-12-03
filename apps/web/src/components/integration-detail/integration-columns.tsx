@@ -93,6 +93,7 @@ export function useIntegrationClientColumns({
   canManageOrg,
   canDeleteOrgMachineClients,
   pendingClientRef,
+  lockedDefaultRef,
   onEdit,
   onPromote,
   onDelete,
@@ -103,6 +104,8 @@ export function useIntegrationClientColumns({
   canDeleteOrgMachineClients: boolean;
   /** The row with a write in flight — only that row shows pending. */
   pendingClientRef: string | null;
+  /** The org default while other org clients exist: the server refuses its deletion. */
+  lockedDefaultRef: string | null;
   onEdit: (row: ClientRow) => void;
   onPromote: (row: ClientRow) => void;
   onDelete: (row: ClientRow) => void;
@@ -123,6 +126,11 @@ export function useIntegrationClientColumns({
             <CellText title={name} className="min-w-0 text-sm">
               {name}
             </CellText>
+            {client.system_client_ref !== null && (
+              <Badge variant="secondary" className="shrink-0">
+                {t("integration.clients.platformBadge")}
+              </Badge>
+            )}
             {!client.available && (
               <>
                 <Badge
@@ -142,22 +150,13 @@ export function useIntegrationClientColumns({
     {
       id: "level",
       header: t("integration.clients.col.level"),
-      width: 160,
-      cell: (row) => (
-        <span className="flex items-center gap-2">
-          <CellText>{t(clientLevelKey(row))}</CellText>
-          {row.client.system_client_ref !== null && (
-            <Badge variant="secondary" className="shrink-0">
-              {t("integration.clients.platformBadge")}
-            </Badge>
-          )}
-        </span>
-      ),
+      width: 130,
+      cell: (row) => <CellText>{t(clientLevelKey(row))}</CellText>,
     },
     {
       id: "defaultIn",
       header: t("integration.clients.col.defaultIn"),
-      width: 200,
+      width: 180,
       elastic: true,
       cell: (row) => (
         <DefaultInCell
@@ -169,7 +168,7 @@ export function useIntegrationClientColumns({
     {
       id: "connections",
       header: t("integration.clients.col.connections"),
-      width: 200,
+      width: 170,
       cell: (row) => <ConnectionsCell row={row} />,
     },
     rowActionsColumn((row) => {
@@ -204,6 +203,10 @@ export function useIntegrationClientColumns({
               icon: Trash2,
               onSelect: () => onDelete(row),
               disabled: pendingClientRef === client.client_ref,
+              reason:
+                lockedDefaultRef === client.client_ref
+                  ? t("integration.clients.orgDefault.deleteLocked")
+                  : undefined,
               destructive: true,
               hidden: !deletable,
               testId: `oauth-client-delete-${client.client_ref}`,

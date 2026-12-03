@@ -10,6 +10,7 @@ import {
   defaultBadges,
   inheritedOrgDefaultName,
   initialClientOrigin,
+  lockedOrgDefaultRef,
   orgDefaultChoices,
   spaceDefaultBody,
   spaceDefaultChoices,
@@ -260,6 +261,38 @@ it("addresses only the exact auth key when restoring a client editor URL", () =>
   expect(integrationClientModalRef("key:extended", value)).toBe("icl_1");
   expect(integrationClientModalRef("key", value)).toBeNull();
   expect(integrationClientModalRef("key", "key:icl_2")).toBe("icl_2");
+});
+
+describe("lockedOrgDefaultRef", () => {
+  const org = (refs: string[], def: string) =>
+    mergeClientTiers(
+      [],
+      refs.map((r) => client(r, "org", r === def)),
+      {
+        default: null,
+        org_default_ref: def,
+      },
+    );
+
+  it("locks the org default while another manual org client could replace it", () => {
+    expect(lockedOrgDefaultRef(org(["org_a", "org_b"], "org_a"))).toBe("org_a");
+  });
+
+  it("leaves the last org client deletable", () => {
+    expect(lockedOrgDefaultRef(org(["org_a"], "org_a"))).toBeNull();
+  });
+
+  it("locks nothing when the org list is not read", () => {
+    const rows = mergeClientTiers(
+      [client("org_a", "org", true), client("org_b", "org")],
+      undefined,
+      {
+        default: { client_ref: "org_a", inherited: true },
+        org_default_ref: "org_a",
+      },
+    );
+    expect(lockedOrgDefaultRef(rows)).toBeNull();
+  });
 });
 
 describe("clientDisplayName", () => {

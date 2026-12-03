@@ -153,6 +153,7 @@ function clientColumnCell(id: string): DataColumn<ClientRow>["cell"] {
       canManageOrg: true,
       canDeleteOrgMachineClients: true,
       pendingClientRef: null,
+      lockedDefaultRef: null,
       onEdit: () => {},
       onPromote: () => {},
       onDelete: () => {},
@@ -162,7 +163,6 @@ function clientColumnCell(id: string): DataColumn<ClientRow>["cell"] {
   render(<Probe />);
   return columns.find((column) => column.id === id)!.cell;
 }
-const levelCell = () => clientColumnCell("level");
 const clientCell = () => clientColumnCell("client");
 
 /** The row's action menu entries, by id, with whether each is offered. */
@@ -174,6 +174,7 @@ function offeredActions(
   function Probe(): ReactElement | null {
     columns = useIntegrationClientColumns({
       pendingClientRef: null,
+      lockedDefaultRef: null,
       onEdit: () => {},
       onPromote: () => {},
       onDelete: () => {},
@@ -209,10 +210,10 @@ describe("the actions of an auto-provisioned org client, for an org integrations
 describe("an adopted platform client", () => {
   const flags = { canManageOrg: true, canDeleteOrgMachineClients: true };
 
-  it("keeps its real level and is badged Platform", () => {
+  it("keeps its real level and is badged Platform next to its name", () => {
     const row = clientRow("space", false, ADOPTED);
     expect(clientLevelKey(row)).toBe("source.space");
-    expect(renderToStaticMarkup(<>{levelCell()(row)}</>)).toContain(
+    expect(renderToStaticMarkup(<>{clientCell()(row)}</>)).toContain(
       i18n.t("integration.clients.platformBadge", { ns: "settings" }),
     );
   });
@@ -227,7 +228,7 @@ describe("an adopted platform client", () => {
   });
 
   it("carries no Platform badge on a client with its own credentials", () => {
-    const html = renderToStaticMarkup(<>{levelCell()(clientRow("space"))}</>);
+    const html = renderToStaticMarkup(<>{clientCell()(clientRow("space"))}</>);
     expect(html).not.toContain(i18n.t("integration.clients.platformBadge", { ns: "settings" }));
   });
 });
@@ -264,7 +265,7 @@ describe("the default-in and connections columns", () => {
     await i18n.changeLanguage("fr");
     expect(render(<>{clientColumnCell("defaultIn")(orgRow)}</>)).toContain("Organisation");
     expect(render(<>{clientColumnCell("connections")(orgRow)}</>)).toContain(
-      "3 connexions dans l’organisation",
+      "3 dans l’organisation",
     );
   });
 
@@ -278,8 +279,6 @@ describe("the default-in and connections columns", () => {
   it("counts a space row in the working space", async () => {
     await i18n.changeLanguage("fr");
     const row = { ...clientRow("space"), connectionCount: 1 };
-    expect(render(<>{clientColumnCell("connections")(row)}</>)).toContain(
-      "1 connexion dans cet espace",
-    );
+    expect(render(<>{clientColumnCell("connections")(row)}</>)).toContain("1 dans cet espace");
   });
 });

@@ -257,3 +257,13 @@ export function oauthClientCreateBody(input: OAuthClientCreateInput) {
   };
   return input.publicClient ? common : { ...common, client_secret: input.clientSecret };
 }
+
+/**
+ * The org default the server refuses to delete (`default_client_in_use`): only while the org list
+ * is read and another manual org client could take its place.
+ */
+export function lockedOrgDefaultRef(rows: readonly ClientRow[]): string | null {
+  const org = rows.filter((row) => row.inOrgList && !row.client.auto_provisioned);
+  const current = org.find((row) => row.orgDefault);
+  return current && org.length > 1 ? current.client.client_ref : null;
+}
