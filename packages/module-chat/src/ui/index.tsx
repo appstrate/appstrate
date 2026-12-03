@@ -124,6 +124,7 @@ import { ComposerTools } from "./composer-tools.tsx";
 import { canPinSkills } from "../capabilities.ts";
 import { createChatAttachmentAdapter } from "./attachment-adapter.ts";
 import { shouldReconcileHistory } from "./history-reconcile.ts";
+import { createStreamRecovery } from "./stream-recovery.ts";
 import { publishLiveConversation, withdrawLiveConversation } from "./live-conversation.ts";
 import { sendWithDirectives } from "./directive-send.ts";
 import {
@@ -685,11 +686,19 @@ function ConversationInner({
     };
   }, [getTransport]);
 
+  // Recovery of a stream whose connection dropped mid-turn (`stream-recovery.ts`). Created
+  // before the transport and the chat that report to it; its actions are attached below.
+  const [recovery] = useState(() => createStreamRecovery());
+
   const turnTransport = useMemo(
     () =>
       createTurnTransport({
         getTransport,
         headers: buildHeaders,
+        onStream: (event) => {
+          if (event.trigger === "send") recovery.opened();
+          else recovery.reconnected(event.hasStream);
+        },
         // Read at request time, like the model above, for the same reason.
         body: ({ id: chatId, messages, body }) => {
           return turnBody({
@@ -704,7 +713,7 @@ function ConversationInner({
           });
         },
       }),
-    [buildHeaders, takeForTurn, getCreation, getTransport, getOffersContextAllSpaces],
+    [buildHeaders, takeForTurn, getCreation, getTransport, getOffersContextAllSpaces, recovery],
   );
 
   const chat = useChat({
@@ -735,7 +744,19 @@ function ConversationInner({
     throttle: 16,
     // The stored file each just-sent attachment became, so its chip opens before a reload.
     onData: recordUploadResolutions,
+    onFinish: ({ isDisconnect }) => recovery.finished({ isDisconnect }),
+    onError: () => recovery.failed(),
   });
+
+  // While a dropped stream is being recovered the turn is still running, for everything that
+  // reads this conversation: the thread shows no transport error, the queue holds its messages,
+  // the sidebar keeps its spinner.
+  const recovering = useSyncExternalStore(
+    recovery.subscribe,
+    recovery.getSnapshot,
+    recovery.getSnapshot,
+  );
+  const chatStatus = recovering ? "streaming" : chat.status;
 
   // History ↔ resume self-heal: the history GET and the resume GET are both
   // one-shot, so a turn that finalizes between them leaves this thread ending
@@ -748,7 +769,7 @@ function ConversationInner({
   // records the `updatedAt` each attempt ran at so a turn that ended without a
   // reply (server-side failure) costs one GET per server change, not a loop.
   const lastReconciledUpdatedAt = useRef<string | null>(null);
-  const { status: chatStatus, messages: chatMessages, setMessages } = chat;
+  const { messages: chatMessages, setMessages, resumeStream } = chat;
   useEffect(() => {
     if (
       !shouldReconcileHistory({
@@ -792,6 +813,37 @@ function ConversationInner({
     id,
   ]);
 
+  const getChatStatus = useLatest(chatStatus);
+  useEffect(() => {
+    recovery.attach({
+      resume: () => void resumeStream(),
+      // The turn ended during the cut: the server is the single writer, so what it stores
+      // replaces the partial reply — unless a turn is running again by the time it answers.
+      reconcile: () => {
+        if (!transport) return;
+        void queryClient
+          .fetchQuery({ ...sessionQuery(transport, id), staleTime: 0 })
+          .then((fetched) => {
+            const status = getChatStatus();
+            if (!fetched || status === "submitted" || status === "streaming") return;
+            setMessages(fetched.messages);
+          })
+          .catch(() => {
+            // Best-effort: a reload shows the same stored conversation.
+          });
+      },
+    });
+  }, [recovery, resumeStream, setMessages, queryClient, transport, id, getChatStatus]);
+  // A network coming back restarts a recovery that gave up offline; leaving stands it down.
+  useEffect(() => {
+    const onOnline = () => recovery.retry();
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      recovery.cancel();
+    };
+  }, [recovery]);
+
   // LOCAL-FIRST sidebar state for this conversation. The turn's lifecycle is
   // known right here (`chat.status`) — waiting for the server round-trip
   // (NOTIFY → SSE → refetch) leaves the spinner blind for seconds: the server
@@ -806,7 +858,7 @@ function ConversationInner({
   // `generating: true`, the fast generating refetch (use-sessions.ts) is
   // re-armed by that very value and corrects it within seconds. External-store
   // sync in an effect (no setState) — same pattern as the mark-read effect.
-  const generating = chat.status === "submitted" || chat.status === "streaming";
+  const generating = chatStatus === "submitted" || chatStatus === "streaming";
   // The host's context panel reads the conversation as this runtime holds it.
   useEffect(() => {
     publishLiveConversation(id, { messages: chatMessages, running: generating });
@@ -870,9 +922,15 @@ function ConversationInner({
   const [messageQueue] = useState(createMessageQueue);
   const stop = useCallback(() => {
     messageQueue.markStopped();
+    // A stop during a recovery ends it, and the dropped connection's error with it: the turn
+    // ends because the user said so.
+    if (recovery.getSnapshot()) {
+      recovery.cancel();
+      chat.clearError();
+    }
     if (transport) void stopSession(transport, id).catch(() => {});
     return chat.stop();
-  }, [chat, transport, id, messageQueue]);
+  }, [chat, transport, id, messageQueue, recovery]);
   // The agent a message names joins it as it is sent; its skills stay in the text, which the
   // turn reads them from.
   const { sendMessage } = chat;
@@ -881,8 +939,14 @@ function ConversationInner({
     [sendMessage],
   );
   const chatWithServerStop = useMemo(
-    () => ({ ...chat, stop, sendMessage: send }),
-    [chat, stop, send],
+    () => ({
+      ...chat,
+      stop,
+      sendMessage: send,
+      status: chatStatus,
+      ...(recovering && { error: undefined }),
+    }),
+    [chat, stop, send, chatStatus, recovering],
   );
 
   const runtime = useAISDKRuntime(chatWithServerStop, { adapters: { attachments } });

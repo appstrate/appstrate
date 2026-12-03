@@ -6,7 +6,7 @@
  * uploads, run reads) keep the host's working-space headers.
  */
 
-import { DefaultChatTransport, type UIMessage } from "ai";
+import { DefaultChatTransport, type UIMessage, type UIMessageChunk } from "ai";
 import type { ChatSkillSelection } from "../skills.ts";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { actsIn, type ChatTransport } from "./runtime-context.ts";
@@ -82,11 +82,16 @@ export function turnBody(args: {
  * so everything it sends is read at request time: the route (a conversation can mount before the
  * host's transport is ready), the headers and the body. Resume targets the per-session stream
  * endpoint (the chat id is the conversation id).
+ *
+ * `onStream` reports what the server answered, which the SDK's own callbacks do not tell apart: a
+ * send that opened the turn's stream, and a reconnect that found a stream to replay (`true`) or
+ * nothing generating (`false`). The stream recovery reads it (`stream-recovery.ts`).
  */
 export function createTurnTransport(read: {
   getTransport: () => ChatTransport | undefined;
   headers: () => Record<string, string>;
   body: (request: { id: string; messages: UIMessage[]; body: object | undefined }) => object;
+  onStream?: (event: { trigger: "send" } | { trigger: "reconnect"; hasStream: boolean }) => void;
 }): DefaultChatTransport<UIMessage> {
   // A turn needs the organization's route: without the host's transport there is nowhere to send it.
   const transport = (): ChatTransport => {
@@ -94,7 +99,23 @@ export function createTurnTransport(read: {
     if (!current) throw new Error("module-chat: a turn was sent before the host's transport");
     return current;
   };
-  return new DefaultChatTransport<UIMessage>({
+  class TurnTransport extends DefaultChatTransport<UIMessage> {
+    override async sendMessages(
+      options: Parameters<DefaultChatTransport<UIMessage>["sendMessages"]>[0],
+    ): Promise<ReadableStream<UIMessageChunk>> {
+      const stream = await super.sendMessages(options);
+      read.onStream?.({ trigger: "send" });
+      return stream;
+    }
+    override async reconnectToStream(
+      options: Parameters<DefaultChatTransport<UIMessage>["reconnectToStream"]>[0],
+    ): Promise<ReadableStream<UIMessageChunk> | null> {
+      const stream = await super.reconnectToStream(options);
+      read.onStream?.({ trigger: "reconnect", hasStream: stream !== null });
+      return stream;
+    }
+  }
+  return new TurnTransport({
     credentials: "include",
     headers: read.headers,
     prepareSendMessagesRequest: (request) => ({
