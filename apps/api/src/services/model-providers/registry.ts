@@ -57,12 +57,26 @@ const _byId = new Map<string, ModelProviderDefinition>();
  * family no registered provider stands for — see {@link assertOneConfigurationProviderPerFamily}.
  */
 export function registerModelProvider(def: ModelProviderDefinition): void {
-  addModelProvider(def);
-  assertOneConfigurationProviderPerFamily();
+  registerModelProviders([def]);
 }
 
-function addModelProvider(def: ModelProviderDefinition): void {
-  if (_byId.has(def.providerId)) {
+/**
+ * Bulk-register from a contribution array (e.g. `getModuleModelProviders()`). Each entry is
+ * checked on its own first, then the family rule over the registry plus the whole batch (a
+ * family's own provider may come after its members); nothing is registered unless all pass.
+ */
+export function registerModelProviders(defs: readonly ModelProviderDefinition[]): void {
+  const batch = new Set<string>();
+  for (const def of defs) {
+    assertRegistrable(def, batch);
+    batch.add(def.providerId);
+  }
+  assertOneConfigurationProviderPerFamily([..._byId.values(), ...defs]);
+  for (const def of defs) _byId.set(def.providerId, def);
+}
+
+function assertRegistrable(def: ModelProviderDefinition, batch: ReadonlySet<string>): void {
+  if (_byId.has(def.providerId) || batch.has(def.providerId)) {
     throw new Error(
       `Model provider ${JSON.stringify(def.providerId)} is already registered. ` +
         `Provider ids must be unique — the second definition would silently shadow the first.`,
@@ -73,7 +87,6 @@ function addModelProvider(def: ModelProviderDefinition): void {
   assertNotAliasClientShape(def);
   validateCatalogReferences(def);
   assertInferenceProbeable(def);
-  _byId.set(def.providerId, def);
 }
 
 /**
@@ -157,19 +170,14 @@ function validateCatalogReferences(def: ModelProviderDefinition): void {
   }
 }
 
-/**
- * Bulk-register from a contribution array (e.g. `getModuleModelProviders()`).
- * Each entry goes through `registerModelProvider()`.
- */
-export function registerModelProviders(defs: readonly ModelProviderDefinition[]): void {
-  for (const def of defs) addModelProvider(def);
-  // Once the batch is in: a family's own provider may come after its members.
-  assertOneConfigurationProviderPerFamily();
-}
-
 /** The catalog family a provider's models belong to (a wrapper serves its catalog provider's ids). */
 export function catalogFamilyOf(providerId: string): string {
-  return _byId.get(providerId)?.catalogProviderId ?? providerId;
+  const def = _byId.get(providerId);
+  return def ? familyOf(def) : providerId;
+}
+
+function familyOf(def: ModelProviderDefinition): string {
+  return def.catalogProviderId ?? def.providerId;
 }
 
 /**
@@ -178,19 +186,22 @@ export function catalogFamilyOf(providerId: string): string {
  * registered provider (`openai-codex`) has a single member: with two, each would store
  * configurations of its own that accept the other's connections.
  */
-function assertOneConfigurationProviderPerFamily(): void {
+function assertOneConfigurationProviderPerFamily(defs: readonly ModelProviderDefinition[]): void {
+  const registered = new Set(defs.map((def) => def.providerId));
   const members = new Map<string, string[]>();
-  for (const def of _byId.values()) {
-    const family = catalogFamilyOf(def.providerId);
-    if (_byId.has(family)) continue;
-    members.set(family, [...(members.get(family) ?? []), def.providerId]);
+  for (const def of defs) {
+    const family = familyOf(def);
+    if (registered.has(family)) continue;
+    const list = members.get(family) ?? [];
+    list.push(def.providerId);
+    members.set(family, list);
   }
   for (const [family, ids] of members) {
     if (ids.length > 1) {
       throw new Error(
         `Model providers ${ids.map((id) => JSON.stringify(id)).join(", ")} share the catalog ` +
           `family ${JSON.stringify(family)}, which is no registered provider: their ` +
-          `configurations could not tell apart. Register ${JSON.stringify(family)} itself, or ` +
+          `configurations could not be told apart. Register ${JSON.stringify(family)} itself, or ` +
           `give them distinct families.`,
       );
     }

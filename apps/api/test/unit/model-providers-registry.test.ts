@@ -90,6 +90,15 @@ describe("model-providers runtime registry", () => {
           fakeDef("sub-b", { catalogProviderId: "shared" }),
         ]),
       ).toThrow(/share the catalog family "shared"/);
+      // A refused batch registers nothing, not even its valid entries.
+      expect(listModelProviders()).toEqual([]);
+    });
+
+    it("refuses a duplicate inside one batch", () => {
+      expect(() => registerModelProviders([fakeDef("a"), fakeDef("a")])).toThrow(
+        /already registered/,
+      );
+      expect(listModelProviders()).toEqual([]);
     });
 
     it("accepts a family's members registered before the family's own provider", () => {
