@@ -5,8 +5,8 @@
  * endpoint this spec serves itself: an OpenAI-shaped listing (`GET <baseUrl>/models`, Bearer) and
  * an Anthropic-shaped one (`GET <baseUrl>/v1/models`, `x-api-key`). A new configuration detects
  * with the key its connect step just saved, or, that step left, a key typed for the one request;
- * a saved one with its own. The mock is a loopback
- * `node:http` server, which `playwright.config.ts` allows via `EGRESS_ALLOW_INTERNAL_HOSTS`.
+ * a saved one with its own. The mock is a loopback `node:http` server, which
+ * `playwright.config.ts` allows via `EGRESS_ALLOW_INTERNAL_HOSTS`.
  *
  * @tags @smoke
  */

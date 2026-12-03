@@ -27,6 +27,7 @@ import {
   listModels,
   modelChoiceDialog,
   modelRow,
+  skipConnect,
   tickOnly,
 } from "../../helpers/models.ts";
 import type { APIResponse, Locator, Page } from "@playwright/test";
@@ -100,8 +101,9 @@ test.describe("Catalogued model — UI", () => {
     apiClient,
   }) => {
     const { label } = await catalogEntry(apiClient);
-    // The catalog is free to read: the list is there with nothing to detect.
-    const dialog = await connectKey(page);
+    // The catalog is free to read: the list is there with no key to detect with.
+    await addConfiguration(page, PROVIDER);
+    const dialog = await skipConnect(page);
 
     await expect(modelRow(dialog, MODEL_ID)).toBeVisible();
     await expect(modelRow(dialog, OTHER_MODEL_ID)).toHaveCount(1);
@@ -132,7 +134,9 @@ test.describe("Catalogued model — UI", () => {
     expect(models.filter((m) => m.source !== "built-in")).toHaveLength(1);
   });
 
-  test("quits the whole flow when the connect step is cancelled", async ({ authedPage: page }) => {
+  test("quits the whole flow when the connect step is cancelled, closed or escaped", async ({
+    authedPage: page,
+  }) => {
     await addConfiguration(page, PROVIDER);
     const connect = connectDialog(page);
     await connect.getByRole("button", { name: "Annuler", exact: true }).click();
@@ -141,6 +145,19 @@ test.describe("Catalogued model — UI", () => {
     await expect(connect).toBeHidden();
     await expect(modelChoiceDialog(page)).toHaveCount(0);
     await expect(configRow(page, PROVIDER).getByText("À connecter", { exact: true })).toBeVisible();
+
+    // Escape ends the flow the same way.
+    await addConfiguration(page, PROVIDER);
+    await expect(connectDialog(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(connectDialog(page)).toBeHidden();
+    await expect(modelChoiceDialog(page)).toHaveCount(0);
+
+    // So does the corner close button.
+    await addConfiguration(page, PROVIDER);
+    await connectDialog(page).getByRole("button", { name: "Fermer", exact: true }).click();
+    await expect(connectDialog(page)).toBeHidden();
+    await expect(modelChoiceDialog(page)).toHaveCount(0);
   });
 
   test("renames a catalogued row without freezing its catalog values", async ({
