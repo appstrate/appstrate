@@ -10,7 +10,6 @@
  */
 
 import { useEffect, useId, useRef } from "react";
-import { ComposerPrimitive } from "@assistant-ui/react";
 import {
   BookOpenIcon,
   CpuIcon,
@@ -19,7 +18,7 @@ import {
   PaperclipIcon,
   SparklesIcon,
 } from "lucide-react";
-import { attachUnavailableKey } from "./attachment-adapter.ts";
+import { useComposerAttach } from "./composer-attach.ts";
 import {
   useComposerPanel,
   useOffersContextAllSpaces,
@@ -154,24 +153,22 @@ export function LimitLevel({ onPicked }: { onPicked: () => void }) {
 
 /** Attaching a file: it always goes to the caller's personal space, or the panel says why not. */
 function AttachRows({ onDone }: { onDone: () => void }) {
-  const { t, attachTarget } = useChatHost();
-  if ("spaceId" in attachTarget) {
-    return (
-      <ComposerPrimitive.AddAttachment asChild>
-        <SheetMenuRow onClick={onDone}>
-          <PaperclipIcon />
-          {t("composer.attach")}
-        </SheetMenuRow>
-      </ComposerPrimitive.AddAttachment>
-    );
-  }
+  const { t } = useChatHost();
+  const { pick, unavailable } = useComposerAttach();
   return (
     <>
-      <SheetMenuRow disabled>
+      <SheetMenuRow
+        disabled={!pick}
+        onClick={() => {
+          // The picker first, inside the tap; closing the panel cannot lose the file.
+          pick?.();
+          onDone();
+        }}
+      >
         <PaperclipIcon />
         {t("composer.attach")}
       </SheetMenuRow>
-      <Hint>{t(attachUnavailableKey(attachTarget.unavailable))}</Hint>
+      {unavailable && <Hint>{unavailable}</Hint>}
     </>
   );
 }
