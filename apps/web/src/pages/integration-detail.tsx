@@ -68,8 +68,8 @@ import { ConnectionRequestInvites } from "../components/integration-detail/conne
 import { ConnectionRequestsSection } from "../components/integration-detail/connection-requests-section";
 import { DefaultConnectionLine } from "../components/integration-detail/default-connection-section";
 import { IntegrationActivateButton } from "../components/integration-detail/integration-activate-button";
-import { ConfigurationSpace } from "../components/configuration-space";
-import { RoleLimitNotice } from "../components/role-limit-notice";
+import { SpaceSettingNotice } from "../components/configuration-space";
+import { ClientsTable } from "../components/integration-detail/clients-table";
 import { usePermissions, useHomeSpaceName } from "../hooks/use-permissions";
 import { toolSnapshot } from "../lib/integration-tool-snapshot";
 import { readIntegrationSource } from "../lib/package-manifest";
@@ -77,6 +77,7 @@ import { serverReadAvailability } from "../lib/integration-server-sync";
 import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
 import {
   INTEGRATION_DEFINITION_SECTIONS,
+  integrationSectionInOverview,
   isIntegrationSpaceSection,
   resolveIntegrationSettingsSection,
 } from "../lib/integration-settings-sections";
@@ -87,7 +88,6 @@ import { useIntegrationSpaceAction } from "../components/integration-detail/use-
 import { useSpacesFor } from "../hooks/use-space-action";
 import type { SpaceEntry } from "../hooks/use-space-entry";
 import { useOverviewMode } from "../hooks/use-overview-mode";
-import { useSpaceLabelOf } from "../hooks/use-spaces";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
 import {
   integrationSettingsHref,
@@ -156,7 +156,6 @@ export function IntegrationSettings({
   const { can } = usePermissions();
   const { on: overview } = useOverviewMode();
   const workingSpaceId = useCurrentSpaceId();
-  const workingSpace = useSpaceLabelOf()(workingSpaceId);
   const fromWorkingSpace = shownFromWorkingSpace(overview, workingSpaceId, spaceIds);
   const canConfigure = configureIn.offered;
   const { value: clientTarget, close: closeClient } = useUrlModal(EDIT_OAUTH_CLIENT_PARAM);
@@ -185,44 +184,33 @@ export function IntegrationSettings({
     });
   const serverRead = readAvailability(definition?.manifest ?? detail.manifest);
   const snapshot = toolSnapshot(detail, readAvailability(detail.manifest), published);
-  // The space this configuration is set in, and why its decisions may be out of reach.
-  const spaceBanner = (showSpace: boolean, spaceLine: boolean) => (
-    <>
-      {showSpace && (
-        <ConfigurationSpace
-          label={t("detail.configuration.spaceLabel", { ns: "agents" })}
-          choiceLabel={t("detail.configuration.spaceChoice", { ns: "agents" })}
-          spaceIds={spaceIds}
-          enter={configureIn}
-        />
-      )}
-      {spaceLine &&
-        (!detail.active ? (
-          <ActivationHint />
-        ) : (
-          overview &&
-          !can("integrations:configure") &&
-          workingSpace && (
-            <RoleLimitNotice>
-              {t("integration.config.roleLimitIn", { space: workingSpace })}
-            </RoleLimitNotice>
-          )
-        ))}
-    </>
+  // A space's decisions are taken only inside it: in « Tous les espaces », the way into one.
+  const enterSpace = (message: string) => (
+    <SpaceSettingNotice
+      enter={configureIn}
+      message={message}
+      choiceLabel={t("detail.configuration.spaceChoice", { ns: "agents" })}
+      noSpace={t("integration.config.pickSpaceHint")}
+    />
   );
-  // Only a remote integration lists tools a space can review. The review is one space's: it
-  // follows the sections set in a space (`isIntegrationSpaceSection`) in « Tous les espaces ».
-  // An author of the draft reads it too, to declare the listed tools.
-  // The decisions are the working space's; declaring is the integration's, whatever the space.
+  // Only a remote integration lists tools a space can review. The review is one space's: in
+  // « Tous les espaces » its place says where it is taken. An author of the draft reads it too,
+  // to declare the listed tools. The decisions are the working space's; declaring is the
+  // integration's, whatever the space.
   const spaceLine = canConfigure && fromWorkingSpace;
   const toolPolicy: ToolPolicyAccess | undefined =
     snapshot && (canConfigure || !!definition)
       ? {
           packageId,
-          review: spaceLine && detail.active && can("integrations:configure"),
+          review: !overview && spaceLine && detail.active && can("integrations:configure"),
           // The organization's decisions hold in every space, whichever one the page is read in.
           organization: spaceLine && can("org-integrations:configure"),
-          banner: spaceBanner(canConfigure && overview, spaceLine),
+          banner:
+            overview && canConfigure ? (
+              enterSpace(t("integrationTools.policy.reviewInSpace", { ns: "agents" }))
+            ) : spaceLine && !detail.active ? (
+              <ActivationHint />
+            ) : undefined,
         }
       : undefined;
   const resolve = (requested: string | null): IntegrationSettingsSection =>
@@ -335,16 +323,23 @@ export function IntegrationSettings({
             />
           </div>
         ) : isIntegrationSpaceSection(active) ? (
-          // In « Tous les espaces » the space it is set in comes first.
           <div className="p-6">
-            {spaceBanner(overview, fromWorkingSpace)}
-            {/* In the mode, the section is the working space's only when the line names it. */}
-            {fromWorkingSpace && detail.active && !(overview && !can("integrations:configure")) && (
+            <SettingsHeading
+              title={t(SPACE_SECTION_HEADINGS[active].title)}
+              description={t(SPACE_SECTION_HEADINGS[active].description)}
+            />
+            {integrationSectionInOverview(active, overview) === "enter" ? (
+              <div className="flex flex-col gap-8">
+                {enterSpace(t("detail.configuration.spaceOnly", { ns: "agents" }))}
+                {/* The organization's level holds in every space: it stays. */}
+                {active === "authentication" && (
+                  <OrganizationClients packageId={packageId} detail={detail} />
+                )}
+              </div>
+            ) : !detail.active ? (
+              <ActivationHint />
+            ) : (
               <>
-                <SettingsHeading
-                  title={t(SPACE_SECTION_HEADINGS[active].title)}
-                  description={t(SPACE_SECTION_HEADINGS[active].description)}
-                />
                 {active === "authentication" && (
                   <div className="flex flex-col gap-4">
                     <SetupGuideSteps steps={steps} />
@@ -403,6 +398,38 @@ export function IntegrationSettings({
       }}
     </SettingsRailView>
   );
+}
+
+/**
+ * In « Tous les espaces », what Authentification keeps: each OAuth auth's organization clients
+ * (`ClientsTable` keeps that level alone in the mode), for a reader who manages them. An auto-provisioned auth
+ * has no organization level.
+ */
+function OrganizationClients({
+  packageId,
+  detail,
+}: {
+  packageId: string;
+  detail: NonNullable<ReturnType<typeof useIntegrationDetail>["data"]>;
+}) {
+  const { can } = usePermissions();
+  if (!can("org-integrations:configure")) return null;
+  const auths = detail.auths.filter(
+    (status) =>
+      status.type === "oauth2" &&
+      !status.client_auto_provisioned &&
+      !!detail.manifest.auths?.[status.auth_key],
+  );
+  return auths.map((status) => (
+    <ClientsTable
+      key={status.auth_key}
+      packageId={packageId}
+      authKey={status.auth_key}
+      authDecl={detail.manifest.auths?.[status.auth_key]}
+      autoProvisioned={false}
+      systemClients={status.system_clients}
+    />
+  ));
 }
 
 // ─────────────────────────────────────────────

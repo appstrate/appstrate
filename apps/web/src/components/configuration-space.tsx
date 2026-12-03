@@ -2,11 +2,13 @@
 
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronsUpDown } from "lucide-react";
+import { ChevronsUpDown, Layers } from "lucide-react";
+import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { SpaceChoiceDropdown } from "./space-choice-menu";
 import { SpaceNameOf } from "./space-name";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
+import { useOverviewMode } from "../hooks/use-overview-mode";
 import type { SpaceEntry } from "../hooks/use-space-entry";
 import { spaceLabel } from "../lib/space-label";
 
@@ -78,5 +80,54 @@ export function ConfigurationSpace({
         </Button>
       )}
     </div>
+  );
+}
+
+/**
+ * A setting of one space, reached in « Tous les espaces »: it is shown and edited only inside a
+ * space, so in its place a note says so (`message`), with the way in: the menu of the spaces `enter` offers
+ * (`choiceLabel`, « Configurer dans… »), or « Configurer dans {space} » for the only one. Picking
+ * one enters it and leaves the mode, and the setting redraws there; none offered, `noSpace`.
+ */
+export function SpaceSettingNotice({
+  enter,
+  message,
+  choiceLabel,
+  noSpace,
+}: {
+  enter: SpaceEntry;
+  message: string;
+  choiceLabel: string;
+  noSpace: string;
+}) {
+  const { t } = useTranslation("agents");
+  const overview = useOverviewMode();
+  const leave = () => overview.choose(false);
+  const choice = enter.choose(choiceLabel, leave);
+  const target = !choice ? enter.target : undefined;
+  const action = choice ? (
+    <SpaceChoiceDropdown choice={choice}>
+      <Button type="button" variant="outline" size="sm" disabled={enter.entering}>
+        {choiceLabel}
+        <ChevronsUpDown className="text-muted-foreground" aria-hidden />
+      </Button>
+    </SpaceChoiceDropdown>
+  ) : target ? (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={enter.entering}
+      onClick={() => enter.run(leave)}
+    >
+      {t("detail.configuration.spaceChoiceIn", { space: spaceLabel(target, t) })}
+    </Button>
+  ) : undefined;
+  return (
+    <Alert role="note" icon={Layers} action={action} data-testid="space-setting-notice">
+      <AlertDescription className="text-muted-foreground">
+        {action ? message : noSpace}
+      </AlertDescription>
+    </Alert>
   );
 }

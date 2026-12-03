@@ -237,11 +237,15 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
    `IntegrationLogoStack` (`@appstrate/ui/components/integration-logo-stack`). Both are `TileStack`
    (`@appstrate/ui/components/tile-stack`), the one overlapping
-   stack: a new kind of stacked tile renders through it, never a stack of its own. A per-space
-   section or tab shown in the mode opens with the space it is read in (`ConfigurationSpace`,
-   `components/configuration-space.tsx`: the working space when the header names it,
-   « Configurer dans {space} » for the one other, the menu of several), entered through the
-   page's `useSpaceEntry`.
+   stack: a new kind of stacked tile renders through it, never a stack of its own. **A setting
+   that belongs to one space is shown and edited only inside that space**, never in « Tous les
+   espaces »: there its section keeps its heading and puts in place of its fields the note leading
+   into a space (`SpaceSettingNotice`, `components/configuration-space.tsx`: « Configurer dans
+   {space} » for the one space granting it, « Configurer dans… » as the menu of several), entered
+   through the page's `useSpaceEntry`; picking one enters it AND leaves the mode. What belongs to
+   the organization on the same page stays (an integration's organization OAuth clients:
+   `ClientsTable`, which keeps that level alone in the mode). A section the working space's role refuses but another
+   space opens still starts with the space it is read in (`ConfigurationSpace`, same file).
 3. **The band** between the header and the tabs, for a **present state that
    blocks and asks for an act** only: a model missing, an agent switched off
    here (`AgentInactiveAlert`), a schedule the platform disabled. An `Alert`
