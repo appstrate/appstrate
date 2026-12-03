@@ -36,6 +36,9 @@ import {
   schedules,
   spaceMembers,
   spaces,
+  connectionRequestRecipients,
+  connectionRequests,
+  integrationScopeSets,
 } from "@appstrate/db/schema";
 import { CURRENT_API_VERSION } from "../../../src/lib/api-versions.ts";
 import { getOrgSettings, provisionMember } from "../../../src/services/organizations.ts";
@@ -1237,8 +1240,10 @@ describe("Organizations API", () => {
         "id",
         "role",
         "space_assignments",
+        "status",
         "token",
       ]);
+      expect(body.status).toBe("pending");
 
       // Persisted
       await assertDbHas(
@@ -1305,6 +1310,101 @@ describe("Organizations API", () => {
           and(eq(organizationMembers.userId, member.id), eq(organizationMembers.orgId, ctx.orgId)),
         );
       expect(rows).toHaveLength(0);
+    });
+
+    it("drops the leaver's connection-request rows and the requests left with no recipient", async () => {
+      const ctx = await createTestContext({ orgSlug: "delreqorg" });
+      const leaver = await createTestUser({ email: "req-leaver@test.com" });
+      const other = await createTestUser({ email: "req-other@test.com" });
+      await addOrgMember(ctx.orgId, leaver.id, "member");
+      await addOrgMember(ctx.orgId, other.id, "member");
+      const pkg = await seedPackage({
+        orgId: ctx.orgId,
+        id: `@${ctx.org.slug}/gmail`,
+        type: "integration",
+        source: "local",
+      });
+      const [set] = await db
+        .insert(integrationScopeSets)
+        .values({
+          orgId: ctx.orgId,
+          packageId: pkg.id,
+          authKey: "google",
+          name: "Écriture",
+          scopes: ["write"],
+        })
+        .returning({ id: integrationScopeSets.id });
+      const insertRequest = async (recipients: string[]) => {
+        const [row] = await db
+          .insert(connectionRequests)
+          .values({
+            orgId: ctx.orgId,
+            spaceId: ctx.defaultSpaceId,
+            packageId: pkg.id,
+            authKey: "google",
+            scopeSetId: set!.id,
+          })
+          .returning({ id: connectionRequests.id });
+        await db
+          .insert(connectionRequestRecipients)
+          .values(recipients.map((userId) => ({ requestId: row!.id, userId })));
+        return row!.id;
+      };
+      await insertRequest([leaver.id]);
+      const shared = await insertRequest([leaver.id, other.id]);
+
+      // The same user is a recipient in a second organization: nothing there is touched.
+      const elsewhere = await createTestContext({ orgSlug: "delreqorg2" });
+      await addOrgMember(elsewhere.orgId, leaver.id, "member");
+      const elsewherePkg = await seedPackage({
+        orgId: elsewhere.orgId,
+        id: `@${elsewhere.org.slug}/gmail`,
+        type: "integration",
+        source: "local",
+      });
+      const [elsewhereSet] = await db
+        .insert(integrationScopeSets)
+        .values({
+          orgId: elsewhere.orgId,
+          packageId: elsewherePkg.id,
+          authKey: "google",
+          name: "Écriture",
+          scopes: ["write"],
+        })
+        .returning({ id: integrationScopeSets.id });
+      const [elsewhereRequest] = await db
+        .insert(connectionRequests)
+        .values({
+          orgId: elsewhere.orgId,
+          spaceId: elsewhere.defaultSpaceId,
+          packageId: elsewherePkg.id,
+          authKey: "google",
+          scopeSetId: elsewhereSet!.id,
+        })
+        .returning({ id: connectionRequests.id });
+      await db
+        .insert(connectionRequestRecipients)
+        .values({ requestId: elsewhereRequest!.id, userId: leaver.id });
+
+      const res = await app.request(`/api/orgs/${ctx.orgId}/members/${leaver.id}`, {
+        method: "DELETE",
+        headers: orgOnlyHeaders(ctx),
+      });
+      expect(res.status).toBe(204);
+
+      expect((await db.select().from(connectionRequests)).map((r) => r.id).sort()).toEqual(
+        [shared, elsewhereRequest!.id].sort(),
+      );
+      expect(
+        (await db.select().from(connectionRequestRecipients))
+          .map((r) => [r.requestId, r.userId])
+          .sort(),
+      ).toEqual(
+        [
+          [shared, other.id],
+          [elsewhereRequest!.id, leaver.id],
+        ].sort(),
+      );
     });
   });
 

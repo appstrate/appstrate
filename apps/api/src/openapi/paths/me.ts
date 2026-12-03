@@ -254,8 +254,9 @@ export const mePaths = {
         "first. Only a **verified** email lists any: without the invitation link, verification is " +
         "the proof that the caller reads the invited mailbox. Each item carries the `token` that " +
         "`POST /invite/{token}/accept` takes, so it answers a dashboard session only (any other " +
-        "credential: `403 dashboard_session_required`). **Does NOT require `X-Org-Id`**: the list " +
-        "belongs to the account and crosses organizations.",
+        "credential: `403 dashboard_session_required`), as does `POST " +
+        "/api/me/invitations/{token}/decline`, which turns one down. **Does NOT require " +
+        "`X-Org-Id`**: the list belongs to the account and crosses organizations.",
       responses: {
         "200": {
           description: "Pending invitations",
@@ -315,6 +316,79 @@ export const mePaths = {
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
+      },
+    },
+  },
+  "/api/me/invitations/{token}/decline": {
+    post: {
+      operationId: "declineMyInvitation",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Invitations"],
+      summary: "Decline a pending invitation addressed to the caller",
+      description:
+        "Turns down one of the invitations `GET /api/me/invitations` lists, by its `token`. The " +
+        "invitation becomes `declined`, a terminal state: its link no longer joins " +
+        "(`410 invitation_declined`) and its inviter sees it declined in the organization's " +
+        "invitations, from where the address can be invited again. Same rule as the listing: a " +
+        "dashboard session only (any other credential: `403 dashboard_session_required`), whose " +
+        "account holds the invited address, verified. **Does NOT require `X-Org-Id`**.",
+      parameters: [{ name: "token", in: "path", required: true, schema: { type: "string" } }],
+      responses: {
+        "204": {
+          description: "Declined",
+          headers: STD_RESPONSE_HEADERS,
+        },
+        "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": {
+          description:
+            "Not the dashboard's session (`dashboard_session_required`), an unverified address " +
+            "(`email_not_verified`), or an invitation sent to another address (`email_mismatch`)",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+              example: {
+                type: "about:blank",
+                title: "Email mismatch",
+                status: 403,
+                detail: "This invitation is for newuser@example.com",
+                code: "email_mismatch",
+                request_id: "req_stu901",
+              },
+            },
+          },
+        },
+        "404": {
+          description: "Invitation not found",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+              example: {
+                type: "about:blank",
+                title: "Not Found",
+                status: 404,
+                detail: "Invitation not found",
+                code: "invitation_not_found",
+                request_id: "req_mno345",
+              },
+            },
+          },
+        },
+        "410": {
+          description: "Invitation already accepted, cancelled, declined, or expired",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+              example: {
+                type: "about:blank",
+                title: "Gone",
+                status: 410,
+                detail: "Invitation already accepted",
+                code: "invitation_accepted",
+                request_id: "req_pqr678",
+              },
+            },
+          },
+        },
       },
     },
   },

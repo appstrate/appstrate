@@ -27,7 +27,7 @@ type DefaultConnectionDetail = Pick<IntegrationDetailWire, "auths" | "proxy_conn
 /**
  * One line under the Connexions table, for every reader: the account a call naming none uses in
  * this space (`proxy_connection`), or why there is none. A configurer gets the way to
- * Paramètres › Gestion des connexions (`editHref`), where the default and the exceptions are set.
+ * Paramètres › Règles de connexion (`editHref`), where the default and the exceptions are set.
  */
 export function DefaultConnectionLine({
   detail,

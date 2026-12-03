@@ -141,6 +141,26 @@ function buildAuth(spec: AuthSpec): Record<string, unknown> {
   return auth;
 }
 
+/** The `read`/`write`/`admin` scope catalog of the Gmail-like integration scope-set tests use. */
+export const GMAIL_SCOPE_CATALOG = [
+  { value: "read", label: "Read" },
+  { value: "write", label: "Write" },
+  { value: "admin", label: "Admin" },
+];
+
+/** A Google-like oauth2 auth requiring `read`, choosing from `scopeCatalog` (none: no closed set). */
+export function googleOAuthAuth(scopeCatalog?: typeof GMAIL_SCOPE_CATALOG): AuthSpec {
+  return {
+    type: "oauth2",
+    authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+    tokenEndpoint: "https://oauth2.googleapis.com/token",
+    requiredScopes: ["read"],
+    scopeCatalog,
+    authorizedUris: ["https://www.googleapis.com/**"],
+    delivery: httpHeaderDelivery({ name: "Authorization", prefix: "Bearer ", field: "x" }),
+  };
+}
+
 /** The inline `source.server` of a local integration, in builder terms. */
 export interface LocalServerSpec {
   type?: "node" | "python" | "binary" | "uv";

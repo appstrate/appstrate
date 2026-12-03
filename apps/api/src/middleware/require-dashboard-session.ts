@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Context, Next } from "hono";
+import type { MiddlewareHandler } from "hono";
 import type { AppEnv } from "../types/index.ts";
 import { ApiError } from "../lib/errors.ts";
 import { isInternalDispatch } from "../lib/internal-dispatch.ts";
@@ -13,7 +13,7 @@ import { isInternalDispatch } from "../lib/internal-dispatch.ts";
  * the platform with it in-process: that request carries the internal-dispatch marker and is
  * refused too (the routes are also kept out of the MCP catalog).
  */
-export async function requireDashboardSession(c: Context<AppEnv>, next: Next) {
+export const requireDashboardSession: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (c.get("authMethod") !== "session" || isInternalDispatch(c.req.raw.headers)) {
     throw new ApiError({
       status: 403,
@@ -23,4 +23,4 @@ export async function requireDashboardSession(c: Context<AppEnv>, next: Next) {
     });
   }
   return next();
-}
+};

@@ -93,8 +93,20 @@ const TOOL_POLICY_WRITE_PREFIXES = [
   "/api/org-integrations/{scope}/{name}/tool-policy/",
 ] as const;
 
-/** The invitations waiting for an account: their tokens join, and joining is a person's click on the dashboard. */
-const PENDING_INVITATIONS_PATH = "/api/me/invitations";
+/**
+ * The writes of a space's connection requests: a person's act on the dashboard, never an
+ * operation. Method and path, since the path's reads and `/decline` stay operations.
+ */
+const CONNECTION_REQUEST_WRITES: ReadonlySet<string> = new Set([
+  "POST /api/connection-requests",
+  "DELETE /api/connection-requests/{id}",
+]);
+
+/** The invitations waiting for an account and the door that declines one: answering them is a person's click on the dashboard. */
+const PENDING_INVITATIONS_PATHS: ReadonlySet<string> = new Set([
+  "/api/me/invitations",
+  "/api/me/invitations/{token}/decline",
+]);
 
 /** The served-skill routes of the package API, which `appstrate code sync` reads. */
 const SERVED_SKILLS_PATHS: ReadonlySet<string> = new Set([
@@ -114,12 +126,14 @@ const RUN_TOOLS_MCP_PATHS: ReadonlySet<string> = new Set(["/internal/mcp", "/api
  * already serves piecewise, and the credential proxy and its tool routes, which
  * `call_integration_tool` and the `integration_tool` kind of `search` and `describe`
  * alone reach (`integration-tools.ts`), and the writes of a space's or the organization's tool policy
- * and the listing of an account's pending invitations, which only the dashboard's own session
- * reaches (`requireDashboardSession` refuses them here regardless; kept out of the catalog for
+ * and the creation and cancellation of connection requests and the listing of an account's pending
+ * invitations and their decline, which only the dashboard's own session makes
+ * (`requireDashboardSession` refuses them here regardless; kept out of the catalog for
  * discoverability).
  */
-function isExcludedPath(pathTemplate: string): boolean {
+function isExcludedOperation(method: string, pathTemplate: string): boolean {
   return (
+    CONNECTION_REQUEST_WRITES.has(`${method} ${pathTemplate}`) ||
     pathTemplate.startsWith("/api/mcp/") ||
     RUN_TOOLS_MCP_PATHS.has(pathTemplate) ||
     SERVED_SKILLS_PATHS.has(pathTemplate) ||
@@ -129,7 +143,7 @@ function isExcludedPath(pathTemplate: string): boolean {
     pathTemplate === CREDENTIAL_PROXY_PATH ||
     pathTemplate === INTEGRATION_TOOLS_PATH ||
     pathTemplate === REMOTE_TOOLS_CALL_PATH ||
-    pathTemplate === PENDING_INVITATIONS_PATH ||
+    PENDING_INVITATIONS_PATHS.has(pathTemplate) ||
     TOOL_POLICY_WRITE_PREFIXES.some((prefix) => pathTemplate.startsWith(prefix))
   );
 }
@@ -186,7 +200,7 @@ function buildCatalog(source: PlatformOperations): OperationCatalog {
     requirement,
     spaceScope,
   } of source.operations) {
-    if (isExcludedPath(pathTemplate)) continue;
+    if (isExcludedOperation(method, pathTemplate)) continue;
     const operation = resolveOperationRefs(node, source.spec.components) as OperationNode;
     operations.set(operationId, {
       operationId,

@@ -9,9 +9,13 @@ import {
   agentScopes,
   connectPopupInput,
   initialSelection,
+  initialSelectionForRequest,
   isToolIncluded,
   missingScopes,
   scopeChoiceFor,
+  scopeSetSource,
+  scopeSetSourceId,
+  selectionFromScopes,
   tickedScopes,
   toggleScope,
   toggleSource,
@@ -282,5 +286,62 @@ describe("scope selection", () => {
     expect(isToolIncluded(START, tool)).toBe(false);
     expect(isToolIncluded(pick(START, WRITER), tool)).toBe(true);
     expect(isToolIncluded(toggleTool(pick(START, WRITER), tool), tool)).toBe(false);
+  });
+});
+
+describe("scopeSetSource", () => {
+  const set = {
+    id: "9f2c",
+    name: "Lecture seule",
+    // `openid` is baseline, `gmail.gone` left the catalog: neither can be ticked.
+    scopes: ["gmail.send", "openid", "gmail.gone", "gmail.compose"],
+  };
+
+  it("keeps the set's selectable scopes, in catalog order, under the set's id and name", () => {
+    expect(scopeSetSource(choice(), set)).toEqual({
+      id: scopeSetSourceId(set.id),
+      label: "Lecture seule",
+      scopes: ["gmail.compose", "gmail.send"],
+    });
+    expect(scopeSetSourceId(set.id)).toBe("set:9f2c");
+  });
+
+  it("is empty for a set whose scopes the dialog no longer offers", () => {
+    expect(scopeSetSource(choice(), { ...set, scopes: ["openid", "gmail.gone"] }).scopes).toEqual(
+      [],
+    );
+  });
+});
+
+describe("selectionFromScopes", () => {
+  it("ticks by hand the selectable scopes among those given, without any source", () => {
+    expect(selectionFromScopes(choice(), ["gmail.send", "openid", "gmail.gone"])).toEqual({
+      manual: ["gmail.send"],
+      dropped: [],
+      sources: [],
+    });
+  });
+});
+
+describe("initialSelectionForRequest", () => {
+  const target = {
+    authKey: "google",
+    manifest: { ...MANIFEST, default_tools: ["send_email"] } as IntegrationManifestView,
+    choice: choice(),
+    tools: [{ name: "send_email" }],
+  };
+  const set = { id: "9f2c", name: "Brouillons", scopes: ["gmail.compose", "openid"] };
+
+  it("adds the requested set to the default connection, its scopes ticked and attributed to it", () => {
+    const start = initialSelectionForRequest(target, set);
+    expect(start.sources.map((s) => s.id)).toEqual([
+      toolSourceId("send_email"),
+      scopeSetSourceId(set.id),
+    ]);
+    expect(tickedScopes(start).sort()).toEqual(["gmail.compose", "gmail.send"]);
+  });
+
+  it("is the plain default connection when the set is not there", () => {
+    expect(initialSelectionForRequest(target, undefined)).toEqual(initialSelection(target));
   });
 });

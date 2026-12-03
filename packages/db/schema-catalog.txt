@@ -98,6 +98,18 @@ column connection_calls.owner_type text
 column connection_calls.request_id text
 column connection_calls.run_id text
 column connection_calls.space_id text not null
+column connection_request_recipients.declined_at timestamp with time zone
+column connection_request_recipients.request_id uuid not null
+column connection_request_recipients.user_id text not null
+column connection_requests.auth_key text not null
+column connection_requests.created_at timestamp with time zone not null default now()
+column connection_requests.created_by text
+column connection_requests.id uuid not null default gen_random_uuid()
+column connection_requests.message text
+column connection_requests.org_id uuid not null
+column connection_requests.package_id text not null
+column connection_requests.scope_set_id uuid not null
+column connection_requests.space_id text not null
 column device_codes.attempts integer not null default 0
 column device_codes.client_id text
 column device_codes.device_code text not null
@@ -200,6 +212,16 @@ column integration_pins.package_id text not null
 column integration_pins.space_id text not null
 column integration_pins.updated_at timestamp with time zone not null default now()
 column integration_pins.user_id text
+column integration_scope_sets.auth_key text not null
+column integration_scope_sets.created_at timestamp with time zone not null default now()
+column integration_scope_sets.created_by text
+column integration_scope_sets.description text
+column integration_scope_sets.id uuid not null default gen_random_uuid()
+column integration_scope_sets.name text not null
+column integration_scope_sets.org_id uuid not null
+column integration_scope_sets.package_id text not null
+column integration_scope_sets.scopes text[] not null
+column integration_scope_sets.updated_at timestamp with time zone not null default now()
 column integration_tool_approvals.approved_at timestamp with time zone not null default now()
 column integration_tool_approvals.approved_by text
 column integration_tool_approvals.definition jsonb not null
@@ -793,6 +815,15 @@ constraint connection_calls connection_calls_no_connection_no_owner CHECK (((con
 constraint connection_calls connection_calls_one_context CHECK (((run_id IS NULL) OR (chat_session_id IS NULL)))
 constraint connection_calls connection_calls_owner_type_valid CHECK (((owner_type IS NULL) OR (owner_type = ANY (ARRAY['user'::text, 'end_user'::text]))))
 constraint connection_calls connection_calls_pkey PRIMARY KEY (id)
+constraint connection_request_recipients connection_request_recipients_request_fk FOREIGN KEY (request_id) REFERENCES connection_requests(id) ON DELETE CASCADE
+constraint connection_request_recipients connection_request_recipients_request_id_user_id_pk PRIMARY KEY (request_id, user_id)
+constraint connection_request_recipients connection_request_recipients_user_id_user_id_fk FOREIGN KEY (user_id) REFERENCES "user"(id) ON DELETE CASCADE
+constraint connection_requests connection_requests_created_by_user_id_fk FOREIGN KEY (created_by) REFERENCES "user"(id) ON DELETE SET NULL
+constraint connection_requests connection_requests_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint connection_requests connection_requests_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE CASCADE
+constraint connection_requests connection_requests_pkey PRIMARY KEY (id)
+constraint connection_requests connection_requests_scope_set_id_integration_scope_sets_id_fk FOREIGN KEY (scope_set_id) REFERENCES integration_scope_sets(id) ON DELETE CASCADE
+constraint connection_requests connection_requests_space_org_fk FOREIGN KEY (space_id, org_id) REFERENCES spaces(id, org_id) ON DELETE CASCADE
 constraint device_codes device_codes_client_id_oauth_clients_client_id_fk FOREIGN KEY (client_id) REFERENCES oauth_clients(client_id) ON DELETE CASCADE
 constraint device_codes device_codes_device_code_unique UNIQUE (device_code)
 constraint device_codes device_codes_pkey PRIMARY KEY (id)
@@ -856,6 +887,11 @@ constraint integration_pins integration_pins_package_id_packages_id_fk FOREIGN K
 constraint integration_pins integration_pins_pkey PRIMARY KEY (id)
 constraint integration_pins integration_pins_space_id_spaces_id_fk FOREIGN KEY (space_id) REFERENCES spaces(id) ON DELETE CASCADE
 constraint integration_pins integration_pins_user_id_user_id_fk FOREIGN KEY (user_id) REFERENCES "user"(id) ON DELETE CASCADE
+constraint integration_scope_sets integration_scope_sets_created_by_user_id_fk FOREIGN KEY (created_by) REFERENCES "user"(id) ON DELETE SET NULL
+constraint integration_scope_sets integration_scope_sets_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint integration_scope_sets integration_scope_sets_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE CASCADE
+constraint integration_scope_sets integration_scope_sets_pkey PRIMARY KEY (id)
+constraint integration_scope_sets uq_integration_scope_sets_name UNIQUE (org_id, package_id, auth_key, name)
 constraint integration_tool_approvals integration_tool_approvals_approved_by_user_id_fk FOREIGN KEY (approved_by) REFERENCES "user"(id) ON DELETE SET NULL
 constraint integration_tool_approvals integration_tool_approvals_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint integration_tool_approvals integration_tool_approvals_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE CASCADE
@@ -914,7 +950,7 @@ constraint notifications notifications_pkey PRIMARY KEY (id)
 constraint notifications notifications_recipient_type_valid CHECK ((recipient_type = ANY (ARRAY['user'::text, 'end_user'::text])))
 constraint notifications notifications_run_id_runs_id_fk FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
 constraint notifications notifications_space_id_spaces_id_fk FOREIGN KEY (space_id) REFERENCES spaces(id) ON DELETE CASCADE
-constraint notifications notifications_type_valid CHECK ((type = ANY (ARRAY['run_failed'::text, 'agent_message'::text, 'credential_needs_reconnection'::text, 'integration_tools_review'::text, 'connection_scopes_requested'::text]))) NOT VALID
+constraint notifications notifications_type_valid CHECK ((type = ANY (ARRAY['run_failed'::text, 'agent_message'::text, 'credential_needs_reconnection'::text, 'integration_tools_review'::text, 'connection_scopes_requested'::text, 'connection_requested'::text])))
 constraint oauth_access_tokens oauth_access_tokens_client_id_oauth_clients_client_id_fk FOREIGN KEY (client_id) REFERENCES oauth_clients(client_id) ON DELETE CASCADE
 constraint oauth_access_tokens oauth_access_tokens_pkey PRIMARY KEY (id)
 constraint oauth_access_tokens oauth_access_tokens_refresh_id_oauth_refresh_tokens_id_fk FOREIGN KEY (refresh_id) REFERENCES oauth_refresh_tokens(id) ON DELETE CASCADE
@@ -1103,7 +1139,7 @@ constraint webhooks webhooks_space_id_spaces_id_fk FOREIGN KEY (space_id) REFERE
 enum credential_source system,org,user
 enum file_purpose user_upload,agent_output
 enum inference_route proxy,sidecar
-enum invitation_status pending,accepted,expired,cancelled
+enum invitation_status pending,accepted,expired,cancelled,declined
 enum llm_usage_source proxy,runner
 enum org_role owner,admin,member,guest
 enum package_source local,system
@@ -1128,6 +1164,11 @@ index CREATE INDEX idx_connection_calls_chat_session_id ON public.connection_cal
 index CREATE INDEX idx_connection_calls_connection_id ON public.connection_calls USING btree (connection_id, id)
 index CREATE INDEX idx_connection_calls_run_id ON public.connection_calls USING btree (run_id, id) WHERE (run_id IS NOT NULL)
 index CREATE INDEX idx_connection_calls_space_id ON public.connection_calls USING btree (space_id, id)
+index CREATE INDEX idx_connection_request_recipients_user ON public.connection_request_recipients USING btree (user_id)
+index CREATE INDEX idx_connection_requests_created_by ON public.connection_requests USING btree (created_by) WHERE (created_by IS NOT NULL)
+index CREATE INDEX idx_connection_requests_list ON public.connection_requests USING btree (org_id, space_id, package_id)
+index CREATE INDEX idx_connection_requests_package ON public.connection_requests USING btree (package_id)
+index CREATE INDEX idx_connection_requests_scope_set ON public.connection_requests USING btree (scope_set_id)
 index CREATE INDEX idx_end_users_org_id ON public.end_users USING btree (org_id)
 index CREATE INDEX idx_end_users_space_id ON public.end_users USING btree (space_id)
 index CREATE INDEX idx_file_links_consumer_run ON public.file_links USING btree (consumer_run_id)
@@ -1151,6 +1192,8 @@ index CREATE INDEX idx_integration_oauth_clients_package ON public.integration_o
 index CREATE INDEX idx_integration_org_defaults_connection_ids ON public.integration_org_defaults USING gin (connection_ids)
 index CREATE INDEX idx_integration_pins_connection_ids ON public.integration_pins USING gin (connection_ids)
 index CREATE INDEX idx_integration_pins_user ON public.integration_pins USING btree (user_id) WHERE (user_id IS NOT NULL)
+index CREATE INDEX idx_integration_scope_sets_created_by ON public.integration_scope_sets USING btree (created_by) WHERE (created_by IS NOT NULL)
+index CREATE INDEX idx_integration_scope_sets_package ON public.integration_scope_sets USING btree (package_id)
 index CREATE INDEX idx_integration_tool_approvals_approved_by ON public.integration_tool_approvals USING btree (approved_by) WHERE (approved_by IS NOT NULL)
 index CREATE INDEX idx_integration_tool_approvals_package ON public.integration_tool_approvals USING btree (package_id)
 index CREATE INDEX idx_integration_tool_blocks_blocked_by ON public.integration_tool_blocks USING btree (blocked_by) WHERE (blocked_by IS NOT NULL)
@@ -1274,6 +1317,8 @@ index CREATE UNIQUE INDEX chat_sessions_pkey ON public.chat_sessions USING btree
 index CREATE UNIQUE INDEX cli_refresh_tokens_pkey ON public.cli_refresh_tokens USING btree (id)
 index CREATE UNIQUE INDEX cli_refresh_tokens_token_hash_unique ON public.cli_refresh_tokens USING btree (token_hash)
 index CREATE UNIQUE INDEX connection_calls_pkey ON public.connection_calls USING btree (id)
+index CREATE UNIQUE INDEX connection_request_recipients_request_id_user_id_pk ON public.connection_request_recipients USING btree (request_id, user_id)
+index CREATE UNIQUE INDEX connection_requests_pkey ON public.connection_requests USING btree (id)
 index CREATE UNIQUE INDEX device_codes_device_code_unique ON public.device_codes USING btree (device_code)
 index CREATE UNIQUE INDEX device_codes_pkey ON public.device_codes USING btree (id)
 index CREATE UNIQUE INDEX device_codes_user_code_unique ON public.device_codes USING btree (user_code)
@@ -1297,6 +1342,7 @@ index CREATE UNIQUE INDEX integration_connections_pkey ON public.integration_con
 index CREATE UNIQUE INDEX integration_oauth_clients_pkey ON public.integration_oauth_clients USING btree (id)
 index CREATE UNIQUE INDEX integration_org_defaults_pkey ON public.integration_org_defaults USING btree (id)
 index CREATE UNIQUE INDEX integration_pins_pkey ON public.integration_pins USING btree (id)
+index CREATE UNIQUE INDEX integration_scope_sets_pkey ON public.integration_scope_sets USING btree (id)
 index CREATE UNIQUE INDEX integration_tool_approvals_pkey ON public.integration_tool_approvals USING btree (id)
 index CREATE UNIQUE INDEX integration_tool_blocks_pkey ON public.integration_tool_blocks USING btree (id)
 index CREATE UNIQUE INDEX integration_tool_snapshots_pkey ON public.integration_tool_snapshots USING btree (id)
@@ -1358,12 +1404,14 @@ index CREATE UNIQUE INDEX uq_connection_calls_run_call ON public.connection_call
 index CREATE UNIQUE INDEX uq_files_id_org_id ON public.files USING btree (id, org_id)
 index CREATE UNIQUE INDEX uq_files_run_output_dedup ON public.files USING btree (run_id, sha256, name) WHERE (purpose = 'agent_output'::file_purpose)
 index CREATE UNIQUE INDEX uq_integration_conn_id_org_id ON public.integration_connections USING btree (id, org_id)
+index CREATE UNIQUE INDEX uq_integration_scope_sets_name ON public.integration_scope_sets USING btree (org_id, package_id, auth_key, name)
 index CREATE UNIQUE INDEX uq_integration_tool_approvals ON public.integration_tool_approvals USING btree (org_id, space_id, package_id, tool_name, fingerprint) NULLS NOT DISTINCT
 index CREATE UNIQUE INDEX uq_integration_tool_blocks ON public.integration_tool_blocks USING btree (org_id, space_id, package_id, tool_name) NULLS NOT DISTINCT
 index CREATE UNIQUE INDEX uq_integration_tool_snapshots_target ON public.integration_tool_snapshots USING btree (org_id, package_id, connection_id) NULLS NOT DISTINCT
 index CREATE UNIQUE INDEX uq_llm_usage_proxy_request_id ON public.llm_usage USING btree (request_id) WHERE ((source = 'proxy'::llm_usage_source) AND (request_id IS NOT NULL))
 index CREATE UNIQUE INDEX uq_llm_usage_runner_run_id ON public.llm_usage USING btree (run_id) WHERE ((source = 'runner'::llm_usage_source) AND (run_id IS NOT NULL))
 index CREATE UNIQUE INDEX uq_model_configs_id_org_id ON public.model_configs USING btree (id, org_id)
+index CREATE UNIQUE INDEX uq_notifications_connection_requested_unread ON public.notifications USING btree (recipient_type, recipient_id, ((payload ->> 'request_id'::text))) WHERE ((type = 'connection_requested'::text) AND (read_at IS NULL))
 index CREATE UNIQUE INDEX uq_notifications_run_recipient_type ON public.notifications USING btree (run_id, recipient_type, recipient_id, type) WHERE (run_id IS NOT NULL)
 index CREATE UNIQUE INDEX uq_notifications_scopes_requested_unread ON public.notifications USING btree (recipient_type, recipient_id, ((payload ->> 'connection_id'::text))) WHERE ((type = 'connection_scopes_requested'::text) AND (read_at IS NULL))
 index CREATE UNIQUE INDEX uq_notifications_tools_review_unread ON public.notifications USING btree (space_id, recipient_type, recipient_id, ((payload ->> 'packageId'::text))) WHERE ((type = 'integration_tools_review'::text) AND (read_at IS NULL))

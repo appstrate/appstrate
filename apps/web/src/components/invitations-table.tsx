@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Pending invitations, as a settings table.
+ * The organization's invitations, as a settings table: the pending ones, and
+ * the declined ones until they would have expired.
  *
  * The organization's Users page and a space's Members page show the SAME
  * object — one org invitation that may carry space roles — so they share this
@@ -13,8 +14,9 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import type { AssignableOrgRole } from "@appstrate/shared-types";
 import type { components } from "../api/client";
-import { useCancelInvitation, useOrg } from "../hooks/use-org";
+import { useCancelInvitation, useInviteMember, useOrg } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useSpaceLabelOf, useSpaces } from "../hooks/use-spaces";
 import { invitationUrl } from "../lib/invitation-url";
@@ -55,12 +57,30 @@ export function InvitationsTable({
     (invitation) =>
       !spaceId || invitation.space_assignments.some((assignment) => assignment.spaceId === spaceId),
   );
-  const editParam = useUrlModalTarget("invitation", canEdit && invitations ? visible : undefined);
+  const editable = visible.filter((invitation) => invitation.status === "pending");
+  const editParam = useUrlModalTarget("invitation", canEdit && invitations ? editable : undefined);
   const editing = editParam.target;
   const canceling = visible.find((invitation) => invitation.id === cancelingId);
   const spaceName = (id: string) => spaceLabelOf(id) ?? t("orgSettings.assignmentUnavailableSpace");
 
   const cancel = useCancelInvitation();
+  const invite = useInviteMember();
+
+  // A declined address is invited again as it was: same role, same spaces. The new invitation
+  // answers the declined one, which leaves the list.
+  const reinvite = (invitation: Invitation) =>
+    invite.mutate(
+      {
+        params: { path: { orgId } },
+        body: {
+          email: invitation.email,
+          // An invitation is only ever created or edited with an assignable role.
+          role: invitation.role as AssignableOrgRole,
+          space_assignments: invitation.space_assignments,
+        },
+      },
+      { onSuccess: () => toast.success(t("orgSettings.reinvited", { email: invitation.email })) },
+    );
 
   // Resolved on click: the origin is a browser fact, and nothing on screen
   // shows the clipboard changed, hence the toast. A refused copy toasts its own
@@ -82,23 +102,25 @@ export function InvitationsTable({
           }`,
       ),
     canEdit,
-    isCanceling: cancel.isPending,
+    isPending: cancel.isPending || invite.isPending,
     onEdit: (invitation) => editParam.open(invitation.id),
     onCopyLink: (invitation) => void copyLink(invitation),
     onCancel: (invitation) => setCancelingId(invitation.id),
+    onReinvite: reinvite,
   });
 
   if (!canInvite || visible.length === 0) return null;
 
   return (
-    <SettingsGroup title={t("orgSettings.pendingInvitations")} className="mt-8">
+    <SettingsGroup title={t("orgSettings.invitations")} className="mt-8">
       <DataTable
         tableId="invitations"
-        label={t("orgSettings.pendingInvitations")}
+        label={t("orgSettings.invitations")}
         columns={columns}
         rows={visible}
         rowKey={(invitation) => invitation.id}
         rowAction={canEdit ? (invitation) => editParam.open(invitation.id) : undefined}
+        rowActionable={(invitation) => invitation.status === "pending"}
         rowLabel={(invitation) => t("orgSettings.editInvitationOf", { email: invitation.email })}
         isLoading={false}
       />
