@@ -259,7 +259,7 @@ export async function finalizeChatStream(opts: FinalizeChatStreamOptions): Promi
   // Kept alive on the client's branch only (see `sse-keep-alive.ts`): the recording
   // above holds the engine's bytes, and a resumed reader gets its own keep-alive.
   const body = withSseKeepAlive(forClient.pipeThrough(untilSettled), {
-    ...(opts.keepAliveIntervalMs !== undefined ? { intervalMs: opts.keepAliveIntervalMs } : {}),
+    intervalMs: opts.keepAliveIntervalMs,
   });
   return new Response(body, {
     status: engineResponse.status,

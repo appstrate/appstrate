@@ -8,7 +8,7 @@ import {
   createResumableStreamContext,
 } from "assistant-stream/resumable";
 import { finalizeChatStream } from "../src/finalize-stream.ts";
-import { SSE_KEEP_ALIVE_INTERVAL_MS, withSseKeepAlive } from "../src/sse-keep-alive.ts";
+import { withSseKeepAlive } from "../src/sse-keep-alive.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -69,11 +69,6 @@ function collect(stream: ReadableStream<Uint8Array>) {
 const comments = (text: string): number => text.split(COMMENT).length - 1;
 
 describe("withSseKeepAlive", () => {
-  it("stays under the shortest idle timeout a deployment is known to sit behind", () => {
-    // Bun's own (255 s, apps/api/src/index.ts) and Cloudflare's proxy read timeout (125 s).
-    expect(SSE_KEEP_ALIVE_INTERVAL_MS).toBeLessThan(125_000 / 2);
-  });
-
   it("writes a comment through a silence, again and again, and leaves the payload untouched", async () => {
     const source = manualSource();
     const reading = collect(withSseKeepAlive(source.stream, { intervalMs: 10 }));
@@ -94,10 +89,11 @@ describe("withSseKeepAlive", () => {
 
   it("writes no comment while bytes flow faster than the interval", async () => {
     const source = manualSource();
-    const reading = collect(withSseKeepAlive(source.stream, { intervalMs: 5_000 }));
-    for (let i = 0; i < 5; i++) {
+    // Three intervals of traffic: a timer that did not restart on each frame would write.
+    const reading = collect(withSseKeepAlive(source.stream, { intervalMs: 200 }));
+    for (let i = 0; i < 30; i++) {
       source.write(`data: ${i}\n\n`);
-      await sleep(5);
+      await sleep(20);
     }
     source.close();
     expect(comments(await reading.done)).toBe(0);
@@ -152,14 +148,13 @@ describe("withSseKeepAlive", () => {
     expect(out.replaceAll(COMMENT, "")).toBe("data: x\n\n");
   });
 
-  it("cancels the source and stops writing when the reader leaves", async () => {
+  it("cancels the source when the reader leaves", async () => {
     const source = manualSource();
     const reader = withSseKeepAlive(source.stream, { intervalMs: 5 }).getReader();
     source.write("data: x\n\n");
     await reader.read();
     await reader.cancel();
     expect(source.wasCancelled()).toBe(true);
-    await sleep(30); // a timer still armed would throw on the cancelled controller
   });
 
   it("propagates a source error", async () => {

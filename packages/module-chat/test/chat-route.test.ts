@@ -196,7 +196,11 @@ describe("the turn transport's stream reports", () => {
           ),
         headers,
         body: ({ id, messages }) => ({ id, messages }),
-        onStream: (event) => events.push(event),
+        observer: {
+          opened: () => events.push("opened"),
+          reconnected: (hasStream) => events.push(`reconnected:${hasStream}`),
+          settled: () => events.push("settled"),
+        },
       });
       const result = await run(transport).catch((err: unknown) => err as T);
       return { result, events, requests };
@@ -219,7 +223,7 @@ describe("the turn transport's stream reports", () => {
   it("reports a send once the server answered it with a stream", async () => {
     const { events, requests } = await over(() => new Response("", { headers: SSE }), send);
     expect(requests).toEqual(["POST /api/orgs/org_1/chat"]);
-    expect(events).toEqual([{ trigger: "send" }]);
+    expect(events).toEqual(["opened"]);
   });
 
   it("reports nothing for a send the server refused or never received", async () => {
@@ -237,11 +241,41 @@ describe("the turn transport's stream reports", () => {
   it("tells a reconnect that found the turn's stream from one that found nothing generating", async () => {
     const live = await over(() => new Response("", { headers: SSE }), reconnect);
     expect(live.requests).toEqual(["GET /api/orgs/org_1/chat/sessions/chs_1/stream"]);
-    expect(live.events).toEqual([{ trigger: "reconnect", hasStream: true }]);
+    expect(live.events).toEqual(["reconnected:true"]);
 
     const idle = await over(() => new Response(null, { status: 204 }), reconnect);
     expect(idle.result).toBeNull();
-    expect(idle.events).toEqual([{ trigger: "reconnect", hasStream: false }]);
+    expect(idle.events).toEqual(["reconnected:false"]);
+  });
+
+  /** Read the stream a send or a reconnect answered with to its end. */
+  const drain = async (stream: ReadableStream<unknown> | null) => {
+    for await (const _chunk of stream!) void _chunk;
+  };
+  const frames = (...chunks: object[]) =>
+    new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join(""), {
+      headers: SSE,
+    });
+
+  it("reports the turn's end only for a stream that carried it", async () => {
+    const ended = await over(
+      () => frames({ type: "start" }, { type: "finish" }),
+      (transport) => send(transport).then(drain),
+    );
+    expect(ended.events).toEqual(["opened", "settled"]);
+
+    const failed = await over(
+      () => frames({ type: "start" }, { type: "error", errorText: "boom" }),
+      (transport) => reconnect(transport).then(drain),
+    );
+    expect(failed.events).toEqual(["reconnected:true", "settled"]);
+
+    // Closed by a hop in between, cleanly, before the server ended the turn.
+    const cut = await over(
+      () => frames({ type: "start" }, { type: "text-start", id: "t" }),
+      (transport) => send(transport).then(drain),
+    );
+    expect(cut.events).toEqual(["opened"]);
   });
 
   it("reports nothing for a reconnect that did not go through", async () => {

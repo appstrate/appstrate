@@ -7,8 +7,8 @@
  * the run ends, a reasoning model thinks before its first token. Every hop
  * between the browser and this process times SILENCE, not duration — Bun closes
  * a connection idle for `idleTimeout` (255 s, `apps/api/src/index.ts`), a CDN
- * sooner (Cloudflare: 125 s) — so a silent turn loses its stream while the
- * generation carries on server-side.
+ * or a load balancer sooner (one to two minutes is common) — so a silent turn
+ * loses its stream while the generation carries on server-side.
  *
  * The fix is the one the HTML standard gives for this (§9.2.7, "authors can
  * include a comment line … every 15 seconds or so"): an SSE comment, which
@@ -21,7 +21,7 @@
  */
 
 /** Period of silence after which a comment is written. */
-export const SSE_KEEP_ALIVE_INTERVAL_MS = 15_000;
+const SSE_KEEP_ALIVE_INTERVAL_MS = 15_000;
 
 const KEEP_ALIVE_FRAME = new TextEncoder().encode(": keep-alive\n\n");
 
@@ -41,8 +41,8 @@ interface SseKeepAliveOptions {
  * frame would become part of its `data:` payload. A stream paused mid-frame is
  * therefore left alone until the frame completes.
  *
- * A reader that is not draining gets nothing either: the comment would only
- * pile up in the queue of a connection that is not being read.
+ * A reader that is not draining gets one comment at most: more would only pile
+ * up in the queue of a connection that is not being read.
  */
 export function withSseKeepAlive(
   source: ReadableStream<Uint8Array>,

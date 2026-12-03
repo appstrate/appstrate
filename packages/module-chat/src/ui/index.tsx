@@ -695,10 +695,7 @@ function ConversationInner({
       createTurnTransport({
         getTransport,
         headers: buildHeaders,
-        onStream: (event) => {
-          if (event.trigger === "send") recovery.opened();
-          else recovery.reconnected(event.hasStream);
-        },
+        observer: recovery,
         // Read at request time, like the model above, for the same reason.
         body: ({ id: chatId, messages, body }) => {
           return turnBody({
@@ -744,7 +741,7 @@ function ConversationInner({
     throttle: 16,
     // The stored file each just-sent attachment became, so its chip opens before a reload.
     onData: recordUploadResolutions,
-    onFinish: ({ isDisconnect }) => recovery.finished({ isDisconnect }),
+    onFinish: ({ isAbort }) => recovery.finished({ isAbort }),
     onError: () => recovery.failed(),
   });
 
@@ -770,6 +767,14 @@ function ConversationInner({
   // reply (server-side failure) costs one GET per server change, not a loop.
   const lastReconciledUpdatedAt = useRef<string | null>(null);
   const { messages: chatMessages, setMessages, resumeStream } = chat;
+  /** The conversation as the server stores it now; the mounted history query never refetches. */
+  const fetchStored = useCallback(
+    async () =>
+      transport
+        ? queryClient.fetchQuery({ ...sessionQuery(transport, id), staleTime: 0 })
+        : undefined,
+    [queryClient, transport, id],
+  );
   useEffect(() => {
     if (
       !shouldReconcileHistory({
@@ -784,14 +789,8 @@ function ConversationInner({
     }
     // `serverUpdatedAt` is defined here (the rule returns false otherwise).
     lastReconciledUpdatedAt.current = serverUpdatedAt ?? null;
-    if (!transport) return;
     let cancelled = false;
-    void queryClient
-      .fetchQuery({
-        ...sessionQuery(transport, id),
-        // The mounted history query pins `staleTime: Infinity`; force the GET.
-        staleTime: 0,
-      })
+    void fetchStored()
       .then((fetched) => {
         if (cancelled || !fetched || fetched.messages.length <= chatMessages.length) return;
         setMessages(fetched.messages);
@@ -802,38 +801,22 @@ function ConversationInner({
     return () => {
       cancelled = true;
     };
-  }, [
-    chatStatus,
-    chatMessages,
-    serverGenerating,
-    serverUpdatedAt,
-    setMessages,
-    queryClient,
-    transport,
-    id,
-  ]);
+  }, [chatStatus, chatMessages, serverGenerating, serverUpdatedAt, setMessages, fetchStored]);
 
-  const getChatStatus = useLatest(chatStatus);
   useEffect(() => {
     recovery.attach({
       resume: () => void resumeStream(),
       // The turn ended during the cut: the server is the single writer, so what it stores
-      // replaces the partial reply — unless a turn is running again by the time it answers.
-      reconcile: () => {
-        if (!transport) return;
-        void queryClient
-          .fetchQuery({ ...sessionQuery(transport, id), staleTime: 0 })
-          .then((fetched) => {
-            const status = getChatStatus();
-            if (!fetched || status === "submitted" || status === "streaming") return;
-            setMessages(fetched.messages);
-          })
-          .catch(() => {
-            // Best-effort: a reload shows the same stored conversation.
-          });
+      // replaces the partial reply. Not once the user stopped the recovery, and never by a
+      // shorter history: the resume route also answers "nothing to replay" for a live turn
+      // whose recording is missing, and that turn's reply is not stored yet.
+      reconcile: async () => {
+        const fetched = await fetchStored();
+        if (!fetched || !recovery.getSnapshot()) return;
+        setMessages((local) => (fetched.messages.length < local.length ? local : fetched.messages));
       },
     });
-  }, [recovery, resumeStream, setMessages, queryClient, transport, id, getChatStatus]);
+  }, [recovery, resumeStream, setMessages, fetchStored]);
   // A network coming back restarts a recovery that gave up offline; leaving stands it down.
   useEffect(() => {
     const onOnline = () => recovery.retry();

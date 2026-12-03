@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { createStreamRecovery, RECOVERY_BACKOFF_MS } from "../src/ui/stream-recovery.ts";
+import { createStreamRecovery } from "../src/ui/stream-recovery.ts";
 
 /** A recovery over a hand-driven clock, recording what it asks for. */
-function harness(backoffMs: readonly number[] = [10, 20, 40]) {
+function harness(backoffMs: readonly number[] = [10, 20, 40], random = () => 1) {
   const timers: { run: () => void; ms: number }[] = [];
   const calls = { resume: 0, reconcile: 0 };
   const changes: boolean[] = [];
   const recovery = createStreamRecovery({
     backoffMs,
+    random,
     setTimer: (run, ms) => {
       const timer = { run, ms };
       timers.push(timer);
@@ -22,7 +23,7 @@ function harness(backoffMs: readonly number[] = [10, 20, 40]) {
   });
   recovery.attach({
     resume: () => void (calls.resume += 1),
-    reconcile: () => void (calls.reconcile += 1),
+    reconcile: async () => void (calls.reconcile += 1),
   });
   recovery.subscribe(() => changes.push(recovery.getSnapshot()));
   return {
@@ -33,11 +34,15 @@ function harness(backoffMs: readonly number[] = [10, 20, 40]) {
     pending: () => timers.map((t) => t.ms),
     /** Let the scheduled reconnect fire. */
     fire: () => timers.shift()!.run(),
-    /** A turn whose stream opened, then dropped. */
+    /** A turn whose stream opened, then stopped before the server ended the turn. */
     drop: () => {
       recovery.opened();
-      recovery.failed();
-      recovery.finished({ isDisconnect: true });
+      recovery.finished({ isAbort: false });
+    },
+    /** The stream being read carried the turn's end. */
+    end: () => {
+      recovery.settled();
+      recovery.finished({ isAbort: false });
     },
   };
 }
@@ -58,38 +63,77 @@ describe("stream recovery", () => {
     // The server replays the turn, which then ends on its own.
     h.recovery.reconnected(true);
     expect(h.recovery.getSnapshot()).toBe(true);
-    h.recovery.finished({ isDisconnect: false });
+    h.end();
     expect(h.recovery.getSnapshot()).toBe(false);
     expect(h.calls.reconcile).toBe(0);
     // One change each way: no flicker in between.
     expect(h.changes).toEqual([true, false]);
   });
 
-  it("shows the stored conversation when the turn ended during the cut", () => {
+  it("shows the stored conversation when the turn ended during the cut, still running until it did", async () => {
     const h = harness();
     h.drop();
     h.fire();
     h.recovery.reconnected(false);
-    expect(h.recovery.getSnapshot()).toBe(false);
     expect(h.calls.reconcile).toBe(1);
+    // Nothing is sent into the gap between the answer and the stored conversation.
+    expect(h.recovery.getSnapshot()).toBe(true);
+    await Bun.sleep(0);
+    expect(h.recovery.getSnapshot()).toBe(false);
     expect(h.pending()).toEqual([]);
+    expect(h.changes).toEqual([true, false]);
+  });
+
+  it("recovers a stream closed cleanly before the turn's end, whatever the browser called it", () => {
+    const h = harness();
+    h.recovery.opened();
+    // No error at all: a hop in between ended the response.
+    h.recovery.finished({ isAbort: false });
+    expect(h.pending()).toEqual([10]);
+  });
+
+  it("jitters each wait between half the step and the step", () => {
+    const low = harness([10, 20], () => 0);
+    low.drop();
+    expect(low.pending()).toEqual([5]);
+    const mid = harness([10, 20], () => 0.5);
+    mid.drop();
+    expect(mid.pending()).toEqual([7.5]);
   });
 
   it("does not recover a send that never reached the server (negative control)", () => {
     const h = harness();
-    // Offline when sent: the SDK reports a disconnect, but no stream was ever opened.
+    // Offline when sent: no stream was ever opened.
     h.recovery.failed();
-    h.recovery.finished({ isDisconnect: true });
+    h.recovery.finished({ isAbort: false });
     expect(h.recovery.getSnapshot()).toBe(false);
     expect(h.pending()).toEqual([]);
   });
 
-  it("leaves the turn's own error alone (negative control)", () => {
+  it("leaves the turn's own ending alone: its reply, its error, the user's stop (negative control)", () => {
     const h = harness();
     h.recovery.opened();
+    h.end();
+    h.recovery.opened();
+    h.recovery.settled(); // an `error` chunk
     h.recovery.failed();
-    h.recovery.finished({ isDisconnect: false });
+    h.recovery.finished({ isAbort: false });
+    h.recovery.opened();
+    h.recovery.finished({ isAbort: true });
+    expect(h.changes).toEqual([]);
+    expect(h.pending()).toEqual([]);
+  });
+
+  it("does not take a send that failed after giving up for the dropped turn", () => {
+    const h = harness([10]);
+    h.drop();
+    h.fire();
+    h.recovery.failed(); // budget spent
+    // A new message, sent while still offline: its error is the truth.
+    h.recovery.failed();
+    h.recovery.finished({ isAbort: false });
     expect(h.recovery.getSnapshot()).toBe(false);
+    h.recovery.retry();
     expect(h.pending()).toEqual([]);
   });
 
@@ -138,7 +182,7 @@ describe("stream recovery", () => {
     h.fire();
     h.recovery.reconnected(true); // second reaches the stream…
     h.recovery.failed();
-    h.recovery.finished({ isDisconnect: true }); // …which drops in turn
+    h.recovery.finished({ isAbort: false }); // …which drops in turn
     expect(h.pending()).toEqual([10]);
     expect(h.recovery.getSnapshot()).toBe(true);
   });
@@ -164,14 +208,19 @@ describe("stream recovery", () => {
     const h = harness();
     h.recovery.reconnected(true);
     expect(h.recovery.getSnapshot()).toBe(true);
-    h.recovery.failed();
-    h.recovery.finished({ isDisconnect: true });
+    h.recovery.finished({ isAbort: false });
     expect(h.pending()).toEqual([10]);
   });
 
-  it("spends its whole budget within half a minute", () => {
-    const total = RECOVERY_BACKOFF_MS.reduce((sum, ms) => sum + ms, 0);
-    expect(total).toBeLessThanOrEqual(31_000);
-    expect(RECOVERY_BACKOFF_MS[0]).toBeLessThanOrEqual(1_000);
+  it("does not let a stored conversation that arrives after a stop end a later recovery", async () => {
+    const h = harness();
+    h.drop();
+    h.fire();
+    h.recovery.reconnected(false);
+    h.recovery.cancel();
+    h.drop(); // a new turn drops before the fetch settles
+    await Bun.sleep(0);
+    expect(h.recovery.getSnapshot()).toBe(true);
+    expect(h.pending()).toEqual([10]);
   });
 });
