@@ -29,8 +29,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 import { MENU_TITLE_CLASS, MenuHeading } from "@appstrate/ui/components/sheet-menu";
 import { cn } from "@appstrate/ui/cn";
-import { useAttachPicker } from "./attach-picker.ts";
-import { attachUnavailableKey } from "./attachment-adapter.ts";
+import { useComposerAttach } from "./composer-attach.ts";
 import {
   DEPARTURE_LEVEL,
   useComposerDepartures,
@@ -202,23 +201,22 @@ function DepartureChip({
 
 /** The attach button opens the native picker: files always go to the caller's personal space. */
 function AttachButton() {
-  const { t, attachTarget } = useChatHost();
-  const pick = useAttachPicker();
-  const label = t("composer.attach");
+  const { t } = useChatHost();
+  const { pick, unavailable } = useComposerAttach();
   const button = (
     <Button
       type="button"
       variant="ghost"
       size="icon-sm"
-      disabled={"unavailable" in attachTarget || !pick}
+      disabled={!pick}
       className={COMPOSER_TOOL_CLASS}
-      aria-label={label}
+      aria-label={t("composer.attach")}
       onClick={pick ?? undefined}
     >
       <PaperclipIcon />
     </Button>
   );
-  if ("spaceId" in attachTarget) {
+  if (!unavailable) {
     return (
       <Tooltip>
         <TooltipTrigger render={button} />
@@ -228,15 +226,14 @@ function AttachButton() {
       </Tooltip>
     );
   }
-  const reason = t(attachUnavailableKey(attachTarget.unavailable));
   return (
     <Tooltip>
       <TooltipTrigger render={<span tabIndex={0} className="inline-flex shrink-0" />}>
         {button}
-        <span className="sr-only">{reason}</span>
+        <span className="sr-only">{unavailable}</span>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-64 text-xs">
-        {reason}
+        {unavailable}
       </TooltipContent>
     </Tooltip>
   );

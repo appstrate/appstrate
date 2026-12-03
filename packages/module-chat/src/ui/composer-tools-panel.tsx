@@ -18,8 +18,7 @@ import {
   PaperclipIcon,
   SparklesIcon,
 } from "lucide-react";
-import { useAttachPicker } from "./attach-picker.ts";
-import { attachUnavailableKey } from "./attachment-adapter.ts";
+import { useComposerAttach } from "./composer-attach.ts";
 import {
   useComposerPanel,
   useOffersContextAllSpaces,
@@ -154,10 +153,10 @@ export function LimitLevel({ onPicked }: { onPicked: () => void }) {
 
 /** Attaching a file: it always goes to the caller's personal space, or the panel says why not. */
 function AttachRows({ onDone }: { onDone: () => void }) {
-  const { t, attachTarget } = useChatHost();
-  const pick = useAttachPicker();
-  if ("spaceId" in attachTarget) {
-    return (
+  const { t } = useChatHost();
+  const { pick, unavailable } = useComposerAttach();
+  return (
+    <>
       <SheetMenuRow
         disabled={!pick}
         onClick={() => {
@@ -169,15 +168,7 @@ function AttachRows({ onDone }: { onDone: () => void }) {
         <PaperclipIcon />
         {t("composer.attach")}
       </SheetMenuRow>
-    );
-  }
-  return (
-    <>
-      <SheetMenuRow disabled>
-        <PaperclipIcon />
-        {t("composer.attach")}
-      </SheetMenuRow>
-      <Hint>{t(attachUnavailableKey(attachTarget.unavailable))}</Hint>
+      {unavailable && <Hint>{unavailable}</Hint>}
     </>
   );
 }
