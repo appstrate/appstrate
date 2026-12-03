@@ -8,7 +8,7 @@ import { DialogFooter } from "@appstrate/ui/components/dialog";
 import { FieldError } from "@appstrate/ui/components/field";
 import { Modal } from "./modal";
 
-export interface FormBodyProps {
+interface FormBodyProps {
   onClose: () => void;
   onSubmit: FormEventHandler<HTMLFormElement>;
   /** The request is in flight: Cancel is disabled and the submit shows its spinner. */

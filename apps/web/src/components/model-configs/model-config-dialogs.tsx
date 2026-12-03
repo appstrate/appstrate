@@ -5,7 +5,7 @@
  * add flow), a gateway's « Modifier l'endpoint » and « Changer qui fournit la connexion ».
  */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Input } from "@appstrate/ui/components/input";
@@ -51,7 +51,7 @@ export function AddModelConfigBody({
   registry: readonly ProviderRegistryEntry[];
   /** Cancel. */
   onClose: () => void;
-  /** The new configuration: its models are chosen next. */
+  /** The new configuration: its connection comes next. */
   onCreated: (config: ModelConfigInfo) => void;
   /** The creation is in flight: the frame must not close. */
   onPendingChange?: (pending: boolean) => void;
@@ -62,8 +62,6 @@ export function AddModelConfigBody({
   const [providedBy, setProvidedBy] = useState<ModelConfigInfo["provided_by"]>("organization");
   const provider = getProviderById(providerId, registry);
   const gateway = provider?.baseUrlOverridable === true;
-  const isPending = create.isPending;
-  useEffect(() => onPendingChange?.(isPending), [isPending, onPendingChange]);
 
   const {
     register,
@@ -82,6 +80,8 @@ export function AddModelConfigBody({
 
   const onSubmit = handleSubmit((data) => {
     if (!provider) return;
+    // The frame refuses to close from the start of the creation to its end, however it ends.
+    onPendingChange?.(true);
     create.mutate(
       {
         body: createConfigBody({
@@ -91,7 +91,7 @@ export function AddModelConfigBody({
           providedBy,
         }),
       },
-      { onSuccess: (config) => onCreated(config) },
+      { onSuccess: (config) => onCreated(config), onSettled: () => onPendingChange?.(false) },
     );
   });
 

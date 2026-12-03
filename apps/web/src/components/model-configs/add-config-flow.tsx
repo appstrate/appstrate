@@ -44,7 +44,6 @@ export function AddConfigFlow({
 
   const dispatch = (event: AddConfigEvent) => {
     const next = nextAddConfigStep(step, event);
-    setPending(false);
     if (next) setStep(next);
     else onClose();
   };
@@ -65,6 +64,7 @@ export function AddConfigFlow({
         onClose={step.at === "connect" ? dismiss.requestClose : cancel}
         preventClose={pending}
         title={title}
+        stepKey={step.at}
       >
         {step.at === "service" &&
           (registry ? (

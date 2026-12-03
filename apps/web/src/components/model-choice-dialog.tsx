@@ -11,7 +11,7 @@
  */
 
 import { PendingButton } from "@/components/app-ui/pending-button";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { DialogFooter } from "@appstrate/ui/components/dialog";
@@ -71,12 +71,13 @@ function ChoiceBody({
       : null;
   const choice = useModelChoice({ provider, existing, discoverWith, tickNew });
   const { apply, isPending } = useApplyModelChoice();
-  useEffect(() => onPendingChange?.(isPending), [isPending, onPendingChange]);
   // `ids` empty: the choice was refused as a whole.
   const [failed, setFailed] = useState<{ ids: string[]; refusal: string | null } | null>(null);
 
   const save = async () => {
     setFailed(null);
+    // The frame refuses to close from the start of the save to its end, however it ends.
+    onPendingChange?.(true);
     try {
       await apply({ plan: choice.plan, configId: config.id });
       (onSaved ?? onClose)();
@@ -88,6 +89,8 @@ function ChoiceBody({
           ? { ids: refused.failedModelIds, refusal: refused.refusal }
           : { ids: [], refusal: errorMessage(err) },
       );
+    } finally {
+      onPendingChange?.(false);
     }
   };
 
@@ -252,8 +255,12 @@ export function ModelChoiceBody({
 export function ModelChoiceDialog({
   config,
   onClose,
-  ...body
-}: Omit<ModelChoiceBodyProps, "onPendingChange">) {
+  onAdvanced,
+}: {
+  config: ModelConfigInfo;
+  onClose: () => void;
+  onAdvanced?: (modelId: string) => void;
+}) {
   const { t } = useTranslation("settings");
   const [pending, setPending] = useState(false);
   return (
@@ -263,7 +270,12 @@ export function ModelChoiceDialog({
       preventClose={pending}
       title={t("modelConfigs.choice.title", { label: config.label })}
     >
-      <ModelChoiceBody config={config} onClose={onClose} onPendingChange={setPending} {...body} />
+      <ModelChoiceBody
+        config={config}
+        onClose={onClose}
+        onAdvanced={onAdvanced}
+        onPendingChange={setPending}
+      />
     </Modal>
   );
 }

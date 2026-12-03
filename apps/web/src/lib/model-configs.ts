@@ -162,6 +162,13 @@ export interface ConnectChoice {
   provider: ProviderRegistryEntry;
 }
 
+/** The ways a connect step is opened with: never none. */
+export type ConnectChoices = readonly [ConnectChoice, ...ConnectChoice[]];
+
+export function hasChoices(choices: readonly ConnectChoice[]): choices is ConnectChoices {
+  return choices.length > 0;
+}
+
 /**
  * The ways to connect a configuration that its connect step offers, on its providing side only:
  * the organization's (`can.org`), or the caller's own while they have none in it (`can.personal`,

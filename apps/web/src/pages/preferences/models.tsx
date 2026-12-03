@@ -48,6 +48,7 @@ import {
 import { usePermissions } from "../../hooks/use-permissions";
 import {
   connectChoices,
+  hasChoices,
   personalServing,
   type ConfigState,
   type ConnectChoice,
@@ -109,7 +110,10 @@ export function PreferencesModelsPage() {
                 own={own}
                 canConnect={canConnect}
                 choices={choices}
-                onConnect={() => setConnecting({ kind: "create", config, choices })}
+                onConnect={() => {
+                  // The button is offered only with a way to connect.
+                  if (hasChoices(choices)) setConnecting({ kind: "create", config, choices });
+                }}
                 onRename={renameCredential}
                 onReplace={(credential) => setConnecting({ kind: "edit", credential })}
                 onSuspend={suspendCredential}

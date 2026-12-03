@@ -75,7 +75,7 @@ describe("buildProviderPickerRows", () => {
         r.kind === "provider" ? [[r.entry.providerId, r.modes, r.featured]] : [],
       ),
     ).toEqual([
-      ["anthropic", ["api_key", "oauth2"], true],
+      ["anthropic", ["api_key", "oauth2"], false],
       ["codex", ["oauth2"], false],
     ]);
   });

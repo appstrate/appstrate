@@ -36,7 +36,7 @@ export function buildProviderPickerRows<
       const modes = (["api_key", "oauth2"] as const).filter((mode) =>
         family.some((e) => e.authMode === mode),
       );
-      return { kind: "provider", featured: family.some((e) => e.featured), entry, modes };
+      return { kind: "provider", featured: entry.featured, entry, modes };
     });
   if (entries.some((e) => e.baseUrlOverridable)) {
     rows.push({ kind: "customEndpoint", featured: false });

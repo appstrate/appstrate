@@ -11,8 +11,9 @@ import { describe, it, expect } from "bun:test";
 import i18n, { i18nReady } from "../../i18n.ts";
 import settingsFr from "../../locales/fr/settings.json";
 import { render } from "../../test/render.tsx";
-import { ConnectMethodBody } from "../credential-form-modal.tsx";
-import type { ConnectChoice } from "../../lib/model-configs.ts";
+import { ConnectMethodBody, ConnectSteps } from "../credential-form-modal.tsx";
+import { ProviderPicker } from "../model-form/provider-picker.tsx";
+import type { ConnectChoice, ConnectChoices } from "../../lib/model-configs.ts";
 import type { ProviderRegistryEntry } from "../../hooks/use-model-provider-credentials.ts";
 
 await i18nReady;
@@ -44,15 +45,16 @@ const choices = (owner: ConnectChoice["owner"]): ConnectChoice[] => [
 ];
 
 const body = (owner: ConnectChoice["owner"]) =>
-  render(<ConnectMethodBody choices={choices(owner)} onPick={() => {}} onClose={() => {}} />);
+  render(<ConnectMethodBody choices={choices(owner)} onPick={() => {}} onCancel={() => {}} />);
 
 describe("ConnectMethodBody", () => {
-  it("offers each way to connect, the subscription by its connect-helper command", () => {
+  it("offers each way to connect, the subscription without naming a command", () => {
     const html = body("org");
     expect(html).toContain(settingsFr["modelConfigs.connect.apiKey"]);
     expect(html).toContain("Abonnement Claude Code (Anthropic)");
     expect(html).toContain(settingsFr["modelConfigs.connect.method.apiKey"]);
-    expect(html).toContain("npx @appstrate/connect-helper");
+    expect(html).toContain(settingsFr["modelConfigs.connect.method.subscription"]);
+    expect(html).not.toContain("npx");
   });
 
   it("says who pays on each tile: an organization subscription serves less than its key", () => {
@@ -75,10 +77,60 @@ describe("ConnectMethodBody", () => {
       <ConnectMethodBody
         choices={choices("org")}
         onPick={() => {}}
-        onClose={() => {}}
+        onCancel={() => {}}
         onSkip={() => {}}
       />,
     );
     expect(withSkip).toContain(later);
+  });
+});
+
+describe("ConnectSteps", () => {
+  const config = { id: "cfg_1", label: "Anthropic" };
+  const keyOnly: ConnectChoices = [
+    { owner: "org", provider: provider("anthropic", "Anthropic", "api_key") },
+  ];
+  const steps = (props: Partial<Parameters<typeof ConnectSteps>[0]> = {}) =>
+    render(
+      <ConnectSteps
+        config={config}
+        choices={keyOnly}
+        onConnected={() => {}}
+        onCancel={() => {}}
+        {...props}
+      />,
+    );
+
+  it("opens the key form at once with one way to connect, saying who pays there", () => {
+    const html = steps();
+    expect(html).not.toContain(settingsFr["modelConfigs.connect.method.legend"]);
+    expect(html).toContain('type="password"');
+    expect(html).toContain(settingsFr["modelConfigs.payer.org"]);
+  });
+
+  it("offers « Connecter plus tard » on the key form only when a host can go on without it", () => {
+    const later = settingsFr["modelConfigs.connect.later"];
+    expect(steps()).not.toContain(later);
+    expect(steps({ onSkip: () => {} })).toContain(later);
+  });
+
+  it("asks first with several ways, and says who pays on the tiles alone", () => {
+    const html = steps({ choices: choices("org") as unknown as ConnectChoices });
+    expect(html).toContain(settingsFr["modelConfigs.connect.method.legend"]);
+    expect(html).not.toContain('type="password"');
+  });
+});
+
+describe("ProviderPicker", () => {
+  it("keeps the connect hint out of the shown value", () => {
+    const registry = [
+      provider("anthropic", "Anthropic", "api_key"),
+      provider("claude-code", "Claude Code (Anthropic)", "oauth2"),
+    ];
+    const html = render(
+      <ProviderPicker registry={registry} providerId="anthropic" onChange={() => {}} />,
+    );
+    expect(html).toContain("Anthropic");
+    expect(html).not.toContain(settingsFr["models.form.connectModes.both"]);
   });
 });

@@ -60,6 +60,7 @@ import { authStore } from "../../stores/auth-store";
 import {
   configUpdateBody,
   connectChoices,
+  hasChoices,
   connectionsOfConfig,
   isSystemModel,
   modelsOfConfig,
@@ -204,7 +205,10 @@ export function OrgSettingsModelsPage() {
                   choices={choices}
                   open={openIds.has(config.id)}
                   onOpenChange={(open) => setOpen(config.id, open)}
-                  onConnect={() => setConnecting({ kind: "create", config, choices })}
+                  onConnect={() => {
+                    // The button is offered only with a way to connect.
+                    if (hasChoices(choices)) setConnecting({ kind: "create", config, choices });
+                  }}
                   onChooseModels={() => setDialog({ kind: "choose", id: config.id })}
                   onOpenModel={(model) => setEditModelId(model.id)}
                   onRename={async (label) => {

@@ -36,11 +36,16 @@ export function ConnectButton({
 /** One option per dead connection (`reconnectOptions`). */
 export function ReconnectMenu({ options }: { options: readonly MenuAction[] }) {
   const { t } = useTranslation("settings");
-  const variant = "default";
   const [first] = options;
   if (!first) return null;
   const button = (
-    <Button type="button" size="sm" variant={variant} onClick={first.onSelect}>
+    <Button
+      type="button"
+      size="sm"
+      variant="default"
+      onClick={first.onSelect}
+      aria-label={t("modelConfigs.connect.reconnectOne", { label: first.label })}
+    >
       {t("modelConfigs.connect.reconnect")}
     </Button>
   );
@@ -54,7 +59,7 @@ export function ReconnectMenu({ options }: { options: readonly MenuAction[] }) {
             <Button
               type="button"
               size="sm"
-              variant={variant}
+              variant="default"
               className="px-2"
               aria-label={t("modelConfigs.connect.reconnectMore")}
             />
