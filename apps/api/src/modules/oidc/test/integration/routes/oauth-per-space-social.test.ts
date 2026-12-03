@@ -39,6 +39,7 @@ import {
   type SpiedSocialResolve,
 } from "../../../services/social.ts";
 import oidcModule from "../../../index.ts";
+import { withEnv } from "../../../../../../test/helpers/env.ts";
 
 const app = getTestApp({ modules: [oidcModule] });
 
@@ -147,6 +148,19 @@ describe("OIDC per-space social auth — E2E (space-level clients)", () => {
     const html = await res.text();
     expect(html).toContain('data-social-provider="google"');
     expect(html).toContain('data-social-provider="github"');
+  });
+
+  it("never shows Microsoft to a space-level client, even when the instance offers it", async () => {
+    const { clientId } = await setupSpaceClient({ google: true });
+    const html = await withEnv(
+      { MICROSOFT_CLIENT_ID: "instance-microsoft-id", MICROSOFT_CLIENT_SECRET: "instance-secret" },
+      async () =>
+        (
+          await app.request(`/api/oauth/login?client_id=${encodeURIComponent(clientId)}&state=s`)
+        ).text(),
+    );
+    expect(html).toContain('data-social-provider="google"');
+    expect(html).not.toContain('data-social-provider="microsoft"');
   });
 
   // ─── Credential injection via pending-client cookie ────────────────────────
