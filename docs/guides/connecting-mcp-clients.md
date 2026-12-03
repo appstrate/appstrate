@@ -24,6 +24,21 @@ browser) and **browser OAuth** (CIMD / DCR, zero manual client registration).
 > design: least privilege per org, the same way Notion and Slack issue one OAuth
 > grant per workspace.
 
+## Protocol revisions
+
+The endpoint answers two MCP revisions at the same URL: 2026-07-28 (stateless,
+`server/discover`) and the 2025 `initialize` handshake. Routing keys on the
+stateless-era `_meta` envelope or a 2026-era `MCP-Protocol-Version` header: a
+request with neither is a 2025 request, even if it names a 2025 version in that
+header. A request that carries the `_meta` envelope but names a version the
+endpoint does not serve is refused (`-32022`), as is one with the 2026 header
+but no envelope (`-32602`): a malformed or unsupported 2026-era request is
+refused, not downgraded to 2025. On 2026-07-28, the results that carry cache
+attributes (`server/discover`, the lists, `skills/get`, `resources/read`) carry
+`ttlMs: 0` and `cacheScope: "private"`: the catalog is per caller and nothing announces a
+change, so a client must not reuse or share it. The 2025 results carry no cache
+attributes.
+
 ---
 
 ## Path A — API key (no browser)
@@ -121,8 +136,10 @@ What happens under the hood:
 > a space by its id: `granted_in` in results, and the bracketed ids in the
 > operation index (`createAgent [spc_…]`). Names appear in prose only, such as
 > `Available in: …` on a tool. A `resources/read` of an `appfile://` link needs
-> no argument: the file's own space is used. A file you cannot reach is the
-> JSON-RPC error `-32002` (resource not found), a malformed URI `-32602`.
+> no argument: the file's own space is used. A file you cannot reach is, on
+> the 2025 revision, the JSON-RPC error `-32002` (resource not found) and, on
+> 2026-07-28, `-32602` with `data.uri`, as each revision specifies; a malformed
+> URI is `-32602`.
 >
 > A refused tool call is a tool result with `isError: true` whose text is JSON
 > `{ code, error, … }`, not a JSON-RPC error. `missing_argument`,
@@ -248,8 +265,14 @@ is still a `run_and_wait` call, which your client may ask you to approve.
 ## Skills
 
 The server declares the MCP Skills extension (`io.modelcontextprotocol/skills`,
-SEP-2640) in `capabilities.extensions` of its `initialize` result, together with
-the `resources` capability. Results carry no cache attributes.
+SEP-2640) in `capabilities.extensions` of its `server/discover` result (2026-07-28)
+or its `initialize` result (2025), together with the `resources` capability.
+Claude Code (v2.1.331+, public beta) loads a server's skills natively only from
+a server that speaks 2026-07-28 and declares the extension: a connected
+Appstrate server offers its skills as `/<server-name>:<skill>`, with no plugin
+and no sync. Whether they load depends on Claude Code (surface, plan,
+administrator settings); its [MCP documentation](https://code.claude.com/docs/en/mcp)
+has the current conditions.
 
 - **`skills/list`** returns the published definition of every skill you may
   read in the spaces the connection reaches (the space of a space URL, every
@@ -283,8 +306,9 @@ the `resources` capability. Results carry no cache attributes.
   by `skills/get` and `resources/read`, and logged (`mcp.skill_unservable`).
   Within that total, a file of any size is served.
 - **Errors.** `skills/get` answers `-32602` for a URI that names no skill you
-  may read; `resources/read` answers `-32002` for a `skill://` URI that names no
-  file you may read.
+  may read; `resources/read` answers, for a `skill://` URI that names no file you
+  may read, `-32002` on the 2025 revision and `-32602` (with `data.uri`) on
+  2026-07-28, as each revision specifies.
 - **A skill the chat turn injected.** Outside `skills:read`, the chat turn's
   own bearer reads a skill its prompt injected, at the definition injected (a
   draft only at the `lock_version` injected, else `-32600` with
@@ -298,6 +322,17 @@ the `resources` capability. Results carry no cache attributes.
   `?definition=draft`, the drafts you may read, at their `@draft` URIs) and
   `GET /api/packages/skills/served/archive?uri=` (a ZIP of every file
   `resources/read` serves for the skill whose `SKILL.md` is at `uri`).
+
+**Each skill appears twice in Claude Code.** The Claude Code plugin syncs the
+skills to disk (`appstrate code sync`, `/appstrate:<skill>`) and also ships this
+MCP server, so with MCP skills on, every skill is listed once from the plugin's
+files and once from the server. Both are the same published bytes. Appstrate has
+no setting that hides one of them. In Claude Code, turn the plugin's server off in
+`/mcp` (this also removes its tools and the `run-<agent>` commands), or drop the
+plugin and add the server by hand with `claude mcp add` (native skills only, no
+synced files). An administrator can turn MCP skills off for the organization
+with the `disableDirectMcpSkills` managed setting. The sync stays for the
+surfaces MCP skills do not cover.
 
 ## The tool surface
 

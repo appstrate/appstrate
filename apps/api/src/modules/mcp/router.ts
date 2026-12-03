@@ -4,6 +4,8 @@
  * `/api/mcp/o/:org` — the platform's inbound MCP server, exposed ONCE PER
  * ORGANIZATION (Streamable HTTP, stateless), and `/api/mcp/o/:org/s/:space`,
  * the same server pinned to one space. `:org` is the organization id (uuid).
+ * Both protocol eras are served from one surface: MCP 2026-07-28 and the 2025
+ * `initialize` handshake, each request answered in the era it speaks.
  *
  * There is no bare `/api/mcp` endpoint: a token is RFC 8707 audience-bound to
  * ONE canonical resource URI — the org's (`${APP_URL}/api/mcp/o/<orgId>`) or a
@@ -55,12 +57,11 @@ import { createResourceServerChallenge } from "@better-auth/oauth-provider";
 import { createInsufficientScopeError } from "better-auth/oauth2";
 import { APIError } from "better-auth/api";
 import {
-  createMcpServer,
   parseMcpPost,
-  serveAuthenticatedStatelessPost,
   type AppstrateResourceProvider,
   type McpPost,
 } from "@appstrate/mcp-transport";
+import { isRequestRejection, serveDualEraPost } from "./dual-era.ts";
 import { CHAT_LOOPBACK_AUTH_METHOD, OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
 import { RUN_AND_WAIT_RESUME_INSTRUCTION } from "@appstrate/core/run-and-wait-client";
 import { requireModulePermission } from "@appstrate/core/permissions";
@@ -165,8 +166,8 @@ function isCanonicalOrgId(org: string | undefined): org is string {
 const MCP_RATE_LIMIT_PER_MIN = 120;
 
 /**
- * Server `instructions` injected into the client's system prompt at
- * `initialize`. Carries the cross-cutting context the tool descriptions and
+ * Server `instructions` injected into the client's system prompt, returned by
+ * `initialize` and `server/discover`. Carries the cross-cutting context the tool descriptions and
  * per-operation OpenAPI schemas can't (purpose, entity model, the `@` scope
  * rule, async-run + SSE-not-callable behaviour), plus a GENERATED operation
  * index (`buildOperationIndex()`) so a client can pick an operationId directly
@@ -586,7 +587,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       return next();
     }
     // Org-wide: enter the space the call names; a request naming none
-    // (initialize, tools/list) enters any reachable one to pass the guard.
+    // (initialize, server/discover, tools/list) enters any reachable one to pass the guard.
     const ceiling = c.get("scopeCeiling");
     const actor = getActor(c);
     const proxied = proxyAcceptsCredential(c);
@@ -645,6 +646,11 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     app.use(path, requireModulePermission("mcp", "read"));
   }
 
+  // A client's malformed request stays at debug; anything else on the 2026 leg is a fault.
+  const reportModernLeg = (err: Error, answeredStatus: number | undefined) =>
+    isRequestRejection(answeredStatus)
+      ? logger.debug("mcp.modern_request_rejected", { error: err.message, status: answeredStatus })
+      : logger.warn("mcp.modern_leg_fault", { error: err.message, status: answeredStatus });
   const serveMcp = async (c: Context<McpEnv>) => {
     // Org guard. By here the global pipeline has resolved the caller's org into
     // `c.get("orgId")`: for a Bearer caller it was pinned from the token's MCP
@@ -820,32 +826,31 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       spaces: orgSpaces?.reachable ?? [{ id: scope.spaceId, name: c.get("space")!.name, surface }],
       namesSpace: orgSpaces !== undefined,
     });
-    const server = createMcpServer(
-      tools,
-      { name: "appstrate", version: MCP_SERVER_VERSION },
-      {
-        instructions: buildServerInstructions(
-          permissions,
-          ceiling,
-          surface,
-          rendersCards,
-          orgSpaces,
-        ),
-        resources,
-        skills: skills.provider,
-        prompts,
-      },
-    );
     // `/api/mcp/o/:org` requires platform auth (Bearer/API key, or a SameSite
-    // session cookie), so a cross-site page cannot drive it. `null` post: the
-    // SDK reads the bytes itself and answers its own parse error. Any audit
-    // insert the tool layer triggered is already tracked (see `observe` above)
-    // and flushed at shutdown, not here.
-    return serveAuthenticatedStatelessPost(
-      server,
-      c.req.raw,
-      await c.req.arrayBuffer(),
-      c.get("mcpPost") ?? null,
+    // session cookie), so a cross-site page cannot drive it. Any audit insert
+    // the tool layer triggered is already tracked (see `observe` above) and
+    // flushed at shutdown, not here.
+    return serveDualEraPost(
+      {
+        tools,
+        serverInfo: { name: "appstrate", version: MCP_SERVER_VERSION },
+        options: {
+          instructions: buildServerInstructions(
+            permissions,
+            ceiling,
+            surface,
+            rendersCards,
+            orgSpaces,
+          ),
+          resources,
+          skills: skills.provider,
+          prompts,
+        },
+        request: c.req.raw,
+        body: await c.req.arrayBuffer(),
+        post: c.get("mcpPost") ?? null,
+      },
+      reportModernLeg,
     );
   };
   app.post(MCP_PATH, serveMcp);

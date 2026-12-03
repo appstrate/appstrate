@@ -3,8 +3,6 @@
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Plus, Settings2 } from "lucide-react";
-import { Button } from "@appstrate/ui/components/button";
-import { cn } from "@appstrate/ui/cn";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,7 +18,7 @@ import { usePermissions } from "../../hooks/use-permissions";
 import { clientChoiceOffered, clientChoiceOptions } from "../../lib/integration-client-choice";
 import { OAuthClientChoiceModal } from "./oauth-client-choice-modal";
 import { authMethodLabel } from "../../lib/integration-presentation";
-import { TOOLBAR_ACTION } from "../../lib/toolbar-button";
+import { HeaderActionButton } from "../header-action-button";
 import { connectableAuthKeys } from "./connectable-auth-keys";
 import { isConnectionOwnedBy } from "./connection-ownership";
 import { useHostedConnectPopup } from "./use-hosted-connect-popup";
@@ -29,6 +27,7 @@ import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { connectPopupInput, scopeChoiceFor } from "../integration-detail/connect-scope-choice";
 import { ConnectScopesModal } from "../integration-detail/connect-scopes-dialog";
 import { CONNECT_SCOPES_COMPANIONS, CONNECT_SCOPES_PARAM } from "../../lib/connect-request-params";
+import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-button";
 
 type AddProps = {
   packageId: string;
@@ -128,29 +127,26 @@ export function AddIntegrationConnection(props: AddProps) {
   );
 }
 
-/** The add action's button in every state: icon alone once its `bar` container is narrow. */
+/**
+ * The add action's button in every state: a header deed (`HeaderActionButton`), its icon alone
+ * on a phone.
+ */
 function AddConnectionButton({
   icon,
   label,
   chevron = false,
   ...props
-}: Omit<ComponentProps<typeof Button>, "children"> & {
+}: Omit<ComponentProps<typeof HeaderActionButton>, "children"> & {
   icon: ReactNode;
   label: string;
   chevron?: boolean;
 }) {
   return (
-    <Button
-      variant="outline"
-      className={cn(TOOLBAR_ACTION, "@max-sm/bar:size-8 @max-sm/bar:p-0")}
-      aria-label={label}
-      title={label}
-      {...props}
-    >
+    <HeaderActionButton className={TOOLBAR_PHONE_ICON} {...props}>
       {icon}
-      <span className="hidden @sm/bar:inline">{label}</span>
-      {chevron && <ChevronDown className="hidden @sm/bar:inline" />}
-    </Button>
+      <span className={TOOLBAR_PHONE_LABEL}>{label}</span>
+      {chevron && <ChevronDown className="max-sm:hidden" />}
+    </HeaderActionButton>
   );
 }
 

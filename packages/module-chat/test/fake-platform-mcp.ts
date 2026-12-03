@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A stateless fake of the platform MCP server, answering one JSON-RPC message per request: the
+ * A 2026-07-28 fake of the platform MCP server, answering one JSON-RPC message per request: the
  * skills it lists (`skills/list`, drafts under the draft `_meta`) and serves (`resources/read`),
- * and the agent prompts (`prompts/list`, `prompts/get`). Any other method answers 202.
+ * and the agent prompts (`prompts/list`, `prompts/get`). Any other method is the endpoint's
+ * 404 `-32601`.
  */
 
 import { createHash } from "node:crypto";
 import { SKILL_DEFINITION_META_KEY, type SkillEntry } from "@appstrate/core/skill-uri";
+import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
 
 export interface FakeSkill {
   space: string;
@@ -86,70 +88,62 @@ export function fakePlatformMcp(
     ...(opts.skills ?? []).map((skill) => ({ skill, uri: fakeSkillUri(skill) })),
     ...(opts.drafts ?? []).map((skill) => ({ skill, uri: fakeSkillUri(skill, true) })),
   ];
-  return async (req) => {
-    if (fallback && !new URL(req.url).pathname.startsWith("/api/mcp/")) return fallback(req);
-    const message = (await req.json()) as {
-      id?: number;
-      method: string;
-      params?: Record<string, unknown>;
-    };
-    await opts.onMethod?.(message.method, message.params, req);
-    const reply = (body: Record<string, unknown>) =>
-      Response.json({ jsonrpc: "2.0", id: message.id, ...body });
-    const result = (value: unknown) => reply({ result: value });
-    switch (message.method) {
-      case "initialize":
-        return result({
-          protocolVersion: message.params?.protocolVersion,
+  const mcp = modernMcpFake(async (method, params, req) => {
+    await opts.onMethod?.(method, params, req);
+    switch (method) {
+      case "server/discover":
+        return discoverResult({
           capabilities: opts.capabilities ?? {
             resources: {},
             prompts: {},
             extensions: { "io.modelcontextprotocol/skills": {} },
           },
-          serverInfo: { name: "fake-platform", version: "1.0.0" },
         });
       case "tools/list":
-        return result({ tools: [] });
+        return { tools: [] };
       case "skills/list": {
-        const meta = message.params?._meta as Record<string, unknown> | undefined;
+        const meta = params?._meta as Record<string, unknown> | undefined;
         const draft = meta?.[SKILL_DEFINITION_META_KEY] === "draft";
         if (opts.failedSkillList === (draft ? "draft" : "published"))
-          return reply({ error: { code: -32603, message: "listing failed" } });
-        return result({
+          throw new RpcError(-32603, "listing failed");
+        return {
           skills: ((draft ? opts.drafts : opts.skills) ?? []).map((skill) => entryOf(skill, draft)),
-        });
+        };
       }
       case "resources/read": {
-        const uri = message.params?.uri as string;
+        const uri = params?.uri as string;
         const hit = served.find((candidate) => candidate.uri === uri);
-        if (!hit) return reply({ error: { code: -32002, message: "Resource not found" } });
-        return result({
-          contents: [{ uri, mimeType: "text/markdown", text: hit.skill.text ?? "" }],
-        });
+        if (!hit) throw new RpcError(-32602, "Resource not found", { uri });
+        return { contents: [{ uri, mimeType: "text/markdown", text: hit.skill.text ?? "" }] };
       }
       case "prompts/list":
-        if (opts.promptsFail) return reply({ error: { code: -32603, message: "boom" } });
-        return result({ prompts: opts.prompts ?? [] });
+        if (opts.promptsFail) throw new RpcError(-32603, "boom");
+        return { prompts: opts.prompts ?? [] };
       case "tools/call": {
-        const args = (message.params?.arguments ?? {}) as { space_id?: string };
-        if (message.params?.name !== "get_me" || !opts.getMe) {
-          return reply({ error: { code: -32602, message: "Unknown tool" } });
-        }
+        const args = (params?.arguments ?? {}) as { space_id?: string };
+        if (params?.name !== "get_me" || !opts.getMe) throw new RpcError(-32602, "Unknown tool");
         const body = args.space_id ? opts.getMe(args.space_id) : undefined;
         const outcome = body ? { status: 200, body } : { status: 403, body: {} };
-        return result({
+        return {
           content: [{ type: "text", text: JSON.stringify(outcome) }],
           structuredContent: outcome,
           isError: !body,
-        });
+        };
       }
       case "prompts/get": {
-        const answer = opts.getPrompt?.(message.params ?? {}) as { error?: unknown } | undefined;
-        if (!answer) return reply({ error: { code: -32602, message: "Invalid prompt name" } });
-        return answer.error ? reply({ error: answer.error }) : result(answer);
+        const { _meta: _envelope, ...rest } = params ?? {};
+        const answer = opts.getPrompt?.(rest) as
+          { error?: { code: number; message: string; data?: unknown } } | undefined;
+        if (!answer) throw new RpcError(-32602, "Invalid prompt name");
+        if (answer.error) {
+          throw new RpcError(answer.error.code, answer.error.message, answer.error.data);
+        }
+        return answer;
       }
       default:
-        return new Response(null, { status: 202 });
+        return undefined;
     }
-  };
+  });
+  return (req) =>
+    fallback && !new URL(req.url).pathname.startsWith("/api/mcp/") ? fallback(req) : mcp(req);
 }

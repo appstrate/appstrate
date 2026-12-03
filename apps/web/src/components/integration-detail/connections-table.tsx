@@ -6,10 +6,9 @@ import { DataTable } from "../data-table";
 import { EmptyState, NoMatchState } from "../page-states";
 import { ListToolbar, type FilterSpec } from "../list-toolbar";
 import { SpaceTile } from "../space-name";
-import { AddIntegrationConnection } from "../integration-connect/add-integration-connection";
 import { isOauthAuthConnectable } from "../integration-connect/connectable-auth-keys";
 import { isConnectionOwnedBy } from "../integration-connect/connection-ownership";
-import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
+import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useAuth } from "../../hooks/use-auth";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useSpaces } from "../../hooks/use-spaces";
@@ -21,11 +20,7 @@ import { useConsumedSearchParam } from "../../hooks/use-consumed-search-param";
 import { useLocalListParams } from "../../lib/list-params";
 import { matchesSearch } from "../../lib/strings";
 import { useConnectionColumns } from "./integration-columns";
-import type {
-  IntegrationAuthStatus,
-  IntegrationDetailIn,
-  IntegrationDetailWire,
-} from "../../hooks/use-integrations";
+import type { IntegrationAuthStatus, IntegrationDetailIn } from "../../hooks/use-integrations";
 
 /**
  * Connected accounts across all authentication methods, and in « Tous les espaces » across every
@@ -41,27 +36,17 @@ export function ConnectionsTable({
   packageId,
   sources,
   spanning,
-  addIn,
-  onConfigure,
 }: {
   packageId: string;
   /** One read per space listed; the working space's alone outside « Tous les espaces ». */
   sources: readonly IntegrationDetailIn[];
   spanning: boolean;
-  /** The working space's detail, where « Ajouter » connects; absent where it cannot. */
-  addIn?: { detail: IntegrationDetailWire; canConfigure: boolean };
-  onConfigure: (authKey?: string) => void;
 }) {
   const { t } = useTranslation("settings");
-  const { can } = usePermissions();
   const grants = useRowSpaceGrants();
   const currentSpaceId = useCurrentSpaceId();
   const { data: spaces } = useSpaces();
   const { user } = useAuth();
-  const canConnect = can("integrations:connect");
-  // The space's `block_user_connections` gate: the server answers 403
-  // `connection_blocked_by_admin`, and `integrations:configure` is exempt.
-  const blockedByAdmin = !!addIn && addIn.detail.block_user_connections && !addIn.canConfigure;
   const detailOf = new Map(sources.map((source) => [source.spaceId, source.detail]));
   // Every method any listed space reads, once: the home space reads the draft, the others the
   // latest published version, so their auths may differ. A row resolves its own (`authOf`).
@@ -179,19 +164,6 @@ export function ConnectionsTable({
         }}
         filters={filters}
         onReset={list.reset}
-        actions={
-          addIn && (addIn.canConfigure || canConnect) ? (
-            <AddIntegrationConnection
-              packageId={packageId}
-              detail={addIn.detail}
-              userId={user?.id}
-              onConfigure={onConfigure}
-              canConfigure={addIn.canConfigure}
-              canConnect={canConnect}
-              blockedReason={blockedByAdmin ? t("integration.auth.blockedByAdminHint") : undefined}
-            />
-          ) : undefined
-        }
       />
       <DataTable
         tableId="integration-connections"

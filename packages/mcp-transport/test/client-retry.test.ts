@@ -85,7 +85,7 @@ function buildFlakyFetch(
 const TARGET_URL = new URL("http://test.invalid/mcp");
 
 describe("createMcpHttpClient — retry", () => {
-  // One attempt per injected failure: a remembered legacy origin would re-probe within an attempt.
+  // One attempt per injected failure: a remembered legacy endpoint would re-probe within an attempt.
   beforeEach(() => forgetProtocolEras());
 
   it("succeeds on the first attempt with zero retries when the server is healthy", async () => {

@@ -36,20 +36,23 @@ export function SettingsPageBadges({ children }: { children: ReactNode }) {
 /**
  * Places a settings page's real actions beside the title owned by the shared
  * settings shell, so page content never imitates a header it does not own:
- * the Actions menu of `actions` (nothing when none is left to offer), then any
- * `children`. Outside the shell they render in place.
+ * the `primary` deed as a button, the Actions menu of `actions` (nothing when
+ * none is left to offer), then any `children`. Outside the shell they render in
+ * place.
  */
 export function SettingsPageActions({
+  primary,
   actions,
   children,
 }: {
+  primary?: MenuAction;
   actions?: MenuAction[];
   children?: ReactNode;
 }) {
   const target = useContext(SettingsPageActionTargetContext);
   const content = (
     <>
-      <PageActionsMenu actions={actions} />
+      <PageActionsMenu primary={primary} actions={actions} />
       {children}
     </>
   );

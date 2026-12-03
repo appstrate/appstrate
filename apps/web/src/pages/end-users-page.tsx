@@ -12,7 +12,7 @@ import {
 } from "../hooks/use-end-users";
 import { useDebouncedValue } from "../hooks/use-debounced-value";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
-import { ErrorState, EmptyState, EmptyStateAction, NoMatchState } from "../components/page-states";
+import { ErrorState, EmptyState, NoMatchState } from "../components/page-states";
 import { SettingsSkeleton } from "../components/loading-skeletons";
 import { useUrlModal } from "../hooks/use-url-modal";
 import { EndUserCreateModal } from "../components/end-user-create-modal";
@@ -95,7 +95,7 @@ function EndUsersPageContent() {
   // `end-users:write`, deleting `end-users:delete` (the row menu checks it).
   return (
     <div>
-      <SettingsPageActions actions={[create]} />
+      <SettingsPageActions primary={create} />
 
       <ListToolbar
         search={{
@@ -129,9 +129,7 @@ function EndUsersPageContent() {
               hint={t("spaces.noEndUsersHint")}
               icon={Users}
               compact
-            >
-              <EmptyStateAction action={create} />
-            </EmptyState>
+            />
           )
         }
       />

@@ -2,6 +2,7 @@
 
 /** Calling the platform's per-org MCP endpoint (`/api/mcp/o/:org`) from a test. */
 
+import { MODERN_PROTOCOL_VERSION } from "@appstrate/mcp-transport/testing";
 import { orgOnlyHeaders, type TestContext } from "./auth.ts";
 import { getMcpOrgResourceUri } from "../../src/lib/audiences.ts";
 import { internalDispatchHeader } from "../../src/lib/internal-dispatch.ts";
@@ -66,6 +67,55 @@ export function mcpRpc(app: RequestTarget) {
     });
     const text = await res.text();
     return { status: res.status, envelope: text ? (JSON.parse(text) as JsonRpcEnvelope) : {} };
+  };
+}
+
+/**
+ * A request of MCP 2026-07-28 to the caller's endpoint on `app`, shaped as Claude Code sends it:
+ * version, client identity and capabilities (the Skills extension included) in `_meta`, mirrored
+ * by the `MCP-Protocol-Version`, `Mcp-Method` and, when the method names a target, `Mcp-Name`
+ * headers.
+ */
+export function mcpModernRpc(app: RequestTarget) {
+  return async (
+    headers: Record<string, string>,
+    method: string,
+    params: Record<string, unknown> = {},
+  ): Promise<{ status: number; response: Response; envelope: JsonRpcEnvelope }> => {
+    const target = method === "resources/read" ? params.uri : params.name;
+    const response = await app.request(mcpPath(headers), {
+      method: "POST",
+      headers: {
+        ...mcpHeaders(headers),
+        "content-type": "application/json",
+        Accept: MCP_ACCEPT,
+        "MCP-Protocol-Version": MODERN_PROTOCOL_VERSION,
+        "Mcp-Method": method,
+        ...(typeof target === "string" ? { "Mcp-Name": target } : {}),
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method,
+        params: {
+          ...params,
+          _meta: {
+            ...(params._meta as Record<string, unknown> | undefined),
+            "io.modelcontextprotocol/protocolVersion": MODERN_PROTOCOL_VERSION,
+            "io.modelcontextprotocol/clientInfo": { name: "claude-code", version: "2.1.335" },
+            "io.modelcontextprotocol/clientCapabilities": {
+              extensions: { "io.modelcontextprotocol/skills": {} },
+            },
+          },
+        },
+      }),
+    });
+    const text = await response.clone().text();
+    return {
+      status: response.status,
+      response,
+      envelope: text ? (JSON.parse(text) as JsonRpcEnvelope) : {},
+    };
   };
 }
 

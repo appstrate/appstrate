@@ -181,7 +181,7 @@ they start with `packages/` or `e2e/`.
   integration pages, and the skill and tool pages, through `DetailBar`,
   `components/detail-bar.tsx`) fills three slots the header
   exposes (`components/shell-header-slots.tsx`): the **lead** (identity tile,
-  title, version pill, then the id), the **actions** (the right end of the lead's
+  title and its pills, then the id), the **actions** (the right end of the lead's
   row) and the **tabs** (`HeaderTabBar`, underlined, on the band's rule).
   The slots are portals: the page keeps its context, so the tab bar still answers
   the page's own `<DetailTabs>`, which therefore wraps the whole page, header
@@ -202,12 +202,15 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    (`AgentIdentity`), a package's description, a run's trigger, start, cost and
    duration (`RunHeaderSummary`). A settings overlay's sub-page (a webhook) has no shell header behind its panel: it keeps the section heading and draws its tabs with `UnderlineTabList`.
 1. **`DetailBar`** (`components/detail-bar.tsx`): the identity tile in `icon`
-   (`PackageIcon`), the `title`, the status and version pills in `badge`, the
+   (`PackageIcon`), the `title`, its pills in `badge` (only what the reader would
+   not assume: a draft or « Modifié », an older version read-only, an availability
+   other than « active in its home space » — never the current version), the
    object's id in `meta`, the page's ancestors in `trail`, the `tabs`, and in
    `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`),
    so a caller passes siblings and never wraps them. They come in one order: the
-   page's deed (Lancer, Relancer, Annuler, Activer), then the Actions menu (which
-   holds « Voir dans le catalogue », `useCatalogueEntry`). Every one is
+   page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une connexion), then
+   the Actions menu (which holds « Voir dans le catalogue », `useCatalogueEntry`).
+   Every one is
    `TOOLBAR_ACTION` (`lib/toolbar-button.ts`: outline, 32 px, `bg-card`) — a
    `HeaderActionButton` (`components/header-action-button.tsx`), `RunAgentButton`
    given that class, or the menu's own trigger.
@@ -226,7 +229,16 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    behind a `DisabledReasonTooltip`, `contentClassName` widens the menu), settings
    pages place it with `SettingsPageActions`. The package menu
    (`PackageActionsDropdown`) and a schedule's are items inside it, never a
-   hand-built trigger. A page with no deed has no trigger. Search, filters,
+   hand-built trigger. A page with no deed has no trigger.
+   **The page's primary deed** sits beside it as a button, at most one per page: the
+   `primary` `MenuAction` of `PageActionsMenu` / `SettingsPageActions`, drawn by
+   `PageActionButton` (outline `HeaderActionButton`; `filled` only for « Activer »)
+   and marked `data-page-action` like the entry it replaces. It is the deed the page
+   exists for: the create of a settings page (Inviter un membre, Nouvel espace,
+   Nouveau webhook…), « Nouvelle planification », « Parcourir le catalogue » on an
+   index, a schedule's enable/disable, a skill's « Activer ». The menu keeps the
+   rest; a menu left empty draws no trigger. Upkeep (Tout marquer comme lu),
+   destructive deeds and view settings are never the primary. Search, filters,
    columns and view changes are list controls, they never enter this menu.
    **A deed that acts in one space** (a menu entry, a header button) acts in the working space
    when one is selected and asks in « Tous les espaces »; its label says which: plain « X » with
@@ -670,19 +682,21 @@ surface that picks a model uses this component.
   in the page's Actions menu (`SettingsPageActions`, `PageActionsMenu`), written once and
   reused, never a second implementation. The Actions entry stays: the empty button
   repeats it, it does not replace it. The button repeats a MENU entry, which is
-  hidden until opened; it never repeats a button that is already visible beside
-  the list (the connections table's toolbar already carries « Ajouter une
-  connexion », its empty state adds nothing, and a Preferences page whose
-  « Ajouter une clé perso ou un abonnement » is a visible button does the same): two identical
-  buttons on one screen read as a mistake. A person who may not add gets the sentence alone
+  hidden until opened; it never repeats a button that is already visible: where
+  the add is the page's primary deed (every settings page, the schedules list) or
+  sits in the header (an integration's « Ajouter une connexion »), the empty state
+  is the sentence alone, and a Preferences page whose « Ajouter une clé perso ou un
+  abonnement » is a visible button does the same: two identical buttons on one
+  screen read as a mistake. A person who may not add gets the sentence alone
   (it says who can, or says nothing about creating); the hint never promises a button
   that is not on screen. A filtered empty (« Aucun résultat ») offers « Tout effacer »,
   never the add button. Not concerned: collections nobody creates by hand (runs, the
   journal, memory, devices and CLI sessions, shares, tools of a catalogue, files) and
   an empty state that is a fault or a locked page.
 - Adding something is one gesture: the surface (white) outline button with a `+`
-  icon, or an item in the Actions menu, opening a modal; when « create » means a
-  whole editor (agent, skill) it is a link to that page.
+  icon (the page's primary deed, or an empty state's), or an item in the Actions
+  menu, opening a modal; when « create » means a whole editor (agent, skill) it is
+  a link to that page.
 
 ## 8. Cards, badges, atoms
 
@@ -1066,7 +1080,11 @@ movement uses `motion-reduce:animate-pulse`. No animation library.
 Every screen at 390 px: no horizontal page scroll, a grid has a single-column
 variant (`max-md:grid-cols-1`, `lg:grid-cols-…`; a card grid is `CardGrid`),
 header actions wrap (`PageHeader wrapActions`: the group of badges and buttons
-wraps under the title as a whole), the sidebar becomes a sheet, a panel overlay
+wraps under the title as a whole), a page's primary deed and its « Actions »
+trigger shrink to their icon below `sm` (the trigger's is « … », drawn beside its
+label from `sm` up; `TOOLBAR_PHONE_ICON` + `TOOLBAR_PHONE_LABEL`, the label kept
+as the accessible name) so the title row stays one line, the sidebar becomes a
+sheet, a panel overlay
 covers the page (`OverlayFrame` goes full screen below `sm`), and below `md` its
 rail is not drawn: settings shows the list of sections as a scope's index, each
 page leading back to it from the band (« ‹ Paramètres »), and the catalogue puts

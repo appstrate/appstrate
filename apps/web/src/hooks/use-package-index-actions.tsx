@@ -13,8 +13,9 @@ import { usePermissions } from "./use-permissions";
 import { useSpaceAction, useSpacesFor } from "./use-space-action";
 
 /**
- * A package index's deeds: browse the catalogue, import, create — each a write on the type,
- * offered where a space grants it and opened in the space the action entered.
+ * A package index's deeds: browse the catalogue (the page's primary deed), import, create —
+ * each a write on the type, offered where a space grants it and opened in the space the action
+ * entered.
  */
 export function usePackageIndexActions(type: PackageType, createLabel: string) {
   const { t } = useTranslation(["settings", "common"]);
@@ -37,14 +38,14 @@ export function usePackageIndexActions(type: PackageType, createLabel: string) {
   const openImport = () => setImporting(true);
   const actionsMenu = (
     <PageActionsMenu
+      primary={{
+        id: "catalogue",
+        label: t("settings:catalogue.browse"),
+        icon: LibraryBig,
+        to: catalogueHref(type),
+        hidden: !browse.offered,
+      }}
       actions={[
-        {
-          id: "catalogue",
-          label: t("settings:catalogue.browse"),
-          icon: LibraryBig,
-          to: catalogueHref(type),
-          hidden: !browse.offered,
-        },
         {
           id: "import",
           label: t("common:nav.import"),

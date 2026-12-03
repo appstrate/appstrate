@@ -29,9 +29,8 @@ export class SpacesPage {
     return this.page.getByRole("dialog", { name: "Nouvel espace" });
   }
 
-  /** Open the page's Actions menu, pick the create entry, and wait for the modal. */
+  /** Click the page's create button and wait for the modal. */
   async openCreateModal() {
-    await this.page.getByRole("button", { name: "Actions", exact: true }).click();
     await this.page.getByTestId("create-space-button").click();
     await expect(this.createDialog).toBeVisible();
   }

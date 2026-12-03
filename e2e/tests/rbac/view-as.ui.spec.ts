@@ -442,12 +442,8 @@ test.describe("View as role", () => {
     browserCtx,
   }) => {
     await page.goto("/org-settings/members");
-    const actions = page.getByRole("button", { name: "Actions", exact: true });
-    await actions.click();
-    await expect(
-      page.getByRole("menuitem", { name: /^(Inviter un membre|Invite a member)$/ }),
-    ).toBeVisible();
-    await page.keyboard.press("Escape");
+    const invite = page.getByRole("button", { name: /^(Inviter un membre|Invite a member)$/ });
+    await expect(invite).toBeVisible();
 
     await seedRolePreview(page, {
       orgId: browserCtx.org.orgId,
@@ -457,8 +453,9 @@ test.describe("View as role", () => {
     await page.goto("/org-settings/members");
 
     await expect(banner(page)).toBeVisible();
-    // Nothing is left to offer, so the page has no Actions menu at all.
+    // Nothing is left to offer: neither the button nor an Actions menu.
     await expect(page.getByRole("heading", { name: "Utilisateurs" })).toBeVisible();
-    await expect(actions).toHaveCount(0);
+    await expect(invite).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Actions", exact: true })).toHaveCount(0);
   });
 });
