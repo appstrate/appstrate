@@ -135,6 +135,7 @@ function DEFS(ref: string, inherited: boolean, orgRef?: string | null) {
   return {
     default: { client_ref: ref, inherited },
     org_default_ref: orgRef === undefined ? (inherited ? ref : null) : orgRef,
+    default_enforced: false,
   };
 }
 
@@ -295,7 +296,9 @@ describe("defaultClient", () => {
   it("is the listed client the tier's default names, none without a default", () => {
     const clients = [client("org_a", "org"), client("sp_1", "space")];
     expect(defaultClient({ clients, ...DEFS("sp_1", false) })?.client_ref).toBe("sp_1");
-    expect(defaultClient({ clients, default: null, org_default_ref: null })).toBeUndefined();
+    expect(
+      defaultClient({ clients, default: null, org_default_ref: null, default_enforced: false }),
+    ).toBeUndefined();
     expect(defaultClient(undefined)).toBeUndefined();
   });
 });

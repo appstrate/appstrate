@@ -544,17 +544,25 @@ export interface IntegrationClientList {
   clients: IntegrationClient[];
   default: IntegrationClientDefault;
   org_default_ref: string | null;
+  /** The organization enforces its default: every space connects through it. */
+  default_enforced: boolean;
+  /** Org lists: what enforcing the default overrides, across every space. */
+  off_default?: { space_count: number; connection_count: number };
 }
 
 function toClientList(envelope: {
   data: IntegrationClient[];
   default: IntegrationClientDefault;
   org_default_ref: string | null;
+  default_enforced: boolean;
+  off_default?: { space_count: number; connection_count: number };
 }): IntegrationClientList {
   return {
     clients: envelope.data,
     default: envelope.default,
     org_default_ref: envelope.org_default_ref,
+    default_enforced: envelope.default_enforced,
+    ...(envelope.off_default ? { off_default: envelope.off_default } : {}),
   };
 }
 
@@ -683,6 +691,21 @@ export function useSetOrgDefaultIntegrationClient() {
     mutationFn: async (vars: { params: AuthPath; body: SetOrgDefaultClientBody }) => {
       const { data } = await client.PUT(
         "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client",
+        { params: { path: orgAuthPath(vars.params.path) }, body: vars.body },
+      );
+      return data;
+    },
+    onSuccess,
+  });
+}
+
+/** Enforce the organization's default OAuth client on every space, or release it. */
+export function useSetOrgDefaultClientEnforcement() {
+  const onSuccess = useClientMutationSuccess();
+  return useMutation({
+    mutationFn: async (vars: { params: AuthPath; body: { enforced: boolean } }) => {
+      const { data } = await client.PUT(
+        "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement",
         { params: { path: orgAuthPath(vars.params.path) }, body: vars.body },
       );
       return data;

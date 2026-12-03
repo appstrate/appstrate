@@ -145,7 +145,11 @@ import {
   discoverIntegrationSchema,
   connectionIdBodySchema,
 } from "../routes/integrations.ts";
-import { scopeSetCreateSchema, scopeSetUpdateSchema } from "../routes/org-integrations.ts";
+import {
+  defaultClientEnforcementSchema,
+  scopeSetCreateSchema,
+  scopeSetUpdateSchema,
+} from "../routes/org-integrations.ts";
 import { connectionRequestCreateSchema } from "../routes/connection-requests.ts";
 
 // ---------------------------------------------------------------------------
@@ -752,6 +756,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client",
     jsonSchema: toJsonSchema(setOrgDefaultClientSchema),
     description: "Select the org-level default OAuth client for an integration auth",
+  },
+  {
+    method: "PUT",
+    path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement",
+    jsonSchema: toJsonSchema(defaultClientEnforcementSchema),
+    description: "Enforce or release the org-level default OAuth client of an integration auth",
   },
   {
     method: "POST",

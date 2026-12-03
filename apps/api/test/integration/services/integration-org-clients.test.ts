@@ -404,6 +404,7 @@ describe("org-level integration OAuth clients", () => {
         clients: [],
         default: null,
         org_default_ref: null,
+        default_enforced: false,
       });
       const orgRow = await seedClient({ spaceId: null, clientId: "org-client", isDefault: true });
       const adopted = await seedAdoption({ spaceId: null });

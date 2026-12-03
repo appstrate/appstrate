@@ -213,6 +213,8 @@ export interface IntegrationOAuthClientWithSecret extends IntegrationOAuthClient
   clientSecret: string;
   /** Whether this row is its org's default (`is_default`); a space row is never flagged. */
   isDefault: boolean;
+  /** The org enforces this default on every space (`default_enforced`); only an org default carries it. */
+  defaultEnforced: boolean;
   /** `true` for a DCR-minted machine client (remote MCP public client). */
   autoProvisioned: boolean;
   /** The server an auto-provisioned client is registered at and bound to (AFPS §7.3). */
@@ -991,6 +993,7 @@ function projectClientWithSecret(row: IntegrationOAuthClientRow): IntegrationOAu
     token_endpoint_auth_method: row.tokenEndpointAuthMethod ?? null,
     redirect_uri: row.redirectUri,
     isDefault: row.isDefault,
+    defaultEnforced: row.defaultEnforced,
     autoProvisioned: row.autoProvisioned,
     issuer: row.issuer,
     secretKeyUnavailable,
@@ -1024,6 +1027,7 @@ function projectAdoptedClient(
     token_endpoint_auth_method: system?.tokenEndpointAuthMethod ?? null,
     redirect_uri: null,
     isDefault: row.isDefault,
+    defaultEnforced: row.defaultEnforced,
     autoProvisioned: false,
     issuer: null,
     secretKeyUnavailable: false,
@@ -1042,6 +1046,7 @@ export function toPublicClient(client: IntegrationOAuthClientWithSecret): Integr
   const {
     clientSecret: _clientSecret,
     isDefault: _isDefault,
+    defaultEnforced: _defaultEnforced,
     autoProvisioned: _auto,
     issuer: _issuer,
     secretKeyUnavailable: _secretKeyUnavailable,
@@ -1209,17 +1214,21 @@ interface ClientDefaults {
 /**
  * The defaults among `space` and `org` (the manual clients {@link loadClientTiers} returned):
  * the org row flagged `is_default`, and the one `choiceId` names. The effective default of a
- * space is `spaceChoice ?? orgDefault`, of an org-level connection `orgDefault` alone.
+ * space is `spaceChoice ?? orgDefault`, of an org-level connection `orgDefault` alone. An enforced
+ * org default leaves no space choice: the stored one is ignored, and applies again once released.
  */
 function defaultsOf(
   space: readonly IntegrationOAuthClientWithSecret[],
   org: readonly IntegrationOAuthClientWithSecret[],
   choiceId: string | null,
 ): Omit<ClientDefaults, "spaceHasOwnClients"> {
+  const orgDefault = org.find((c) => c.isDefault) ?? null;
   return {
     spaceChoice:
-      choiceId === null ? null : ([...space, ...org].find((c) => c.id === choiceId) ?? null),
-    orgDefault: org.find((c) => c.isDefault) ?? null,
+      choiceId === null || orgDefault?.defaultEnforced
+        ? null
+        : ([...space, ...org].find((c) => c.id === choiceId) ?? null),
+    orgDefault,
   };
 }
 
@@ -1316,6 +1325,49 @@ async function hasTierDefault(
     )
     .limit(1);
   return row !== undefined;
+}
+
+/** The org default of the auth when the org enforces it on every space, else `null`. */
+async function enforcedOrgDefaultId(
+  orgId: string,
+  packageId: string,
+  authKey: string,
+  executor: DbOrTx = db,
+): Promise<string | null> {
+  const [row] = await executor
+    .select({ id: integrationOauthClients.id })
+    .from(integrationOauthClients)
+    .where(
+      and(
+        tierAuthFilter({ orgId }, packageId, authKey),
+        eq(integrationOauthClients.defaultEnforced, true),
+      ),
+    )
+    .limit(1);
+  return row?.id ?? null;
+}
+
+function oauthClientEnforced(integrationId: string, authKey: string): ApiError {
+  return conflict(
+    "oauth_client_enforced",
+    `The organization enforces its default OAuth client for '${integrationId}' auth '${authKey}': every space connects through it, and none registers or chooses another.`,
+  );
+}
+
+/**
+ * Refuse minting a connection through `clientRef` while the org enforces another client: the
+ * check a connect makes again when it completes, since the choice was made when it started.
+ */
+export async function assertClientAllowedByEnforcement(
+  org: OrgScope,
+  integrationId: string,
+  authKey: string,
+  clientRef: string,
+): Promise<void> {
+  const enforced = await enforcedOrgDefaultId(org.orgId, integrationId, authKey);
+  if (enforced !== null && enforced !== clientRef) {
+    throw oauthClientEnforced(integrationId, authKey);
+  }
 }
 
 /**
@@ -1422,6 +1474,14 @@ async function insertTierClient(
   };
   return db.transaction(async (tx) => {
     await lockOrgClientTier(tx, owner.orgId, packageId, authKey);
+    // `wantsDefault` is a manual client: a space registers none an enforced org default would mask.
+    if (
+      wantsDefault &&
+      isSpaceOwner(owner) &&
+      (await enforcedOrgDefaultId(owner.orgId, packageId, authKey, tx)) !== null
+    ) {
+      throw oauthClientEnforced(packageId, authKey);
+    }
     const makeDefault = wantsDefault && !(await hasTierDefault(owner, packageId, authKey, tx));
     const [row] = await tx
       .insert(integrationOauthClients)
@@ -1966,6 +2026,13 @@ interface IntegrationClientList {
   default: { client_ref: string; inherited: boolean } | null;
   /** The org default, which a space inherits when it chooses none. */
   org_default_ref: string | null;
+  /** The org enforces its default: every space connects through it, whatever it chose. */
+  default_enforced: boolean;
+  /**
+   * Org lists only, when the org has a default: what enforcing it would override, across every
+   * space of the org — the spaces that chose another client, and the connections other clients minted.
+   */
+  off_default?: { space_count: number; connection_count: number };
 }
 
 /**
@@ -2008,7 +2075,53 @@ export async function listIntegrationClients(
       ? { client_ref: effective.id, inherited: spaceChoice === null && isSpaceOwner(owner) }
       : null,
     org_default_ref: orgDefault?.id ?? null,
+    default_enforced: orgDefault?.defaultEnforced ?? false,
+    ...(!isSpaceOwner(owner) && orgDefault
+      ? { off_default: await countOffDefault(owner, packageId, authKey, orgDefault.id) }
+      : {}),
   };
+}
+
+/**
+ * Across every space of the org, counts only: the spaces whose stored choice names a client other
+ * than `defaultId`, and the auth's connections minted by another registered client.
+ */
+async function countOffDefault(
+  org: OrgScope,
+  packageId: string,
+  authKey: string,
+  defaultId: string,
+): Promise<{ space_count: number; connection_count: number }> {
+  const [[choosing], [minted]] = await Promise.all([
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(spacePackages)
+      .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
+      .where(
+        and(
+          eq(spaces.orgId, org.orgId),
+          eq(spacePackages.packageId, packageId),
+          sql`${spacePackages.oauthClientDefaults} ->> ${authKey}::text <> ${defaultId}::text`,
+        ),
+      ),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(integrationConnections)
+      .innerJoin(
+        integrationOauthClients,
+        sql`${integrationOauthClients.id}::text = ${integrationConnections.clientRef}`,
+      )
+      .where(
+        and(
+          eq(integrationOauthClients.orgId, org.orgId),
+          eq(integrationOauthClients.integrationId, packageId),
+          eq(integrationOauthClients.authKey, authKey),
+          eq(integrationOauthClients.autoProvisioned, false),
+          ne(integrationOauthClients.id, defaultId),
+        ),
+      ),
+  ]);
+  return { space_count: choosing?.count ?? 0, connection_count: minted?.count ?? 0 };
 }
 
 /** Per client id, the spaces among `spacesSeen` that explicitly chose it as their default for the auth. */
@@ -2129,8 +2242,9 @@ async function requireUsableClient(
 /**
  * The client a caller chose for one connect, validated as a default would be, every connect door
  * alike: an authorization-flow oauth2 auth whose clients an administrator registers (400), a
- * manual client usable in the space (400/409), and an organization client to reconnect an
- * org-level connection (409 `connection_scope_narrowing`).
+ * manual client usable in the space (400/409), the org default alone while the org enforces it
+ * (409 `oauth_client_enforced`), and an organization client to reconnect an org-level connection
+ * (409 `connection_scope_narrowing`).
  */
 export async function resolveClientChoice(
   scope: SpaceScope,
@@ -2154,6 +2268,7 @@ export async function resolveClientChoice(
     );
   }
   const chosen = await requireUsableClient(scope, integrationId, authKey, clientRef);
+  await assertClientAllowedByEnforcement(scope, integrationId, authKey, chosen.id);
   if (reconnectsOrgRow && chosen.spaceId !== null) {
     throw scopeNarrowingRefused(
       "Choose an organization OAuth client, or create a new connection here.",
@@ -2183,7 +2298,7 @@ async function leavesSpaceWithoutDefault(
  * the choice, so the space inherits the org default; refused (409 `oauth_client_default_missing`)
  * while the space holds usable clients of its own and the org has no default. Written on the
  * integration's placement row through {@link updateSpacePackage}: 404 where it is not placed here.
- * The client row is locked while the choice is written, so a concurrent delete cannot leave a
+ * Refused (409 `oauth_client_enforced`) while the org enforces its default. The client row is locked while the choice is written, so a concurrent delete cannot leave a
  * choice naming it.
  */
 export async function setSpaceDefaultIntegrationClient(
@@ -2195,6 +2310,9 @@ export async function setSpaceDefaultIntegrationClient(
   await assertOwnerInScope(scope, integrationId, authKey);
   await db.transaction(async (tx) => {
     await lockOrgClientTier(tx, scope.orgId, integrationId, authKey);
+    if ((await enforcedOrgDefaultId(scope.orgId, integrationId, authKey, tx)) !== null) {
+      throw oauthClientEnforced(integrationId, authKey);
+    }
     if (clientRef === null) {
       if (await leavesSpaceWithoutDefault(tx, scope, integrationId, authKey, null)) {
         throw conflict(
@@ -2220,7 +2338,10 @@ export async function setSpaceDefaultIntegrationClient(
   });
 }
 
-/** Flag one of an org's own clients as its default; the flag moves, it is never cleared. */
+/**
+ * Flag one of an org's own clients as its default; the flag moves, it is never cleared, and the
+ * enforcement moves with it.
+ */
 export async function setOrgDefaultIntegrationClient(
   org: OrgScope,
   integrationId: string,
@@ -2232,10 +2353,12 @@ export async function setOrgDefaultIntegrationClient(
     await lockOrgClientTier(tx, org.orgId, integrationId, authKey);
     const chosen = await requireUsableClient(org, integrationId, authKey, clientRef, tx);
     const now = new Date();
+    const defaultEnforced =
+      (await enforcedOrgDefaultId(org.orgId, integrationId, authKey, tx)) !== null;
     // Clear the flag first so the partial unique never sees two.
     await tx
       .update(integrationOauthClients)
-      .set({ isDefault: false, updatedAt: now })
+      .set({ isDefault: false, defaultEnforced: false, updatedAt: now })
       .where(
         and(
           tierAuthFilter(org, integrationId, authKey),
@@ -2244,10 +2367,45 @@ export async function setOrgDefaultIntegrationClient(
       );
     const flagged = await tx
       .update(integrationOauthClients)
-      .set({ isDefault: true, updatedAt: now })
+      .set({ isDefault: true, defaultEnforced, updatedAt: now })
       .where(eq(integrationOauthClients.id, chosen.id))
       .returning({ id: integrationOauthClients.id });
     if (flagged.length === 0) throw unusableClient(clientRef, integrationId, authKey);
+  });
+}
+
+/**
+ * Enforce the org default of the auth on every space, or release it. Enforced, a connect in any
+ * space uses it, and no space registers a client, chooses a default or picks a client for one
+ * connect; the clients and choices the spaces hold are kept and apply again once released, and
+ * the connections other clients minted are left as they are. 409 `oauth_client_default_missing`
+ * when the org has no default to enforce.
+ */
+export async function setOrgDefaultClientEnforcement(
+  org: OrgScope,
+  integrationId: string,
+  authKey: string,
+  enforced: boolean,
+): Promise<void> {
+  await assertOwnerInScope(org, integrationId, authKey);
+  await db.transaction(async (tx) => {
+    await lockOrgClientTier(tx, org.orgId, integrationId, authKey);
+    const updated = await tx
+      .update(integrationOauthClients)
+      .set({ defaultEnforced: enforced, updatedAt: new Date() })
+      .where(
+        and(
+          tierAuthFilter(org, integrationId, authKey),
+          eq(integrationOauthClients.isDefault, true),
+        ),
+      )
+      .returning({ id: integrationOauthClients.id });
+    if (updated.length === 0) {
+      throw conflict(
+        "oauth_client_default_missing",
+        `The organization has no default OAuth client for '${integrationId}' auth '${authKey}' to enforce: register one first.`,
+      );
+    }
   });
 }
 

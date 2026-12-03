@@ -433,7 +433,7 @@ export const integrationConnectionSchema = {
 // round-trip.
 export const integrationClientsListSchema = {
   type: "object",
-  required: ["object", "data", "hasMore", "default", "org_default_ref"],
+  required: ["object", "data", "hasMore", "default", "org_default_ref", "default_enforced"],
   properties: {
     object: { type: "string", enum: ["list"] },
     hasMore: { type: "boolean" },
@@ -442,6 +442,29 @@ export const integrationClientsListSchema = {
       format: "uuid",
       description:
         "The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own.",
+    },
+    default_enforced: {
+      type: "boolean",
+      description:
+        "Whether the organization enforces its default (PUT /api/org-integrations/.../default-client/enforcement). While `true`, a connect in any space uses the organization default: a space registers no client and chooses no default, and a `client_ref` naming another client is refused, each with 409 `oauth_client_enforced`. The clients and choices the spaces already hold are kept and apply again once released; a space list reports the organization default as `default` (`inherited: true`).",
+    },
+    off_default: {
+      type: "object",
+      description:
+        "Organization lists only, when the organization has a default: what enforcing it overrides, counted across every space of the organization, the ones the caller cannot see included.",
+      required: ["space_count", "connection_count"],
+      properties: {
+        space_count: {
+          type: "integer",
+          description: "The spaces that chose another client as their default.",
+        },
+        connection_count: {
+          type: "integer",
+          description:
+            "The connections of this auth minted by another registered client. Enforcement leaves them as they are: it holds for new connections and reconnects.",
+        },
+      },
+      additionalProperties: false,
     },
     default: {
       type: ["object", "null"],
@@ -709,6 +732,19 @@ const setDefaultClientBodySchema = {
       format: "uuid",
       description:
         "The space's default client — a `client_ref` from GET .../clients, a space client or an organization client. `null` drops the space's choice: it inherits the organization default.",
+    },
+  },
+  additionalProperties: false,
+} as const;
+
+export const defaultClientEnforcementBodySchema = {
+  type: "object",
+  required: ["enforced"],
+  properties: {
+    enforced: {
+      type: "boolean",
+      description:
+        "`true` enforces the organization default on every space; `false` releases it, and each space's stored choice applies again.",
     },
   },
   additionalProperties: false,
@@ -1030,7 +1066,7 @@ const connectKickoffRelayProperties = {
     type: "string",
     format: "uuid",
     description:
-      "The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the target may send it: `integrations:configure` in the space the connection lands in, or `org-integrations:configure` to reconnect an organization-level connection; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (manual, its own or its organization's; organization clients only for an organization-level reconnect): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client decides where the connection lives as a default would: a space client keeps it in the space; reconnecting an organization-level connection onto a space client is refused with 409 `connection_scope_narrowing`. Omitted, the effective default is used and every member connects through it.",
+      "The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the target may send it: `integrations:configure` in the space the connection lands in, or `org-integrations:configure` to reconnect an organization-level connection; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (manual, its own or its organization's; organization clients only for an organization-level reconnect): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides, 409 `oauth_client_enforced` for a client other than the organization default while the organization enforces it. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client decides where the connection lives as a default would: a space client keeps it in the space; reconnecting an organization-level connection onto a space client is refused with 409 `connection_scope_narrowing`. Omitted, the effective default is used and every member connects through it.",
   },
 } as const;
 
@@ -2105,7 +2141,7 @@ export const integrationsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "This tier already adopted that platform client (`system_client_already_adopted`).",
+            "`system_client_already_adopted`: this tier already adopted that platform client. `oauth_client_enforced`: the organization enforces its default client, a space registers none.",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {
@@ -2301,7 +2337,8 @@ export const integrationsPaths = {
         "`setDefaultModel` analogue): one of the space's own clients or one of the organization's. " +
         "`client_ref: null` drops the choice and the space inherits the organization default again; " +
         "refused with 409 `oauth_client_default_missing` while the space holds usable clients of its own " +
-        "and the organization has no default to inherit. " +
+        "and the organization has no default to inherit. Refused with 409 `oauth_client_enforced` " +
+        "while the organization enforces its default. " +
         "Any `client_ref` not usable in the space is a 400. Existing connections are bound " +
         "to the client that minted them and are unaffected. Returns the refreshed " +
         "clients list. Requires `integrations:configure`, which is never granted to an API key.",
@@ -2330,7 +2367,7 @@ export const integrationsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides. `oauth_client_default_missing`: `client_ref: null` while the space holds usable clients of its own and the organization has no default to inherit; choose one of the space's clients instead.",
+            "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides. `oauth_client_default_missing`: `client_ref: null` while the space holds usable clients of its own and the organization has no default to inherit; choose one of the space's clients instead. `oauth_client_enforced`: the organization enforces its default client.",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {
@@ -2462,7 +2499,7 @@ export const integrationsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description). `oauth_client_default_missing` without one: the space holds OAuth clients of its own and no default (no choice of its own, no organization default to inherit).",
+            "`system_client_unavailable`, `oauth_client_enforced` or `connection_scope_narrowing` for a `client_ref` (see its description). `oauth_client_default_missing` without one: the space holds OAuth clients of its own and no default (no choice of its own, no organization default to inherit).",
           content: {
             "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
           },
@@ -2542,7 +2579,7 @@ export const integrationsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description).",
+            "`system_client_unavailable`, `oauth_client_enforced` or `connection_scope_narrowing` for a `client_ref` (see its description).",
           content: {
             "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
           },

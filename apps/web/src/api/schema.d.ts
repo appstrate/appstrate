@@ -1746,7 +1746,7 @@ export interface paths {
         get?: never;
         /**
          * Set the default OAuth client for an integration auth
-         * @description Choose which client mints NEW connections in this space (the model-provider `setDefaultModel` analogue): one of the space's own clients or one of the organization's. `client_ref: null` drops the choice and the space inherits the organization default again; refused with 409 `oauth_client_default_missing` while the space holds usable clients of its own and the organization has no default to inherit. Any `client_ref` not usable in the space is a 400. Existing connections are bound to the client that minted them and are unaffected. Returns the refreshed clients list. Requires `integrations:configure`, which is never granted to an API key.
+         * @description Choose which client mints NEW connections in this space (the model-provider `setDefaultModel` analogue): one of the space's own clients or one of the organization's. `client_ref: null` drops the choice and the space inherits the organization default again; refused with 409 `oauth_client_default_missing` while the space holds usable clients of its own and the organization has no default to inherit. Refused with 409 `oauth_client_enforced` while the organization enforces its default. Any `client_ref` not usable in the space is a 400. Existing connections are bound to the client that minted them and are unaffected. Returns the refreshed clients list. Requires `integrations:configure`, which is never granted to an API key.
          */
         put: operations["setDefaultIntegrationClient"];
         post?: never;
@@ -3262,9 +3262,29 @@ export interface paths {
         get?: never;
         /**
          * Set the org-level default OAuth client of an integration auth
-         * @description Selecting an org client flags it the org default, which every space that has not chosen its own default inherits. The default cannot be cleared. Any other `client_ref` is a 400. Returns the refreshed org clients list. Requires `org-integrations:configure`, which is never granted to an API key.
+         * @description Selecting an org client flags it the org default, which every space that has not chosen its own default inherits. The default cannot be cleared, and an enforcement of it follows the new default. Any other `client_ref` is a 400. Returns the refreshed org clients list. Requires `org-integrations:configure`, which is never granted to an API key.
          */
         put: operations["setOrgDefaultIntegrationClient"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client/enforcement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Enforce or release the org-level default OAuth client of an integration auth
+         * @description Enforced, every connect of this auth in any space of the organization goes through the organization default, whatever the space chose: a space registers no client and chooses no default, and a `client_ref` naming another client is refused on the connect doors, each with 409 `oauth_client_enforced`. The enforcement follows the default when another organization client becomes it. The clients and choices the spaces hold are kept and apply again once released. Connections other clients minted are left as they are and keep refreshing: `off_default` on the clients list counts them. Returns the refreshed org clients list. Requires `org-integrations:configure`, which is never granted to an API key.
+         */
+        put: operations["setOrgDefaultIntegrationClientEnforcement"];
         post?: never;
         delete?: never;
         options?: never;
@@ -15578,6 +15598,15 @@ export interface operations {
                          * @description The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own.
                          */
                         org_default_ref: string | null;
+                        /** @description Whether the organization enforces its default (PUT /api/org-integrations/.../default-client/enforcement). While `true`, a connect in any space uses the organization default: a space registers no client and chooses no default, and a `client_ref` naming another client is refused, each with 409 `oauth_client_enforced`. The clients and choices the spaces already hold are kept and apply again once released; a space list reports the organization default as `default` (`inherited: true`). */
+                        default_enforced: boolean;
+                        /** @description Organization lists only, when the organization has a default: what enforcing it overrides, counted across every space of the organization, the ones the caller cannot see included. */
+                        off_default?: {
+                            /** @description The spaces that chose another client as their default. */
+                            space_count: number;
+                            /** @description The connections of this auth minted by another registered client. Enforcement leaves them as they are: it holds for new connections and reconnects. */
+                            connection_count: number;
+                        };
                         /** @description The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
                         default: {
                             /** Format: uuid */
@@ -15845,7 +15874,7 @@ export interface operations {
                     };
                     /**
                      * Format: uuid
-                     * @description The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the target may send it: `integrations:configure` in the space the connection lands in, or `org-integrations:configure` to reconnect an organization-level connection; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (manual, its own or its organization's; organization clients only for an organization-level reconnect): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client decides where the connection lives as a default would: a space client keeps it in the space; reconnecting an organization-level connection onto a space client is refused with 409 `connection_scope_narrowing`. Omitted, the effective default is used and every member connects through it.
+                     * @description The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the target may send it: `integrations:configure` in the space the connection lands in, or `org-integrations:configure` to reconnect an organization-level connection; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (manual, its own or its organization's; organization clients only for an organization-level reconnect): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides, 409 `oauth_client_enforced` for a client other than the organization default while the organization enforces it. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client decides where the connection lives as a default would: a space client keeps it in the space; reconnecting an organization-level connection onto a space client is refused with 409 `connection_scope_narrowing`. Omitted, the effective default is used and every member connects through it.
                      */
                     client_ref?: string;
                 };
@@ -15878,7 +15907,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description). `oauth_client_default_missing` without one: the space holds OAuth clients of its own and no default (no choice of its own, no organization default to inherit). */
+            /** @description `system_client_unavailable`, `oauth_client_enforced` or `connection_scope_narrowing` for a `client_ref` (see its description). `oauth_client_default_missing` without one: the space holds OAuth clients of its own and no default (no choice of its own, no organization default to inherit). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15929,7 +15958,7 @@ export interface operations {
                     connection_id?: string;
                     /**
                      * Format: uuid
-                     * @description The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the target may send it: `integrations:configure` in the space the connection lands in, or `org-integrations:configure` to reconnect an organization-level connection; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (manual, its own or its organization's; organization clients only for an organization-level reconnect): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client decides where the connection lives as a default would: a space client keeps it in the space; reconnecting an organization-level connection onto a space client is refused with 409 `connection_scope_narrowing`. Omitted, the effective default is used and every member connects through it.
+                     * @description The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the target may send it: `integrations:configure` in the space the connection lands in, or `org-integrations:configure` to reconnect an organization-level connection; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (manual, its own or its organization's; organization clients only for an organization-level reconnect): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides, 409 `oauth_client_enforced` for a client other than the organization default while the organization enforces it. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client decides where the connection lives as a default would: a space client keeps it in the space; reconnecting an organization-level connection onto a space client is refused with 409 `connection_scope_narrowing`. Omitted, the effective default is used and every member connects through it.
                      */
                     client_ref?: string;
                 };
@@ -15966,7 +15995,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description). */
+            /** @description `system_client_unavailable`, `oauth_client_enforced` or `connection_scope_narrowing` for a `client_ref` (see its description). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16023,6 +16052,15 @@ export interface operations {
                          * @description The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own.
                          */
                         org_default_ref: string | null;
+                        /** @description Whether the organization enforces its default (PUT /api/org-integrations/.../default-client/enforcement). While `true`, a connect in any space uses the organization default: a space registers no client and chooses no default, and a `client_ref` naming another client is refused, each with 409 `oauth_client_enforced`. The clients and choices the spaces already hold are kept and apply again once released; a space list reports the organization default as `default` (`inherited: true`). */
+                        default_enforced: boolean;
+                        /** @description Organization lists only, when the organization has a default: what enforcing it overrides, counted across every space of the organization, the ones the caller cannot see included. */
+                        off_default?: {
+                            /** @description The spaces that chose another client as their default. */
+                            space_count: number;
+                            /** @description The connections of this auth minted by another registered client. Enforcement leaves them as they are: it holds for new connections and reconnects. */
+                            connection_count: number;
+                        };
                         /** @description The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
                         default: {
                             /** Format: uuid */
@@ -16067,7 +16105,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `system_client_unavailable`: the client adopts a platform client this deployment no longer provides. `oauth_client_default_missing`: `client_ref: null` while the space holds usable clients of its own and the organization has no default to inherit; choose one of the space's clients instead. */
+            /** @description `system_client_unavailable`: the client adopts a platform client this deployment no longer provides. `oauth_client_default_missing`: `client_ref: null` while the space holds usable clients of its own and the organization has no default to inherit; choose one of the space's clients instead. `oauth_client_enforced`: the organization enforces its default client. */
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -16156,7 +16194,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description This tier already adopted that platform client (`system_client_already_adopted`). */
+            /** @description `system_client_already_adopted`: this tier already adopted that platform client. `oauth_client_enforced`: the organization enforces its default client, a space registers none. */
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -22668,6 +22706,15 @@ export interface operations {
                          * @description The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own.
                          */
                         org_default_ref: string | null;
+                        /** @description Whether the organization enforces its default (PUT /api/org-integrations/.../default-client/enforcement). While `true`, a connect in any space uses the organization default: a space registers no client and chooses no default, and a `client_ref` naming another client is refused, each with 409 `oauth_client_enforced`. The clients and choices the spaces already hold are kept and apply again once released; a space list reports the organization default as `default` (`inherited: true`). */
+                        default_enforced: boolean;
+                        /** @description Organization lists only, when the organization has a default: what enforcing it overrides, counted across every space of the organization, the ones the caller cannot see included. */
+                        off_default?: {
+                            /** @description The spaces that chose another client as their default. */
+                            space_count: number;
+                            /** @description The connections of this auth minted by another registered client. Enforcement leaves them as they are: it holds for new connections and reconnects. */
+                            connection_count: number;
+                        };
                         /** @description The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
                         default: {
                             /** Format: uuid */
@@ -22760,6 +22807,15 @@ export interface operations {
                          * @description The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own.
                          */
                         org_default_ref: string | null;
+                        /** @description Whether the organization enforces its default (PUT /api/org-integrations/.../default-client/enforcement). While `true`, a connect in any space uses the organization default: a space registers no client and chooses no default, and a `client_ref` naming another client is refused, each with 409 `oauth_client_enforced`. The clients and choices the spaces already hold are kept and apply again once released; a space list reports the organization default as `default` (`inherited: true`). */
+                        default_enforced: boolean;
+                        /** @description Organization lists only, when the organization has a default: what enforcing it overrides, counted across every space of the organization, the ones the caller cannot see included. */
+                        off_default?: {
+                            /** @description The spaces that chose another client as their default. */
+                            space_count: number;
+                            /** @description The connections of this auth minted by another registered client. Enforcement leaves them as they are: it holds for new connections and reconnects. */
+                            connection_count: number;
+                        };
                         /** @description The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
                         default: {
                             /** Format: uuid */
@@ -22805,6 +22861,115 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description `system_client_unavailable`: the client adopts a platform client this deployment no longer provides */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    setOrgDefaultIntegrationClientEnforcement: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+                /** @description Auth key as declared in the manifest's `auths` map. */
+                authKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description `true` enforces the organization default on every space; `false` releases it, and each space's stored choice applies again. */
+                    enforced: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Enforcement set; org-level OAuth clients */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        hasMore: boolean;
+                        /**
+                         * Format: uuid
+                         * @description The organization default for this auth, or `null` when the organization has none: what a space that inherits connects through, named even when the space chose its own.
+                         */
+                        org_default_ref: string | null;
+                        /** @description Whether the organization enforces its default (PUT /api/org-integrations/.../default-client/enforcement). While `true`, a connect in any space uses the organization default: a space registers no client and chooses no default, and a `client_ref` naming another client is refused, each with 409 `oauth_client_enforced`. The clients and choices the spaces already hold are kept and apply again once released; a space list reports the organization default as `default` (`inherited: true`). */
+                        default_enforced: boolean;
+                        /** @description Organization lists only, when the organization has a default: what enforcing it overrides, counted across every space of the organization, the ones the caller cannot see included. */
+                        off_default?: {
+                            /** @description The spaces that chose another client as their default. */
+                            space_count: number;
+                            /** @description The connections of this auth minted by another registered client. Enforcement leaves them as they are: it holds for new connections and reconnects. */
+                            connection_count: number;
+                        };
+                        /** @description The client a connect uses by default at the listed tier, or `null` when there is none. On a space list: the space's own choice (`inherited: false`) or, with none, the organization default it inherits (`inherited: true`). On an organization list: the organization default (`inherited: false`). Every listed client but an `auto_provisioned` one is a valid `client_ref` for PUT .../default-client: an auto-provisioned (DCR) client is listed for display and deletion, never a default. */
+                        default: {
+                            /** Format: uuid */
+                            client_ref: string;
+                            inherited: boolean;
+                        } | null;
+                        data: {
+                            /** Format: uuid */
+                            client_ref: string;
+                            /**
+                             * @description The tier that owns the client: `space` = the space's own client, `org` = an org-level client.
+                             * @enum {string}
+                             */
+                            source: "org" | "space";
+                            /** @description The id of the platform client this client adopts (one of the auth's `system_clients`), or `null` for a client registered with its own credentials. */
+                            system_client_ref: string | null;
+                            /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
+                            available: boolean;
+                            /** @description The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`. */
+                            client_id: string;
+                            /** @description Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed. */
+                            default_in_space_ids?: string[];
+                            auto_provisioned: boolean;
+                            has_client_secret: boolean;
+                            /**
+                             * @description Method declared for this client, overriding the manifest's. `none` = PUBLIC client (no secret at the provider). `null` = undeclared.
+                             * @enum {string|null}
+                             */
+                            token_endpoint_auth_method: "client_secret_post" | "client_secret_basic" | "none" | null;
+                            redirect_uri: string | null;
+                            /** @description The connections this client minted that serve the listed tier: on the space list, the space's own and the organization-level ones; on the organization list, every one in the organization. On the tier that owns the client, deleting it deletes exactly these, so zero means it can be deleted without losing a connection. */
+                            connection_count: number;
+                            /**
+                             * Format: date-time
+                             * @description When the client was registered. Sharing a space client with the organization keeps it, so it orders a client list the same way at every tier.
+                             */
+                            createdAt: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `oauth_client_default_missing`: the organization has no default client to enforce. */
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];

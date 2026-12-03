@@ -553,7 +553,7 @@ function assertOAuthClientRowId(clientId: string): string {
  * The client list envelope: the clients, the default a connect uses and the org default. An org
  * list names only the choosing spaces the caller can see (a member's personal space is not one).
  */
-async function clientList(
+export async function clientList(
   c: Context<AppEnv>,
   scope: SpaceScope | OrgScope,
   packageId: string,
