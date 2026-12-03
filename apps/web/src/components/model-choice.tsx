@@ -5,7 +5,7 @@
  * ones the organization has access to ticked.
  *
  * `useModelChoice` holds the state (what is ticked, searched, detected) and hands back the plan it
- * amounts to; `ModelChoiceList` draws it; `ModelChoiceDialog` owns the footer and applies the plan.
+ * amounts to; `ModelChoiceList` draws it; `ModelChoiceBody` owns the footer and applies the plan.
  */
 
 import { PendingButton } from "@/components/app-ui/pending-button";

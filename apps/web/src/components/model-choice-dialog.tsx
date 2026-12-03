@@ -11,7 +11,7 @@
  */
 
 import { PendingButton } from "@/components/app-ui/pending-button";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { DialogFooter } from "@appstrate/ui/components/dialog";
@@ -46,6 +46,8 @@ interface ChoiceBodyProps {
   /** After a save; without it a save closes the dialog. */
   onSaved?: () => void;
   onAdvanced?: (modelId: string) => void;
+  /** The save is in flight: the frame must not close. */
+  onPendingChange?: (pending: boolean) => void;
 }
 
 function ChoiceBody({
@@ -57,6 +59,7 @@ function ChoiceBody({
   onClose,
   onSaved,
   onAdvanced,
+  onPendingChange,
 }: ChoiceBodyProps) {
   const { t } = useTranslation(["settings", "common"]);
   const [inlineKey, setInlineKey] = useState("");
@@ -68,6 +71,7 @@ function ChoiceBody({
       : null;
   const choice = useModelChoice({ provider, existing, discoverWith, tickNew });
   const { apply, isPending } = useApplyModelChoice();
+  useEffect(() => onPendingChange?.(isPending), [isPending, onPendingChange]);
   // `ids` empty: the choice was refused as a whole.
   const [failed, setFailed] = useState<{ ids: string[]; refusal: string | null } | null>(null);
 
@@ -160,7 +164,7 @@ function ChoiceFooter({
   const { t } = useTranslation(["settings", "common"]);
   return (
     <DialogFooter>
-      <Button type="button" variant="outline" onClick={onClose}>
+      <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
         {t("btn.cancel")}
       </Button>
       <PendingButton type="button" onClick={onSubmit} pending={pending} disabled={submitDisabled}>
@@ -184,6 +188,8 @@ interface ModelChoiceBodyProps {
   onSaved?: () => void;
   /** Where a saved model's finer settings open (the model form), by the model's id. */
   onAdvanced?: (modelId: string) => void;
+  /** A save is in flight: the frame must not close. */
+  onPendingChange?: (pending: boolean) => void;
 }
 
 /**
@@ -198,6 +204,7 @@ export function ModelChoiceBody({
   onClose,
   onSaved,
   onAdvanced,
+  onPendingChange,
 }: ModelChoiceBodyProps) {
   const { t } = useTranslation(["settings", "common"]);
   const registryQuery = useProvidersRegistry();
@@ -236,17 +243,27 @@ export function ModelChoiceBody({
       onClose={onClose}
       onSaved={onSaved}
       onAdvanced={onAdvanced}
+      onPendingChange={onPendingChange}
     />
   );
 }
 
 /** The models of a configuration. Mounted only while open. */
-export function ModelChoiceDialog({ config, onClose, ...body }: ModelChoiceBodyProps) {
+export function ModelChoiceDialog({
+  config,
+  onClose,
+  ...body
+}: Omit<ModelChoiceBodyProps, "onPendingChange">) {
   const { t } = useTranslation("settings");
+  const [pending, setPending] = useState(false);
   return (
     // The configuration's label is known before the lists: the title does not change when they arrive.
-    <Modal onClose={onClose} title={t("modelConfigs.choice.title", { label: config.label })}>
-      <ModelChoiceBody config={config} onClose={onClose} {...body} />
+    <Modal
+      onClose={onClose}
+      preventClose={pending}
+      title={t("modelConfigs.choice.title", { label: config.label })}
+    >
+      <ModelChoiceBody config={config} onClose={onClose} onPendingChange={setPending} {...body} />
     </Modal>
   );
 }

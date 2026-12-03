@@ -2,7 +2,8 @@
 
 /**
  * A connection of a model configuration: an API key typed here, or a subscription paired through
- * `PairingModal`. It carries only its secret: the label is renamed inline, the endpoint is the
+ * `OAuthPairingBody` (`ConnectSteps`; `PairingModal` only reconnects an existing one). It carries
+ * only its secret: the label is renamed inline, the endpoint is the
  * configuration's. Its refusal is shown in the form, never toasted.
  *
  * Every « Connecter » opens here with the configuration's ways to connect (`connectChoices`): one

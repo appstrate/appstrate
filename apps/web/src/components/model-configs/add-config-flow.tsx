@@ -108,12 +108,14 @@ export function AddConfigFlow({
             config={step.config}
             keyId={step.keyId}
             tickNew
+            onPendingChange={setPending}
             onClose={cancel}
             onSaved={() => dispatch({ kind: "saved" })}
           />
         )}
       </Modal>
-      {dismiss.confirmDialog}
+      {/* Only the connect step has a pairing to confirm; the flow never returns to it. */}
+      {step.at === "connect" && dismiss.confirmDialog}
     </>
   );
 }
