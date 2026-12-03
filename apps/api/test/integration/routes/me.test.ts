@@ -60,6 +60,9 @@ import { eq } from "drizzle-orm";
 import { encryptCredentials } from "@appstrate/connect";
 
 import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { recordToolSnapshot } from "../../../src/services/integration-tool-snapshots.ts";
+import { readToolSnapshots } from "../../../src/services/integration-tool-snapshot-reads.ts";
+import { integrationToolApprovals, integrationToolBlocks } from "@appstrate/db/schema";
 
 const app = getTestApp();
 
@@ -1315,6 +1318,66 @@ describe("Me API (/api/me)", () => {
           truncated: true,
           total: 16,
         });
+      });
+
+      it("reads a remote one's tools from the stored listing, never from its server", async () => {
+        const id = "@ctx/remote";
+        // A closed port: reading it would fail, and the counts below would not exist.
+        await seedActive(id, {
+          source: {
+            kind: "remote",
+            remote: { url: "http://127.0.0.1:9/mcp", transport: "streamable-http" },
+          },
+        });
+        await seedActive("@ctx/local", { display_name: "Local" });
+        const toolsOf = async () => {
+          const { data } = (await read()).unauthenticated_integrations;
+          return Object.fromEntries(
+            data.map((entry) => [
+              entry.integration_package_id,
+              (entry as Entry & { tools?: unknown }).tools,
+            ]),
+          );
+        };
+        // Never listed, and not remote: nothing to count for either.
+        expect(await toolsOf()).toEqual({
+          "@ctx/local": undefined,
+          [id]: { available: 0, pending_approval: 0, listed_at: null },
+        });
+
+        await recordToolSnapshot({
+          orgId: ctx.orgId,
+          packageId: id,
+          connectionId: null,
+          tools: ["search", "write"].map((name) => ({
+            name,
+            inputSchema: { type: "object" as const },
+          })),
+          truncated: false,
+        });
+        const [snapshot] = await readToolSnapshots({ orgId: ctx.orgId, packageId: id });
+        expect((await toolsOf())[id]).toEqual({
+          available: 0,
+          pending_approval: 2,
+          listed_at: snapshot!.listedAt.toISOString(),
+        });
+
+        const search = snapshot!.tools.find((tool) => tool.name === "search")!;
+        await db.insert(integrationToolApprovals).values({
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          packageId: id,
+          toolName: "search",
+          fingerprint: search.fingerprint,
+          definition: search.definition!,
+        });
+        await db.insert(integrationToolBlocks).values({
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          packageId: id,
+          toolName: "write",
+        });
+        expect((await toolsOf())[id]).toMatchObject({ available: 1, pending_approval: 0 });
       });
     });
 

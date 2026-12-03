@@ -41,6 +41,7 @@ import {
   isRuntimeBoundIntegration,
   isUnauthenticatedIntegration,
   readDefaultTools,
+  type IntegrationManifest,
 } from "@appstrate/core/integration";
 import type { PackageType } from "@appstrate/core/validation";
 import type { ResolvedRunConfig } from "@appstrate/shared-types";
@@ -58,6 +59,7 @@ import {
   readPublishedIntegrationManifests,
 } from "./integration-service.ts";
 import { isAuthConnectable, readOAuthClientRegistrations } from "./reconnect-methods.ts";
+import { loadEffectiveToolCatalog } from "./integration-tool-catalog.ts";
 import { userConnectionsBlocked } from "./connection-reach.ts";
 import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import {
@@ -1151,6 +1153,33 @@ interface UnauthenticatedIntegration {
   version?: string;
   /** AFPS §4.4 `default_tools`: what an agent inherits without a `tools` selection. */
   default_tools?: readonly string[] | "*";
+  /**
+   * A remote integration only: its tools as the space's policy judges the last stored listing of
+   * its server, read without contacting it. `listed_at` null: no listing was ever stored, so the
+   * counts cover the declared tools alone.
+   */
+  tools?: { available: number; pending_approval: number; listed_at: string | null };
+}
+
+/** {@link UnauthenticatedIntegration.tools} of one remote integration, from what is stored. */
+async function storedToolStanding(
+  scope: SpaceScope,
+  packageId: string,
+  manifest: IntegrationManifest,
+): Promise<NonNullable<UnauthenticatedIntegration["tools"]>> {
+  const { catalog, snapshots } = await loadEffectiveToolCatalog({
+    ...scope,
+    packageId,
+    manifest,
+    connectionIds: [null],
+  });
+  const count = (status: string) => catalog.filter((entry) => entry.status === status).length;
+  const listedAt = snapshots.map((s) => s.listedAt.getTime());
+  return {
+    available: count("available"),
+    pending_approval: count("pending"),
+    listed_at: listedAt.length > 0 ? new Date(Math.max(...listedAt)).toISOString() : null,
+  };
 }
 
 /** A hint list given whole or withheld: more than the cap returns no entry, never a prefix. */
@@ -1186,19 +1215,32 @@ export async function listUnconnectedIntegrations(
     const manifest = governingIntegrationManifest(row.id, published, row.draftManifest);
     return manifest ? [{ row, manifest }] : [];
   });
-  const unauthenticated = governed
+  const keyless = governed
     .filter(({ manifest }) => isUnauthenticatedIntegration(manifest))
-    .map(({ row, manifest }): UnauthenticatedIntegration => {
-      const defaultTools = readDefaultTools(manifest);
-      return {
-        integration_package_id: row.id,
-        name: getPackageDisplayName(row),
-        published: published.manifests.has(row.id),
-        ...(typeof manifest.version === "string" ? { version: manifest.version } : {}),
-        ...(defaultTools !== undefined ? { default_tools: defaultTools } : {}),
-      };
-    })
-    .sort((a, b) => a.integration_package_id.localeCompare(b.integration_package_id));
+    .sort((a, b) => a.row.id.localeCompare(b.row.id));
+  // A withheld list names no entry, so nothing is read for it.
+  const standings =
+    keyless.length > DEFAULT_PACKAGE_HINT_LIMIT
+      ? []
+      : await Promise.all(
+          keyless.map(async ({ row, manifest }) =>
+            manifest.source?.kind === "remote"
+              ? storedToolStanding(scope, row.id, manifest)
+              : undefined,
+          ),
+        );
+  const unauthenticated = keyless.map(({ row, manifest }, index): UnauthenticatedIntegration => {
+    const defaultTools = readDefaultTools(manifest);
+    const tools = standings[index];
+    return {
+      integration_package_id: row.id,
+      name: getPackageDisplayName(row),
+      published: published.manifests.has(row.id),
+      ...(typeof manifest.version === "string" ? { version: manifest.version } : {}),
+      ...(defaultTools !== undefined ? { default_tools: defaultTools } : {}),
+      ...(tools ? { tools } : {}),
+    };
+  });
 
   const authenticated = opts.canConnect
     ? governed.filter(({ manifest }) => !isUnauthenticatedIntegration(manifest))

@@ -78,13 +78,34 @@ interface AgentEntry {
  * One space as read: a list is `null` when the turn may not read it there, and a total above its
  * length means `get_me` capped it.
  */
+/**
+ * What an integration that binds no connection offers, from its server's last stored listing:
+ * `usable` (a tool is offered, or it is not remote), `pending` (every listed tool awaits approval),
+ * `unread` (its server was never listed), `empty` (listed, and nothing to offer or approve).
+ */
+export type OpenStanding = "usable" | "pending" | "unread" | "empty";
+
+function openStanding(
+  tools:
+    | {
+        available: number;
+        pending_approval: number;
+        listed_at: string | null;
+      }
+    | undefined,
+): OpenStanding {
+  if (!tools || tools.available > 0) return "usable";
+  if (tools.pending_approval > 0) return "pending";
+  return tools.listed_at === null ? "unread" : "empty";
+}
+
 export interface SpaceDetail {
   space: DetailSpace;
   integrations: IntegrationEntry[] | null;
   connectable: string[];
   connectableTotal: number;
   /** The active integrations that bind no connection (AFPS §7.2). */
-  unauthenticated: { id: string; name: string; published: boolean }[];
+  unauthenticated: { id: string; name: string; published: boolean; standing: OpenStanding }[];
   unauthenticatedTotal: number;
   agents: AgentEntry[] | null;
   agentsTotal: number;
@@ -147,6 +168,7 @@ function parseDetail(space: DetailSpace, result: unknown): SpaceDetail | undefin
         id: entry.integration_package_id,
         name: entry.name,
         published: entry.published,
+        standing: openStanding(entry.tools),
       }))
     : null;
   const agents = space.agents
@@ -250,6 +272,9 @@ function integrationLines(details: readonly SpaceDetail[], level: Level): string
       off: DetailSpace[];
       unconnected: DetailSpace[];
       open: DetailSpace[];
+      openPending: DetailSpace[];
+      openUnread: DetailSpace[];
+      openEmpty: DetailSpace[];
       openDraft: DetailSpace[];
       connections: Map<string, { label: string; owned: boolean }>;
     }
@@ -264,6 +289,9 @@ function integrationLines(details: readonly SpaceDetail[], level: Level): string
         off: [],
         unconnected: [],
         open: [],
+        openPending: [],
+        openUnread: [],
+        openEmpty: [],
         openDraft: [],
         connections: new Map(),
       };
@@ -291,7 +319,15 @@ function integrationLines(details: readonly SpaceDetail[], level: Level): string
     if (listsUnauthenticated(detail)) {
       for (const integration of detail.unauthenticated) {
         const entry = at(integration.id, integration.name);
-        (integration.published ? entry.open : entry.openDraft).push(detail.space);
+        const bucket = !integration.published
+          ? entry.openDraft
+          : {
+              usable: entry.open,
+              pending: entry.openPending,
+              unread: entry.openUnread,
+              empty: entry.openEmpty,
+            }[integration.standing];
+        bucket.push(detail.space);
       }
     }
   }
@@ -305,6 +341,15 @@ function integrationLines(details: readonly SpaceDetail[], level: Level): string
       entry.off.length ? `switched off in ${names(entry.off)}` : "",
       entry.unconnected.length ? `not connected in ${names(entry.unconnected)}` : "",
       entry.open.length ? `needs no connection, usable in ${names(entry.open)}` : "",
+      entry.openPending.length
+        ? `needs no connection, no tool offered until someone who configures integrations approves the ones its server lists in ${names(entry.openPending)}`
+        : "",
+      entry.openUnread.length
+        ? `needs no connection, its server never listed (\`search\` with \`integration\` reads it) in ${names(entry.openUnread)}`
+        : "",
+      entry.openEmpty.length
+        ? `needs no connection, its server lists no tool in ${names(entry.openEmpty)}`
+        : "",
       entry.openDraft.length
         ? `needs no connection, draft only (no tool to call outside a run) in ${names(entry.openDraft)}`
         : "",

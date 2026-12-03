@@ -33,6 +33,13 @@ const integrationEntry = z.looseObject({
   version: z.string().optional(),
   needs_reconnection: z.literal(true).optional(),
   default_tools: z.union([z.array(z.string()), z.literal("*")]).optional(),
+  tools: z
+    .looseObject({
+      available: z.number(),
+      pending_approval: z.number(),
+      listed_at: z.string().nullable(),
+    })
+    .optional(),
 });
 
 /** An active integration that declares no auths (AFPS §7.2): it binds no connection. */
@@ -42,6 +49,13 @@ const unauthenticatedIntegration = z.looseObject({
   published: z.boolean(),
   version: z.string().optional(),
   default_tools: z.union([z.array(z.string()), z.literal("*")]).optional(),
+  tools: z
+    .looseObject({
+      available: z.number(),
+      pending_approval: z.number(),
+      listed_at: z.string().nullable(),
+    })
+    .optional(),
 });
 
 const agentEntry = z.looseObject({

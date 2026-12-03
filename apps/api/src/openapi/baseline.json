@@ -21232,6 +21232,26 @@
                                     "enum": ["*"]
                                   }
                                 ]
+                              },
+                              "tools": {
+                                "type": "object",
+                                "description": "A remote integration only: its tools as the space's approvals and blocks judge the last stored listing of its server. Read from what is stored: its server is not contacted, so one that stopped answering since still shows its last counts.",
+                                "required": ["available", "pending_approval", "listed_at"],
+                                "properties": {
+                                  "available": {
+                                    "type": "integer",
+                                    "description": "Tools offered in this space."
+                                  },
+                                  "pending_approval": {
+                                    "type": "integer",
+                                    "description": "Tools its server lists that are not offered until someone who configures the space's integrations approves them."
+                                  },
+                                  "listed_at": {
+                                    "type": ["string", "null"],
+                                    "format": "date-time",
+                                    "description": "When its server was last listed; null when it never was, the counts then covering the declared tools alone."
+                                  }
+                                }
                               }
                             }
                           }

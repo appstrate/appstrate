@@ -145,8 +145,38 @@ describe("formatSpaceDetails", () => {
     );
   });
 
+  it("says what a connectionless integration offers, from its server's last listing", () => {
+    const open = (id: string, standing: "pending" | "unread" | "empty") => ({
+      id,
+      name: id,
+      published: true,
+      standing,
+    });
+    const { text } = formatSpaceDetails(
+      [
+        detail(PERSO, {
+          unauthenticated: [open("@a/p", "pending"), open("@a/u", "unread"), open("@a/e", "empty")],
+        }),
+      ],
+      0,
+    );
+    expect(text).toContain(
+      "- `@a/p` — needs no connection, no tool offered until someone who configures integrations approves the ones its server lists in Perso",
+    );
+    expect(text).toContain(
+      "- `@a/u` — needs no connection, its server never listed (`search` with `integration` reads it) in Perso",
+    );
+    expect(text).toContain("- `@a/e` — needs no connection, its server lists no tool in Perso");
+    expect(text).not.toContain("usable in Perso");
+  });
+
   it("names the integrations that bind no connection, which no connection could list", () => {
-    const open = (published: boolean) => ({ id: "@acme/docs", name: "Docs", published });
+    const open = (published: boolean) => ({
+      id: "@acme/docs",
+      name: "Docs",
+      published,
+      standing: "usable" as const,
+    });
     const { text, shown } = formatSpaceDetails(
       [
         detail(PERSO, { unauthenticated: [open(true)] }),
@@ -341,7 +371,7 @@ describe("readSpaceDetails", () => {
         ],
         connectable: ["@appstrate/slack"],
         connectableTotal: 1,
-        unauthenticated: [{ id: "@acme/docs", name: "Docs", published: true }],
+        unauthenticated: [{ id: "@acme/docs", name: "Docs", published: true, standing: "usable" }],
         unauthenticatedTotal: 1,
         agents: [agent("@acme/a", { name: "A" })],
         agentsTotal: 1,

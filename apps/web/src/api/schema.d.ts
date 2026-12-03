@@ -19141,6 +19141,18 @@ export interface operations {
                                 version?: string;
                                 /** @description AFPS §4.4 `default_tools`: what an agent inherits without a `tools` selection. */
                                 default_tools?: string[] | "*";
+                                /** @description A remote integration only: its tools as the space's approvals and blocks judge the last stored listing of its server. Read from what is stored: its server is not contacted, so one that stopped answering since still shows its last counts. */
+                                tools?: {
+                                    /** @description Tools offered in this space. */
+                                    available: number;
+                                    /** @description Tools its server lists that are not offered until someone who configures the space's integrations approves them. */
+                                    pending_approval: number;
+                                    /**
+                                     * Format: date-time
+                                     * @description When its server was last listed; null when it never was, the counts then covering the declared tools alone.
+                                     */
+                                    listed_at: string | null;
+                                };
                             }[];
                             /** @description True when more than 15 entries exist and `data` was withheld. */
                             truncated: boolean;
