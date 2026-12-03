@@ -1383,7 +1383,7 @@ export const schemas = {
           },
         ],
         description:
-          "AFPS schema wrapper for the agent's parameters, plus the EFFECTIVE stored values and field locks of this space (the organization's and the space's own together: a field the organization locks keeps the organization's value; `own` and `organization` are the two documents). Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of.",
+          "AFPS schema wrapper for the agent's parameters, plus the EFFECTIVE stored values and field locks of this space (the organization's and the space's own together, per field the space's value over the organization's, and the locks of both; `own` and `organization` are the two documents). Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of.",
       },
       output: {
         type: "object",
@@ -3684,7 +3684,7 @@ export const schemas = {
         type: "array",
         items: { type: "string" },
         description:
-          "Agent only: input fields locked for the whole organization; a space cannot set or unlock them.",
+          "Agent only: input fields no caller may set at launch in any space; a space cannot unlock them, and its own value for one is the value its launches run with.",
       },
       block_user_connections: {
         type: "boolean",
@@ -3706,7 +3706,7 @@ export const schemas = {
             values: {
               type: "object",
               additionalProperties: true,
-              description: "The space's own input values the organization does not lock.",
+              description: "The space's own input values.",
             },
             locked_fields: {
               type: "array",

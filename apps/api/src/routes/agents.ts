@@ -17,7 +17,7 @@ import {
   scopeFromActor,
   type PersistenceScope,
 } from "../services/state/package-persistence.ts";
-import { lockedFieldError, validateInputSettings } from "../services/input-resolution.ts";
+import { validateInputSettings } from "../services/input-resolution.ts";
 import { effectiveInputValues } from "../services/package-settings.ts";
 import { dropLockedFieldsFromSchedules } from "../services/scheduler.ts";
 import { db } from "@appstrate/db/client";
@@ -351,27 +351,10 @@ export function createAgentsRouter() {
         agent.manifest.input?.schema ?? { type: "object" as const, properties: {} },
       );
 
-      // The refusal protects a caller SETTING a value the organization's lock would ignore.
-      // A value the space already stores unchanged is dormant, not set: it passes and is kept.
-      const { org, own } = await getSpacePackageSettings(scope, agent.id);
-      for (const field of org.locked) {
-        if (!Object.hasOwn(body.values, field)) continue;
-        if (
-          Object.hasOwn(own.values, field) &&
-          Bun.deepEquals(own.values[field], body.values[field])
-        )
-          continue;
-        throw lockedFieldError(
-          field,
-          "space input settings",
-          `values.${field}`,
-          `Field '${field}' is locked by the organization and its value cannot be set here — remove it from the space input settings.`,
-        );
-      }
-
       // Judged against what the space will resolve to: the organization's values count too.
+      const { org } = await getSpacePackageSettings(scope, agent.id);
       const values = validateInputSettings(schema, body.values, body.locked_fields, (pruned) =>
-        effectiveInputValues(org, { values: pruned }),
+        effectiveInputValues(org.values, pruned),
       );
 
       // Reconcile the schedules the new lock set just invalidated, in the same

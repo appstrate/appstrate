@@ -292,7 +292,7 @@ export interface paths {
         get?: never;
         /**
          * Save agent input settings
-         * @description Save the agent's stored input values and field locks for this space. `values` are validated against the manifest `input.schema` of the definition this space RUNS — the draft for a caller who may write the agent, the latest published version for everybody else — so the editor never validates against a definition the page did not show (`defaultDefinitionSelector` — the same answer the detail projection and the readiness badge use, which falls back to the draft when nothing is published rather than refusing a readable agent). `values` are checked with `required` dropped (a required field left empty is asked at launch). Locking a required field that has no value — no author `default` and no entry in `values` — is refused with 400 `locked_required_field_empty`.
+         * @description Save the agent's stored input values and field locks for this space. `values` are validated against the manifest `input.schema` of the definition this space RUNS — the draft for a caller who may write the agent, the latest published version for everybody else — so the editor never validates against a definition the page did not show (`defaultDefinitionSelector` — the same answer the detail projection and the readiness badge use, which falls back to the draft when nothing is published rather than refusing a readable agent). `values` are checked with `required` dropped (a required field left empty is asked at launch). Locking a required field that has no value — no author `default`, no entry in `values` and no organization value — is refused with 400 `locked_required_field_empty`. A value set here applies in this space whoever locks the field, the organization included: a lock only keeps launches from setting it.
          */
         put: operations["saveAgentInputSettings"];
         post?: never;
@@ -6541,7 +6541,7 @@ export interface components {
              * @description Last updated timestamp (user agents only)
              */
             updatedAt?: string;
-            /** @description AFPS schema wrapper for the agent's parameters, plus the EFFECTIVE stored values and field locks of this space (the organization's and the space's own together: a field the organization locks keeps the organization's value; `own` and `organization` are the two documents). Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of. */
+            /** @description AFPS schema wrapper for the agent's parameters, plus the EFFECTIVE stored values and field locks of this space (the organization's and the space's own together, per field the space's value over the organization's, and the locks of both; `own` and `organization` are the two documents). Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of. */
             input: components["schemas"]["AgentInputSettings"] & {
                 /** @description Pure JSON Schema 2020-12 object */
                 schema: Record<string, never>;
@@ -7854,7 +7854,7 @@ export interface components {
             values: {
                 [key: string]: unknown;
             };
-            /** @description Agent only: input fields locked for the whole organization; a space cannot set or unlock them. */
+            /** @description Agent only: input fields no caller may set at launch in any space; a space cannot unlock them, and its own value for one is the value its launches run with. */
             locked_fields: string[];
             /** @description Integration only: members may not create personal connections in any space. */
             block_user_connections: boolean;
@@ -7864,7 +7864,7 @@ export interface components {
                 modelId?: string;
                 generation_config?: components["schemas"]["ModelGenerationSettings"];
                 proxyId?: string;
-                /** @description The space's own input values the organization does not lock. */
+                /** @description The space's own input values. */
                 values?: {
                     [key: string]: unknown;
                 };

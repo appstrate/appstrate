@@ -98,7 +98,7 @@ export interface SpaceOverride {
   modelId?: string;
   generationConfig?: ModelGenerationSettings;
   proxyId?: string;
-  /** The space's own input values, those the organization locks left out (they never take effect). */
+  /** The space's own input values. */
   values?: Record<string, unknown>;
   /** The space's own locks, those the organization already holds left out. */
   locked?: string[];
@@ -141,16 +141,13 @@ export async function listSpaceOverrides(
   const overrides: SpaceOverride[] = [];
   for (const row of rows) {
     const own = normalizePackageSettings(row);
-    const values = Object.fromEntries(
-      Object.entries(own.values).filter(([field]) => !orgLocked.has(field)),
-    );
     const locked = own.locked.filter((field) => !orgLocked.has(field));
     const override: SpaceOverride = {
       spaceId: row.spaceId,
       ...(own.modelId !== null ? { modelId: own.modelId } : {}),
       ...(own.generationConfig !== null ? { generationConfig: own.generationConfig } : {}),
       ...(own.proxyId !== null ? { proxyId: own.proxyId } : {}),
-      ...(Object.keys(values).length > 0 ? { values } : {}),
+      ...(Object.keys(own.values).length > 0 ? { values: own.values } : {}),
       ...(locked.length > 0 ? { locked } : {}),
       ...(own.blockUserConnections ? { blockUserConnections: true as const } : {}),
     };

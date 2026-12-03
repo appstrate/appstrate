@@ -215,13 +215,17 @@ describe("organization package settings — inherited by every space", () => {
     expect(run.proxyLabel).toBeNull();
   });
 
-  it("a field the organization locks refuses a launch input naming it, and the space's value for it is ignored", async () => {
+  it("a field the organization locks refuses a launch input naming it, and runs with the space's value for it", async () => {
     await seedOrgPackageSettings(ctx.orgId, AGENT_ID, {
       inputSettings: { values: { folder: "org-folder" }, locked: ["folder"] },
     });
-    await updateSpacePackage(scope(), AGENT_ID, {
-      inputSettings: { values: { folder: "space-folder" }, locked: [] },
+    // The space's own door stores a value for the field the organization locks.
+    const saved = await app.request(`/api/agents/${AGENT_ID}/input-settings`, {
+      method: "PUT",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ values: { folder: "space-folder" }, locked_fields: [] }),
     });
+    expect(saved.status).toBe(200);
 
     const refused = await triggerRun({ input: { subject: "hello", folder: "sent" } });
     expect(refused.status).toBe(400);
@@ -230,7 +234,7 @@ describe("organization package settings — inherited by every space", () => {
     expect(body.detail).toContain("folder");
 
     const run = await persistedRun(await triggerRun({ input: { subject: "hello" } }));
-    expect(run.input).toEqual({ folder: "org-folder", subject: "hello" });
+    expect(run.input).toEqual({ folder: "space-folder", subject: "hello" });
   });
 
   // ── a schedule fire ───────────────────────────────────────

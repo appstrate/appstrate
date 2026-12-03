@@ -416,7 +416,7 @@ describe("organization package settings doors", () => {
       const quiet = await seedSpace({ orgId: owner.orgId, name: "Quiet" });
       await seedSpacePackage(alpha.id, AGENT_ID, {
         proxyId: "none",
-        inputSettings: { values: { folder: "alpha", subject: "ignored" }, locked: ["limit"] },
+        inputSettings: { values: { folder: "alpha", subject: "own" }, locked: ["limit"] },
       });
       await seedSpacePackage(beta.id, AGENT_ID, { generationConfig: { temperature: 0.2 } });
       await seedSpacePackage(quiet.id, AGENT_ID);
@@ -435,8 +435,8 @@ describe("organization package settings doors", () => {
           {
             spaceId: alpha.id,
             proxyId: "none",
-            // The organization locks `subject`: the space's value for it never takes effect.
-            values: { folder: "alpha" },
+            // The organization locks `subject`: the space's value for it still applies there.
+            values: { folder: "alpha", subject: "own" },
             locked_fields: ["limit"],
           },
           { spaceId: beta.id, generation_config: { temperature: 0.2 } },
@@ -537,30 +537,7 @@ describe("organization package settings doors", () => {
       });
     });
 
-    it("the space's input-settings write refuses a value for a field the organization locks", async () => {
-      await seedOrgPackageSettings(owner.orgId, AGENT_ID, {
-        inputSettings: { values: { folder: "org" }, locked: ["folder"] },
-      });
-      const put = (body: unknown) =>
-        app.request(`/api/agents/${AGENT_ID}/input-settings`, {
-          method: "PUT",
-          headers: { ...space(owner), "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
-
-      const refused = await put({ values: { folder: "mine" }, locked_fields: [] });
-      expect(refused.status).toBe(400);
-      expect(await json(refused)).toMatchObject({
-        code: "locked_input_field",
-        param: "values.folder",
-      });
-
-      // Locking it again is harmless, and a field the organization does not lock stays free.
-      const ok = await put({ values: { limit: 2 }, locked_fields: ["folder"] });
-      expect(ok.status).toBe(200);
-    });
-
-    describe("a space value for a field the organization locks later", () => {
+    describe("a space value for a field the organization locks", () => {
       const putOwn = (body: unknown) =>
         app.request(`/api/agents/${AGENT_ID}/input-settings`, {
           method: "PUT",
@@ -575,50 +552,25 @@ describe("organization package settings doors", () => {
         ).input;
 
       beforeEach(async () => {
-        expect(
-          (await putOwn({ values: { folder: "mine", subject: "a" }, locked_fields: [] })).status,
-        ).toBe(200);
-        expect(
-          (await write(owner, AGENT_ID, { values: { folder: "org" }, locked_fields: ["folder"] }))
-            .status,
-        ).toBe(200);
-      });
-
-      it("the organization's lock fails nothing and leaves the space's row untouched", async () => {
-        const input = await detail();
-        expect(input.own).toEqual({ values: { folder: "mine", subject: "a" }, locked_fields: [] });
-        expect(input.values.folder).toBe("org");
-      });
-
-      it("round-trips the dormant value when another field changes", async () => {
-        const own = (await detail()).own as { values: Record<string, unknown> };
-        const res = await putOwn({
-          values: { ...own.values, subject: "b" },
-          locked_fields: [],
+        await seedOrgPackageSettings(owner.orgId, AGENT_ID, {
+          inputSettings: { values: { folder: "org" }, locked: ["folder"] },
         });
-        expect(res.status).toBe(200);
-        const input = await detail();
-        expect(input.own.values).toEqual({ folder: "mine", subject: "b" });
-        expect(input.values).toMatchObject({ folder: "org", subject: "b" });
       });
 
-      it("still refuses a new or changed value for it", async () => {
-        for (const values of [
-          { folder: "other", subject: "a" },
-          { folder: "changed", subject: "a", limit: 1 },
-        ]) {
-          const refused = await putOwn({ values, locked_fields: [] });
-          expect(refused.status).toBe(400);
-          expect(await json(refused)).toMatchObject({
-            code: "locked_input_field",
-            param: "values.folder",
-          });
-        }
-        // A space that stored nothing for it cannot start now.
-        const fresh = await putOwn({ values: { subject: "a" }, locked_fields: [] });
-        expect(fresh.status).toBe(200);
-        const added = await putOwn({ values: { folder: "mine", subject: "a" }, locked_fields: [] });
-        expect(added.status).toBe(400);
+      it("is stored and becomes the space's effective value, the field staying locked", async () => {
+        const res = await putOwn({ values: { folder: "mine" }, locked_fields: [] });
+        expect(res.status).toBe(200);
+        expect(await json(res)).toEqual({ values: { folder: "mine" }, locked_fields: [] });
+
+        const input = await detail();
+        expect(input.own).toEqual({ values: { folder: "mine" }, locked_fields: [] });
+        expect(input.values.folder).toBe("mine");
+        expect(input.locked_fields).toEqual(["folder"]);
+      });
+
+      it("a space that gives none inherits the organization's value", async () => {
+        expect((await putOwn({ values: { limit: 2 }, locked_fields: [] })).status).toBe(200);
+        expect((await detail()).values).toMatchObject({ folder: "org", limit: 2 });
       });
     });
 

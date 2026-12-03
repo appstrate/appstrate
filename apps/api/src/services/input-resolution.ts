@@ -35,18 +35,13 @@ import {
  * The refusal the API owes a caller that set a locked field: a 400 naming the
  * offending field and the layer it must be removed from.
  */
-export function lockedFieldError(
-  field: string,
-  origin: string,
-  param = `input.${field}`,
-  detail = `Field '${field}' is locked on this agent and cannot be set at launch — remove it from the ${origin}.`,
-): ApiError {
+function lockedFieldError(field: string, origin: string): ApiError {
   return new ApiError({
     status: 400,
     code: "locked_input_field",
     title: "Locked Input Field",
-    detail,
-    param,
+    detail: `Field '${field}' is locked on this agent and cannot be set at launch — remove it from the ${origin}.`,
+    param: `input.${field}`,
   });
 }
 

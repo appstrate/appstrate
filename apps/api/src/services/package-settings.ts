@@ -12,10 +12,9 @@
  *   generationConfig     = from the layer that NAMES the model: the space's when it sets
  *                          `modelId` or its own `generationConfig`, else the organization's
  *   proxyId              = the space's, when set (`"none"` is a value and wins); else the organization's
- *   input values         = per field, the space's over the organization's, EXCEPT a field the
- *                          organization locks: it keeps the organization's value (the space's
- *                          entry is ignored, and with no organization value the field has none)
- *   locked               = both levels' locks, organization's first, deduped
+ *   input values         = per field, the space's when it gives one; else the organization's
+ *   locked               = both levels' locks, organization's first, deduped: a lock at either
+ *                          level means the field cannot be set at launch, nothing more
  *   blockUserConnections = organization OR space: a space adds the restriction, never lifts it
  *
  * The third stage of model and proxy resolution (the organization's default
@@ -85,16 +84,12 @@ export function normalizePackageSettings(
   };
 }
 
-/** The input-values clause of the rule, for a caller holding the two layers' documents. */
+/** The input-values clause of the rule, for a caller holding the two layers' values. */
 export function effectiveInputValues(
-  org: Pick<PackageSettingValues, "values" | "locked">,
-  own: Pick<PackageSettingValues, "values">,
+  org: Record<string, unknown>,
+  own: Record<string, unknown>,
 ): Record<string, unknown> {
-  const orgLocked = new Set(org.locked);
-  const spaceValues = Object.fromEntries(
-    Object.entries(own.values).filter(([field]) => !orgLocked.has(field)),
-  );
-  return { ...org.values, ...spaceValues };
+  return { ...org, ...own };
 }
 
 /** The rule, in memory. A level with no row is `null` or `undefined`. */
@@ -104,14 +99,13 @@ export function effectivePackageSettings(
 ): PackageSettingsResolution {
   const org = normalizePackageSettings(orgRow);
   const own = normalizePackageSettings(spaceRow);
-  const orgLocked = new Set(org.locked);
   const spaceNamesModel = own.modelId !== null || own.generationConfig !== null;
 
   return {
     modelId: own.modelId ?? org.modelId,
     generationConfig: spaceNamesModel ? own.generationConfig : org.generationConfig,
     proxyId: own.proxyId ?? org.proxyId,
-    values: effectiveInputValues(org, own),
+    values: effectiveInputValues(org.values, own.values),
     locked: [...new Set([...org.locked, ...own.locked])],
     blockUserConnections: org.blockUserConnections || own.blockUserConnections,
     org,
@@ -120,10 +114,8 @@ export function effectivePackageSettings(
       model: own.modelId === null && org.modelId !== null,
       generation: !spaceNamesModel && org.generationConfig !== null,
       proxy: own.proxyId === null && org.proxyId !== null,
-      values: Object.keys(org.values).filter(
-        (field) => orgLocked.has(field) || !Object.hasOwn(own.values, field),
-      ),
-      locked: [...orgLocked],
+      values: Object.keys(org.values).filter((field) => !Object.hasOwn(own.values, field)),
+      locked: [...new Set(org.locked)],
       block: org.blockUserConnections,
     },
   };

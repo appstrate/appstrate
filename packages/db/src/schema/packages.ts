@@ -38,8 +38,8 @@ function packageSettingColumns() {
     //   `locked` — input field names the editor froze. A locked field is not
     //     overridable at launch: run-time input and schedule values naming one
     //     are refused (400 `locked_input_field`), so its effective value is
-    //     always the author default merged with `values` above. A field the
-    //     ORGANIZATION locks stays at the organization's value in every space.
+    //     always the author default merged with `values` above, the space's
+    //     over the organization's (`services/package-settings.ts`).
     // The wire pairs these as `values` / `locked_fields`; inside the column
     // the name `input_settings` already supplies the noun.
     inputSettings: jsonb("input_settings")
@@ -172,7 +172,7 @@ export const orgPackageOffers = pgTable(
  * The ORGANIZATION's settings for one package — model, proxy, generation
  * settings, input values and locks, the connection block — inherited by every
  * space where the package is placed (a space's own `space_packages` value
- * wins, except for an input field the organization locks). One row per
+ * wins). One row per
  * (org, package), independent of `org_package_offers`: a setting applies to a
  * package shared without an offer too. Read and merged only by
  * `services/package-settings.ts`.
