@@ -5,7 +5,7 @@
  * « Niveau » shows as « Organisation »: the pick is written at the organization level
  * (`PATCH /api/org-packages/{scope}/{name}/settings`), a space that picks its own model folds under
  * « Remplacé dans N espaces » until « Rétablir » clears it, and a space that picks none reads the
- * organization's pick as what it inherits, said under the field.
+ * organization's pick as what it inherits, named by its inherit option.
  *
  * Nothing reaches a model provider: the keys are rows, never used.
  */
@@ -62,7 +62,6 @@ test("the organization's model is set from « Tous les espaces », overridden by
   const page = await overview.newPage();
   try {
     await page.goto(settingsUrl);
-    await expect(page.getByText("Toute l’organisation", { exact: true })).toBeVisible();
     await expect(page.getByTestId("settings-level-select")).toContainText("Organisation");
     const picker = modelPicker(page);
     await expect(picker).toBeVisible();
@@ -98,8 +97,11 @@ test("the organization's model is set from « Tous les espaces », overridden by
     await expect(betaLine).toBeVisible();
     await expect(betaLine).toContainText(beta.name);
 
-    // « Rétablir » clears Beta's pick: the line goes, and Beta holds none.
+    // « Rétablir » asks first, naming Beta, then clears its pick: the line goes, and Beta holds none.
     await betaLine.getByRole("button", { name: /^Rétablir/ }).click();
+    const confirm = page.getByRole("alertdialog");
+    await expect(confirm).toContainText(beta.name);
+    await confirm.getByRole("button", { name: "Rétablir", exact: true }).click();
     await expect(page.getByTestId("org-overrides-model")).toHaveCount(0);
     const beforeRevert = await apiClient.withSpace(beta.id).get(`/agents/${scope}/${name}/model`);
     expect((await beforeRevert.json()).modelId).toBeNull();
@@ -114,9 +116,8 @@ test("the organization's model is set from « Tous les espaces », overridden by
     await spacePage.goto(settingsUrl);
     const picker = modelPicker(spacePage);
     await expect(picker).toContainText(`Hériter de l’organisation (${pickedLabel})`);
-    await expect(spacePage.getByTestId("setting-source-model")).toContainText(
-      `Hérité de l’organisation : ${pickedLabel}`,
-    );
+    // The inherit option names it: no line under the field repeats it.
+    await expect(spacePage.getByTestId("setting-source-model")).toHaveCount(0);
     await picker.click();
     await expect(
       spacePage.getByRole("option", {

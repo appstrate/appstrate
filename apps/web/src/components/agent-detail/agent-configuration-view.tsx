@@ -118,7 +118,7 @@ export function AgentConfigurationView({
           inputWrapperOverride={inputWrapperOverride}
           isHistorical={isHistorical}
           section={section}
-          level={atOrganization ? "organization" : "space"}
+          atOrganization={atOrganization}
         />
       );
     }

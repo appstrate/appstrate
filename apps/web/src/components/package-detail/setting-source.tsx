@@ -8,7 +8,8 @@ import type { SettingSourceState } from "../../lib/org-package-settings";
  * Under a space's setting, where its value comes from (`settingSource`): « Hérité de
  * l’organisation : X », or « Propre à cet espace », the organization's value when it sets one, and
  * « Revenir à l’héritage » (`onRevert`, through the section's own save). Nothing when neither level
- * sets anything.
+ * sets anything. A select passes only the `own` state: its inherit option already names the
+ * inherited value.
  */
 export function SettingSource({
   state,
@@ -43,7 +44,7 @@ export function SettingSource({
           <Button
             type="button"
             variant="link"
-            className="h-auto p-0 text-xs"
+            className="desktop-pointer:h-8 h-11 p-0 text-xs"
             disabled={disabled}
             onClick={onRevert}
           >

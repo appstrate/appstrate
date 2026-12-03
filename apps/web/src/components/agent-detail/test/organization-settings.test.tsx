@@ -3,8 +3,10 @@
 /**
  * An agent's model, proxy and inputs in « Tous les espaces »: the fields edit the ORGANIZATION
  * level every space inherits, read-only without `org-agents:configure`, with the spaces that
- * replace a field folded under it only when some do. Inside a space each field says where its value
- * comes from. « Niveau » names the level shown in both.
+ * replace a field folded under it only when some do. Inside a space an input field says where its
+ * value comes from, a select only when the value is the space's own (its inherit option names the
+ * inherited one); the source's truth table is pinned in `lib/test/org-package-settings.test.ts`.
+ * « Niveau » names the level shown in both.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
@@ -172,13 +174,13 @@ const LEVEL = 'data-testid="settings-level-select"';
 const count = (html: string, text: string) => html.split(text).length - 1;
 
 describe("the proxy in « Tous les espaces »", () => {
-  it("is the organization's, under its group, with no space line", () => {
+  it("is the organization's, with no space line nor a group heading repeating « Niveau »", () => {
     const html = renderSection("proxy", {
       overview: true,
       workingExtra: ["org-agents:configure"],
       org: { proxyId: "px_1" },
     });
-    expect(html).toContain(ORG_GROUP());
+    expect(html).not.toContain(ORG_GROUP());
     expect(html).not.toContain(SPACE_LABEL());
     expect(html).toContain("Proxy A");
     expect(html).not.toContain("org-overrides-proxy");
@@ -189,7 +191,7 @@ describe("the proxy in « Tous les espaces »", () => {
       overview: true,
       agentProxy: { proxyId: null, resolved: true, organization: { proxyId: "px_1" } },
     });
-    expect(html).toContain(t("detail.roleLimit.organization"));
+    expect(html).toContain(ts("packageOrg.roleLimit"));
     expect(html).toContain("Proxy A");
     expect(html).toMatch(/<button[^>]*disabled[^>]*>(?:(?!<\/button>).)*Proxy A/s);
   });
@@ -217,6 +219,30 @@ describe("the proxy in « Tous les espaces »", () => {
     expect(count(html, REVERT())).toBe(1);
     expect(html).toContain(ts("packageOrg.revertIn", { space: "Studio" }));
   });
+
+  it("says the organization's own read failed instead of drawing a control from a default", () => {
+    const qc = seed({ overview: true, workingExtra: ["org-agents:configure"] });
+    // Rendered as the failure stands, not as the retry a mount would start.
+    qc.setDefaultOptions({ queries: { retryOnMount: false } });
+    qc.getQueryCache()
+      .build(qc, {
+        queryKey: $api.queryOptions("get", "/api/org-packages/{scope}/{name}/settings", {
+          params: { path: PATH, header: ORG },
+        }).queryKey,
+      })
+      .setState({ status: "error", error: new Error("boom"), fetchStatus: "idle" });
+    const html = renderInSpace(
+      <AgentConfigurationView
+        packageId={PACKAGE_ID}
+        detail={detailWith()}
+        section="proxy"
+        permission="agents:configure"
+      />,
+      { overview: true, queryClient: qc },
+    );
+    expect(html).toContain(i18n.t("error.generic", { ns: "common" }));
+    expect(html).not.toContain("Proxy A");
+  });
 });
 
 describe("the model in « Tous les espaces »", () => {
@@ -226,7 +252,7 @@ describe("the model in « Tous les espaces »", () => {
       workingExtra: ["org-agents:configure"],
       org: {},
     });
-    expect(html).toContain(ORG_GROUP());
+    expect(html).not.toContain(ORG_GROUP());
     expect(html).toContain(ts("models.agent.inherit", { name: "Modèle défaut" }));
     expect(html).not.toContain(SPACE_LABEL());
   });
@@ -271,7 +297,7 @@ describe("the inputs in « Tous les espaces »", () => {
 });
 
 describe("what a space inherits, out of the mode", () => {
-  it("names the organization's model for the agent on the inherit option", () => {
+  it("names the organization's model for the agent on the inherit option, and nowhere else", () => {
     const html = renderSection("model", {
       overview: false,
       agentModel: {
@@ -280,8 +306,9 @@ describe("what a space inherits, out of the mode", () => {
         organization: { modelId: "mdl_org", generation: null },
       },
     });
-    expect(html).toContain(ts("models.agent.inheritOrg", { name: "Modèle orga" }));
+    expect(html).toContain(ts("packageOrg.inheritOrg", { name: "Modèle orga" }));
     expect(html).not.toContain(ORG_GROUP());
+    expect(html).not.toContain("setting-source-model");
   });
 
   it("CONTROL: names the org-wide default when the organization picks none", () => {
@@ -296,12 +323,13 @@ describe("what a space inherits, out of the mode", () => {
     expect(html).toContain(ts("models.agent.inherit", { name: "Modèle défaut" }));
   });
 
-  it("names the organization's proxy on the inherit option, none included", () => {
+  it("names the organization's proxy on the inherit option, none included, and nowhere else", () => {
     const html = renderSection("proxy", {
       overview: false,
       agentProxy: { proxyId: null, resolved: false, organization: { proxyId: "none" } },
     });
-    expect(html).toContain(ts("proxies.agent.inheritOrg", { name: "Aucun proxy" }));
+    expect(html).toContain(ts("packageOrg.inheritOrg", { name: "Aucun proxy" }));
+    expect(html).not.toContain("setting-source-proxy");
   });
 
   const lockBox = (html: string) => html.match(/<button[^>]*id="lock-city"[^>]*>/)?.[0] ?? "";
@@ -331,17 +359,6 @@ describe("what a space inherits, out of the mode", () => {
     expect(html).not.toContain("lock-imposed-city");
   });
 
-  it("says a field's value is inherited from the organization while the space gives none", () => {
-    const html = renderSection(
-      "inputs",
-      { overview: false },
-      detailWith({ organization: { values: { city: "Paris" }, locked_fields: [] } }),
-    );
-    expect(html).toContain('data-source="inherited"');
-    expect(html).toContain(ts("packageOrg.source.inherited", { value: "Paris" }));
-    expect(html).not.toContain(ts("packageOrg.source.revert"));
-  });
-
   it("says a field's value is the space's own, with the organization's and the way back", () => {
     const html = renderSection(
       "inputs",
@@ -355,11 +372,6 @@ describe("what a space inherits, out of the mode", () => {
     expect(html).toContain(ts("packageOrg.source.own"));
     expect(html).toContain(ts("packageOrg.source.organization", { value: "Paris" }));
     expect(html).toContain(ts("packageOrg.source.revert"));
-  });
-
-  it("says nothing of the source when neither level sets the field", () => {
-    const html = renderSection("inputs", { overview: false });
-    expect(html).not.toContain("setting-source-input-city");
   });
 
   it("says the space's model is its own, naming the organization's", () => {
@@ -376,20 +388,13 @@ describe("what a space inherits, out of the mode", () => {
     expect(html).toContain(ts("packageOrg.source.revert"));
   });
 
-  it("says the space's proxy is inherited from the organization", () => {
+  it("says the space's proxy is its own, naming the organization's", () => {
     const html = renderSection("proxy", {
       overview: false,
-      agentProxy: { proxyId: null, resolved: true, organization: { proxyId: "px_1" } },
+      agentProxy: { proxyId: "px_2", resolved: true, organization: { proxyId: "px_1" } },
     });
-    expect(html).toContain(ts("packageOrg.source.inherited", { value: "Proxy A" }));
-  });
-
-  it("CONTROL: says nothing of the proxy's source when neither level picks one", () => {
-    const html = renderSection("proxy", {
-      overview: false,
-      agentProxy: { proxyId: null, resolved: false, organization: { proxyId: null } },
-    });
-    expect(html).not.toContain("setting-source-proxy");
+    expect(html).toContain('data-testid="setting-source-proxy"');
+    expect(html).toContain(ts("packageOrg.source.organization", { value: "Proxy A" }));
   });
 });
 

@@ -19,6 +19,7 @@ import {
   resolvesToUsableModel,
 } from "../use-agent-readiness";
 import { isModelPinUnavailable } from "../../lib/model-selectability";
+import { effectiveModelPick } from "../../lib/org-package-settings";
 import { orgModelFixture as model } from "../../test/org-model-fixture";
 
 const DEFAULT_OK = model({ id: "m_default", is_default: true });
@@ -142,6 +143,17 @@ describe("agentRunBlocker", () => {
     expect(agentRunBlocker(agent(), agentModelBlocker([model({ id: "m_other" })], null))).toBe(
       "detail.titleNoDefaultModel",
     );
+  });
+
+  it("does not block a space with no pick of its own when the organization picks for the agent, with no org-wide default", () => {
+    const pick = effectiveModelPick({
+      modelId: null,
+      generation: null,
+      organization: { modelId: "m_org", generation: null },
+    }).modelId;
+    expect(agentModelBlocker([model({ id: "m_org" })], pick)).toBeNull();
+    // CONTROL: the space's own pick alone, as read before, finds nothing to run.
+    expect(agentModelBlocker([model({ id: "m_org" })], null)).toBe("detail.titleNoDefaultModel");
   });
 
   it("stays optimistic while the model catalog loads", () => {

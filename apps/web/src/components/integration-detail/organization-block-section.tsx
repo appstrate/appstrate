@@ -16,6 +16,7 @@ import { SettingsGroup } from "../settings/setting-row";
 import { SaveFeedback } from "../settings/save-feedback";
 import { OverriddenIn, OverrideItem } from "../package-detail/organization-overrides";
 import { SettingsSkeleton } from "../loading-skeletons";
+import { ErrorState } from "../page-states";
 import { usePermissions } from "../../hooks/use-permissions";
 import {
   useOrgPackageSettings,
@@ -58,11 +59,11 @@ export function OrganizationBlockSection({
   const canConfigure = can("org-integrations:configure");
   const settings = useOrgPackageSettings(packageId, canConfigure);
   const update = useUpdateOrgPackageSettings(packageId);
-  if (canConfigure && settings.isLoading) return <SettingsSkeleton rows={2} />;
+  // The organization's own read answers its holder: never a control drawn before it does.
+  if (canConfigure && settings.error) return <ErrorState error={settings.error} />;
+  if (canConfigure && !settings.data) return <SettingsSkeleton rows={2} />;
 
-  const stored = canConfigure
-    ? (settings.data?.block_user_connections ?? false)
-    : organizationBlocks;
+  const stored = settings.data?.block_user_connections ?? organizationBlocks;
   // Drives the control from server state: a pending write reads the about-to-be-applied value.
   const blocked = update.isPending ? (update.variables?.block_user_connections ?? stored) : stored;
   const overriding = blockOverrides(settings.data?.overrides ?? []);
@@ -71,7 +72,7 @@ export function OrganizationBlockSection({
   return (
     <SettingsGroup title={t("integration.clients.orgGroup")}>
       {!canConfigure && (
-        <RoleLimitNotice className="mb-4">{t("packageOrg.block.roleLimit")}</RoleLimitNotice>
+        <RoleLimitNotice className="mb-4">{t("packageOrg.roleLimit")}</RoleLimitNotice>
       )}
       <div className="min-w-0 md:max-w-md" data-testid="org-block-user-connections-section">
         <FieldSet className="gap-3" disabled={disabled}>
@@ -81,7 +82,6 @@ export function OrganizationBlockSection({
           <RadioGroup
             value={blocked ? "everywhere" : "each-space"}
             disabled={disabled}
-            aria-label={t("packageOrg.block.title")}
             data-testid="org-block-user-connections-toggle"
             onValueChange={(next) => update.mutate(orgBlockBody(next === "everywhere"))}
           >
@@ -114,7 +114,6 @@ export function OrganizationBlockSection({
                 key={o.spaceId}
                 packageId={packageId}
                 spaceId={o.spaceId}
-                permission="integrations:configure"
                 revert={{ kind: "block" }}
               />
             ))}

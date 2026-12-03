@@ -17,6 +17,17 @@ export type SpaceOverride = OrgPackageSettings["overrides"][number];
 /** The wire value for « no proxy at all », distinct from `null` (inherit). */
 export const NO_PROXY = "none";
 
+/** A proxy pick as shown: « no proxy » for {@link NO_PROXY}, else the proxy's label, else its id. */
+export function proxyLabelOf(
+  proxies: readonly { id: string; label: string }[],
+  proxyId: string,
+  noneLabel: string,
+): string {
+  return proxyId === NO_PROXY
+    ? noneLabel
+    : (proxies.find((p) => p.id === proxyId)?.label ?? proxyId);
+}
+
 // ─── The organization's writes (`PATCH /api/org-packages/{scope}/{name}/settings`) ───────────────
 
 /** The organization's model pick and its generation settings; an empty generation clears them. */
@@ -77,8 +88,10 @@ export function modelOverrides(overrides: readonly SpaceOverride[]): SpaceOverri
   return overrides.filter((o) => o.modelId !== undefined || o.generation_config !== undefined);
 }
 
-export function proxyOverrides(overrides: readonly SpaceOverride[]): SpaceOverride[] {
-  return overrides.filter((o) => o.proxyId !== undefined);
+export function proxyOverrides(
+  overrides: readonly SpaceOverride[],
+): (SpaceOverride & { proxyId: string })[] {
+  return overrides.filter((o): o is SpaceOverride & { proxyId: string } => o.proxyId !== undefined);
 }
 
 /** The spaces that set their own value for the input field `fieldKey`. */

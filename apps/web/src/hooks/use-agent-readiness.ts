@@ -4,6 +4,7 @@ import type { AgentDetail } from "@appstrate/shared-types";
 import { useAgentModel, useModels, type OrgModelInfo } from "./use-models";
 import { isPromptEmpty, findMissingDependencies } from "@appstrate/core/validation";
 import { isModelSelectable } from "@appstrate/core/model-selectable";
+import { effectiveModelPick } from "../lib/org-package-settings";
 
 /**
  * Will a run get a model? Mirrors `resolveModel`: a usable agent pin wins (a pin on a dead
@@ -94,9 +95,10 @@ export function agentRunBlocker(
 }
 
 /**
- * `undefined` for a page that is not an agent's: neither read is made. `spanning` reads no space's
- * pin and blocks only on an organization with no usable model: a pin in the chosen space may
- * answer a missing default.
+ * `undefined` for a page that is not an agent's: neither read is made. The pick judged is the one a
+ * launch resolves to: the space's own, else the organization's for the agent. `spanning` reads no
+ * space's pin and blocks only on an organization with no usable model: a pin in the chosen space
+ * may answer a missing default.
  */
 export function useAgentModelBlocker(
   packageId: string | undefined,
@@ -104,7 +106,10 @@ export function useAgentModelBlocker(
 ): AgentModelBlocker | null {
   const { data: orgModels } = useModels(packageId !== undefined);
   const { data: agentModel } = useAgentModel(spanning ? undefined : packageId);
-  const blocker = agentModelBlocker(orgModels, agentModel?.modelId);
+  const blocker = agentModelBlocker(
+    orgModels,
+    agentModel && effectiveModelPick(agentModel).modelId,
+  );
   return spanning && blocker === "detail.titleNoDefaultModel" ? null : blocker;
 }
 

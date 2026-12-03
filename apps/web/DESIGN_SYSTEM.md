@@ -307,7 +307,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
     package in a space, a space member's role, sharing a connection, an organization
     policy switch, and the deeds (Send, Run, Delete, Connect, Set as default). One whose effect reaches others asks first with a
     `ConfirmModal`: an organization member's owner or access-revoking role, closing an
-    open space.
+    open space, restoring the organization's value in a space (« Rétablir »).
   - Operational state and navigation history (auth, selected org/space, sidebar,
     pairing recovery, sent messages, runs and logs) are not drafts.
 - Clean forms follow refreshed data. Dirty forms preserve their edits on refetch
@@ -356,11 +356,16 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   personal connections): the section opens with « Niveau » (`SettingsLevelSelect`,
   `package-detail/settings-level-select.tsx`, an `OptionSelect`: « Organisation », then the
   package's spaces the caller configures), which shows and drives « Tous les espaces » and the
-  working space, never a state of its own. In a space, each setting says where its value comes from
-  (`SettingSource`, `package-detail/setting-source.tsx`: « Hérité de l’organisation : X », or
-  « Propre à cet espace » with the organization's value and « Revenir à l’héritage » through the
-  section's own save). At the organization, the spaces that replace a value fold under it
-  (`OverriddenIn`, a `Collapsible`: « Remplacé dans N espaces », each with « Rétablir »).
+  working space, never a state of its own. In a space, an inherited VALUE is said by `SettingSource`
+  (`package-detail/setting-source.tsx`): under an input field in both states (« Hérité de
+  l’organisation : X », or « Propre à cet espace » with the organization's value and « Revenir à
+  l’héritage » through the section's own save); under a select (model, proxy) only in the own
+  state, since its inherit option already names the value. A RESTRICTION the organization imposes
+  (« Bloquées partout », an input lock) is the control disabled with its lock note. Only
+  restrictions are imposed, never values: a space may always replace a value. At the organization,
+  the spaces that replace a value fold under it (`OverriddenIn`, a `Collapsible`: « Remplacé dans N
+  espaces », each with « Rétablir », which asks first with a `ConfirmModal` naming the space and
+  its value, since the change reaches that space's members).
 - **An auth's default OAuth client** (`DefaultClientField`,
   `integration-detail/default-client-field.tsx`): two select fields above the clients table,
   applied at once with `SaveFeedback`. The space's (« Client par défaut de cet espace »: its own

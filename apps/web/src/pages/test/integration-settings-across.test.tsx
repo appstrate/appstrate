@@ -203,14 +203,14 @@ describe("an integration's access rules", () => {
 
   it("is read-only with the role notice without org-integrations:configure", () => {
     const html = settings(true, [], ["spc_a", "spc_b"], true, "access");
-    expect(html).toContain(settingsT("packageOrg.block.roleLimit"));
+    expect(html).toContain(settingsT("packageOrg.roleLimit"));
     expect(orgRadios(html)).toHaveLength(2);
     for (const radio of orgRadios(html)) expect(radio).toContain("data-disabled");
   });
 
   it("is editable for a holder of org-integrations:configure", () => {
     const html = settings(true, ["org-integrations:configure"], ["spc_a", "spc_b"], true, "access");
-    expect(html).not.toContain(settingsT("packageOrg.block.roleLimit"));
+    expect(html).not.toContain(settingsT("packageOrg.roleLimit"));
     expect(orgRadios(html)).toHaveLength(2);
     for (const radio of orgRadios(html)) expect(radio).not.toContain("data-disabled");
     expect(html).toContain(settingsT("packageOrg.block.eachSpace"));

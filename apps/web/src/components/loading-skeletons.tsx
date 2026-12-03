@@ -243,7 +243,8 @@ function ListTabBlocks({
  * the page opens (its own resolver, from the reader's grants in any space, before the detail says
  * which spaces are the package's), when it asks a permission of its space: always for an agent's
  * setting set there, else when the working space refuses it; an integration's Connexions and its
- * Authentification.
+ * Authentification. « Niveau » follows the mode being offered, not `settingsLevels(...).offered`,
+ * which needs the package's spaces, unknown until its detail loads.
  */
 function useOpensWithSpaceLine(type: PackageType, tab: string): boolean {
   const { on } = useOverviewMode();
