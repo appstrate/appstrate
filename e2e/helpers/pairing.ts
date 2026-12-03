@@ -8,10 +8,11 @@
 
 import { expect, type APIResponse, type Locator, type Page } from "@playwright/test";
 import type { ApiClient } from "./api-client.ts";
+import { pickConnectMode } from "./models.ts";
 
 /**
  * A personal subscription is added from Preferences › « Mes clés de modèles », on the row of the
- * configuration it joins (« Connecter », then the subscription in its menu).
+ * configuration it joins (« Connecter », then the subscription among its ways to connect).
  */
 export const SETTINGS_PATH = "/preferences/models";
 export const STORAGE_KEY = "appstrate:web:pendingPairings";
@@ -20,7 +21,8 @@ export const SUCCESS_TOAST = "Abonnement connecté avec succès";
 const CREDENTIAL_LABEL = "E2E pairing";
 
 const PROVIDER_ID = "claude-code";
-const PROVIDER_LABEL = /Claude Code/;
+/** The subscription's tile in « Comment vous connecter ? ». */
+const SUBSCRIPTION_MODE = /^Abonnement Claude Code/;
 /** Any provider but the pairing's: the redeem route refuses the mismatch. */
 const OTHER_PROVIDER_ID = "codex";
 
@@ -47,14 +49,13 @@ export function credentialDialog(page: Page): Locator {
 }
 
 /**
- * Opens the pairing modal from the configuration's row (its connect menu, the subscription) and
+ * Opens the pairing modal from the configuration's row (« Connecter », then the subscription) and
  * returns the command it shows: a fresh mint, or the pending pairing it resumes.
  */
 export async function openPairingModal(page: Page): Promise<DisplayedPairing> {
-  await anthropicRow(page).getByRole("button", { name: "Autres façons de connecter" }).click();
-  await page.getByRole("menuitem", { name: PROVIDER_LABEL }).click();
-
+  await anthropicRow(page).getByRole("button", { name: "Connecter", exact: true }).click();
   const dialog = credentialDialog(page);
+  await pickConnectMode(dialog, SUBSCRIPTION_MODE);
 
   const code = dialog.locator("code");
   await expect(code).toContainText("npx @appstrate/connect-helper", { timeout: 15_000 });

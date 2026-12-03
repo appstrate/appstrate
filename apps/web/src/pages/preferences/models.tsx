@@ -25,12 +25,9 @@ import {
 } from "../../components/credential-form-modal";
 import { InlineEditableLabel } from "../../components/inline-editable-label";
 import { ModelsPageSkeleton } from "../../components/loading-skeletons";
-import { ConnectMenu } from "../../components/model-configs/connect-menu";
+import { ConnectButton } from "../../components/model-configs/connect-menu";
 import { ConfigLogo, ConfigStateBadge } from "../../components/model-configs/model-config-row";
-import {
-  connectionActions,
-  connectOptions,
-} from "../../components/model-configs/connection-actions";
+import { connectionActions } from "../../components/model-configs/connection-actions";
 import {
   MODEL_ROW_ACTIONS,
   MODEL_ROW_ITEM,
@@ -97,26 +94,29 @@ export function PreferencesModelsPage() {
         <EmptyState icon={KeyRound} message={t("modelConfigs.preferences.empty")} />
       ) : (
         <div className="flex flex-col gap-2">
-          {configs.map((config) => (
-            <PersonalConfigRow
-              key={config.id}
-              config={config}
-              provider={getProviderById(config.provider_id, registry ?? [])}
-              own={own}
-              canConnect={canConnect}
-              choices={connectChoices(
-                config,
-                registry ?? [],
-                { org: false, personal: canConnect },
-                own,
-              )}
-              onConnect={(choice) => setConnecting({ kind: "create", config, choice })}
-              onRename={renameCredential}
-              onReplace={(credential) => setConnecting({ kind: "edit", credential })}
-              onSuspend={suspendCredential}
-              onDelete={setConfirmDelete}
-            />
-          ))}
+          {configs.map((config) => {
+            const choices = connectChoices(
+              config,
+              registry ?? [],
+              { org: false, personal: canConnect },
+              own,
+            );
+            return (
+              <PersonalConfigRow
+                key={config.id}
+                config={config}
+                provider={getProviderById(config.provider_id, registry ?? [])}
+                own={own}
+                canConnect={canConnect}
+                choices={choices}
+                onConnect={() => setConnecting({ kind: "create", config, choices })}
+                onRename={renameCredential}
+                onReplace={(credential) => setConnecting({ kind: "edit", credential })}
+                onSuspend={suspendCredential}
+                onDelete={setConfirmDelete}
+              />
+            );
+          })}
         </div>
       )}
 
@@ -149,7 +149,8 @@ function PersonalConfigRow({
   /** `model-provider-credentials:connect`: the caller may bring their own connection. */
   canConnect: boolean;
   choices: readonly ConnectChoice[];
-  onConnect: (choice: ConnectChoice) => void;
+  /** Open the connect step on `choices`. */
+  onConnect: () => void;
   onRename: (credential: ModelProviderCredentialInfo, label: string) => Promise<void>;
   onReplace: (credential: ModelProviderCredentialInfo) => void;
   onSuspend: (credential: ModelProviderCredentialInfo, suspended: boolean) => void;
@@ -234,7 +235,7 @@ function PersonalConfigRow({
           {unused.length > 0 && (
             <Badge variant="secondary">{t("modelConfigs.connections.unused")}</Badge>
           )}
-          {serving.by === "none" && <ConnectMenu options={connectOptions(t, choices, onConnect)} />}
+          {serving.by === "none" && choices.length > 0 && <ConnectButton onConnect={onConnect} />}
           {actions.length > 0 && (
             <div className={MODEL_ROW_MENUS}>
               <TableRowActions

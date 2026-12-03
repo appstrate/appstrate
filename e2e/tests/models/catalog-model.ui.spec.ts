@@ -25,6 +25,7 @@ import {
   connectDialog,
   listModels,
   modelRow,
+  pickConnectMode,
   tickOnly,
 } from "../../helpers/models.ts";
 import type { APIResponse, Locator, Page } from "@playwright/test";
@@ -75,10 +76,11 @@ async function addConfigWithOneModel(page: Page): Promise<void> {
   await connectKey(page);
 }
 
-/** The flow's last step: the organization's key, typed and saved. */
+/** The flow's last step: the organization's key (Anthropic also takes a subscription), typed and saved. */
 async function connectKey(page: Page): Promise<void> {
   const dialog = connectDialog(page);
   await expect(dialog).toBeVisible();
+  await pickConnectMode(dialog, /^Clé API/);
   await dialog.getByPlaceholder("sk-...").fill("sk-e2e");
   await dialog.getByRole("button", { name: SAVE, exact: true }).click();
   await expect(dialog).toBeHidden();

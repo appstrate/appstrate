@@ -61,6 +61,15 @@ export function connectDialog(page: Page): Locator {
   return page.getByRole("dialog", { name: /^Connecter « / });
 }
 
+/**
+ * « Comment vous connecter ? », the connect step of a configuration that accepts several ways
+ * (Anthropic: a key or a Claude Code subscription): pick one, by the start of its tile, and go on.
+ */
+export async function pickConnectMode(dialog: Locator, mode: RegExp): Promise<void> {
+  await dialog.getByRole("radio", { name: mode }).click();
+  await dialog.getByRole("button", { name: "Continuer", exact: true }).click();
+}
+
 /** The checkbox of one model in the list, matched on its id (a substring of its accessible name). */
 export function modelRow(dialog: Locator, modelId: string): Locator {
   return dialog.getByRole("checkbox", { name: new RegExp(`${modelId}$`) });

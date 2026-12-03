@@ -15,6 +15,7 @@ import {
   SAVE,
   configRow,
   listModels,
+  pickConnectMode,
   provideModelByMembers,
   seedModel,
 } from "../../helpers/models.ts";
@@ -153,6 +154,8 @@ test.describe("Model settings — UI", () => {
 
       await row.getByRole("button", { name: "Connecter", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Connecter « Anthropic »" });
+      // Anthropic takes a key or a Claude Code subscription: the step asks which.
+      await pickConnectMode(dialog, /^Clé API/);
       await dialog.getByPlaceholder("sk-...").fill("sk-ant-member-e2e");
       await dialog.getByRole("button", { name: SAVE, exact: true }).click();
       await expect(dialog).toBeHidden();

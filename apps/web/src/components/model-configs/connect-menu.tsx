@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Connecter » a configuration (`connectChoices`) or « Reconnecter » its dead connections: one
- * option is a plain button; several are a button for the first and a menu for all.
+ * « Connecter » a configuration, one button whatever its ways to connect (the connect step asks
+ * which: `CredentialFormModal`), or « Reconnecter » its dead connections: one is a plain button;
+ * several are a button for the first and a menu for all.
  */
 
 import { useTranslation } from "react-i18next";
@@ -17,21 +18,30 @@ import {
 } from "@appstrate/ui/components/dropdown-menu";
 import type { MenuAction } from "@/lib/menu-action";
 
-export function ConnectMenu({
-  action = "connect",
-  options,
+export function ConnectButton({
+  onConnect,
   variant = "outline",
 }: {
-  action?: "connect" | "reconnect";
-  options: readonly MenuAction[];
+  onConnect: () => void;
   variant?: "default" | "outline";
 }) {
   const { t } = useTranslation("settings");
+  return (
+    <Button type="button" size="sm" variant={variant} onClick={onConnect}>
+      {t("modelConfigs.connect.action")}
+    </Button>
+  );
+}
+
+/** One option per dead connection (`reconnectOptions`). */
+export function ReconnectMenu({ options }: { options: readonly MenuAction[] }) {
+  const { t } = useTranslation("settings");
+  const variant = "default";
   const [first] = options;
   if (!first) return null;
   const button = (
     <Button type="button" size="sm" variant={variant} onClick={first.onSelect}>
-      {t(action === "connect" ? "modelConfigs.connect.action" : "modelConfigs.connect.reconnect")}
+      {t("modelConfigs.connect.reconnect")}
     </Button>
   );
   if (options.length === 1) return button;
@@ -46,7 +56,7 @@ export function ConnectMenu({
               size="sm"
               variant={variant}
               className="px-2"
-              aria-label={t("modelConfigs.connect.more")}
+              aria-label={t("modelConfigs.connect.reconnectMore")}
             />
           }
         >
