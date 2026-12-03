@@ -806,7 +806,7 @@ describe("integration multi-client", () => {
       expect(resolved).toMatchObject({ spaceChoice: null, orgDefault: null });
       expect(() =>
         resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, resolved),
-      ).toThrow(expect.objectContaining({ status: 403, code: "oauth_client_default_missing" }));
+      ).toThrow(expect.objectContaining({ status: 409, code: "oauth_client_default_missing" }));
     });
 
     it("refuses with oauth_client_not_registered when no client exists at all", async () => {
@@ -833,7 +833,7 @@ describe("integration multi-client", () => {
           reconnectsOrgRow,
         );
       expect(resolve(true, false)).toThrow(
-        expect.objectContaining({ status: 403, code: "oauth_client_default_missing" }),
+        expect.objectContaining({ status: 409, code: "oauth_client_default_missing" }),
       );
       expect(resolve(true, true)).toThrow(
         expect.objectContaining({ status: 409, code: "connection_scope_narrowing" }),
