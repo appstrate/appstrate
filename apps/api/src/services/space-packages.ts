@@ -30,10 +30,19 @@ import {
   type ResolutionFieldError,
 } from "../lib/errors.ts";
 import { inputSettingsSchema } from "../lib/jsonb-schemas.ts";
-import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
+import {
+  getPackageDisplayName,
+  orgOrSystemFilter,
+  notEphemeralFilter,
+} from "../lib/package-helpers.ts";
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { asRecord } from "@appstrate/core/safe-json";
-import { isRuntimeBoundIntegration } from "@appstrate/core/integration";
+import {
+  isRuntimeBoundIntegration,
+  isUnauthenticatedIntegration,
+  readDefaultTools,
+  type IntegrationManifest,
+} from "@appstrate/core/integration";
 import type { PackageType } from "@appstrate/core/validation";
 import type { ResolvedRunConfig } from "@appstrate/shared-types";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
@@ -50,6 +59,7 @@ import {
   readPublishedIntegrationManifests,
 } from "./integration-service.ts";
 import { isAuthConnectable, readOAuthClientRegistrations } from "./reconnect-methods.ts";
+import { loadEffectiveToolCatalog } from "./integration-tool-catalog.ts";
 import { userConnectionsBlocked } from "./connection-reach.ts";
 import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import {
@@ -1133,46 +1143,138 @@ export async function updateSpacePackage(
   return opts?.tx ? work(opts.tx) : db.transaction(work);
 }
 
+/** An active integration that binds no connection (AFPS §7.2), as `get_me` names it. */
+interface UnauthenticatedIntegration {
+  integration_package_id: string;
+  name: string;
+  /** False: no published version, so only a run of a draft reaches it and no tool is called outside a run. */
+  published: boolean;
+  /** The governing manifest's version, so a caller pins a satisfiable range. */
+  version?: string;
+  /** AFPS §4.4 `default_tools`: what an agent inherits without a `tools` selection. */
+  default_tools?: readonly string[] | "*";
+  /**
+   * A remote integration only: its tools as the space's policy judges the last stored listing of
+   * its server, read without contacting it. `listed_at` null: no listing was ever stored, so the
+   * counts cover the declared tools alone.
+   */
+  tools?: { available: number; pending_approval: number; listed_at: string | null };
+}
+
+/** {@link UnauthenticatedIntegration.tools} of one remote integration, from what is stored. */
+async function storedToolStanding(
+  scope: SpaceScope,
+  packageId: string,
+  manifest: IntegrationManifest,
+): Promise<NonNullable<UnauthenticatedIntegration["tools"]>> {
+  const { catalog, snapshots } = await loadEffectiveToolCatalog({
+    ...scope,
+    packageId,
+    manifest,
+    connectionIds: [null],
+  });
+  const count = (status: string) => catalog.filter((entry) => entry.status === status).length;
+  return {
+    available: count("available"),
+    pending_approval: count("pending"),
+    // One target (no connection), so at most one snapshot.
+    listed_at: snapshots[0]?.listedAt.toISOString() ?? null,
+  };
+}
+
+/** A hint list given whole or withheld: more than the cap returns no entry, never a prefix. */
+function wholeOrWithheld<T>(entries: T[]): { data: T[]; truncated: boolean; total: number } {
+  return entries.length > DEFAULT_PACKAGE_HINT_LIMIT
+    ? { data: [], truncated: true, total: entries.length }
+    : { data: entries, truncated: false, total: entries.length };
+}
+
 /**
- * The integrations active here, outside the runtime-bound ones, that `connected` does not name and
- * for which a connect flow can start ({@link isAuthConnectable} on at least one auth). One whose
- * members' connections the space blocks is left out unless the caller `canConfigure`, as connection
- * creation refuses it. Whole or withheld: more than the cap returns no ids, never a prefix.
+ * The integrations active here, outside the runtime-bound ones, that `connected` does not name,
+ * in two lists sorted by id, each whole or withheld. `connectable`: those for which a connect flow
+ * can start ({@link isAuthConnectable} on at least one auth), empty unless the caller `canConnect`;
+ * one whose members' connections the space blocks is left out unless the caller `canConfigure`, as
+ * connection creation refuses it. `unauthenticated`: those declaring no auths (AFPS §7.2), which
+ * bind no connection and so appear in neither `connected` nor `connectable`.
  */
-export async function listConnectableIntegrations(
+export async function listUnconnectedIntegrations(
   scope: SpaceScope,
   connected: ReadonlySet<string>,
-  opts: { canConfigure: boolean },
-): Promise<{ data: string[]; truncated: boolean; total: number }> {
+  opts: { canConnect: boolean; canConfigure: boolean },
+): Promise<{
+  connectable: { data: string[]; truncated: boolean; total: number };
+  unauthenticated: { data: UnauthenticatedIntegration[]; truncated: boolean; total: number };
+}> {
   const active = await listActivePackages(scope.orgId, [scope.spaceId], "integration");
   const open = active.filter(
     (row) => !connected.has(row.id) && !isRuntimeBoundIntegration(row.draftManifest),
   );
   const openIds = open.map((row) => row.id);
-  const [blocked, published, registrations] = await Promise.all([
-    opts.canConfigure || openIds.length === 0
+  const published = await readPublishedIntegrationManifests(openIds, scope.orgId);
+  const governed = open.flatMap((row) => {
+    const manifest = governingIntegrationManifest(row.id, published, row.draftManifest);
+    return manifest ? [{ row, manifest }] : [];
+  });
+  const keyless = governed
+    .filter(({ manifest }) => isUnauthenticatedIntegration(manifest))
+    .sort((a, b) => a.row.id.localeCompare(b.row.id));
+  // A withheld list names no entry, so nothing is read for it.
+  const standings =
+    keyless.length > DEFAULT_PACKAGE_HINT_LIMIT
+      ? []
+      : await Promise.all(
+          keyless.map(async ({ row, manifest }) =>
+            manifest.source?.kind === "remote"
+              ? storedToolStanding(scope, row.id, manifest)
+              : undefined,
+          ),
+        );
+  const unauthenticated = keyless.map(({ row, manifest }, index): UnauthenticatedIntegration => {
+    const defaultTools = readDefaultTools(manifest);
+    const tools = standings[index];
+    return {
+      integration_package_id: row.id,
+      name: getPackageDisplayName(row),
+      published: published.manifests.has(row.id),
+      ...(typeof manifest.version === "string" ? { version: manifest.version } : {}),
+      ...(defaultTools !== undefined ? { default_tools: defaultTools } : {}),
+      ...(tools ? { tools } : {}),
+    };
+  });
+
+  const authenticated = opts.canConnect
+    ? governed.filter(({ manifest }) => !isUnauthenticatedIntegration(manifest))
+    : [];
+  const authenticatedIds = authenticated.map(({ row }) => row.id);
+  const [blocked, registrations] = await Promise.all([
+    opts.canConfigure || authenticatedIds.length === 0
       ? []
       : db
           .select({ id: packages.id })
           .from(packages)
           .where(
-            and(inArray(packages.id, openIds), userConnectionsBlocked(scope.spaceId, packages.id)),
+            and(
+              inArray(packages.id, authenticatedIds),
+              userConnectionsBlocked(scope.spaceId, packages.id),
+            ),
           ),
-    readPublishedIntegrationManifests(openIds, scope.orgId),
-    openIds.length === 0 ? [] : readOAuthClientRegistrations(scope.orgId, openIds, [scope.spaceId]),
+    authenticatedIds.length === 0
+      ? []
+      : readOAuthClientRegistrations(scope.orgId, authenticatedIds, [scope.spaceId]),
   ]);
   const blockedIds = new Set(blocked.map((row) => row.id));
-  const ids = open
-    .filter((row) => {
-      if (blockedIds.has(row.id)) return false;
-      const manifest = governingIntegrationManifest(row.id, published, row.draftManifest);
-      return Object.entries(manifest?.auths ?? {}).some(([key, auth]) =>
-        isAuthConnectable(row.id, manifest!, key, auth as AfpsManifestAuth, registrations),
-      );
-    })
-    .map((row) => row.id)
+  const connectable = authenticated
+    .filter(
+      ({ row, manifest }) =>
+        !blockedIds.has(row.id) &&
+        Object.entries(manifest.auths ?? {}).some(([key, auth]) =>
+          isAuthConnectable(row.id, manifest, key, auth as AfpsManifestAuth, registrations),
+        ),
+    )
+    .map(({ row }) => row.id)
     .sort();
-  return ids.length > DEFAULT_PACKAGE_HINT_LIMIT
-    ? { data: [], truncated: true, total: ids.length }
-    : { data: ids, truncated: false, total: ids.length };
+  return {
+    connectable: wholeOrWithheld(connectable),
+    unauthenticated: wholeOrWithheld(unauthenticated),
+  };
 }

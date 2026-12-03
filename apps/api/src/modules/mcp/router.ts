@@ -200,8 +200,8 @@ export function buildServerInstructions(
   // prompt, so it is sent to get_me only for a space that section does not name; an external
   // client learns all of it from get_me.
   const grounding = rendersCards
-    ? `Your context says who you act for, your role and what the spaces this conversation works in hold; for a space that section does not name, get_me lists its connected integrations (prefer those when ${agentUse} an agent) and its agents.`
-    : `Start by calling get_me to learn who you are acting for, your role in this organization, and which integrations are already connected (prefer those when ${agentUse} an agent).`;
+    ? `Your context says who you act for, your role and what the spaces this conversation works in hold; for a space that section does not name, get_me lists its connected integrations and those that need no connection (prefer those when ${agentUse} an agent) and its agents.`
+    : `Start by calling get_me to learn who you are acting for, your role in this organization, and which integrations are already connected or need no connection (prefer those when ${agentUse} an agent).`;
   // Both halves of the connect bullet below end the same way: the connect offer
   // is already in the tool result, and only its DELIVERY differs by client. The
   // chat renders the offer as a card itself, so the model must not restate it;
@@ -332,7 +332,7 @@ ${heavyListBullet}${concurrencyBullet}${
         }
 `
       : ""
-  }- Integration preference — when a task needs an integration, prefer in order: (1) one the caller has already connected (listed by get_me — connecting it was an explicit choice), then (2) one that is activated for this space but not yet connected, then (3) one that is neither. Never activate or connect an integration the caller did not ask for: surface that it would be needed and let them decide.${integrationListing}${connectOnRequest}${connectBullets}
+  }- Integration preference — when a task needs an integration, prefer in order: (1) one the caller has already connected (listed by get_me — connecting it was an explicit choice) or one active here that needs no connection (get_me's \`unauthenticated_integrations\`), then (2) one that is activated for this space but not yet connected, then (3) one that is neither. Never activate or connect an integration the caller did not ask for: surface that it would be needed and let them decide.${integrationListing}${connectOnRequest}${connectBullets}
 
 ${OPERATION_INDEX_HEADING}
 ${orgSpaces ? buildOrgWideOperationIndex(orgSpaces.reachable, ceiling) : buildOperationIndex(permissions, ceiling)}`;
