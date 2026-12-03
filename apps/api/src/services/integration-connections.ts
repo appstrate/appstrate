@@ -1608,7 +1608,7 @@ function assertConnectClientUsable(client: IntegrationOAuthClientWithSecret): vo
   if (client.systemClientUnavailable) {
     throw conflict(
       "system_client_unavailable",
-      `OAuth client '${client.id}' for '${client.integration_package_id}' auth '${client.auth_key}' uses the platform's client '${client.system_client_ref}', which this deployment no longer provides. An administrator chooses another default client (PUT .../default-client), and the connections it minted reconnect through that one; deleting it deletes them.`,
+      `OAuth client '${client.id}' for '${client.integration_package_id}' auth '${client.auth_key}' uses the platform's client '${client.system_client_ref}', which this deployment no longer provides. An administrator chooses another default client; the connections it minted reconnect through that one.`,
     );
   }
   if (client.secretKeyUnavailable) {
@@ -1755,14 +1755,14 @@ export function resolveConnectClient(
 }
 
 /**
- * No client to connect with. A platform client is never used until adopted (#2509), so when the
- * deployment offers one the refusal names it as the remedy; 403, a refusal no retry changes.
+ * No client to connect with. A platform client is never used until adopted, so when the deployment
+ * offers one the refusal names it as the remedy.
  */
 function oauthClientNotRegistered(integrationId: string, authKey: string): ApiError {
   const offered = listSystemIntegrationClientsFor(integrationId, authKey).map((def) => def.id);
   const remedy =
     offered.length > 0
-      ? ` (its own, or by adopting the platform client ${offered.map((id) => `'${id}'`).join(" or ")}: POST .../auths/${authKey}/oauth-clients with system_client_ref)`
+      ? `, its own or by adopting the platform client ${offered.map((id) => `'${id}'`).join(" or ")}`
       : "";
   return new ApiError({
     status: 403,
@@ -1922,15 +1922,19 @@ export async function listIntegrationClients(
   const listed = inherited ? [inherited, ...own] : own;
   const counts = await countMintedConnections(
     owner,
+    packageId,
+    authKey,
     listed.map((c) => c.id),
   );
   return listed.map((c) => describeClient(c, c.id === defaultRef, counts.get(c.id) ?? 0));
 }
 
-/** Per client id, the connections in `owner`'s reach it minted (`client_ref`). */
+/** Per client id, the connections of the auth in `owner`'s reach it minted (`client_ref`). */
 async function countMintedConnections(
   owner: ClientOwner,
-  clientIds: readonly string[],
+  packageId: string,
+  authKey: string,
+  clientIds: string[],
 ): Promise<Map<string, number>> {
   if (clientIds.length === 0) return new Map();
   const rows = await db
@@ -1941,8 +1945,10 @@ async function countMintedConnections(
     .from(integrationConnections)
     .where(
       and(
-        inArray(integrationConnections.clientRef, [...clientIds]),
         connectionsInOwnerReach(owner),
+        eq(integrationConnections.integrationId, packageId),
+        eq(integrationConnections.authKey, authKey),
+        inArray(integrationConnections.clientRef, clientIds),
       ),
     )
     .groupBy(integrationConnections.clientRef);

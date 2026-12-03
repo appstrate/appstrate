@@ -168,8 +168,7 @@ export function useIntegrationClientColumns({
       header: t("integration.clients.col.use"),
       width: 168,
       placeholder: <CellPlaceholder twoLines />,
-      // What the client serves: the default it is, then the connections it made, which deleting
-      // it deletes. One column, the table's width unchanged.
+      // The default it is, then the connections it made: deleting it deletes them.
       cell: (row) => (
         <span className="flex min-w-0 flex-col items-start gap-0.5">
           {row.usedHere ? (

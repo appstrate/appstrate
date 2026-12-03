@@ -768,21 +768,19 @@ describe("integration multi-client", () => {
 
     it("names the offered platform client in the refusal, under its own code", () => {
       seedSystemClient("sys-secret");
-      let refusal: unknown;
-      try {
+      expect(() =>
         resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, {
           spaceClients: [],
           orgClients: [],
-        });
-      } catch (err) {
-        refusal = err;
-      }
-      expect(refusal).toMatchObject({
-        status: 403,
-        code: "oauth_client_not_registered",
-        extensions: { system_client_refs: [SYSTEM_ID] },
-      });
-      expect((refusal as Error).message).toContain(`adopting the platform client '${SYSTEM_ID}'`);
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          status: 403,
+          code: "oauth_client_not_registered",
+          extensions: { system_client_refs: [SYSTEM_ID] },
+          message: expect.stringContaining(`adopting the platform client '${SYSTEM_ID}'`),
+        }),
+      );
     });
 
     it("offers no platform client when the deployment provides none", () => {
