@@ -542,10 +542,12 @@ describe("the served skill cache", () => {
     };
     const server = buildSkillServer(ctx);
     await expect(server.list("published")).rejects.toThrow("storage unavailable");
-    expect((await server.list("published")).map((entry) => entry.uri)).toEqual([TONE]);
+    // Cold cache: both spaces' reads of the one archive share a single read.
     const other = TONE.replace(SPACE, "spc_2");
     const [inFirst, inOther] = await Promise.all([server.entry(TONE), server.entry(other)]);
     expect([inFirst?.uri, inOther?.uri]).toEqual([TONE, other]);
+    expect(reads).toBe(2);
+    expect((await server.list("published")).map((entry) => entry.uri)).toEqual([TONE]);
     expect(reads).toBe(2);
   });
 

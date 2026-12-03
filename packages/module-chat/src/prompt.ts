@@ -493,7 +493,7 @@ function entriesByPackage(entries: readonly ListedSkillEntry[]): Map<string, Lis
   const byPackage = new Map<string, ListedSkillEntry>();
   for (const entry of entries) {
     const pkg = parseSkillUriPackage(entry.uri);
-    if (pkg) byPackage.set(pkg.packageId, entry);
+    if (pkg && !byPackage.has(pkg.packageId)) byPackage.set(pkg.packageId, entry);
   }
   return byPackage;
 }

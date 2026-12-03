@@ -781,8 +781,9 @@ result's `content`; the schema is `toolPresentationSchema` in
     arguments; `subject`, the integration;
   - `search`: `count`, the sum of its sections' `total`, what each kind matched
     before `limit` (an agent or an integration tool once, an operation you may
-    invoke once, a skill once per space it is listed in); `items`, the distinct
-    agents, skills and integrations its shown items name, at most 8;
+    invoke once, a skill once per space where you may read it, unlike
+    `skills/list`); `items`, the distinct agents, skills and integrations its
+    shown items name, at most 8;
   - `caller` (`get_me`): `subject`, the caller it answered for.
 
   A `subject` is `{ kind, id, display_name?, icons? }`, `kind` one of `agent`,

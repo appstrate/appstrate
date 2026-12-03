@@ -399,6 +399,33 @@ describe("createMcpHttpClient — inconclusive probes and the era cache", () => 
     expect(methods(seen)).toEqual(["server/discover"]);
   });
 
+  it("era: modern fails on a 401 probe as an auth refusal, never sends initialize", async () => {
+    const { fetch, seen } = recorded(
+      async () => new Response("no", { status: 401, headers: { "WWW-Authenticate": "Bearer" } }),
+    );
+    const caught = await createMcpHttpClient(freshUrl(), { fetch, era: "modern" }).catch(
+      (err: unknown) => err,
+    );
+    expect(httpStatusOf(caught)).toBe(401);
+    expect(methods(seen)).toEqual(["server/discover"]);
+  });
+
+  it("era: modern rethrows a fault of the injected fetch as itself, never sends initialize", async () => {
+    const fault = new Error("injected fetch fault");
+    const posted: (string | undefined)[] = [];
+    const fetch = handlerFetch(async (request) => {
+      if (request.method === "POST") {
+        posted.push((JSON.parse(await request.text()) as { method?: string }).method);
+      }
+      throw fault;
+    });
+    const caught = await createMcpHttpClient(freshUrl(), { fetch, era: "modern" }).catch(
+      (err: unknown) => err,
+    );
+    expect(caught).toBe(fault);
+    expect(posted).toEqual(["server/discover"]);
+  });
+
   it("era: modern retries a 5xx probe like any transient connect failure", async () => {
     let failing = true;
     const modern = modernMcpHandler({ tools: [echo] });
