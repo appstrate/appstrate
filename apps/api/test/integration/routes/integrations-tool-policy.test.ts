@@ -333,10 +333,12 @@ describe("integration tool policy routes", () => {
     ]);
 
     const rows = await db
-      .select({ id: auditEvents.id })
+      .select({ after: auditEvents.after })
       .from(auditEvents)
       .where(eq(auditEvents.action, "integration.tool.approval_revoked"));
-    expect(rows).toHaveLength(1);
+    expect(rows.map((r) => r.after)).toEqual([
+      { toolName: "write_file", fingerprint: fp("write_file", "Writes"), level: "space" },
+    ]);
   });
 
   it("accepts a definition already approved at the per-tool limit, refuses a new one with tool_approvals_limit", async () => {

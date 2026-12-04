@@ -28,7 +28,7 @@ import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { MAX_REQUIRED_SCOPES, sanitiseRequiredScopes } from "@appstrate/core/www-authenticate";
 import { settleReconnectionNotices, settleScopeRequestNotices } from "./state/notifications.ts";
-import { settleFulfilledRequestNotices } from "./connection-requests.ts";
+import { settleRecipients } from "./connection-requests.ts";
 import { recordRunScopeRequest } from "./state/runs.ts";
 import {
   spacePackages,
@@ -2963,7 +2963,7 @@ export async function persistCredentialBundle(
       throw new Error("persistCredentialBundle: insert returned no row");
     }
     if (userId) {
-      await settleFulfilledRequestNotices({
+      await settleRecipients({
         orgId: target.scope.orgId,
         userId,
         packageId: insertPackageId,
@@ -3097,7 +3097,7 @@ export async function persistCredentialBundle(
     }
     if (row.widened) target.onScopeWidened?.(row.widened);
     if (target.actor.type === "user") {
-      await settleFulfilledRequestNotices({
+      await settleRecipients({
         orgId: target.scope.orgId,
         userId: target.actor.id,
         packageId: target.packageId,

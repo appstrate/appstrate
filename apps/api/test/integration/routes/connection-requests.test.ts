@@ -46,7 +46,7 @@ import {
 import { persistCredentialBundle } from "../../../src/services/integration-connections.ts";
 import {
   renotifyScopeSetRequests,
-  settleFulfilledRequestNotices,
+  settleRecipients,
 } from "../../../src/services/connection-requests.ts";
 
 const app = getTestApp();
@@ -156,7 +156,7 @@ describe("connection requests", () => {
 
   // Connections seeded straight into the table settle as the connect paths do.
   const settle = (owner: TestContext) =>
-    settleFulfilledRequestNotices({
+    settleRecipients({
       orgId: ctx.orgId,
       userId: owner.user.id,
       packageId: PACKAGE,

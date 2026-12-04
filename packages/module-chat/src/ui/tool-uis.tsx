@@ -207,7 +207,7 @@ export function InvokeOperationBreakout(props: ToolPartProps) {
   const call = callKindOf(props);
   const phase = deriveToolPhase(props);
 
-  // Mounted once the kickoff's input names its integration (before the result carries the url).
+  // Mounted once the kickoff's complete input names its integration (before the result carries the url).
   // A kickoff that settles without an offer (a failure included) leaves no card.
   if (call?.kind === "connect") {
     // One connect card: each connect route mints a single link.

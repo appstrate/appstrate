@@ -648,7 +648,9 @@ describe("Model Provider Keys API", () => {
         id: key.configId,
         org_connection: "suspended",
       });
-      const [audit] = await db
+      // Resending the stored value records no change.
+      expect((await patch(true)).status).toBe(200);
+      const audits = await db
         .select({ before: auditEvents.before, after: auditEvents.after })
         .from(auditEvents)
         .where(
@@ -657,8 +659,9 @@ describe("Model Provider Keys API", () => {
             eq(auditEvents.resourceId, key.id),
           ),
         );
-      expect(audit?.before).toEqual({ suspended: false });
-      expect(audit?.after).toEqual({ suspended: true });
+      expect(audits).toHaveLength(2);
+      expect(audits).toContainEqual({ before: { suspended: false }, after: { suspended: true } });
+      expect(audits).toContainEqual({ before: null, after: {} });
 
       const resumed = await patch(false);
       expect(await resumed.json()).toMatchObject({

@@ -29,9 +29,27 @@ export function callPartSpaceOf(part: {
   return outcomeSpaceOf(part.stored, part.providerMetadata);
 }
 
-/** What a call is, computed from its tool name and arguments. */
-export function callKindOf(part: { toolName: string; args?: unknown }): ToolCallKind | undefined {
-  return toolCallKindOf(part.toolName, part.args);
+/**
+ * What a call is, computed from its tool name and arguments. A connect is one only once its input
+ * is complete: while it streams, `argsText` lacks its closing delimiters and names a cut package id.
+ */
+export function callKindOf(part: {
+  toolName: string;
+  args?: unknown;
+  argsText?: string;
+}): ToolCallKind | undefined {
+  const kind = toolCallKindOf(part.toolName, part.args);
+  return kind?.kind === "connect" && !isCompleteJson(part.argsText) ? undefined : kind;
+}
+
+function isCompleteJson(text: string | undefined): boolean {
+  if (text === undefined) return true;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** The stored parts' `resultProviderMetadata` of the tool calls behind `message`, by call id. */

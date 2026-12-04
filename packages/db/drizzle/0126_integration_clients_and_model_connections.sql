@@ -6,7 +6,9 @@
 -- the last failed refresh.
 -- `space_packages.oauth_client_defaults` gains a shape CHECK: an object of string values.
 -- `connection_request_recipients` records when a recipient's request was fulfilled (`fulfilled_at`).
--- `notifications`: one unread `credential_needs_reconnection` notice per (recipient, connection).
+-- `notifications`: one unread `credential_needs_reconnection` notice per (recipient, connection). A
+-- notice without `connection_id` (every one written before this release) has a NULL key and never
+-- conflicts, so the index builds on existing rows.
 -- `model_provider_credentials.suspended_at` / `suspended_by`: a row already suspended gets its
 -- `updated_at` as the date, before the CHECK validates (§2 again); `suspended_by` stays NULL.
 -- `runs.model_connection_label`: the connection's label at launch. No backfill: NULL = not recorded.

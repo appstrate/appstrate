@@ -584,15 +584,16 @@ export function createModelProviderCredentialsRouter() {
         apiKey: data.api_key,
         suspended: data.suspended,
       });
+      const suspensionChanged = data.suspended !== undefined && data.suspended !== wasSuspended;
       await recordAuditFromContext(c, {
         action: "model_provider_credential.updated",
         resourceType: "model_provider_credential",
         resourceId: id,
-        ...(data.suspended !== undefined ? { before: { suspended: wasSuspended } } : {}),
+        ...(suspensionChanged ? { before: { suspended: wasSuspended } } : {}),
         after: {
           ...(data.label !== undefined ? { label: data.label } : {}),
           ...(data.api_key !== undefined ? { rotated: true } : {}),
-          ...(data.suspended !== undefined ? { suspended: data.suspended } : {}),
+          ...(suspensionChanged ? { suspended: data.suspended } : {}),
         },
       });
       // Return the bare updated resource (non-secret

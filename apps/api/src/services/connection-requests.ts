@@ -3,7 +3,7 @@
 /**
  * Connection requests: a space governor asks members to connect an integration auth, with a scope
  * set as the expected permissions. A recipient's answer is stored on their row: `declined_at` or
- * `fulfilled_at` ({@link settleFulfilledRequestNotices}); {@link recipientStatus} reads it.
+ * `fulfilled_at` ({@link settleRecipients}); {@link recipientStatus} reads it.
  */
 
 import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
@@ -386,7 +386,7 @@ export async function createConnectionRequest(
   });
 
   // A recipient who already holds a covering connection has answered.
-  await settleFulfilledRequestNotices({ orgId, requestIds: [requestId] });
+  await settleRecipients({ orgId, requestIds: [requestId] });
   const {
     views: [view],
   } = await loadViews(scope, { ids: [requestId] }, { limit: 1, offset: 0 });
@@ -439,7 +439,7 @@ async function notifyPendingRecipients(scope: SpaceScope, view: RequestView): Pr
  * judged again, and those who no longer cover theirs are asked again, in every space holding one.
  */
 export async function renotifyScopeSetRequests(orgId: string, scopeSetId: string): Promise<void> {
-  await settleFulfilledRequestNotices({ orgId, scopeSetId, reevaluate: true });
+  await settleRecipients({ orgId, scopeSetId, reevaluate: true });
   const spaces = await db
     .selectDistinct({ spaceId: connectionRequests.spaceId })
     .from(connectionRequests)
@@ -473,7 +473,7 @@ interface SettleFilter {
  * Store who covers what: each matching recipient without an answer whose connection covers the
  * request gets `fulfilled_at` and its notice read, declined recipients included.
  */
-export async function settleFulfilledRequestNotices(filter: SettleFilter): Promise<void> {
+export async function settleRecipients(filter: SettleFilter): Promise<void> {
   const { orgId } = filter;
   const rows = await db
     .select({

@@ -11,12 +11,13 @@ import { renderConnectCard } from "./connect-card-render.tsx";
 import { InvokeOperationBreakout, type ToolPartProps } from "../src/ui/tool-uis.tsx";
 
 function breakout(operationId: string, offer: Record<string, string>): string {
+  const args = { operation_id: operationId, path_params: { packageId: "@appstrate/gmail" } };
   const props = {
     type: "tool-call",
     toolCallId: "call_1",
     toolName: "invoke_operation",
-    args: { operation_id: operationId, path_params: { packageId: "@appstrate/gmail" } },
-    argsText: "",
+    args,
+    argsText: JSON.stringify(args),
     result: { output: { ok: true }, connectOffers: [offer] },
     status: { type: "complete" },
   } as unknown as ToolPartProps;

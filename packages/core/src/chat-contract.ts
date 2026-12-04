@@ -258,16 +258,19 @@ export type InjectedSkill = InjectedSkills["skills"][string];
 /** `authExtra` key of the turn's MCP bearer carrying {@link InjectedSkills}. */
 export const INJECTED_SKILLS_AUTH_EXTRA = "injectedSkills";
 
-/** A connect link the chat offers as a card, as it is STORED in a tool output's `connectOffers`. */
+/**
+ * A connect link the chat offers as a card, as it is STORED in a tool output's `connectOffers`. A
+ * malformed optional field is dropped alone, never the offer.
+ */
 export const connectOfferFieldsSchema = z.object({
   /** The headless OAuth2 start pairs its link with a correlation `state`. */
-  state: z.string().optional(),
+  state: z.string().optional().catch(undefined),
   /** RFC 3339. */
-  expiresAt: z.string().optional(),
+  expiresAt: z.string().optional().catch(undefined),
   /** Integration the link connects (`@scope/name`), stamped by the server. */
-  packageId: z.string().optional(),
+  packageId: z.string().optional().catch(undefined),
   /** RFC 3339, when the chat offered the link (server clock). */
-  offeredAt: z.string().optional(),
+  offeredAt: z.string().optional().catch(undefined),
 });
 
 export const connectOfferSchema = connectOfferFieldsSchema.extend({

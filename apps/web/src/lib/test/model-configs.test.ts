@@ -541,7 +541,7 @@ describe("servingPlaces", () => {
     ]);
   });
 
-  it("gives no place to a suspended or dead connection", () => {
+  it("gives no place to a connection with no serving rank", () => {
     const places = servingPlaces([
       key("a", { serving_rank: null }),
       key("b", { serving_rank: 1 }),
