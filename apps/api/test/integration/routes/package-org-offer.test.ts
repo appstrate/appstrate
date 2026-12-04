@@ -494,6 +494,34 @@ describe("the offer mode", () => {
       expect((await offerRows(AGENT))[0]?.mode).toBe("on_for_admins");
     });
 
+    it("a demotion takes a system package's own row out of their personal space, not a team space's", async () => {
+      await offer(admin.headers(teamId), CATALOG_SSH, "on_for_admins");
+      const activateIn = (spaceId: string) =>
+        app.request(`/api/spaces/${spaceId}/packages`, {
+          method: "POST",
+          headers: { ...admin.headers(spaceId), "Content-Type": "application/json" },
+          body: JSON.stringify({ packageId: CATALOG_SSH }),
+        });
+      // A system package needs no placement, so its row is never `placed_by_offer`.
+      expect((await activateIn(admin.personalSpaceId)).status).toBeLessThan(300);
+      expect((await activateIn(teamId)).status).toBe(201);
+      expect(await rowIn(admin.personalSpaceId, CATALOG_SSH)).toMatchObject({
+        enabled: true,
+        placedByOffer: false,
+      });
+
+      expect((await setRole(admin.userId, "member")).status).toBe(200);
+
+      expect(await rowIn(admin.personalSpaceId, CATALOG_SSH)).toBeUndefined();
+      expect(
+        await isPackageActiveHere(
+          { orgId: ctx.orgId, spaceId: admin.personalSpaceId },
+          CATALOG_SSH,
+        ),
+      ).toBe(false);
+      expect(await rowIn(teamId, CATALOG_SSH)).toMatchObject({ enabled: true });
+    });
+
     it("a demotion leaves an on_by_default package where it is", async () => {
       await offer(admin.headers(teamId), AGENT, "on_by_default");
       const schedule = await seedSchedule({

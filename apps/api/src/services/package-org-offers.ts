@@ -51,9 +51,11 @@ async function loadOfferablePackage(
 
 /**
  * Take the offer away from `spaceIds`, spaces it reached and no longer does. Each loses the
- * package unless it placed it itself: a row that only decided about the offer (`placed_by_offer`)
- * is deleted through `withdrawPlacement`, and a space holding no row has its armed schedules of
- * the package disabled (`package_removed`). The home is left alone: still placed, now merely
+ * package unless it placed it itself: a row that only decided about the offer is deleted through
+ * `withdrawPlacement`, and a space holding no row has its armed schedules of the package disabled
+ * (`package_removed`). A row only decided about the offer when it is `placed_by_offer`, or when
+ * it is a system package's row in a personal space: such a row is never `placed_by_offer` (a
+ * system package needs no placement), yet a personal space takes it from an offer alone. The home is left alone: still placed, now merely
  * inactive, its schedules fail visibly like any deactivated package's. Runs after the offer row
  * (or the role that made the space reachable) has changed, in the same transaction.
  *
@@ -67,12 +69,19 @@ async function retractOfferFromSpaces(
   const lost = spaceIds.filter((spaceId) => spaceId !== pkg.homeSpaceId);
   if (lost.length === 0) return [];
   const rows = await tx
-    .select({ spaceId: spacePackages.spaceId, placedByOffer: spacePackages.placedByOffer })
+    .select({
+      spaceId: spacePackages.spaceId,
+      placedByOffer: spacePackages.placedByOffer,
+      ownerUserId: spaces.ownerUserId,
+    })
     .from(spacePackages)
+    .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
     .where(and(eq(spacePackages.packageId, pkg.id), inArray(spacePackages.spaceId, lost)));
   const disabled: string[] = [];
   for (const row of rows) {
-    if (!row.placedByOffer) continue;
+    const standsOnOffer =
+      row.placedByOffer || (pkg.homeSpaceId === null && row.ownerUserId !== null);
+    if (!standsOnOffer) continue;
     disabled.push(...(await withdrawPlacement(tx, pkg.id, row.spaceId)).disabledScheduleIds);
   }
   const withRow = new Set(rows.map((row) => row.spaceId));
