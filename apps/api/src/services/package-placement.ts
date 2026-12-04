@@ -11,6 +11,7 @@ import { and, asc, eq, exists, inArray, isNotNull, ne, or, sql, type SQL } from 
 import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import {
+  orgOfferModeValues,
   orgPackageOffers,
   organizationMembers,
   packages,
@@ -68,6 +69,15 @@ export function offerReaching(
 ): OrgOfferMode | null {
   if (mode === "on_for_admins") return adminPersonal ? mode : null;
   return mode;
+}
+
+/**
+ * How far an offer in `mode` reaches, for comparing two offers: 0 without an offer, then the
+ * mode's position in `orgOfferModeValues`, which lists the modes narrowest first, so each mode
+ * reaches every space the modes before it reach.
+ */
+export function offerReachRank(mode: OrgOfferMode | null | undefined): number {
+  return mode == null ? 0 : orgOfferModeValues.indexOf(mode) + 1;
 }
 
 /**

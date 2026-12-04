@@ -1021,21 +1021,19 @@ describe("org-level integration OAuth clients", () => {
       });
     });
 
-    it("choosing in a space the organization offers it to creates the row with the offer's activation", async () => {
+    it("choosing in a space an `on_by_default` offer reaches creates the row enabled", async () => {
       const orgClient = await seedClient({ spaceId: null, clientId: "org-d", isDefault: true });
       const spaceC = { orgId: ctx.orgId, spaceId: (await seedSpace({ orgId: ctx.orgId })).id };
-      // A team space: only `on_by_default` reaches it.
-      for (const [mode, enabled] of [["on_by_default", true]] as const) {
-        await db.delete(orgPackageOffers).where(eq(orgPackageOffers.packageId, INTEGRATION));
-        await db.delete(spacePackages).where(eq(spacePackages.packageId, INTEGRATION));
-        await seedOrgOffer(ctx.orgId, INTEGRATION, mode);
-        expect(await placementOf(spaceC)).toBeUndefined();
-        await setSpaceDefaultIntegrationClient(spaceC, INTEGRATION, AUTH_KEY, orgClient);
-        expect({ mode, row: await placementOf(spaceC) }).toMatchObject({
-          mode,
-          row: { enabled, placedByOffer: true, oauthClientDefaults: { [AUTH_KEY]: orgClient } },
-        });
-      }
+      await db.delete(orgPackageOffers).where(eq(orgPackageOffers.packageId, INTEGRATION));
+      await db.delete(spacePackages).where(eq(spacePackages.packageId, INTEGRATION));
+      await seedOrgOffer(ctx.orgId, INTEGRATION, "on_by_default");
+      expect(await placementOf(spaceC)).toBeUndefined();
+      await setSpaceDefaultIntegrationClient(spaceC, INTEGRATION, AUTH_KEY, orgClient);
+      expect(await placementOf(spaceC)).toMatchObject({
+        enabled: true,
+        placedByOffer: true,
+        oauthClientDefaults: { [AUTH_KEY]: orgClient },
+      });
     });
 
     it("an existing row keeps its state; choosing where the integration is not placed is a 404", async () => {

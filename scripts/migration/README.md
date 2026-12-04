@@ -1801,7 +1801,7 @@ clients with no choice. Run it once, at the release:
 
 A choice lands on the space's `space_packages` row for the integration. Where the integration is
 placed without one (system package, home, organization offer) the script creates the row the
-service would (`updateSpacePackage`): `enabled` only under an `on_by_default` offer, which is
+service would (`updateSpacePackage`): `enabled` only under an offer that reaches the space, which is
 what `isActiveWithoutRow` gives an integration holding OAuth clients (such an integration is never
 runtime-bound), so writing a choice never activates anything. Where the integration is not placed
 in the space at all, no choice is written: the script lists it and counts it (`space choices not
