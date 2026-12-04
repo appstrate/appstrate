@@ -30,7 +30,7 @@ import type { PackageType } from "@appstrate/core/validation";
 import { useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
 import { useListScope } from "../hooks/use-org-scope";
 import { MoveHomeSpaceDialog } from "./package-detail/move-home-space-dialog";
-import { SHARE_PARAM, SharePackageDialog } from "./package-detail/share-package-dialog";
+import { PackageAudienceDialog, SHARE_PARAM } from "./package-audience/audience-dialog";
 import { ActivationClosureDialog } from "./catalogue-activation-dialog";
 import { RemoveFromSpaceConfirm, type RemovalTarget } from "./remove-from-space-confirm";
 import {
@@ -273,7 +273,6 @@ export function OrgCatalogueModal({
       mayActivateIn(row, spaceId)
     );
   };
-  const writableOf = (item: Pick<CardItem, "id">) => rowOf(item)?.home_writable === true;
   const deedsOf = (item: Pick<CardItem, "id">) => {
     const row = rowOf(item);
     return row ? catalogueDeeds(row, spaceId) : undefined;
@@ -284,6 +283,8 @@ export function OrgCatalogueModal({
   const nextClosure = () => setClosures((queue) => queue.slice(1));
   const [movingHome, setMovingHome] = useState<string | null>(null);
   const share = useUrlModal(SHARE_PARAM);
+  // « Partager… » opens « Qui peut utiliser » on the package the URL names.
+  const sharedRow = share.value ? rowOf({ id: share.value }) : undefined;
   const [removing, setRemoving] = useState<RemovalTarget | null>(null);
   const revokeFrom = (item: CardItem, targetSpaceId: string) =>
     setRemoving({
@@ -446,20 +447,21 @@ export function OrgCatalogueModal({
 
   // Only an AGENT has a closure the target space must hold: its skills travel with it, its
   // integrations do not. The manifest is read at click time, from a space that holds the agent.
-  const onSetActive = async (item: CardItem, targetSpaceId: string, next: boolean) => {
-    if (!next || item.type !== "agent") return setActive(item, targetSpaceId, next);
+  // `true` when switching it on there waits on the question, queued.
+  const askClosure = async (item: CardItem, targetSpaceId: string): Promise<boolean> => {
+    if (item.type !== "agent") return false;
     const row = library?.packages.agent.find((agent) => agent.id === item.id);
     const from = row
       ? detailSpace(cataloguePlacement(row, spaceId), librarySpaces, spaceId)
       : undefined;
-    if (!from) return setActive(item, targetSpaceId, next);
+    if (!from) return false;
     let declared: { id: string }[];
     try {
       const detail = await fetchAgentActivationDetail(item.id, from);
       declared = detail.dependencies.integrations;
     } catch {
       // The question is a courtesy; the run gate is the authority.
-      return setActive(item, targetSpaceId, next);
+      return false;
     }
     const missing = missingIntegrations(
       declared,
@@ -468,8 +470,13 @@ export function OrgCatalogueModal({
       // A system INTEGRATION is not exempt like a system agent or skill: the target space's verdict alone.
       (row) => activationGate(row, targetSpaceId, true).allowed,
     );
-    if (missing.length === 0) return setActive(item, targetSpaceId, next);
+    if (missing.length === 0) return false;
     setClosures((queue) => [...queue, { item, spaceId: targetSpaceId, missing }]);
+    return true;
+  };
+  const onSetActive = async (item: CardItem, targetSpaceId: string, next: boolean) => {
+    if (next && (await askClosure(item, targetSpaceId))) return;
+    setActive(item, targetSpaceId, next);
   };
 
   /** The ticked rows, each through the same door as its own switch. */
@@ -622,7 +629,6 @@ export function OrgCatalogueModal({
           icon={tileOf(previewed.id, previewed.name || previewed.id)}
           spaces={librarySpaces}
           placement={placementOf(previewed)}
-          gateOf={(targetSpaceId, next) => activationGate(previewed, targetSpaceId, next)}
           integrations={library?.packages.integration ?? []}
           agents={library?.packages.agent ?? []}
           pinnedVersion={pinnedVersion}
@@ -651,10 +657,7 @@ export function OrgCatalogueModal({
               />
             </PageActionsMenu>
           }
-          busy={activate.isPending}
-          onSetActive={(targetSpaceId, next) =>
-            void onSetActive(previewedItem, targetSpaceId, next)
-          }
+          beforeActivate={(targetSpaceId) => askClosure(previewedItem, targetSpaceId)}
         />
       ) : (
         <PackageCollection
@@ -758,13 +761,15 @@ export function OrgCatalogueModal({
           homeSpaceId={placementById.get(movingHome)?.homeSpaceId}
         />
       )}
-      {share.value && deedsOf({ id: share.value })?.share && (
-        <SharePackageDialog
+      {sharedRow && deedsOf(sharedRow)?.share && (
+        <PackageAudienceDialog
+          item={sharedRow}
+          beforeActivate={(targetSpaceId) => askClosure(toCardItem(sharedRow), targetSpaceId)}
+          onMoveHome={() => {
+            share.close();
+            setMovingHome(sharedRow.id);
+          }}
           onClose={share.close}
-          packageId={share.value}
-          type={active}
-          homeSpaceId={placementById.get(share.value)?.homeSpaceId}
-          canPublish={writableOf({ id: share.value })}
         />
       )}
     </PanelLayout>

@@ -3,7 +3,7 @@
 /**
  * What the catalogue says of a package in each space: a placed-but-off switch is told apart from
  * a package never placed there, a shared placement that is off says what switching it on consents
- * to, and the sheet names who shared it.
+ * to, and the audience dialog names who shared it.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -17,6 +17,8 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { useCatalogueSpaceColumns } = await import("../catalogue-columns.tsx");
 const { CataloguePreview } = await import("../catalogue-preview.tsx");
+const { AudienceSpaceList } = await import("../package-audience/audience-space-list.tsx");
+const { audienceSpaceRows } = await import("../../lib/audience-spaces.ts");
 const { cataloguePlacement } = await import("../../lib/catalogue-placement.ts");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
@@ -98,7 +100,7 @@ describe("a package's cell in each space", () => {
   });
 });
 
-describe("the sheet", () => {
+describe("the sheet and its audience dialog", () => {
   const sheet = render(
     <CataloguePreview
       item={PACKAGE}
@@ -106,18 +108,30 @@ describe("the sheet", () => {
       icon={null}
       spaces={SPACES}
       placement={PLACEMENT}
-      gateOf={() => ALLOWED}
       integrations={[]}
       agents={[]}
-      busy={false}
-      onSetActive={() => {}}
+    />,
+  );
+  const dialogSpaces = render(
+    <AudienceSpaceList
+      packageName="Notes"
+      rows={audienceSpaceRows(
+        PACKAGE,
+        SPACES.map((space) => ({ ...space, personal: false, member: true })),
+        "none",
+        {},
+        new Set(),
+      )}
+      hereSpaceId="spc_on"
+      onToggle={() => {}}
+      onMarkRemoval={() => {}}
     />,
   );
 
   it("reads a shared placement that is off like any inactive one, and names who shared it", () => {
     const inactive = settingsFr["catalogue.filter.inactive"];
     const by = settingsFr["catalogue.sheet.sharedBy"].replace("{{name}}", "Bob Martin");
-    expect(sheet).toContain(`${inactive} · ${by}`);
+    expect(dialogSpaces).toContain(`${inactive} · ${by}`);
   });
 
   it("no longer announces a pending offer", () => {

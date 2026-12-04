@@ -59,13 +59,10 @@ function sheet(options: { pinnedVersion?: string; latest?: string }): string {
       icon={null}
       spaces={SPACES}
       placement={cataloguePlacement(PACKAGE, "spc_on")}
-      gateOf={() => ({ allowed: true, refusal: null })}
       integrations={[]}
       agents={[]}
       pinnedVersion={options.pinnedVersion}
       onUnpin={() => {}}
-      busy={false}
-      onSetActive={() => {}}
     />,
     { queryClient },
   );

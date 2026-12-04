@@ -1,0 +1,674 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, it, expect } from "bun:test";
+import {
+  anySpaceToggleable,
+  audienceSpaceChanges,
+  audienceSpaceRows,
+  offerReaches,
+  projectedState,
+  spaceVerb,
+  type AudienceSpace,
+  type SpaceVerb,
+} from "../audience-spaces.ts";
+import type { LibraryPackageItem, LibraryPlacement } from "../../hooks/use-library.ts";
+import type { ActivationRefusal } from "../catalogue-gates.ts";
+import type { OfferChoice } from "../org-offer-change.ts";
+
+type Row = Pick<
+  LibraryPackageItem,
+  "org_offer" | "home_space_id" | "home_writable" | "home_shareable" | "placements" | "activation"
+>;
+
+const TEAM: AudienceSpace = { id: "spc_team", name: "Équipe", personal: false, member: true };
+const ME: AudienceSpace = { id: "spc_me", name: "Mon espace", personal: true, member: true };
+
+const ALLOWED = { activate: "allowed", deactivate: "allowed" } as const;
+/** No placement marked for removal. */
+const NONE: ReadonlySet<string> = new Set();
+
+function row(overrides: Partial<Row> = {}): Row {
+  return {
+    org_offer: null,
+    home_space_id: "spc_home",
+    home_writable: false,
+    home_shareable: false,
+    placements: [],
+    activation: [],
+    ...overrides,
+  };
+}
+
+/** The placement of the space under test, by what put it there. */
+const PLACED = {
+  none: undefined,
+  offer: { via: "organization", state: "active" },
+  own: { via: "shared", state: "active" },
+  home: { via: "home", state: "active" },
+  system: { via: "system", state: "active" },
+  optOut: { via: "shared", state: "inactive" },
+} as const satisfies Record<string, Pick<LibraryPlacement, "via" | "state"> | undefined>;
+
+function placed(space: AudienceSpace, kind: keyof typeof PLACED): LibraryPlacement[] {
+  const entry = PLACED[kind];
+  return entry ? [{ space_id: space.id, shared_by: null, ...entry }] : [];
+}
+
+describe("offerReaches", () => {
+  it("reaches every space from the whole organization, personal ones from the admins, none from no offer", () => {
+    expect(offerReaches("on_by_default", false)).toBe(true);
+    expect(offerReaches("on_by_default", true)).toBe(true);
+    expect(offerReaches("on_for_admins", true)).toBe(true);
+    expect(offerReaches("on_for_admins", false)).toBe(false);
+    expect(offerReaches("none", true)).toBe(false);
+    expect(offerReaches("none", false)).toBe(false);
+  });
+});
+
+describe("projectedState", () => {
+  const cases: [
+    string,
+    OfferChoice,
+    OfferChoice,
+    AudienceSpace,
+    keyof typeof PLACED,
+    { active: boolean; viaOffer: boolean },
+    string?,
+  ][] = [
+    // Unchanged audience: what the space runs now.
+    [
+      "unchanged, offered",
+      "on_by_default",
+      "on_by_default",
+      TEAM,
+      "offer",
+      { active: true, viaOffer: true },
+    ],
+    [
+      "unchanged, opted out",
+      "on_by_default",
+      "on_by_default",
+      TEAM,
+      "optOut",
+      { active: false, viaOffer: false },
+    ],
+    [
+      "unchanged, no row",
+      "on_for_admins",
+      "on_for_admins",
+      ME,
+      "none",
+      { active: false, viaOffer: false },
+    ],
+    // Widening reaches the spaces without a row.
+    [
+      "team, no row, to everyone",
+      "none",
+      "on_by_default",
+      TEAM,
+      "none",
+      { active: true, viaOffer: true },
+    ],
+    [
+      "team, no row, to admins",
+      "none",
+      "on_for_admins",
+      TEAM,
+      "none",
+      { active: false, viaOffer: false },
+    ],
+    [
+      "personal, no row, to admins",
+      "none",
+      "on_for_admins",
+      ME,
+      "none",
+      { active: true, viaOffer: true },
+    ],
+    // An opt-out is sticky.
+    [
+      "team, opted out, to everyone",
+      "none",
+      "on_by_default",
+      TEAM,
+      "optOut",
+      { active: false, viaOffer: false },
+    ],
+    [
+      "personal, opted out, to admins",
+      "on_by_default",
+      "on_for_admins",
+      ME,
+      "optOut",
+      { active: false, viaOffer: false },
+    ],
+    // A space's own decision stays.
+    [
+      "team, own row, withdrawn",
+      "on_by_default",
+      "none",
+      TEAM,
+      "own",
+      { active: true, viaOffer: false },
+    ],
+    [
+      "team, home, withdrawn",
+      "on_by_default",
+      "none",
+      TEAM,
+      "home",
+      { active: true, viaOffer: false },
+      "spc_team",
+    ],
+    [
+      "system default, withdrawn",
+      "on_by_default",
+      "none",
+      TEAM,
+      "system",
+      { active: true, viaOffer: false },
+    ],
+    // Through the offer only: it follows the offer.
+    [
+      "team, offered, withdrawn",
+      "on_by_default",
+      "none",
+      TEAM,
+      "offer",
+      { active: false, viaOffer: false },
+    ],
+    [
+      "team, offered, to admins",
+      "on_by_default",
+      "on_for_admins",
+      TEAM,
+      "offer",
+      { active: false, viaOffer: false },
+    ],
+    [
+      "personal, offered, to admins",
+      "on_by_default",
+      "on_for_admins",
+      ME,
+      "offer",
+      { active: true, viaOffer: true },
+    ],
+    // A personal space not its home runs it only through an offer, whatever its row says.
+    [
+      "personal, own row, withdrawn",
+      "on_for_admins",
+      "none",
+      ME,
+      "own",
+      { active: false, viaOffer: false },
+    ],
+    // Its home is its own decision.
+    [
+      "personal home, withdrawn",
+      "on_for_admins",
+      "none",
+      ME,
+      "home",
+      { active: true, viaOffer: false },
+      "spc_me",
+    ],
+  ];
+
+  for (const [label, current, next, space, kind, expected, home] of cases) {
+    it(label, () => {
+      const pkg = row({
+        org_offer: current === "none" ? null : current,
+        home_space_id: home ?? "spc_home",
+        placements: placed(space, kind),
+      });
+      expect(projectedState(pkg, space, next)).toEqual(expected);
+    });
+  }
+});
+
+describe("spaceVerb", () => {
+  type Cell = LibraryPackageItem["activation"][number];
+  const STRANGER: AudienceSpace = { ...TEAM, id: "spc_stranger", member: false };
+  const cases: [
+    string,
+    {
+      space: AudienceSpace;
+      current: OfferChoice;
+      next: OfferChoice;
+      placed: keyof typeof PLACED;
+      activate?: Cell["activate"];
+      deactivate?: Cell["deactivate"];
+      shareable?: boolean;
+      home?: string;
+    },
+    boolean,
+    SpaceVerb,
+    ActivationRefusal | null,
+  ][] = [
+    // Ticking.
+    [
+      "activates where the reader may",
+      { space: TEAM, current: "none", next: "none", placed: "none", activate: "allowed" },
+      true,
+      "activate",
+      null,
+    ],
+    [
+      "places for its members with the share right only",
+      {
+        space: TEAM,
+        current: "none",
+        next: "none",
+        placed: "none",
+        activate: "forbidden",
+        shareable: true,
+      },
+      true,
+      "share",
+      null,
+    ],
+    [
+      "places nowhere the reader is not a member",
+      {
+        space: STRANGER,
+        current: "none",
+        next: "none",
+        placed: "none",
+        activate: "forbidden",
+        shareable: true,
+      },
+      true,
+      "none",
+      "activate",
+    ],
+    [
+      "places nothing into the home",
+      {
+        space: TEAM,
+        current: "none",
+        next: "none",
+        placed: "none",
+        activate: "forbidden",
+        shareable: true,
+        home: TEAM.id,
+      },
+      true,
+      "none",
+      "activate",
+    ],
+    [
+      "places nothing twice: a placement off waits on its members",
+      {
+        space: TEAM,
+        current: "none",
+        next: "none",
+        placed: "optOut",
+        activate: "forbidden",
+        shareable: true,
+      },
+      true,
+      "none",
+      "activate",
+    ],
+    [
+      "places nothing into a personal space",
+      {
+        space: ME,
+        current: "none",
+        next: "none",
+        placed: "none",
+        activate: "not_offered",
+        shareable: true,
+      },
+      true,
+      "none",
+      "notOffered",
+    ],
+    [
+      "switches a personal space back on under a chosen offer reaching it",
+      {
+        space: ME,
+        current: "none",
+        next: "on_for_admins",
+        placed: "none",
+        activate: "not_offered",
+      },
+      true,
+      "activate",
+      null,
+    ],
+    // Unticking.
+    [
+      "opts a space out of an offer reaching it",
+      {
+        space: TEAM,
+        current: "on_by_default",
+        next: "on_by_default",
+        placed: "own",
+        deactivate: "allowed",
+        shareable: true,
+      },
+      false,
+      "deactivate",
+      null,
+    ],
+    [
+      "takes a share away from a space no offer reaches",
+      {
+        space: TEAM,
+        current: "none",
+        next: "none",
+        placed: "own",
+        deactivate: "forbidden",
+        shareable: true,
+      },
+      false,
+      "remove",
+      null,
+    ],
+    [
+      "lets the recipient take a share away",
+      { space: TEAM, current: "none", next: "none", placed: "own", deactivate: "allowed" },
+      false,
+      "remove",
+      null,
+    ],
+    [
+      "switches the home off, never takes it away",
+      {
+        space: TEAM,
+        current: "none",
+        next: "none",
+        placed: "home",
+        deactivate: "allowed",
+        shareable: true,
+        home: TEAM.id,
+      },
+      false,
+      "deactivate",
+      null,
+    ],
+    [
+      "refuses a switch-off the server refuses",
+      {
+        space: TEAM,
+        current: "none",
+        next: "none",
+        placed: "home",
+        deactivate: "forbidden",
+        home: TEAM.id,
+      },
+      false,
+      "none",
+      "deactivate",
+    ],
+    [
+      "opts a personal space out of a chosen offer reaching it",
+      { space: ME, current: "none", next: "on_by_default", placed: "none" },
+      false,
+      "deactivate",
+      null,
+    ],
+    [
+      "refuses a personal space the chosen audience does not reach",
+      {
+        space: ME,
+        current: "on_for_admins",
+        next: "none",
+        placed: "offer",
+        activate: "allowed",
+        deactivate: "allowed",
+      },
+      true,
+      "none",
+      "notOffered",
+    ],
+    [
+      "refuses a space without a verdict, blaming nothing",
+      { space: TEAM, current: "none", next: "none", placed: "none" },
+      true,
+      "none",
+      null,
+    ],
+  ];
+
+  for (const [label, c, active, verb, refusal] of cases) {
+    it(label, () => {
+      const pkg = row({
+        org_offer: c.current === "none" ? null : c.current,
+        home_space_id: c.home ?? "spc_home",
+        home_shareable: c.shareable ?? false,
+        placements: placed(c.space, c.placed),
+        activation:
+          c.activate || c.deactivate
+            ? [
+                {
+                  spaceId: c.space.id,
+                  activate: c.activate ?? "forbidden",
+                  deactivate: c.deactivate ?? "forbidden",
+                },
+              ]
+            : [],
+      });
+      expect(spaceVerb(pkg, c.space, c.next, active)).toEqual({ verb, refusal });
+    });
+  }
+});
+
+describe("audienceSpaceRows and audienceSpaceChanges", () => {
+  const OTHER: AudienceSpace = { id: "spc_other", name: "Autre", personal: false, member: true };
+  const base = row({
+    activation: [
+      { spaceId: TEAM.id, ...ALLOWED },
+      { spaceId: OTHER.id, activate: "forbidden", deactivate: "forbidden" },
+      { spaceId: ME.id, activate: "not_offered", deactivate: "allowed" },
+    ],
+  });
+
+  it("puts the working space first", () => {
+    const rows = audienceSpaceRows(base, [TEAM, OTHER, ME], "none", {}, NONE, ME.id);
+    expect(rows.map((entry) => entry.id)).toEqual([ME.id, TEAM.id, OTHER.id]);
+  });
+
+  it("sends nothing when the audience alone is chosen", () => {
+    const rows = audienceSpaceRows(base, [TEAM, OTHER, ME], "on_by_default", {}, NONE);
+    expect(audienceSpaceChanges(rows)).toEqual([]);
+    expect(rows.find((entry) => entry.id === TEAM.id)).toMatchObject({
+      active: true,
+      viaOffer: true,
+    });
+  });
+
+  it("sends a tick away from the projection with its verb, and none for a tick equal to it", () => {
+    const rows = audienceSpaceRows(
+      base,
+      [TEAM, OTHER, ME],
+      "on_by_default",
+      {
+        [TEAM.id]: false,
+        [ME.id]: true,
+      },
+      NONE,
+    );
+    expect(audienceSpaceChanges(rows)).toEqual([{ spaceId: TEAM.id, verb: "deactivate" }]);
+    expect(rows.find((entry) => entry.id === TEAM.id)?.viaOffer).toBe(false);
+  });
+
+  it("ignores a tick on a space the reader may not change", () => {
+    const rows = audienceSpaceRows(
+      base,
+      [TEAM, OTHER, ME],
+      "none",
+      {
+        [OTHER.id]: true,
+        [ME.id]: true,
+      },
+      NONE,
+    );
+    expect(audienceSpaceChanges(rows)).toEqual([]);
+  });
+
+  it("places a ticked space the reader may only share into", () => {
+    const rows = audienceSpaceRows(
+      { ...base, home_shareable: true },
+      [OTHER],
+      "none",
+      {
+        [OTHER.id]: true,
+      },
+      NONE,
+    );
+    expect(audienceSpaceChanges(rows)).toEqual([{ spaceId: OTHER.id, verb: "share" }]);
+  });
+
+  it("still activates a team space when the administrators' audience is chosen from it", () => {
+    // « Activer » from a team space ticks it; the admins' offer does not reach it, so it is a write.
+    const rows = audienceSpaceRows(
+      base,
+      [TEAM, ME],
+      "on_for_admins",
+      { [TEAM.id]: true },
+      NONE,
+      TEAM.id,
+    );
+    expect(audienceSpaceChanges(rows)).toEqual([{ spaceId: TEAM.id, verb: "activate" }]);
+  });
+
+  it("sends only what a retry still lacks once the audience and part of the spaces are saved", () => {
+    const saved = row({
+      ...base,
+      org_offer: "on_by_default",
+      placements: [
+        { space_id: TEAM.id, via: "shared", state: "inactive", shared_by: null },
+        { space_id: ME.id, via: "organization", state: "active", shared_by: null },
+      ],
+    });
+    const rows = audienceSpaceRows(
+      saved,
+      [TEAM, ME],
+      "on_by_default",
+      {
+        [TEAM.id]: false,
+        [ME.id]: false,
+      },
+      NONE,
+    );
+    expect(audienceSpaceChanges(rows)).toEqual([{ spaceId: ME.id, verb: "deactivate" }]);
+  });
+
+  it("reads each space's placement, home and sharer", () => {
+    const pkg = row({
+      home_space_id: TEAM.id,
+      placements: [
+        { space_id: TEAM.id, via: "home", state: "active", shared_by: null },
+        { space_id: OTHER.id, via: "shared", state: "inactive", shared_by: { name: "Bob" } },
+      ] as LibraryPlacement[],
+    });
+    const [team, other] = audienceSpaceRows(pkg, [TEAM, OTHER], "none", {}, NONE);
+    expect(team).toMatchObject({ home: true, placed: true, active: true });
+    expect(other).toMatchObject({ home: false, placed: true, active: false, sharedBy: "Bob" });
+  });
+
+  describe("« Retirer » on a placement left off", () => {
+    const off = (overrides: Partial<Row> = {}) =>
+      row({
+        home_shareable: true,
+        placements: [{ space_id: OTHER.id, via: "shared", state: "inactive", shared_by: null }],
+        activation: [{ spaceId: OTHER.id, activate: "forbidden", deactivate: "forbidden" }],
+        ...overrides,
+      });
+    const cases: [string, Row, OfferChoice, Record<string, boolean>, boolean, boolean][] = [
+      // label, package, chosen audience, ticks, removable, emits `remove` when marked
+      ["the sharer may take it away", off(), "none", {}, true, true],
+      [
+        "the recipient may take it away",
+        off({
+          home_shareable: false,
+          activation: [{ spaceId: OTHER.id, activate: "forbidden", deactivate: "allowed" }],
+        }),
+        "none",
+        {},
+        true,
+        true,
+      ],
+      ["nobody else may", off({ home_shareable: false }), "none", {}, false, false],
+      [
+        "an offer reaching it keeps it: the placement is the opt-out",
+        off(),
+        "on_by_default",
+        {},
+        false,
+        false,
+      ],
+      [
+        "a running placement is unticked instead",
+        off({
+          placements: [{ space_id: OTHER.id, via: "shared", state: "active", shared_by: null }],
+        }),
+        "none",
+        {},
+        false,
+        false,
+      ],
+      [
+        "a tick back on cancels the mark",
+        off({ activation: [{ spaceId: OTHER.id, activate: "allowed", deactivate: "forbidden" }] }),
+        "none",
+        { [OTHER.id]: true },
+        true,
+        false,
+      ],
+    ];
+    for (const [label, pkg, next, ticks, mayRemove, emits] of cases) {
+      it(label, () => {
+        const [entry] = audienceSpaceRows(pkg, [OTHER], next, ticks, new Set([OTHER.id]));
+        expect(entry?.removable).toBe(mayRemove);
+        expect(entry?.removing).toBe(emits);
+        expect(
+          audienceSpaceChanges(audienceSpaceRows(pkg, [OTHER], next, ticks, new Set([OTHER.id]))),
+        ).toEqual(
+          emits
+            ? [{ spaceId: OTHER.id, verb: "remove" }]
+            : ticks[OTHER.id]
+              ? [{ spaceId: OTHER.id, verb: "activate" }]
+              : [],
+        );
+      });
+    }
+
+    it("sends nothing for a removable placement left unmarked", () => {
+      const rows = audienceSpaceRows(off(), [OTHER], "none", {}, NONE);
+      expect(rows[0]).toMatchObject({ removable: true, removing: false });
+      expect(audienceSpaceChanges(rows)).toEqual([]);
+    });
+  });
+});
+
+describe("anySpaceToggleable", () => {
+  it("is true when a verdict allows the switch away from what the space runs", () => {
+    expect(
+      anySpaceToggleable({
+        placements: placed(TEAM, "offer"),
+        activation: [{ spaceId: TEAM.id, activate: "forbidden", deactivate: "allowed" }],
+        home_shareable: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("is true for a reader holding the share right in the home", () => {
+    expect(anySpaceToggleable({ placements: [], activation: [], home_shareable: true })).toBe(true);
+  });
+
+  it("is false when every verdict refuses that switch", () => {
+    expect(
+      anySpaceToggleable({
+        placements: placed(TEAM, "offer"),
+        activation: [{ spaceId: TEAM.id, activate: "allowed", deactivate: "forbidden" }],
+        home_shareable: false,
+      }),
+    ).toBe(false);
+    expect(anySpaceToggleable({ placements: [], activation: [], home_shareable: false })).toBe(
+      false,
+    );
+  });
+});

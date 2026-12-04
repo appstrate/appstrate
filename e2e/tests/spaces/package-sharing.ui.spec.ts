@@ -26,7 +26,6 @@ import { test, expect, createAuthedContext } from "../../fixtures/browser.fixtur
 import { createAgent, createSpace, registerUser, type AuthResult } from "../../helpers/seed.ts";
 import { createApiClient } from "../../helpers/api-client.ts";
 import { seedModel } from "../../helpers/models.ts";
-import { selectOption } from "../../helpers/select.ts";
 import { E2E_BASE_URL } from "../../helpers/base-url.ts";
 
 /** The caller's own personal space id, from the listing that also repairs it. */
@@ -398,7 +397,7 @@ test("a guest finds a placement shared OFF in the catalogue and switches it on",
   }
 });
 
-test("a draft-only agent is published from the share dialog itself, then shared", async ({
+test("a draft-only agent is published from « Qui peut utiliser » itself, then placed", async ({
   browser,
   browserCtx,
   apiClient,
@@ -416,9 +415,7 @@ test("a draft-only agent is published from the share dialog itself, then shared"
   const dropped = await apiClient.delete(`/packages/agents/${scope}/${name}/versions/0.1.0`);
   expect(dropped.status(), await dropped.text()).toBe(204);
 
-  // Named on its own first word: the picker is a listbox driven by typeahead.
-  const destinationName = `Recipient${Date.now().toString(36)}`;
-  const destination = await createSpace(orgOnlyClient, destinationName);
+  const destination = await createSpace(orgOnlyClient, `Recipient${Date.now().toString(36)}`);
 
   const page = await (
     await createAuthedContext(browser, browserCtx.auth, orgId, browserCtx.org.defaultSpaceId)
@@ -426,33 +423,37 @@ test("a draft-only agent is published from the share dialog itself, then shared"
   try {
     await page.goto(`/agents/${scope}/${name}`);
     await page.getByRole("button", { name: "Actions", exact: true }).click();
+    // « Partager… » opens « Qui peut utiliser »: one checkbox per space.
     await page.getByRole("menuitem", { name: /Partager|Share/ }).click();
-    await selectOption(page, "share-target", destinationName);
+    await page.getByTestId(`audience-space-${destination.id}`).click();
 
-    // The offer is refused for want of a version, and the dialog says so in
-    // place rather than sending the author off to the Versions tab.
+    // The admin may activate there, so the tick goes through the activation door, which places
+    // the agent; it is refused for want of a version, and the dialog says so in place rather
+    // than sending the author off to the Versions tab.
     const refused = page.waitForResponse(
-      (response) => response.request().method() === "POST" && response.url().includes("/shares"),
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(`/spaces/${destination.id}/packages`),
     );
-    await page.getByRole("button", { name: /^(Partager|Share)$/ }).click();
+    await page.getByTestId("audience-submit").click();
     expect((await refused).status()).toBe(409);
-    await expect(page.getByTestId("share-needs-version")).toBeVisible();
+    await expect(page.getByTestId("audience-needs-version")).toBeVisible();
 
     // One button does both, in the order that makes the second succeed.
     const published = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" && response.url().includes("/versions") === true,
     );
-    const offered = page.waitForResponse(
+    const placed = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
-        response.url().includes("/shares") &&
+        response.url().endsWith(`/spaces/${destination.id}/packages`) &&
         response.status() === 201,
     );
-    await page.getByRole("button", { name: /Publier et partager|Publish and share/ }).click();
+    await page.getByRole("button", { name: /Publier puis réessayer|Publish, then retry/ }).click();
     expect((await published).status()).toBe(201);
-    expect((await offered).status()).toBe(201);
-    await expect(page.getByTestId("share-needs-version")).toHaveCount(0);
+    expect((await placed).status()).toBe(201);
+    await expect(page.getByTestId("audience-needs-version")).toHaveCount(0);
   } finally {
     await page.context().close();
   }

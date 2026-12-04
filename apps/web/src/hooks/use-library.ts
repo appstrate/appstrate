@@ -131,7 +131,9 @@ export function useInvalidatePackageActivation() {
  * `DELETE .../{scope}/{name}`). `active: true` upserts (places, sharing from home when allowed) and
  * switches on; `false` switches off and keeps the row and its settings.
  */
-export function useSetPackageActive() {
+export function useSetPackageActive({
+  errorHandledByCaller,
+}: { errorHandledByCaller?: true } = {}) {
   const { t } = useTranslation("settings");
   const qc = useQueryClient();
   const invalidate = useInvalidatePackageActivation();
@@ -204,11 +206,12 @@ export function useSetPackageActive() {
       }
     },
     onSettled: invalidate,
+    meta: errorHandledByCaller ? { errorHandledByCaller } : undefined,
   });
 }
 
 /** `packageId`'s row in a library snapshot, of any type. */
-function libraryRow(
+export function libraryRow(
   library: Pick<LibraryResponse, "packages"> | undefined,
   packageId: string,
 ): LibraryPackageItem | undefined {
@@ -285,13 +288,13 @@ export function usePackageActivation(
   const subject = orgRow ?? spaceRow;
   const audience =
     subject && gate && audienceAsked(subject, gate, orgRow)
-      ? { item: subject, personal, manual: gate.allowed }
+      ? { id: subject.id, name: subject.name }
       : null;
   return {
     mayActivate: !!gate?.allowed,
     /**
      * Set when this activation asks « Qui peut utiliser » first (`audienceAsked`): the package
-     * and what the working space may do by itself (`usePackageActivationFlow` opens the dialog).
+     * the dialog names (`usePackageActivationFlow` opens it).
      */
     audience,
     /** Why the server refuses; `null` when allowed or no verdict names a reason. */
