@@ -107,7 +107,7 @@ describe("0059 — personal spaces take the org offer only", () => {
     await seedPackage({ id: INT_ON, orgId: ctx.orgId, type: "integration", homeSpaceId: home });
     await seedPackage({ id: INT_OFF, orgId: ctx.orgId, type: "integration", homeSpaceId: home });
     await seedPackage({ id: SYSTEM, orgId: null, type: "skill", source: "system" });
-    await seedOrgOffer(ctx.orgId, OFFERED, "available");
+    await seedOrgOffer(ctx.orgId, OFFERED, "on_by_default");
   });
 
   async function seedLegacyState() {
@@ -174,7 +174,7 @@ describe("0059 — personal spaces take the org offer only", () => {
       .select()
       .from(orgPackageOffers)
       .where(eq(orgPackageOffers.packageId, INT_ON));
-    expect(offer).toMatchObject({ mode: "available", offeredBy: null });
+    expect(offer).toMatchObject({ mode: "on_by_default", offeredBy: null });
     const [offerAudit] = await db
       .select()
       .from(auditEvents)
@@ -182,7 +182,7 @@ describe("0059 — personal spaces take the org offer only", () => {
     expect(offerAudit).toMatchObject({
       actorType: "system",
       resourceId: INT_ON,
-      after: { orgId: ctx.orgId, mode: "available", reason: "personal_space_audience" },
+      after: { orgId: ctx.orgId, mode: "on_by_default", reason: "personal_space_audience" },
     });
     // Both rows an offer keeps go with it from now on.
     expect(applied.offerRows).toBe(2);

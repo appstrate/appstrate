@@ -51,7 +51,7 @@ interface Placement {
 /**
  * Whether the caller may switch a package on/off in one space, as the
  * `…/packages` routes judge it: `not_offered` = a personal space, and the
- * package is neither its own, offered to the organization nor on by the
+ * package is neither its own, reached by an offer of the organization nor on by the
  * deployment's default (`mayLandInPersonalSpace`); `not_shareable` = not placed
  * there and no `<type>:share` in its home; `forbidden` = the `activate`/`deactivate` grant is
  * missing (a personal space's owner needs none); `runtime_bound` = a deactivate
@@ -78,7 +78,7 @@ interface LibraryPackage {
   home_writable: boolean;
   home_deletable: boolean;
   home_shareable: boolean;
-  /** The offer to the organization, placed in every space holding no row of its own: `on_by_default` is also active there, `available` waits for the space to switch it on. */
+  /** The offer to the organization, placed and active in the spaces it reaches that hold no row of their own: every space (`on_by_default`) or the admins' personal spaces (`on_for_admins`). */
   org_offer: OrgOfferMode | null;
   /** Whether THIS caller may offer it or withdraw the offer (`PUT|DELETE …/org-offer`). */
   org_offerable: boolean;
