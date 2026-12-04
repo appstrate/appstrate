@@ -133,13 +133,11 @@ describe("connectSessionBody", () => {
     expect(
       connectSessionBody({
         scopes: ["a"],
-        forceAccountSelect: true,
         connectionId: "conn_1",
         clientRef: "sp_1",
       }),
     ).toEqual({
       scopes: ["a"],
-      force_account_select: true,
       connection_id: "conn_1",
       client_ref: "sp_1",
     });

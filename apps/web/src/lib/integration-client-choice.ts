@@ -82,7 +82,6 @@ export function clientChoiceRef(selected: string, defaultRef: string | null): st
 
 export interface ConnectSessionInput {
   scopes?: string[];
-  forceAccountSelect?: boolean;
   connectionId?: string;
   clientRef?: string;
 }
@@ -91,7 +90,6 @@ export interface ConnectSessionInput {
 export function connectSessionBody(input: ConnectSessionInput) {
   return {
     ...(input.scopes ? { scopes: input.scopes } : {}),
-    ...(input.forceAccountSelect ? { force_account_select: true as const } : {}),
     ...(input.connectionId ? { connection_id: input.connectionId } : {}),
     ...(input.clientRef ? { client_ref: input.clientRef } : {}),
   };

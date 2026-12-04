@@ -73,10 +73,9 @@ function useRequestedConnection({ packageId, authKey }: ScopeTarget) {
  * above the scopes: one step, never a second dialog.
  */
 export function ConnectScopesModal({
-  forceAccountSelect,
   clientOptions,
   ...target
-}: ScopeTarget & { forceAccountSelect: boolean; clientOptions: ClientChoiceOptions | null }) {
+}: ScopeTarget & { clientOptions: ClientChoiceOptions | null }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
   const modal = useUrlModal(CONNECT_SCOPES_PARAM, CONNECT_SCOPES_COMPANIONS);
   const { openPopup } = useHostedConnectPopup();
@@ -152,7 +151,7 @@ export function ConnectScopesModal({
               close();
               // Called from a submit, so the popup opens inside the user gesture.
               void openPopup({
-                ...connectPopupInput(target, ticked, forceAccountSelect),
+                ...connectPopupInput(target, ticked),
                 ...(clientRef ? { clientRef } : {}),
               });
             }}

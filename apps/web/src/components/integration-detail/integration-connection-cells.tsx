@@ -341,7 +341,7 @@ export function ConnectionActionsCell({
             id: "replacement",
             label: t("integration.connection.replace"),
             icon: Plus,
-            onSelect: () => void openPopup({ packageId, authKey, forceAccountSelect: true, space }),
+            onSelect: () => void openPopup({ packageId, authKey, space }),
             hidden: !(needsRepair && canCreate && !canRenew),
             testId: `connection-replacement-${connection.id}`,
           },

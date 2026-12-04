@@ -263,8 +263,7 @@ export function isToolIncluded(
 export function connectPopupInput(
   target: { packageId: string; authKey: string; choice: ScopeChoice | null },
   ticked: readonly string[],
-  forceAccountSelect: boolean,
-): { packageId: string; authKey: string; scopes?: string[]; forceAccountSelect?: true } {
+): { packageId: string; authKey: string; scopes?: string[] } {
   const scopes = target.choice?.selectable
     .filter((e) => ticked.includes(e.value))
     .map((e) => e.value);
@@ -272,6 +271,5 @@ export function connectPopupInput(
     packageId: target.packageId,
     authKey: target.authKey,
     ...(scopes ? { scopes } : {}),
-    ...(forceAccountSelect ? { forceAccountSelect: true as const } : {}),
   };
 }

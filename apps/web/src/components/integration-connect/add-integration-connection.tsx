@@ -20,7 +20,6 @@ import { OAuthClientChoiceModal } from "./oauth-client-choice-modal";
 import { authMethodLabel } from "../../lib/integration-presentation";
 import { HeaderActionButton } from "../header-action-button";
 import { connectableAuthKeys } from "./connectable-auth-keys";
-import { isConnectionOwnedBy } from "./connection-ownership";
 import { useHostedConnectPopup } from "./use-hosted-connect-popup";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
@@ -32,7 +31,6 @@ import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-butto
 type AddProps = {
   packageId: string;
   detail: IntegrationDetailWire;
-  userId?: string;
   onConfigure: (authKey?: string) => void;
   /** Setting up an auth method (`integrations:configure`). */
   canConfigure: boolean;
@@ -50,7 +48,7 @@ type AddProps = {
  * other connects at once.
  */
 export function AddIntegrationConnection(props: AddProps) {
-  const { packageId, detail, userId } = props;
+  const { packageId, detail } = props;
   const modal = useUrlModalTarget(CONNECT_SCOPES_PARAM, detail.auths, (auth) => auth.auth_key, {
     companions: CONNECT_SCOPES_COMPANIONS,
   });
@@ -80,14 +78,8 @@ export function AddIntegrationConnection(props: AddProps) {
       ? options
       : null;
   };
-  const forceAccountSelect = (auth: IntegrationAuthStatus) =>
-    auth.connections.some((connection) => isConnectionOwnedBy(connection, userId));
   const popupInput = (auth: IntegrationAuthStatus) =>
-    connectPopupInput(
-      { packageId, authKey: auth.auth_key, choice: null },
-      [],
-      forceAccountSelect(auth),
-    );
+    connectPopupInput({ packageId, authKey: auth.auth_key, choice: null }, []);
   const connect = (auth: IntegrationAuthStatus) => {
     if (!connectableAuthKeys(detail.manifest, detail.auths).has(auth.auth_key)) return;
     if (scopeChoiceFor(detail.manifest.auths?.[auth.auth_key])) modal.open(auth.auth_key);
@@ -119,7 +111,6 @@ export function AddIntegrationConnection(props: AddProps) {
           manifest={detail.manifest}
           choice={choice}
           tools={detail.tool_catalog ?? []}
-          forceAccountSelect={forceAccountSelect(asked)}
           clientOptions={clientChoiceFor(asked)}
         />
       )}
