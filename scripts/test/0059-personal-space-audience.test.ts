@@ -8,6 +8,7 @@ import { db, toRows } from "@appstrate/db/client";
 import {
   auditEvents,
   notifications,
+  notificationTypeValues,
   orgPackageOffers,
   schedules,
   spacePackages,
@@ -70,8 +71,10 @@ async function insertRetiredNotification() {
     recipientId: ctx.user.id,
     type: "package_shared" as never,
   });
+  // The schema's own list, so the CHECK this leaves behind is the one later test files expect.
+  const kinds = notificationTypeValues.map((v) => `'${v}'`).join(", ");
   await db.execute(sql`ALTER TABLE notifications ADD CONSTRAINT notifications_type_valid
-    CHECK (type IN ('run_failed', 'agent_message', 'credential_needs_reconnection')) NOT VALID`);
+    CHECK (type IN (${sql.raw(kinds)})) NOT VALID`);
 }
 
 async function constraintValidated(): Promise<boolean> {
