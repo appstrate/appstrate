@@ -205,7 +205,7 @@ describe("OAuth2Strategy — connect.login acquisition", () => {
         spaceId: null,
         integrationId: id,
         authKey: "primary",
-        clientId: "",
+        clientId: null,
         clientSecretEncrypted: "",
         systemClientRef,
         isDefault: true,

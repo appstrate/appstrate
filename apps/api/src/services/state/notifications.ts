@@ -164,8 +164,10 @@ export async function insertUserNotifications<
 /**
  * Tell a connection's owner about it: `credential_needs_reconnection` (it died; one announcement per
  * flip, no `runId`; model-provider credentials write no row here, who receives it is undecided
- * #1310) or `connection_scopes_requested` (a server asked for scopes it does not hold; its partial
- * unique index holds it to one unread notice per (recipient, connection), the rest is absorbed).
+ * #1310) or `connection_scopes_requested` (a server asked for scopes it does not hold). Both are
+ * held to one unread notice per (recipient, connection) by a partial unique index
+ * (`uq_notifications_credential_dead_unread`, `uq_notifications_scopes_requested_unread`); the
+ * conflict-free insert absorbs the repeat.
  */
 export async function createConnectionNotice<
   K extends "credential_needs_reconnection" | "connection_scopes_requested",
@@ -207,6 +209,28 @@ export async function settleScopeRequestNotices(
       and(
         eq(notifications.orgId, orgId),
         eq(notifications.type, "connection_scopes_requested"),
+        isNull(notifications.readAt),
+        sql`${notifications.payload}->>'connection_id' = ${connectionId}`,
+      ),
+    );
+}
+
+/**
+ * Read the unread `credential_needs_reconnection` notice of a connection once it is reconnected:
+ * the death it announced is over, so the bell stops asking for the reconnection.
+ */
+export async function settleReconnectionNotices(
+  executor: DbOrTx,
+  orgId: string,
+  connectionId: string,
+): Promise<void> {
+  await executor
+    .update(notifications)
+    .set({ readAt: new Date() })
+    .where(
+      and(
+        eq(notifications.orgId, orgId),
+        eq(notifications.type, "credential_needs_reconnection"),
         isNull(notifications.readAt),
         sql`${notifications.payload}->>'connection_id' = ${connectionId}`,
       ),

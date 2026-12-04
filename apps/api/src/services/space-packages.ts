@@ -10,6 +10,7 @@
  * keeps the row; only `withdrawPlacement` deletes it.
  */
 
+import { assertOauthClientDefaultEntry } from "../lib/oauth-client-defaults.ts";
 import { eq, and, inArray, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn, PgSelect } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
@@ -1114,6 +1115,9 @@ export async function updateSpacePackage(
   if (updates.proxyId !== undefined) set.proxyId = updates.proxyId;
   const clientDefault = updates.oauthClientDefault;
   if (clientDefault !== undefined) {
+    if (clientDefault.clientId !== null) {
+      assertOauthClientDefaultEntry(clientDefault.authKey, clientDefault.clientId);
+    }
     set.oauthClientDefaults =
       clientDefault.clientId === null
         ? sql`${spacePackages.oauthClientDefaults} - ${clientDefault.authKey}::text`

@@ -9,7 +9,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { getEnv } from "@appstrate/env";
 import { getAppConfig } from "../lib/app-config.ts";
 import { sendEmail } from "./email.ts";
-import { isUniqueViolation, scopedWhere, type DbOrTx } from "../lib/db-helpers.ts";
+import { isUniqueViolation, isUuid, scopedWhere, type DbOrTx } from "../lib/db-helpers.ts";
 import { ApiError, gone } from "../lib/errors.ts";
 
 function generateToken(): string {
@@ -129,7 +129,7 @@ export async function createInvitation({
   return invitation;
 }
 
-type Invitation = typeof orgInvitations.$inferSelect;
+export type Invitation = typeof orgInvitations.$inferSelect;
 
 export function assertInvitationExists(
   invitation: Invitation | null,
@@ -230,15 +230,16 @@ export async function getOrgInvitations(orgId: string) {
  * first — and none unless that address is VERIFIED. An invitation link proves
  * its bearer reads the invited mailbox; here there is no link, so verification
  * is the only such proof. It crosses organizations by design: the caller is a
- * member of none of them yet. `token` is the handle `POST /invite/:token/accept`
- * takes, the one door that joins.
+ * member of none of them yet. `id` is the handle `POST /api/me/invitations/:id/accept` and
+ * `/decline` take; the secret token lives only in the e-mailed link.
  */
 export async function listPendingInvitationsForUser(userId: string) {
   const inviter = alias(user, "inviter");
   const rows = await db
     .select({
-      token: orgInvitations.token,
+      id: orgInvitations.id,
       role: orgInvitations.role,
+      expiresAt: orgInvitations.expiresAt,
       org: {
         id: organizations.id,
         name: organizations.name,
@@ -305,16 +306,26 @@ export async function markInvitationAccepted(invitationId: string, tx: DbOrTx = 
   return claimed ?? null;
 }
 
+async function getInvitationById(invitationId: string) {
+  if (!isUuid(invitationId)) return null;
+  const [row] = await db
+    .select()
+    .from(orgInvitations)
+    .where(eq(orgInvitations.id, invitationId))
+    .limit(1);
+  return row ?? null;
+}
+
 /**
- * The invitee turns a pending invitation down: `pending → declined`, a terminal state its inviter
- * sees in the organization's invitations. The rule is the listing's (`listPendingInvitationsForUser`):
- * the caller's account holds the invited address, verified, since no link proves the mailbox here.
- * An invitation no longer pending is refused by why, as accepting it is. The flip is one conditional
- * UPDATE, so a decline racing an accept, a cancel or another decline lets exactly one through; the
- * loser is answered from the row as it now stands.
+ * The usable invitation `invitationId` when the caller's account holds its address, verified: the
+ * listing's rule (`listPendingInvitationsForUser`), since no link proves the mailbox here. An
+ * unknown id is a 404, an invitation no longer pending a 410, another address a 403.
  */
-export async function declineInvitation(token: string, userId: string): Promise<Invitation> {
-  const invitation = await getInvitationByToken(token);
+export async function getInvitationForInvitee(
+  invitationId: string,
+  userId: string,
+): Promise<Invitation> {
+  const invitation = await getInvitationById(invitationId);
   assertInvitationExists(invitation);
   assertInvitationUsable(invitation);
 
@@ -339,6 +350,19 @@ export async function declineInvitation(token: string, userId: string): Promise<
       detail: `This invitation is for ${invitation.email}`,
     });
   }
+  return invitation;
+}
+
+/**
+ * The invitee turns a pending invitation down: `pending → declined`, a terminal state its inviter
+ * sees in the organization's invitations. The rule is the listing's (`listPendingInvitationsForUser`):
+ * the caller's account holds the invited address, verified, since no link proves the mailbox here.
+ * An invitation no longer pending is refused by why, as accepting it is. The flip is one conditional
+ * UPDATE, so a decline racing an accept, a cancel or another decline lets exactly one through; the
+ * loser is answered from the row as it now stands.
+ */
+export async function declineInvitation(invitationId: string, userId: string): Promise<Invitation> {
+  const invitation = await getInvitationForInvitee(invitationId, userId);
 
   const [declined] = await db
     .update(orgInvitations)
@@ -353,7 +377,7 @@ export async function declineInvitation(token: string, userId: string): Promise<
     .returning();
   if (declined) return declined;
 
-  const current = await getInvitationByToken(token);
+  const current = await getInvitationById(invitationId);
   assertInvitationExists(current);
   assertInvitationUsable(current);
   throw new Error("Invitation still pending after its decline matched no row");

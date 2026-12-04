@@ -44,7 +44,7 @@ export const connectionRequestsPaths = {
       operationId: "listConnectionRequests",
       tags: ["Integrations"],
       summary: "List the connection requests of the space",
-      description: `Newest first, paginated with \`limit\` (default 50, at most 200) and \`offset\`. Each recipient's \`status\` is derived at read time. ${PERMISSION_NOTE}`,
+      description: `Newest first, paginated with \`limit\` (default 50, at most 200) and \`offset\`. Each recipient's \`status\` is stored: declined, or fulfilled with the covering connection. ${PERMISSION_NOTE}`,
       parameters: [
         ...spaceParams,
         {
@@ -142,10 +142,19 @@ export const connectionRequestsPaths = {
       operationId: "listReceivedConnectionRequests",
       tags: ["Integrations"],
       summary: "List the requests waiting for the caller in this space",
-      description: `The caller's own pending requests: \`recipients\` holds the caller alone. A declined or fulfilled request is not listed. ${RECIPIENT_NOTE}`,
-      parameters: [...spaceParams],
+      description: `The caller's own pending requests: \`recipients\` holds the caller alone. A declined or fulfilled request is not listed. Newest first, paginated with \`limit\` (default and maximum 200) and \`offset\`; \`hasMore\` says whether more follow. ${RECIPIENT_NOTE}`,
+      parameters: [
+        ...spaceParams,
+        {
+          name: "limit",
+          in: "query",
+          schema: { type: "integer", minimum: 1, maximum: 200, default: 200 },
+        },
+        { $ref: "#/components/parameters/Offset" },
+      ],
       responses: {
         "200": listOf("Pending requests addressed to the caller"),
+        "400": { $ref: "#/components/responses/ValidationError" },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
       },

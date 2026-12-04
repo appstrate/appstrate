@@ -27,13 +27,15 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 
 const GLOBEX: PendingInvitation = {
-  token: "tok_globex",
+  id: "inv_globex",
+  expiresAt: "2026-12-18T10:00:00Z",
   org: { id: "org_globex", name: "Globex", icon: "emoji:🌍", color: null },
   role: "admin",
   inviter_name: "Ada Lovelace",
 };
 const INITECH: PendingInvitation = {
-  token: "tok_initech",
+  id: "inv_initech",
+  expiresAt: "2026-12-18T10:00:00Z",
   org: { id: "org_initech", name: "Initech", icon: null, color: null },
   role: "guest",
   inviter_name: null,

@@ -844,6 +844,7 @@ export const CREDENTIAL_FAILURE_CAUSES = [
   "discovery_transient",
   "connection_changed",
   "oauth_client_rejected",
+  "oauth_request_misconfigured",
 ] as const;
 
 export type CredentialFailureCause = (typeof CREDENTIAL_FAILURE_CAUSES)[number];

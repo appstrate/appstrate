@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `POST /api/me/invitations/{token}/decline`: the invitee turns down an invitation listed for
+ * `POST /api/me/invitations/{id}/decline`: the invitee turns down an invitation listed for
  * their verified address. The invitation becomes `declined`, a terminal state its link and its
  * acceptance refuse, and its inviter sees it declined until the date it would have expired or
  * until the address is invited again. Every credential but the dashboard's session:
@@ -21,8 +21,8 @@ const app = getTestApp();
 
 type Invitee = Awaited<ReturnType<typeof createTestUser>>;
 
-function decline(token: string, headers: Record<string, string>) {
-  return app.request(`/api/me/invitations/${token}/decline`, { method: "POST", headers });
+function decline(invitationId: string, headers: Record<string, string>) {
+  return app.request(`/api/me/invitations/${invitationId}/decline`, { method: "POST", headers });
 }
 
 async function codeOf(res: Response): Promise<string> {
@@ -44,7 +44,7 @@ async function inviterView(ctx: TestContext): Promise<Record<string, string>> {
   return Object.fromEntries(body.invitations.map(({ id, status }) => [id, status]));
 }
 
-describe("POST /api/me/invitations/{token}/decline", () => {
+describe("POST /api/me/invitations/{id}/decline", () => {
   let ctx: TestContext;
   let invitee: Invitee;
 
@@ -62,7 +62,7 @@ describe("POST /api/me/invitations/{token}/decline", () => {
       role: "admin",
     });
 
-    const res = await decline(inv.token, { Cookie: invitee.cookie });
+    const res = await decline(inv.id, { Cookie: invitee.cookie });
 
     expect(res.status).toBe(204);
     expect(await statusOf(inv.id)).toBe("declined");
@@ -80,7 +80,7 @@ describe("POST /api/me/invitations/{token}/decline", () => {
   it("takes the invitation off the invitee's list, and its link no longer joins", async () => {
     const inv = await seedInvitation({ orgId: ctx.orgId, email: invitee.email });
 
-    expect((await decline(inv.token, { Cookie: invitee.cookie })).status).toBe(204);
+    expect((await decline(inv.id, { Cookie: invitee.cookie })).status).toBe(204);
 
     const list = await app.request("/api/me/invitations", { headers: { Cookie: invitee.cookie } });
     expect(((await list.json()) as { data: unknown[] }).data).toEqual([]);
@@ -99,14 +99,14 @@ describe("POST /api/me/invitations/{token}/decline", () => {
     const declined = await seedInvitation({ orgId: ctx.orgId, email: invitee.email });
     const pending = await seedInvitation({ orgId: ctx.orgId, email: "other@test.com" });
 
-    await decline(declined.token, { Cookie: invitee.cookie });
+    await decline(declined.id, { Cookie: invitee.cookie });
 
     expect(await inviterView(ctx)).toEqual({ [declined.id]: "declined", [pending.id]: "pending" });
   });
 
   it("lets the inviter invite the address again, the new invitation answering the declined one", async () => {
     const declined = await seedInvitation({ orgId: ctx.orgId, email: invitee.email });
-    await decline(declined.token, { Cookie: invitee.cookie });
+    await decline(declined.id, { Cookie: invitee.cookie });
 
     const res = await app.request(`/api/orgs/${ctx.orgId}/members`, {
       method: "POST",
@@ -135,7 +135,7 @@ describe("POST /api/me/invitations/{token}/decline", () => {
   it("refuses an invitation sent to another address with email_mismatch, and leaves it pending", async () => {
     const inv = await seedInvitation({ orgId: ctx.orgId, email: "someone-else@test.com" });
 
-    const res = await decline(inv.token, { Cookie: invitee.cookie });
+    const res = await decline(inv.id, { Cookie: invitee.cookie });
 
     expect(res.status).toBe(403);
     expect(await codeOf(res)).toBe("email_mismatch");
@@ -146,7 +146,7 @@ describe("POST /api/me/invitations/{token}/decline", () => {
     const unverified = await createTestUser({ emailVerified: false });
     const inv = await seedInvitation({ orgId: ctx.orgId, email: unverified.email });
 
-    const res = await decline(inv.token, { Cookie: unverified.cookie });
+    const res = await decline(inv.id, { Cookie: unverified.cookie });
 
     expect(res.status).toBe(403);
     expect(await codeOf(res)).toBe("email_not_verified");
@@ -161,7 +161,7 @@ describe("POST /api/me/invitations/{token}/decline", () => {
   ] as const)("refuses an invitation already %s with 410 %s", async (status, code) => {
     const inv = await seedInvitation({ orgId: ctx.orgId, email: invitee.email, status });
 
-    const res = await decline(inv.token, { Cookie: invitee.cookie });
+    const res = await decline(inv.id, { Cookie: invitee.cookie });
 
     expect(res.status).toBe(410);
     expect(await codeOf(res)).toBe(code);
@@ -175,25 +175,46 @@ describe("POST /api/me/invitations/{token}/decline", () => {
       expiresAt: new Date(Date.now() - 1000),
     });
 
-    const res = await decline(inv.token, { Cookie: invitee.cookie });
+    const res = await decline(inv.id, { Cookie: invitee.cookie });
 
     expect(res.status).toBe(410);
     expect(await codeOf(res)).toBe("invitation_expired");
     expect(await statusOf(inv.id)).toBe("pending");
   });
 
-  it("answers an unknown token with invitation_not_found", async () => {
+  it("answers an unknown id with invitation_not_found", async () => {
     const res = await decline("not-a-token", { Cookie: invitee.cookie });
 
     expect(res.status).toBe(404);
     expect(await codeOf(res)).toBe("invitation_not_found");
   });
 
+  it("accepts by id under the same rule: an unverified address or another's is refused, the invitation stays pending", async () => {
+    const unverified = await createTestUser({ emailVerified: false });
+    const own = await seedInvitation({ orgId: ctx.orgId, email: unverified.email });
+    const foreign = await seedInvitation({ orgId: ctx.orgId, email: "someone-else@test.com" });
+    const accept = (id: string, cookie: string) =>
+      app.request(`/api/me/invitations/${id}/accept`, {
+        method: "POST",
+        headers: { Cookie: cookie },
+      });
+
+    const refused = await accept(own.id, unverified.cookie);
+    expect(refused.status).toBe(403);
+    expect(await codeOf(refused)).toBe("email_not_verified");
+    const mismatch = await accept(foreign.id, invitee.cookie);
+    expect(await codeOf(mismatch)).toBe("email_mismatch");
+    expect(await statusOf(own.id)).toBe("pending");
+    expect(await statusOf(foreign.id)).toBe("pending");
+
+    expect((await accept(own.id, invitee.cookie)).status).toBe(403);
+  });
+
   it("lets exactly one of a decline and an accept racing on the same invitation through", async () => {
     const inv = await seedInvitation({ orgId: ctx.orgId, email: invitee.email });
 
     const [declined, accepted] = await Promise.all([
-      decline(inv.token, { Cookie: invitee.cookie }),
+      decline(inv.id, { Cookie: invitee.cookie }),
       app.request(`/invite/${inv.token}/accept`, {
         method: "POST",
         headers: { Cookie: invitee.cookie },
@@ -218,7 +239,7 @@ describe("POST /api/me/invitations/{token}/decline", () => {
       scopes: [],
     });
 
-    const res = await decline(inv.token, { Authorization: `Bearer ${apiKey.rawKey}` });
+    const res = await decline(inv.id, { Authorization: `Bearer ${apiKey.rawKey}` });
 
     expect(res.status).toBe(403);
     expect(await codeOf(res)).toBe("dashboard_session_required");
@@ -228,7 +249,7 @@ describe("POST /api/me/invitations/{token}/decline", () => {
   it("returns 401 without authentication", async () => {
     const inv = await seedInvitation({ orgId: ctx.orgId, email: invitee.email });
 
-    const res = await decline(inv.token, {});
+    const res = await decline(inv.id, {});
 
     expect(res.status).toBe(401);
     expect(await statusOf(inv.id)).toBe("pending");

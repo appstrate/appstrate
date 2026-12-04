@@ -70,6 +70,9 @@ function clientRow(
     client_ref: `${level}_a`,
     source: level,
     client_id: `${level}_a.apps.example.com`,
+    client_id_fingerprint: null,
+    last_refresh_error: null,
+    last_refresh_error_at: null,
     auto_provisioned: autoProvisioned,
     has_client_secret: true,
     token_endpoint_auth_method: null,
@@ -92,8 +95,13 @@ function clientRow(
   };
 }
 
-const ADOPTED = { system_client_ref: "sys_a", client_id: "sys_9f2c" };
-const UNAVAILABLE = { system_client_ref: "sys_a", client_id: "", available: false };
+const ADOPTED = { system_client_ref: "sys_a", client_id: null, client_id_fingerprint: "sys_9f2c" };
+const UNAVAILABLE = {
+  system_client_ref: "sys_a",
+  client_id: null,
+  client_id_fingerprint: null,
+  available: false,
+};
 
 describe("an OAuth client's level", () => {
   it("names the tier, and an auto-provisioned client apart at any tier", () => {

@@ -27,7 +27,8 @@ await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
 
 const INVITATION: PendingInvitation = {
-  token: "tok_acme",
+  id: "inv_acme",
+  expiresAt: "2026-12-18T10:00:00Z",
   org: { id: "org_acme", name: "Acme", icon: "emoji:🚀", color: null },
   role: "member",
   inviter_name: "Ada Lovelace",
@@ -106,7 +107,8 @@ describe("org creation step of an account with no organization", () => {
     const html = page(<OnboardingCreateStep />, [
       INVITATION,
       {
-        token: "tok_globex",
+        id: "inv_globex",
+        expiresAt: "2026-12-18T10:00:00Z",
         org: { id: "org_globex", name: "Globex", icon: null, color: null },
         role: "admin",
         inviter_name: null,

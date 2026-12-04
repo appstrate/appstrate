@@ -204,7 +204,7 @@ describe("platform OAuth client adoption", () => {
           integrationId: GMAIL,
           authKey: "google",
           systemClientRef: SYS,
-          clientId: "",
+          clientId: null,
           clientSecretEncrypted: "",
           // An org row carries the org default flag; a space's default is its own choice row.
           isDefault: tier === "org",
@@ -343,7 +343,7 @@ describe("platform OAuth client adoption", () => {
         spaceId: null,
         orgId: ctx.orgId,
         systemClientRef: SYS,
-        clientId: "",
+        clientId: null,
         isDefault: true,
       });
       expect(await list("org")).toEqual([
@@ -358,6 +358,13 @@ describe("platform OAuth client adoption", () => {
       const created = await res.text();
       expect(res.status).toBe(201);
       const listing = JSON.stringify(await list("space"));
+      // The wire names the adopted client by a fingerprint of its own field, never by `client_id`.
+      expect(await list("space")).toEqual([
+        expect.objectContaining({
+          client_id: null,
+          client_id_fingerprint: expect.stringMatching(/^sys_[0-9a-f]{16}$/),
+        }),
+      ]);
       const orgRes = await adoptAt("org", SYS);
       const orgCreated = await orgRes.text();
       const audits = JSON.stringify(
@@ -414,7 +421,7 @@ describe("platform OAuth client adoption", () => {
           integrationId: GMAIL,
           authKey: "google",
           systemClientRef: ref,
-          clientId: "",
+          clientId: null,
           clientSecretEncrypted: "",
           isDefault: true,
         })
@@ -466,7 +473,12 @@ describe("platform OAuth client adoption", () => {
       __resetSystemIntegrationsForTest();
 
       expect(await list("space")).toEqual([
-        expect.objectContaining({ client_ref: id, available: false, client_id: "" }),
+        expect.objectContaining({
+          client_ref: id,
+          available: false,
+          client_id: null,
+          client_id_fingerprint: null,
+        }),
       ]);
 
       await expectProblem(await connectStart(), 409, { code: "system_client_unavailable" });

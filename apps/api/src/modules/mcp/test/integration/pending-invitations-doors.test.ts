@@ -134,7 +134,7 @@ describe("the pending invitations of an account, through every door", () => {
     "refuses a decline by %s with dashboard_session_required, the invitation still pending",
     async (credential) => {
       const headers = await CREDENTIALS[credential as keyof typeof CREDENTIALS](ctx);
-      const res = await app.request(`/api/me/invitations/${invitation.token}/decline`, {
+      const res = await app.request(`/api/me/invitations/${invitation.id}/decline`, {
         method: "POST",
         headers,
       });
@@ -145,7 +145,7 @@ describe("the pending invitations of an account, through every door", () => {
   );
 
   it("lets the dashboard's own session decline", async () => {
-    const res = await app.request(`/api/me/invitations/${invitation.token}/decline`, {
+    const res = await app.request(`/api/me/invitations/${invitation.id}/decline`, {
       method: "POST",
       headers: { Cookie: ctx.cookie },
     });

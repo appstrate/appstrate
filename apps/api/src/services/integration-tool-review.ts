@@ -58,7 +58,7 @@ export async function scheduleToolReviewNotifications(params: {
 
     const payload: NotificationPayloads["integration_tools_review"] = {
       packageId,
-      display_name: identity.display_name,
+      integration_name: identity.display_name,
     };
     const [snapshots, policyBySpace] = await Promise.all([
       readToolSnapshots({ orgId, packageId, connectionIds: [connectionId] }),

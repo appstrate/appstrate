@@ -3,6 +3,7 @@
 import { describe, it, expect } from "bun:test";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import {
+  coveringConnectionId,
   missingScopesOfRequest,
   recipientStatus,
 } from "../../../src/services/connection-requests.ts";
@@ -43,22 +44,15 @@ const manifest = {
   },
 } as unknown as IntegrationManifest;
 
-const status = (
-  overrides: Partial<Omit<Parameters<typeof recipientStatus>[0], "connections">> & {
-    connections?: { scopesGranted: string[]; needsReconnection?: boolean }[];
-  },
+const covering = (
+  connections: { id: string; scopesGranted: string[]; needsReconnection?: boolean }[],
+  m = manifest,
 ) =>
-  recipientStatus({
-    declinedAt: null,
-    canConnect: true,
-    manifest,
+  coveringConnectionId({
+    manifest: m,
     authKey: "google",
     setScopes: ["write"],
-    ...overrides,
-    connections: (overrides.connections ?? []).map((c) => ({
-      needsReconnection: false,
-      ...c,
-    })),
+    connections: connections.map((c) => ({ needsReconnection: false, ...c })),
   });
 
 describe("missingScopesOfRequest", () => {
@@ -87,59 +81,59 @@ describe("missingScopesOfRequest", () => {
   });
 });
 
+describe("coveringConnectionId", () => {
+  const full = { id: "full", scopesGranted: ["read", "write"] };
+
+  it("picks the connection that covers the request, among several", () => {
+    expect(covering([{ id: "less", scopesGranted: ["read"] }, full])).toBe("full");
+  });
+
+  it("finds none when every connection covers less", () => {
+    expect(covering([{ id: "less", scopesGranted: ["read"] }])).toBeNull();
+  });
+
+  it("finds none when the covering connection needs reconnection", () => {
+    expect(covering([{ ...full, needsReconnection: true }])).toBeNull();
+  });
+
+  it("finds none without a manifest to judge against", () => {
+    expect(covering([full], null as unknown as typeof manifest)).toBeNull();
+  });
+});
+
 describe("recipientStatus", () => {
-  const covering = { scopesGranted: ["read", "write"] };
-  const declinedAt = new Date();
-  const cases: [string, Parameters<typeof status>[0], ReturnType<typeof status>][] = [
-    ["unavailable once the recipient can no longer connect", { canConnect: false }, "unavailable"],
-    ["declined over the lost right", { canConnect: false, declinedAt }, "declined"],
+  const at = new Date();
+  const cases: [
+    string,
+    Parameters<typeof recipientStatus>[0],
+    ReturnType<typeof recipientStatus>,
+  ][] = [
+    ["pending", { fulfilledAt: null, declinedAt: null, canConnect: true }, "pending"],
     [
-      "fulfilled by a covering connection over the lost right",
-      { canConnect: false, connections: [covering] },
-      "fulfilled",
-    ],
-    ["pending with no connection", {}, "pending"],
-    [
-      "fulfilled by one of several connections covering the request",
-      { connections: [{ scopesGranted: ["read"] }, covering] },
-      "fulfilled",
+      "unavailable once they cannot connect",
+      { fulfilledAt: null, declinedAt: null, canConnect: false },
+      "unavailable",
     ],
     [
-      "pending when every connection covers less",
-      { connections: [{ scopesGranted: ["read"] }] },
-      "pending",
-    ],
-    [
-      "pending when the covering connection needs reconnection",
-      { connections: [{ ...covering, needsReconnection: true }] },
-      "pending",
-    ],
-    ["declined when no connection covers the request", { declinedAt }, "declined"],
-    [
-      "declined when the connection covers less",
-      { declinedAt, connections: [{ scopesGranted: ["read"] }] },
+      "declined over the lost right",
+      { fulfilledAt: null, declinedAt: at, canConnect: false },
       "declined",
     ],
     [
-      "fulfilled by a covering connection whatever the decline says",
-      { declinedAt, connections: [covering] },
+      "fulfilled over the lost right",
+      { fulfilledAt: at, declinedAt: null, canConnect: false },
       "fulfilled",
     ],
     [
-      "pending with no manifest to judge against",
-      { manifest: null, connections: [covering] },
-      "pending",
-    ],
-    [
-      "declined with no manifest when they declined",
-      { manifest: null, connections: [covering], declinedAt },
-      "declined",
+      "fulfilled whatever the decline says",
+      { fulfilledAt: at, declinedAt: at, canConnect: true },
+      "fulfilled",
     ],
   ];
 
-  it("derives the status of each case", () => {
+  it("reads the stored answer", () => {
     for (const [name, input, expected] of cases) {
-      expect({ name, status: status(input) }).toEqual({ name, status: expected });
+      expect({ name, status: recipientStatus(input) }).toEqual({ name, status: expected });
     }
   });
 });

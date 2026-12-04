@@ -313,6 +313,7 @@ describe("integration connection death", () => {
         integration_name: "Gmail",
         label: "Pierre Gmail",
         cause: "refresh_token_revoked",
+        connection_id: connId,
       });
     });
 

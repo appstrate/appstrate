@@ -196,10 +196,10 @@ export function inheritedOrgDefaultName(rows: readonly ClientRow[]): string | nu
 
 /**
  * The name a client is shown under: its `client_id`, or for an adopted platform client the
- * platform's name for it (its `client_id` is an opaque fingerprint, empty once unavailable).
+ * platform's name for it (its `client_id` is null).
  */
 export function clientDisplayName(client: IntegrationClient): string {
-  return client.system_client_ref ?? client.client_id;
+  return client.system_client_ref ?? client.client_id ?? "";
 }
 
 /** Whose OAuth application a registration uses: one the platform provides, or the admin's own. */

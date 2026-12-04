@@ -38,6 +38,8 @@ import {
   markIntegrationConnectionNeedsReconnection,
   recordIntegrationRefreshFailure,
   recordUnrefreshableRejection,
+  recordClientRefreshError,
+  clearClientRefreshError,
   resolveIntegrationClientById,
 } from "./integration-connections.ts";
 import { checkEgressUrl } from "../lib/egress-host-guard.ts";
@@ -56,14 +58,17 @@ interface IntegrationRefreshResult {
 /** A refresh's verdict, thrown out of `dedupedRefresh`. `flaggedBefore`: before the lock. */
 class RefreshVerdictError extends Error {
   readonly flaggedBefore: boolean;
+  /** The RFC 6749 §5.2 `error` code the token endpoint answered, when the verdict rests on one. */
+  readonly oauthError: string | undefined;
   constructor(
     readonly status: "retry" | "dead",
     readonly failure: CredentialFailureCause,
-    options: { flaggedBefore?: boolean; cause?: unknown } = {},
+    options: { flaggedBefore?: boolean; cause?: unknown; oauthError?: string } = {},
   ) {
     super(`${status}: ${failure}`, { cause: options.cause });
     this.name = "RefreshVerdictError";
     this.flaggedBefore = options.flaggedBefore ?? false;
+    this.oauthError = options.oauthError;
   }
 }
 
@@ -191,7 +196,7 @@ async function doRefresh(
       });
     }
     if (!(err instanceof RefreshError)) throw err;
-    throw await exchangeFailureVerdict(err, { packageId, authKey, connectionId });
+    throw await exchangeFailureVerdict(err, { packageId, authKey, connectionId, clientRef });
   }
 
   // `parseTokenResponse` may return `undefined` for refreshToken on flows
@@ -242,19 +247,20 @@ async function doRefresh(
       : new RefreshVerdictError("retry", "connection_changed");
   }
 
+  await clearClientRefreshError(clientRef);
   return { fields: newCreds, expiresAt, credentialRevision: written.credentialRevision };
 }
 
 async function exchangeFailureVerdict(
   err: RefreshError,
-  log: { packageId: string; authKey: string; connectionId: string },
+  log: { packageId: string; authKey: string; connectionId: string; clientRef: string | null },
 ): Promise<RefreshVerdictError> {
   switch (err.kind) {
     case "revoked":
       await markIntegrationConnectionNeedsReconnection(log.connectionId, "refresh_token_revoked");
       return new RefreshVerdictError("dead", "refresh_token_revoked", { cause: err });
     case "client_rejected":
-    case "misconfigured":
+    case "misconfigured": {
       // A manifest or client defect (RFC 6749 §5.2): a reconnect cannot fix it, so never counted.
       logger.error(
         "Integration refresh refused — the token endpoint rejected the OAuth client or request",
@@ -264,7 +270,13 @@ async function exchangeFailureVerdict(
           error: err.message,
         },
       );
-      return new RefreshVerdictError("retry", "oauth_client_rejected", { cause: err });
+      await recordClientRefreshError(log.clientRef, err.oauthError ?? err.kind);
+      return new RefreshVerdictError(
+        "retry",
+        err.kind === "client_rejected" ? "oauth_client_rejected" : "oauth_request_misconfigured",
+        { cause: err, oauthError: err.oauthError },
+      );
+    }
     case "transient": {
       const env = getEnv();
       const counted = await recordIntegrationRefreshFailure(
@@ -296,6 +308,8 @@ type ConnectionRefreshOutcome =
       status: "retry";
       cause: CredentialFailureCause;
       detail?: string;
+      /** The token endpoint's RFC 6749 §5.2 `error` code, on a refused client or request. */
+      oauthError?: string;
       rejections?: { failures: number; maxFailures: number };
     }
   | { status: "dead"; cause: CredentialFailureCause; detail?: string };
@@ -394,6 +408,7 @@ export async function refreshConnectionCredential(input: {
         status: err.status,
         cause: err.failure,
         ...(err.cause !== undefined ? { detail: getErrorMessage(err.cause) } : {}),
+        ...(err.oauthError !== undefined ? { oauthError: err.oauthError } : {}),
       };
     }
     if (err instanceof UnknownKeyIdError) {

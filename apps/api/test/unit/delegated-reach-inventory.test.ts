@@ -147,6 +147,10 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
     category: "user-only",
     reason: "requireDashboardSession; rows matched to the caller's own verified email",
   },
+  acceptMyInvitation: {
+    category: "user-only",
+    reason: "requireDashboardSession; the invitation must name the caller's own verified email",
+  },
   declineMyInvitation: {
     category: "user-only",
     reason: "requireDashboardSession; the invitation must name the caller's own verified email",

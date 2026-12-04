@@ -64,10 +64,13 @@ const notificationObject = {
       },
     }),
     notificationOf("integration_tools_review", {
-      required: ["packageId", "display_name"],
+      required: ["packageId", "integration_name"],
       properties: {
         packageId: { type: "string", description: "The remote integration whose tools to review." },
-        display_name: { type: "string" },
+        integration_name: {
+          type: "string",
+          description: "The integration's display name as stamped when the notice was written.",
+        },
       },
     }),
     notificationOf("connection_scopes_requested", {
@@ -143,6 +146,11 @@ const notificationObject = {
           description: "The integration's display name as stamped when the notice was written.",
         },
         label: { type: "string", description: "The connection's label." },
+        connection_id: {
+          type: "string",
+          description:
+            "The dead connection; the notice is read when it is reconnected. Absent from notices written before it was recorded.",
+        },
         cause: {
           type: "string",
           enum: [...CREDENTIAL_DEATH_CAUSES],

@@ -36,8 +36,8 @@ export function PendingInvitationList({
   return (
     <div className="flex w-full flex-col items-start gap-3 text-left">
       <ul className="flex w-full flex-col gap-2">
-        {invitations.map(({ token, org, role, inviter_name }) => (
-          <li key={token}>
+        {invitations.map(({ id, org, role, inviter_name }) => (
+          <li key={id}>
             <Card className="flex flex-wrap items-center gap-3 p-3">
               <div className="flex min-w-48 flex-1 items-center gap-3">
                 <IdentityTile {...orgTile(org)} className="size-9 shrink-0" />
@@ -61,19 +61,19 @@ export function PendingInvitationList({
                 <PendingButton
                   variant="ghost"
                   className="desktop-pointer:h-10 h-11"
-                  pending={declining === token}
+                  pending={declining === id}
                   disabled={busy}
                   aria-label={t("invite.declineOrg", { org: org.name })}
-                  onClick={() => decline(token)}
+                  onClick={() => decline(id)}
                 >
                   {t("invite.decline")}
                 </PendingButton>
                 <PendingButton
                   className="desktop-pointer:h-10 h-11"
-                  pending={joining === token}
+                  pending={joining === id}
                   disabled={busy}
                   aria-label={t("invite.joinOrg", { org: org.name })}
-                  onClick={() => join(token)}
+                  onClick={() => join(id)}
                 >
                   {t("invite.join")}
                 </PendingButton>

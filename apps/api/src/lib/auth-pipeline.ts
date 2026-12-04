@@ -554,10 +554,10 @@ function skipOrgContext(path: string): boolean {
   // resolved. Other `/api/me/*` routes (e.g. `/api/me/integration-pins`) DO
   // require org context and are intentionally not listed here.
   if (path === "/api/me/orgs" || path === "/api/me/orgs/") return true;
-  // `/api/me/invitations` lists what the caller may join, and `…/:token/decline`
-  // turns one down: they belong to the account and cross organizations, so no
+  // `/api/me/invitations` lists what the caller may join, and `…/:id/accept` and `…/:id/decline`
+  // answer one: they belong to the account and cross organizations, so no
   // `X-Org-Id` selects them.
-  if (/^\/api\/me\/invitations(\/[^/]+\/decline)?\/?$/.test(path)) return true;
+  if (/^\/api\/me\/invitations(\/[^/]+\/(accept|decline))?\/?$/.test(path)) return true;
   // `/api/me/connections` is the unified user-scope connection view: it
   // crosses orgs/spaces by design, so requiring `X-Org-Id` would be
   // both wrong (no single org represents the caller's full inventory) and

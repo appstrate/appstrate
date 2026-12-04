@@ -54,7 +54,7 @@ describe("NotificationContent", () => {
         spaceId: SPACE,
         type: "integration_tools_review",
         runId: null,
-        payload: { packageId: "@acme/notion", display_name: "Notion" },
+        payload: { packageId: "@acme/notion", integration_name: "Notion" },
         read_at: null,
         createdAt: "2026-09-10T10:00:00.000Z",
       },

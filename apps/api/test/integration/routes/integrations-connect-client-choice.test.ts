@@ -53,7 +53,7 @@ let ctx: TestContext;
 
 function seedClient(opts: {
   spaceId: string | null;
-  clientId: string;
+  clientId: string | null;
   isDefault?: boolean;
   systemClientRef?: string;
 }): Promise<string> {
@@ -368,7 +368,7 @@ describe("which client may be chosen", () => {
 
   it("refuses an adopted platform client the deployment no longer provides (409)", async () => {
     await seedClient({ spaceId: null, clientId: "org-default", isDefault: true });
-    const gone = await seedClient({ spaceId: null, clientId: "", systemClientRef: "retired" });
+    const gone = await seedClient({ spaceId: null, clientId: null, systemClientRef: "retired" });
     const res = await post("oauth2", authHeaders(ctx), { client_ref: gone });
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe("system_client_unavailable");

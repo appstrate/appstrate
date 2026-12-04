@@ -1186,7 +1186,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
         body: JSON.stringify({}),
       },
     );
-    expect(begin.status).toBe(403);
+    expect(begin.status).toBe(409);
     expect(meta.provider!.authorizeRequests).toHaveLength(0);
 
     // Listed for display and deletion — marked, never the default.

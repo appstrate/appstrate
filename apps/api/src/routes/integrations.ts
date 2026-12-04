@@ -19,6 +19,7 @@
  *   - `GET    /:packageId/tool-policy`               — the tools listed, and what the space and the org approved and blocked
  *   - `POST   /:packageId/tool-policy/approvals`     — admin, dashboard session: approve (pin) tool definitions, declared or not
  *   - `DELETE /:packageId/tool-policy/approvals/:toolName` — admin, dashboard session: withdraw a tool's approvals
+ *   - `DELETE /:packageId/tool-policy/approvals/:toolName/:fingerprint` — the same, for one definition
  *   - `POST   /:packageId/tool-policy/blocks`        — admin, dashboard session: block tools in the space
  *   - `DELETE /:packageId/tool-policy/blocks/:toolName`    — admin, dashboard session: lift a block
  *   - `GET    /:packageId/auths/:authKey/scope-sets` — the organization's scope sets of one auth
@@ -528,7 +529,12 @@ function toOAuthClientUpdateInput(body: z.infer<typeof oauthClientUpdateSchema>)
 }
 
 /** The audited view of a client: never the secret, only whether one is stored. */
-function auditedClient(client: IntegrationOAuthClient) {
+function auditedClient(
+  client: Pick<
+    IntegrationOAuthClient,
+    "system_client_ref" | "token_endpoint_auth_method" | "redirect_uri" | "has_client_secret"
+  > & { client_id: string | null },
+) {
   return {
     // An adopted platform client's `client_id` is a deployment secret: its id stands for it.
     clientId: client.system_client_ref === null ? client.client_id : null,
@@ -984,6 +990,15 @@ export function toolPolicyHandlers(targetOf: (c: Context<AppEnv>) => Promise<Too
       await audit(c, target, "integration.tool.approval_revoked", revoked);
       return c.body(null, 204);
     },
+    async revokeDefinition(c: Context<AppEnv>) {
+      const target = await targetOf(c);
+      const fingerprint = toolFingerprintSchema.safeParse(c.req.param("fingerprint")!);
+      if (!fingerprint.success)
+        throw invalidRequest("fingerprint is not a fingerprint", "fingerprint");
+      const revoked = await revokeToolApproval(target, toolNameParam(c), fingerprint.data);
+      await audit(c, target, "integration.tool.approval_revoked", revoked);
+      return c.body(null, 204);
+    },
     async block(c: Context<AppEnv>) {
       const target = await targetOf(c);
       const body = await readJsonBody(c, blockToolsSchema);
@@ -1352,6 +1367,11 @@ export function createIntegrationsRouter() {
   router.get(toolPolicyPath, requirePermission("integrations", "read"), toolPolicy.read);
   router.post(`${toolPolicyPath}/approvals`, ...toolPolicyWrite, toolPolicy.approve);
   router.delete(`${toolPolicyPath}/approvals/:toolName`, ...toolPolicyWrite, toolPolicy.revoke);
+  router.delete(
+    `${toolPolicyPath}/approvals/:toolName/:fingerprint`,
+    ...toolPolicyWrite,
+    toolPolicy.revokeDefinition,
+  );
   router.post(`${toolPolicyPath}/blocks`, ...toolPolicyWrite, toolPolicy.block);
   router.delete(`${toolPolicyPath}/blocks/:toolName`, ...toolPolicyWrite, toolPolicy.unblock);
 

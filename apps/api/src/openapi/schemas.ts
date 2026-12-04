@@ -1085,7 +1085,7 @@ export const schemas = {
         type: "string",
         enum: ["pending", "declined"],
         description:
-          "`declined`: the invitee turned it down (`POST /api/me/invitations/{token}/decline`). Listed until the date it would have expired, or until the same address is invited again; its token joins nothing, and it is not edited.",
+          "`declined`: the invitee turned it down (`POST /api/me/invitations/{id}/decline`). Listed until the date it would have expired, or until the same address is invited again; its token joins nothing, and it is not edited.",
       },
       expiresAt: { type: "string", format: "date-time" },
       createdAt: { type: "string", format: "date-time" },
@@ -3097,7 +3097,7 @@ export const schemas = {
         type: "array",
         items: {
           type: "object",
-          required: ["userId", "name", "email", "status", "declined_at"],
+          required: ["userId", "name", "email", "status", "declined_at", "fulfilled_at"],
           properties: {
             userId: { type: "string" },
             name: { type: "string" },
@@ -3106,9 +3106,15 @@ export const schemas = {
               type: "string",
               enum: ["pending", "fulfilled", "declined", "unavailable"],
               description:
-                "`fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists, even after a decline; else `declined` once the recipient declined; else `unavailable` when they can no longer connect in the space (they no longer hold `integrations:connect` there); else `pending`.",
+                "`fulfilled` once `fulfilled_at` is stored, i.e. once one of their healthy connections of this integration auth, reachable in the space, covered the auth's `required_scopes` and the set's scopes the catalog still lists (even after a decline; a scope set edit judges it again); else `declined` once the recipient declined; else `unavailable` when they can no longer connect in the space (they no longer hold `integrations:connect` there); else `pending`.",
             },
             declined_at: { type: ["string", "null"], format: "date-time" },
+            fulfilled_at: {
+              type: ["string", "null"],
+              format: "date-time",
+              description:
+                "When a connection of the recipient covered the request; null until then.",
+            },
           },
         },
       },

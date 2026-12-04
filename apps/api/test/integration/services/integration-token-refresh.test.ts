@@ -641,13 +641,13 @@ describe("integration refresh-failure escalation", () => {
   // A reconnect cannot repair a client the token endpoint refuses: never counted, never flagged,
   // even on a token expired past the grace window with a streak one short of the threshold.
   it.each([
-    ["invalid_client", 401],
-    ["unauthorized_client", 401],
-    ["invalid_scope", 400],
-    ["unsupported_grant_type", 400],
+    ["invalid_client", 401, "oauth_client_rejected"],
+    ["unauthorized_client", 401, "oauth_client_rejected"],
+    ["invalid_scope", 400, "oauth_request_misconfigured"],
+    ["unsupported_grant_type", 400, "oauth_request_misconfigured"],
   ] as const)(
     "a refused client or request (%s) answers retry without counting toward the streak",
-    async (error, status) => {
+    async (error, status, cause) => {
       const { INTEGRATION_REFRESH_MAX_FAILURES: max, INTEGRATION_REFRESH_GRACE_SECONDS: grace } =
         getEnv();
       const connId = await seedConn({
@@ -656,13 +656,28 @@ describe("integration refresh-failure escalation", () => {
       });
       token.setResponse({ error }, status);
 
-      expect(await refresh(connId)).toMatchObject({
-        status: "retry",
-        cause: "oauth_client_rejected",
-      });
+      expect(await refresh(connId)).toMatchObject({ status: "retry", cause, oauthError: error });
       const row = await readRow(connId);
       expect(row.refreshFailureCount).toBe(max - 1);
       expect(row.needsReconnection).toBe(false);
+      // The refusal stays on the client row for administrators, until a refresh succeeds.
+      const [client] = await db
+        .select({
+          error: integrationOauthClients.lastRefreshError,
+          at: integrationOauthClients.lastRefreshErrorAt,
+        })
+        .from(integrationOauthClients)
+        .where(eq(integrationOauthClients.id, clientId));
+      expect(client!.error).toBe(error);
+      expect(client!.at).not.toBeNull();
+
+      token.setResponse({ access_token: "ok", expires_in: 3600 });
+      expect((await refresh(connId)).status).toBe("refreshed");
+      const [cleared] = await db
+        .select({ error: integrationOauthClients.lastRefreshError })
+        .from(integrationOauthClients)
+        .where(eq(integrationOauthClients.id, clientId));
+      expect(cleared!.error).toBeNull();
     },
   );
 

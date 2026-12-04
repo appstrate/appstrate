@@ -92,9 +92,15 @@ export interface NotificationPayloads {
     integration_name: string;
     label: string;
     cause: CredentialDeathCause;
+    /** The dead connection; absent from notices written before it was recorded. */
+    connection_id?: string;
   };
   /** A remote integration's catalog changed in a way the space has not reviewed yet. */
-  integration_tools_review: { packageId: string; display_name: string };
+  integration_tools_review: {
+    packageId: string;
+    /** The integration's display name stamped at write time. */
+    integration_name: string;
+  };
   /** A server asked one of the recipient's connections for scopes it does not hold (step-up). */
   connection_scopes_requested: {
     packageId: string;
@@ -241,6 +247,11 @@ export const notifications = pgTable(
     uniqueIndex("uq_notifications_scopes_requested_unread")
       .on(table.recipientType, table.recipientId, sql`(${table.payload}->>'connection_id')`)
       .where(sql`${table.type} = 'connection_scopes_requested' AND ${table.readAt} IS NULL`),
+    // One unread death notice per (recipient, connection): read when the connection is reconnected.
+    // Notices written before `connection_id` was recorded have a NULL key and never conflict.
+    uniqueIndex("uq_notifications_credential_dead_unread")
+      .on(table.recipientType, table.recipientId, sql`(${table.payload}->>'connection_id')`)
+      .where(sql`${table.type} = 'credential_needs_reconnection' AND ${table.readAt} IS NULL`),
     // One unread connection-request notice per (recipient, request).
     uniqueIndex("uq_notifications_connection_requested_unread")
       .on(table.recipientType, table.recipientId, sql`(${table.payload}->>'request_id')`)

@@ -92,7 +92,7 @@ export function announceCredentialNeedsReconnection(
         orgId: params.orgId,
         spaceId,
         recipient: params.owner,
-        payload: { ...notice, cause: params.cause },
+        payload: { ...notice, cause: params.cause, connection_id: params.connectionId },
       }),
     );
   }

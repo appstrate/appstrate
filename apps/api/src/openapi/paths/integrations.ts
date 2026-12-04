@@ -105,6 +105,14 @@ export const toolNameJsonSchema = {
   maxLength: TOOL_NAME_MAX_LENGTH,
 } as const;
 
+export const toolFingerprintParam = {
+  name: "fingerprint",
+  in: "path",
+  required: true,
+  description: "The approved definition's fingerprint: 64 lowercase hexadecimal characters.",
+  schema: { type: "string", pattern: "^[0-9a-f]{64}$" },
+} as const;
+
 export const toolNameParam = {
   name: "toolName",
   in: "path",
@@ -464,6 +472,9 @@ export const integrationClientsListSchema = {
           "system_client_ref",
           "available",
           "client_id",
+          "client_id_fingerprint",
+          "last_refresh_error",
+          "last_refresh_error_at",
           "auto_provisioned",
           "has_client_secret",
           "token_endpoint_auth_method",
@@ -490,10 +501,21 @@ export const integrationClientsListSchema = {
               "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise.",
           },
           client_id: {
-            type: "string",
+            type: ["string", "null"],
             description:
-              "The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`.",
+              "The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`.",
           },
+          client_id_fingerprint: {
+            type: ["string", "null"],
+            description:
+              "For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) of its client_id; `null` for a client with its own credentials, or when it is not `available`.",
+          },
+          last_refresh_error: {
+            type: ["string", "null"],
+            description:
+              "The RFC 6749 `error` code of the last token-refresh failure blamed on this client (a refused client or request; the provider's text stays in the server log), cleared by the next refresh through it that succeeds. `null` when none.",
+          },
+          last_refresh_error_at: { type: ["string", "null"], format: "date-time" },
           default_in_space_ids: {
             type: "array",
             items: { type: "string" },
@@ -536,6 +558,9 @@ export const oauthClientSchema = {
     "auth_key",
     "system_client_ref",
     "client_id",
+    "client_id_fingerprint",
+    "last_refresh_error",
+    "last_refresh_error_at",
     "has_client_secret",
     "token_endpoint_auth_method",
     "redirect_uri",
@@ -561,10 +586,21 @@ export const oauthClientSchema = {
         "The id of the platform client this client adopts, or `null` for a client registered with its own credentials.",
     },
     client_id: {
-      type: "string",
+      type: ["string", "null"],
       description:
-        "The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client.",
+        "The registered OAuth client_id; `null` for a client that adopts a platform client (a deployment secret, see `client_id_fingerprint`).",
     },
+    client_id_fingerprint: {
+      type: ["string", "null"],
+      description:
+        "For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client.",
+    },
+    last_refresh_error: {
+      type: ["string", "null"],
+      description:
+        "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none.",
+    },
+    last_refresh_error_at: { type: ["string", "null"], format: "date-time" },
     has_client_secret: { type: "boolean" },
     token_endpoint_auth_method: {
       type: ["string", "null"],
@@ -1080,12 +1116,12 @@ const CONNECT_LOGIN_502 =
   "A declarative login (`connect.login`) could not complete: the service could not be reached, or answered 429 or 5xx (`login_upstream_unavailable`). A `Retry-After` the service sent is relayed, as the header and as `retry_after`, except on an oauth2 auth, whose token request relays none. On an oauth2 auth, `login_upstream_unavailable` also covers any other 4xx (a 403 is often a firewall refusing the client), an unusable 2xx (no `access_token`, or a `token_type` absent or other than `Bearer`, compared case-insensitively), and an `issuer` whose metadata cannot be read, refused before anything is sent. On an oauth2 auth, an OAuth client its token endpoint refuses is `oauth_client_rejected`. Once an oauth2 token request may have redeemed the grant — a timeout, a 5xx, an unusable 2xx, or any refusal after a successful token request, whatever its status (400, 404, 500 or 502) — the problem carries the extension member `grant_may_be_redeemed: true` and its detail says so; it is absent when the answer was a 4xx or the request was never sent.";
 /** How an oauth2 auth with no usable OAuth client refuses a connect. */
 const NO_USABLE_OAUTH_CLIENT =
-  "the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing` (409), or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden`.";
+  "the auth has no usable OAuth client. None registered is `oauth_client_not_registered` (409), whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing` (409), or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden` (403).";
 const CONNECT_LOGIN_403 = `oauth2 declaring \`connect.login\`: ${NO_USABLE_OAUTH_CLIENT}`;
 /** An oauth2 `connect.login` whose chosen OAuth client is gone by the token request, on both connect surfaces. */
 const CONNECT_LOGIN_409 = {
   description:
-    "`identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). An auth with no registered OAuth client is the 403; clients registered with none the default here is `oauth_client_default_missing`.",
+    "`identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). An auth with no registered OAuth client is `oauth_client_not_registered`; clients registered with none the default here is `oauth_client_default_missing`.",
   content: {
     "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
   },
@@ -1977,6 +2013,33 @@ export const integrationsPaths = {
       },
     },
   },
+  "/api/integrations/{packageId}/tool-policy/approvals/{toolName}/{fingerprint}": {
+    delete: {
+      operationId: "revokeIntegrationToolDefinitionApproval",
+      tags: ["Integrations"],
+      summary: "Withdraw the approval of one definition of a tool in the space",
+      description:
+        "Removes the one approved fingerprint of the tool set for this space; its other approved definitions and any organization approval stay. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` with the fingerprint, when a definition was removed. " +
+        SPACE_TOOL_POLICY_WRITE_NOTE,
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+        packageIdParam,
+        toolNameParam,
+        toolFingerprintParam,
+      ],
+      responses: {
+        "204": {
+          description: "The definition is no longer approved",
+          headers: STD_RESPONSE_HEADERS,
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": spaceToolPolicyWrite403,
+        "429": { $ref: "#/components/responses/RateLimited" },
+        "404": { $ref: "#/components/responses/NotFound" },
+      },
+    },
+  },
   "/api/integrations/{packageId}/tool-policy/blocks": {
     post: {
       operationId: "blockIntegrationTools",
@@ -2461,7 +2524,7 @@ export const integrationsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "`system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description). `oauth_client_default_missing` without one: the space holds OAuth clients of its own and no default (no choice of its own, no organization default to inherit).",
+            "`system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description). `oauth_client_not_registered` when the auth has no OAuth client at any tier (the platform clients an administrator can adopt are in `system_client_refs`). `oauth_client_default_missing` without a `client_ref`: the space holds OAuth clients of its own and no default (no choice of its own, no organization default to inherit).",
           content: {
             "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
           },
