@@ -97,8 +97,9 @@ interface InitiateIntegrationOAuthInput {
    * Extra static query params merged verbatim into the authorize URL
    * (from `manifest.auths.{key}.authorization_params`). Used by IdPs that
    * gate refresh-token issuance on an authorize-time flag (e.g. Google's
-   * `access_type=offline` + `prompt=consent`). Merged last so a manifest
-   * can override the dynamic `prompt`.
+   * `access_type=offline` + `prompt=consent`). Merged last, so a manifest
+   * value wins over a platform one — except `prompt`, whose values are
+   * unioned with the platform's (see {@link mergePromptValues}).
    */
   authorizationParams?: Record<string, unknown>;
   /** Platform redirect URI — same callback for all integration flows. */
@@ -167,6 +168,19 @@ function bindingOf(
     decided?.issParameterSupported === true ||
     discovered.authorizationResponseIssParameterSupported === true;
   return { issuer, ...(required ? { issParameterSupported: true as const } : {}) };
+}
+
+/**
+ * The `prompt` to send when a manifest declares one and the platform asks for one too.
+ *
+ * OpenID Connect Core §3.1.2.1: `prompt` is a space-delimited list, so both intents hold at once
+ * (`consent` + `select_account` → `consent select_account`, manifest values first). `none` is the
+ * one value the spec forbids combining: a manifest declaring it is sent as written.
+ */
+function mergePromptValues(manifest: string, platform: string | null): string {
+  const declared = manifest.split(" ").filter(Boolean);
+  if (!platform || declared.includes("none")) return manifest;
+  return [...new Set([...declared, ...platform.split(" ").filter(Boolean)])].join(" ");
 }
 
 /**
@@ -271,13 +285,15 @@ export async function initiateIntegrationOAuth(
     ...(input.resource ? { resource: input.resource } : {}),
     ...(input.forceAccountSelect ? { prompt: "select_account" } : {}),
   });
-  // Set last: a manifest's authorization_params (e.g. Google's
-  // access_type=offline + prompt=consent) wins over the dynamic prompt
-  // so refresh-token issuance is never silently suppressed.
+  // Set last: a manifest's authorization_params (e.g. Google's access_type=offline) win over
+  // the platform's own. `prompt` is the one list-valued parameter both sides set, so it is
+  // unioned: the manifest's `consent` keeps refresh-token issuance, the platform's
+  // `select_account` keeps the account picker.
   for (const [key, value] of Object.entries(input.authorizationParams ?? {})) {
     if (value === undefined || value === null) continue;
     // OIDC `claims` is JSON-in-a-parameter; JSON is the only unambiguous encoding of a non-string.
-    params.set(key, jsonText(value));
+    const text = jsonText(value);
+    params.set(key, key === "prompt" ? mergePromptValues(text, params.get("prompt")) : text);
   }
 
   const authUrl = `${endpoints.authorizationEndpoint}${endpoints.authorizationEndpoint.includes("?") ? "&" : "?"}${params.toString()}`;

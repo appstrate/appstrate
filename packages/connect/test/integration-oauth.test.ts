@@ -157,25 +157,50 @@ describe("initiateIntegrationOAuth", () => {
     expect(url.searchParams.get("prompt")).toBe("consent");
   });
 
-  it("lets authorizationParams override the dynamic forceAccountSelect prompt", async () => {
-    const result = await initiateIntegrationOAuth(store, {
-      packageId: "@official/google-drive",
-      authKey: "primary",
-      authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
-      tokenEndpoint: "https://oauth2.googleapis.com/token",
-      clientId: "c",
-      clientRef: "client-ref",
-      authorizationParams: { access_type: "offline", prompt: "consent" },
-      forceAccountSelect: true,
-      redirectUri: "http://localhost:3000/cb",
-      orgId: "o",
-      spaceId: "a",
-      actor: { type: "user", id: "u" },
+  describe("prompt merging", () => {
+    const promptWith = async (authorizationParams: Record<string, unknown> | undefined) => {
+      const result = await initiateIntegrationOAuth(store, {
+        packageId: "@official/google-drive",
+        authKey: "primary",
+        authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+        tokenEndpoint: "https://oauth2.googleapis.com/token",
+        clientId: "c",
+        clientRef: "client-ref",
+        ...(authorizationParams ? { authorizationParams } : {}),
+        forceAccountSelect: true,
+        redirectUri: "http://localhost:3000/cb",
+        orgId: "o",
+        spaceId: "a",
+        actor: { type: "user", id: "u" },
+      });
+      return new URL(result.authUrl).searchParams.getAll("prompt");
+    };
+
+    it("sends the account picker alone when the manifest declares no prompt", async () => {
+      expect(await promptWith(undefined)).toEqual(["select_account"]);
+      expect(await promptWith({ access_type: "offline" })).toEqual(["select_account"]);
     });
-    // Manifest authorizationParams is merged last → its `prompt=consent` wins
-    // over forceAccountSelect's `prompt=select_account`, so Google still
-    // re-issues a refresh_token on re-consent.
-    expect(new URL(result.authUrl).searchParams.get("prompt")).toBe("consent");
+
+    it("unions the manifest's prompt with the account picker, manifest values first", async () => {
+      // Google gates refresh-token re-issuance on `consent`: it must survive the merge.
+      expect(await promptWith({ access_type: "offline", prompt: "consent" })).toEqual([
+        "consent select_account",
+      ]);
+      expect(await promptWith({ prompt: "login consent" })).toEqual([
+        "login consent select_account",
+      ]);
+    });
+
+    it("does not repeat a value the manifest already declares", async () => {
+      expect(await promptWith({ prompt: "select_account" })).toEqual(["select_account"]);
+      expect(await promptWith({ prompt: "select_account consent" })).toEqual([
+        "select_account consent",
+      ]);
+    });
+
+    it("sends a manifest's prompt=none as written (OIDC forbids combining it)", async () => {
+      expect(await promptWith({ prompt: "none" })).toEqual(["none"]);
+    });
   });
 
   describe("authorizationParams encoding", () => {
