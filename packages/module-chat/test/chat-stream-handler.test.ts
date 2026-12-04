@@ -2840,13 +2840,12 @@ describe("handleChatStream", () => {
             ],
           }));
 
-        it("lists one skill per package, the first space in reach order winning, each with its own URI", async () => {
-          // The server lists Beta's copy first: only the reach order decides.
+        it("lists each entry the server serves at its own space's URI", async () => {
+          // The server lists a package once, at the first space of its reach that serves it.
           const { res, calls } = await turn(
             mintSessionId(),
             {
               dispatch: skillsDispatch([
-                [spaceB, TONE],
                 [spaceB, ONLY_B],
                 [ctx.defaultSpaceId, TONE],
               ]),
@@ -2860,7 +2859,6 @@ describe("handleChatStream", () => {
             `- \`${ONLY_B}\` (v1.0.0) \`${uriIn(spaceB, ONLY_B)}\` — ${ONLY_B} in ${spaceB}\n` +
               `- \`${TONE}\` (v1.0.0) \`${uriIn(ctx.defaultSpaceId, TONE)}\``,
           );
-          expect(system).not.toContain(uriIn(spaceB, TONE));
           expect(system).not.toContain("<skill id=");
         });
 
