@@ -11,7 +11,7 @@ Packages (agents, skills, integrations) belong to the **organization**, but they
 | **Share**      | Which other team spaces may use it?                                                     | `<type>:share` in the home space                                                                |
 | **Activation** | Does this space run it right now?                                                       | The recipient space, with `agents:configure` (agents), `skills:write` or `integrations:install` |
 
-Sharing is the audience of a team space; the organization offer (below) is the audience of the whole organization. A share lands switched on only where the sharer holds the activation permission in the target, and switched off otherwise. A space keeps the decision to run a package its members did not switch on themselves.
+Sharing places a package in chosen team spaces; the organization offer (below) reaches either the personal spaces of the organization's owners and admins, or every space. A share lands switched on only where the sharer holds the activation permission in the target, and switched off otherwise. A space keeps the decision to run a package its members did not switch on themselves.
 
 A **personal space** takes only what its owner creates, what the organization offers to it and what the platform activates by default. Anything else is refused with `409 personal_space_takes_offers_only`. Switching a package off is always allowed.
 
@@ -53,7 +53,7 @@ curl -X POST https://your-instance/api/packages/@acme/support-triage/shares \
 
 ## Offer to the organization
 
-An organization owner or admin can offer a package to the organization from its catalog entry, to one of two audiences: `PUT /api/packages/{scope}/{name}/org-offer` with the required body `{ "org_offer": "on_for_admins" | "on_by_default" }`. An offer places and activates the package in every space it reaches that holds no row of its own.
+An organization owner or admin can offer a package to the organization from « Qui peut utiliser », opened from its catalog entry or its own page, to one of two audiences: `PUT /api/packages/{scope}/{name}/org-offer` with the required body `{ "org_offer": "on_for_admins" | "on_by_default" }`. An offer places and activates the package in every space it reaches that holds no row of its own.
 
 - **`on_for_admins`** (« Les administrateurs »): the package is active in the personal space of each organization owner and admin, and nowhere else. It lets them try a package before offering it to everyone. Team spaces still take it by sharing.
 - **`on_by_default`** (« Toute l'organisation »): the package is active in every space, personal ones included. A space can switch it off locally.

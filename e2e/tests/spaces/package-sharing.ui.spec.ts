@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Sharing a package with a guest, end to end (RBAC spec §6.10).
+ * Offering a package to a guest, end to end (RBAC spec §6.10).
  *
- * What a route test cannot show: that the two halves of the flow actually meet
- * in the SPA. An administrator shares an agent from the package page's own
- * dialog, and the guest — an external identity with no reach into any space —
- * finds it in their own space's package list as a PLACEMENT switched off (the
- * admin cannot activate in someone else's personal space), and switches it on
- * with the same `POST
- * /api/spaces/{id}/packages` an admin uses from the library, because there
- * is only one door. Only then does the platform let them launch it, and the
- * administrator still cannot see inside that space.
+ * An administrator offers an agent to the whole organization, which places and
+ * activates it in every space, the personal space of a guest — an external
+ * identity with no reach into any space — included. The guest switches it off
+ * there, finds it absent from their space's index, and switches it back on
+ * with the same `POST /api/spaces/{id}/packages` an admin uses from the
+ * library, because there is only one door. Only then does the platform let
+ * them launch it, and the administrator still cannot see inside that space.
  *
  * What the recipient then runs is the author's LATEST published version, not a
  * frozen copy and never the draft: the tail of this test publishes a second
@@ -222,18 +220,18 @@ test("an admin offers an agent to the organization, a guest adds it to their spa
 });
 
 /**
- * A placement shared OFF is switched on from the catalogue, and the index follows.
+ * An offered agent the member switched off is switched back on from the catalogue,
+ * and the index follows.
  *
- * The author cannot activate in another member's personal space, so the share
- * lands there switched off: placed, readable, not running. The recipient never
+ * The offer activates the agent in the member's personal space, and the member
+ * switches it off there: placed, readable, not running. The member no longer
  * meets it on the index — that page is the active set — so the catalogue is
- * where they find it (its card says who shared it) and where they switch it
- * on. What this drives from the browser, and no route test can, is the cache
+ * where they find it and switch it back on. What this drives from the browser, and no route test can, is the cache
  * seam behind that split: the index visited BEFORE the activation must show the
  * agent AFTER it, in the same SPA session, because the activation invalidates
  * the list it was absent from.
  */
-test("a placement shared OFF is switched on from the catalogue and lands on an already visited index", async ({
+test("an offered agent switched off is switched back on from the catalogue and lands on an already visited index", async ({
   request,
   browser,
   browserCtx,
@@ -315,9 +313,9 @@ test("a placement shared OFF is switched on from the catalogue and lands on an a
 // A GUEST in their own personal space holds no `<type>:activate` grant there, yet the server lets
 // the owner of a personal space activate (RBAC spec §3.6, and the API test above). The catalogue
 // (`catalogueKinds`) reads the same verdict as every activation control, so its entry is there and
-// the placement a guest is sent switched off can be switched on. Members hold the grant (the test
-// before).
-test("a guest finds a placement shared OFF in the catalogue and switches it on", async ({
+// an offered agent the guest switched off can be switched back on. Members hold the grant (the
+// test before).
+test("a guest switches an offered agent back on from the catalogue", async ({
   request,
   browser,
   browserCtx,
