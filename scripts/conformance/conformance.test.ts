@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, afterEach } from "bun:test";
-import { classify, runtimeBoundFinding } from "./load.ts";
+import { classify } from "./load.ts";
 import { declaredTools, serverEntryPoint, diffTools } from "./mcp-local-parity.ts";
 import { diffToolSets } from "./tool-diff.ts";
 import { resolveToken, resolveAccessToken, credentialedCount, _resetCredsCache } from "./creds.ts";
@@ -83,15 +83,6 @@ describe("classify", () => {
     expect(classify(entry({ type: "integration", manifest: { source: remote } }))).toBe(
       "mcp-remote",
     );
-  });
-
-  it("reports a runtime-bound package as one info finding", () => {
-    const f = runtimeBoundFinding(entry({ type: "integration", packageId: "@appstrate/platform" }));
-    expect(f).toMatchObject({
-      packageId: "@appstrate/platform",
-      check: "mcp-runtime-bound",
-      severity: "info",
-    });
   });
 
   it("maps source.kind none (and missing source) to integration-cred", () => {

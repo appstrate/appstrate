@@ -15,8 +15,7 @@
  *                       (network, no credentials).
  *   - all             — every check including auth-liveness.
  *
- * Runtime-bound integrations (`@appstrate/platform`) get no live probe on any tier:
- * an info line only (see `runtimeBoundFinding`).
+ * Runtime-bound integrations (`@appstrate/platform`) get no live probe on any tier (summary line).
  *
  * Static manifest validation (scope_catalog ↔ required_scopes, schema, drift)
  * is already enforced by `build:system-packages:check`; the harness does not
@@ -24,7 +23,7 @@
  */
 
 import { join } from "node:path";
-import { loadClassified, runtimeBoundFinding } from "./load.ts";
+import { loadClassified } from "./load.ts";
 import { checkMcpLocalParity } from "./mcp-local-parity.ts";
 import { checkMcpRemoteParity } from "./remote-parity.ts";
 import { checkAuthLiveness } from "./auth-live.ts";
@@ -94,14 +93,14 @@ async function main(): Promise<void> {
   // declared identity endpoint (the OAuth server may still be checked). Named
   // in the summary so the gap is visible rather than silent.
   const unprobed: string[] = [];
+  const runtimeBound: string[] = [];
   for (const { entry, klass } of selected) {
     if (klass === "integration-local") {
       findings.push(...(await checkMcpLocalParity(entry)));
     } else if (klass === "mcp-remote" && runRemote) {
       findings.push(...(await checkMcpRemoteParity(entry, { snapshotDir: args.snapshotOut })));
     } else if (klass === "integration-runtime") {
-      // Deterministic, every tier: no probe exists, so say so.
-      findings.push(runtimeBoundFinding(entry));
+      runtimeBound.push(entry.packageId);
     } else if (klass === "integration-cred") {
       credIntegrations++;
       if (!AUTH_PROBES[entry.packageId] && declaredIdentityEndpoints(entry.manifest).length === 0) {
@@ -149,6 +148,11 @@ async function main(): Promise<void> {
   if (runAuthLive) {
     console.log(
       `[conformance] auth-liveness: ${Object.keys(AUTH_PROBES).length} probes defined, ${credIntegrations} credential-only integrations`,
+    );
+  }
+  if (runtimeBound.length > 0) {
+    console.log(
+      `[conformance] runtime-bound, no live probe (tools served by the runtime): ${runtimeBound.sort().join(", ")}`,
     );
   }
   if (runRemote && unprobed.length > 0) {

@@ -18,7 +18,7 @@ export type Severity = "fail" | "warn" | "info";
  *   - `integration-local`  → `type: "integration"`, `source.kind: "local"`, bundled server spawned over stdio (deterministic).
  *   - `mcp-remote`        → `type: "integration"`, `source.kind: "remote"` (3rd-party MCP).
  *   - `integration-cred`  → `type: "integration"`, `source.kind: "none"` (credential-only proxy).
- *   - `integration-runtime` → `type: "integration"` bound to the runtime (`isRuntimeBoundIntegration`, e.g. `@appstrate/platform`): its `source.remote.url` is a placeholder never contacted, so no live probe; manifest ↔ runtime parity is tested by `apps/api/test/integration/routes/run-tools-mcp.test.ts`.
+ *   - `integration-runtime` → bound to the runtime (`isRuntimeBoundIntegration`): placeholder URL, no live probe.
  *   - `other`             → agents, skills, etc. — no live surface, static only.
  */
 export type PackageClass =

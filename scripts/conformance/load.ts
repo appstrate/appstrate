@@ -9,7 +9,7 @@
 
 import { isRuntimeBoundIntegration } from "@appstrate/core/integration";
 import { loadSystemPackages, type SystemPackageEntry } from "@appstrate/core/system-packages";
-import type { Finding, PackageClass } from "./types.ts";
+import type { PackageClass } from "./types.ts";
 
 interface ClassifiedPackage {
   entry: SystemPackageEntry;
@@ -30,24 +30,14 @@ function sourceKind(manifest: Record<string, unknown>): string | undefined {
 export function classify(entry: SystemPackageEntry): PackageClass {
   if (entry.type === "integration") {
     // Before `source.kind`: a runtime-bound integration declares a placeholder
-    // `source.remote.url` that must never be probed as a third-party MCP.
+    // `source.remote.url` that must never be probed as a third-party MCP. Manifest ↔
+    // runtime parity is tested by apps/api/test/integration/routes/run-tools-mcp.test.ts.
     if (isRuntimeBoundIntegration(entry.manifest)) return "integration-runtime";
     const kind = sourceKind(entry.manifest);
     if (kind === "local") return "integration-local";
     return kind === "remote" ? "mcp-remote" : "integration-cred";
   }
   return "other";
-}
-
-/** The one line a runtime-bound package gets, so its skipped live probe is visible in the report. */
-export function runtimeBoundFinding(entry: SystemPackageEntry): Finding {
-  return {
-    packageId: entry.packageId,
-    check: "mcp-runtime-bound",
-    severity: "info",
-    message:
-      "served by the runtime — no live probe; manifest ↔ runtime parity is tested by apps/api/test/integration/routes/run-tools-mcp.test.ts",
-  };
 }
 
 /**
