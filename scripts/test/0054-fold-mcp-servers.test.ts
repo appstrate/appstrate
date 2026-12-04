@@ -34,6 +34,7 @@ import {
 } from "../../apps/api/src/services/run-launcher/bundle-signature-policy.ts";
 import { downloadVersionZipForExecution } from "../../apps/api/src/services/package-storage.ts";
 import { sql } from "drizzle-orm";
+import { notificationTypeValues } from "@appstrate/db/schema";
 import { db, toRows } from "@appstrate/db/client";
 import * as storage from "@appstrate/db/storage";
 import { deleteFile, downloadFile, uploadFile } from "@appstrate/db/storage";
@@ -735,8 +736,10 @@ describe("0054 — mcp-server packages folded into their integrations", () => {
     await db.execute(sql`ALTER TABLE notifications DROP CONSTRAINT notifications_type_valid`);
     await notify("package_shared", "mcp-server");
     await notify("package_shared", "skill");
+    // The schema's own list, so the CHECK this leaves behind is the one later test files expect.
+    const kinds = notificationTypeValues.map((kind) => `'${kind}'`).join(", ");
     await db.execute(sql`ALTER TABLE notifications ADD CONSTRAINT notifications_type_valid
-      CHECK (type IN ('run_failed', 'agent_message', 'credential_needs_reconnection')) NOT VALID`);
+      CHECK (type IN (${sql.raw(kinds)})) NOT VALID`);
 
     const fold = await run(true);
     expect(fold.grantsScrubbed).toMatchObject({
