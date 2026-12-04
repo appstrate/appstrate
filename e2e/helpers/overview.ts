@@ -10,16 +10,11 @@ import { createAuthedContext } from "../fixtures/browser.fixture.ts";
 import type { AuthResult } from "./seed.ts";
 
 /** A signed-in context in « Tous les espaces », over `hiddenSpaceId` as its working space. */
-export async function createOverviewContext(
+export function createOverviewContext(
   browser: Browser,
   auth: AuthResult,
   orgId: string,
   hiddenSpaceId: string,
 ): Promise<BrowserContext> {
-  const context = await createAuthedContext(browser, auth, orgId, hiddenSpaceId);
-  await context.addInitScript(
-    (key) => localStorage.setItem("appstrate:web:overview", JSON.stringify({ [key]: true })),
-    `${auth.userId}:${orgId}`,
-  );
-  return context;
+  return createAuthedContext(browser, auth, orgId, hiddenSpaceId, { overview: true });
 }
