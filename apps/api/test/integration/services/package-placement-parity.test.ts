@@ -169,7 +169,7 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
       homeSpaceId: elsewhere,
       draftManifest: { name: id, version: "0.1.0", type: "agent" },
     });
-    await seedOrgOffer(ctx.orgId, id, "on_for_admins");
+    await seedOrgOffer(ctx.orgId, id, { personalSpaces: "admins", allTeamSpaces: false });
     const personal = (ownerUserId: string) =>
       seedSpace({ orgId: ctx.orgId, name: "Personal", ownerUserId, visibility: "private" });
     const ofAdmin = (await personal(ctx.user.id)).id;

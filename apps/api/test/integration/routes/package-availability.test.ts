@@ -147,7 +147,7 @@ for (const type of ["agent", "skill"] as const) {
     });
 
     it("reads `organization` and `active` for an offer with no row of the space's own", async () => {
-      await seedOrgOffer(ctx.orgId, offered, "on_by_default");
+      await seedOrgOffer(ctx.orgId, offered, { personalSpaces: "all", allTeamSpaces: true });
       const a = await read(ctx, type, offered);
       expect(a).toMatchObject({ via: "organization", state: "active", org_offer: "on_by_default" });
     });
@@ -159,13 +159,13 @@ for (const type of ["agent", "skill"] as const) {
     });
 
     it("gives an owner the offer verdict", async () => {
-      await seedOrgOffer(ctx.orgId, offered, "on_by_default");
+      await seedOrgOffer(ctx.orgId, offered, { personalSpaces: "all", allTeamSpaces: true });
       expect((await read(ctx, type, offered)).org_offerable).toBe(true);
     });
 
     it("refuses the offer switch to a member holding only the read grants", async () => {
       const reader = await memberHolding(ctx, [`${SEGMENT[type]}:read`, "spaces:read"]);
-      await seedOrgOffer(ctx.orgId, offered, "on_by_default");
+      await seedOrgOffer(ctx.orgId, offered, { personalSpaces: "all", allTeamSpaces: true });
       const a = await read(reader, type, offered);
       expect(a).toMatchObject({
         via: "organization",

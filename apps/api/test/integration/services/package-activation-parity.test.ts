@@ -188,7 +188,7 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
       homeSpaceId: elsewhere,
       draftManifest: { name: id, version: "0.1.0", type: "skill" },
     });
-    await seedOrgOffer(ctx.orgId, id, "on_by_default");
+    await seedOrgOffer(ctx.orgId, id, { personalSpaces: "all", allTeamSpaces: true });
     expect(await sqlSaysActive(ctx.defaultSpaceId, id)).toBe(true);
     expect(await sqlSaysActive(other.defaultSpaceId, id)).toBe(false);
   });
@@ -208,7 +208,7 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
       false,
     );
 
-    await seedOrgOffer(ctx.orgId, id, "on_by_default");
+    await seedOrgOffer(ctx.orgId, id, { personalSpaces: "all", allTeamSpaces: true });
     expect(await sqlSaysActive(ctx.defaultSpaceId, id)).toBe(true);
     expect(
       isActiveHere({ id, type: "integration", source: "system", orgOffer: "on_by_default" }, null),

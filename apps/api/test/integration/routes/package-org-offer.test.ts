@@ -1005,7 +1005,10 @@ describe("a row created under the offer is a decision about the offer, not a pla
       homeSpaceId: member.personalSpaceId,
       draftManifest: { name: "@offers/personal", version: "0.1.0", type: "agent" },
     });
-    await seedOrgOffer(ctx.orgId, "@offers/personal", "on_by_default");
+    await seedOrgOffer(ctx.orgId, "@offers/personal", {
+      personalSpaces: "all",
+      allTeamSpaces: true,
+    });
     await db
       .update(spaces)
       .set({ orphanedAt: new Date(Date.now() - 90 * 86_400_000) })
@@ -1059,7 +1062,7 @@ describe("offering an agent names the integrations it leaves behind", () => {
       });
       await seedPublishedVersion(id, "1.0.0");
     }
-    await seedOrgOffer(ctx.orgId, OFFERED, "on_by_default");
+    await seedOrgOffer(ctx.orgId, OFFERED, { personalSpaces: "all", allTeamSpaces: true });
     await seedPackage({
       id: DEPS_AGENT,
       orgId: ctx.orgId,

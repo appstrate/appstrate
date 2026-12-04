@@ -562,7 +562,7 @@ describe("platform OAuth client adoption", () => {
   describe("8. an env-named integration is not active by being named", () => {
     it("is inactive without a row, and an on_by_default offer activates it", async () => {
       expect(await isIntegrationActive(GMAIL, ctx.defaultSpaceId)).toBe(false);
-      await seedOrgOffer(ctx.orgId, GMAIL, "on_by_default");
+      await seedOrgOffer(ctx.orgId, GMAIL, { personalSpaces: "all", allTeamSpaces: true });
       expect(await isIntegrationActive(GMAIL, ctx.defaultSpaceId)).toBe(true);
     });
 

@@ -32,7 +32,7 @@ import {
   spaceRoles,
   user as userTable,
 } from "@appstrate/db/schema";
-import type { ModelConfigProvidedBy, OrgOfferMode } from "@appstrate/db/schema";
+import type { ModelConfigProvidedBy, OfferPersonalSpaces } from "@appstrate/db/schema";
 import { and, eq, sql, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
 import { zipArtifact } from "@appstrate/core/zip";
 import type { CredentialDeathCause } from "@appstrate/core/sidecar-types";
@@ -262,13 +262,16 @@ export async function seedOAuthClient(opts: {
   return row!.id;
 }
 
-/** Offer a package to its organization (`org_package_offers`) in `mode`, bypassing the door. */
+/** Offer a package to its organization (`org_package_offers`) with `reach`, bypassing the door. */
 export async function seedOrgOffer(
   orgId: string,
   packageId: string,
-  mode: OrgOfferMode,
+  reach: { personalSpaces: OfferPersonalSpaces; allTeamSpaces: boolean },
 ): Promise<void> {
-  await db.insert(orgPackageOffers).values({ orgId, packageId, mode }).onConflictDoNothing();
+  await db
+    .insert(orgPackageOffers)
+    .values({ orgId, packageId, ...reach })
+    .onConflictDoNothing();
 }
 
 /**

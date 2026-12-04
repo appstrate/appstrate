@@ -1026,7 +1026,7 @@ describe("org-level integration OAuth clients", () => {
       const spaceC = { orgId: ctx.orgId, spaceId: (await seedSpace({ orgId: ctx.orgId })).id };
       await db.delete(orgPackageOffers).where(eq(orgPackageOffers.packageId, INTEGRATION));
       await db.delete(spacePackages).where(eq(spacePackages.packageId, INTEGRATION));
-      await seedOrgOffer(ctx.orgId, INTEGRATION, "on_by_default");
+      await seedOrgOffer(ctx.orgId, INTEGRATION, { personalSpaces: "all", allTeamSpaces: true });
       expect(await placementOf(spaceC)).toBeUndefined();
       await setSpaceDefaultIntegrationClient(spaceC, INTEGRATION, AUTH_KEY, orgClient);
       expect(await placementOf(spaceC)).toMatchObject({
