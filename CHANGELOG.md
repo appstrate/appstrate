@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.0-beta.74] - 2026-12-04
+
 ### Operators
 
 Upgrading applies drizzle `0122` to `0125` and needs three data scripts the boot waits for (`PENDING_DATA_SCRIPTS`), so the platform must stay stopped until they have run. A stored manifest that still carries `default_scopes`, a connection still pinned to a `SYSTEM_INTEGRATIONS` client id and not flagged, or an OAuth client default still implicit (a space client carrying the default flag, or an organization auth with manual clients and none flagged) makes the release refuse to boot. In order, each script as a dry run first, then `--apply` (`scripts/migration/README.md`):
