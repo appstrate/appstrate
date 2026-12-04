@@ -1037,7 +1037,7 @@ export interface paths {
         };
         /**
          * List the connection requests of the space
-         * @description Newest first, paginated with `limit` (default 50, at most 200) and `offset`. Each recipient's `status` is derived at read time. Requires `connection-requests:read` (space presets `admin` and `builder`), never granted to an API key.
+         * @description Newest first, paginated with `limit` (default 50, at most 200) and `offset`. Each recipient's `status` is stored: declined, or fulfilled with the covering connection. Requires `connection-requests:read` (space presets `admin` and `builder`), never granted to an API key.
          */
         get: operations["listConnectionRequests"];
         put?: never;
@@ -1061,7 +1061,7 @@ export interface paths {
         };
         /**
          * List the requests waiting for the caller in this space
-         * @description The caller's own pending requests: `recipients` holds the caller alone. A declined or fulfilled request is not listed. Requires `integrations:connect`; only the caller's own requests are served, and any other id is a 404. An API key acts as the member who created it; an end-user is nobody's recipient.
+         * @description The caller's own pending requests: `recipients` holds the caller alone. A declined or fulfilled request is not listed. Newest first, paginated with `limit` (default and maximum 200) and `offset`; `hasMore` says whether more follow. Requires `integrations:connect`; only the caller's own requests are served, and any other id is a 404. An API key acts as the member who created it; an end-user is nobody's recipient.
          */
         get: operations["listReceivedConnectionRequests"];
         put?: never;
@@ -2110,6 +2110,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/integrations/{packageId}/tool-policy/approvals/{toolName}/{fingerprint}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Withdraw the approval of one definition of a tool in the space
+         * @description Removes the one approved fingerprint of the tool set for this space; its other approved definitions and any organization approval stay. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` with the fingerprint, when a definition was removed. Requires `integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.
+         */
+        delete: operations["revokeIntegrationToolDefinitionApproval"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/integrations/{packageId}/tool-policy/blocks": {
         parameters: {
             query?: never;
@@ -2553,7 +2573,7 @@ export interface paths {
         };
         /**
          * List the pending invitations addressed to the caller
-         * @description The pending, unexpired organization invitations addressed to the caller's email, newest first. Only a **verified** email lists any: without the invitation link, verification is the proof that the caller reads the invited mailbox. Each item carries the `token` that `POST /invite/{token}/accept` takes, so it answers a dashboard session only (any other credential: `403 dashboard_session_required`), as does `POST /api/me/invitations/{token}/decline`, which turns one down. **Does NOT require `X-Org-Id`**: the list belongs to the account and crosses organizations.
+         * @description The pending, unexpired organization invitations addressed to the caller's email, newest first. Only a **verified** email lists any: without the invitation link, verification is the proof that the caller reads the invited mailbox. Each item is addressed by its `id`: `POST /api/me/invitations/{id}/accept` joins and `POST /api/me/invitations/{id}/decline` turns one down; the secret token is never listed, it lives only in the e-mailed link. A dashboard session only (any other credential: `403 dashboard_session_required`). **Does NOT require `X-Org-Id`**: the list belongs to the account and crosses organizations.
          */
         get: operations["listMyInvitations"];
         put?: never;
@@ -2564,7 +2584,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/me/invitations/{token}/decline": {
+    "/api/me/invitations/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept a pending invitation addressed to the caller
+         * @description Joins the organization of one of the invitations `GET /api/me/invitations` lists, by its `id`: the same join as the e-mailed link's `POST /invite/{token}/accept`, with the listing's rule instead of the link's proof: a dashboard session only (any other credential: `403 dashboard_session_required`), whose account holds the invited address, verified. **Does NOT require `X-Org-Id`**.
+         */
+        post: operations["acceptMyInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/invitations/{id}/decline": {
         parameters: {
             query?: never;
             header?: never;
@@ -2575,7 +2615,7 @@ export interface paths {
         put?: never;
         /**
          * Decline a pending invitation addressed to the caller
-         * @description Turns down one of the invitations `GET /api/me/invitations` lists, by its `token`. The invitation becomes `declined`, a terminal state: its link no longer joins (`410 invitation_declined`) and its inviter sees it declined in the organization's invitations, from where the address can be invited again. Same rule as the listing: a dashboard session only (any other credential: `403 dashboard_session_required`), whose account holds the invited address, verified. **Does NOT require `X-Org-Id`**.
+         * @description Turns down one of the invitations `GET /api/me/invitations` lists, by its `id`. The invitation becomes `declined`, a terminal state: its link no longer joins (`410 invitation_declined`) and its inviter sees it declined in the organization's invitations, from where the address can be invited again. Same rule as the listing: a dashboard session only (any other credential: `403 dashboard_session_required`), whose account holds the invited address, verified. **Does NOT require `X-Org-Id`**.
          */
         post: operations["declineMyInvitation"];
         delete?: never;
@@ -2619,7 +2659,7 @@ export interface paths {
         put?: never;
         /**
          * Create a model configuration
-         * @description Create a configuration. `provider_id` is normalised to its family's representative provider (`claude-code` → `anthropic`). An organization may hold several configurations of one family or endpoint, for instance one provided by the organization and one by its members; a label left out is the provider's, numbered when another configuration already carries it. **Permission:** `models:write`.
+         * @description Create a configuration. `providerId` is normalised to its family's representative provider (`claude-code` → `anthropic`). An organization may hold several configurations of one family or endpoint, for instance one provided by the organization and one by its members; a label left out is the provider's, numbered when another configuration already carries it. **Permission:** `models:write`.
          */
         post: operations["createModelConfig"];
         delete?: never;
@@ -2661,7 +2701,7 @@ export interface paths {
         };
         /**
          * List model provider credentials
-         * @description Returns the LLM model provider credentials (API-key + OAuth alike) of the current organization. Plaintext keys / OAuth tokens are never exposed. **Permission:** `model-provider-credentials:read` lists every credential of the organization; a caller holding only `model-provider-credentials:connect` lists their own personal credentials and no organization or built-in one. Each credential carries its owner (`owner_type`, `owner_id`, `owner_name`).
+         * @description Returns the LLM model provider credentials (API-key + OAuth alike) of the current organization. Plaintext keys / OAuth tokens are never exposed. **Permission:** `model-provider-credentials:read` lists every credential of the organization; a caller holding only `model-provider-credentials:connect` lists their own personal credentials and no organization or built-in one. Each credential carries its owner (`owner_type`, `owner_id`, `owner_name`). The list is in serving order (subscriptions before API keys, then oldest, then lowest id); `serving_rank` states the position of each connection that serves now among those of its side.
          */
         get: operations["listModelProviderCredentials"];
         put?: never;
@@ -3352,7 +3392,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a scope set
-         * @description Requires `org-integrations:configure`, which is never granted to an API key.
+         * @description Refused with a 409 `scope_set_in_use` while an open connection request (a recipient has neither declined nor been fulfilled) uses the set: the body lists them in `requests` (`id`, `spaceId`). Closed requests are deleted with the set. Requires `org-integrations:configure`, which is never granted to an API key.
          */
         delete: operations["deleteOrgIntegrationScopeSet"];
         options?: never;
@@ -3419,6 +3459,26 @@ export interface paths {
          * @description Removes all fingerprints of the tool the organization approved; a space's own approvals of it, which counted for nothing while the organization held one, count again. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.
          */
         delete: operations["revokeOrgIntegrationToolApproval"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/org-integrations/{scope}/{name}/tool-policy/approvals/{toolName}/{fingerprint}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Withdraw the organization's approval of one definition of a tool
+         * @description Removes the one fingerprint of the tool the organization approved; its other approved definitions stay. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`) with the fingerprint, when a definition was removed. Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.
+         */
+        delete: operations["revokeOrgIntegrationToolDefinitionApproval"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6106,6 +6166,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/icons/lucide/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lucide icon file
+         * @description Public. One icon of the Lucide set as an SVG file, served from this instance (the set is embedded in the image): the `src` of the MCP `icons` a platform tool result names for an integration whose manifest `icon` is a `lucide:<name>` token, so a client draws it without asking a third-party host. `file` is `<name>.svg`; an alias of the set is served as the icon it points to. Stateless and cacheable for a week; sent with `X-Content-Type-Options: nosniff` and a CSP that allows no script and no load.
+         */
+        get: operations["getLucideIcon"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/integration-bundle/{scope}/{name}": {
         parameters: {
             query?: never;
@@ -7016,12 +7096,17 @@ export interface components {
                 name: string;
                 email: string;
                 /**
-                 * @description `fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists, even after a decline; else `declined` once the recipient declined; else `unavailable` when they can no longer connect in the space (they no longer hold `integrations:connect` there); else `pending`.
+                 * @description `fulfilled` once `fulfilled_at` is stored, i.e. once one of their healthy connections of this integration auth, reachable in the space, covered the auth's `required_scopes` and the set's scopes the catalog still lists (even after a decline; a scope set edit judges it again); else `declined` once the recipient declined; else `unavailable` when they can no longer connect in the space (they no longer hold `integrations:connect` there); else `pending`.
                  * @enum {string}
                  */
                 status: "pending" | "fulfilled" | "declined" | "unavailable";
                 /** Format: date-time */
                 declined_at: string | null;
+                /**
+                 * Format: date-time
+                 * @description When a connection of the recipient covered the request; null until then.
+                 */
+                fulfilled_at: string | null;
             }[];
         };
         /** @description A member a connection request can be addressed to. */
@@ -7345,7 +7430,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @description The family's representative provider (`anthropic` serves Anthropic keys and Claude Code subscriptions), or the gateway provider. */
-            provider_id: string;
+            providerId: string;
             provider_name: string | null;
             label: string;
             /** @description The endpoint of a gateway configuration; `null` for a catalog provider. */
@@ -7357,10 +7442,10 @@ export interface components {
             provided_by: "organization" | "members";
             /** @description The providers whose connections fit this configuration, API keys first. */
             accepts: {
-                provider_id: string;
-                display_name: string;
+                providerId: string;
+                displayName: string;
                 /** @enum {string} */
-                auth_mode: "api_key" | "oauth2";
+                authMode: "api_key" | "oauth2";
             }[];
             /**
              * @description `active` — a live organization connection in service; `needs_reconnection` — the ones in service are all dead; `suspended` — every one is suspended; `none` — no organization connection.
@@ -7441,7 +7526,7 @@ export interface components {
             oauth_email?: string | null;
             needs_reconnection?: boolean;
             /**
-             * @description Why the credential died: set with `needs_reconnection` and cleared with it. `null` while healthy, and when not recorded. A credential whose stored secret cannot be decrypted reads `credentials_undecryptable`, derived rather than stored, with `needs_reconnection_at` `null`.
+             * @description Why the credential died: set with `needs_reconnection` and cleared with it. `null` while healthy, and when not recorded.
              * @enum {string|null}
              */
             needs_reconnection_cause?: "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | null;
@@ -7468,6 +7553,15 @@ export interface components {
             config_id: string | null;
             /** @description Set aside by whoever may `edit` it (`PATCH` with `suspended`): it serves no call and the next connection of its configuration does, until it is resumed. Its secret stays stored and refreshed, and `test` still reaches it. Always `false` on a built-in credential. */
             suspended: boolean;
+            /** @description Position among the connections of its side (the organization's, or one member's own) that serve now, in the order they are tried: `1` serves first. Subscriptions come before API keys, then the oldest, then the lowest id. `null` on a suspended or dead connection, which serves nothing, and on a built-in credential. */
+            serving_rank: number | null;
+            /**
+             * Format: date-time
+             * @description When it was set aside; `null` unless `suspended`.
+             */
+            suspended_at: string | null;
+            /** @description The user who set it aside; `null` unless `suspended`, when a delegate (an API key or an end user) did it, and once that user is deleted. */
+            suspended_by: string | null;
             /** @description The ids of its configuration's models this connection can serve (its offer: a gateway serves any id, a subscription its catalog's). `[]` on a built-in credential and on a suspended one. */
             serves_model_ids: string[];
             created_by: string | null;
@@ -7604,7 +7698,7 @@ export interface components {
             space_assignments: components["schemas"]["SpaceAssignment"][];
             token: string;
             /**
-             * @description `declined`: the invitee turned it down (`POST /api/me/invitations/{token}/decline`). Listed until the date it would have expired, or until the same address is invited again; its token joins nothing, and it is not edited.
+             * @description `declined`: the invitee turned it down (`POST /api/me/invitations/{id}/decline`). Listed until the date it would have expired, or until the same address is invited again; its token joins nothing, and it is not edited.
              * @enum {string}
              */
             status: "pending" | "declined";
@@ -8272,7 +8366,7 @@ export interface components {
             api_key_name: string | null;
             /** @description Name of the schedule that triggered the run */
             schedule_name: string | null;
-            /** @description Name of the model connection the run was launched on (`modelCredentialId`). `null` for a built-in or aliased model, and once that connection is deleted. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended. */
+            /** @description Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended. */
             model_connection_label: string | null;
             /** @description Human-friendly label for the runner that triggered the run — CLI host (`os.hostname()`), GitHub Action workflow, or whatever the caller passes via `X-Appstrate-Runner-Name`. Stamped at INSERT and never updated. */
             runner_name: string | null;
@@ -9660,7 +9754,7 @@ export interface operations {
                     "X-Bundle-Integrity"?: string;
                     /** @description Resolved version label of the served bundle: a concrete semver for `source=published`, or `"draft"` for `source=draft`. Lets a CLI/runner attribute its run via `POST /api/runs/remote` `kind: "registry"` without parsing the manifest. */
                     "X-Bundle-Version"?: string;
-                    /** @description Comma-separated list, each element `encodeURIComponent("<integrationId>:<tool>")` (a tool name may itself contain a comma or non-ASCII characters; decode each element after splitting on `,`). Present only when the exported agent selects tools that run in the current space because the space approved their definition (undeclared tools of a closed catalog the organization has not approved: an organization approval holds in any space of the organization). The archive does not carry that approval: whoever imports it elsewhere must review those tools there. */
+                    /** @description An RFC 9651 Structured Field List of Inner Lists of two strings, `("<integrationId>" "<tool>")`, e.g. `("@acme/notion" "export_all"), ("@acme/crm" "créer")` (non-ASCII text is a Display String, `%"cr%c3%a9er"`). Present only when the exported agent selects tools that run in the current space because the space approved their definition (undeclared tools of a closed catalog the organization has not approved: an organization approval holds in any space of the organization). The archive does not carry that approval: whoever imports it elsewhere must review those tools there. */
                     "Appstrate-Space-Approved-Tools"?: string;
                     [name: string]: unknown;
                 };
@@ -12375,7 +12469,11 @@ export interface operations {
     };
     listReceivedConnectionRequests: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                /** @description Number of items to skip before the first returned item. A value that is not a non-negative integer is refused with 400 (`param: offset`). */
+                offset?: components["parameters"]["Offset"];
+            };
             header?: {
                 /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
@@ -12403,6 +12501,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -15128,7 +15227,7 @@ export interface operations {
             };
             /** @description Invalid body, CSRF token, credentials or variables. oauth2: any other 400 refusal of the flow is `connection_not_ready`, with a generic detail. A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent. The page session survives and the form can be submitted again, unless an oauth2 `connect.login` token request was sent (a `login_rejected` from the token endpoint, a refusal after it). */
             400: components["responses"]["ValidationError"];
-            /** @description oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. oauth2 declaring `connect.login`: the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing` (409), or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden`. */
+            /** @description oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. oauth2 declaring `connect.login`: the auth has no usable OAuth client. None registered is `oauth_client_not_registered` (409), whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing` (409), or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden` (403). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15150,7 +15249,7 @@ export interface operations {
             };
             /** @description No active connect session (an oauth2 `connect.login` form already submitted included), or the integration or auth is gone. oauth2: a 404 refusal of the flow is `connection_not_ready`, with a generic detail. */
             404: components["responses"]["NotFound"];
-            /** @description `identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). An auth with no registered OAuth client is the 403; clients registered with none the default here is `oauth_client_default_missing`. */
+            /** @description `identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). An auth with no registered OAuth client is `oauth_client_not_registered`; clients registered with none the default here is `oauth_client_default_missing`. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15596,8 +15695,14 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`. */
-                            client_id: string;
+                            /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
+                            client_id: string | null;
+                            /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) of its client_id; `null` for a client with its own credentials, or when it is not `available`. */
+                            client_id_fingerprint: string | null;
+                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client (a refused client or request; the provider's text stays in the server log), cleared by the next refresh through it that succeeds. `null` when none. */
+                            last_refresh_error: string | null;
+                            /** Format: date-time */
+                            last_refresh_error_at: string | null;
                             /** @description Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed. */
                             default_in_space_ids?: string[];
                             auto_provisioned: boolean;
@@ -15741,10 +15846,10 @@ export interface operations {
             };
             /** @description Invalid body or credentials. A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent. */
             400: components["responses"]["ValidationError"];
-            /** @description Insufficient permissions. oauth2 declaring `connect.login`: the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing` (409), or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden`. */
+            /** @description Insufficient permissions. oauth2 declaring `connect.login`: the auth has no usable OAuth client. None registered is `oauth_client_not_registered` (409), whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing` (409), or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden` (403). */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). An auth with no registered OAuth client is the 403; clients registered with none the default here is `oauth_client_default_missing`. */
+            /** @description `identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). An auth with no registered OAuth client is `oauth_client_not_registered`; clients registered with none the default here is `oauth_client_default_missing`. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15867,7 +15972,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
-            /** @description Insufficient permissions; `oauth_client_choice_forbidden` for a `client_ref` from a caller who does not manage the OAuth clients of the target; or the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing` (409), or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden`. */
+            /** @description Insufficient permissions; `oauth_client_choice_forbidden` for a `client_ref` from a caller who does not manage the OAuth clients of the target; or the auth has no usable OAuth client. None registered is `oauth_client_not_registered` (409), whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing` (409), or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden` (403). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15877,7 +15982,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description). `oauth_client_default_missing` without one: the space holds OAuth clients of its own and no default (no choice of its own, no organization default to inherit). */
+            /** @description `system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description). `oauth_client_not_registered` when the auth has no OAuth client at any tier (the platform clients an administrator can adopt are in `system_client_refs`). `oauth_client_default_missing` without a `client_ref`: the space holds OAuth clients of its own and no default (no choice of its own, no organization default to inherit). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16039,8 +16144,14 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`. */
-                            client_id: string;
+                            /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
+                            client_id: string | null;
+                            /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) of its client_id; `null` for a client with its own credentials, or when it is not `available`. */
+                            client_id_fingerprint: string | null;
+                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client (a refused client or request; the provider's text stays in the server log), cleared by the next refresh through it that succeeds. `null` when none. */
+                            last_refresh_error: string | null;
+                            /** Format: date-time */
+                            last_refresh_error_at: string | null;
                             /** @description Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed. */
                             default_in_space_ids?: string[];
                             auto_provisioned: boolean;
@@ -16135,8 +16246,14 @@ export interface operations {
                         auth_key: string;
                         /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
                         system_client_ref: string | null;
-                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client. */
-                        client_id: string;
+                        /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (a deployment secret, see `client_id_fingerprint`). */
+                        client_id: string | null;
+                        /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
+                        client_id_fingerprint: string | null;
+                        /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
+                        last_refresh_error: string | null;
+                        /** Format: date-time */
+                        last_refresh_error_at: string | null;
                         has_client_secret: boolean;
                         /**
                          * @description Client-authentication method declared for THIS client, overriding the integration manifest's. `none` means a PUBLIC client: the app is registered at the provider without a secret and authenticates by `client_id` alone. `null` means undeclared — the manifest's value applies.
@@ -16990,8 +17107,14 @@ export interface operations {
                         auth_key: string;
                         /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
                         system_client_ref: string | null;
-                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client. */
-                        client_id: string;
+                        /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (a deployment secret, see `client_id_fingerprint`). */
+                        client_id: string | null;
+                        /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
+                        client_id_fingerprint: string | null;
+                        /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
+                        last_refresh_error: string | null;
+                        /** Format: date-time */
+                        last_refresh_error_at: string | null;
                         has_client_secret: boolean;
                         /**
                          * @description Client-authentication method declared for THIS client, overriding the integration manifest's. `none` means a PUBLIC client: the app is registered at the provider without a secret and authenticates by `client_id` alone. `null` means undeclared — the manifest's value applies.
@@ -17050,8 +17173,14 @@ export interface operations {
                         auth_key: string;
                         /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
                         system_client_ref: string | null;
-                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client. */
-                        client_id: string;
+                        /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (a deployment secret, see `client_id_fingerprint`). */
+                        client_id: string | null;
+                        /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
+                        client_id_fingerprint: string | null;
+                        /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
+                        last_refresh_error: string | null;
+                        /** Format: date-time */
+                        last_refresh_error_at: string | null;
                         has_client_secret: boolean;
                         /**
                          * @description Client-authentication method declared for THIS client, overriding the integration manifest's. `none` means a PUBLIC client: the app is registered at the provider without a secret and authenticates by `client_id` alone. `null` means undeclared — the manifest's value applies.
@@ -17576,6 +17705,52 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description No approval of the tool remains */
+            204: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationError"];
+            /** @description `dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing. */
+            403: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    revokeIntegrationToolDefinitionApproval: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path: {
+                /** @description Integration package id (e.g. `@official/gmail`). */
+                packageId: string;
+                /** @description The tool's name as the server lists it, 1 to 128 characters (percent-encode a `/`). */
+                toolName: string;
+                /** @description The approved definition's fingerprint: 64 lowercase hexadecimal characters. */
+                fingerprint: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The definition is no longer approved */
             204: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -20003,7 +20178,8 @@ export interface operations {
                      *       "hasMore": false,
                      *       "data": [
                      *         {
-                     *           "token": "8f2c…",
+                     *           "id": "3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+                     *           "expiresAt": "2026-12-18T10:00:00Z",
                      *           "org": {
                      *             "id": "org_abc123",
                      *             "name": "Acme Corp",
@@ -20020,8 +20196,13 @@ export interface operations {
                         /** @enum {string} */
                         object: "list";
                         data: {
-                            /** @description The invitation's token, as `/invite/{token}` takes it. */
-                            token: string;
+                            /**
+                             * Format: uuid
+                             * @description The invitation's id, as the accept and decline routes take it.
+                             */
+                            id: string;
+                            /** Format: date-time */
+                            expiresAt: string;
                             /** @description The inviting organization, as a client draws it. */
                             org: {
                                 id: string;
@@ -20044,12 +20225,60 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    acceptMyInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Invitation id (UUID), as `GET /api/me/invitations` lists it. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Invitation accepted: the joined organization (same shape as the items in GET /api/orgs) plus `created`. A caller who was already a member keeps their role. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organization"] & {
+                        created: boolean;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not the dashboard's session (`dashboard_session_required`), an unverified address (`email_not_verified`), or an invitation sent to another address (`email_mismatch`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description Invitation already accepted, cancelled, declined, or expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     declineMyInvitation: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                token: string;
+                /** @description Invitation id (UUID), as `GET /api/me/invitations` lists it. */
+                id: string;
             };
             cookie?: never;
         };
@@ -20261,7 +20490,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @description A registered provider (`GET /api/model-provider-credentials/registry`). */
-                    provider_id: string;
+                    providerId: string;
                     /** @description Display name. Default: the provider's name, prefixed by a gateway's host. */
                     label?: string;
                     /**
@@ -20416,7 +20645,10 @@ export interface operations {
                      *             "test"
                      *           ],
                      *           "config_id": "0f1e2d3c-4b5a-4968-8776-655443322110",
+                     *           "serving_rank": 1,
                      *           "suspended": false,
+                     *           "suspended_at": null,
+                     *           "suspended_by": null,
                      *           "serves_model_ids": [],
                      *           "created_by": "usr_cm3abc123",
                      *           "createdAt": "2026-01-10T08:00:00Z",
@@ -20634,7 +20866,7 @@ export interface operations {
                 limit?: number;
                 /** @description Number of items to skip before the first returned item. A value that is not a non-negative integer is refused with 400 (`param: offset`). */
                 offset?: components["parameters"]["Offset"];
-                /** @description Comma-separated allowlist of fields to return per provider (`providerId` is always included). Allowed: providerId, displayName, iconUrl, description, docsUrl, apiShape, defaultBaseUrl, baseUrlOverridable, authMode, config_provider_id, featured, live_model_search, models. An unknown field is a 400. */
+                /** @description Comma-separated allowlist of fields to return per provider (`providerId` is always included). Allowed: providerId, displayName, iconUrl, description, docsUrl, apiShape, defaultBaseUrl, baseUrlOverridable, authMode, configProviderId, featured, live_model_search, models. An unknown field is a 400. */
                 fields?: string;
             };
             header?: {
@@ -20669,8 +20901,8 @@ export interface operations {
                             baseUrlOverridable?: boolean;
                             /** @enum {string} */
                             authMode?: "api_key" | "oauth2";
-                            /** @description The provider a configuration of this entry's family is stored under (`provider_id` of `POST /api/model-configs`): the entry itself, or its family's provider when it is a way to connect that family (`claude-code` → `anthropic`). */
-                            config_provider_id?: string;
+                            /** @description The provider a configuration of this entry's family is stored under (`providerId` of `POST /api/model-configs`): the entry itself, or its family's provider when it is a way to connect that family (`claude-code` → `anthropic`). */
+                            configProviderId?: string;
                             /** @description Surface this provider in the picker's 'Featured' group (above an 'Other' divider). Module-supplied metadata; never gates writes — any registry entry stays selectable. */
                             featured?: boolean;
                             /** @description The provider serves more models than `models` lists: they are searched live on the provider (`GET /api/models/openrouter`) and any model id is accepted, not only the listed ones. */
@@ -21819,7 +22051,8 @@ export interface operations {
                             payload: {
                                 /** @description The remote integration whose tools to review. */
                                 packageId: string;
-                                display_name: string;
+                                /** @description The integration's display name as stamped when the notice was written. */
+                                integration_name: string;
                             } | null;
                             /**
                              * Format: date-time
@@ -21942,6 +22175,8 @@ export interface operations {
                                 integration_name: string;
                                 /** @description The connection's label. */
                                 label: string;
+                                /** @description The dead connection; the notice is read when it is reconnected. Absent from notices written before it was recorded. */
+                                connection_id?: string;
                                 /**
                                  * @description Why the credential is dead.
                                  * @enum {string}
@@ -22124,7 +22359,8 @@ export interface operations {
                         payload: {
                             /** @description The remote integration whose tools to review. */
                             packageId: string;
-                            display_name: string;
+                            /** @description The integration's display name as stamped when the notice was written. */
+                            integration_name: string;
                         } | null;
                         /**
                          * Format: date-time
@@ -22247,6 +22483,8 @@ export interface operations {
                             integration_name: string;
                             /** @description The connection's label. */
                             label: string;
+                            /** @description The dead connection; the notice is read when it is reconnected. Absent from notices written before it was recorded. */
+                            connection_id?: string;
                             /**
                              * @description Why the credential is dead.
                              * @enum {string}
@@ -22722,8 +22960,14 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`. */
-                            client_id: string;
+                            /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
+                            client_id: string | null;
+                            /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) of its client_id; `null` for a client with its own credentials, or when it is not `available`. */
+                            client_id_fingerprint: string | null;
+                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client (a refused client or request; the provider's text stays in the server log), cleared by the next refresh through it that succeeds. `null` when none. */
+                            last_refresh_error: string | null;
+                            /** Format: date-time */
+                            last_refresh_error_at: string | null;
                             /** @description Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed. */
                             default_in_space_ids?: string[];
                             auto_provisioned: boolean;
@@ -22814,8 +23058,14 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`. */
-                            client_id: string;
+                            /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
+                            client_id: string | null;
+                            /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) of its client_id; `null` for a client with its own credentials, or when it is not `available`. */
+                            client_id_fingerprint: string | null;
+                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client (a refused client or request; the provider's text stays in the server log), cleared by the next refresh through it that succeeds. `null` when none. */
+                            last_refresh_error: string | null;
+                            /** Format: date-time */
+                            last_refresh_error_at: string | null;
                             /** @description Organization list only: the ids of the spaces the caller can see that explicitly chose this client as their default (another member's personal space is never named). A space inheriting the organization default is not listed. */
                             default_in_space_ids?: string[];
                             auto_provisioned: boolean;
@@ -22910,8 +23160,14 @@ export interface operations {
                         auth_key: string;
                         /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
                         system_client_ref: string | null;
-                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client. */
-                        client_id: string;
+                        /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (a deployment secret, see `client_id_fingerprint`). */
+                        client_id: string | null;
+                        /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
+                        client_id_fingerprint: string | null;
+                        /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
+                        last_refresh_error: string | null;
+                        /** Format: date-time */
+                        last_refresh_error_at: string | null;
                         has_client_secret: boolean;
                         /**
                          * @description Client-authentication method declared for THIS client, overriding the integration manifest's. `none` means a PUBLIC client: the app is registered at the provider without a secret and authenticates by `client_id` alone. `null` means undeclared — the manifest's value applies.
@@ -23137,8 +23393,14 @@ export interface operations {
                         auth_key: string;
                         /** @description The id of the platform client this client adopts, or `null` for a client registered with its own credentials. */
                         system_client_ref: string | null;
-                        /** @description The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client. */
-                        client_id: string;
+                        /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (a deployment secret, see `client_id_fingerprint`). */
+                        client_id: string | null;
+                        /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
+                        client_id_fingerprint: string | null;
+                        /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
+                        last_refresh_error: string | null;
+                        /** Format: date-time */
+                        last_refresh_error_at: string | null;
                         has_client_secret: boolean;
                         /**
                          * @description Client-authentication method declared for THIS client, overriding the integration manifest's. `none` means a PUBLIC client: the app is registered at the provider without a secret and authenticates by `client_id` alone. `null` means undeclared — the manifest's value applies.
@@ -23188,6 +23450,17 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description `scope_set_in_use`: open connection requests use the set */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
         };
     };
     updateOrgIntegrationScopeSet: {
@@ -23397,6 +23670,52 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description No organization approval of the tool remains */
+            204: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationError"];
+            /** @description `dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing. */
+            403: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    revokeOrgIntegrationToolDefinitionApproval: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+                /** @description The tool's name as the server lists it, 1 to 128 characters (percent-encode a `/`). */
+                toolName: string;
+                /** @description The approved definition's fingerprint: 64 lowercase hexadecimal characters. */
+                fingerprint: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The definition is no longer approved by the organization */
             204: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -25244,7 +25563,8 @@ export interface operations {
                             payload: {
                                 /** @description The remote integration whose tools to review. */
                                 packageId: string;
-                                display_name: string;
+                                /** @description The integration's display name as stamped when the notice was written. */
+                                integration_name: string;
                             } | null;
                             /**
                              * Format: date-time
@@ -25367,6 +25687,8 @@ export interface operations {
                                 integration_name: string;
                                 /** @description The connection's label. */
                                 label: string;
+                                /** @description The dead connection; the notice is read when it is reconnected. Absent from notices written before it was recorded. */
+                                connection_id?: string;
                                 /**
                                  * @description Why the credential is dead.
                                  * @enum {string}
@@ -25509,7 +25831,8 @@ export interface operations {
                         payload: {
                             /** @description The remote integration whose tools to review. */
                             packageId: string;
-                            display_name: string;
+                            /** @description The integration's display name as stamped when the notice was written. */
+                            integration_name: string;
                         } | null;
                         /**
                          * Format: date-time
@@ -25632,6 +25955,8 @@ export interface operations {
                             integration_name: string;
                             /** @description The connection's label. */
                             label: string;
+                            /** @description The dead connection; the notice is read when it is reconnected. Absent from notices written before it was recorded. */
+                            connection_id?: string;
                             /**
                              * @description Why the credential is dead.
                              * @enum {string}
@@ -33453,6 +33778,43 @@ export interface operations {
             };
         };
     };
+    getLucideIcon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `<name>.svg`: a Lucide icon name in kebab case. */
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The icon */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    /** @description `public, max-age=604800`. */
+                    "Cache-Control"?: string;
+                    /** @description `nosniff`. */
+                    "X-Content-Type-Options"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/svg+xml": string;
+                };
+            };
+            /** @description `file` names no icon of the set */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     getIntegrationBundle: {
         parameters: {
             query?: {
@@ -33624,10 +33986,10 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetail"] & {
                         /**
-                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted.
+                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted.
                          * @enum {string}
                          */
-                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected";
+                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected" | "oauth_request_misconfigured";
                     };
                 };
             };
@@ -33641,10 +34003,10 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetail"] & {
                         /**
-                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted.
+                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted.
                          * @enum {string}
                          */
-                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected";
+                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected" | "oauth_request_misconfigured";
                     };
                 };
             };
@@ -33710,10 +34072,10 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetail"] & {
                         /**
-                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted.
+                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted.
                          * @enum {string}
                          */
-                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected";
+                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected" | "oauth_request_misconfigured";
                     };
                 };
             };
@@ -33727,10 +34089,10 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetail"] & {
                         /**
-                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted.
+                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted.
                          * @enum {string}
                          */
-                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected";
+                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected" | "oauth_request_misconfigured";
                     };
                 };
             };
@@ -34477,10 +34839,10 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetail"] & {
                         /**
-                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted.
+                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted.
                          * @enum {string}
                          */
-                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected";
+                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected" | "oauth_request_misconfigured";
                     };
                 };
             };
@@ -34493,10 +34855,10 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetail"] & {
                         /**
-                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted.
+                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted.
                          * @enum {string}
                          */
-                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected";
+                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected" | "oauth_request_misconfigured";
                     };
                 };
             };
@@ -34534,10 +34896,10 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetail"] & {
                         /**
-                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted.
+                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted.
                          * @enum {string}
                          */
-                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected";
+                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected" | "oauth_request_misconfigured";
                     };
                 };
             };
@@ -34550,10 +34912,10 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetail"] & {
                         /**
-                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted.
+                         * @description Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted.
                          * @enum {string}
                          */
-                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected";
+                        cause: "connection_flagged" | "refresh_token_revoked" | "refresh_token_missing" | "refresh_failures_exhausted" | "unrefreshable" | "credentials_undecryptable" | "upstream_transient" | "discovery_transient" | "connection_changed" | "oauth_client_rejected" | "oauth_request_misconfigured";
                     };
                 };
             };

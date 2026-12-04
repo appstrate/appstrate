@@ -1717,6 +1717,8 @@ Rollback: restore the `pg_dump`; merged models are deleted.
 | 0063 | not yet             | `auths.<key>.default_scopes` renamed to `required_scopes` in the draft and the published manifests of every organization integration (#2499) — **run BEFORE the app starts** (boot guard); dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                                                                                                            | the dry run lists the rows per store; a second `--apply` rewrites none. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | 0064 | not yet             | connections pinned to a `SYSTEM_INTEGRATIONS` client id flagged `needs_reconnection` (cause `unrefreshable`): a platform client is used through the row that adopts it, so that id names no client any more (#2505) — **run after drizzle `0122` and BEFORE the app starts**: the release refuses to boot while one is unflagged; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                              | each connection printed with its integration and the platform client id, in one transaction rolled back on a dry run; a second `--apply` writes nothing. Count them on a replica before the release and record the number here                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 0065 | not yet             | every OAuth client default made explicit: flagged space clients and the old oldest-client fallbacks become choices in `space_packages.oauth_client_defaults` (a space where the integration is not placed gets none, counted), an org tier with manual clients and none flagged flags its oldest, space flags are cleared — **run after drizzle `0125` and BEFORE the app starts**: the release refuses to boot while one is pending; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                          | every choice, org flag and unwritten choice printed, in one transaction rolled back on a dry run; a second `--apply` writes nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| 0066 | not yet             | the `display_name` key of an `integration_tools_review` notice's payload renamed `integration_name`, the key the other integration notices use (#2562) — **display only, not a boot guard**: run AFTER the release; until it has run, such a notice shows the integration's package id; `.sql`, idempotent                                                                                                                                                                                                                                                                                                                                                                                   |
+| 0067 | not yet             | stored chat messages brought to the typed chat contracts (#2562): the resume sentinel of a user message becomes `metadata.appstrate.resume`, stored `connectOffers` spell `offered_at` and get `packageId` stamped server-side, and old tool parts get their `callKind` stamp — **display only, not a boot guard**: until it has run, an old conversation loses its resume notice, its connect cards, run lines and created-package links; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                     |
 
 ## Detail — `default_scopes` becomes `required_scopes` (script `0063`)
 
@@ -1819,3 +1821,41 @@ under PGlite, the database named and the app stopped (`lib/database-target.ts`).
 
 Rollback: restore the `pg_dump`. A space choice can name an organization client, which the previous
 release cannot express (it only knows a flag on a space's own row), so there is no reverse script.
+
+## Detail — Tool-review notices name their integration like the others (script `0066`)
+
+**Display only; not a boot guard.** The payload of an `integration_tools_review` notice carried the
+integration's display name as `display_name`, the other integration notices as `integration_name`;
+the release writes and reads `integration_name` only. Not running `0066` has one effect: such a
+notice, already in a bell, shows the integration's package id instead of its name.
+
+`0066` rewrites `notifications.payload` for `type = 'integration_tools_review'` rows still holding
+`display_name`, in one transaction (`lock_timeout` 3s), with a count before and after. Idempotent: a
+second run finds no row. One sequential scan of `notifications` (no index on the payload); rehearse
+on a restored dump to measure it. Run after the release:
+`psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/migration/0066-integration-tools-review-notice-name.sql`.
+
+Rollback: none needed; the previous release reads `display_name` and would show the package id.
+
+## Detail — Chat messages brought to the typed chat contracts (script `0067`)
+
+**Display only; not a boot guard.** Three stored shapes of a chat message changed and the readers
+keep no compatibility read. (a) A connect card resumed the conversation with a user message whose
+text started with a sentinel (`U+2063appstrate:integration-connected…`) followed by JSON; the
+resume is now `metadata.appstrate.resume` (`appstrateResumeSchema`, `@appstrate/core/chat-turn-metadata`)
+and the text is the instruction alone. (b) A stored connect offer (`connectOffers` of a tool
+result) spells its domain timestamp `offered_at` (it was `offeredAt`), `expiresAt` and `packageId`
+keeping their carve-out 4b spelling (`connectOfferSchema`), and `packageId` is stamped by the server
+from the call instead of read from the arguments the model wrote. (c) A tool part is drawn by its `callProviderMetadata.appstrate.callKind`
+stamp (connect, run launch, run and wait, package created or imported), never by its tool name.
+Until `0067` has run, an old conversation loses its resume notice, its connect cards, its run lines
+and its created-package links; nothing is refused, nothing is lost, the app may keep running.
+
+`0067` rewrites `chat_messages.content` only. Dry run by default (counts printed, nothing
+written); `--apply` commits per page of 100 rows, each page selected `FOR UPDATE` and committed in
+its own short transaction, so the app can keep running and an interrupted run is re-run to
+resume; the final verification counts what is left and the script exits 1 unless none is. An
+unreadable sentinel yields an empty `resume`, and a `resume` already present is kept. Idempotent.
+`set -a && . ./.env && set +a && bun scripts/migration/0067-chat-resume-metadata.ts [--apply]`.
+
+Rollback: restore the `pg_dump`; the previous release reads only the old shapes.
