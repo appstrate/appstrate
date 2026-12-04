@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The organization offer on a package's sheet: its choice of mode shows only to a reader who may
- * change the offer (or as text while it stands), the requests are `PUT {mode}`/`DELETE …/org-offer`,
- * and a space running or awaiting the package through the offer says so. The harness renders static markup, so
- * the withdrawal's confirmation (a portal) is covered by its wording.
+ * The audience of a package on its sheet: the line names it and offers « Modifier » only to a
+ * reader who may change it, the requests are `PUT {mode}`/`DELETE …/org-offer`, and a space running
+ * the package through the offer says so. The harness renders static markup, so the dialog (a
+ * portal) is covered by its choices, its pure rules and its wording.
  */
 
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
@@ -17,8 +17,10 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 const { OrgOfferRow } = await import("../org-offer-row.tsx");
 const { CataloguePreview } = await import("../catalogue-preview.tsx");
 const { cataloguePlacement } = await import("../../lib/catalogue-placement.ts");
-const { offerChangeStep } = await import("../../lib/org-offer-change.ts");
-const { setOrgOffer } = await import("../../hooks/use-library.ts");
+const { AudienceOptions } = await import("../package-audience/audience-options.tsx");
+const { OFFER_CHOICES, initialAudience, offerChangeNarrows } =
+  await import("../../lib/org-offer-change.ts");
+const { audienceAsked, setOrgOffer } = await import("../../hooks/use-library.ts");
 const { client } = await import("../../api/client.ts");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
@@ -52,21 +54,24 @@ function pkg(overrides: Partial<LibraryPackageItem> = {}): LibraryPackageItem {
   };
 }
 
-describe("the organization offer choice", () => {
-  it("is offered to a reader who may change the offer, with no offer standing", () => {
+describe("the audience line", () => {
+  const EDIT = settingsFr["audience.editAction"];
+
+  it("names the audience and offers « Modifier » to a reader who may change it", () => {
     const html = render(<OrgOfferRow item={pkg()} />);
-    expect(html).toContain(settingsFr["catalogue.orgOffer.label"]);
-    expect(html).toContain('role="combobox"');
-    expect(html).toContain(settingsFr["catalogue.orgOffer.helpNone"]);
-    expect(html).not.toContain(" disabled=");
+    expect(html).toContain(settingsFr["audience.label"]);
+    expect(html).toContain(settingsFr["audience.none.label"]);
+    expect(html).toContain(settingsFr["audience.none.help"]);
+    expect(html).toContain(EDIT);
   });
 
-  it("explains each standing mode to a reader who may change it", () => {
-    const available = render(<OrgOfferRow item={pkg({ org_offer: "available" })} />);
-    expect(available).toContain('role="combobox"');
-    expect(available).toContain(settingsFr["catalogue.orgOffer.helpAvailable"]);
-    const onByDefault = render(<OrgOfferRow item={pkg({ org_offer: "on_by_default" })} />);
-    expect(onByDefault).toContain(settingsFr["catalogue.orgOffer.helpOnByDefault"]);
+  it("explains each standing audience", () => {
+    const admins = render(<OrgOfferRow item={pkg({ org_offer: "on_for_admins" })} />);
+    expect(admins).toContain(settingsFr["audience.admins.label"]);
+    expect(admins).toContain(settingsFr["audience.admins.help"]);
+    const everyone = render(<OrgOfferRow item={pkg({ org_offer: "on_by_default" })} />);
+    expect(everyone).toContain(settingsFr["audience.organization.label"]);
+    expect(everyone).toContain(settingsFr["audience.organization.help"]);
   });
 
   it("is hidden when the package is not offerable and not offered", () => {
@@ -74,40 +79,36 @@ describe("the organization offer choice", () => {
     expect(html).toBe("");
   });
 
-  it("shows a plain row, without a choice, on a package the deployment already activates", () => {
+  it("shows a plain row, without « Modifier », on a package the deployment already activates", () => {
     const html = render(
       <OrgOfferRow item={pkg({ org_offerable: false, active_by_default: true })} />,
     );
     expect(html).toContain(settingsFr["catalogue.orgOffer.defaultActive"]);
-    expect(html).not.toContain('role="combobox"');
+    expect(html).not.toContain(EDIT);
   });
 
-  it("keeps the choice on an existing offer of such a package, so it can be withdrawn", () => {
+  it("keeps « Modifier » on an existing offer of such a package, so it can be withdrawn", () => {
     const html = render(
       <OrgOfferRow
         item={pkg({ org_offer: "on_by_default", org_offerable: true, active_by_default: true })}
       />,
     );
-    expect(html).toContain('role="combobox"');
+    expect(html).toContain(EDIT);
     expect(html).not.toContain(settingsFr["catalogue.orgOffer.defaultActiveHelp"]);
   });
 
   it("shows a standing offer as text to a reader who may not change it", () => {
-    const available = render(
-      <OrgOfferRow item={pkg({ org_offerable: false, org_offer: "available" })} />,
-    );
-    expect(available).toContain(settingsFr["catalogue.orgOffer.modeAvailable"]);
-    expect(available).not.toContain('role="combobox"');
-    const onByDefault = render(
-      <OrgOfferRow item={pkg({ org_offerable: false, org_offer: "on_by_default" })} />,
-    );
-    expect(onByDefault).toContain(settingsFr["catalogue.orgOffer.modeOnByDefault"]);
-    expect(onByDefault).not.toContain('role="combobox"');
+    for (const [mode, label] of [
+      ["on_for_admins", "audience.admins.label"],
+      ["on_by_default", "audience.organization.label"],
+    ] as const) {
+      const html = render(<OrgOfferRow item={pkg({ org_offerable: false, org_offer: mode })} />);
+      expect(html).toContain(settingsFr[label]);
+      expect(html).not.toContain(EDIT);
+    }
   });
-});
 
-describe("the offer row of another page", () => {
-  it("takes the minimal shape, not a library entry", () => {
+  it("takes the minimal shape of another page, not a library entry", () => {
     const html = render(
       <OrgOfferRow
         item={{
@@ -119,35 +120,91 @@ describe("the offer row of another page", () => {
         }}
       />,
     );
-    expect(html).toContain(settingsFr["catalogue.orgOffer.label"]);
-    expect(html).toContain('role="combobox"');
+    expect(html).toContain(settingsFr["audience.label"]);
+    expect(html).toContain(EDIT);
   });
 });
 
-describe("what choosing a mode does", () => {
-  it("writes straight away when offering, or going from available to on by default", () => {
-    expect(offerChangeStep("none", "available")).toBe("apply");
-    expect(offerChangeStep("none", "on_by_default")).toBe("apply");
-    expect(offerChangeStep("available", "on_by_default")).toBe("apply");
+describe("the audience choices", () => {
+  it("lists the three audiences, the standing one checked", () => {
+    const html = render(<AudienceOptions value="on_for_admins" onValueChange={() => {}} />);
+    for (const key of [
+      "audience.none.label",
+      "audience.admins.label",
+      "audience.organization.label",
+    ] as const) {
+      expect(html).toContain(settingsFr[key]);
+    }
+    expect(html.match(/data-checked/g)?.length ?? 0).toBeGreaterThan(0);
   });
 
-  it("asks first before withdrawing, or before going from on by default to available", () => {
-    expect(offerChangeStep("available", "none")).toBe("confirm_withdraw");
-    expect(offerChangeStep("on_by_default", "none")).toBe("confirm_withdraw");
-    expect(offerChangeStep("on_by_default", "available")).toBe("confirm_available");
+  it("replaces an unavailable audience's description by its reason, and disables it", () => {
+    const reason = settingsFr["audience.none.unavailable"];
+    const html = render(
+      <AudienceOptions
+        value="on_for_admins"
+        onValueChange={() => {}}
+        unavailable={{ none: reason }}
+      />,
+    );
+    expect(html).toContain(reason);
+    expect(html).not.toContain(settingsFr["audience.none.description"]);
+    expect(html).toContain("disabled");
+  });
+});
+
+describe("what a change of audience does", () => {
+  it("warns only when the new audience reaches fewer spaces", () => {
+    expect(offerChangeNarrows("on_by_default", "on_for_admins")).toBe(true);
+    expect(offerChangeNarrows("on_by_default", "none")).toBe(true);
+    expect(offerChangeNarrows("on_for_admins", "none")).toBe(true);
+    expect(offerChangeNarrows("none", "on_for_admins")).toBe(false);
+    expect(offerChangeNarrows("on_for_admins", "on_by_default")).toBe(false);
+    for (const choice of OFFER_CHOICES) expect(offerChangeNarrows(choice, choice)).toBe(false);
   });
 
-  it("does nothing when the choice does not change", () => {
-    for (const choice of ["none", "available", "on_by_default"] as const) {
-      expect(offerChangeStep(choice, choice)).toBe("none");
+  it("opens on the standing audience, or the narrowest one serving the activation that asked", () => {
+    expect(initialAudience("on_by_default", undefined)).toBe("on_by_default");
+    expect(initialAudience("none", undefined)).toBe("none");
+    // A space that may take the package by itself: one click activates it there alone.
+    expect(initialAudience("none", { manual: true })).toBe("none");
+    // A personal space cannot: the administrators' audience is what reaches it.
+    expect(initialAudience("none", { manual: false })).toBe("on_for_admins");
+  });
+
+  it("states plainly that spaces stop and their schedules are disabled", () => {
+    for (const key of ["audience.withdrawWarning", "audience.narrowWarning"] as const) {
+      expect(settingsFr[key]).toContain("planifications");
+      expect(settingsFr[key]).toContain("s'arrêtera");
     }
   });
 });
 
-describe("the confirmations' wording", () => {
-  it("states plainly that spaces stop and their schedules are disabled when withdrawing", () => {
-    expect(settingsFr["catalogue.orgOffer.withdrawConfirm"]).toContain("planifications");
-    expect(settingsFr["catalogue.orgOffer.withdrawConfirm"]).toContain("s'arrêtera");
+describe("whether an activation asks the audience first", () => {
+  const allowed = { allowed: true, refusal: null };
+  const refused = { allowed: false, refusal: "notOffered" as const };
+  const unused = { placements: [] };
+  const used = pkg();
+
+  it("asks an administrator refused in their personal space", () => {
+    expect(audienceAsked(pkg(), refused, undefined)).toBe(true);
+  });
+
+  it("asks at the first activation anywhere, and not once a space runs the package", () => {
+    expect(audienceAsked(pkg(), allowed, unused)).toBe(true);
+    expect(audienceAsked(pkg(), allowed, used)).toBe(false);
+    expect(audienceAsked(pkg(), allowed, undefined)).toBe(false);
+  });
+
+  it("never asks a reader who may not offer, nor for a package with an audience or a default", () => {
+    for (const item of [
+      pkg({ org_offerable: false }),
+      pkg({ org_offer: "on_for_admins" }),
+      pkg({ active_by_default: true }),
+    ]) {
+      expect(audienceAsked(item, refused, undefined)).toBe(false);
+      expect(audienceAsked(item, allowed, unused)).toBe(false);
+    }
   });
 });
 
@@ -156,7 +213,7 @@ describe("setOrgOffer", () => {
   const ok = { response: new Response(null, { status: 200 }) } as never;
 
   it("offers with PUT …/org-offer, sending the mode", async () => {
-    for (const mode of ["available", "on_by_default"] as const) {
+    for (const mode of ["on_for_admins", "on_by_default"] as const) {
       const put = spyOn(client, "PUT").mockResolvedValue(ok);
       const del = spyOn(client, "DELETE").mockResolvedValue(ok);
       await setOrgOffer("@acme/notes", mode);
@@ -181,7 +238,7 @@ describe("setOrgOffer", () => {
       response: new Response(),
     });
     spyOn(client, "DELETE").mockResolvedValue(ok);
-    expect(await setOrgOffer("@acme/agent", "available")).toEqual([warning]);
+    expect(await setOrgOffer("@acme/agent", "on_for_admins")).toEqual([warning]);
     expect(await setOrgOffer("@acme/agent", null)).toEqual([]);
   });
 
@@ -218,7 +275,7 @@ describe("the sheet's spaces", () => {
   it("labels a space that runs it through the offer", () => {
     const html = sheet(
       pkg({
-        org_offer: "on_by_default",
+        org_offer: "on_for_admins",
         placements: [
           { space_id: "spc_a", via: "home", state: "active", shared_by: null },
           { space_id: "spc_b", via: "organization", state: "active", shared_by: null },
@@ -231,7 +288,7 @@ describe("the sheet's spaces", () => {
   it("keeps a space that switched the offer off showing as off", () => {
     const html = sheet(
       pkg({
-        org_offer: "on_by_default",
+        org_offer: "on_for_admins",
         placements: [
           { space_id: "spc_a", via: "home", state: "active", shared_by: null },
           { space_id: "spc_b", via: "shared", state: "inactive", shared_by: null },
@@ -242,17 +299,35 @@ describe("the sheet's spaces", () => {
     expect(html).toContain(settingsFr["catalogue.filter.inactive"]);
   });
 
-  it("labels a space where an available offer awaits as available", () => {
+  it("folds the spaces of a package offered to everyone into one line counting the opt-outs", () => {
     const html = sheet(
       pkg({
-        org_offer: "available",
+        org_offer: "on_by_default",
         placements: [
           { space_id: "spc_a", via: "home", state: "active", shared_by: null },
-          { space_id: "spc_b", via: "organization", state: "none", shared_by: null },
+          { space_id: "spc_b", via: "organization", state: "inactive", shared_by: null },
         ],
       }),
     );
-    expect(html).toContain(settingsFr["catalogue.sheet.availableOrganization"]);
-    expect(html).not.toContain(settingsFr["catalogue.sheet.viaOrganization"]);
+    expect(html).toContain("audience-spaces-summary");
+    expect(html).toContain("sauf 1 qui l");
+    // Folded: the per-space rows show once it is opened.
+    expect(html).not.toContain(settingsFr["catalogue.filter.inactive"]);
+  });
+
+  it("keeps the per-space grid open for the two other audiences", () => {
+    for (const org_offer of [null, "on_for_admins"] as const) {
+      const html = sheet(
+        pkg({
+          org_offer,
+          placements: [
+            { space_id: "spc_a", via: "home", state: "active", shared_by: null },
+            { space_id: "spc_b", via: "shared", state: "inactive", shared_by: null },
+          ],
+        }),
+      );
+      expect(html).not.toContain("audience-spaces-summary");
+      expect(html).toContain(settingsFr["catalogue.filter.inactive"]);
+    }
   });
 });

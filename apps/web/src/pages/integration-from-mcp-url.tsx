@@ -31,7 +31,7 @@ import { useAuth } from "../hooks/use-auth";
 import { useOrg } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useCreatePackage } from "../hooks/use-mutations";
-import { usePackageActivation } from "../hooks/use-library";
+import { usePackageActivationFlow } from "../components/package-audience/use-package-activation-flow";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { usePackageDetail } from "../hooks/use-packages";
@@ -273,7 +273,7 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
 function InactiveStep({ packageId, name }: { packageId: string; name: string }) {
   const { t } = useTranslation("agents");
   // The integration page's own activation: offered only where the route would accept it.
-  const { mayActivate, activate, pending } = usePackageActivation(packageId);
+  const { mayActivate, activate, pending, dialog } = usePackageActivationFlow(packageId);
   return (
     <WizardSection
       title={t("integrationWizard.inactive.title")}
@@ -289,6 +289,7 @@ function InactiveStep({ packageId, name }: { packageId: string; name: string }) 
           >
             {t("integrationWizard.inactive.activate")}
           </PendingButton>
+          {dialog}
         </div>
       ) : (
         <RoleLimitNotice>{t("integrationWizard.inactive.noPermission")}</RoleLimitNotice>

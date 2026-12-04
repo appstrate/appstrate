@@ -191,10 +191,10 @@ describe("the integration overview", () => {
 
     it("draws the offer row only when the offer stands or the reader may change it", () => {
       const none = renderOverview([]);
-      expect(none).not.toContain(t("catalogue.orgOffer.label"));
+      expect(none).not.toContain(t("audience.label"));
       for (const patch of [{ org_offerable: true }, { org_offer: "on_by_default" }]) {
         const html = renderOverview([], { detail: withAvailability(patch) });
-        expect(html).toContain(t("catalogue.orgOffer.label"));
+        expect(html).toContain(t("audience.label"));
       }
     });
   });

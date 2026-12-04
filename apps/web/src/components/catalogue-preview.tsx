@@ -9,12 +9,13 @@
  * one not shared to the reader's space would 404.
  */
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { useTranslation } from "react-i18next";
 import {
   Boxes,
+  ChevronDown,
   Clock,
   Hash,
   History,
@@ -26,6 +27,7 @@ import {
   Wrench,
 } from "lucide-react";
 import type { AgentDetail, OrgPackageItemDetail } from "@appstrate/shared-types";
+import { cn } from "@appstrate/ui/cn";
 import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
@@ -199,6 +201,7 @@ export function CataloguePreview({
   const agent = type === "agent" ? (detail as AgentDetail | undefined) : undefined;
   const other = type !== "agent" ? (detail as OrgPackageItemDetail | undefined) : undefined;
 
+  const [spacesOpen, setSpacesOpen] = useState(false);
   const rows = sheetSpaceRows(placement, spaces, gateOf, currentSpaceId);
   const mode = sheetSpaceMode(rows);
   const home = spaces.find((space) => space.id === placement.homeSpaceId);
@@ -224,28 +227,26 @@ export function CataloguePreview({
   // Active with no row of its own: the organization's offer runs it here.
   const fromOrganization = item.placements.filter((entry) => entry.via === "organization");
   const viaOrganization = new Set(fromOrganization.map((entry) => entry.space_id));
-  // Placed by an `available` offer and not yet switched on here.
-  const availableFromOrganization = new Set(
-    fromOrganization.filter((entry) => entry.state === "none").map((entry) => entry.space_id),
-  );
+  // Offered to the whole organization, every space runs it unless it said otherwise: the grid
+  // folds into one line, and opens on the spaces that switched it off.
+  const everywhere = item.org_offer === "on_by_default";
+  const optedOut = rows.filter((row) => row.state !== "active").length;
   const stateLabel = (row: SheetSpaceRow) => {
     const base =
       row.state === "active"
         ? viaOrganization.has(row.id)
           ? t("catalogue.sheet.viaOrganization")
           : t("catalogue.filter.active")
-        : availableFromOrganization.has(row.id)
-          ? t("catalogue.sheet.availableOrganization")
-          : row.state === "inactive"
-            ? [
-                t("catalogue.filter.inactive"),
-                row.sharedBy && t("catalogue.sheet.sharedBy", { name: row.sharedBy }),
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            : row.refusal === "notOffered"
-              ? t("catalogue.sheet.notOffered")
-              : t("catalogue.sheet.absent");
+        : row.state === "inactive"
+          ? [
+              t("catalogue.filter.inactive"),
+              row.sharedBy && t("catalogue.sheet.sharedBy", { name: row.sharedBy }),
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : row.refusal === "notOffered"
+            ? t("catalogue.sheet.notOffered")
+            : t("catalogue.sheet.absent");
     return row.home ? t("catalogue.sheet.atHome", { state: base }) : base;
   };
   const switchFor = (row: SheetSpaceRow) => (
@@ -442,7 +443,26 @@ export function CataloguePreview({
             {switchFor(rows[0])}
           </div>
         )}
-        {mode === "table" && (
+        {mode === "table" && everywhere && (
+          <button
+            type="button"
+            aria-expanded={spacesOpen}
+            onClick={() => setSpacesOpen((open) => !open)}
+            data-testid="audience-spaces-summary"
+            className="hover:bg-muted/50 border-border mb-3 flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left text-sm transition-colors"
+          >
+            <span>
+              {optedOut > 0
+                ? t("catalogue.sheet.everywhereExcept", { count: optedOut })
+                : t("catalogue.sheet.everywhere")}
+            </span>
+            <ChevronDown
+              aria-hidden="true"
+              className={cn("size-4 shrink-0 transition-transform", spacesOpen && "rotate-180")}
+            />
+          </button>
+        )}
+        {mode === "table" && (!everywhere || spacesOpen) && (
           <div className="overflow-hidden rounded-lg border">
             <Table>
               <TableHeader>
