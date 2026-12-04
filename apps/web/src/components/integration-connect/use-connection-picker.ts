@@ -329,7 +329,6 @@ export function useConnectionPicker(
       packageId: integrationId,
       authKey,
       scopes,
-      forceAccountSelect: true,
     });
     // A settled popup has refetched the verdict: read it, never ask again.
     if (!settled || opts.signal?.aborted) return false;

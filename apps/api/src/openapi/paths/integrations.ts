@@ -2425,7 +2425,6 @@ export const integrationsPaths = {
               type: "object",
               properties: {
                 scopes: connectKickoffRelayProperties.scopes,
-                force_account_select: { type: "boolean" },
                 connection_id: connectKickoffRelayProperties.connection_id,
                 variables: connectionVariablesSchema,
                 client_ref: connectKickoffRelayProperties.client_ref,
@@ -2501,7 +2500,6 @@ export const integrationsPaths = {
               type: "object",
               properties: {
                 scopes: connectKickoffRelayProperties.scopes,
-                force_account_select: { type: "boolean" },
                 connection_id: connectKickoffRelayProperties.connection_id,
                 client_ref: connectKickoffRelayProperties.client_ref,
               },

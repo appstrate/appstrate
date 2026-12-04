@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Upgrade and client changes
+
+- **BREAKING**: `force_account_select` is removed from `POST /api/integrations/{packageId}/auths/{authKey}/connect/oauth2` and `POST …/connect/session`; a body still carrying it is answered `400`. The integration's manifest decides instead: the authorize parameters it lists under `_meta["dev.appstrate/oauth"].new_connection_params` of an auth are sent on every connect without `connection_id`, and never on a reconnect or scope upgrade. Drop the field from the calls that send it (#2559).
+- The Google and Microsoft system integrations declare `new_connection_params: { "prompt": "select_account" }` (Gmail 1.1.9, Gmail MCP 2.4.1, Google Calendar, Contacts, Drive, Forms and Sheets 1.0.8, YouTube 1.0.7, Microsoft Outlook, Teams and OneDrive 1.0.7, Dynamics 365 1.0.6). An integration of your own that relied on the dashboard's "add another connection" to show the provider's account chooser now declares it the same way; one that declares nothing receives no `prompt` from the platform, which also ends the refusal Dropbox answered to a second connection.
+- A `prompt` in `authorization_params` and one in `new_connection_params` are sent together (`consent select_account`, the `authorization_params` values first), so Google keeps `consent` and shows the account chooser. `authorization_params.prompt: none` is sent as written.
+
+### Dashboard
+
+- A first connection to a Google or Microsoft integration asks which account to use instead of taking the one the browser is signed in to. An address that is both a work and a personal Microsoft account could connect as the personal one, and the integration then read an empty mailbox (#2559).
+
 ## [1.0.0-beta.74] - 2026-12-04
 
 ### Operators

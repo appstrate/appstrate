@@ -37,7 +37,6 @@ export function useHostedConnectPopup() {
       packageId: string;
       authKey: string;
       scopes?: string[];
-      forceAccountSelect?: boolean;
       connectionId?: string;
       /** The OAuth client chosen over the default; only a manager of the target's clients sends one. */
       clientRef?: string;

@@ -97,10 +97,18 @@ interface InitiateIntegrationOAuthInput {
    * Extra static query params merged verbatim into the authorize URL
    * (from `manifest.auths.{key}.authorization_params`). Used by IdPs that
    * gate refresh-token issuance on an authorize-time flag (e.g. Google's
-   * `access_type=offline` + `prompt=consent`). Merged last so a manifest
-   * can override the dynamic `prompt`.
+   * `access_type=offline` + `prompt=consent`). Merged last, so a manifest
+   * value wins over a platform one.
    */
   authorizationParams?: Record<string, unknown>;
+  /**
+   * Query params the manifest adds to the authorize URL of a NEW connection only
+   * (`_meta["dev.appstrate/oauth"].new_connection_params`), e.g. `prompt=select_account` so the
+   * IdP asks which account instead of taking the one the browser is signed in to. Never sent on
+   * a reconnect, which already names its account. A platform param of the same name wins; a
+   * `prompt` also set in {@link authorizationParams} is unioned (see {@link mergePromptValues}).
+   */
+  newConnectionParams?: Record<string, string>;
   /** Platform redirect URI — same callback for all integration flows. */
   redirectUri: string;
   /** The registered client this flow uses; the callback re-resolves its credentials by it. */
@@ -110,17 +118,10 @@ interface InitiateIntegrationOAuthInput {
   spaceId: string;
   actor: Actor;
   /**
-   * When true, append `prompt=select_account` to the authorize URL so the
-   * IdP shows the account picker instead of silently reusing the currently
-   * signed-in session. Set by the UI when the user explicitly asks to add
-   * a NEW connection — without it, the IdP would silently authorise the
-   * already signed-in account.
-   */
-  forceAccountSelect?: boolean;
-  /**
    * Reconnect / upgrade-scopes target. Threaded into the OAuth state so
    * the callback updates the named row instead of inserting a duplicate.
-   * Absent on fresh connects.
+   * Absent on fresh connects — which is what makes
+   * {@link newConnectionParams} apply.
    */
   connectionId?: string;
   /** Carried to the callback: see {@link OAuthStateRecord}. */
@@ -167,6 +168,20 @@ function bindingOf(
     decided?.issParameterSupported === true ||
     discovered.authorizationResponseIssParameterSupported === true;
   return { issuer, ...(required ? { issParameterSupported: true as const } : {}) };
+}
+
+/**
+ * The `prompt` to send when a manifest sets one in `authorization_params` and another in its
+ * new-connection params.
+ *
+ * OpenID Connect Core §3.1.2.1: `prompt` is a space-delimited list, so both intents hold at once
+ * (`consent` + `select_account` → `consent select_account`, the always-sent values first). `none`
+ * is the one value the spec forbids combining: a manifest declaring it is sent as written.
+ */
+function mergePromptValues(always: string, newConnection: string | null): string {
+  const declared = always.split(" ").filter(Boolean);
+  if (!newConnection || declared.includes("none")) return always;
+  return [...new Set([...declared, ...newConnection.split(" ").filter(Boolean)])].join(" ");
 }
 
 /**
@@ -259,6 +274,7 @@ export async function initiateIntegrationOAuth(
   await store.set(state, record, OAUTH_STATE_TTL_SECONDS);
 
   const params = new URLSearchParams({
+    ...(input.connectionId ? {} : input.newConnectionParams),
     client_id: input.clientId,
     redirect_uri: input.redirectUri,
     response_type: "code",
@@ -269,15 +285,15 @@ export async function initiateIntegrationOAuth(
     // Some IdPs require this on the authorize URL too (not just on the
     // token request); harmless when accepted-but-ignored.
     ...(input.resource ? { resource: input.resource } : {}),
-    ...(input.forceAccountSelect ? { prompt: "select_account" } : {}),
   });
-  // Set last: a manifest's authorization_params (e.g. Google's
-  // access_type=offline + prompt=consent) wins over the dynamic prompt
-  // so refresh-token issuance is never silently suppressed.
+  // Set last: a manifest's authorization_params (e.g. Google's access_type=offline) win over
+  // the platform's own. `prompt` is the one list-valued parameter, so it is unioned with the
+  // new-connection one: `consent` keeps refresh-token issuance, `select_account` keeps the picker.
   for (const [key, value] of Object.entries(input.authorizationParams ?? {})) {
     if (value === undefined || value === null) continue;
     // OIDC `claims` is JSON-in-a-parameter; JSON is the only unambiguous encoding of a non-string.
-    params.set(key, jsonText(value));
+    const text = jsonText(value);
+    params.set(key, key === "prompt" ? mergePromptValues(text, params.get("prompt")) : text);
   }
 
   const authUrl = `${endpoints.authorizationEndpoint}${endpoints.authorizationEndpoint.includes("?") ? "&" : "?"}${params.toString()}`;

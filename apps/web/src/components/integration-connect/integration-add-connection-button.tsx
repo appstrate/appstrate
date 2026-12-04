@@ -11,7 +11,6 @@
 import { useTranslation } from "react-i18next";
 import { AddIntegrationConnection } from "./add-integration-connection";
 import { usePermissions } from "../../hooks/use-permissions";
-import { useAuth } from "../../hooks/use-auth";
 import type { IntegrationDetailWire } from "../../hooks/use-integrations";
 
 export function IntegrationAddConnectionButton({
@@ -26,7 +25,6 @@ export function IntegrationAddConnectionButton({
 }) {
   const { t } = useTranslation("settings");
   const { can } = usePermissions();
-  const { user } = useAuth();
   const canConfigure = can("integrations:configure");
   const canConnect = can("integrations:connect");
   if (!canConfigure && !canConnect) return null;
@@ -37,7 +35,6 @@ export function IntegrationAddConnectionButton({
     <AddIntegrationConnection
       packageId={packageId}
       detail={detail}
-      userId={user?.id}
       onConfigure={onConfigure}
       canConfigure={canConfigure}
       canConnect={canConnect}

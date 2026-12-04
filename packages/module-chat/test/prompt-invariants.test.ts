@@ -662,7 +662,6 @@ describe("the chat layer holds no common-layer rule", () => {
     "agent_not_active_in_space",
     "inline_run_not_allowed_in_space",
     "connection_overrides",
-    "force_account_select",
     "your personal space",
     "personal space",
     "default space",

@@ -10597,9 +10597,6 @@
                     },
                     "description": "OAuth scopes to request, each one RFC 6749 §3.3 scope token (no space, quote or backslash). The auth's manifest `required_scopes` is always requested and `scopes` widens it: an empty list requests the required ones alone. Omitted, a new connection also gets the scopes of the integration's `default_tools`. A reconnect also keeps what the target connection already holds. Forward `required_scopes` from a readiness `integrations.<id>` error verbatim. Each value must belong to the auth's `scope_catalog` when one is declared (400 `scope_not_in_catalog` otherwise)."
                   },
-                  "force_account_select": {
-                    "type": "boolean"
-                  },
                   "connection_id": {
                     "type": "string",
                     "format": "uuid",
@@ -10747,9 +10744,6 @@
                       "pattern": "^[\\x21\\x23-\\x5b\\x5d-\\x7e]+$"
                     },
                     "description": "OAuth scopes to request, each one RFC 6749 §3.3 scope token (no space, quote or backslash). The auth's manifest `required_scopes` is always requested and `scopes` widens it: an empty list requests the required ones alone. Omitted, a new connection also gets the scopes of the integration's `default_tools`. A reconnect also keeps what the target connection already holds. Forward `required_scopes` from a readiness `integrations.<id>` error verbatim. Each value must belong to the auth's `scope_catalog` when one is declared (400 `scope_not_in_catalog` otherwise)."
-                  },
-                  "force_account_select": {
-                    "type": "boolean"
                   },
                   "connection_id": {
                     "type": "string",

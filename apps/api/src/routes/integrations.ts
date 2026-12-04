@@ -269,7 +269,6 @@ export const importConnectionSchema = z
 export const connectOAuthSchema = z
   .object({
     scopes: z.array(scopeTokenSchema).optional(),
-    force_account_select: z.boolean().optional(),
     connection_id: z.uuid().optional(),
     variables: connectionVariablesSchema.optional(),
     // The OAuth client to connect through instead of the default; client managers only.
@@ -283,7 +282,6 @@ export const connectOAuthSchema = z
 export const connectSessionSchema = z
   .object({
     scopes: z.array(scopeTokenSchema).optional(),
-    force_account_select: z.boolean().optional(),
     connection_id: z.uuid().optional(),
     // The OAuth client to connect through instead of the default; client managers only.
     client_ref: z.uuid().optional(),
@@ -889,7 +887,6 @@ async function beginHostedOAuth(
       },
       {
         scopes,
-        forceAccountSelect: claims.force_account_select ?? false,
         ...(claims.client_ref ? { clientRef: claims.client_ref } : {}),
       },
     );
@@ -1557,7 +1554,6 @@ export function createIntegrationsRouter() {
         },
         {
           scopes,
-          forceAccountSelect: body.force_account_select ?? false,
           ...(body.client_ref ? { clientRef: body.client_ref } : {}),
         },
       );
@@ -1617,7 +1613,6 @@ export function createIntegrationsRouter() {
           ...(body.connection_id ? { connectionId: body.connection_id } : {}),
           delegated: writer.delegated,
           ...(body.scopes ? { scopes: body.scopes } : {}),
-          ...(body.force_account_select ? { forceAccountSelect: true } : {}),
           ...(body.client_ref ? { clientRef: body.client_ref } : {}),
         }),
       );

@@ -55,6 +55,7 @@ const manifest = localIntegrationManifest({
       authorizationEndpoint: "https://accounts.example.com/authorize",
       tokenEndpoint: "https://accounts.example.com/token",
       requiredScopes: ["openid"],
+      newConnectionParams: { prompt: "select_account" },
       authorizedUris: ["https://api.example.com/**"],
       delivery: httpHeaderDelivery({
         name: "Authorization",
@@ -570,5 +571,29 @@ describe("a chat bearer creates a connection as wide as its conversation", () =>
 
   it("a limited conversation writes a connection of its space", async () => {
     expect((await create(true)).spaceId).toBe(ctx.defaultSpaceId);
+  });
+});
+
+describe("a manifest's new-connection params follow the connection, not the caller (#2559)", () => {
+  const promptOf = async (body: Record<string, unknown>) => {
+    const res = await post("google/connect/oauth2", authHeaders(ctx), body);
+    expect(res.status).toBe(200);
+    const { auth_url } = (await res.json()) as { auth_url: string };
+    return new URL(auth_url).searchParams.get("prompt");
+  };
+
+  it("sends the declared account picker on a new connection and not on a reconnect", async () => {
+    const clientRef = await seedOrgAdoption();
+    expect(await promptOf({})).toBe("select_account");
+    const row = await seedRow("google", null, clientRef);
+    expect(await promptOf({ connection_id: row.id })).toBeNull();
+  });
+
+  it("refuses the retired force_account_select at both kickoff doors", async () => {
+    await seedOrgAdoption();
+    for (const door of ["google/connect/oauth2", "google/connect/session"]) {
+      const res = await post(door, authHeaders(ctx), { force_account_select: true });
+      expect(res.status).toBe(400);
+    }
   });
 });

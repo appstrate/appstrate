@@ -129,7 +129,7 @@ describe("connectPopupInput", () => {
   const target = { packageId: "@acme/gmail", authKey: "google", choice: choice() };
 
   it("sends an empty list when nothing is ticked: the baseline alone", () => {
-    expect(connectPopupInput(target, [], false)).toEqual({
+    expect(connectPopupInput(target, [])).toEqual({
       packageId: "@acme/gmail",
       authKey: "google",
       scopes: [],
@@ -137,34 +137,17 @@ describe("connectPopupInput", () => {
   });
 
   it("sends no scopes without a choice: the integration's default connection", () => {
-    expect(connectPopupInput({ ...target, choice: null }, [], false)).toEqual({
+    expect(connectPopupInput({ ...target, choice: null }, [])).toEqual({
       packageId: "@acme/gmail",
       authKey: "google",
     });
   });
 
   it("sends the ticked scopes in catalog order", () => {
-    expect(connectPopupInput(target, ["gmail.send", "gmail.compose"], false)).toEqual({
+    expect(connectPopupInput(target, ["gmail.send", "gmail.compose"])).toEqual({
       packageId: "@acme/gmail",
       authKey: "google",
       scopes: ["gmail.compose", "gmail.send"],
-    });
-  });
-
-  it("passes forceAccountSelect through", () => {
-    expect(connectPopupInput(target, ["gmail.send"], true)).toEqual({
-      packageId: "@acme/gmail",
-      authKey: "google",
-      scopes: ["gmail.send"],
-      forceAccountSelect: true,
-    });
-  });
-
-  it("sends no scopes for an auth without a choice", () => {
-    expect(connectPopupInput({ ...target, choice: null }, [], true)).toEqual({
-      packageId: "@acme/gmail",
-      authKey: "google",
-      forceAccountSelect: true,
     });
   });
 });
