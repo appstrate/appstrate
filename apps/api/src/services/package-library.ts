@@ -33,7 +33,7 @@ import { sharerView } from "./package-shares.ts";
 import { mayLandInPersonalSpace } from "./space-packages.ts";
 import type { AppEnv } from "../types/index.ts";
 import { callerPersonalOwnerId } from "../lib/view-as.ts";
-import { listOrgOffers } from "./package-placement.ts";
+import { listOrgOffers, offerReaching, spacesReachedBy } from "./package-placement.ts";
 import type { OrgOfferMode } from "@appstrate/db/schema";
 
 /** Whether the space RUNS what it was placed. */
@@ -223,6 +223,8 @@ async function readPackageLibrary(
     .orderBy(packages.id);
 
   const orgOffers = await listOrgOffers(orgId, packageIds);
+  // The spaces an `on_for_admins` offer reaches: the in-memory twin's input (`offerReaching`).
+  const adminPersonalSpaceIds = new Set(await spacesReachedBy(orgId, "on_for_admins"));
 
   /** packageId → spaceId → the row's switches, for the rows the caller's spaces hold. */
   const placementRows = new Map<
@@ -284,10 +286,16 @@ async function readPackageLibrary(
 
     const orgOffer = orgOffers.get(row.id) ?? null;
     const activeByDefault = isActiveEverywhereByDefault({ id: row.id, type, source: row.source });
-    const pkg = { ...row, type, orgOffer };
+    /** The package as `spaceId` sees it: the offer narrowed to whether it reaches that space. */
+    const pkgIn = (spaceId: string) => ({
+      ...row,
+      type,
+      orgOffer: offerReaching(orgOffer, adminPersonalSpaceIds.has(spaceId)),
+    });
     const placements: Placement[] = [];
     for (const space of readable) {
       const placementRow = rowsBySpace?.get(space);
+      const pkg = pkgIn(space);
       const via = placementVia(pkg, space, placementRow);
       if (via === null) continue;
       placements.push({
@@ -307,8 +315,20 @@ async function readPackageLibrary(
     const placedIn = new Set(placements.map((placement) => placement.space_id));
     const activation = visibleSpaces.map((space): ActivationCell => ({
       spaceId: space.id,
-      activate: activationVerdict(pkg, space, placedIn.has(space.id), home.home_shareable, true),
-      deactivate: activationVerdict(pkg, space, placedIn.has(space.id), home.home_shareable, false),
+      activate: activationVerdict(
+        pkgIn(space.id),
+        space,
+        placedIn.has(space.id),
+        home.home_shareable,
+        true,
+      ),
+      deactivate: activationVerdict(
+        pkgIn(space.id),
+        space,
+        placedIn.has(space.id),
+        home.home_shareable,
+        false,
+      ),
     }));
 
     const m = asRecord(row.draftManifest);

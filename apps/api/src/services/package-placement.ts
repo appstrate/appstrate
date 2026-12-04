@@ -3,61 +3,92 @@
 /**
  * PLACEMENT: where a package is, distinct from authority and activation
  * (RBAC spec §6.9, §6.10). Placed = homed here, holding a `space_packages` row
- * here, shipped with the deployment, or offered to the space's organization.
+ * here, shipped with the deployment, or reached by an offer to the space's
+ * organization (`offerReachesSpaceSql`).
  */
 
-import {
-  and,
-  asc,
-  eq,
-  exists,
-  inArray,
-  isNotNull,
-  ne,
-  or,
-  sql,
-  type SQL,
-  type SQLWrapper,
-} from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNotNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
-import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
+import {
+  orgPackageOffers,
+  organizationMembers,
+  packages,
+  schedules,
+  spacePackages,
+  spaces,
+} from "@appstrate/db/schema";
 import type { OrgOfferMode } from "@appstrate/db/schema";
+import { ORG_ROLES_WITH_FULL_ACCESS } from "@appstrate/core/permissions";
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { disableSchedules } from "./schedules-naming-connection.ts";
 
 const offerSpace = alias(spaces, "offer_space");
+const spaceOwnerMembership = alias(organizationMembers, "space_owner_membership");
 
 /**
- * Drizzle filter: is the outer `packages` row offered to the organization `orgId`
- * (`org_package_offers`), in `mode` when given, in either mode otherwise? A
- * correlated EXISTS, so no call site joins anything. `orgId` is a value, or a
- * subquery of the outer query.
+ * Drizzle filter: is `space` (the `spaces` table or an alias of it) a personal space whose owner is
+ * an owner or admin of its organization? The spaces an `on_for_admins` offer reaches.
  */
-function offeredToOrgSql(orgId: string | SQLWrapper, mode?: OrgOfferMode) {
-  return exists(
-    db
-      .select({ one: sql`1` })
-      .from(orgPackageOffers)
-      .where(
-        and(
-          eq(orgPackageOffers.orgId, orgId),
-          eq(orgPackageOffers.packageId, packages.id),
-          mode ? eq(orgPackageOffers.mode, mode) : undefined,
+function adminPersonalSpaceSql(space: { orgId: AnyPgColumn; ownerUserId: AnyPgColumn }) {
+  return and(
+    isNotNull(space.ownerUserId),
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(spaceOwnerMembership)
+        .where(
+          and(
+            eq(spaceOwnerMembership.orgId, space.orgId),
+            eq(spaceOwnerMembership.userId, space.ownerUserId),
+            inArray(spaceOwnerMembership.role, [...ORG_ROLES_WITH_FULL_ACCESS]),
+          ),
         ),
-      ),
+    ),
+  );
+}
+
+/** Drizzle filter over `org_package_offers` joined to `offerSpace`: does the offer's mode reach that space? */
+function modeReachesOfferSpaceSql() {
+  return or(
+    eq(orgPackageOffers.mode, "on_by_default"),
+    and(eq(orgPackageOffers.mode, "on_for_admins"), adminPersonalSpaceSql(offerSpace)),
   );
 }
 
 /**
- * {@link offeredToOrgSql} for the organization of `spaceId`, a value or a column of the outer
- * query. Without `mode` it is the PLACEMENT question (offered in any mode); with one, the
- * ACTIVATION question (`on_by_default`).
+ * Does an offer in `mode` reach a space? The in-memory twin of {@link offerReachesSpaceSql}:
+ * `on_by_default` reaches every space of the organization, `on_for_admins` the personal spaces of
+ * its owners and admins (`adminPersonal`, read with {@link spacesReachedBy}). Returns the mode
+ * when it does, `null` when it does not or there is no offer.
  */
-export function offeredToSpaceOrgSql(spaceId: string | AnyPgColumn, mode?: OrgOfferMode) {
-  return offeredToOrgSql(
-    db.select({ orgId: offerSpace.orgId }).from(offerSpace).where(eq(offerSpace.id, spaceId)),
-    mode,
+export function offerReaching(
+  mode: OrgOfferMode | null,
+  adminPersonal: boolean,
+): OrgOfferMode | null {
+  if (mode === "on_for_admins") return adminPersonal ? mode : null;
+  return mode;
+}
+
+/**
+ * Drizzle filter: does an offer to the organization of `spaceId` (`org_package_offers`) reach
+ * that space, for the outer `packages` row? A correlated EXISTS, so no call site joins anything.
+ * `spaceId` is a value or a column of the outer query. Reached = placed AND active there, unless
+ * the space holds a row of its own.
+ */
+export function offerReachesSpaceSql(spaceId: string | AnyPgColumn) {
+  return exists(
+    db
+      .select({ one: sql`1` })
+      .from(orgPackageOffers)
+      .innerJoin(offerSpace, eq(offerSpace.orgId, orgPackageOffers.orgId))
+      .where(
+        and(
+          eq(offerSpace.id, spaceId),
+          eq(orgPackageOffers.packageId, packages.id),
+          modeReachesOfferSpaceSql(),
+        ),
+      ),
   );
 }
 
@@ -80,43 +111,63 @@ export async function listOrgOffers(
   return new Map(rows.map((row) => [row.packageId, row.mode]));
 }
 
-/** The subset of `packageIds` offered to the organization of `spaceId`, with each offer's mode: the in-memory twin's input. */
-export async function listOfferedToSpaceOrg(
+/** The subset of `packageIds` an offer reaches in `spaceId`, with each offer's mode: the in-memory twin's input. */
+export async function listOffersReachingSpace(
   spaceId: string,
   packageIds: readonly string[],
   executor: DbOrTx = db,
 ): Promise<Map<string, OrgOfferMode>> {
-  const [space] = await executor
-    .select({ orgId: spaces.orgId })
+  if (packageIds.length === 0) return new Map();
+  const rows = await executor
+    .select({ packageId: orgPackageOffers.packageId, mode: orgPackageOffers.mode })
+    .from(orgPackageOffers)
+    .innerJoin(offerSpace, eq(offerSpace.orgId, orgPackageOffers.orgId))
+    .where(
+      and(
+        eq(offerSpace.id, spaceId),
+        inArray(orgPackageOffers.packageId, [...packageIds]),
+        modeReachesOfferSpaceSql(),
+      ),
+    );
+  return new Map(rows.map((row) => [row.packageId, row.mode]));
+}
+
+/** The spaces of `orgId` an offer in `mode` reaches: none without an offer. */
+export async function spacesReachedBy(
+  orgId: string,
+  mode: OrgOfferMode | null,
+  executor: DbOrTx = db,
+): Promise<string[]> {
+  if (mode === null) return [];
+  const rows = await executor
+    .select({ id: spaces.id })
     .from(spaces)
-    .where(eq(spaces.id, spaceId))
-    .limit(1);
-  return space ? listOrgOffers(space.orgId, packageIds, executor) : new Map();
+    .where(
+      and(
+        eq(spaces.orgId, orgId),
+        mode === "on_for_admins" ? adminPersonalSpaceSql(spaces) : undefined,
+      ),
+    );
+  return rows.map((row) => row.id);
 }
 
 /**
  * The spaces of `orgId` the package is placed in beyond its home and the
- * deployment: every space when it is offered to the organization, else those
- * holding a row.
+ * deployment: those an offer to the organization reaches, and those holding a row.
  */
 export async function placedSpaceIds(
   orgId: string,
   packageId: string,
   executor: DbOrTx = db,
 ): Promise<string[]> {
-  if ((await listOrgOffers(orgId, [packageId], executor)).has(packageId)) {
-    const all = await executor
-      .select({ id: spaces.id })
-      .from(spaces)
-      .where(eq(spaces.orgId, orgId));
-    return all.map((row) => row.id);
-  }
+  const mode = (await listOrgOffers(orgId, [packageId], executor)).get(packageId) ?? null;
+  const reached = await spacesReachedBy(orgId, mode, executor);
   const rows = await executor
     .select({ id: spacePackages.spaceId })
     .from(spacePackages)
     .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
     .where(and(eq(spacePackages.packageId, packageId), eq(spaces.orgId, orgId)));
-  return rows.map((row) => row.id);
+  return [...new Set([...reached, ...rows.map((row) => row.id)])];
 }
 
 /**
@@ -128,7 +179,7 @@ export function placementReadFilter(spaceId: string | AnyPgColumn) {
     eq(packages.source, "system"),
     isNotNull(spacePackages.packageId),
     eq(packages.homeSpaceId, spaceId),
-    offeredToSpaceOrgSql(spaceId),
+    offerReachesSpaceSql(spaceId),
   );
 }
 
@@ -145,9 +196,9 @@ export function placementRowJoin(packageIdColumn: AnyPgColumn, spaceId: string |
 /**
  * Is the package placed in any space other than `exceptSpaceId`? Used by the
  * personal-space sweeper (`services/spaces.ts`) to choose re-home over delete.
- * An offer to the organization places it in every space, so it counts: deleting
- * a package the whole organization runs would be worse than re-homing it. The
- * org boundary is the caller's.
+ * An offer to the organization counts whatever its audience: deleting a package
+ * other spaces run through the offer would be worse than re-homing it. The org
+ * boundary is the caller's.
  */
 export async function isPlacedElsewhere(
   tx: DbOrTx,
@@ -160,8 +211,13 @@ export async function isPlacedElsewhere(
     .where(and(eq(spacePackages.packageId, packageId), ne(spacePackages.spaceId, exceptSpaceId)))
     .limit(1);
   if (row) return true;
-  const offered = await listOfferedToSpaceOrg(exceptSpaceId, [packageId], tx);
-  return offered.has(packageId);
+  const [offer] = await tx
+    .select({ packageId: orgPackageOffers.packageId })
+    .from(orgPackageOffers)
+    .innerJoin(offerSpace, eq(offerSpace.orgId, orgPackageOffers.orgId))
+    .where(and(eq(offerSpace.id, exceptSpaceId), eq(orgPackageOffers.packageId, packageId)))
+    .limit(1);
+  return offer !== undefined;
 }
 
 /**
@@ -242,7 +298,7 @@ export async function disableArmedSchedules(tx: Tx, where: SQL | undefined): Pro
  * (settings included). Every schedule of the package there is disabled with
  * `package_removed` in the same transaction; re-placing does not re-arm them.
  *
- * A package still offered to the space's organization stays placed and active
+ * A package an offer still reaches in that space stays placed and active
  * there with no row, so the row is not deleted but turned into a decision about
  * the offer (`placed_by_offer`, `enabled` and settings kept, a sticky opt-out
  * included) and the schedules are left armed. A row that already was one is no
@@ -257,7 +313,7 @@ export async function withdrawPlacement(
   spaceId: string,
 ): Promise<{ removed: boolean; disabledScheduleIds: string[] }> {
   const here = and(eq(spacePackages.packageId, packageId), eq(spacePackages.spaceId, spaceId));
-  if ((await listOfferedToSpaceOrg(spaceId, [packageId], tx)).has(packageId)) {
+  if ((await listOffersReachingSpace(spaceId, [packageId], tx)).has(packageId)) {
     const kept = await tx
       .update(spacePackages)
       .set({ placedByOffer: true, sharedBy: null })

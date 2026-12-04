@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Hono } from "hono";
-import { listOrgOffers } from "../services/package-placement.ts";
+import { listOffersReachingSpace } from "../services/package-placement.ts";
 import { getPackageLibrary } from "../services/package-library.ts";
 import type { Context, Next } from "hono";
 import { z } from "zod";
@@ -931,7 +931,7 @@ export function createSpacesRouter() {
     const data = await readJsonBody(c, updatePackageSchema);
 
     const placement = await getSpacePackage(scope, packageId);
-    if (!placement && !(await listOrgOffers(orgId, [packageId])).has(packageId)) {
+    if (!placement && !(await listOffersReachingSpace(scope.spaceId, [packageId])).has(packageId)) {
       throw notFound(`Package '${packageId}' is not placed in this space`);
     }
     let generationConfig = data.generation_config;

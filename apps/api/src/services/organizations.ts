@@ -92,6 +92,7 @@ import type { ConnectionShare, RevokedSpaceAssignment } from "./space-members.ts
 import { assignableRolesForMember, canRemoveMember } from "@appstrate/shared-types";
 import { endOAuthAccessInOrg } from "./oauth-token-revocation.ts";
 import { emitEvent } from "../lib/modules/module-loader.ts";
+import { retractAdminOffersFromPersonalSpace } from "./package-org-offers.ts";
 
 interface OrgResult {
   id: string;
@@ -937,12 +938,18 @@ export async function updateMemberRole(
       userId: targetUserId,
       stopSharingAllSpaces: role !== "owner" && role !== "admin",
     });
+    // Their personal space leaves the reach of the offers made to the admins.
+    const wasAdmin = target.role === "owner" || target.role === "admin";
+    const offerSchedules =
+      wasAdmin && role !== "owner" && role !== "admin"
+        ? await retractAdminOffersFromPersonalSpace(tx, orgId, targetUserId)
+        : [];
     return {
       previousRole: target.role,
       revoked,
       unsharedShares: unshared.shares,
       personalSpaceRoleCleared,
-      disabledScheduleIds: unshared.disabledScheduleIds,
+      disabledScheduleIds: [...unshared.disabledScheduleIds, ...offerSchedules],
     };
   });
   await removeScheduleJobs(disabledScheduleIds);
