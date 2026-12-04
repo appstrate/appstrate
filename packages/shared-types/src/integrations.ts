@@ -148,15 +148,18 @@ export interface IntegrationAuthStatus {
    * readiness still comes from the resolver via `validateInlineRun`.
    */
   ready: boolean;
-  /** True when this auth has an admin-registered OAuth2 client (oauth2 only). */
+  /**
+   * True when this auth has an admin-registered OAuth2 client (oauth2 only), one
+   * that adopted a platform client included.
+   */
   has_oauth_client: boolean;
   /**
-   * True when the platform provides a shared system OAuth client for this auth
-   * via `SYSTEM_INTEGRATIONS` (oauth2 only). The connect flow falls back
-   * to it when the org has not registered its own client, so the UI treats the
-   * auth as connectable. Mirrors the model-provider system-key fallback.
+   * The shared OAuth clients the platform provides for this auth
+   * (`SYSTEM_INTEGRATIONS`, oauth2 only), which an administrator may ADOPT when
+   * registering a client. Offered, never used on their own: an auth with one and
+   * no registered client is not connectable.
    */
-  has_system_client: boolean;
+  system_clients: IntegrationSystemClientOption[];
   /**
    * True for an oauth2 auth declaring `token_endpoint_auth_method: "none"` on a
    * remote MCP integration (`source.kind: "remote"`) or with an authorization
@@ -168,6 +171,16 @@ export interface IntegrationAuthStatus {
   client_auto_provisioned: boolean;
 }
 
+/** A platform OAuth client an administrator may adopt for an auth; never its `client_id`. */
+export interface IntegrationSystemClientOption {
+  /** The id to send as `system_client_ref` when registering a client. */
+  system_client_ref: string;
+  /** False for a public client (PKCE alone). */
+  has_client_secret: boolean;
+  /** The method the platform declares for it; `null`: the manifest's. */
+  token_endpoint_auth_method: string | null;
+}
+
 export interface IntegrationOAuthClient {
   /** Row UUID — the `client_ref` handle for rotate / delete / default-client. */
   id: string;
@@ -175,8 +188,14 @@ export interface IntegrationOAuthClient {
   spaceId: string | null;
   integration_package_id: string;
   auth_key: string;
+  /**
+   * The id of the platform client this one adopts, or `null` for a client that
+   * holds its own credentials.
+   */
+  system_client_ref: string | null;
+  /** The registered `client_id`; for an adopted platform client an opaque fingerprint. */
   client_id: string;
-  /** True when the client_secret blob is non-empty (confidential client). */
+  /** True when the client carries a secret (confidential client). */
   has_client_secret: boolean;
   /**
    * `token_endpoint_auth_method` declared for THIS client, overriding the

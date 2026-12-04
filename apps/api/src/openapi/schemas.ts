@@ -128,7 +128,7 @@ const PACKAGE_PLACEMENT_STATE_PROPERTIES = {
     type: "string",
     enum: ["active", "inactive", "none"],
     description:
-      "Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model, proxy and input settings are kept. `none`: no row here and the deployment's default is off — the package is not offered to the organization, or offered as `available` and not yet switched on here. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration membership of this deployment's offered set (`SYSTEM_INTEGRATIONS`), so a system integration the deployment does not offer reads `none` — unless the package is offered to the organization as `on_by_default`, which activates it.",
+      "Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model, proxy and input settings are kept. `none`: no row here and the deployment's default is off — the package is not offered to the organization, or offered as `available` and not yet switched on here. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration only the ones bound to the runtime, so any other system integration reads `none` — unless the package is offered to the organization as `on_by_default`, which activates it.",
   },
   shared_by: {
     type: ["object", "null"],
@@ -466,7 +466,7 @@ export const schemas = {
       connection_id: {
         type: "string",
         description:
-          "Populated on `needs_reconnection` and `insufficient_scopes`. On `needs_reconnection` with a replacement `remedy`, it identifies the connection to replace. Otherwise its owner may forward it as the connect kickoff's `connection_id`, with no `scopes`, so the existing connection is reconnected in place (what it holds plus the auth's `default_scopes`) rather than duplicated. On `insufficient_scopes`, forwarding it upgrades that connection, which widens every agent that uses it: only under `remedy: upgrade_or_new`. Populated on `auth_serves_no_selected_tool` too, naming the connection an explicit set (pin, org default, run or schedule override) binds whose auth exposes none of the agent's selected tools: the remedy is taking it out of the set, not a connect flow.",
+          "Populated on `needs_reconnection` and `insufficient_scopes`. On `needs_reconnection` with a replacement `remedy`, it identifies the connection to replace. Otherwise its owner may forward it as the connect kickoff's `connection_id`, with no `scopes`, so the existing connection is reconnected in place (what it holds plus the auth's manifest `required_scopes`) rather than duplicated. On `insufficient_scopes`, forwarding it upgrades that connection, which widens every agent that uses it: only under `remedy: upgrade_or_new`. Populated on `auth_serves_no_selected_tool` too, naming the connection an explicit set (pin, org default, run or schedule override) binds whose auth exposes none of the agent's selected tools: the remedy is taking it out of the set, not a connect flow.",
       },
       missing_scopes: {
         type: "array",
@@ -489,7 +489,7 @@ export const schemas = {
         type: "array",
         items: { type: "string" },
         description:
-          "Populated on `not_connected`, `auth_key_mismatch` and `insufficient_scopes` (never on `needs_reconnection`, whose reconnect re-consents what the connection holds plus the auth's `default_scopes`). OAuth scopes the run's selected tools require on `auth_key`. Forward as `scopes` when starting a new connection so the consent covers them.",
+          "Populated on `not_connected`, `auth_key_mismatch` and `insufficient_scopes` (never on `needs_reconnection`, whose reconnect re-consents what the connection holds plus the auth's manifest `required_scopes`). OAuth scopes the run's selected tools require on `auth_key`, empty when they require none. Forward as `scopes`, the empty list included, when starting a new connection so the consent covers them and no more.",
       },
       auth_key: {
         type: "string",
@@ -1061,7 +1061,16 @@ export const schemas = {
   },
   OrgInvitationInfo: {
     type: "object",
-    required: ["id", "email", "role", "space_assignments", "token", "expiresAt", "createdAt"],
+    required: [
+      "id",
+      "email",
+      "role",
+      "space_assignments",
+      "token",
+      "status",
+      "expiresAt",
+      "createdAt",
+    ],
     properties: {
       id: { type: "string" },
       email: { type: "string" },
@@ -1072,6 +1081,12 @@ export const schemas = {
         description: "Space memberships applied when the invitation is accepted.",
       },
       token: { type: "string" },
+      status: {
+        type: "string",
+        enum: ["pending", "declined"],
+        description:
+          "`declined`: the invitee turned it down (`POST /api/me/invitations/{token}/decline`). Listed until the date it would have expired, or until the same address is invited again; its token joins nothing, and it is not edited.",
+      },
       expiresAt: { type: "string", format: "date-time" },
       createdAt: { type: "string", format: "date-time" },
     },
@@ -2794,7 +2809,7 @@ export const schemas = {
       candidates: {
         type: "array",
         description:
-          "Every connection accessible to the caller on an auth serving the agent's selected tools — the list a `must_choose_connection` 409 carries — least privilege first: by `scope_fit`, then fewest missing scopes, least excess beyond the agent's scopes and the auth's `default_scopes`, fewest `default_scopes` missed, fewest scopes granted, live before dead, then oldest first. An integration with no selection keeps every auth.",
+          "Every connection accessible to the caller on an auth serving the agent's selected tools — the list a `must_choose_connection` 409 carries — least privilege first: by `scope_fit`, then fewest missing scopes, least excess beyond the agent's scopes and the auth's manifest `required_scopes`, fewest of those missed, fewest scopes granted, live before dead, then oldest first. An integration with no selection keeps every auth.",
         items: {
           type: "object",
           required: [
@@ -2840,7 +2855,7 @@ export const schemas = {
               type: "string",
               enum: [...CONNECTION_SCOPE_FITS],
               description:
-                "The granted scopes against the agent's selection. `exact` — covers it and grants nothing beyond it and the auth's `default_scopes`. `unjudged` — covers it on an auth that is not `oauth2` or declares no `scope_catalog`, so breadth is unknown. `broader` — covers it and grants more. `missing` — does not cover it (`missing_scopes`).",
+                "The granted scopes against the agent's selection. `exact` — covers it and grants nothing beyond it and the auth's manifest `required_scopes`. `unjudged` — covers it on an auth that is not `oauth2` or declares no `scope_catalog`, so breadth is unknown. `broader` — covers it and grants more. `missing` — does not cover it (`missing_scopes`).",
             },
             is_own: { type: "boolean" },
             allowed_actions: connectionActionsSchema,
@@ -3004,6 +3019,99 @@ export const schemas = {
       },
       createdAt: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  IntegrationScopeSet: {
+    type: "object",
+    required: [
+      "id",
+      "auth_key",
+      "name",
+      "description",
+      "scopes",
+      "unknown_scopes",
+      "createdAt",
+      "updatedAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      auth_key: { type: "string" },
+      name: { type: "string", minLength: 1, maxLength: 80 },
+      description: { type: ["string", "null"], maxLength: 300 },
+      scopes: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "The scopes the set suggests at connect time, in the order written. A suggestion, never a ceiling.",
+      },
+      unknown_scopes: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "The subset of `scopes` the auth's current `scope_catalog` no longer lists, computed at read time. Such a set stays readable; a write must name catalog scopes only.",
+      },
+      createdAt: { type: "string", format: "date-time" },
+      updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  ConnectionRequestCandidate: {
+    type: "object",
+    description: "A member a connection request can be addressed to.",
+    required: ["userId", "name", "email"],
+    properties: {
+      userId: { type: "string" },
+      name: { type: "string" },
+      email: { type: "string" },
+    },
+  },
+  ConnectionRequest: {
+    type: "object",
+    description:
+      "A governor's request that members connect an integration auth with a scope set. It references the set: editing the set changes what the request expects, deleting it deletes the request. A recipient's `status` is derived when read from their own connections reachable in the space.",
+    required: [
+      "id",
+      "integration_package_id",
+      "auth_key",
+      "scope_set",
+      "message",
+      "created_by_name",
+      "createdAt",
+      "recipients",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      integration_package_id: { type: "string", description: "The integration (`@scope/name`)." },
+      auth_key: { type: "string" },
+      scope_set: {
+        type: "object",
+        required: ["id", "name"],
+        properties: { id: { type: "string", format: "uuid" }, name: { type: "string" } },
+      },
+      message: { type: ["string", "null"], maxLength: 500 },
+      created_by_name: {
+        type: ["string", "null"],
+        description: "Null once the requester's account is gone.",
+      },
+      createdAt: { type: "string", format: "date-time" },
+      recipients: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["userId", "name", "email", "status", "declined_at"],
+          properties: {
+            userId: { type: "string" },
+            name: { type: "string" },
+            email: { type: "string" },
+            status: {
+              type: "string",
+              enum: ["pending", "fulfilled", "declined", "unavailable"],
+              description:
+                "`fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists, even after a decline; else `declined` once the recipient declined; else `unavailable` when they can no longer connect in the space (they no longer hold `integrations:connect` there); else `pending`.",
+            },
+            declined_at: { type: ["string", "null"], format: "date-time" },
+          },
+        },
+      },
     },
   },
   OrgProxy: {
@@ -3412,7 +3520,7 @@ export const schemas = {
         active_by_default: {
           type: "boolean",
           description:
-            "Active in every space by the deployment's default alone (a system-source package the deployment switches on; an organization-published integration named in `SYSTEM_INTEGRATIONS` is not): an offer would change nothing, so `PUT …/org-offer` refuses to create one (400) while an existing offer can still be withdrawn.",
+            "Active in every space by the deployment's default alone (a system-source package the deployment switches on: an agent or a skill it ships, or an integration bound to the runtime): an offer would change nothing, so `PUT …/org-offer` refuses to create one (400) while an existing offer can still be withdrawn.",
         },
         activation: {
           type: "array",

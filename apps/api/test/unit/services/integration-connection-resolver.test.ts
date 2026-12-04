@@ -72,7 +72,7 @@ function oauth2Manifest(): IntegrationManifest {
         type: "oauth2",
         authorization_endpoint: "https://idp/auth",
         token_endpoint: "https://idp/token",
-        default_scopes: [],
+        required_scopes: [],
         authorized_uris: ["https://api.example.com/**"],
         delivery: {
           http: {
@@ -1123,7 +1123,7 @@ describe("rankByLeastPrivilege", () => {
       auths: {
         oauth: {
           type: "oauth2",
-          default_scopes: ["openid", READ],
+          required_scopes: ["openid", READ],
           scope_catalog: [
             { value: "openid", label: "Identity" },
             { value: READ, label: "Read" },
@@ -1133,7 +1133,7 @@ describe("rankByLeastPrivilege", () => {
           ],
         },
         key: { type: "api_key" },
-        bare: { type: "oauth2", default_scopes: ["read"] },
+        bare: { type: "oauth2", required_scopes: ["read"] },
       },
     } as unknown as IntegrationManifest;
     const fit = (scopesGranted: string[], agentScopes: string[], authKey = "oauth") =>
@@ -1145,7 +1145,7 @@ describe("rankByLeastPrivilege", () => {
       expect(fit(["openid", READ], [READ, SEND])).toBe("missing");
     });
 
-    it("is exact within the agent's scopes and the defaults, an empty grant included", () => {
+    it("is exact within the agent's scopes and the auth's `required_scopes`, an empty grant included", () => {
       expect(fit(["openid", READ, SEND], [SEND])).toBe("exact");
       expect(fit(["openid", READ], [])).toBe("exact");
       expect(fit([], [])).toBe("exact");
@@ -1159,7 +1159,7 @@ describe("rankByLeastPrivilege", () => {
       expect(fit(["openid", "profile", "email", READ], [READ])).toBe("exact");
     });
 
-    it("is broader beyond the agent's scopes and the defaults, a covering parent included", () => {
+    it("is broader beyond the agent's scopes and the auth's `required_scopes`, a covering parent included", () => {
       expect(fit(["openid", READ, LABELS], [READ])).toBe("broader");
       // `modify` covers `send` but also writes.
       expect(fit(["openid", MODIFY], [SEND])).toBe("broader");
@@ -1182,10 +1182,10 @@ describe("rankByLeastPrivilege", () => {
   });
 
   describe("the order of two grants, whatever the given order", () => {
-    /** `oauth2Manifest()` whose oauth auth carries `defaults` and, optionally, a catalog. */
-    function withDefaults(defaults: string[], catalog?: object[]): IntegrationManifest {
+    /** `oauth2Manifest()` whose oauth auth carries `required` scopes and, optionally, a catalog. */
+    function withRequired(required: string[], catalog?: object[]): IntegrationManifest {
       const m = oauth2Manifest() as unknown as { auths: { oauth: Record<string, unknown> } };
-      m.auths.oauth.default_scopes = defaults;
+      m.auths.oauth.required_scopes = required;
       if (catalog) m.auths.oauth.scope_catalog = catalog;
       return m as unknown as IntegrationManifest;
     }
@@ -1215,22 +1215,22 @@ describe("rankByLeastPrivilege", () => {
         then: { scopesGranted: ["read"] },
       },
       {
-        name: "the one covering `default_scopes`, for an agent declaring no scope",
-        manifest: withDefaults(["base"]),
+        name: "the one covering `required_scopes`, for an agent declaring no scope",
+        manifest: withRequired(["base"]),
         agentScopes: [],
         first: { scopesGranted: ["base", "read"] },
         then: { scopesGranted: ["read"] },
       },
       {
         name: "a narrow one short of a default, then a write-capable one",
-        manifest: withDefaults(["base"]),
+        manifest: withRequired(["base"]),
         agentScopes: ["read"],
         first: { scopesGranted: ["read"] },
         then: { scopesGranted: ["base", "read", "write"] },
       },
       {
-        name: "the one covering the agent, then the one covering the defaults",
-        manifest: withDefaults(["base"]),
+        name: "the one covering the agent, then the one covering `required_scopes`",
+        manifest: withRequired(["base"]),
         agentScopes: ["write"],
         first: { scopesGranted: ["write"] },
         then: { scopesGranted: ["base", "read"] },
@@ -1243,7 +1243,7 @@ describe("rankByLeastPrivilege", () => {
       },
       {
         name: "the exact one, then an umbrella implying it",
-        manifest: withDefaults(
+        manifest: withRequired(
           [],
           [
             { value: "public_repo", label: "Public repos" },
@@ -1383,7 +1383,7 @@ describe("resolveConnections — insufficient scopes on resolved connection", ()
           type: "oauth2",
           authorization_endpoint: "https://idp/auth",
           token_endpoint: "https://idp/token",
-          default_scopes: [],
+          required_scopes: [],
           scope_catalog: [{ value: "repo", label: "Repo" }],
           authorized_uris: ["https://api.example.com/**"],
           delivery: {
@@ -1446,10 +1446,10 @@ describe("resolveConnections — insufficient scopes on resolved connection", ()
   });
 });
 
-// `"*"` is the wildcard form for scopes whether the agent writes it or inherits it from
-// `default_tools`; inherited tool NAMES contribute no scope.
+// The selection is the agent's `tools`, or the integration's `default_tools` when it writes none;
+// `"*"` is every `tools_policy` entry. The auth's `required_scopes` are the connect's, not the agent's.
 describe("requirementOf — the selection scopes are inferred from", () => {
-  /** `t1` requires `repo` on an auth whose `default_scopes` is `base`. */
+  /** `t1` requires `repo` on an auth whose own `required_scopes` is `base`. */
   function manifestWith(defaultTools?: string[] | "*"): IntegrationManifest {
     return {
       type: "integration",
@@ -1472,7 +1472,7 @@ describe("requirementOf — the selection scopes are inferred from", () => {
           type: "oauth2",
           authorization_endpoint: "https://idp/auth",
           token_endpoint: "https://idp/token",
-          default_scopes: ["base"],
+          required_scopes: ["base"],
           scope_catalog: [
             { value: "base", label: "Base" },
             { value: "repo", label: "Repo" },
@@ -1512,38 +1512,41 @@ describe("requirementOf — the selection scopes are inferred from", () => {
     return { code: err.code, missing: err.missingScopes, required: err.requiredScopes };
   }
 
-  const defaultScopes = {
-    code: "insufficient_scopes" as const,
-    missing: ["base"],
-    required: ["base"],
-  };
+  const repo = { code: "insufficient_scopes" as const, missing: ["repo"], required: ["repo"] };
 
-  it('a written `"*"` requires the auth\'s `default_scopes`', () => {
-    expect(verdictOf(manifestWith(), { tools: "*" })).toEqual(defaultScopes);
+  it('a written `"*"` requires the scopes of every `tools_policy` entry', () => {
+    expect(verdictOf(manifestWith(), { tools: "*" })).toEqual(repo);
   });
 
   it('an inherited `"*"` requires them too, as the written form does', () => {
-    expect(verdictOf(manifestWith("*"))).toEqual(defaultScopes);
+    expect(verdictOf(manifestWith("*"))).toEqual(repo);
     expect(verdictOf(manifestWith("*"), { scopes: ["extra"] })).toEqual({
       code: "insufficient_scopes",
-      missing: ["base", "extra"],
-      required: ["base", "extra"],
+      missing: ["repo", "extra"],
+      required: ["repo", "extra"],
     });
   });
 
-  it("an inherited array requires nothing beyond the agent's explicit scopes", () => {
-    expect(verdictOf(manifestWith(["t1"]))).toBe("bound");
+  it("an inherited array requires its tools' scopes, with the agent's explicit ones", () => {
+    expect(verdictOf(manifestWith(["t1"]))).toEqual(repo);
     expect(verdictOf(manifestWith(["t1"]), { scopes: ["extra"] })).toEqual({
       code: "insufficient_scopes",
-      missing: ["extra"],
-      required: ["extra"],
+      missing: ["repo", "extra"],
+      required: ["repo", "extra"],
     });
+  });
+
+  it("an inherited tool that carries no scope requires none", () => {
+    expect(verdictOf(manifestWith(["t2"]))).toBe("bound");
   });
 
   it("a written array requires its tools' scopes, whatever the integration defaults to", () => {
-    const repo = { code: "insufficient_scopes" as const, missing: ["repo"], required: ["repo"] };
     expect(verdictOf(manifestWith(), { tools: ["t1"] })).toEqual(repo);
     expect(verdictOf(manifestWith("*"), { tools: ["t1"] })).toEqual(repo);
+  });
+
+  it("the auth's own `required_scopes` are not the agent's", () => {
+    expect(verdictOf(manifestWith(["t2"]), { tools: ["t2"] })).toBe("bound");
   });
 });
 
@@ -1711,7 +1714,7 @@ describe("resolveConnections — org default", () => {
           type: "oauth2",
           authorization_endpoint: "https://idp/auth",
           token_endpoint: "https://idp/token",
-          default_scopes: [],
+          required_scopes: [],
           scope_catalog: [{ value: "repo", label: "Repo" }],
           authorized_uris: ["https://api.example.com/**"],
           delivery: {
@@ -1970,7 +1973,7 @@ describe("resolveConnections — connect-flow relay (auth_key + requiredScopes)"
           type: "oauth2",
           authorization_endpoint: "https://idp/auth",
           token_endpoint: "https://idp/token",
-          default_scopes: [],
+          required_scopes: [],
           scope_catalog: [
             { value: "admin:repo", label: "Admin repo", implies: ["repo"] },
             { value: "repo", label: "Repo" },
@@ -2169,7 +2172,7 @@ describe("resolveConnections — connect-flow relay (auth_key + requiredScopes)"
     expect(err.requiredScopes).toBeUndefined();
   });
 
-  it("not_connected emits auth_key but omits requiredScopes when the selection needs no scopes", () => {
+  it("not_connected emits auth_key and an empty requiredScopes when the selection needs no scopes", () => {
     const result = resolveConnections({
       requirements: [requiredReq(scopedManifest(), [], [])],
       accessibleConnections: [],
@@ -2180,7 +2183,8 @@ describe("resolveConnections — connect-flow relay (auth_key + requiredScopes)"
     const err = result.errors[0]!;
     expect(err.code).toBe("not_connected");
     expect(err.authKey).toBe("oauth");
-    expect(err.requiredScopes).toBeUndefined();
+    // Empty, not absent: forwarded, it keeps the consent to the auth's required scopes.
+    expect(err.requiredScopes).toEqual([]);
   });
 
   it("not_connected on an api_key-only integration names that auth, with no scopes", () => {
@@ -2624,6 +2628,7 @@ describe("resolveConnections — auth_serves_no_selected_tool", () => {
         integrationId: INTEG,
         code: "not_connected",
         authKey: "oauth",
+        requiredScopes: [],
         message: `Integration '${INTEG}' has no connection accessible to this actor on an auth that exposes the agent's selected tools; the run proceeds without it.`,
       },
     ]);

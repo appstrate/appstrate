@@ -339,6 +339,30 @@ describe("the `share` verb", () => {
   });
 });
 
+describe("connection-requests", () => {
+  const REQUESTS = ["connection-requests:read", "connection-requests:write"] as const;
+
+  it("is granted by `admin` and `builder` and by no other preset", () => {
+    for (const preset of ["admin", "builder"] as const) {
+      for (const permission of REQUESTS)
+        expect(presetPermissions(preset).has(permission)).toBe(true);
+    }
+    for (const preset of ["operator", "runner", "viewer"] as const) {
+      for (const permission of REQUESTS) {
+        expect(presetPermissions(preset).has(permission)).toBe(false);
+      }
+    }
+  });
+
+  it("is space-level and never held through an org role alone", () => {
+    const orgOnly = effectivePermissions({ orgPermissions: orgPermissions("owner") });
+    for (const permission of REQUESTS) {
+      expect(SPACE_LEVEL_PERMISSIONS.has(permission as SpaceLevelPermission)).toBe(true);
+      expect(orgOnly.has(permission as Permission)).toBe(false);
+    }
+  });
+});
+
 describe("runs:read-all", () => {
   it("is held by builder and admin, and by neither operator nor viewer", () => {
     // `read` is the runs the principal launched; `read-all` is the space-wide
@@ -558,6 +582,9 @@ describe("API_KEY_ALLOWED_SCOPES", () => {
       // Decides which OAuth app every space mints with — session-only like `integrations:configure`.
       "integrations:configure",
       "org-integrations:configure",
+      // A request notifies people: a human's act, session-only.
+      "connection-requests:read",
+      "connection-requests:write",
     ];
     for (const perm of excluded) {
       expect(API_KEY_ALLOWED_SCOPES.has(perm as never)).toBe(false);

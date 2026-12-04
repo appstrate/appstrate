@@ -166,6 +166,12 @@ export interface AcceptedAdvisory {
  * to 3.4.17 by a root `overrides` entry. The `braces` entry was deleted: its
  * advisory no longer matches the installed 3.0.3.
  *
+ * Re-measured 2026-12-04: `dompurify` 1251537 (high, <3.5.0) hit the 3.4.17 that
+ * `monaco-editor` 0.58.0, still the latest, pins exactly; the override is now
+ * 3.5.1. The override only cleans the installed tree: monaco's ESM build loads
+ * its own vendored copy (`esm/vs/base/browser/dompurify/dompurify.js`, 3.4.17)
+ * and never sets `SAFE_FOR_TEMPLATES`, the option the advisory concerns.
+ *
  * The rest are pinned by transitive semver ranges — an exact pin in one case
  * (`js-yaml` below) — and forcing them with root `overrides` is a separate
  * change with its own blast radius: bun applies an override to every copy, so

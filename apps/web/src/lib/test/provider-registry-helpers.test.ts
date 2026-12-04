@@ -23,8 +23,15 @@ import {
 } from "../provider-registry-helpers.ts";
 import type { ProviderRegistryEntry } from "../../hooks/use-model-provider-credentials.ts";
 
-const entry = (id: string, overridable: boolean, featured = false) => ({
+const entry = (
+  id: string,
+  overridable: boolean,
+  featured = false,
+  family: { config: string; authMode: "api_key" | "oauth2" } = { config: id, authMode: "api_key" },
+) => ({
   providerId: id,
+  config_provider_id: family.config,
+  authMode: family.authMode,
   featured,
   baseUrlOverridable: overridable,
 });
@@ -53,6 +60,24 @@ describe("buildProviderPickerRows", () => {
   it("offers no such row when no entry can be pointed elsewhere", () => {
     const rows = buildProviderPickerRows([entry("anthropic", false), entry("openai", false)]);
     expect(rows.every((r) => r.kind === "provider")).toBe(true);
+  });
+
+  it("offers a service once, naming every way to connect it", () => {
+    const rows = buildProviderPickerRows([
+      entry("anthropic", false),
+      // A subscription that joins Anthropic's configuration is a mode of its row, not a service.
+      entry("claude-code", false, true, { config: "anthropic", authMode: "oauth2" }),
+      // A subscription with no key-based sibling is its own service.
+      entry("codex", false, false, { config: "codex", authMode: "oauth2" }),
+    ]);
+    expect(
+      rows.flatMap((r) =>
+        r.kind === "provider" ? [[r.entry.providerId, r.modes, r.featured]] : [],
+      ),
+    ).toEqual([
+      ["anthropic", ["api_key", "oauth2"], false],
+      ["codex", ["oauth2"], false],
+    ]);
   });
 });
 
@@ -84,6 +109,7 @@ describe("resolveProviderEntry", () => {
     iconUrl: string,
   ): ProviderRegistryEntry => ({
     providerId,
+    config_provider_id: providerId,
     displayName: providerId,
     iconUrl,
     description: null,

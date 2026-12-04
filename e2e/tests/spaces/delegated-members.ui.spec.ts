@@ -9,11 +9,10 @@ import { openRowMenuItem } from "../../helpers/table.ts";
 import { seedModel } from "../../helpers/models.ts";
 
 /**
- * Workspace settings › Members: « Ajouter un membre » is a deed of the page's
- * Actions menu, and opens its modal over the settings overlay (a second dialog).
+ * Workspace settings › Members: « Ajouter un membre » is the page's button, and
+ * opens its modal over the settings overlay (a second dialog).
  */
 async function openAddMember(page: Page) {
-  await page.getByRole("button", { name: "Actions", exact: true }).click();
   await page.getByTestId("add-space-member-button").click();
   const dialog = page.getByRole("dialog", {
     name: /Ajouter un membre à l.espace|Add a member to the space/,
@@ -226,10 +225,10 @@ test("a pending guest invitation shows in the space and a second invite for the 
   expect(created.status()).toBe(201);
   const invitation = await created.json();
   await page.goto("/workspace-settings/members");
-  // The invitation sits in the « Invitations en attente » table, with the role it
+  // The invitation sits in the « Invitations » table, with the role it
   // gives here, and is not a row of the members table: it is not a member yet.
   const pendingRow = page
-    .getByRole("table", { name: /Invitations en attente|Pending invitations/ })
+    .getByRole("table", { name: /^Invitations$/ })
     .getByRole("row")
     .filter({ hasText: address });
   await expect(pendingRow).toBeVisible();

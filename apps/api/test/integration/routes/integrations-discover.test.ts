@@ -134,7 +134,7 @@ describe("POST /api/integrations/discover", () => {
           oauth: {
             type: "oauth2",
             token_endpoint_auth_method: "none",
-            default_scopes: ["read", "write"],
+            required_scopes: ["read", "write"],
             scope_catalog: [
               { value: "read", label: "read" },
               { value: "write", label: "write" },

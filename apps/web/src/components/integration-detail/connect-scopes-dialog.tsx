@@ -1,122 +1,201 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { toggleValue } from "../../lib/toggle-value";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
 import { Button } from "@appstrate/ui/components/button";
-import { CheckboxField } from "@/components/app-ui/checkbox-field";
+import { PendingButton } from "@/components/app-ui/pending-button";
 import { Modal } from "../modal";
+import { TextSkeleton } from "../loading-skeletons";
 import { useHostedConnectPopup } from "../integration-connect/use-hosted-connect-popup";
-import { scopeLabels } from "../integration-connect/scope-labels";
 import { useUrlModal } from "../../hooks/use-url-modal";
-import { connectPopupInput, type ScopeTarget } from "./connect-scope-choice";
-import { AgentQuickFill } from "./agent-quick-fill";
+import {
+  useDeclineConnectionRequest,
+  useReceivedConnectionRequests,
+} from "../../hooks/use-connection-requests";
+import { useScopeSets } from "../../hooks/use-scope-sets";
+import {
+  CONNECT_SCOPES_COMPANIONS,
+  CONNECT_SCOPES_PARAM,
+  CONNECTION_REQUEST_PARAM,
+} from "../../lib/connect-request-params";
+import { isQueryInFlight } from "../../lib/query-state";
+import {
+  connectPopupInput,
+  initialSelection,
+  initialSelectionForRequest,
+  tickedScopes,
+  toolOptions,
+  type ScopeSelection,
+  type ScopeTarget,
+  type ToolOption,
+} from "./connect-scope-choice";
+import { ConnectionRequestNotice } from "./connection-request-notice";
+import { ScopeComposer } from "./scope-composer";
+import { OAuthClientChoiceField } from "../integration-connect/oauth-client-choice-modal";
+import {
+  clientChoiceRef,
+  selectedClientChoice,
+  type ClientChoiceOptions,
+} from "../../lib/integration-client-choice";
 
-/** The modal parameter of {@link ConnectScopesModal}: its value is the auth key. */
-export const CONNECT_SCOPES_PARAM = "connectScopes";
+/**
+ * The request named in the URL when it is still waiting for the caller on this integration auth,
+ * with its permission set once both reads are settled: the dialog opens on it, never after.
+ */
+function useRequestedConnection({ packageId, authKey }: ScopeTarget) {
+  const [params] = useSearchParams();
+  const requestId = params.get(CONNECTION_REQUEST_PARAM);
+  const received = useReceivedConnectionRequests();
+  const sets = useScopeSets(packageId, authKey);
+  const request = requestId
+    ? received.data?.find(
+        (r) =>
+          r.id === requestId && r.integration_package_id === packageId && r.auth_key === authKey,
+      )
+    : undefined;
+  const pending =
+    requestId !== null &&
+    (isQueryInFlight(received) || (request !== undefined && isQueryInFlight(sets)));
+  return { pending, request, set: sets.data?.find((s) => s.id === request?.scope_set.id) };
+}
 
 /**
  * The scopes "+ Ajouter" asks for on an auth with a `scope_catalog`, before the consent screen.
  * Its URL is `?connectScopes=<authKey>`; the caller opens it with the same parameter and
  * connects at once, with the defaults, on an auth that has nothing to choose.
+ *
+ * Two panes when the integration has tools that need scopes: what the connection must allow
+ * (its tools, the space's agents) and, beside it, the scopes that will be requested, which the
+ * person can still tick by hand. Without such a tool, the scopes alone, then the agents.
+ *
+ * `clientOptions`, when someone who manages the OAuth clients may pick one, adds the client field
+ * above the scopes: one step, never a second dialog.
  */
 export function ConnectScopesModal({
   forceAccountSelect,
+  clientOptions,
   ...target
-}: ScopeTarget & { forceAccountSelect: boolean }) {
+}: ScopeTarget & { forceAccountSelect: boolean; clientOptions: ClientChoiceOptions | null }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
-  const modal = useUrlModal(CONNECT_SCOPES_PARAM);
+  const modal = useUrlModal(CONNECT_SCOPES_PARAM, CONNECT_SCOPES_COMPANIONS);
   const { openPopup } = useHostedConnectPopup();
+  const [pickedClient, setPickedClient] = useState<string | null>(null);
+  const { request, set, pending } = useRequestedConnection(target);
+  const decline = useDeclineConnectionRequest();
   const formId = `connect-scopes-${target.authKey}`;
 
   if (modal.value !== target.authKey) return null;
+  const options = toolOptions(target);
+  const selectedClient = clientOptions ? selectedClientChoice(clientOptions, pickedClient) : "";
+  const close = () => {
+    setPickedClient(null);
+    modal.close();
+  };
 
   return (
     <Modal
-      onClose={modal.close}
+      className={options.length > 0 ? "sm:max-w-3xl" : undefined}
+      onClose={close}
+      preventClose={decline.isPending}
       title={t("integration.auth.scopeChoice.title")}
       actions={
         <>
-          <Button variant="outline" type="button" onClick={modal.close}>
+          {request && (
+            <PendingButton
+              variant="outline"
+              type="button"
+              pending={decline.isPending}
+              data-testid={`${formId}-decline`}
+              onClick={() =>
+                decline.mutate({ params: { path: { id: request.id } } }, { onSuccess: close })
+              }
+            >
+              {t("integration.connectionRequests.decline")}
+            </PendingButton>
+          )}
+          <Button variant="outline" type="button" onClick={close} disabled={decline.isPending}>
             {t("common:btn.cancel")}
           </Button>
-          <Button type="submit" form={formId} data-testid={`${formId}-submit`}>
+          <Button
+            type="submit"
+            form={formId}
+            disabled={pending || decline.isPending}
+            data-testid={`${formId}-submit`}
+          >
             {t("agents:detail.integrationConnect")}
           </Button>
         </>
       }
     >
-      <ConnectScopesForm
-        formId={formId}
-        onSubmit={(ticked) => {
-          modal.close();
-          // Called from a submit, so the popup opens inside the user gesture.
-          void openPopup(connectPopupInput(target, ticked, forceAccountSelect));
-        }}
-        {...target}
-      />
+      {pending ? (
+        <TextSkeleton lines={4} />
+      ) : (
+        <>
+          {request && <ConnectionRequestNotice request={request} className="mb-4" />}
+          {clientOptions && (
+            <div className="mb-4">
+              <OAuthClientChoiceField
+                options={clientOptions}
+                selected={selectedClient}
+                onChange={setPickedClient}
+              />
+            </div>
+          )}
+          <ConnectScopesForm
+            formId={formId}
+            options={options}
+            initial={request && initialSelectionForRequest(target, set)}
+            onSubmit={(ticked) => {
+              const clientRef =
+                clientOptions && clientChoiceRef(selectedClient, clientOptions.defaultRef);
+              close();
+              // Called from a submit, so the popup opens inside the user gesture.
+              void openPopup({
+                ...connectPopupInput(target, ticked, forceAccountSelect),
+                ...(clientRef ? { clientRef } : {}),
+              });
+            }}
+            {...target}
+          />
+        </>
+      )}
     </Modal>
   );
 }
 
 export function ConnectScopesForm({
   formId,
+  options,
+  initial,
   onSubmit,
   ...target
-}: ScopeTarget & { formId: string; onSubmit: (ticked: string[]) => void }) {
-  const { t } = useTranslation("settings");
-  const [ticked, setTicked] = useState<string[]>([]);
-  const { choice } = target;
-  const toggle = (value: string) => setTicked((prev) => toggleValue(prev, value));
+}: ScopeTarget & {
+  formId: string;
+  /** `toolOptions(target)`, computed once by the caller. */
+  options: ToolOption[];
+  /** What the form opens on; the default connection when absent. */
+  initial?: ScopeSelection;
+  onSubmit: (ticked: string[]) => void;
+}) {
+  const [selection, setSelection] = useState(() => initial ?? initialSelection(target));
 
   return (
     <form
       id={formId}
-      className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault();
-        onSubmit(ticked);
+        onSubmit(tickedScopes(selection));
       }}
     >
-      <p className="text-muted-foreground text-xs">{t("integration.auth.scopeChoice.help")}</p>
-      <AgentQuickFill
-        {...target}
-        ticked={ticked}
-        onAdd={(scopes) =>
-          setTicked((prev) => [...prev, ...scopes.filter((s) => !prev.includes(s))])
-        }
+      <ScopeComposer
+        mode="connect"
+        formId={formId}
+        target={target}
+        options={options}
+        selection={selection}
+        onSelectionChange={setSelection}
       />
-      {choice.baseline.length > 0 && (
-        <p className="text-xs" data-testid={`${formId}-baseline`}>
-          {t("integration.auth.scopeChoice.baseline", {
-            scopes: scopeLabels(target.manifest, target.authKey, choice.baseline).join(", "),
-          })}
-        </p>
-      )}
-      <fieldset className="flex min-w-0 flex-col gap-2">
-        <legend className="mb-2 text-xs font-medium">
-          {t("integration.auth.scopeChoice.extra")}
-        </legend>
-        {choice.selectable.map((entry) => {
-          const id = `${formId}-${entry.value}`;
-          return (
-            <CheckboxField
-              key={entry.value}
-              id={id}
-              label={<span title={entry.value}>{entry.label}</span>}
-              description={entry.description}
-              checked={ticked.includes(entry.value)}
-              onCheckedChange={() => toggle(entry.value)}
-              data-testid={id}
-            />
-          );
-        })}
-        {ticked.length === 0 && (
-          <p className="text-muted-foreground text-xs" data-testid={`${formId}-defaults-only`}>
-            {t("integration.auth.scopeChoice.defaultsOnly")}
-          </p>
-        )}
-      </fieldset>
     </form>
   );
 }

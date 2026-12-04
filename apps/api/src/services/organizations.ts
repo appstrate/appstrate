@@ -27,6 +27,8 @@ import {
   spaces,
   spaceMembers,
   integrationConnections,
+  connectionRequests,
+  connectionRequestRecipients,
   type ScheduleDisabledReason,
 } from "@appstrate/db/schema";
 import {
@@ -36,6 +38,7 @@ import {
   inArray,
   isNull,
   notInArray,
+  notExists,
   count,
   countDistinct,
   sql,
@@ -630,6 +633,33 @@ async function removeMemberInTx(
         eq(runReads.recipientId, userId),
       ),
     );
+
+  // Recipient rows cascade from the user, not the membership; a request nobody is left to answer goes.
+  await tx
+    .delete(connectionRequestRecipients)
+    .where(
+      and(
+        eq(connectionRequestRecipients.userId, userId),
+        inArray(
+          connectionRequestRecipients.requestId,
+          tx
+            .select({ id: connectionRequests.id })
+            .from(connectionRequests)
+            .where(eq(connectionRequests.orgId, orgId)),
+        ),
+      ),
+    );
+  await tx.delete(connectionRequests).where(
+    and(
+      eq(connectionRequests.orgId, orgId),
+      notExists(
+        tx
+          .select({ one: sql`1` })
+          .from(connectionRequestRecipients)
+          .where(eq(connectionRequestRecipients.requestId, connectionRequests.id)),
+      ),
+    ),
+  );
 
   // A personal model credential is the member's own money and serves only them: it
   // goes with the membership. Organization credentials stay (they are not owned by anyone).

@@ -25,7 +25,7 @@ export const modelProviderCredentialsPaths = {
           name: "fields",
           in: "query",
           description:
-            "Comma-separated allowlist of fields to return per provider (`providerId` is always included). Allowed: providerId, displayName, iconUrl, description, docsUrl, apiShape, defaultBaseUrl, baseUrlOverridable, authMode, featured, live_model_search, models. An unknown field is a 400.",
+            "Comma-separated allowlist of fields to return per provider (`providerId` is always included). Allowed: providerId, displayName, iconUrl, description, docsUrl, apiShape, defaultBaseUrl, baseUrlOverridable, authMode, config_provider_id, featured, live_model_search, models. An unknown field is a 400.",
           schema: { type: "string" },
         },
       ],
@@ -54,7 +54,7 @@ export const modelProviderCredentialsPaths = {
                       // `maxTokens`, `cacheRead`, `cacheWrite`, `tiers`,
                       // `inputTokensAbove`) are the 4e carve-out names of
                       // `docs/CASING_CONVENTIONS.md`, camelCase on the wire; any
-                      // other field (`live_model_search`) is snake_case.
+                      // other field (`config_provider_id`, `live_model_search`) is snake_case.
                       required: ["providerId"],
                       properties: {
                         providerId: { type: "string" },
@@ -75,6 +75,11 @@ export const modelProviderCredentialsPaths = {
                         defaultBaseUrl: { type: "string" },
                         baseUrlOverridable: { type: "boolean" },
                         authMode: { type: "string", enum: ["api_key", "oauth2"] },
+                        config_provider_id: {
+                          type: "string",
+                          description:
+                            "The provider a configuration of this entry's family is stored under (`provider_id` of `POST /api/model-configs`): the entry itself, or its family's provider when it is a way to connect that family (`claude-code` → `anthropic`).",
+                        },
                         featured: {
                           type: "boolean",
                           description:

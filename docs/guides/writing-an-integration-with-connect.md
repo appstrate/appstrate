@@ -211,7 +211,7 @@ a fully-manual configuration MUST be supported.
     "code_challenge_methods_supported": ["S256"],
     "resource": "https://api.example.com",               // RFC 8707 — NOT 'audience'
     "authorization_params": { "access_type": "offline", "prompt": "consent" },
-    "default_scopes": ["read"],
+    "required_scopes": ["read"],
     "scope_catalog": [
       { "value": "read",  "label": "Read access" },
       { "value": "write", "label": "Write access" },
@@ -379,9 +379,13 @@ An agent that declares `dependencies.integrations["@me/svc"].scopes: ["read"]` a
 connection granted only `["admin"]` is treated as satisfying the requirement — `admin`
 implies `read`. Useful when an IdP exposes umbrella scopes that subsume finer ones.
 
-An agent requires its own `scopes ∪ tools_policy[t].required_scopes` over its
-selected tools (the auth's `default_scopes` under `tools: "*"`). A new connection
-requests that set plus `default_scopes`. An existing connection is never widened
+The scopes of a connection are the auth's `required_scopes` ∪ the scopes of the
+selected tools (`tools_policy[t].required_scopes[authKey]`, `api_call` included)
+∪ the agent's own `scopes`. The selection counts however it is written: a list,
+the `default_tools` an agent inherits, or `tools: "*"` (every `tools_policy`
+entry). A new connection whose kickoff sends no `scopes` gets `required_scopes` ∪ the
+scopes of the integration's `default_tools`; a reconnect keeps what the
+connection already holds. An existing connection is never widened
 on its own when an agent asks for more: the run answers `insufficient_scopes`, and
 the remedy is a new connection (below).
 
@@ -391,11 +395,16 @@ An integration (Gmail, GitHub, …) is the generic connector. A **connection**
 is one consent to it: one account, with its own granted scopes. An integration
 holds as many connections as you need.
 
-- Every connection of an auth gets its `default_scopes`: the identity, refresh
-  and least-capability baseline. The scopes you request widen it.
-- Manifest authors: keep `default_scopes` to identity, refresh and the
-  least-privileged capability, because every connection requests it. Declare
-  write scopes in `scope_catalog` and let the agents that need them ask.
+- Every connection of an auth gets its `required_scopes`: the identity and
+  refresh baseline. The scopes of the selected tools and the agent's `scopes`
+  widen it.
+- Manifest authors: keep `required_scopes` to identity (`openid`, `email`) and
+  refresh (`offline_access`) scopes, because every connection requests it.
+  Declare capability scopes in `scope_catalog` and on the tools that need them
+  (`tools_policy.<tool>.required_scopes.<authKey>`, and
+  `tools_policy.api_call.required_scopes.<authKey>` for `api_call`; a multi-auth
+  integration names the tool `api_call__<authKey>`), and let the agents that
+  need them select those tools.
 - An agent declares what it needs, through the tools it selects or
   `integrations_configuration.<id>.scopes`. Pick a connection whose granted
   scopes cover them, or create one with exactly those scopes.
@@ -933,8 +942,9 @@ OPTIONAL tool selection an agent inherits when it declares the integration witho
   neither marks it `required` nor selects a scope, the dependency is inert and the run
   starts without the integration.
 - A declared default is what an agent that chooses nothing can call. List what such an
-  agent should have, and keep each tool within the auth's `default_scopes`: a
-  connection made with those scopes cannot serve a default tool that requires more.
+  agent should have, and declare each tool's scopes in `tools_policy`: a new connection
+  whose kickoff sends no `scopes` requests the auth's `required_scopes` plus the scopes of the
+  default tools, so it can serve every default tool.
 - An entry the platform judges unexposed is refused when the manifest is written
   (`400 validation_failed`, carrying an `invalid_manifest` error on
   `manifest.default_tools`): for every source, a name `hidden_tools` lists, a
@@ -1211,12 +1221,12 @@ server is then `https://host/prefix`, which does not have the origin of the rend
 A server offering neither (or only CIMD, to an instance on localhost) cannot be connected: an admin cannot
 register a client by hand for an auth whose server each connection names. Declare
 `token_endpoint_auth_method: "none"` and the scopes the server expects in
-`default_scopes`.
+`required_scopes`.
 
 ### Examples
 
 GitLab — one OAuth auth, gitlab.com by default, any self-managed instance by URL
-(`scripts/system-packages/integration-gitlab-mcp-1.0.1/manifest.json`):
+(`scripts/system-packages/integration-gitlab-mcp-1.0.2/manifest.json`):
 
 ```jsonc
 "source": {
@@ -1238,7 +1248,7 @@ GitLab — one OAuth auth, gitlab.com by default, any self-managed instance by U
     "issuer": "{$variable.base_url}",                // the instance, path prefix included
     "token_endpoint_auth_method": "none",
     "code_challenge_methods_supported": ["S256"],
-    "default_scopes": ["mcp"],
+    "required_scopes": ["mcp"],
     "authorized_uris": ["{$variable.base_url}/api/v4/**"],
     "delivery": {
       "http": { "in": "header", "name": "Authorization", "prefix": "Bearer ", "value": "{$credential.access_token}" }
@@ -1362,7 +1372,7 @@ rejects it.
 ## What changed since 1.x
 
 - Field names are **snake_case** (`authorization_endpoint`, `token_endpoint`,
-  `scope_catalog`, `default_scopes`, `authorized_uris`, `allow_all_uris`, …) — the
+  `scope_catalog`, `required_scopes`, `authorized_uris`, `allow_all_uris`, …) — the
   1.x camelCase forms (`authorizationUrl`, `tokenUrl`, `availableScopes`,
   `authorizedUris`) are gone.
 - Discovery-first OAuth2 via `issuer` + RFC 8414 / OIDC well-known probing; manual

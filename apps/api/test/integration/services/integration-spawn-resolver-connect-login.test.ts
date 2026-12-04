@@ -236,8 +236,7 @@ describe("resolveIntegrationSpawns — connect.tool run-start", () => {
   it('wildcard tools = "*" still hides the connect-login tool via hiddenTools', async () => {
     await truncateAll();
     ctx = await createTestContext({ orgSlug: "orga" });
-    // Wildcard requires `allow_undeclared_tools: true` AND at least one auth
-    // with non-empty `default_scopes` (enforced by core schema superRefine).
+    // Wildcard requires `allow_undeclared_tools: true`.
     const manifest = localIntegrationManifest({
       name: INTEG,
       version: "0.1.0",
@@ -248,9 +247,6 @@ describe("resolveIntegrationSpawns — connect.tool run-start", () => {
           authorizedUris: ["https://saas.example.com/**"],
           credentialFields: ["identifiant", "mot_de_passe"],
           delivery: httpHeaderDelivery({ name: "Cookie", field: "JSESSIONID" }),
-          // `default_scopes` is informational for a custom auth (no consent
-          // step) but satisfies the schema gate for `allow_undeclared_tools`.
-          defaultScopes: ["session:read"],
           connect: connectToolBlock({
             tool: "login",
             runAt: "run-start",

@@ -367,14 +367,14 @@ const LIST_VIEW_OF: Partial<Record<RoutePath, string>> = {
  * their bar: `views` (the cards-or-table switch).
  */
 const LIST_PAGE: Partial<
-  Record<RoutePath, { titleKey: string; actions: boolean; views?: boolean }>
+  Record<RoutePath, { titleKey: string; deeds: 0 | 1 | 2; views?: boolean }>
 > = {
-  "/agents": { titleKey: "common:nav.agents", actions: true, views: true },
-  "/skills": { titleKey: "settings:packages.type.skills", actions: true, views: true },
-  "/integrations": { titleKey: "settings:integrations.title", actions: true, views: true },
-  "/schedules": { titleKey: "common:nav.schedules", actions: true },
-  "/runs": { titleKey: "agents:runs.title", actions: true },
-  "/files": { titleKey: "common:nav.files", actions: false, views: true },
+  "/agents": { titleKey: "common:nav.agents", deeds: 2, views: true },
+  "/skills": { titleKey: "settings:packages.type.skills", deeds: 2, views: true },
+  "/integrations": { titleKey: "settings:integrations.title", deeds: 2, views: true },
+  "/schedules": { titleKey: "common:nav.schedules", deeds: 1 },
+  "/runs": { titleKey: "agents:runs.title", deeds: 1 },
+  "/files": { titleKey: "common:nav.files", deeds: 0, views: true },
 };
 
 /** The settings pages that are a table, not rows of fields; the value says what leads the table. */
@@ -415,7 +415,7 @@ function skeletonOf(path: RoutePath): ReactNode {
     <ListPageSkeleton
       list={LIST_VIEW_OF[path]}
       titleKey={page?.titleKey}
-      actions={page?.actions}
+      deeds={page?.deeds}
       views={page?.views}
     />
   );

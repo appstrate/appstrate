@@ -173,11 +173,12 @@ describe("Settings › Models, for a member who may only read models", () => {
     expect(credentialFlags.filter((enabled) => enabled !== false)).toEqual([]);
   });
 
-  it("reads the default model as text, with no picker and no Actions menu", () => {
+  it("reads the default model as text, with no picker and no page deed", () => {
     expect(html).toContain(settingsFr["modelConfigs.default.label"]);
     expect(html).toContain(SONNET.label);
     expect(html).not.toContain('role="combobox"');
     expect(html).not.toContain("data-page-actions-trigger");
+    expect(html).not.toContain('data-page-action="add-model-config"');
   });
 
   it("lists every configuration with its state, and the instance's models last", () => {
@@ -208,9 +209,9 @@ describe("Settings › Models, for an administrator", () => {
     expect(credentialFlags.every((enabled) => enabled === true)).toBe(true);
   });
 
-  it("chooses the default in a picker, and adds a configuration from the Actions menu", () => {
+  it("chooses the default in a picker, and adds a configuration from the page's button", () => {
     expect(html).toContain('role="combobox"');
-    expect(html).toContain("data-page-actions-trigger");
+    expect(html).toContain('data-page-action="add-model-config"');
   });
 
   it("says under the default picker when the default is no longer served, and not when it is", () => {
@@ -463,10 +464,13 @@ describe("A configuration row, open", () => {
         connections={{ org, personal }}
         orgConnectionCount={org.length}
         can={{ writeModels: true, deleteModels: true }}
-        choices={connectChoices(config, [ANTHROPIC], { org: true, personal: false }, [])}
         open
         onOpenChange={noop}
-        onConnect={noop}
+        onConnect={
+          connectChoices(config, [ANTHROPIC], { org: true, personal: false }, []).length > 0
+            ? noop
+            : undefined
+        }
         onChooseModels={noop}
         onOpenModel={noop}
         onRename={async () => {}}

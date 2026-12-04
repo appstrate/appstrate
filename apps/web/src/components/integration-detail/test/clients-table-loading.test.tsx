@@ -3,8 +3,9 @@
 /**
  * While the clients load the list is empty only because nothing has answered:
  * the manual-register toggle (shown for an auto-provisioned auth with no client)
- * must wait, and the « client utilisé » line holds its place as a skeleton so
- * the table is not pushed down when it lands.
+ * must wait, and the default-client fields hold their place as a skeleton so
+ * the table is not pushed down when they land. An auto-provisioned auth has no
+ * default to choose: nothing waits for one.
  */
 
 import { describe, expect, it, spyOn } from "bun:test";
@@ -30,7 +31,13 @@ const SPACE_ID = "spc_c";
 const PACKAGE = "@acme/gmail";
 const HEADER = { "X-Org-Id": ORG_ID, "X-Space-Id": SPACE_ID };
 
-function table({ loaded }: { loaded: boolean }): string {
+function table({
+  loaded,
+  autoProvisioned = true,
+}: {
+  loaded: boolean;
+  autoProvisioned?: boolean;
+}): string {
   const qc = new QueryClient();
   const org: components["schemas"]["Organization"] = {
     id: ORG_ID,
@@ -58,7 +65,7 @@ function table({ loaded }: { loaded: boolean }): string {
       $api.queryOptions("get", "/api/integrations/{packageId}/auths/{authKey}/clients", {
         params: { path: { packageId: PACKAGE, authKey: "primary" }, header: HEADER },
       }).queryKey,
-      { object: "list", hasMore: false, data: [] },
+      { object: "list", hasMore: false, default: null, org_default_ref: null, data: [] },
     );
   const orgSpy = spyOn(orgStore, "getInitialState").mockReturnValue({
     ...orgStore.getInitialState(),
@@ -69,9 +76,17 @@ function table({ loaded }: { loaded: boolean }): string {
     id: SPACE_ID,
   });
   try {
-    return render(<ClientsTable packageId={PACKAGE} authKey="primary" autoProvisioned />, {
-      queryClient: qc,
-    });
+    return render(
+      <ClientsTable
+        packageId={PACKAGE}
+        authKey="primary"
+        autoProvisioned={autoProvisioned}
+        systemClients={[]}
+      />,
+      {
+        queryClient: qc,
+      },
+    );
   } finally {
     orgSpy.mockRestore();
     spaceSpy.mockRestore();
@@ -79,10 +94,16 @@ function table({ loaded }: { loaded: boolean }): string {
 }
 
 describe("ClientsTable while its clients load", () => {
-  it("holds the manual-register toggle back and reserves the in-use line", () => {
+  it("holds the manual-register toggle back and reserves no default field", () => {
     const html = table({ loaded: false });
     expect(html).not.toContain("oauth-client-manual-toggle-primary");
-    expect(html).toContain("animate-pulse");
+    expect(html).not.toContain("oauth-client-defaults-loading-primary");
+  });
+
+  it("CONTROL: reserves the space's default field on an auth an admin registers clients for", () => {
+    expect(table({ loaded: false, autoProvisioned: false })).toContain(
+      "oauth-client-defaults-loading-primary",
+    );
   });
 
   it("offers the manual toggle once an empty list has answered", () => {

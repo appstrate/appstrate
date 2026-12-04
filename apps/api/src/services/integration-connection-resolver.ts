@@ -46,12 +46,12 @@ import {
 import {
   displayAccountId,
   resolveEffectiveToolSelection,
-  resolveScopeToolSelection,
   expandScopesGranted,
   missingScopesForConnection,
   partitionScopesByAuthCatalog,
   scopesNotCovered,
   requiredScopesForAgent,
+  authRequiredScopes,
   manifestAuthKeySet,
   manifestHasRequiredAuth,
   isUnauthenticatedIntegration,
@@ -114,10 +114,7 @@ export interface IntegrationRequirement {
   manifest: IntegrationManifest;
   /** The EFFECTIVE selection (below) is non-empty or `"*"` — what the spawn resolver starts. */
   hasSelectedTools: boolean;
-  /**
-   * What scopes are inferred from: `"*"` (written or inherited) → the auth's `default_scopes`,
-   * else the agent's own array.
-   */
+  /** What scopes are inferred from: the effective selection, `[]` when there is none. */
   agentTools: readonly string[] | "*";
   /** The agent's explicit oauth scopes — the only scope signal of an apiCall integration. */
   agentScopes: readonly string[];
@@ -601,8 +598,8 @@ type ScopedRow = Pick<ConnectionRow, "authKey" | "scopesGranted" | "needsReconne
 /**
  * `rows` least privilege first, each with its fit and the scopes the selection misses on it.
  * Ordered by fit (`CONNECTION_SCOPE_FITS`), then what the agent misses, what the row grants
- * beyond the agent's scopes and `default_scopes`, what the defaults miss, breadth, then health:
- * a narrow row (dead, or short of a newer default) stays ahead of a broader one. Ties keep
+ * beyond the agent's scopes and the auth's `required_scopes`, what it misses of those, breadth,
+ * then health: a narrow row (dead, or short of a newer required scope) stays ahead of a broader one. Ties keep
  * the given order. Breadth counts catalog scopes only (IdP echoes aside), `implies` expanded:
  * an umbrella is never narrower.
  */
@@ -614,10 +611,10 @@ export function rankByLeastPrivilege<T extends ScopedRow>(
   const standings = rows.map((row) => {
     const { authKey } = row;
     const auth = manifest.auths?.[authKey];
-    const defaults = auth?.default_scopes ?? [];
+    const always = authRequiredScopes(manifest, authKey);
     const allowed = new Set(
       expandScopesGranted(
-        [...oauthScopesForAuth(selection, authKey), ...defaults],
+        [...oauthScopesForAuth(selection, authKey), ...always],
         manifest,
         authKey,
       ),
@@ -641,7 +638,7 @@ export function rankByLeastPrivilege<T extends ScopedRow>(
       CONNECTION_SCOPE_FITS.indexOf(scopeFit),
       missingScopes.length,
       excess,
-      scopesNotCovered(defaults, row.scopesGranted, manifest, authKey).length,
+      scopesNotCovered(always, row.scopesGranted, manifest, authKey).length,
       declared.length,
       Number(row.needsReconnection),
     ];
@@ -758,8 +755,11 @@ type ConnectTargetArgs = Pick<ResolveOneArgs, "manifest" | "auth" | "agentTools"
 function connectTarget(args: ConnectTargetArgs): { authKey?: string; requiredScopes?: string[] } {
   const authKey = connectTargetAuthKey(args);
   if (authKey === null) return {};
-  const requiredScopes = oauthScopesForAuth(args, authKey);
-  return requiredScopes.length > 0 ? { authKey, requiredScopes } : { authKey };
+  // An oauth2 auth always names its scopes, `[]` included: a kickoff sent none requests the
+  // integration's default connection instead.
+  return args.manifest.auths?.[authKey]?.type === "oauth2"
+    ? { authKey, requiredScopes: oauthScopesForAuth(args, authKey) }
+    : { authKey };
 }
 
 /** The rows a requirement may bind or offer — the 409's candidates and the picker's alike. */
@@ -902,7 +902,7 @@ function checkHealth(
       ...(!identified && { remedy: connectionRemedy(source, false) }),
       // Identifies the failing binding. Forward the id to reconnect only for a verifiable account.
       connectionId: conn.id,
-      // No `requiredScopes`: the reconnect re-consents what the row holds plus `default_scopes`,
+      // No `requiredScopes`: the reconnect re-consents what the row holds plus the auth's `required_scopes`,
       // adding no agent's scopes; a row still short afterwards answers `insufficient_scopes`.
       ...(authKey !== null ? { authKey } : {}),
       ownedByActor,
@@ -1178,9 +1178,7 @@ export function translateResolutionError(e: ResolutionItem): ResolutionFieldErro
     ...(connectFlowCodes.has(e.code)
       ? {
           ...(e.authKey ? { auth_key: e.authKey } : {}),
-          ...(e.requiredScopes && e.requiredScopes.length > 0
-            ? { required_scopes: e.requiredScopes }
-            : {}),
+          ...(e.requiredScopes ? { required_scopes: e.requiredScopes } : {}),
         }
       : {}),
     ...(e.code === "insufficient_scopes"
@@ -1260,9 +1258,7 @@ export function requirementOf(
     hasSelectedTools,
     hasMandatoryAuth: manifestHasRequiredAuth(manifest),
     required: entry.required === true,
-    // Not the effective selection: tool names inherited from `default_tools` contribute no
-    // scope, as they would fail `insufficient_scopes` on connections that work.
-    agentTools: resolveScopeToolSelection(entry.tools, manifest),
+    agentTools: effectiveTools ?? [],
     agentScopes: entry.scopes ?? [],
     ...(effectiveTools !== undefined ? { effectiveTools } : {}),
     ...(entry.auth_key !== undefined ? { requiredAuthKey: entry.auth_key } : {}),

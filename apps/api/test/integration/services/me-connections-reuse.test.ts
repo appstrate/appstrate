@@ -106,7 +106,6 @@ describe("listMeConnections — reused_by_agents", () => {
       authKey: AUTH,
       clientId: `manual-${spaceId}`,
       clientSecretEncrypted: "x",
-      isDefault: true,
       autoProvisioned: false,
     });
   }

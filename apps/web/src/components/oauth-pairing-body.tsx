@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { RefreshCw } from "lucide-react";
 import { toastError } from "../lib/mutation-error";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
@@ -157,7 +157,13 @@ function PairingBody({
             />
           </div>
           <ul className="text-muted-foreground flex list-disc flex-col gap-1 pl-4 text-xs">
-            <li>{t("credentials.oauth.cliStepNode")}</li>
+            <li>
+              <Trans
+                t={t}
+                i18nKey="credentials.oauth.cliStepNode"
+                components={{ code: <code className="text-foreground font-mono" /> }}
+              />
+            </li>
             <li>{t("credentials.oauth.cliStepBrowser")}</li>
             <li>{t("credentials.oauth.cliStepKeepOpen")}</li>
           </ul>

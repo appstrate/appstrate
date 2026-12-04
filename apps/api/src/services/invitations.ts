@@ -4,11 +4,13 @@ import { db } from "@appstrate/db/client";
 import { orgInvitations, organizations, user, profiles } from "@appstrate/db/schema";
 import type { SpaceAssignment } from "@appstrate/core/permissions";
 import type { AssignableOrgRole } from "@appstrate/shared-types";
-import { eq, and, lt, lte, gt, desc } from "drizzle-orm";
+import { eq, and, or, lt, lte, gt, desc, notExists, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { getEnv } from "@appstrate/env";
 import { getAppConfig } from "../lib/app-config.ts";
 import { sendEmail } from "./email.ts";
 import { isUniqueViolation, scopedWhere, type DbOrTx } from "../lib/db-helpers.ts";
+import { ApiError, gone } from "../lib/errors.ts";
 
 function generateToken(): string {
   return crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "");
@@ -118,13 +120,44 @@ export async function createInvitation({
       email: normalizedEmail,
       inviteUrl,
       orgName,
-      inviterName,
+      inviterName: inviterName ?? "Un membre",
       role,
       locale: "fr",
     });
   }
 
   return invitation;
+}
+
+type Invitation = typeof orgInvitations.$inferSelect;
+
+export function assertInvitationExists(
+  invitation: Invitation | null,
+): asserts invitation is Invitation {
+  if (!invitation) {
+    throw new ApiError({
+      status: 404,
+      code: "invitation_not_found",
+      title: "Not Found",
+      detail: "Invitation not found",
+    });
+  }
+}
+
+/** Every door that reads an invitation by its token refuses one that is no longer pending, by why. */
+export function assertInvitationUsable(invitation: Pick<Invitation, "status" | "expiresAt">): void {
+  if (invitation.status === "accepted") {
+    throw gone("invitation_accepted", "Invitation already accepted");
+  }
+  if (invitation.status === "cancelled") {
+    throw gone("invitation_cancelled", "Invitation cancelled");
+  }
+  if (invitation.status === "declined") {
+    throw gone("invitation_declined", "Invitation declined");
+  }
+  if (invitation.status === "expired" || invitation.expiresAt < new Date()) {
+    throw gone("invitation_expired", "Invitation expired");
+  }
 }
 
 export async function getInvitationByToken(token: string) {
@@ -152,12 +185,88 @@ export async function getPendingInvitation(invitationId: string, orgId: string) 
   return row ?? null;
 }
 
+/**
+ * The invitations an inviter follows, newest first: every pending one, and every declined one
+ * until the date it would have expired or until a later invitation to the same address, which
+ * answers it (`createInvitation` refuses only a pending pair, so a declined address is invited
+ * again like a new one).
+ */
 export async function getOrgInvitations(orgId: string) {
+  const later = alias(orgInvitations, "later");
   return db
     .select()
     .from(orgInvitations)
-    .where(scopedWhere(orgInvitations, { orgId, extra: [eq(orgInvitations.status, "pending")] }))
+    .where(
+      scopedWhere(orgInvitations, {
+        orgId,
+        extra: [
+          or(
+            eq(orgInvitations.status, "pending"),
+            and(
+              eq(orgInvitations.status, "declined"),
+              gt(orgInvitations.expiresAt, new Date()),
+              notExists(
+                db
+                  .select({ id: later.id })
+                  .from(later)
+                  .where(
+                    and(
+                      eq(later.orgId, orgInvitations.orgId),
+                      eq(later.email, orgInvitations.email),
+                      gt(later.createdAt, orgInvitations.createdAt),
+                    ),
+                  ),
+              ),
+            ),
+          ),
+        ],
+      }),
+    )
     .orderBy(desc(orgInvitations.createdAt));
+}
+
+/**
+ * The pending, unexpired invitations addressed to `userId`'s email, newest
+ * first — and none unless that address is VERIFIED. An invitation link proves
+ * its bearer reads the invited mailbox; here there is no link, so verification
+ * is the only such proof. It crosses organizations by design: the caller is a
+ * member of none of them yet. `token` is the handle `POST /invite/:token/accept`
+ * takes, the one door that joins.
+ */
+export async function listPendingInvitationsForUser(userId: string) {
+  const inviter = alias(user, "inviter");
+  const rows = await db
+    .select({
+      token: orgInvitations.token,
+      role: orgInvitations.role,
+      org: {
+        id: organizations.id,
+        name: organizations.name,
+        icon: organizations.icon,
+        color: organizations.color,
+      },
+      displayName: profiles.displayName,
+      name: inviter.name,
+    })
+    .from(orgInvitations)
+    .innerJoin(
+      user,
+      and(
+        eq(user.id, userId),
+        eq(user.emailVerified, true),
+        // `createInvitation` stores the address lower-cased and trimmed.
+        eq(sql`lower(${user.email})`, orgInvitations.email),
+      ),
+    )
+    .innerJoin(organizations, eq(organizations.id, orgInvitations.orgId))
+    .leftJoin(inviter, eq(inviter.id, orgInvitations.invitedBy))
+    .leftJoin(profiles, eq(profiles.id, inviter.id))
+    .where(and(eq(orgInvitations.status, "pending"), gt(orgInvitations.expiresAt, new Date())))
+    .orderBy(desc(orgInvitations.createdAt));
+  return rows.map(({ displayName, name, ...invitation }) => ({
+    ...invitation,
+    inviterName: inviterNameOf({ displayName, name }),
+  }));
 }
 
 /**
@@ -194,6 +303,60 @@ export async function markInvitationAccepted(invitationId: string, tx: DbOrTx = 
     )
     .returning();
   return claimed ?? null;
+}
+
+/**
+ * The invitee turns a pending invitation down: `pending → declined`, a terminal state its inviter
+ * sees in the organization's invitations. The rule is the listing's (`listPendingInvitationsForUser`):
+ * the caller's account holds the invited address, verified, since no link proves the mailbox here.
+ * An invitation no longer pending is refused by why, as accepting it is. The flip is one conditional
+ * UPDATE, so a decline racing an accept, a cancel or another decline lets exactly one through; the
+ * loser is answered from the row as it now stands.
+ */
+export async function declineInvitation(token: string, userId: string): Promise<Invitation> {
+  const invitation = await getInvitationByToken(token);
+  assertInvitationExists(invitation);
+  assertInvitationUsable(invitation);
+
+  const [account] = await db
+    .select({ email: user.email, emailVerified: user.emailVerified })
+    .from(user)
+    .where(eq(user.id, userId))
+    .limit(1);
+  if (!account?.emailVerified) {
+    throw new ApiError({
+      status: 403,
+      code: "email_not_verified",
+      title: "Email not verified",
+      detail: "Verify this account's email address to answer the invitations sent to it",
+    });
+  }
+  if (account.email.toLowerCase() !== invitation.email.toLowerCase()) {
+    throw new ApiError({
+      status: 403,
+      code: "email_mismatch",
+      title: "Email mismatch",
+      detail: `This invitation is for ${invitation.email}`,
+    });
+  }
+
+  const [declined] = await db
+    .update(orgInvitations)
+    .set({ status: "declined" })
+    .where(
+      and(
+        eq(orgInvitations.id, invitation.id),
+        eq(orgInvitations.status, "pending"),
+        gt(orgInvitations.expiresAt, new Date()),
+      ),
+    )
+    .returning();
+  if (declined) return declined;
+
+  const current = await getInvitationByToken(token);
+  assertInvitationExists(current);
+  assertInvitationUsable(current);
+  throw new Error("Invitation still pending after its decline matched no row");
 }
 
 export async function cancelInvitation(invitationId: string, orgId: string) {
@@ -233,14 +396,20 @@ export async function getOrgName(orgId: string): Promise<string> {
   return row?.name ?? "Organisation";
 }
 
-export async function getInviterName(userId: string): Promise<string> {
+/** The name an inviter is shown under: their display name, else their account's. */
+function inviterNameOf(row?: { displayName: string | null; name: string | null }): string | null {
+  return row?.displayName || row?.name || null;
+}
+
+/** Null once the inviter's account is gone (`invited_by` is SET NULL): each caller words that. */
+export async function getInviterName(userId: string): Promise<string | null> {
   const [row] = await db
     .select({ displayName: profiles.displayName, name: user.name })
     .from(user)
     .leftJoin(profiles, eq(profiles.id, user.id))
     .where(eq(user.id, userId))
     .limit(1);
-  return row?.displayName || row?.name || "Un membre";
+  return inviterNameOf(row);
 }
 
 export async function expireOldInvitations() {

@@ -46,7 +46,7 @@ const integrationManifest = localIntegrationManifest({
       type: "oauth2",
       authorizationEndpoint: "https://idp.example.com/authorize",
       tokenEndpoint: "https://idp.example.com/token",
-      defaultScopes: [],
+      requiredScopes: [],
     },
   },
   tools_policy: { search: {} },
@@ -125,7 +125,6 @@ describe("org-scope connections across spaces", () => {
       authKey: AUTH,
       clientId: "byo-app",
       clientSecretEncrypted: "x",
-      isDefault: true,
     });
   }
 

@@ -164,7 +164,7 @@ test("integration scope picks survive keyboard collapse and are saved on the age
         type: "oauth2",
         authorizationEndpoint: "https://oauth.example/authorize",
         tokenEndpoint: "https://oauth.example/token",
-        defaultScopes: ["base"],
+        requiredScopes: ["base"],
         scopeCatalog: [
           { value: "base", label: "Base" },
           { value: "extra", label: "Extra" },

@@ -83,7 +83,7 @@ Then set the rest in the agent's **Settings** tab, in the **AFPS package** group
 
 **Tools**: tick `output` (it is required for an output schema) and, if you like, `log`, which lets the agent report progress in real time.
 
-**Integrations**: add **Gmail (API)** and **Slack (API)**. For each, use **Edit allowed tools** and tick **Generic API call (api_call)**, which lets the agent call the vendor's HTTP API with the credential injected for it. For Slack, also open **Advanced: pin extra scopes** and pin **Send messages** (`chat:write`): the integration's default scopes only read channels and users. Gmail needs nothing extra, because its default scopes already include read access (its consent screen also lists permission to send mail, which this agent never uses). Confirm with **Apply**.
+**Integrations**: add **Gmail (API)** and **Slack (API)**. For each, use **Edit allowed tools** and tick **Generic API call (api_call)**, which lets the agent call the vendor's HTTP API with the credential injected for it. For Slack, also open **Advanced: pin extra scopes** and pin **Send messages** (`chat:write`): `api_call` on Slack only requests the scope to read channels. Gmail needs nothing extra, because `api_call` on Gmail already requests read access (its consent screen also lists permission to send mail, which this agent never uses). Confirm with **Apply**.
 
 </Step>
 
@@ -103,7 +103,7 @@ curl -X POST "http://localhost:3000/api/integrations/@appstrate/gmail/auths/prim
 # → { "connect_url": "https://…", "expiresAt": "…" }
 ```
 
-Repeat for `@appstrate/slack`, this time with `{ "scopes": ["chat:write"] }` so that consent covers posting. Gmail needs no body, since its default scopes already cover reading. The connection belongs to whoever completed the consent, and a run uses the connections of the person (or end-user, or schedule owner) it runs as.
+Repeat for `@appstrate/slack`, this time with `{ "scopes": ["channels:read", "chat:write"] }` so that consent covers posting. A list you send is requested on top of the scopes the Slack auth always requires, in place of the scopes of the integration's default tools, so it names everything the agent's `api_call` needs: `channels:read` is the scope `api_call` declares, `chat:write` is the one for posting. Gmail needs no body, since `api_call` on Gmail already requests read access. The connection belongs to whoever completed the consent, and a run uses the connections of the person (or end-user, or schedule owner) it runs as.
 
 </Step>
 

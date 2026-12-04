@@ -15,7 +15,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test"
 import { eq } from "drizzle-orm";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { seedOAuthClient, seedPackage, seedSpace } from "../../helpers/seed.ts";
 import { integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
 import {
   persistCredentialBundle,
@@ -42,6 +42,8 @@ const AUTH_KEY = "oauth";
 interface AuthServer {
   base: string;
   registrations: number;
+  /** The `scope` of the last registration received. */
+  registeredScope?: string;
   /** The `client_id` of every refresh-token grant received. */
   refreshedBy: string[];
   stop: () => void;
@@ -83,8 +85,9 @@ function startAuthServer(): AuthServer {
         });
       }
       if (req.method === "POST" && url.pathname === "/oauth/register") {
-        const body = (await req.json()) as { redirect_uris: string[] };
+        const body = (await req.json()) as { redirect_uris: string[]; scope?: string };
         handle.registrations++;
+        handle.registeredScope = body.scope;
         return json(
           {
             client_id: `dcr-${++n}`,
@@ -124,7 +127,7 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
     auth = {
       type: "oauth2",
       token_endpoint_auth_method: "none",
-      default_scopes: ["read"],
+      required_scopes: ["read"],
       authorized_uris: [`${as.base}/**`],
       delivery: { http: { in: "header", name: "Authorization", value: "{$credential.token}" } },
     } as unknown as AfpsManifestAuth;
@@ -139,6 +142,7 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
         remote: { url: `${as.base}/mcp`, transport: "streamable-http" },
       },
       auths: { [AUTH_KEY]: auth },
+      tools_policy: { publish: { required_scopes: { [AUTH_KEY]: ["write"] } } },
     } as unknown as IntegrationManifest;
   });
   afterAll(() => {
@@ -199,7 +203,6 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
         clientId,
         clientSecretEncrypted: "",
         tokenEndpointAuthMethod: "none",
-        isDefault: true,
         autoProvisioned: true,
         ...(bound
           ? { issuer: as.base, redirectUri: integrationCallbackUrlFor(as.base) }
@@ -249,6 +252,11 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
         issuer: as.base,
       });
     }
+  });
+
+  it("registers the scopes of the tools beside the required ones", async () => {
+    await connectClientRef(spaceA);
+    expect(as.registeredScope?.split(" ")).toEqual(expect.arrayContaining(["read", "write"]));
   });
 
   it("concurrent connects from two spaces leave one client row", async () => {
@@ -311,17 +319,14 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
     await seedLegacySpaceClient(spaceB.spaceId);
     expect(await usableIds(spaceB.spaceId)).toEqual([conn]);
 
-    await db
-      .update(integrationOauthClients)
-      .set({ isDefault: false })
-      .where(eq(integrationOauthClients.spaceId, spaceB.spaceId));
-    await db.insert(integrationOauthClients).values({
+    // A manual client the space chose as its default.
+    await seedOAuthClient({
       orgId: ctx.orgId,
       spaceId: spaceB.spaceId,
       integrationId: REMOTE,
       authKey: AUTH_KEY,
       clientId: "manual",
-      clientSecretEncrypted: "",
+      clientSecret: null,
       tokenEndpointAuthMethod: "none",
       isDefault: true,
     });

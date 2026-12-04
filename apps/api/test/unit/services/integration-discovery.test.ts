@@ -181,7 +181,7 @@ describe("discoverRemoteIntegration", () => {
         oauth: {
           type: "oauth2",
           token_endpoint_auth_method: "none",
-          default_scopes: ["default"],
+          required_scopes: ["default"],
           scope_catalog: [{ value: "default", label: "default" }],
           authorized_uris: ["https://mcp.notion.test/**"],
           delivery: {
@@ -243,7 +243,7 @@ describe("discoverRemoteIntegration", () => {
     expect(proposal.warnings.map((w) => w.code)).toEqual(["authorization_server_iss_unsupported"]);
   });
 
-  it("takes the challenge's scopes as defaults, the catalog as their union (Linear)", async () => {
+  it("takes the challenge's scopes as `required_scopes`, the catalog as their union (Linear)", async () => {
     const { fetchImpl } = fakeFetch(
       protectedServer("mcp.linear.test", {
         challengeScope: "read write",
@@ -255,7 +255,7 @@ describe("discoverRemoteIntegration", () => {
       { fetchImpl },
     );
     const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
-    expect(auth.default_scopes).toEqual(["read", "write"]);
+    expect(auth.required_scopes).toEqual(["read", "write"]);
     expect(auth.scope_catalog).toEqual([
       { value: "read", label: "read" },
       { value: "write", label: "write" },
@@ -278,7 +278,7 @@ describe("discoverRemoteIntegration", () => {
       { fetchImpl },
     );
     const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
-    expect(auth.default_scopes).toEqual(["org:read", "event:write"]);
+    expect(auth.required_scopes).toEqual(["org:read", "event:write"]);
   });
 
   it("proposes no offline_access, which connect requests itself when advertised", async () => {
@@ -293,7 +293,7 @@ describe("discoverRemoteIntegration", () => {
       { fetchImpl },
     );
     const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
-    expect(auth.default_scopes).toEqual(["mcp:read", "mcp:invoke"]);
+    expect(auth.required_scopes).toEqual(["mcp:read", "mcp:invoke"]);
   });
 
   it("keeps an empty scope list empty, offline_access advertised or not", async () => {
@@ -306,7 +306,7 @@ describe("discoverRemoteIntegration", () => {
     );
     const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
     // No scope named: the authorization server applies its defaults.
-    expect(auth.default_scopes).toEqual([]);
+    expect(auth.required_scopes).toEqual([]);
   });
 
   /** An origin authorization server with DCR and no protected-resource metadata. */
@@ -332,7 +332,7 @@ describe("discoverRemoteIntegration", () => {
       { fetchImpl },
     );
     const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
-    expect(auth.default_scopes).toEqual(["read"]);
+    expect(auth.required_scopes).toEqual(["read"]);
   });
 
   it("keeps a guessed origin server's empty scope list empty", async () => {
@@ -342,7 +342,7 @@ describe("discoverRemoteIntegration", () => {
       { fetchImpl },
     );
     const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
-    expect(auth.default_scopes).toEqual([]);
+    expect(auth.required_scopes).toEqual([]);
   });
 
   it("drops scopes that are not one RFC 6749 scope token", async () => {
@@ -354,7 +354,7 @@ describe("discoverRemoteIntegration", () => {
       { fetchImpl },
     );
     const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
-    expect(auth.default_scopes).toEqual(["ok"]);
+    expect(auth.required_scopes).toEqual(["ok"]);
     expect(auth.scope_catalog).toEqual([{ value: "ok", label: "ok" }]);
   });
 
@@ -386,7 +386,7 @@ describe("discoverRemoteIntegration", () => {
       { fetchImpl },
     );
     expect(manifest.display_name).toBe("GET-discovered resource");
-    expect(manifest.auths).toMatchObject({ oauth: { default_scopes: ["tools:read"] } });
+    expect(manifest.auths).toMatchObject({ oauth: { required_scopes: ["tools:read"] } });
     expect(provenance["/auths/oauth"]).toBe("detected");
     expect(seen.filter((request) => request === `GET ${metadataUrl}`)).toHaveLength(1);
   });
@@ -429,7 +429,7 @@ describe("discoverRemoteIntegration", () => {
       { fetchImpl },
     );
     expect(manifest.auths).toMatchObject({
-      oauth: { type: "oauth2", default_scopes: ["read:tools"] },
+      oauth: { type: "oauth2", required_scopes: ["read:tools"] },
     });
   });
 

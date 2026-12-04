@@ -15,16 +15,25 @@
  * output; if it read those as the operator's answers it would write them back
  * as overrides, and the row would silently stop following the catalog. The
  * intercepted request body is where that is either true or false.
+ *
+ * Needs `@appstrate/module-claude-code` in `MODULES`: Anthropic's connect step asks between a key
+ * and a subscription (`KEY_MODE`).
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import {
+  KEY_MODE,
   SAVE,
   addConfiguration,
   configRow,
   connectDialog,
+  connectWithKey,
+  cornerClose,
+  footerClose,
   listModels,
+  modelChoiceDialog,
   modelRow,
+  skipConnect,
   tickOnly,
 } from "../../helpers/models.ts";
 import type { APIResponse, Locator, Page } from "@playwright/test";
@@ -66,22 +75,21 @@ async function catalogEntry(apiClient: {
   return entry!;
 }
 
-/** Add the configuration with exactly {@link MODEL_ID}, then its organization key. */
+/** Add the configuration with its organization key, then exactly {@link MODEL_ID}. */
 async function addConfigWithOneModel(page: Page): Promise<void> {
-  const dialog = await addConfiguration(page, PROVIDER);
+  const dialog = await connectKey(page);
   await tickOnly(dialog, MODEL_ID);
   await dialog.getByRole("button", { name: SAVE, exact: true }).click();
   await expect(dialog).toBeHidden();
-  await connectKey(page);
 }
 
-/** The flow's last step: the organization's key, typed and saved. */
-async function connectKey(page: Page): Promise<void> {
-  const dialog = connectDialog(page);
-  await expect(dialog).toBeVisible();
-  await dialog.getByPlaceholder("sk-...").fill("sk-e2e");
-  await dialog.getByRole("button", { name: SAVE, exact: true }).click();
-  await expect(dialog).toBeHidden();
+/**
+ * Add the configuration and answer its connect step with an organization key (Anthropic also takes
+ * a subscription, so the step asks which); resolves to its model list.
+ */
+async function connectKey(page: Page): Promise<Locator> {
+  await addConfiguration(page, PROVIDER);
+  return connectWithKey(page, "sk-e2e", KEY_MODE);
 }
 
 /** From the configuration's row, open its model list, then the saved model's « Réglages avancés ». */
@@ -99,8 +107,9 @@ test.describe("Catalogued model — UI", () => {
     apiClient,
   }) => {
     const { label } = await catalogEntry(apiClient);
-    // The catalog is free to read: the list is there with no key typed, nothing to detect.
-    const dialog = await addConfiguration(page, PROVIDER);
+    // The catalog is free to read: the list is there with no key to detect with.
+    await addConfiguration(page, PROVIDER);
+    const dialog = await skipConnect(page);
 
     await expect(modelRow(dialog, MODEL_ID)).toBeVisible();
     await expect(modelRow(dialog, OTHER_MODEL_ID)).toHaveCount(1);
@@ -114,7 +123,6 @@ test.describe("Catalogued model — UI", () => {
     await tickOnly(dialog, MODEL_ID);
     await dialog.getByRole("button", { name: SAVE, exact: true }).click();
     await expect(dialog).toBeHidden();
-    await connectKey(page);
 
     await expect(configRow(page, PROVIDER).getByText(label).first()).toBeVisible();
 
@@ -130,6 +138,39 @@ test.describe("Catalogued model — UI", () => {
     });
     // Only the ticked model was written, not the catalog it came from.
     expect(models.filter((m) => m.source !== "built-in")).toHaveLength(1);
+  });
+
+  test("quits the whole flow when the connect step is closed, dismissed or escaped", async ({
+    authedPage: page,
+  }) => {
+    // The configuration is created at the service step: each exit leaves it waiting for its
+    // connection, one more « À connecter » on the page each time (a repeated label may be
+    // numbered by the server, so the count is the page's, not one row's).
+    const waiting = page.getByText("À connecter", { exact: true });
+
+    // « Fermer », the footer dismiss of the add flow (« Annuler » outside it), is not « go on »:
+    // no model list opens.
+    await addConfiguration(page, PROVIDER);
+    const connect = connectDialog(page);
+    await footerClose(connect).click();
+    await expect(connect).toBeHidden();
+    await expect(modelChoiceDialog(page)).toHaveCount(0);
+    await expect(waiting).toHaveCount(1);
+
+    // Escape ends the flow the same way.
+    await addConfiguration(page, PROVIDER);
+    await expect(connectDialog(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(connectDialog(page)).toBeHidden();
+    await expect(modelChoiceDialog(page)).toHaveCount(0);
+    await expect(waiting).toHaveCount(2);
+
+    // So does the corner ✕, which has the same name as the footer button.
+    await addConfiguration(page, PROVIDER);
+    await cornerClose(connectDialog(page)).click();
+    await expect(connectDialog(page)).toBeHidden();
+    await expect(modelChoiceDialog(page)).toHaveCount(0);
+    await expect(waiting).toHaveCount(3);
   });
 
   test("renames a catalogued row without freezing its catalog values", async ({

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `meContextSchema` (`@appstrate/core/me-context`) gains `unauthenticated_integrations`: the integrations active in the space that declare no auths (AFPS §7.2), in the `{ data, truncated, total }` envelope, each with `integration_package_id`, `name`, `published` and, when the governing manifest states them, `version` and `default_tools`. Required with `space`, like the other space-level lists. A remote one also carries `tools` (`available`, `pending_approval`, `listed_at`), judged from its server's last stored listing without contacting it, so a caller sees that every tool still awaits approval or that the server was never listed.
+- `@appstrate/core/integration` exports `authRequiredScopes` (an auth's `required_scopes`), `defaultConnectionScopes` (the scopes of a new connection whose kickoff names none: the auth's `required_scopes` plus the scopes of the integration's `default_tools`) and `findRetiredDefaultScopes` (the `auths.*.default_scopes` entries a manifest still carries, refused on write paths).
 - `@appstrate/core/www-authenticate` exports `SCOPE_TOKEN_RE` (the scope-token pattern, also re-exported by `@appstrate/core/integration`), `parseBearerChallenge`, `BearerChallenge`, `requiredScopesFromChallenge` (the scopes a server asks for on a 401 or a 403 `insufficient_scope`), `sanitiseRequiredScopes` and `MAX_REQUIRED_SCOPES` (the most scopes kept from one challenge).
 - `@appstrate/core/mcp-endpoint` (new subpath) exports `targetsMcpEndpoint` and `McpEndpoint`: whether a URL falls on an integration's remote MCP endpoint, so the credential proxy can refuse it.
 - `@appstrate/core/sidecar-types` exports the schemas and bounds of the tools-observed report: `OBSERVED_TOOLS_MAX_COUNT`, `OBSERVED_TOOLS_MAX_BYTES`, `observedToolNameSchema` (a tool name of at most 128 characters, MCP's own bound), `observedToolSchema`, and `toolFingerprintSchema` (a SHA-256 tool definition fingerprint, 64 lowercase hex characters).
@@ -23,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `INLINE_MANIFEST_RULE` (`@appstrate/core/run-and-wait-client`) no longer gives `integrations_configuration["@appstrate/platform"] = { tools: [] }` as a recipe: it tells the composer to leave the platform out of both tables, and to list `log` whenever it selects other platform tools.
+- **BREAKING** — `default_scopes` is no longer part of the integration manifest; auths declare `required_scopes` instead (`@afps-spec/schema` `^0.14.0`).
+- **BREAKING** — `resolveScopeToolSelection` is removed from `@appstrate/core/integration`. The functions below resolve the selection themselves.
+- `requiredScopesForAgent` and `scopesContributedByTools` read an absent selection as the integration's `default_tools` and count `"*"` as every `tools_policy` entry. Neither function returns the auth's `required_scopes`: callers add them (`authRequiredScopes`) to the selected tools' scopes and the agent's `scopes`.
+- The rule that `allow_undeclared_tools` needs a wildcard-usable auth is removed.
 - `validateAgentIntegrationScopes` on a catalog with `allow_undeclared_tools` accepts an explicit tool name the source does not declare; it used to refuse it as `unknown_tool`.
 - **BREAKING** — `validateAgentIntegrationScopes` treats a `remote` source that declares no tools as a closed catalog: every explicit tool selection is refused unless the tool is approved in the space (`options.approvedTools`); it used to accept any name. Only a `local` or `none` source declaring no tools keeps the no-check rule of AFPS §7.1.
 

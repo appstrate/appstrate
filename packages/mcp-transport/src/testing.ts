@@ -14,7 +14,8 @@
 
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ListToolsRequestSchema, type Implementation } from "@modelcontextprotocol/sdk/types.js";
-export { forgetProtocolEras } from "./client.ts";
+import { MODERN_PROTOCOL_VERSION } from "./client.ts";
+export { forgetProtocolEras, MODERN_PROTOCOL_VERSION } from "./client.ts";
 import { parseMcpPost, serveStatelessPost } from "./streamable-post.ts";
 import {
   createMcpServer,
@@ -24,8 +25,7 @@ import {
 
 export type McpHandler = (request: Request) => Promise<Response>;
 
-/** The one modern revision, and the `_meta` keys it puts in every request. */
-export const MODERN_PROTOCOL_VERSION = "2026-07-28";
+/** The `_meta` keys the modern revision puts in every request. */
 const PROTOCOL_VERSION_KEY = "io.modelcontextprotocol/protocolVersion";
 const SERVER_INFO_KEY = "io.modelcontextprotocol/serverInfo";
 const UNSUPPORTED_PROTOCOL_VERSION = -32022;

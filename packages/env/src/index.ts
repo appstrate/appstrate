@@ -267,18 +267,11 @@ export const envSchema = z
     MODEL_CATALOG_URL: z
       .union([z.literal("off"), z.url({ protocol: /^https?$/ })])
       .default("https://get.appstrate.dev/model-catalog"),
-    // System-level integrations offered by the deployment out of the box.
-    // Membership = the "auto-active" policy (on by default until an org opts
-    // out). Each entry MAY ship one or more shared OAuth clients
-    // (client_id/secret) for its auths — the standard SaaS connector pattern
-    // (e.g. the Appstrate-verified Google app) so every org connects without
-    // registering its own OAuth app — or NO clients, for remote MCP
-    // integrations that use Dynamic Client Registration (no static client).
-    // Shape: [{ id, clients?: [{ id, auth_key, client_id, client_secret? }] }].
-    // JSON array; validated + indexed by `integration-client-registry.ts` at
-    // boot. Mirrors SYSTEM_PROVIDER_KEYS. An org that registers its own per-app
-    // client (BYO-app) overrides the system client; the minting client is
-    // pinned per connection so refresh resolves the right credentials.
+    // Shared OAuth clients the deployment offers for integration auths (e.g. its
+    // verified Google app). An entry activates nothing and is no connect fallback:
+    // an administrator adopts a client per organization or space.
+    // Shape: [{ id, clients: [{ id, auth_key, client_id, client_secret? }] }],
+    // `clients` non-empty; validated by `integration-client-registry.ts` at boot.
     SYSTEM_INTEGRATIONS: jsonEnv<unknown[]>("[]"),
 
     // OIDC instance clients — declarative provisioning of satellite OAuth
@@ -772,11 +765,19 @@ export const envSchema = z
         message: "RUN_TOKEN_SECRET: each comma-separated key must be at least 16 chars",
       }),
 
-    // Social auth (optional — enables Google/GitHub sign-in when both are set)
+    // Social auth (optional — enables Google/GitHub/Microsoft sign-in when both are set)
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),
     GITHUB_CLIENT_ID: z.string().optional(),
     GITHUB_CLIENT_SECRET: z.string().optional(),
+    MICROSOFT_CLIENT_ID: z.string().optional(),
+    MICROSOFT_CLIENT_SECRET: z.string().optional(),
+    // Audience of the Microsoft sign-in, chosen by the operator: `organizations`
+    // (any work or school account), `common` (those plus personal Microsoft
+    // accounts), `consumers` (personal accounts only) or one tenant's GUID.
+    MICROSOFT_TENANT_ID: z
+      .union([z.enum(["organizations", "common", "consumers"]), z.guid()])
+      .default("organizations"),
 
     // Legal URLs (optional — displayed in footer when set)
     LEGAL_TERMS_URL: z.string().optional(),
@@ -1063,6 +1064,18 @@ export const envSchema = z
 // ─── Getter ──────────────────────────────────────────────────
 
 export type Env = z.infer<typeof envSchema>;
+
+/** Which social sign-in providers are on, keyed by Better Auth provider id. */
+export type SocialProviderFlags = Record<"google" | "github" | "microsoft", boolean>;
+
+/** The instance-level social sign-in providers: each is on when both halves of its env pair are set. */
+export function envSocialProviders(env: Env): SocialProviderFlags {
+  return {
+    google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+    github: !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
+    microsoft: !!(env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET),
+  };
+}
 
 // `createEnvGetter` coalesces `""` → `undefined` across the entire
 // process.env snapshot before validating, so `.default(...)` fires

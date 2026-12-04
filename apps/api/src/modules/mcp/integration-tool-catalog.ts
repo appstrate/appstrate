@@ -378,6 +378,19 @@ const integrationListingSchema = z.looseObject({
     }),
   ),
   uncached: stringList,
+  unreachable: z.array(
+    z.looseObject({
+      integration_package_id: z.string(),
+      listing_failure: z.string().optional(),
+    }),
+  ),
+  pending_approval: z.array(
+    z.looseObject({
+      integration_package_id: z.string(),
+      tools: z.number().int().positive(),
+    }),
+  ),
+  unpublished: stringList,
 }) satisfies z.ZodType<IntegrationToolListing>;
 
 /**

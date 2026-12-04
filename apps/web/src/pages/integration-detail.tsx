@@ -62,9 +62,13 @@ import { isOwnedSource } from "../components/package-detail/owned-source";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
 import { ConfigAuthBlock } from "../components/integration-detail/config-auth-block";
 import { AccessRulesSection } from "../components/integration-detail/access-rules-section";
+import { ScopeSetsSection } from "../components/integration-detail/scope-sets-section";
 import { ConnectionsTable } from "../components/integration-detail/connections-table";
+import { ConnectionRequestInvites } from "../components/integration-detail/connection-request-invites";
+import { ConnectionRequestsSection } from "../components/integration-detail/connection-requests-section";
 import { DefaultConnectionLine } from "../components/integration-detail/default-connection-section";
 import { IntegrationActivateButton } from "../components/integration-detail/integration-activate-button";
+import { IntegrationAddConnectionButton } from "../components/integration-connect/integration-add-connection-button";
 import { ConfigurationSpace } from "../components/configuration-space";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { usePermissions, useHomeSpaceName } from "../hooks/use-permissions";
@@ -390,6 +394,7 @@ export function IntegrationSettings({
                     packageId={packageId}
                     blockUserConnections={blockUserConnections}
                     existingOnly={detail.auths.length === 0}
+                    scopeSets={<ScopeSetsSection packageId={packageId} detail={detail} />}
                   />
                 )}
               </>
@@ -536,17 +541,21 @@ export function IntegrationDetailPage() {
         isHistoricalVersion={false}
         tabs={tabs}
         status={
-          <>
-            {pkgLoading && <Skeleton className="h-5 w-16" />}
-            {/* The working space's switch: in « Tous les espaces » the spaces it is active in say it. */}
-            {!overview && (
-              <AvailabilityBadge type="integration" availability={detail.availability} />
-            )}
-          </>
+          // The working space's switch: in « Tous les espaces » the spaces it is active in say it.
+          !overview && <AvailabilityBadge type="integration" availability={detail.availability} />
         }
         actions={
           <>
-            <IntegrationActivateButton packageId={packageId} activeHere={active} />
+            {/* One primary deed: add a connection where the integration is active, else switch it on. */}
+            {connectionsFromWorkingSpace && active ? (
+              <IntegrationAddConnectionButton
+                packageId={packageId}
+                detail={detail}
+                onConfigure={openAuthentication}
+              />
+            ) : (
+              <IntegrationActivateButton packageId={packageId} activeHere={active} />
+            )}
             {pkgLoading ? (
               <Skeleton className="size-8 rounded-md" />
             ) : (
@@ -598,6 +607,10 @@ export function IntegrationDetailPage() {
 
       {/* One connected-accounts table, with each row retaining its auth context. */}
       <DetailTabPanel value="connections">
+        {/* A request waiting for the caller opens the connect dialog the header's « Ajouter » owns. */}
+        {connectionsFromWorkingSpace && active && (
+          <ConnectionRequestInvites packageId={packageId} />
+        )}
         {/* The working space's list, or in « Tous les espaces » one list spanning every space the
             integration is active in where the reader reads it; active nowhere, the hint. */}
         {overview && (pkgLoading || across.isLoading) ? (
@@ -609,16 +622,10 @@ export function IntegrationDetailPage() {
         ) : connectionSources.every((source) => source.detail.auths.length === 0) ? (
           <p className="text-muted-foreground text-sm">{t("integration.auth.none")}</p>
         ) : (
-          <ConnectionsTable
-            packageId={packageId}
-            sources={connectionSources}
-            spanning={overview}
-            addIn={connectionsFromWorkingSpace && active ? { detail, canConfigure } : undefined}
-            onConfigure={openAuthentication}
-          />
+          <ConnectionsTable packageId={packageId} sources={connectionSources} spanning={overview} />
         )}
         {/* With one space selected, the account a call naming none uses there; its default and
-            exceptions are set in Paramètres › Gestion des connexions. */}
+            exceptions are set in Paramètres › Règles de connexion. */}
         {!overview && active && detail.auths.length > 0 && (
           <DefaultConnectionLine
             detail={detail}
@@ -626,6 +633,10 @@ export function IntegrationDetailPage() {
               canConfigure ? integrationSettingsHref(location.pathname, "access") : undefined
             }
           />
+        )}
+        {/* Asking members to connect is the working space's act: not offered across spaces. */}
+        {!overview && active && detail.auths.length > 0 && (
+          <ConnectionRequestsSection packageId={packageId} detail={detail} />
         )}
       </DetailTabPanel>
 

@@ -322,7 +322,7 @@ describe("POST /api/runs/inline/validate", () => {
             type: "oauth2",
             authorizationEndpoint: "https://provider.example.com/authorize",
             tokenEndpoint: "https://provider.example.com/token",
-            defaultScopes: ["base"],
+            requiredScopes: ["base"],
             scopeCatalog: [
               { value: "base", label: "Base" },
               { value: "search.read", label: "Search" },
@@ -574,7 +574,7 @@ describe("POST /api/runs/inline/validate", () => {
               type: "oauth2",
               authorizationEndpoint: "https://provider.example.com/authorize",
               tokenEndpoint: "https://provider.example.com/token",
-              defaultScopes: ["base"],
+              requiredScopes: ["base"],
               scopeCatalog: [{ value: "base", label: "Base" }],
             },
           },
@@ -688,6 +688,11 @@ describe("an inline run selecting no tool of @appstrate/platform", () => {
       agentManifest: manifest,
       resolvedConnections: {},
     });
-    expect(spawns).toEqual({ specs: [], dropped: [], unavailable: [] });
+    // No server, and the absence is marked: a prompt asking for `log` would otherwise fail silently.
+    expect(spawns).toEqual({
+      specs: [],
+      dropped: [{ integrationId: PLATFORM, reason: "no_tools_selected" }],
+      unavailable: [],
+    });
   });
 });

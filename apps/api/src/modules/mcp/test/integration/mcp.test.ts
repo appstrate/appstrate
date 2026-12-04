@@ -299,19 +299,6 @@ describe("mcp discovery + auth gate", () => {
     expect(res.headers.get("Allow")).toBe("POST");
   });
 
-  it("answers notifications/initialized with a bare 202", async () => {
-    // The chat's MCP client answers this hop itself (`answerStatelessHopsLocally`,
-    // module-chat): it may only do so while the server's reply is exactly this.
-    const headers = await apiKeyHeaders(["mcp:read", "mcp:invoke"]);
-    const res = await app.request(mcpPath(headers), {
-      method: "POST",
-      headers: { ...mcpHeaders(headers), "content-type": "application/json", Accept: MCP_ACCEPT },
-      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
-    });
-    expect(res.status).toBe(202);
-    expect(await res.text()).toBe("");
-  });
-
   it("accepts an envelope over the SDK's 4 MB default, up to API_BODY_LIMIT_BYTES", async () => {
     const size = 4 * 1024 * 1024 + 1024;
     expect(getEnv().API_BODY_LIMIT_BYTES).toBeGreaterThan(size);

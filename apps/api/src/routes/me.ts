@@ -15,7 +15,7 @@
  *     use the org already pinned by the strategy or `X-Org-Id`; the pin and
  *     context routes below opt back into space context via `requireSpaceContext`),
  *   - accept every auth method that represents a single user (cookie session,
- *     API key, OAuth2 instance/dashboard/end-user JWTs),
+ *     API key, OAuth2 instance/dashboard/end-user JWTs), `/invitations` apart,
  *   - return only the data the caller is entitled to (API key sees its
  *     bound org, OIDC end-user sees their space's owning org,
  *     dashboard user sees every org they're a member of); write/delete
@@ -28,6 +28,8 @@
  * catch-all user-profile endpoint; adding a capability means adding a
  * named route here):
  *   - GET    /orgs                      — orgs the caller belongs to
+ *   - GET    /invitations               — pending invitations addressed to the caller's verified email (dashboard session only)
+ *   - POST   /invitations/:token/decline — turn one of them down (dashboard session only)
  *   - GET    /connections               — the caller's integration connections
  *   - PATCH  /connections/:connectionId — rename it
  *   - PUT    /connections/:connectionId/shares/:spaceId — share it into a space
@@ -46,6 +48,9 @@ import type { Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
 import { getOrgById, getUserOrganizations } from "../services/organizations.ts";
+import { declineInvitation, listPendingInvitationsForUser } from "../services/invitations.ts";
+import { recordAudit } from "../services/audit.ts";
+import { getClientIpFromRequest } from "../lib/client-ip.ts";
 import { db } from "@appstrate/db/client";
 import { integrationConnections } from "@appstrate/db/schema";
 import { and, eq } from "drizzle-orm";
@@ -63,6 +68,7 @@ import { callerPermissions } from "../lib/permissions.ts";
 import { optionalSpaceContext, requireSpaceContext } from "../middleware/space-context.ts";
 import { requireCeiling } from "../middleware/require-permission.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
+import { requireDashboardSession } from "../middleware/require-dashboard-session.ts";
 import { getSpaceScope } from "../lib/scope.ts";
 import {
   upsertMemberPin,
@@ -96,7 +102,7 @@ import { logger } from "../lib/logger.ts";
 import {
   listActiveAgentHints,
   listActiveSkills,
-  listConnectableIntegrations,
+  listUnconnectedIntegrations,
 } from "../services/space-packages.ts";
 import { homeWireForCaller, packageAccessSpaces } from "../lib/package-access.ts";
 import { listRecentForActor } from "../services/state/runs.ts";
@@ -153,6 +159,47 @@ router.get("/orgs", async (c) => {
 
   const orgs = await listCallerOrganizations(c);
   return c.json(listResponse(orgs.map(({ deleting_at: _deletingAt, ...org }) => org)));
+});
+
+/**
+ * GET /api/me/invitations — the pending invitations addressed to the caller's
+ * verified email. Skips `requireOrgContext`: the list belongs to the account and
+ * crosses organizations. Each item carries the token that joins, and joining is
+ * a person's click: only the dashboard's own session is handed one.
+ */
+router.get("/invitations", requireDashboardSession, async (c) => {
+  const invitations = await listPendingInvitationsForUser(c.get("user").id);
+  return c.json(
+    listResponse(
+      invitations.map(({ inviterName, ...invitation }) => ({
+        ...invitation,
+        inviter_name: inviterName,
+      })),
+    ),
+  );
+});
+
+/**
+ * POST /api/me/invitations/:token/decline — the invitee turns one of those invitations down.
+ * The listing's door and rule (`declineInvitation`): answering an invitation is a person's
+ * click. No org context either: the caller is a member of the inviting organization by no
+ * means, so the audit row names it from the invitation, as the accept does.
+ */
+router.post("/invitations/:token/decline", requireDashboardSession, async (c) => {
+  const user = c.get("user");
+  const invitation = await declineInvitation(c.req.param("token")!, user.id);
+  await recordAudit({
+    orgId: invitation.orgId,
+    actorType: "user",
+    actorId: user.id,
+    action: "org.invitation_declined",
+    resourceType: "invitation",
+    resourceId: invitation.id,
+    after: { email: invitation.email, role: invitation.role },
+    ip: getClientIpFromRequest(c.req.raw),
+    userAgent: c.req.header("user-agent") ?? null,
+  });
+  return c.body(null, 204);
 });
 
 /**
@@ -529,38 +576,45 @@ router.get("/context", optionalSpaceContext(), async (c) => {
     return (pkg: Parameters<typeof homeWireForCaller>[0]) =>
       homeWireForCaller(pkg, accessible).home_writable;
   };
-  // What a connect flow would make usable here: only for a caller who may run one.
-  const noneConnectable = { data: [] as string[], truncated: false, total: 0 };
+  // Beside the connections: what a connect flow would make usable here, for a caller who may run
+  // one, and the integrations that bind no connection, which no connection row can name.
+  const none = { data: [], truncated: false, total: 0 };
   const integrationsRead = mayReadIntegrations
     ? listUsableIntegrationsForActor(scope, actor).then(async (usable) => ({
         usable,
-        connectable: permissions.has("integrations:connect")
-          ? await listConnectableIntegrations(
-              scope,
-              new Set(usable.map((entry) => entry.integration_package_id)),
-              { canConfigure: permissions.has("integrations:configure") },
-            )
-          : noneConnectable,
+        ...(await listUnconnectedIntegrations(
+          scope,
+          new Set(usable.map((entry) => entry.integration_package_id)),
+          {
+            canConnect: permissions.has("integrations:connect"),
+            canConfigure: permissions.has("integrations:configure"),
+          },
+        )),
       }))
     : Promise.resolve({
         usable: [] as Awaited<ReturnType<typeof listUsableIntegrationsForActor>>,
-        connectable: noneConnectable,
+        connectable: none,
+        unauthenticated: none,
       });
-  const [{ usable: connections, connectable }, runnable, activeSkills, recentRuns] =
-    await Promise.all([
-      integrationsRead,
-      canRun
-        ? withHomeWritable().then((homeWritable) => listActiveAgentHints(scope, { homeWritable }))
-        : Promise.resolve({ data: [], truncated: false, total: 0 }),
-      canReadSkills
-        ? withHomeWritable().then((homeWritable) => listActiveSkills(scope, { homeWritable }))
-        : Promise.resolve({ data: [], truncated: false, total: 0 }),
-      // Actor-scoped, but still a runs read: the same permission `GET /api/runs`
-      // asks for (`runs:read` ∨ `runs:read-all`, `canReadRuns`).
-      mayReadRuns
-        ? listRecentForActor(scope, actor)
-        : Promise.resolve([] as Awaited<ReturnType<typeof listRecentForActor>>),
-    ]);
+  const [
+    { usable: connections, connectable, unauthenticated },
+    runnable,
+    activeSkills,
+    recentRuns,
+  ] = await Promise.all([
+    integrationsRead,
+    canRun
+      ? withHomeWritable().then((homeWritable) => listActiveAgentHints(scope, { homeWritable }))
+      : Promise.resolve({ data: [], truncated: false, total: 0 }),
+    canReadSkills
+      ? withHomeWritable().then((homeWritable) => listActiveSkills(scope, { homeWritable }))
+      : Promise.resolve({ data: [], truncated: false, total: 0 }),
+    // Actor-scoped, but still a runs read: the same permission `GET /api/runs`
+    // asks for (`runs:read` ∨ `runs:read-all`, `canReadRuns`).
+    mayReadRuns
+      ? listRecentForActor(scope, actor)
+      : Promise.resolve([] as Awaited<ReturnType<typeof listRecentForActor>>),
+  ]);
 
   return c.json({
     user: identity,
@@ -569,6 +623,7 @@ router.get("/context", optionalSpaceContext(), async (c) => {
     space: { id: space.id, name: space.name, personal: space.ownerUserId !== null },
     connections,
     connectable_integrations: connectable,
+    unauthenticated_integrations: unauthenticated,
     recent_runs: recentRuns,
     agents: runnable,
     skills: activeSkills,

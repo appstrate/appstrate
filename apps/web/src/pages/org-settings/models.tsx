@@ -40,7 +40,7 @@ import { ConfirmModal } from "../../components/confirm-modal";
 import { DeleteKeyConfirm } from "../../components/delete-key-confirm";
 import { ModelChoiceDialog } from "../../components/model-choice-dialog";
 import { ModelFormModal } from "../../components/model-form-modal";
-import { EmptyState, EmptyStateAction, ErrorState } from "../../components/page-states";
+import { EmptyState, ErrorState } from "../../components/page-states";
 import { ModelsPageSkeleton } from "../../components/loading-skeletons";
 import { ModelConfigRow } from "../../components/model-configs/model-config-row";
 import { DefaultModelSetting } from "../../components/model-configs/default-model-setting";
@@ -60,6 +60,7 @@ import { authStore } from "../../stores/auth-store";
 import {
   configUpdateBody,
   connectChoices,
+  hasChoices,
   connectionsOfConfig,
   isSystemModel,
   modelsOfConfig,
@@ -156,7 +157,7 @@ export function OrgSettingsModelsPage() {
 
   return (
     <>
-      <SettingsPageActions actions={[addConfig]} />
+      <SettingsPageActions primary={addConfig} />
 
       {error ? (
         <ErrorState error={error} />
@@ -180,12 +181,16 @@ export function OrgSettingsModelsPage() {
                 icon={Boxes}
                 message={t("modelConfigs.empty")}
                 hint={canWriteModels ? undefined : t("modelConfigs.emptyAskAdmin")}
-              >
-                <EmptyStateAction action={addConfig} />
-              </EmptyState>
+              />
             )}
             {configs.map((config) => {
               const connections = connectionsOfConfig(credentials, config.id);
+              const choices = connectChoices(
+                config,
+                registry ?? [],
+                { org: canWriteCredentials, personal: canConnect },
+                own,
+              );
               return (
                 <ModelConfigRow
                   key={config.id}
@@ -195,15 +200,13 @@ export function OrgSettingsModelsPage() {
                   connections={connections}
                   orgConnectionCount={countsOrgConnections ? connections.org.length : null}
                   can={{ writeModels: canWriteModels, deleteModels: canDeleteModels }}
-                  choices={connectChoices(
-                    config,
-                    registry ?? [],
-                    { org: canWriteCredentials, personal: canConnect },
-                    own,
-                  )}
                   open={openIds.has(config.id)}
                   onOpenChange={(open) => setOpen(config.id, open)}
-                  onConnect={(choice) => setConnecting({ kind: "create", config, choice })}
+                  onConnect={
+                    hasChoices(choices)
+                      ? () => setConnecting({ kind: "create", config, choices })
+                      : undefined
+                  }
                   onChooseModels={() => setDialog({ kind: "choose", id: config.id })}
                   onOpenModel={(model) => setEditModelId(model.id)}
                   onRename={async (label) => {

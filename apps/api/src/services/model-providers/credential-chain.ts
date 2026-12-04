@@ -5,20 +5,16 @@ import type { ModelConfigProvidedBy } from "@appstrate/db/schema";
 import type { AppEnv } from "../../types/index.ts";
 import { isUserPrincipal } from "../../lib/principal.ts";
 import { lookupCatalogModel, piProviderOf, restrictsToOffer } from "../model-catalog.ts";
-import { getModelProvider, isOAuthModelProvider } from "./registry.ts";
-
-/** The catalog family a provider's models belong to (a wrapper serves its catalog provider's ids). */
-function familyOf(providerId: string): string {
-  return getModelProvider(providerId)?.catalogProviderId ?? providerId;
-}
+import { catalogFamilyOf, getModelProvider, isOAuthModelProvider } from "./registry.ts";
 
 /**
  * The provider a configuration of `providerId`'s family is stored under: the family's own
  * registered provider when there is one (`claude-code` → `anthropic`), else `providerId`
- * itself (`codex`, whose family `openai-codex` is no registered provider).
+ * itself (`codex`, whose family `openai-codex` is no registered provider), the family's single
+ * member (the registry refuses a second).
  */
 export function configProviderOf(providerId: string): string {
-  const family = familyOf(providerId);
+  const family = catalogFamilyOf(providerId);
   return getModelProvider(family) ? family : providerId;
 }
 
@@ -36,7 +32,7 @@ export function connectionFitsConfig(
   configProviderId: string,
 ): boolean {
   if (!getModelProvider(connectionProviderId)) return false;
-  if (familyOf(connectionProviderId) !== familyOf(configProviderId)) return false;
+  if (catalogFamilyOf(connectionProviderId) !== catalogFamilyOf(configProviderId)) return false;
   return !isGatewayProvider(configProviderId) || connectionProviderId === configProviderId;
 }
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The forms of a configuration itself: « Ajouter une configuration », a gateway's « Modifier
- * l'endpoint » and « Changer qui fournit la connexion ».
+ * The forms of a configuration itself: the body of « Ajouter une configuration » (hosted by the
+ * add flow), a gateway's « Modifier l'endpoint » and « Changer qui fournit la connexion ».
  */
 
 import { useState } from "react";
@@ -24,7 +24,7 @@ import {
 } from "../../lib/model-configs";
 import { errorMessage } from "../../lib/mutation-error";
 import { getProviderById } from "../../lib/provider-registry-helpers";
-import { FormModal } from "../form-modal";
+import { FormBody, FormModal } from "../form-modal";
 import { EndpointFields } from "../model-form/endpoint-fields";
 import { ProviderPicker } from "../model-form/provider-picker";
 import { ProvidedByOptions } from "./provided-by-options";
@@ -41,15 +41,20 @@ const validateBaseUrl = (t: TFunction, v: string) =>
       ? undefined
       : t("validation.urlFormat", { ns: "common" });
 
-export function AddModelConfigDialog({
+/** The add form and its footer, frameless: the host owns the `Modal` and its close guard. */
+export function AddModelConfigBody({
   registry,
   onClose,
   onCreated,
+  onPendingChange,
 }: {
   registry: readonly ProviderRegistryEntry[];
+  /** Cancel. */
   onClose: () => void;
-  /** The new configuration: its models are chosen next. */
+  /** The new configuration: its connection comes next. */
   onCreated: (config: ModelConfigInfo) => void;
+  /** The creation is in flight: the frame must not close. */
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const create = useCreateModelConfig({ errorHandledByCaller: true });
@@ -75,6 +80,8 @@ export function AddModelConfigDialog({
 
   const onSubmit = handleSubmit((data) => {
     if (!provider) return;
+    // The frame refuses to close from the start of the creation to its end, however it ends.
+    onPendingChange?.(true);
     create.mutate(
       {
         body: createConfigBody({
@@ -84,14 +91,13 @@ export function AddModelConfigDialog({
           providedBy,
         }),
       },
-      { onSuccess: (config) => onCreated(config) },
+      { onSuccess: (config) => onCreated(config), onSettled: () => onPendingChange?.(false) },
     );
   });
 
   return (
-    <FormModal
-      onClose={onClose}
-      title={t("modelConfigs.add.title")}
+    <FormBody
+      onCancel={onClose}
       onSubmit={onSubmit}
       error={create.error ? errorMessage(create.error) : null}
       isPending={create.isPending}
@@ -130,7 +136,7 @@ export function AddModelConfigDialog({
           <ProvidedByOptions value={providedBy} onValueChange={setProvidedBy} />
         </>
       )}
-    </FormModal>
+    </FormBody>
   );
 }
 

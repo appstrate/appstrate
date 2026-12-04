@@ -29,6 +29,7 @@ import { mcpRpc, inSpace } from "../../../apps/api/test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../apps/api/test/helpers/platform-app.ts";
 import { buildPlatformMcpTools, connectPlatformMcp } from "../src/pi-chat/mcp-tools.ts";
 import type { ExtensionAPI } from "@appstrate/runner-pi";
+import { MODERN_PROTOCOL_VERSION } from "@appstrate/mcp-transport/testing";
 import { db } from "@appstrate/db/client";
 import { chatSessionSpaces } from "@appstrate/db/schema";
 import { readSpaceDetails, formatSpaceDetails } from "../src/space-details.ts";
@@ -73,6 +74,8 @@ async function discoveryOffTurn(
   orgRole: "owner" | "guest",
 ) {
   const permissions = turnPermissions(granted, { skillDiscovery: false });
+  /** What each connect of the chat's client negotiated with the real endpoint. */
+  const protocols: unknown[] = [];
   const block = await buildCallerContextBlock(
     { get: (key: string) => ({ orgRole })[key as "orgRole"] } as never,
     {
@@ -93,8 +96,8 @@ async function discoveryOffTurn(
       cited: [],
       // The caller's own permissions, no claim: what `chat-stream.ts` opens.
       drafts: true,
-      openCaller: () =>
-        connectPlatformMcp({
+      openCaller: async () => {
+        const client = await connectPlatformMcp({
           url: platformMcpUrl("http://localhost", owner.orgId),
           headers: {
             Authorization: `Bearer ${mintMcpLoopbackToken({
@@ -109,7 +112,10 @@ async function discoveryOffTurn(
           },
           fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
             app.request(new Request(input, init))) as typeof fetch,
-        }),
+        });
+        protocols.push(client.getProtocol());
+        return client;
+      },
     },
   );
   const token = mintMcpLoopbackToken({
@@ -137,7 +143,7 @@ async function discoveryOffTurn(
       permissions,
     })}`,
   };
-  return { block, permissions, bearer, unclaimed };
+  return { block, permissions, bearer, unclaimed, protocols };
 }
 
 /** The `skill://` URI of the injected `SKILL.md`, read off its `<skill>` tag. */
@@ -160,11 +166,12 @@ async function readResource(headers: Record<string, string>, uri: string) {
 
 describe("a pinned skill injected in a turn without discovery, read back through `resources/read`", () => {
   it("serves the author's injected draft, then 409s once the draft is edited", async () => {
-    const { block, permissions, bearer, unclaimed } = await discoveryOffTurn(
+    const { block, permissions, bearer, unclaimed, protocols } = await discoveryOffTurn(
       owner.user,
       ["chat:read", "chat:write", "mcp:read", "mcp:invoke", "skills:read", "skills:write"],
       "owner",
     );
+    expect(protocols).toEqual([{ era: "modern", version: MODERN_PROTOCOL_VERSION }]);
     expect(permissions.some((p) => p.startsWith("skills:"))).toBe(false);
     const uri = `skill://${owner.defaultSpaceId}/injectedread/tone@draft/tone/SKILL.md`;
     expect(injectedUri(block.text)).toBe(uri);

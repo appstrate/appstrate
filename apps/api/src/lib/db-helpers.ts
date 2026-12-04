@@ -280,35 +280,6 @@ export function buildUpdateSet(
   return updates;
 }
 
-// --- One-default invariant ---
-
-interface SetExactlyOneDefaultOptions {
-  /** Clear `is_default` across the whole scope. Runs first. */
-  clear: (tx: Tx) => Promise<unknown>;
-  /**
-   * Flag the single chosen row as default. Runs after `clear`. Pass `null` to
-   * clear only — e.g. when promoting a system default, which carries no DB row
-   * and is handled by the resolution cascade.
-   */
-  set: ((tx: Tx) => Promise<unknown>) | null;
-}
-
-/**
- * Atomically enforce the "exactly one default" invariant for a per-row
- * `is_default` flag (currently the integration OAuth clients surface; org models
- * and proxies use the `createDefaultPointer` org-column pattern instead): clear
- * every default in the scope, then optionally flag one target — both in a SINGLE
- * transaction. The transaction matters: a partial-unique `idx_*_one_default`
- * index must never transiently see two defaults, and a crash mid-flip must never
- * leave the scope in a half-written state. `clear` always runs before `set`.
- */
-export async function setExactlyOneDefault(opts: SetExactlyOneDefaultOptions): Promise<void> {
-  await db.transaction(async (tx) => {
-    await opts.clear(tx);
-    if (opts.set) await opts.set(tx);
-  });
-}
-
 // --- Org-level default pointer (system id OR custom row UUID) ---
 
 /**

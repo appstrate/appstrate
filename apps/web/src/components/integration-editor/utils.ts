@@ -159,7 +159,7 @@ export interface AuthState {
   deliveryHeaderValue: string;
   authorizationEndpoint: string;
   tokenEndpoint: string;
-  defaultScopes: string[];
+  requiredScopes: string[];
   scopeCatalog: ScopeCatalogEntry[];
   /** api_key / basic / custom: credential field names (required string props). */
   credentialFields: string[];
@@ -195,7 +195,7 @@ function readAuth(key: string, raw: Rec, apiCallEnabled: boolean): AuthState {
     authorizationEndpoint:
       typeof raw.authorization_endpoint === "string" ? raw.authorization_endpoint : "",
     tokenEndpoint: typeof raw.token_endpoint === "string" ? raw.token_endpoint : "",
-    defaultScopes: asStringArray(raw.default_scopes),
+    requiredScopes: asStringArray(raw.required_scopes),
     scopeCatalog: scopeCatalogRaw.map((e) => {
       const entry = asRec(e);
       return {
@@ -213,15 +213,6 @@ export function getAuths(manifest: Rec): AuthState[] {
   const auths = asRec(manifest.auths);
   const apiKeys = getApiMetaAuthKeys(manifest);
   return Object.entries(auths).map(([key, raw]) => readAuth(key, asRec(raw), apiKeys.has(key)));
-}
-
-/**
- * Whether `allow_undeclared_tools` (wildcard) can take effect. An integration declaring no auths
- * (AFPS §7.2) needs no scope; otherwise some auth must be non-oauth2 or oauth2 with
- * `default_scopes` (an oauth2 auth without them grants no scope under "*").
- */
-export function isWildcardUsable(auths: AuthState[]): boolean {
-  return auths.length === 0 || auths.some((a) => a.type !== "oauth2" || a.defaultScopes.length > 0);
 }
 
 /** Merges onto the base entry by `value` to keep `implies` and other per-entry fields. */
@@ -285,8 +276,8 @@ function patchAuth(base: Rec, a: AuthState): Rec {
     else delete out.authorization_endpoint;
     if (a.tokenEndpoint) out.token_endpoint = a.tokenEndpoint;
     else delete out.token_endpoint;
-    if (a.defaultScopes.length > 0) out.default_scopes = a.defaultScopes;
-    else delete out.default_scopes;
+    if (a.requiredScopes.length > 0) out.required_scopes = a.requiredScopes;
+    else delete out.required_scopes;
     if (a.scopeCatalog.length > 0)
       out.scope_catalog = mergeScopeCatalog(base.scope_catalog, a.scopeCatalog);
     else delete out.scope_catalog;
@@ -299,7 +290,7 @@ function patchAuth(base: Rec, a: AuthState): Rec {
     else delete out.credentials;
     delete out.authorization_endpoint;
     delete out.token_endpoint;
-    delete out.default_scopes;
+    delete out.required_scopes;
     delete out.scope_catalog;
   }
 
@@ -356,7 +347,7 @@ export function emptyAuth(key: string): AuthState {
     deliveryHeaderValue: "{$credential.api_key}",
     authorizationEndpoint: "",
     tokenEndpoint: "",
-    defaultScopes: [],
+    requiredScopes: [],
     scopeCatalog: [],
     credentialFields: ["api_key"],
     apiCallEnabled: false,

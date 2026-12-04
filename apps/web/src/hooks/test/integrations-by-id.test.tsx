@@ -109,4 +109,16 @@ describe("integrations by id", () => {
       qc.clear();
     }
   });
+
+  it("invalidates the connection requests, whose state follows the connections", async () => {
+    const qc = new QueryClient();
+    const keys = [
+      ["get", "/api/connection-requests", {}],
+      ["get", "/api/connection-requests/received", {}],
+    ];
+    for (const key of keys) qc.setQueryData(key, { data: [] });
+    await invalidateIntegrationQueries(qc);
+    for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+    qc.clear();
+  });
 });

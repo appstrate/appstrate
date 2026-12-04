@@ -83,7 +83,11 @@ they start with `packages/` or `e2e/`.
   the header's slots are `components/shell-header-slots.tsx`. Never copy the frame.
 - The sidebar head is the organisation and workspace switcher
   (`components/org-switcher.tsx`: organisations left, the workspaces of the one
-  being explored right; a pick always ends on a workspace). Products are tabs
+  being explored right; a pick always ends on a workspace). The invitations
+  waiting for the account sit under its organisations (`SwitcherInvitations`),
+  each with the role offered and who sent it, joined or declined on a click
+  (« Refuser » first and quieter, as on the onboarding screens), and a dot on
+  the closed control says there is one. Products are tabs
   (`components/product-tabs.tsx`), the foot is the profile (`components/nav-user.tsx`).
   Navigation links are `SidebarNavLink`.
 - **The sidebar's two groups are split by what you do, not by object type**
@@ -101,8 +105,9 @@ they start with `packages/` or `e2e/`.
   `components/app-shell.tsx`). While the sidebar is off screen (a phone, a collapsed desktop) one
   control opens it (`SidebarOpener`): a burger, then the organization's avatar with the space's on
   its corner (`OrgSpaceTile`, the switcher's own, stacked, never side by side), no names; its
-  accessible name says them, and it carries the unread dot of the Runs entry it hides and, below
-  `md`, that of the notification bell the drawer holds there (its accessible name counts both).
+  accessible name says them, and it carries the unread dot of the Runs entry it hides, that of
+  an invitation waiting in the switcher and, below `md`, that of the notification bell the drawer
+  holds there (its accessible name counts each).
   Then the trail (the last segment alone on a phone), the page's controls and, from `md` up, the
   notification bell. Below `md` the bell leaves the header for the drawer so the page's title keeps
   the room; the header never writes the organization's or the space's name either, the drawer
@@ -176,7 +181,7 @@ they start with `packages/` or `e2e/`.
   integration pages, and the skill and tool pages, through `DetailBar`,
   `components/detail-bar.tsx`) fills three slots the header
   exposes (`components/shell-header-slots.tsx`): the **lead** (identity tile,
-  title, version pill, then the id), the **actions** (the right end of the lead's
+  title and its pills, then the id), the **actions** (the right end of the lead's
   row) and the **tabs** (`HeaderTabBar`, underlined, on the band's rule).
   The slots are portals: the page keeps its context, so the tab bar still answers
   the page's own `<DetailTabs>`, which therefore wraps the whole page, header
@@ -197,12 +202,15 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    (`AgentIdentity`), a package's description, a run's trigger, start, cost and
    duration (`RunHeaderSummary`). A settings overlay's sub-page (a webhook) has no shell header behind its panel: it keeps the section heading and draws its tabs with `UnderlineTabList`.
 1. **`DetailBar`** (`components/detail-bar.tsx`): the identity tile in `icon`
-   (`PackageIcon`), the `title`, the status and version pills in `badge`, the
+   (`PackageIcon`), the `title`, its pills in `badge` (only what the reader would
+   not assume: a draft or « Modifié », an older version read-only, an availability
+   other than « active in its home space » — never the current version), the
    object's id in `meta`, the page's ancestors in `trail`, the `tabs`, and in
    `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`),
    so a caller passes siblings and never wraps them. They come in one order: the
-   page's deed (Lancer, Relancer, Annuler, Activer), then the Actions menu (which
-   holds « Voir dans le catalogue », `useCatalogueEntry`). Every one is
+   page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une connexion), then
+   the Actions menu (which holds « Voir dans le catalogue », `useCatalogueEntry`).
+   Every one is
    `TOOLBAR_ACTION` (`lib/toolbar-button.ts`: outline, 32 px, `bg-card`) — a
    `HeaderActionButton` (`components/header-action-button.tsx`), `RunAgentButton`
    given that class, or the menu's own trigger.
@@ -221,7 +229,16 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    behind a `DisabledReasonTooltip`, `contentClassName` widens the menu), settings
    pages place it with `SettingsPageActions`. The package menu
    (`PackageActionsDropdown`) and a schedule's are items inside it, never a
-   hand-built trigger. A page with no deed has no trigger. Search, filters,
+   hand-built trigger. A page with no deed has no trigger.
+   **The page's primary deed** sits beside it as a button, at most one per page: the
+   `primary` `MenuAction` of `PageActionsMenu` / `SettingsPageActions`, drawn by
+   `PageActionButton` (outline `HeaderActionButton`; `filled` only for « Activer »)
+   and marked `data-page-action` like the entry it replaces. It is the deed the page
+   exists for: the create of a settings page (Inviter un membre, Nouvel espace,
+   Nouveau webhook…), « Nouvelle planification », « Parcourir le catalogue » on an
+   index, a schedule's enable/disable, a skill's « Activer ». The menu keeps the
+   rest; a menu left empty draws no trigger. Upkeep (Tout marquer comme lu),
+   destructive deeds and view settings are never the primary. Search, filters,
    columns and view changes are list controls, they never enter this menu.
    **A deed that acts in one space** (a menu entry, a header button) acts in the working space
    when one is selected and asks in « Tous les espaces »; its label says which: plain « X » with
@@ -297,7 +314,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
     mode). A single text field uses `InlineTextSetting` (Save or Enter, Cancel or
     Escape). Keep API and permission boundaries explicit.
   - At once: theme, language, cards/table choice, column widths and visibility, the
-    chat's model/generation choices and composer switches, an agent's proxy, a space's visibility
+    chat's model/generation choices and composer switches, an agent's proxy, an auth's default OAuth client, a space's visibility
     and default role, the icon and colour of an organization or a space, activating a
     package in a space, a space member's role, sharing a connection, an organization
     policy switch, and the deeds (Send, Run, Delete, Connect, Set as default). One whose effect reaches others asks first with a
@@ -347,6 +364,15 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
   reason (section 11), not for a setting the object cannot have.
 - "Inherit" is always an explicit option and names what it inherits
   (« Hériter (Mistral Medium) »).
+- **An auth's default OAuth client** (`DefaultClientField`,
+  `integration-detail/default-client-field.tsx`): two select fields above the clients table,
+  applied at once with `SaveFeedback`. The space's (« Client par défaut de cet espace »: its own
+  pick, or « Hériter de l’organisation (client) ») shows only inside that space, never in « Tous
+  les espaces »; the organization's sits in its own `SettingsGroup` for whoever holds
+  `org-integrations:configure`. A choice the server would refuse stays listed, disabled, its label
+  saying why (« Hériter de l’organisation (aucun client par défaut) »); a stored default that can
+  no longer be chosen stays listed, disabled, under its name and « Indisponible », never as its id.
+  Picking a default never moves a row of the table.
 - **Choosing connections: text plus a modal, two lists of boxes.** No menu of modes.
   - the **agent's** and a **schedule's** Connexions (`IntegrationConnectionPicker`, fed by the
     readiness verdict, rules in `use-connection-picker.ts`): the cell reads what binds as text
@@ -430,6 +456,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
 | On / off                                                             | `Switch` (a `SettingRow` `toggle`)                                                                                                                                                                                                                                                                                                                                                          |
 | Several of a long set (scopes, permissions)                          | `ScopeMultiSelect` (`components/scope-multi-select.tsx`, a searchable multi combobox grouped by resource, with a count and an all / none shortcut)                                                                                                                                                                                                                                          |
 | A model (agent, schedule, run with options, chat)                    | `ModelSelect` (`components/model-select.tsx`, over `ModelPicker` of `packages/ui/src/components/model-picker.tsx`): the one list, in a Popover + Command, grouped by who pays (see below). Never a `Select` of models, never a flat list. The groups are `groupModelsForPicker` (`packages/ui/src/components/model-picker-groups.ts`), the chat's composer draws the same `ModelPickerList` |
+| The scopes of an oauth2 connection or of a permission set            | `ScopeComposer` (`integration-detail/scope-composer.tsx`): ONE component for the connect dialog (`mode="connect"`, which adds the organization's sets as a group) and the permission set editor (`mode="scopeSet"`): tools and agents on the left, the requested permissions on the right, which stay tickable by hand. Never a second scope picker                                         |
 | Which connections of one integration                                 | The connections cell and `ConnectionPickerModal` (`integration-connect/`), or `ConnectionCheckboxList` for a set an admin imposes: section 4. Never a menu of modes                                                                                                                                                                                                                         |
 | A time                                                               | `TimeField` (`components/time-field.tsx`): hour and minute selects, a period select only where the app's language counts in 12 hours. Never `Input type="time"`: the browser draws it in ITS locale, not the app's                                                                                                                                                                          |
 | A schedule's rhythm                                                  | `FrequencyComposer` (`components/frequency-composer.tsx`; the cron model is `lib/cron-frequency.ts`), never raw presets                                                                                                                                                                                                                                                                     |
@@ -552,6 +579,14 @@ surface that picks a model uses this component.
     needs, open to its connections and models. The organization's default model sits above the
     list, not in a row. A narrow row (`row-layout.ts`, shared with Preferences and the skeleton)
     moves badge, repair and menus under the label.
+  - **« Ajouter une configuration » is one dialog, in three steps** (`AddConfigFlow`, driven by
+    `nextAddConfigStep`): the service, its connection, its models. The title names the step and
+    takes the focus. A configuration that takes several ways to connect asks « Comment vous
+    connecter ? » first: one tile per way, nothing preselected, who pays said on the tile. With one
+    way its form opens at once and says who pays itself; « Retour » returns to the choice.
+    « Connecter plus tard » goes on to the models without a connection. Closing (✕, Escape,
+    « Fermer ») ends the flow at any step after the service and the configuration stays; a pairing
+    in flight asks before it closes.
   - **Who pays before the secret.** Every connect deed says whose connection it is before asking
     for the key (`modelConfigs.payer.*`), and offers only the configuration's side. « Qui fournit
     la connexion » is two choice cards, each saying what it entails; the server's refusal stays
@@ -568,6 +603,28 @@ surface that picks a model uses this component.
     rest: there is no second save.
   - **Deleting a connection** is a plain `ConfirmModal`: the configuration and its models stay,
     and a model nobody serves any more reads « À connecter ».
+- **Permission sets and connection requests** (an integration's Authentification and Connexions,
+  code in `components/integration-detail/`). A **permission set** (`scope set` in code) is an
+  organization's named list of one auth's scopes, a suggestion the connect dialog offers; only an
+  oauth2 auth with scopes to choose has any. `ScopeSetsSection` is a `DataTable` (name over
+  description, permissions named by `scopeLabels`, a `text-warning` line in words when the
+  integration lost some, « … » with Modifier and Supprimer) whose row click and header button
+  (`TOOLBAR_ACTION`) open one `FormModal`, `ScopeSetEditorModal` (fields in `ScopeSetFields`, the
+  draft in the modal, the composer above in `scopeSet` mode); its empty state carries no button,
+  the header's is visible. A **connection request** is a space admin asking members to connect an
+  integration with a set. `ConnectionRequestsSection` (readers of `connection-requests:read`, the
+  working space only) is a `DataTable` of the last 200 requests (a muted line says when there are
+  more), each recipient with `RecipientStatus` (En attente, Connecté, Refusé, Ne peut plus connecter), « Retirer la
+  demande » in the row's « … » behind a `ConfirmModal`; its header button « Demander une
+  connexion » is disabled, with the failure shown inline, when the sets cannot be read, and opens
+  `ConnectionRequestModal` (a `FormModal`, fields in `ConnectionRequestFields`): the auth when
+  several offer sets, the set, the recipients as boxes (the members
+  `GET /api/connection-requests/recipients` returns, never re-derived from roles; a refused
+  recipient is said under them, any other refusal is shown under the fields), an optional message. **A
+  recipient sees their request without the bell**: `ConnectionRequestInvites` draws each
+  request of the integration as `ConnectionRequestNotice` above the connections list, with
+  « Connecter » opening the connect dialog on it (`connectScopes=<auth>&connectionRequest=<id>`,
+  `lib/connect-request-params.ts`, the same address its notification leads to).
 - **Packages** (agents, skills, integrations, the organisation catalogue) are one
   list: `components/package-collection.tsx`, with `PackageCard` and
   `packages-table.tsx`. Do not build another.
@@ -611,19 +668,21 @@ surface that picks a model uses this component.
   in the page's Actions menu (`SettingsPageActions`, `PageActionsMenu`), written once and
   reused, never a second implementation. The Actions entry stays: the empty button
   repeats it, it does not replace it. The button repeats a MENU entry, which is
-  hidden until opened; it never repeats a button that is already visible beside
-  the list (the connections table's toolbar already carries « Ajouter une
-  connexion », its empty state adds nothing, and a Preferences page whose
-  « Ajouter une clé perso ou un abonnement » is a visible button does the same): two identical
-  buttons on one screen read as a mistake. A person who may not add gets the sentence alone
+  hidden until opened; it never repeats a button that is already visible: where
+  the add is the page's primary deed (every settings page, the schedules list) or
+  sits in the header (an integration's « Ajouter une connexion »), the empty state
+  is the sentence alone, and a Preferences page whose « Ajouter une clé perso ou un
+  abonnement » is a visible button does the same: two identical buttons on one
+  screen read as a mistake. A person who may not add gets the sentence alone
   (it says who can, or says nothing about creating); the hint never promises a button
   that is not on screen. A filtered empty (« Aucun résultat ») offers « Tout effacer »,
   never the add button. Not concerned: collections nobody creates by hand (runs, the
   journal, memory, devices and CLI sessions, shares, tools of a catalogue, files) and
   an empty state that is a fault or a locked page.
 - Adding something is one gesture: the surface (white) outline button with a `+`
-  icon, or an item in the Actions menu, opening a modal; when « create » means a
-  whole editor (agent, skill) it is a link to that page.
+  icon (the page's primary deed, or an empty state's), or an item in the Actions
+  menu, opening a modal; when « create » means a whole editor (agent, skill) it is
+  a link to that page.
 
 ## 8. Cards, badges, atoms
 
@@ -706,6 +765,9 @@ surface that picks a model uses this component.
     `?endUser=<id>`); `1` when there is no object, the
     object's id otherwise. Export the name when several entry points open the same
     modal (`SHARE_PARAM`).
+    A param that qualifies the modal's object rides with it as a **companion**: `?connectionRequest=<id>`
+    beside `?connectScopes=<auth>` names the request the connect dialog opens on and leaves the
+    address with the dialog (`CONNECT_SCOPES_COMPANIONS`, `lib/connect-request-params.ts`).
   - **An object that may not exist**: `useUrlModalTarget(name, items)` resolves the
     id against the loaded list and drops the param for an id it does not hold: with
     the « Élément introuvable ou inaccessible » toast when the id never resolved (a
@@ -719,6 +781,12 @@ surface that picks a model uses this component.
 { replace: true })` from a URL modal. A state modal belongs to its component: when
     the destination keeps that component mounted (a detail page reused for another id),
     key the page on the id (`PackageDetailBody`, `RunDetailBody`) or close the modal first.
+- **Choosing the OAuth client at connect** is an administrator's: for whoever may configure the
+  target, with at least two usable clients, the field (`OAuthClientChoiceField`) stands above the
+  scopes in the connect-scopes dialog, else in a `FormModal` of its own (`OAuthClientChoiceModal`)
+  opened before the popup, the default preselected. A member connects through the default with no
+  step; « Ajouter » (pending) and a row's « Reconnecter » (disabled) wait while an administrator's
+  client list loads.
 - **A queue to decide one by one** (the tools waiting for a review) is one state `Modal`, opened
   from a row (`rowAction`) or from the warning notice that counts the queue, never a stack of
   cards under the table. It follows its item by identity, not by position, keys its body on it
@@ -998,7 +1066,11 @@ movement uses `motion-reduce:animate-pulse`. No animation library.
 Every screen at 390 px: no horizontal page scroll, a grid has a single-column
 variant (`max-md:grid-cols-1`, `lg:grid-cols-…`; a card grid is `CardGrid`),
 header actions wrap (`PageHeader wrapActions`: the group of badges and buttons
-wraps under the title as a whole), the sidebar becomes a sheet, a panel overlay
+wraps under the title as a whole), a page's primary deed and its « Actions »
+trigger shrink to their icon below `sm` (the trigger's is « … », drawn beside its
+label from `sm` up; `TOOLBAR_PHONE_ICON` + `TOOLBAR_PHONE_LABEL`, the label kept
+as the accessible name) so the title row stays one line, the sidebar becomes a
+sheet, a panel overlay
 covers the page (`OverlayFrame` goes full screen below `sm`), and below `md` its
 rail is not drawn: settings shows the list of sections as a scope's index, each
 page leading back to it from the band (« ‹ Paramètres »), and the catalogue puts

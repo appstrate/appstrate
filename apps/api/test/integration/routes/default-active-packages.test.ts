@@ -36,7 +36,7 @@ const app = getTestApp();
 
 /** Runtime-bound: serves the run's own tools. */
 const BOUND = "@appstrate/probe-platform";
-/** In `SYSTEM_INTEGRATIONS`, not runtime-bound. */
+/** In `SYSTEM_INTEGRATIONS` (offers a platform client), not runtime-bound: an ordinary catalogue entry. */
 const LISTED = "@appstrate/probe-listed";
 /** A catalogue integration the deployment ships but does not activate. */
 const CATALOGUE = "@appstrate/probe-catalogue";
@@ -49,6 +49,11 @@ const manifestOf = (id: string, meta?: Record<string, unknown>) => ({
   type: "integration",
   ...(meta ? { _meta: meta } : {}),
 });
+
+/** The one platform client a `SYSTEM_INTEGRATIONS` entry must declare. */
+const platformClients = (id: string) => [
+  { id: `${id.split("/")[1]}-sys`, auth_key: "oauth", client_id: "cid", client_secret: "sec" },
+];
 
 const registryEntry = (id: string, manifest: Record<string, unknown>) =>
   ({
@@ -107,8 +112,8 @@ beforeEach(async () => {
   restoreRegistry = _setSystemPackagesForTesting(new Map([[BOUND, registryEntry(BOUND, bound)]]));
   __resetSystemIntegrationsForTest();
   initSystemIntegrations([
-    { id: LISTED, clients: [] },
-    { id: ORG_LISTED, clients: [] },
+    { id: LISTED, clients: platformClients(LISTED) },
+    { id: ORG_LISTED, clients: platformClients(ORG_LISTED) },
   ]);
   for (const [id, manifest] of [
     [BOUND, bound],
@@ -131,11 +136,11 @@ afterEach(() => {
 });
 
 describe("a package active by default takes no offer", () => {
-  it("refuses the offer and reports it unofferable", async () => {
-    const res = await offer(LISTED);
+  it("refuses the offer on a runtime-bound integration and reports it unofferable", async () => {
+    const res = await offer(BOUND);
     await expectProblem(res, 400, { code: "invalid_request" });
     expect(await db.select().from(orgPackageOffers)).toHaveLength(0);
-    expect(await libraryEntry(LISTED)).toMatchObject({
+    expect(await libraryEntry(BOUND)).toMatchObject({
       org_offerable: false,
       active_by_default: true,
     });
@@ -147,6 +152,21 @@ describe("a package active by default takes no offer", () => {
       active_by_default: false,
     });
     expect((await offer(CATALOGUE)).status).toBe(201);
+  });
+
+  it("treats an integration named in SYSTEM_INTEGRATIONS as an ordinary catalogue entry: inactive, offerable, offer accepted", async () => {
+    // Naming it only offers a platform client an administrator may adopt.
+    expect(await libraryEntry(LISTED)).toMatchObject({
+      org_offerable: true,
+      active_by_default: false,
+    });
+    expect((await offer(LISTED)).status).toBe(201);
+    expect(await db.select().from(orgPackageOffers)).toHaveLength(1);
+    // The offer places and activates it in every space, as for any catalogue integration.
+    const entry = await libraryEntry(LISTED);
+    expect(entry.placements.find((p) => p.space_id === ctx.defaultSpaceId)?.via).toBe(
+      "organization",
+    );
   });
 });
 
@@ -161,7 +181,12 @@ describe("a runtime-bound integration cannot be deactivated", () => {
     );
   });
 
-  it("still deactivates a listed system integration that is not runtime-bound", async () => {
+  it("switches off a system integration named in SYSTEM_INTEGRATIONS only once activated, like any non-runtime-bound one", async () => {
+    // Inactive without a row (naming it activates nothing): there is nothing to switch off.
+    expect((await deactivate(LISTED)).status).toBe(404);
+    expect(await rowsOf(LISTED)).toHaveLength(0);
+    // Once a space activated it, the switch-off is the ordinary one.
+    await seedSpacePackage(ctx.defaultSpaceId, LISTED, { enabled: true });
     expect((await deactivate(LISTED)).status).toBe(204);
     expect(await rowsOf(LISTED)).toMatchObject([{ enabled: false }]);
   });

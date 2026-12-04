@@ -14,10 +14,14 @@ import {
   clientIdParam,
   droppedPinEffect,
   integrationClientsListSchema,
+  listSchemaOf,
   oauthClientCreateBodySchema,
   oauthClientSchema,
   oauthClientUpdateBodySchema,
-  setDefaultClientBodySchema,
+  scopeSetCreateBodySchema,
+  scopeSetIdParam,
+  scopeSetUpdateBodySchema,
+  setOrgDefaultClientBodySchema,
   toolNameParam,
   toolPolicyViewSchema,
   toolPolicyWrite403,
@@ -42,6 +46,14 @@ const packageParams = [
 const TOOL_POLICY_WRITE_NOTE = toolPolicyWriteNote("org-integrations:configure");
 const orgToolPolicyWrite403 = toolPolicyWrite403("org-integrations:configure");
 
+const scopeSetConflict = {
+  description: "`scope_set_name_taken`, or `scope_sets_limit` on a create",
+  headers: STD_RESPONSE_HEADERS,
+  content: {
+    "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
+  },
+} as const;
+
 const jsonBody = (schema: object) => ({
   required: true,
   content: { "application/json": { schema } },
@@ -55,16 +67,16 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "List the org-level OAuth clients of an integration auth",
       description:
-        "Returns the org's own clients (`org`, oldest first) plus the default it " +
-        "inherits, the platform-provided system client (`system`), if any. " +
-        "`is_default` marks the org-tier default. Secrets are never returned. Only oauth2 auths " +
+        "Returns the org's own clients (`org`, oldest first): an org inherits none. " +
+        "`default` names the org default; `default_in_space_ids` names, per client, the spaces " +
+        "the caller can see that explicitly chose it. Secrets are never returned. Only oauth2 auths " +
         "whose client is not auto-provisioned (client metadata document or DCR) are listed here — the org's machine " +
         "client of an auto-provisioned auth is not chosen by an admin; " +
         `any other auth is a 400. ${PERMISSION_NOTE}`,
       parameters: [...packageParams, authKeyParam],
       responses: {
         "200": {
-          description: "Org-level and system OAuth clients",
+          description: "Org-level OAuth clients",
           headers: STD_RESPONSE_HEADERS,
           content: { "application/json": { schema: integrationClientsListSchema } },
         },
@@ -81,21 +93,31 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Set the org-level default OAuth client of an integration auth",
       description:
-        "Selecting an org client flags it default for every space that has not " +
-        "flagged one of its own; selecting the system client un-flags the org's " +
-        "clients. Any other `client_ref` is a 400. Returns the refreshed org clients list. " +
+        "Selecting an org client flags it the org default, which every space that has not " +
+        "chosen its own default inherits. The default cannot be cleared. Any other `client_ref` is a 400. " +
+        "Returns the refreshed org clients list. " +
         PERMISSION_NOTE,
       parameters: [...packageParams, authKeyParam],
-      requestBody: jsonBody(setDefaultClientBodySchema),
+      requestBody: jsonBody(setOrgDefaultClientBodySchema),
       responses: {
         "200": {
-          description: "Default set; org-level and system OAuth clients (re-badged)",
+          description: "Default set; org-level OAuth clients (re-badged)",
           headers: STD_RESPONSE_HEADERS,
           content: { "application/json": { schema: integrationClientsListSchema } },
         },
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "`system_client_unavailable`: the client adopts a platform client this deployment no longer provides",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
       },
     },
   },
@@ -106,8 +128,9 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Register an org-level OAuth client for an integration auth",
       description:
-        "Registers a custom (BYO-app) client at the org level (`spaceId: null`), " +
-        "inherited by every space of the org. The first one becomes the org " +
+        "Registers a client at the org level (`spaceId: null`), with its own " +
+        "credentials (BYO-app) or by adopting a client the platform provides " +
+        "(`system_client_ref`), inherited by every space of the org. The first one becomes the org " +
         "default. Rejected (400) for auto-provisioned auths, whose client the platform " +
         "provisions itself at connect time (its client metadata document, else an org-level " +
         "client registered by DCR at the first connect from any space). " +
@@ -123,6 +146,16 @@ export const orgIntegrationsPaths = {
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description:
+            "This tier already adopted that platform client (`system_client_already_adopted`).",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
       },
     },
   },
@@ -154,7 +187,10 @@ export const orgIntegrationsPaths = {
       summary: "Delete an org-level OAuth client",
       description:
         "Deletes one org-level client by id (a space client id is a 404 here), " +
-        "with every connection it minted in any space of the org. Refused with 409 " +
+        "with every connection it minted in any space of the org; a space that chose it as its " +
+        "default inherits the org default again; when it was the last org client, every space holding " +
+        "usable clients of its own and no choice gets its oldest one as its default. Refused with 409 `default_client_in_use` while it is " +
+        "the org default and other org clients exist (deleting the last one is allowed), and with 409 " +
         "`connection_pinned` while an admin pin or an org default (enforced or soft) names one of them. " +
         `${droppedPinEffect} ` +
         PERMISSION_NOTE,
@@ -164,7 +200,8 @@ export const orgIntegrationsPaths = {
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
-          description: "A connection the client minted is named by an admin pin or an org default",
+          description:
+            "`default_client_in_use`: the client is the org default and other org clients exist. `connection_pinned`: a connection the client minted is named by an admin pin or an org default",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {
@@ -172,6 +209,87 @@ export const orgIntegrationsPaths = {
             },
           },
         },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/auths/{authKey}/scope-sets": {
+    get: {
+      operationId: "listOrgIntegrationScopeSets",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "List the scope sets of an integration auth",
+      description: `The organization's named scope lists for this auth, by name. \`unknown_scopes\` lists the scopes the auth's current catalog no longer lists. ${PERMISSION_NOTE}`,
+      parameters: [...packageParams, authKeyParam],
+      responses: {
+        "200": {
+          description: "Scope sets of the auth",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: listSchemaOf("IntegrationScopeSet") } },
+        },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+      },
+    },
+    post: {
+      operationId: "createOrgIntegrationScopeSet",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Create a scope set for an integration auth",
+      description:
+        "Refused with 400 unless the auth is `oauth2` with a `scope_catalog` and every scope is a " +
+        "catalog value; 409 `scope_set_name_taken` for a duplicate name, 409 `scope_sets_limit` " +
+        `past 50 sets per auth. ${PERMISSION_NOTE}`,
+      parameters: [...packageParams, authKeyParam],
+      requestBody: jsonBody(scopeSetCreateBodySchema),
+      responses: {
+        "201": {
+          description: "Created",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/json": { schema: { $ref: "#/components/schemas/IntegrationScopeSet" } },
+          },
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+        "409": scopeSetConflict,
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/scope-sets/{scopeSetId}": {
+    patch: {
+      operationId: "updateOrgIntegrationScopeSet",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Update a scope set",
+      description: `Merges the fields sent; absent is unchanged, \`description: null\` clears it. Only a change of \`scopes\` is checked against the catalog; it also notifies again the recipients of the set's connection requests it leaves uncovered. ${PERMISSION_NOTE}`,
+      parameters: [...packageParams, scopeSetIdParam],
+      requestBody: jsonBody(scopeSetUpdateBodySchema),
+      responses: {
+        "200": {
+          description: "Updated",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/json": { schema: { $ref: "#/components/schemas/IntegrationScopeSet" } },
+          },
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+        "409": scopeSetConflict,
+      },
+    },
+    delete: {
+      operationId: "deleteOrgIntegrationScopeSet",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Delete a scope set",
+      description: PERMISSION_NOTE,
+      parameters: [...packageParams, scopeSetIdParam],
+      responses: {
+        "204": { description: "Scope set deleted", headers: STD_RESPONSE_HEADERS },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
       },
     },
   },

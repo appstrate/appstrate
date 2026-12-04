@@ -279,7 +279,7 @@ const CASES: Record<string, Case> = {
     authKey: "oauth",
     // The upstream userinfo endpoint returns `email`/`email_verified` only
     // when the token carries `openid` or `email` — both are in
-    // `default_scopes` for exactly this reason: the connection label IS the
+    // `required_scopes` for exactly this reason: the connection label IS the
     // account id, and `sub` alone would render a bare UUID in the UI.
     source: {
       sub: "7c9e6679-7425-40de-944b-e07fc1f90ae7",

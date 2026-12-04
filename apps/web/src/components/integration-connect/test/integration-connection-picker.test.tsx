@@ -1495,7 +1495,7 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
     auths: {
       primary: {
         type: "oauth2",
-        default_scopes: ["read"],
+        required_scopes: ["read"],
         scope_catalog: [
           { value: "read", label: "Read" },
           { value: "send", label: "Send" },
@@ -1515,7 +1515,7 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
       connections: [],
       ready: true,
       has_oauth_client: true,
-      has_system_client: false,
+      system_clients: [],
       client_auto_provisioned: false,
     },
   ];
@@ -1807,9 +1807,9 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
     ]);
   });
 
-  // A `"*"` asks for the auth's `default_scopes` whether the agent writes it or inherits it
-  // from the integration's `default_tools`; inherited tool names ask for nothing.
-  it('a new connection asks for the same scopes under an inherited `"*"` as under a written one', async () => {
+  // Inherited `default_tools` and `"*"` are computed like a written list: each asks for the
+  // scopes of the tools it selects, the auth's `required_scopes` being requested anyway.
+  it("a new connection asks for the same scopes under an inherited selection as under a written one", async () => {
     const defaulting = (defaultTools: string[] | "*") =>
       ({
         ...OAUTH,
@@ -1830,17 +1830,14 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
       return { scopes: opened[0]!.scopes, named: picker.connectsWithAgentScopes("primary") };
     };
 
-    const wildcard = { scopes: ["read"], named: true };
-    expect(await asked({ agentTools: "*" })).toEqual(wildcard);
-    expect(await asked({ manifest: defaulting("*") })).toEqual(wildcard);
-    expect(await asked({ manifest: defaulting(["send_mail"]) })).toEqual({
-      scopes: undefined,
-      named: false,
-    });
-    expect(await asked({ manifest: defaulting("*"), agentTools: ["send_mail"] })).toEqual({
-      scopes: ["send"],
-      named: true,
-    });
+    const send = { scopes: ["send"], named: true };
+    expect(await asked({ manifest: defaulting("*"), agentTools: "*" })).toEqual(send);
+    expect(await asked({ manifest: defaulting("*") })).toEqual(send);
+    expect(await asked({ manifest: defaulting(["send_mail"]) })).toEqual(send);
+    expect(await asked({ manifest: defaulting("*"), agentTools: ["send_mail"] })).toEqual(send);
+    // No tool selected anywhere: an empty list, so the connect requests the required scopes alone
+    // and not the integration's default connection.
+    expect(await asked({})).toEqual({ scopes: [], named: false });
   });
 
   it("shows each row's grant against the agent, and offers a connection with its scopes", () => {

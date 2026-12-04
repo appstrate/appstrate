@@ -3,7 +3,8 @@
 /**
  * Reconnecting a connection keeps its scope (#1870): a delegated credential (API key, third-party
  * token) creates and renews only rows scoped to its space, never one serving the whole org; and an
- * org-scoped row reconnects through an org or system client, never narrowed onto its space's own.
+ * org-scoped row reconnects through an org client (an own one or an org adoption of a platform client),
+ * never narrowed onto its space's own.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
@@ -11,18 +12,18 @@ import type { Hono } from "hono";
 import type { AppstrateModule, AuthResolution } from "@appstrate/core/module";
 import type { AppEnv } from "../../../src/types/index.ts";
 import { eq } from "drizzle-orm";
-import { integrationConnections, integrationOauthClients, packages } from "@appstrate/db/schema";
+import { integrationConnections, packages } from "@appstrate/db/schema";
 import type {
   IntegrationAuthStatus,
   IntegrationConnection,
   MeConnectionSourceGroup,
 } from "@appstrate/shared-types";
-import { encryptCredentialEnvelope, encryptCredentials } from "@appstrate/connect";
+import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
-import { seedApiKey, seedPackage, seedSpacePackage } from "../../helpers/seed.ts";
+import { seedApiKey, seedOAuthClient, seedPackage, seedSpacePackage } from "../../helpers/seed.ts";
 import {
   httpHeaderDelivery,
   localIntegrationManifest,
@@ -53,7 +54,7 @@ const manifest = localIntegrationManifest({
       type: "oauth2",
       authorizationEndpoint: "https://accounts.example.com/authorize",
       tokenEndpoint: "https://accounts.example.com/token",
-      defaultScopes: ["openid"],
+      requiredScopes: ["openid"],
       authorizedUris: ["https://api.example.com/**"],
       delivery: httpHeaderDelivery({
         name: "Authorization",
@@ -65,6 +66,21 @@ const manifest = localIntegrationManifest({
 });
 
 let ctx: TestContext;
+/** The org-tier row adopting the platform client `SYSTEM_ID` (no credential on it), once seeded. */
+let orgAdoptionId = "";
+
+/** Adopt the platform client at the org tier: what connection rows through it pin as `client_ref`. */
+async function seedOrgAdoption(): Promise<string> {
+  orgAdoptionId = await seedOAuthClient({
+    orgId: ctx.orgId,
+    spaceId: null,
+    integrationId: INTEGRATION,
+    authKey: "google",
+    systemClientRef: SYSTEM_ID,
+    isDefault: true,
+  });
+  return orgAdoptionId;
+}
 
 /** An org-bound delegate pinning no space (a third-party token): it acts in the `X-Space-Id` space. */
 const unpinnedDelegate: AppstrateModule = {
@@ -182,6 +198,7 @@ describe("a delegated credential reconnects rows scoped to its space only", () =
       scopes: ["integrations:connect"],
     });
     bearer = { Authorization: `Bearer ${key.rawKey}` };
+    await seedOrgAdoption();
   });
 
   const reconnect = (connectionId: string, headers: Record<string, string>) =>
@@ -201,7 +218,7 @@ describe("a delegated credential reconnects rows scoped to its space only", () =
     { path: "google/connect/oauth2", authKey: "google", body: {} },
   ] as const;
   const seedDoorRow = (door: (typeof doors)[number], spaceId: string | null) =>
-    seedRow(door.authKey, spaceId, door.authKey === "google" ? SYSTEM_ID : undefined);
+    seedRow(door.authKey, spaceId, door.authKey === "google" ? orgAdoptionId : undefined);
 
   /** The fields door writes the new secret; the other two mint a URL and write nothing yet. */
   const expectRenewal = async (
@@ -311,8 +328,8 @@ describe("a delegated credential reconnects rows scoped to its space only", () =
     expect(((await bySession.json()) as { scope: string }).scope).toBe("org");
   });
 
-  it("renews a space row through a system client without widening it, unlike the owner's session", async () => {
-    const spaceRow = await seedRow("google", ctx.defaultSpaceId, SYSTEM_ID);
+  it("renews a space row through an org adoption without widening it, unlike the owner's session", async () => {
+    const spaceRow = await seedRow("google", ctx.defaultSpaceId, orgAdoptionId);
     const renew = (delegated: boolean) =>
       saveIntegrationConnection(
         { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
@@ -323,7 +340,7 @@ describe("a delegated credential reconnects rows scoped to its space only", () =
           credentials: { access_token: "new" },
           actor: { type: "user", id: ctx.user.id },
           connectionId: spaceRow.id,
-          clientRef: SYSTEM_ID,
+          clientRef: orgAdoptionId,
           ...(delegated ? { delegated: true } : {}),
         },
       );
@@ -341,7 +358,7 @@ describe("a delegated credential reconnects rows scoped to its space only", () =
   });
 
   it("carries the restriction through the OAuth state to the write", async () => {
-    const spaceRow = await seedRow("google", ctx.defaultSpaceId, SYSTEM_ID);
+    const spaceRow = await seedRow("google", ctx.defaultSpaceId, orgAdoptionId);
     const res = await post("google/connect/oauth2", bearer, { connection_id: spaceRow.id });
     expect(res.status).toBe(200);
     const { state } = (await res.json()) as { state: string };
@@ -363,7 +380,7 @@ describe("a delegated credential reconnects rows scoped to its space only", () =
           credentials: { access_token: "new" },
           actor: { type: "user", id: ctx.user.id },
           connectionId: spaceRow.id,
-          clientRef: SYSTEM_ID,
+          clientRef: orgAdoptionId,
           delegated: true,
         },
       ),
@@ -372,7 +389,7 @@ describe("a delegated credential reconnects rows scoped to its space only", () =
   });
 });
 
-describe("an org-scoped row reconnects through an org or system client", () => {
+describe("an org-scoped row reconnects through an org client", () => {
   async function expectListedRenewals(...ids: string[]) {
     const headers = authHeaders(ctx);
     const [me, list, detail] = await Promise.all([
@@ -409,20 +426,15 @@ describe("an org-scoped row reconnects through an org or system client", () => {
     }
   }
 
-  async function seedSpaceDefaultClient(): Promise<string> {
-    const [row] = await db
-      .insert(integrationOauthClients)
-      .values({
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        integrationId: INTEGRATION,
-        authKey: "google",
-        clientId: "space-client",
-        clientSecretEncrypted: encryptCredentials({ client_secret: "s" }),
-        isDefault: true,
-      })
-      .returning({ id: integrationOauthClients.id });
-    return row!.id;
+  function seedSpaceDefaultClient(): Promise<string> {
+    return seedOAuthClient({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      integrationId: INTEGRATION,
+      authKey: "google",
+      clientId: "space-client",
+      isDefault: true,
+    });
   }
 
   /** Begin the reconnect from the origin space and persist what its callback would. */
@@ -448,7 +460,8 @@ describe("an org-scoped row reconnects through an org or system client", () => {
   }
 
   it("skips the origin space's own default client and stays org-scoped", async () => {
-    const orgRow = await seedRow("google", null, SYSTEM_ID);
+    const adoptionId = await seedOrgAdoption();
+    const orgRow = await seedRow("google", null, adoptionId);
     await seedSpaceDefaultClient();
     await expectListedRenewals(orgRow.id);
     const summary = await reconnectFromOrigin(orgRow.id);
@@ -457,20 +470,21 @@ describe("an org-scoped row reconnects through an org or system client", () => {
       .select()
       .from(integrationConnections)
       .where(eq(integrationConnections.id, orgRow.id));
-    expect(row).toMatchObject({ spaceId: null, clientRef: SYSTEM_ID });
+    expect(row).toMatchObject({ spaceId: null, clientRef: adoptionId });
   });
 
   it("lists an OAuth renewal only with a selectable client at its scope", async () => {
-    __resetSystemIntegrationsForTest();
+    // The env still declares a platform client: with no adopting row it is no client at all.
     const orgRow = await seedRow("google", null);
     const spaceRow = await seedRow("google", ctx.defaultSpaceId);
     // An old machine registration from before the auth became classic is not selectable.
-    await db.insert(integrationOauthClients).values({
+    await seedOAuthClient({
       orgId: ctx.orgId,
+      spaceId: null,
       integrationId: INTEGRATION,
       authKey: "google",
       clientId: "former-dcr",
-      clientSecretEncrypted: "",
+      clientSecret: null,
       tokenEndpointAuthMethod: "none",
       issuer: "https://accounts.example.com",
       autoProvisioned: true,
@@ -478,12 +492,12 @@ describe("an org-scoped row reconnects through an org or system client", () => {
     await expectListedRenewals();
     await seedSpaceDefaultClient();
     await expectListedRenewals(spaceRow.id);
-    await db.insert(integrationOauthClients).values({
+    await seedOAuthClient({
       orgId: ctx.orgId,
+      spaceId: null,
       integrationId: INTEGRATION,
       authKey: "google",
       clientId: "org-client",
-      clientSecretEncrypted: encryptCredentials({ client_secret: "s" }),
     });
     await expectListedRenewals(orgRow.id, spaceRow.id);
   });
@@ -505,15 +519,21 @@ describe("an org-scoped row reconnects through an org or system client", () => {
     await expectListedRenewals(row.id);
   });
 
-  it("after 0041 widened a system-client row of a space that has its own client since", async () => {
+  it("a widened row pinning a bare platform id re-pins the org adoption, for a space that has its own client", async () => {
+    // The pin names no client row; the reconnect re-pins the org adoption.
+    const adoptionId = await seedOrgAdoption();
     const legacy = await seedRow("google", ctx.defaultSpaceId, SYSTEM_ID);
     await seedSpaceDefaultClient();
     await runWidenConnectionsToOrgScope({ apply: true, out: () => {} });
     expect((await reconnectFromOrigin(legacy.id)).scope).toBe("org");
+    const [row] = await db
+      .select({ clientRef: integrationConnections.clientRef })
+      .from(integrationConnections)
+      .where(eq(integrationConnections.id, legacy.id));
+    expect(row?.clientRef).toBe(adoptionId);
   });
 
-  it("answers 409 connection_scope_narrowing when no org or system client exists", async () => {
-    __resetSystemIntegrationsForTest();
+  it("answers 409 connection_scope_narrowing when no org client exists (a declared platform client nobody adopted is none)", async () => {
     const orgRow = await seedRow("google", null);
     await seedSpaceDefaultClient();
     const res = await post("google/connect/oauth2", authHeaders(ctx), {

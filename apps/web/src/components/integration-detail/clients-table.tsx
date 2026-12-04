@@ -7,7 +7,6 @@ import { acquiresByConnectLogin } from "@appstrate/core/integration";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
 import { CheckboxField } from "../app-ui/checkbox-field";
-import { Skeleton } from "@appstrate/ui/components/skeleton";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,32 +15,57 @@ import {
 } from "@appstrate/ui/components/dropdown-menu";
 import { FormItem } from "../app-ui/form-item";
 import { CopyBlock } from "../copy-block";
+import { ClientOriginOptions } from "./client-origin-options";
 import { CallbackUrlHint } from "../package-detail/callback-url-hint";
 import { ConfirmModal } from "../confirm-modal";
 import { FormModal } from "../form-modal";
 import { errorMessage } from "../../lib/mutation-error";
 import { DataTable } from "../data-table";
 import { EmptyState } from "../page-states";
+import { SettingsSkeleton } from "../loading-skeletons";
+import { SkeletonLine } from "../skeleton-line";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
-import { useWorkingSpaceWording } from "../../hooks/use-overview-mode";
-import { clientDeeds, clientLevelKey, useIntegrationClientColumns } from "./integration-columns";
+import { useOverviewMode, useWorkingSpaceWording } from "../../hooks/use-overview-mode";
+import { SettingsGroup } from "../settings/setting-row";
+import { DefaultClientField, type DefaultClientOption } from "./default-client-field";
+import { clientDeeds, useIntegrationClientColumns } from "./integration-columns";
 import {
   EDIT_OAUTH_CLIENT_PARAM,
   integrationClientModalRef,
   integrationClientModalValue,
+  clientChoiceLabel,
+  clientDisplayName,
+  defaultClient,
+  inheritRefused,
   mergeClientTiers,
+  adoptableSystemClientRefs,
+  inheritedOrgDefaultName,
+  orgDefaultChoices,
+  spaceDefaultBody,
+  spaceDefaultChoices,
+  spaceDefaultValue,
+  INHERIT_ORG_DEFAULT,
+  initialClientOrigin,
+  lockedOrgDefaultRef,
+  lockedSpaceChoiceRef,
+  oauthClientCreateBody,
+  oauthClientFormState,
+  type ClientOrigin,
   type ClientRow,
+  type DefaultClientChoice,
 } from "../../lib/integration-clients";
 import {
   useIntegrationDetail,
   useIntegrationClients,
-  useSetDefaultIntegrationClient,
+  useSetSpaceDefaultIntegrationClient,
+  useSetOrgDefaultIntegrationClient,
   useCreateIntegrationOAuthClient,
   useUpdateIntegrationOAuthClient,
   useDeleteIntegrationOAuthClient,
   usePromoteIntegrationOAuthClient,
   type IntegrationClient,
+  type IntegrationAuthStatus,
   type IntegrationClientTier,
   type IntegrationManifestAuth,
 } from "../../hooks/use-integrations";
@@ -134,6 +158,7 @@ function OAuthClientModal({
   mode,
   existing,
   platformRedirectUri,
+  systemClientRefs,
   onClose,
 }: {
   tier: IntegrationClientTier;
@@ -143,6 +168,8 @@ function OAuthClientModal({
   mode: "create" | "edit";
   existing?: IntegrationClient;
   platformRedirectUri: string;
+  /** The platform clients this registration may still adopt. */
+  systemClientRefs: readonly string[];
   onClose: () => void;
 }) {
   const { t } = useTranslation("settings");
@@ -150,6 +177,10 @@ function OAuthClientModal({
   const update = useUpdateIntegrationOAuthClient(tier);
   const mutation = mode === "create" ? create : update;
   const pending = mutation.isPending;
+  // Offered, the platform's client is the default: an administrator adopts it unless they bring
+  // their own. Only a registration chooses; an edit always shows an own client.
+  const [origin, setOrigin] = useState<ClientOrigin>(initialClientOrigin(mode, systemClientRefs));
+  const [systemClientRef, setSystemClientRef] = useState(systemClientRefs[0] ?? "");
   const [clientId, setClientId] = useState(existing?.client_id ?? "");
   const [clientSecret, setClientSecret] = useState("");
   const [redirectUri, setRedirectUri] = useState(existing?.redirect_uri ?? "");
@@ -167,7 +198,15 @@ function OAuthClientModal({
   // sending an inferred `""`, which used to register a PUBLIC client from an
   // admin who never declared one and then showed the box ticked on reopen.
   // An edit is exempt: there an untouched secret field means PRESERVE.
-  const secretMissing = mode === "create" && !publicClient && clientSecret === "";
+  const { offered, adopting, secretMissing, submitDisabled } = oauthClientFormState({
+    mode,
+    adoptableRefs: systemClientRefs,
+    origin,
+    systemClientRef,
+    clientId,
+    clientSecret,
+    publicClient,
+  });
   // "Reward early, punish late" (same rule as `useAppForm`'s `showError`): the
   // message appears once the admin has touched the field or tried to submit,
   // never on a form they have not filled in yet.
@@ -185,15 +224,11 @@ function OAuthClientModal({
     // change the redirect URI.
     const method = publicClient ? { token_endpoint_auth_method: "none" as const } : {};
     if (mode === "create") {
-      // A public client declares itself with `token_endpoint_auth_method: none`
-      // and sends NO secret; a confidential one sends the typed secret. Neither
-      // branch ships a blank the server would have to interpret.
-      const common = {
-        client_id: clientId,
-        ...method,
-        ...(redirectUri ? { redirect_uri: redirectUri } : {}),
-      };
-      const body = publicClient ? common : { ...common, client_secret: clientSecret };
+      const body = oauthClientCreateBody(
+        adopting
+          ? { origin: "platform", systemClientRef }
+          : { origin: "own", clientId, clientSecret, publicClient, redirectUri },
+      );
       create.mutate({ params: { path: { packageId, authKey } }, body }, { onSuccess: onClose });
     } else {
       // PATCH: `client_id` is immutable and never sent; a cleared redirect URI
@@ -230,88 +265,134 @@ function OAuthClientModal({
           ? t("integration.oauthClient.btnRegister")
           : t("integration.oauthClient.btnEdit")
       }
-      submitDisabled={clientId.trim() === ""}
+      submitDisabled={submitDisabled}
       submitTestId={`oauth-client-save-${authKey}`}
       formProps={{ className: "grid gap-3 sm:grid-cols-2" }}
     >
-      <FormItem id={`cid-${authKey}`} label={t("oauthClients.clientIdColumn")}>
-        <Input
-          value={clientId}
-          onChange={(e) => setClientId(e.target.value)}
-          disabled={mode === "edit"}
-          data-testid={`oauth-clientid-${authKey}`}
+      {offered && (
+        <ClientOriginOptions
+          authKey={authKey}
+          value={origin}
+          onValueChange={setOrigin}
+          systemClientRefs={systemClientRefs}
+          systemClientRef={systemClientRef}
+          onSystemClientRefChange={setSystemClientRef}
+          disabled={pending}
         />
-      </FormItem>
-      <FormItem
-        id={`csecret-${authKey}`}
-        label={t("integration.oauthClient.clientSecret")}
-        error={
-          secretMissing && (secretTouched || attempted) ? (
-            <span data-testid={`oauth-clientsecret-error-${authKey}`}>
-              {t("integration.oauthClient.clientSecretRequired")}
-            </span>
-          ) : undefined
-        }
-      >
-        <Input
-          type="password"
-          value={clientSecret}
-          onChange={(e) => setClientSecret(e.target.value)}
-          onBlur={() => setSecretTouched(true)}
-          disabled={publicClient}
-          placeholder={existing?.has_client_secret ? "••••••••" : ""}
-          data-testid={`oauth-clientsecret-${authKey}`}
-        />
-      </FormItem>
-      <OAuthClientRedirectFields
-        authKey={authKey}
-        authDecl={authDecl}
-        redirectUri={redirectUri}
-        onRedirectUriChange={setRedirectUri}
-        platformRedirectUri={platformRedirectUri}
-      />
-      <CheckboxField
-        id={`public-client-${authKey}`}
-        className="sm:col-span-2"
-        label={t("integration.oauthClient.publicClient")}
-        checked={publicClient}
-        onCheckedChange={(c) => setPublicClient(Boolean(c))}
-      />
+      )}
+      {!adopting && (
+        <>
+          <FormItem id={`cid-${authKey}`} label={t("oauthClients.clientIdColumn")}>
+            <Input
+              value={clientId}
+              onChange={(e) => setClientId(e.target.value)}
+              disabled={mode === "edit"}
+              data-testid={`oauth-clientid-${authKey}`}
+            />
+          </FormItem>
+          <FormItem
+            id={`csecret-${authKey}`}
+            label={t("integration.oauthClient.clientSecret")}
+            error={
+              secretMissing && (secretTouched || attempted) ? (
+                <span data-testid={`oauth-clientsecret-error-${authKey}`}>
+                  {t("integration.oauthClient.clientSecretRequired")}
+                </span>
+              ) : undefined
+            }
+          >
+            <Input
+              type="password"
+              value={clientSecret}
+              onChange={(e) => setClientSecret(e.target.value)}
+              onBlur={() => setSecretTouched(true)}
+              disabled={publicClient}
+              placeholder={existing?.has_client_secret ? "••••••••" : ""}
+              data-testid={`oauth-clientsecret-${authKey}`}
+            />
+          </FormItem>
+          <OAuthClientRedirectFields
+            authKey={authKey}
+            authDecl={authDecl}
+            redirectUri={redirectUri}
+            onRedirectUriChange={setRedirectUri}
+            platformRedirectUri={platformRedirectUri}
+          />
+          <CheckboxField
+            id={`public-client-${authKey}`}
+            className="sm:col-span-2"
+            label={t("integration.oauthClient.publicClient")}
+            checked={publicClient}
+            onCheckedChange={(c) => setPublicClient(Boolean(c))}
+          />
+        </>
+      )}
     </FormModal>
   );
 }
 
 // ─────────────────────────────────────────────
-// OAuth clients (system + custom) — CRUD hub
+// OAuth clients — CRUD hub
 // ─────────────────────────────────────────────
 
 /**
- * The admin hub for an auth's OAuth clients, in ONE table: the space's own
- * clients, the organization's (inherited by every space) and the platform's
- * system client — each once, with the one new connections here will use marked
- * and named above the table. Multi-client: an admin registers as many clients
- * as needed, at the space's level or, for an org integrations admin, the
- * organization's; edits or deletes each; and picks the one in use (the
- * model-provider pattern). Auto-provisioned (remote MCP DCR/CIMD) auths have no
- * organization level and keep ONE machine client, shown read-only with a delete
- * action that re-triggers registration; a manual escape hatch (opt-in) covers
- * the rare server needing a pre-registered public client. Secrets are never
- * returned by the endpoint.
+ * The options of a field: its leading entry (« inherit »), then each client as « name · level »,
+ * then the stored default when it may no longer be chosen (an adopted platform client gone), kept
+ * so the field names it rather than its id.
+ */
+function useDefaultClientOptions(
+  choices: readonly DefaultClientChoice[],
+  current: ClientRow | undefined,
+  leading?: DefaultClientOption,
+): DefaultClientOption[] {
+  const { t } = useTranslation("settings");
+  const stale =
+    current && !choices.some((choice) => choice.clientRef === current.client.client_ref)
+      ? [
+          {
+            value: current.client.client_ref,
+            label: `${clientChoiceLabel({ name: clientDisplayName(current.client), level: current.level }, t)} · ${t("integration.clients.unavailable")}`,
+            disabled: true,
+          },
+        ]
+      : [];
+  return [
+    ...(leading ? [leading] : []),
+    ...choices.map((choice) => ({ value: choice.clientRef, label: clientChoiceLabel(choice, t) })),
+    ...stale,
+  ];
+}
+
+/**
+ * The admin hub for an auth's OAuth clients, in ONE table: the space's own clients and the
+ * organization's (usable by every space), an adopted platform client among them, each once, with
+ * the spaces each is the default of. Two fields above the table choose the defaults: the working
+ * space's (its own pick, or the organization's) and, with `org-integrations:configure`, the
+ * organization's. An admin registers as many clients as needed, at the space's level or at the
+ * organization's; edits or deletes each. Auto-provisioned (remote MCP
+ * DCR/CIMD) auths have no organization level and keep ONE machine client, shown read-only with a
+ * delete action that re-triggers registration; an opt-in manual path covers the rare server needing
+ * a pre-registered public client. Secrets are never returned by the endpoint.
  */
 export function ClientsTable({
   packageId,
   authKey,
   authDecl,
   autoProvisioned,
+  systemClients,
 }: {
   packageId: string;
   authKey: string;
   authDecl?: IntegrationManifestAuth;
   autoProvisioned: boolean;
+  systemClients: IntegrationAuthStatus["system_clients"];
 }) {
   const { t } = useTranslation("settings");
   const spaceWording = useWorkingSpaceWording("settings");
+  // A space's own setting is set from inside that space, never from « Tous les espaces ».
+  const { on: overview } = useOverviewMode();
   const { can } = usePermissions();
+  const canConfigure = can("integrations:configure");
   // An auto-provisioned auth has no org list to manage (no client an admin registers or chooses
   // there); its org-tier machine client, listed with the space's clients, stays the org admin's to
   // delete.
@@ -324,8 +405,8 @@ export function ClientsTable({
   // reads. React Query dedupes, so this costs no request.
   const { data: detail } = useIntegrationDetail(packageId);
   const platformRedirectUri = detail?.platform_redirect_uri ?? "";
-  const setSpaceDefault = useSetDefaultIntegrationClient("space");
-  const setOrgDefault = useSetDefaultIntegrationClient("org");
+  const setSpaceDefault = useSetSpaceDefaultIntegrationClient();
+  const setOrgDefault = useSetOrgDefaultIntegrationClient();
   const deleteSpaceClient = useDeleteIntegrationOAuthClient("space");
   const deleteOrgClient = useDeleteIntegrationOAuthClient("org");
   const promote = usePromoteIntegrationOAuthClient();
@@ -340,12 +421,42 @@ export function ClientsTable({
   // an opt-in escape hatch for the rare server needing a pre-registered client.
   const [showManual, setShowManual] = useState(false);
 
+  const spaceDefault = spaceClients.data?.default ?? null;
   const rows = mergeClientTiers(
-    spaceClients.data ?? [],
-    canManageOrg ? orgClients.data : undefined,
+    spaceClients.data?.clients ?? [],
+    canManageOrg ? orgClients.data?.clients : undefined,
+    {
+      default: spaceDefault,
+      org_default_ref: spaceClients.data?.org_default_ref ?? null,
+    },
   );
   const loading = spaceClients.isLoading || (canManageOrg && orgClients.isLoading);
-  const inUse = rows.find((row) => row.usedHere);
+  const inUse = defaultClient(spaceClients.data);
+  const orgListRead = canManageOrg && orgClients.data !== undefined;
+  const spaceChoices = spaceDefaultChoices(rows);
+  const orgChoices = orgDefaultChoices(rows);
+  const orgDefaultName = inheritedOrgDefaultName(rows);
+  const spaceOptions = useDefaultClientOptions(
+    spaceChoices,
+    rows.find((row) => row.spaceChoice),
+    // With no org default, the server refuses « inherit » once the space has a client of its own.
+    inheritRefused(rows)
+      ? {
+          value: INHERIT_ORG_DEFAULT,
+          label: t("integration.clients.inheritRefused"),
+          disabled: true,
+        }
+      : {
+          value: INHERIT_ORG_DEFAULT,
+          label: t("integration.clients.inheritFrom", {
+            client: orgDefaultName ?? t("integration.clients.inheritNone"),
+          }),
+        },
+  );
+  const orgDefaultRow = rows.find((row) => row.orgDefault && row.inOrgList);
+  const orgOptions = useDefaultClientOptions(orgChoices, orgDefaultRow);
+  const lockedOrgRef = lockedOrgDefaultRef(rows);
+  const lockedSpaceRef = lockedSpaceChoiceRef(rows);
   const hasAutoClient = rows.some((row) => row.client.auto_provisioned);
   // Classic auths always allow registering more clients; auto-provisioned
   // auths only via the opt-in escape hatch (and only when none is registered yet).
@@ -367,30 +478,23 @@ export function ClientsTable({
       ? { mode: "create", tier: newTier }
       : null;
   const closeModal = editedRow ? editClient.close : () => setNewTier(null);
-  const pendingDefault = [setSpaceDefault, setOrgDefault].find((mutation) => mutation.isPending);
   const pendingRemoval = [deleteSpaceClient, deleteOrgClient, promote].find(
     (mutation) => mutation.isPending,
   );
-  const pendingClientRef =
-    pendingDefault?.variables?.body.client_ref ??
-    pendingRemoval?.variables?.params.path.clientId ??
-    null;
+  const pendingClientRef = pendingRemoval?.variables?.params.path.clientId ?? null;
   const columns = useIntegrationClientColumns({
-    canUseHere: (spaceClients.data?.length ?? 0) > 1,
     canManageOrg,
     canDeleteOrgMachineClients,
-    canChooseOrgDefault: canManageOrg && (orgClients.data?.length ?? 0) > 1,
     pendingClientRef,
-    onUseHere: (row) =>
-      setSpaceDefault.mutate({
-        params: { path: { packageId, authKey } },
-        body: { client_ref: row.client.client_ref },
-      }),
-    onUseForOrg: (row) =>
-      setOrgDefault.mutate({
-        params: { path: { packageId, authKey } },
-        body: { client_ref: row.client.client_ref },
-      }),
+    deleteLockReason: ({ client }) =>
+      client.client_ref === lockedOrgRef
+        ? t("integration.clients.orgDefault.deleteLocked")
+        : client.client_ref === lockedSpaceRef
+          ? spaceWording(
+              "integration.clients.spaceDefault.deleteLocked",
+              "integration.clients.spaceDefault.deleteLockedIn",
+            )
+          : undefined,
     onEdit: (row) => editClient.open(integrationClientModalValue(authKey, row.client.client_ref)),
     onPromote: (row) => setConfirmPromote(row),
     onDelete: (row) => setConfirmDelete(row),
@@ -447,18 +551,65 @@ export function ClientsTable({
         {registerClient(false)}
       </div>
 
-      {/* The one answer the table exists for, then the rule in one line. */}
-      {loading && <Skeleton className="mb-1 h-5 w-64 max-w-full" />}
-      {inUse && (
-        <p className="mb-1 text-sm" data-testid={`oauth-client-in-use-${authKey}`}>
-          {spaceWording("integration.clients.inUse", "integration.clients.inUseIn", {
-            client: inUse.client.client_id,
-            level: t(clientLevelKey(inUse)),
-          })}
-        </p>
+      {/* The two defaults, above the table they are chosen from; each field waits in its place. */}
+      {loading && !autoProvisioned && (!overview || canManageOrg) && (
+        <div data-testid={`oauth-client-defaults-loading-${authKey}`}>
+          {!overview && <SettingsSkeleton rows={1} className="mb-4" />}
+          {canManageOrg && (
+            <div className="mb-4">
+              <SkeletonLine className="mb-4 w-32 text-base font-semibold" />
+              <SettingsSkeleton rows={1} />
+            </div>
+          )}
+        </div>
       )}
-      {!autoProvisioned && (
-        <p className="text-muted-foreground mb-3 text-sm">{t("integration.clients.levels")}</p>
+      {!loading && !overview && !autoProvisioned && spaceChoices.length > 0 && (
+        <div className="mb-4" data-testid={`oauth-client-space-default-${authKey}`}>
+          <DefaultClientField
+            label={t("integration.clients.spaceDefault.label")}
+            description={t("integration.clients.spaceDefault.description")}
+            options={spaceOptions}
+            value={spaceDefaultValue(spaceDefault)}
+            canWrite={canConfigure}
+            mutation={setSpaceDefault}
+            onSelect={(value) =>
+              setSpaceDefault.mutate({
+                params: { path: { packageId, authKey } },
+                body: spaceDefaultBody(value),
+              })
+            }
+            testId={`space-default-client-${authKey}`}
+          />
+        </div>
+      )}
+      {!loading && orgListRead && orgChoices.length > 0 && (
+        <SettingsGroup title={t("integration.clients.orgGroup")} className="mb-4">
+          <DefaultClientField
+            label={t("integration.clients.orgDefault.label")}
+            description={t("integration.clients.orgDefault.description")}
+            options={orgOptions}
+            value={orgDefaultRow?.client.client_ref ?? null}
+            placeholder={t("integration.clients.orgDefault.none")}
+            canWrite
+            mutation={setOrgDefault}
+            onSelect={(value) =>
+              setOrgDefault.mutate({
+                params: { path: { packageId, authKey } },
+                body: { client_ref: value },
+              })
+            }
+            testId={`org-default-client-${authKey}`}
+          />
+        </SettingsGroup>
+      )}
+      {/* The space's default mints nothing: said beside its field, so only where the field is. */}
+      {!overview && inUse && !inUse.available && (
+        <p
+          className="text-destructive mb-3 text-sm"
+          data-testid={`oauth-client-in-use-unavailable-${authKey}`}
+        >
+          {t("integration.clients.inUseUnavailable", { client: clientDisplayName(inUse) })}
+        </p>
       )}
 
       <DataTable
@@ -512,6 +663,11 @@ export function ClientsTable({
           mode={modal.mode}
           existing={modal.mode === "edit" ? modal.client : undefined}
           platformRedirectUri={platformRedirectUri}
+          systemClientRefs={adoptableSystemClientRefs(
+            systemClients.map((option) => option.system_client_ref),
+            rows.map((row) => row.client),
+            modal.tier,
+          )}
           onClose={closeModal}
         />
       )}
@@ -521,9 +677,14 @@ export function ClientsTable({
         title={t("integration.oauthClient.delete.title")}
         confirmLabel={t("btn.delete", { ns: "common" })}
         description={
-          confirmDelete && tierOf(confirmDelete) === "org"
-            ? t("integration.oauthClient.delete.confirmOrg")
-            : t("integration.oauthClient.delete.confirm")
+          confirmDelete
+            ? t(
+                tierOf(confirmDelete) === "org"
+                  ? "integration.oauthClient.delete.confirmOrg"
+                  : "integration.oauthClient.delete.confirm",
+                { count: confirmDelete.connectionCount },
+              )
+            : ""
         }
         isPending={deleteMutation.isPending}
         onConfirm={() => {

@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-export type ReauthMethod = { kind: "social"; provider: "google" | "github" } | { kind: "password" };
+import {
+  enabledSocialProviders,
+  type SocialProvider,
+  type InstanceSocialProviderId,
+} from "./social-providers";
+
+export type ReauthMethod =
+  { kind: "social"; provider: InstanceSocialProviderId } | { kind: "password" };
 
 /**
  * Which re-authentication methods to offer for a step-up re-login. Password
@@ -9,7 +16,7 @@ export type ReauthMethod = { kind: "social"; provider: "google" | "github" } | {
  */
 export function availableReauthMethods(
   accounts: Array<{ providerId: string }> | undefined,
-  features: { googleAuth: boolean; githubAuth: boolean },
+  features: Record<SocialProvider["feature"], boolean>,
 ): ReauthMethod[] {
   if (!accounts || accounts.length === 0) return [];
 
@@ -19,11 +26,8 @@ export function availableReauthMethods(
   if (linked.has("credential")) {
     methods.push({ kind: "password" });
   }
-  if (linked.has("google") && features.googleAuth) {
-    methods.push({ kind: "social", provider: "google" });
-  }
-  if (linked.has("github") && features.githubAuth) {
-    methods.push({ kind: "social", provider: "github" });
+  for (const provider of enabledSocialProviders(features)) {
+    if (linked.has(provider.id)) methods.push({ kind: "social", provider: provider.id });
   }
 
   return methods;

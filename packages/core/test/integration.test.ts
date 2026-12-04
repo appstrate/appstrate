@@ -30,7 +30,9 @@ import {
   RESERVED_INTEGRATION_UPLOAD_PROTOCOLS,
   readDefaultTools,
   resolveEffectiveToolSelection,
-  resolveScopeToolSelection,
+  authRequiredScopes,
+  defaultConnectionScopes,
+  findRetiredDefaultScopes,
   resolveIntegrationToolCatalog,
   selectedApiCallConfigs,
   findNonSnakeCaseIdentityClaimKeys,
@@ -1022,7 +1024,7 @@ describe("scope tokens — RFC 6749 §3.3", () => {
       auths: {
         primary: {
           type: "oauth2",
-          default_scopes: ["openid", "read write"],
+          required_scopes: ["openid", "read write"],
           scope_catalog: [{ value: "read" }, { value: 'adm"in' }],
         },
         key: { type: "api_key" },
@@ -1030,11 +1032,11 @@ describe("scope tokens — RFC 6749 §3.3", () => {
       tools_policy: { send: { required_scopes: { primary: ["mail.send", "a b"] } } },
     });
     expect(found.map((v) => v.path.join("."))).toEqual([
-      "auths.primary.default_scopes.1",
+      "auths.primary.required_scopes.1",
       "auths.primary.scope_catalog.1.value",
       "tools_policy.send.required_scopes.primary.1",
     ]);
-    expect(findInvalidScopeTokens({ auths: { primary: { default_scopes: ["openid"] } } })).toEqual(
+    expect(findInvalidScopeTokens({ auths: { primary: { required_scopes: ["openid"] } } })).toEqual(
       [],
     );
   });
@@ -1544,23 +1546,23 @@ describe("integrationManifestSchema — scope_catalog", () => {
     return m;
   }
 
-  it("accepts a scope_catalog and default_scopes subset", () => {
+  it("accepts a scope_catalog and required_scopes subset", () => {
     const m = withCatalog({
       scope_catalog: [
         { value: "read", label: "Read" },
         { value: "write", label: "Write" },
       ],
-      default_scopes: ["read"],
+      required_scopes: ["read"],
     });
     expect(integrationManifestSchema.safeParse(m).success).toBe(true);
   });
 
-  it("rejects default_scopes outside the catalog", () => {
+  it("rejects required_scopes outside the catalog", () => {
     const m = withCatalog({
       scope_catalog: [{ value: "read", label: "Read" }],
-      default_scopes: ["write"],
+      required_scopes: ["write"],
     });
-    expect(errorPaths(m)).toContain("auths.oauth.default_scopes");
+    expect(errorPaths(m)).toContain("auths.oauth.required_scopes");
   });
 
   it("accepts implies referencing another catalog value", () => {
@@ -1588,7 +1590,7 @@ describe("integrationManifestSchema — scope_catalog", () => {
   });
 
   it("skips catalog validation when scope_catalog is omitted", () => {
-    const m = withCatalog({ default_scopes: ["anything"] });
+    const m = withCatalog({ required_scopes: ["anything"] });
     expect(integrationManifestSchema.safeParse(m).success).toBe(true);
   });
 });
@@ -2077,6 +2079,16 @@ describe("scopesContributedByTools / requiredScopesForAgent", () => {
     expect(scopesContributedByTools({ manifest: m, authKey: "oauth", agentTools: [] })).toEqual([]);
   });
 
+  it("reads no selection as the integration's default_tools", () => {
+    const inherited = { ...m, default_tools: ["admin_tool"] } as IntegrationManifest;
+    expect(
+      scopesContributedByTools({ manifest: inherited, authKey: "oauth", agentTools: undefined }),
+    ).toEqual(["admin:org"]);
+    expect(
+      scopesContributedByTools({ manifest: m, authKey: "oauth", agentTools: undefined }),
+    ).toEqual([]);
+  });
+
   it("requiredScopesForAgent unions tool-inferred + explicit scopes", () => {
     expect(
       requiredScopesForAgent({
@@ -2088,47 +2100,100 @@ describe("scopesContributedByTools / requiredScopesForAgent", () => {
     ).toEqual(["read:org", "write:org"].sort());
   });
 
-  it('requiredScopesForAgent returns the auth\'s default_scopes when agentTools is "*"', () => {
-    const withDefaults = parse(
-      baseManifest({
-        allow_undeclared_tools: true,
-        auths: {
-          oauth: {
-            type: "oauth2",
-            issuer: "https://accounts.google.com",
-            authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
-            token_endpoint: "https://oauth2.googleapis.com/token",
-            authorized_uris: ["https://gmail.googleapis.com/**"],
-            default_scopes: ["read", "write"],
-            delivery: {
-              http: {
-                in: "header",
-                name: "Authorization",
-                prefix: "Bearer ",
-                value: "{$credential.access_token}",
-              },
-            },
-          },
-        },
-      }),
-    );
+  it('leaves a hidden tool out of the "*" wildcard', () => {
+    const hidden = { ...m, hidden_tools: ["admin_tool"] } as IntegrationManifest;
+    const scopes = scopesContributedByTools({
+      manifest: hidden,
+      authKey: "oauth",
+      agentTools: "*",
+    });
+    expect(scopes).toContain("read:org");
+    expect(scopes).not.toContain("admin:org");
+  });
+
+  it('counts every tools_policy entry under the "*" wildcard', () => {
     expect(
       requiredScopesForAgent({
-        manifest: withDefaults,
+        manifest: m,
         authKey: "oauth",
         agentTools: "*",
         agentScopes: undefined,
       }).sort(),
-    ).toEqual(["read", "write"]);
-    // Still unions explicit agentScopes.
+    ).toEqual(["admin:org", "read:org"]);
     expect(
       requiredScopesForAgent({
-        manifest: withDefaults,
+        manifest: m,
         authKey: "oauth",
         agentTools: "*",
-        agentScopes: ["extra"],
+        agentScopes: ["write:org"],
       }).sort(),
-    ).toEqual(["extra", "read", "write"]);
+    ).toEqual(["admin:org", "read:org", "write:org"]);
+  });
+
+  it("reads the scopes an api_call declares in tools_policy, upload companion included", () => {
+    const api = parse(
+      baseManifest({
+        source: { kind: "none" },
+        tools_policy: { api_call: { required_scopes: { oauth: ["read:org"] } } },
+        _meta: { "dev.appstrate/api": { auths: { oauth: { upload_protocols: ["tus"] } } } },
+      }),
+    );
+    for (const agentTools of [["api_call"], ["api_upload"], "*"] as const) {
+      expect(scopesContributedByTools({ manifest: api, authKey: "oauth", agentTools })).toEqual([
+        "read:org",
+      ]);
+    }
+    expect(scopesContributedByTools({ manifest: api, authKey: "oauth", agentTools: [] })).toEqual(
+      [],
+    );
+  });
+});
+
+describe("authRequiredScopes / defaultConnectionScopes", () => {
+  const withRequired = (extra: Record<string, unknown> = {}) => {
+    const raw = baseManifest({
+      tools_policy: {
+        read_tool: { required_scopes: { oauth: ["read:org"] } },
+        admin_tool: { required_scopes: { oauth: ["admin:org"] } },
+      },
+      ...extra,
+    });
+    (raw.auths as Record<string, Record<string, unknown>>).oauth!.required_scopes = ["openid"];
+    return parse(raw);
+  };
+
+  it("reads the auth's required_scopes, none when undeclared or unknown", () => {
+    expect(authRequiredScopes(withRequired(), "oauth")).toEqual(["openid"]);
+    expect(authRequiredScopes(scopedManifest(), "oauth")).toEqual([]);
+    expect(authRequiredScopes(withRequired(), "nope")).toEqual([]);
+  });
+
+  it("a default connection adds the scopes of default_tools to the required ones", () => {
+    expect(defaultConnectionScopes(withRequired(), "oauth")).toEqual(["openid"]);
+    expect(
+      defaultConnectionScopes(withRequired({ default_tools: ["read_tool"] }), "oauth").sort(),
+    ).toEqual(["openid", "read:org"]);
+  });
+});
+
+describe("findRetiredDefaultScopes", () => {
+  it("locates each auth still carrying default_scopes, empty included", () => {
+    const found = findRetiredDefaultScopes({
+      auths: {
+        primary: { type: "oauth2", default_scopes: ["openid"] },
+        empty: { type: "oauth2", default_scopes: [] },
+        ok: { type: "oauth2", required_scopes: ["openid"] },
+      },
+    });
+    expect(found.map((v) => v.path.join("."))).toEqual([
+      "auths.primary.default_scopes",
+      "auths.empty.default_scopes",
+    ]);
+  });
+
+  it("finds nothing on a manifest without auths or that is not an object", () => {
+    expect(findRetiredDefaultScopes({})).toEqual([]);
+    expect(findRetiredDefaultScopes(null)).toEqual([]);
   });
 });
 
@@ -2508,7 +2573,7 @@ describe("validateAgentIntegrationScopes", () => {
             authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
             token_endpoint: "https://oauth2.googleapis.com/token",
             authorized_uris: ["https://gmail.googleapis.com/**"],
-            default_scopes: ["read"],
+            required_scopes: ["read"],
             delivery: {
               http: {
                 in: "header",
@@ -2630,8 +2695,6 @@ describe("integrationManifestSchema — default_tools (AFPS §4.4)", () => {
   });
 
   it('accepts default_tools "*" when allow_undeclared_tools is true', () => {
-    // The api_key auth is wildcard-usable (non-oauth2), satisfying the base
-    // `allow_undeclared_tools` rule.
     const r = integrationManifestSchema.safeParse(
       apiManifest({ default_tools: "*", allow_undeclared_tools: true }),
     );
@@ -2879,34 +2942,6 @@ describe("resolveEffectiveToolSelection", () => {
   });
   it("an undefined selection with no declared default stays undefined", () => {
     expect(resolveEffectiveToolSelection(undefined, noDefault)).toBeUndefined();
-  });
-});
-
-describe("resolveScopeToolSelection", () => {
-  const withDefault = (d: unknown) => ({ default_tools: d }) as unknown as IntegrationManifest;
-  const noDefault = {} as IntegrationManifest;
-
-  it("a written wildcard is the wildcard", () => {
-    expect(resolveScopeToolSelection("*", noDefault)).toBe("*");
-    expect(resolveScopeToolSelection("*", withDefault(["search"]))).toBe("*");
-  });
-  it("an inherited wildcard is the wildcard too", () => {
-    expect(resolveScopeToolSelection(undefined, withDefault("*"))).toBe("*");
-  });
-  it("an inherited array contributes no tool", () => {
-    expect(resolveScopeToolSelection(undefined, withDefault(["search"]))).toEqual([]);
-  });
-  it("a written array is kept, over a wildcard default as over any other", () => {
-    expect(resolveScopeToolSelection(["search"], withDefault("*"))).toEqual(["search"]);
-    expect(resolveScopeToolSelection(["search"], withDefault(["other"]))).toEqual(["search"]);
-    expect(resolveScopeToolSelection(["search"], noDefault)).toEqual(["search"]);
-  });
-  it("a written empty array stays empty, over a wildcard default too", () => {
-    expect(resolveScopeToolSelection([], withDefault("*"))).toEqual([]);
-    expect(resolveScopeToolSelection([], withDefault(["search"]))).toEqual([]);
-  });
-  it("no selection and no default is empty", () => {
-    expect(resolveScopeToolSelection(undefined, noDefault)).toEqual([]);
   });
 });
 

@@ -22,10 +22,13 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import {
+  seedOAuthClient,
+  seedOrgOffer,
   seedPackage,
   seedPublishedVersion,
   seedSpace,
   seedUnreachableSpace,
+  spaceClientChoice,
 } from "../../helpers/seed.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { expectRejectedField } from "../../helpers/body-validation.ts";
@@ -88,7 +91,7 @@ function gmailManifest(name = "@official/gmail"): IntegrationManifest {
         type: "oauth2",
         authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
         token_endpoint: "https://oauth2.googleapis.com/token",
-        default_scopes: ["openid", "email"],
+        required_scopes: ["openid", "email"],
         authorized_uris: ["https://www.googleapis.com/**"],
         delivery: {
           http: {
@@ -131,7 +134,7 @@ function remoteMcpManifest(name = "@myorg/remote-mcp"): IntegrationManifest {
         // Public client (PKCE, no secret) — the MCP-spec norm that marks this
         // auth as client-auto-provisioned (CIMD/DCR).
         token_endpoint_auth_method: "none",
-        default_scopes: ["read", "write"],
+        required_scopes: ["read", "write"],
         authorized_uris: ["https://mcp.invalid/**"],
         delivery: {
           http: {
@@ -209,9 +212,9 @@ describe("GET /api/integrations", () => {
     expect(gmail?.active).toBe(true);
   });
 
-  it("decorates `active: true` for a system integration with no install row", async () => {
-    // A SYSTEM_INTEGRATIONS entry makes the integration auto-active out
-    // of the box — no space_packages row required.
+  it("decorates `active: false` for an integration named in SYSTEM_INTEGRATIONS with no install row, `true` through an on_by_default offer", async () => {
+    // A SYSTEM_INTEGRATIONS entry only OFFERS an OAuth client an administrator may adopt: it
+    // activates nothing.
     await seedIntegration(ctx.orgId, gmailManifest("@myorg/gmail"));
     initSystemIntegrations([
       {
@@ -226,16 +229,21 @@ describe("GET /api/integrations", () => {
         ],
       },
     ]);
-    const res = await app.request("/api/integrations", { headers: authHeaders(ctx) });
-    const body = (await res.json()) as { data: Array<{ id: string; active: boolean }> };
-    const gmail = body.data.find((i) => i.id === "@myorg/gmail");
-    expect(gmail?.active).toBe(true);
+    const activeOf = async () => {
+      const res = await app.request("/api/integrations", { headers: authHeaders(ctx) });
+      const body = (await res.json()) as { data: Array<{ id: string; active: boolean }> };
+      return body.data.find((i) => i.id === "@myorg/gmail")?.active;
+    };
+    expect(await activeOf()).toBe(false);
+    await seedOrgOffer(ctx.orgId, "@myorg/gmail", "on_by_default");
+    expect(await activeOf()).toBe(true);
   });
 
   it("decorates `active: false` when a system integration is explicitly disabled", async () => {
-    // Sticky opt-out: a disabled install row wins over the system-client
-    // auto-active default, and never silently re-activates.
+    // Sticky opt-out: a disabled install row wins over an `on_by_default` offer, and never
+    // silently re-activates.
     const pkg = await seedIntegration(ctx.orgId, gmailManifest("@myorg/gmail"));
+    await seedOrgOffer(ctx.orgId, "@myorg/gmail", "on_by_default");
     initSystemIntegrations([
       {
         id: "@myorg/gmail",
@@ -413,11 +421,9 @@ describe("GET /api/integrations/:packageId", () => {
     expect(detail.tool_catalog[1]!.description).toBe("Kept as written");
   });
 
-  it("flags has_system_client when a shared platform client serves the oauth2 auth", async () => {
-    // A SYSTEM_INTEGRATIONS entry for (integration, auth) makes the auth
-    // connectable out of the box — connect falls back to it without an
-    // org-registered client. The detail must surface that so the UI unlocks the
-    // connect button (the model-provider system-key fallback, mirrored).
+  it("lists the platform clients on offer in `system_clients` without making the auth connectable", async () => {
+    // A SYSTEM_INTEGRATIONS entry for (integration, auth) is an OFFER: an administrator adopts
+    // it. Un-adopted, it is not a client the auth can connect with.
     await seedIntegration(ctx.orgId, gmailManifest("@myorg/gmail"));
     initSystemIntegrations([
       {
@@ -437,16 +443,36 @@ describe("GET /api/integrations/:packageId", () => {
         headers: authHeaders(ctx),
       });
       expect(res.status).toBe(200);
-      const body = (await res.json()) as {
-        auths: Array<{ auth_key: string; has_oauth_client: boolean; has_system_client: boolean }>;
+      const text = await res.text();
+      // The real client id (a deployment secret) never reaches the wire, only the ref.
+      expect(text).not.toContain("sys-client.apps.googleusercontent.com");
+      expect(text).not.toContain("sys-secret");
+      const body = JSON.parse(text) as {
+        auths: Array<{
+          auth_key: string;
+          has_oauth_client: boolean;
+          client_auto_provisioned: boolean;
+          system_clients: Array<{
+            system_client_ref: string;
+            has_client_secret: boolean;
+            token_endpoint_auth_method: string | null;
+          }>;
+        }>;
       };
       const google = body.auths.find((a) => a.auth_key === "google");
       const api = body.auths.find((a) => a.auth_key === "api");
-      // oauth2 auth with a matching system client → connectable, no org client.
-      expect(google?.has_system_client).toBe(true);
+      expect(google?.system_clients).toEqual([
+        {
+          system_client_ref: "gmail-system",
+          has_client_secret: true,
+          token_endpoint_auth_method: null,
+        },
+      ]);
+      // Not connectable until adopted.
       expect(google?.has_oauth_client).toBe(false);
-      // The api_key auth carries no client; the system client targets `google` only.
-      expect(api?.has_system_client).toBe(false);
+      expect(google?.client_auto_provisioned).toBe(false);
+      // The api_key auth carries no client; the platform client targets `google` only.
+      expect(api?.system_clients).toEqual([]);
     } finally {
       __resetSystemIntegrationsForTest();
     }
@@ -529,7 +555,7 @@ describe("GET /api/integrations/:packageId", () => {
           authorization_endpoint: "https://mcp.invalid/oauth/authorize",
           token_endpoint: "https://mcp.invalid/oauth/token",
           token_endpoint_auth_method: "client_secret_post",
-          default_scopes: ["read"],
+          required_scopes: ["read"],
           authorized_uris: ["https://mcp.invalid/**"],
           delivery: {
             http: {
@@ -666,7 +692,7 @@ describe("activation goes through the spaces doors, for an integration like anyt
     expect(await detail.json()).toMatchObject({ active: true });
   });
 
-  it("materializes the sticky opt-out of an integration the deployment OFFERS", async () => {
+  it("materializes the sticky opt-out of an integration the org offers on by default", async () => {
     // The shape an offered integration is in before anybody touches it: active
     // with NO placement row. Deactivating has to WRITE the row that says
     // `false`, or the deployment's default turns it back on at the next run.
@@ -678,7 +704,7 @@ describe("activation goes through the spaces doors, for an integration like anyt
       homeSpaceId: ctx.defaultSpaceId,
       draftManifest: gmailManifest("@myorg/homed"),
     });
-    initSystemIntegrations([{ id: "@myorg/homed", clients: [] }]);
+    await seedOrgOffer(ctx.orgId, "@myorg/homed", "on_by_default");
     expect(await placement("@myorg/homed")).toEqual([]);
     expect((await deactivate("@myorg/homed")).status).toBe(204);
     expect(await placement("@myorg/homed")).toEqual([{ enabled: false }]);
@@ -1062,16 +1088,34 @@ describe("OAuth client CRUD", () => {
     return { status: res.status, id: body.id ?? "" };
   }
 
-  async function listClients(): Promise<
-    Array<{ client_ref: string; source: string; is_default: boolean; client_id: string }>
-  > {
+  interface ClientList {
+    data: Array<{ client_ref: string; source: string; client_id: string }>;
+    default: { client_ref: string; inherited: boolean } | null;
+    org_default_ref: string | null;
+  }
+
+  async function listEnvelope(): Promise<ClientList> {
     const res = await app.request("/api/integrations/@myorg/gmail/auths/google/clients", {
       headers: authHeaders(ctx),
     });
-    const body = (await res.json()) as {
-      data: Array<{ client_ref: string; source: string; is_default: boolean; client_id: string }>;
-    };
-    return body.data;
+    expect(res.status).toBe(200);
+    return (await res.json()) as ClientList;
+  }
+
+  async function listClients(): Promise<ClientList["data"]> {
+    return (await listEnvelope()).data;
+  }
+
+  /** An org-level client flagged the org default, seeded directly; returns its id. */
+  function seedOrgDefault(clientId = "org-default"): Promise<string> {
+    return seedOAuthClient({
+      orgId: ctx.orgId,
+      spaceId: null,
+      integrationId: "@myorg/gmail",
+      authKey: "google",
+      clientId,
+      isDefault: true,
+    });
   }
 
   it("returns 404 listing clients for an unknown integration (no empty-list leak)", async () => {
@@ -1088,9 +1132,9 @@ describe("OAuth client CRUD", () => {
     expect(created.id).not.toBe("");
 
     // List — the custom client is present and is the default.
-    let clients = await listClients();
-    const custom = clients.find((c) => c.source === "space");
-    expect(custom).toMatchObject({ client_id: "abc", is_default: true });
+    const listed = await listEnvelope();
+    expect(listed.data.find((c) => c.source === "space")).toMatchObject({ client_id: "abc" });
+    expect(listed.default).toEqual({ client_ref: created.id, inherited: false });
 
     // Rotate the secret by id
     const rotate = await app.request(`/api/integrations/@myorg/gmail/oauth-clients/${created.id}`, {
@@ -1099,7 +1143,7 @@ describe("OAuth client CRUD", () => {
       body: JSON.stringify({ client_secret: "different" }),
     });
     expect(rotate.status).toBe(200);
-    clients = await listClients();
+    const clients = await listClients();
     expect(clients.find((c) => c.source === "space")?.client_id).toBe("abc");
 
     // Delete by id
@@ -1116,8 +1160,9 @@ describe("OAuth client CRUD", () => {
   });
 
   it("deleting a client cascades: connections pinned to it are deleted, others survive", async () => {
-    const target = await createClient("target", "s1");
+    // `other`, registered first, is the space's choice: `target` can go.
     const other = await createClient("other", "s2");
+    const target = await createClient("target", "s1");
 
     // Two connections pinned to `target` + one pinned to `other`. The `other`
     // one is the control: it must survive the `target` delete.
@@ -1178,12 +1223,10 @@ describe("OAuth client CRUD", () => {
     expect(a.status).toBe(201);
     expect(b.status).toBe(201);
 
-    let clients = await listClients();
-    const customs = clients.filter((c) => c.source === "space");
-    expect(customs).toHaveLength(2);
-    // First registered wins the default; exactly one is default.
-    expect(customs.filter((c) => c.is_default)).toHaveLength(1);
-    expect(clients.find((c) => c.is_default)?.client_ref).toBe(a.id);
+    const listed = await listEnvelope();
+    expect(listed.data.filter((c) => c.source === "space")).toHaveLength(2);
+    // First registered wins the default.
+    expect(listed.default).toEqual({ client_ref: a.id, inherited: false });
 
     // Promote the second.
     const setDefault = await app.request(
@@ -1195,10 +1238,12 @@ describe("OAuth client CRUD", () => {
       },
     );
     expect(setDefault.status).toBe(200);
-    clients = await listClients();
-    expect(clients.find((c) => c.is_default)?.client_ref).toBe(b.id);
-    // Still exactly one default (the one-default invariant holds).
-    expect(clients.filter((c) => c.source === "space" && c.is_default)).toHaveLength(1);
+    expect(((await setDefault.json()) as ClientList).default).toEqual({
+      client_ref: b.id,
+      inherited: false,
+    });
+    expect((await listEnvelope()).default).toEqual({ client_ref: b.id, inherited: false });
+    expect(await spaceClientChoice(ctx.defaultSpaceId, "@myorg/gmail", "google")).toBe(b.id);
   });
 
   it("rejects setting an unknown client_ref as default (400, no silent fallback)", async () => {
@@ -1240,31 +1285,43 @@ describe("OAuth client CRUD", () => {
     expect(res.status).toBe(400);
 
     // ctx's own default is untouched by the rejected cross-space attempt.
-    const clients = await listClients();
-    expect(clients.find((c) => c.is_default)?.client_ref).toBe(a.id);
+    expect((await listEnvelope()).default).toEqual({ client_ref: a.id, inherited: false });
   });
 
-  it("deleting the default custom client falls back to no custom default", async () => {
+  it("deleting the client the space chose returns it to inheriting the org default: no promotion of the other", async () => {
+    const orgDefault = await seedOrgDefault();
     const a = await createClient("client-a", "sa");
     await createClient("client-b", "sb");
-    // `a` is the default; delete it.
+    expect(await spaceClientChoice(ctx.defaultSpaceId, "@myorg/gmail", "google")).toBe(a.id);
     const del = await app.request(`/api/integrations/@myorg/gmail/oauth-clients/${a.id}`, {
       method: "DELETE",
       headers: authHeaders(ctx),
     });
     expect(del.status).toBe(204);
-    // No auto-promotion — the remaining custom is NOT silently made default.
-    const clients = await listClients();
-    const customs = clients.filter((c) => c.source === "space");
-    expect(customs).toHaveLength(1);
-    // With no system client and no flagged default, the list still surfaces a
-    // default (first custom as connectable fallback) — but no row carries the
-    // is_default DB flag, so a fresh delete didn't promote anyone.
-    const rows = await db
-      .select()
-      .from(integrationOauthClients)
-      .where(eq(integrationOauthClients.integrationId, "@myorg/gmail"));
-    expect(rows.filter((r) => r.isDefault)).toHaveLength(0);
+    const listed = await listEnvelope();
+    expect(listed.data.filter((c) => c.source === "space")).toHaveLength(1);
+    // The space inherits; the remaining client is not promoted to its choice.
+    expect(listed.default).toEqual({ client_ref: orgDefault, inherited: true });
+    expect(await spaceClientChoice(ctx.defaultSpaceId, "@myorg/gmail", "google")).toBeUndefined();
+  });
+
+  it("lists the default envelope, and PUT default-client with null drops the space's choice", async () => {
+    const orgDefault = await seedOrgDefault();
+    const a = await createClient("client-a", "sa");
+    expect(await listEnvelope()).toMatchObject({
+      default: { client_ref: a.id, inherited: false },
+      org_default_ref: orgDefault,
+    });
+    const res = await app.request("/api/integrations/@myorg/gmail/auths/google/default-client", {
+      method: "PUT",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ client_ref: null }),
+    });
+    expect(res.status).toBe(200);
+    const inherited = { client_ref: orgDefault, inherited: true };
+    expect(((await res.json()) as ClientList).default).toEqual(inherited);
+    expect((await listEnvelope()).default).toEqual(inherited);
+    expect(await spaceClientChoice(ctx.defaultSpaceId, "@myorg/gmail", "google")).toBeUndefined();
   });
 
   // ─── "Public client" is a declaration, never an inference ────────────────
@@ -1416,7 +1473,12 @@ describe("OAuth client CRUD", () => {
 
     const rows = await db.select().from(auditEvents).where(eq(auditEvents.orgId, ctx.orgId));
     const byAction = (action: string) => rows.find((r) => r.action === action);
-    const snapshot = { clientId: "abc", tokenEndpointAuthMethod: null, hasClientSecret: true };
+    const snapshot = {
+      clientId: "abc",
+      systemClientRef: null,
+      tokenEndpointAuthMethod: null,
+      hasClientSecret: true,
+    };
     expect(byAction("integration.oauth_client.created")?.after).toEqual({
       ...snapshot,
       redirectUri: null,
@@ -2178,7 +2240,7 @@ describe("PATCH/PUT/DELETE /api/integrations/:packageId/connections/:connectionI
   });
 });
 
-describe("multi-client: list + system-client connect", () => {
+describe("multi-client: list + platform-client connect", () => {
   let ctx: TestContext;
   const SYSTEM_ID = "gmail-system";
 
@@ -2222,27 +2284,56 @@ describe("multi-client: list + system-client connect", () => {
     expect(body.data).toEqual([]);
   });
 
-  it("GET clients surfaces the system client as default, no secret", async () => {
+  /** Adopt the platform client at the space tier through the route; returns the created client. */
+  async function adopt() {
+    const res = await app.request("/api/integrations/@myorg/gmail/auths/google/oauth-clients", {
+      method: "POST",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ system_client_ref: SYSTEM_ID }),
+    });
+    expect(res.status, await res.clone().text()).toBe(201);
+    return (await res.json()) as { id: string; client_id: string };
+  }
+
+  it("GET clients lists nothing for a platform client nobody adopted", async () => {
     seedSystem();
     const res = await listClients();
+    const body = (await res.json()) as { data: unknown[] };
+    expect(body.data).toEqual([]);
+  });
+
+  it("GET clients surfaces an adopted platform client as default, with no secret nor real client_id", async () => {
+    seedSystem();
+    const adopted = await adopt();
+    const res = await listClients();
     const body = (await res.json()) as {
-      data: Array<{ client_ref: string; source: string; is_default: boolean; client_id: string }>;
+      data: Array<{
+        client_ref: string;
+        source: string;
+        client_id: string;
+        system_client_ref: string | null;
+        available: boolean;
+      }>;
+      default: { client_ref: string; inherited: boolean } | null;
     };
     expect(body.data).toHaveLength(1);
     expect(body.data[0]).toMatchObject({
-      client_ref: "gmail-system",
-      source: "system",
-      is_default: true,
+      client_ref: adopted.id,
+      source: "space",
+      system_client_ref: SYSTEM_ID,
+      available: true,
     });
+    expect(body.default).toEqual({ client_ref: adopted.id, inherited: false });
     expect(JSON.stringify(body.data)).not.toContain("sys-secret");
     // Neither the secret NOR the real system client_id leaks — the descriptor
-    // returns an opaque `sys_` fingerprint for system clients.
+    // returns an opaque `sys_` fingerprint for adopted platform clients.
     expect(JSON.stringify(body.data)).not.toContain("sys-client.apps.googleusercontent.com");
     expect(body.data[0]!.client_id).toMatch(/^sys_[0-9a-f]{16}$/);
   });
 
-  it("GET clients lists custom (default) + system once an org registers its own app", async () => {
+  it("GET clients lists the custom client (default) + the adoption once an org registers its own app", async () => {
     seedSystem();
+    const adopted = await adopt();
     const put = await app.request("/api/integrations/@myorg/gmail/auths/google/oauth-clients", {
       method: "POST",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
@@ -2251,22 +2342,19 @@ describe("multi-client: list + system-client connect", () => {
     expect(put.status).toBe(201);
 
     const body = (await (await listClients()).json()) as {
-      data: Array<{ client_ref: string; source: string; is_default: boolean }>;
+      data: Array<{ client_ref: string; source: string; system_client_ref: string | null }>;
+      default: { client_ref: string; inherited: boolean } | null;
     };
     expect(body.data).toHaveLength(2);
-    const custom = body.data.find((c) => c.source === "space")!;
-    // The custom client_ref is the per-space row id (a UUID), not a sentinel.
-    expect(custom.is_default).toBe(true);
-    expect(custom.client_ref).not.toBe("gmail-system");
-    expect(custom.client_ref.length).toBeGreaterThan(0);
-    expect(body.data.find((c) => c.source === "system")).toMatchObject({
-      client_ref: "gmail-system",
-      is_default: false,
-    });
+    // The adoption was registered first, so it is the default; both are of the space tier.
+    expect(body.data.every((c) => c.source === "space")).toBe(true);
+    expect(body.data.find((c) => c.system_client_ref === SYSTEM_ID)?.client_ref).toBe(adopted.id);
+    expect(body.default).toEqual({ client_ref: adopted.id, inherited: false });
   });
 
-  it("connects with the system client out of the box (no per-org client registered)", async () => {
+  it("connects with an adopted platform client, authorising with the PLATFORM client_id", async () => {
     seedSystem();
+    await adopt();
     const res = await app.request("/api/integrations/@myorg/gmail/auths/google/connect/oauth2", {
       method: "POST",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
@@ -2274,12 +2362,22 @@ describe("multi-client: list + system-client connect", () => {
     });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { auth_url: string; state: string };
-    // The authorize URL carries the SYSTEM client_id — the shared app.
+    // The authorize URL carries the platform client_id — the shared app.
     expect(body.auth_url).toContain("client_id=sys-client.apps.googleusercontent.com");
     expect(body.state).toBeTruthy();
   });
 
-  it("still 403s when neither a custom nor a system client exists", async () => {
+  it("refuses to connect with a platform client nobody adopted (403, as for no client)", async () => {
+    seedSystem();
+    const res = await app.request("/api/integrations/@myorg/gmail/auths/google/connect/oauth2", {
+      method: "POST",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: "{}",
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("still 403s when no client exists at all", async () => {
     const res = await app.request("/api/integrations/@myorg/gmail/auths/google/connect/oauth2", {
       method: "POST",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
@@ -2295,8 +2393,8 @@ describe("multi-client: list + system-client connect", () => {
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
       body: JSON.stringify({ client_id: "org-client", client_secret: "org-secret" }),
     });
-    // No per-connect picker — the first registered custom client becomes the
-    // default and wins over the system client.
+    // No per-connect picker — the first registered client becomes the default; the declared
+    // platform client, unadopted, plays no part.
     const res = await app.request("/api/integrations/@myorg/gmail/auths/google/connect/oauth2", {
       method: "POST",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
@@ -2304,7 +2402,7 @@ describe("multi-client: list + system-client connect", () => {
     });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { auth_url: string };
-    // Uses the ORG client_id, NOT the system one.
+    // Uses the ORG client_id, NOT the platform one.
     expect(body.auth_url).toContain("client_id=org-client");
     expect(body.auth_url).not.toContain("sys-client");
   });

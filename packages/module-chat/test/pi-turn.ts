@@ -3,6 +3,8 @@
 import { readUIMessageStream, type UIMessage, type UIMessageChunk } from "ai";
 import { PiChatUiStreamMapper } from "../src/pi-chat/ui-stream-mapper.ts";
 import type { AgentSessionEvent } from "../src/pi-chat/pi-events.ts";
+import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import { handlerFetch, modernMcpHandler } from "@appstrate/mcp-transport/testing";
 
 /** The model's call `id` of `name`, block `index` of its message, as Pi streams it. */
 export function toolCallEvents(
@@ -60,36 +62,24 @@ export async function streamedMessage(
 }
 
 /**
- * A stateless platform MCP server listing `tools` and answering `tools/call` with `call`; its URL
+ * A 2026-07-28 platform MCP server listing `tools` and answering `tools/call` with `call`; its URL
  * is distinct per use, as the chat caches a surface by URL.
  */
 export function stubPlatformMcp(
-  tools: unknown[],
-  call: (params: { name?: string; arguments?: Record<string, unknown> }) => unknown = () => ({}),
+  tools: Array<{ name: string; [key: string]: unknown }>,
+  call: (params: { name: string; arguments: Record<string, unknown> }) => unknown = () => ({}),
 ): { url: string; fetch: typeof fetch } {
-  const fetchStub = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const req = new Request(input, init);
-    if (req.method === "GET") return new Response(null, { status: 405 });
-    if (req.method === "DELETE") return new Response(null, { status: 202 });
-    const msg = (await req.json()) as { id?: unknown; method?: string; params?: never };
-    if (msg.id === undefined) return new Response(null, { status: 202 });
-    const result =
-      msg.method === "initialize"
-        ? {
-            protocolVersion: "2025-06-18",
-            capabilities: { tools: {} },
-            serverInfo: { name: "stub-platform-mcp", version: "1.0.0" },
-          }
-        : msg.method === "tools/list"
-          ? { tools }
-          : msg.method === "tools/call"
-            ? call(msg.params ?? {})
-            : {};
-    const headers = msg.method === "initialize" ? { "mcp-session-id": "sess_stub" } : undefined;
-    return Response.json({ jsonrpc: "2.0", id: msg.id, result }, { headers });
-  };
+  const handler = modernMcpHandler({
+    tools: tools.map((descriptor): AppstrateToolDefinition => ({
+      descriptor: descriptor as AppstrateToolDefinition["descriptor"],
+      handler: async (args) =>
+        call({ name: descriptor.name, arguments: args }) as Awaited<
+          ReturnType<AppstrateToolDefinition["handler"]>
+        >,
+    })),
+  });
   return {
     url: `http://127.0.0.1:1/api/mcp/o/org_stub_${crypto.randomUUID()}`,
-    fetch: fetchStub as typeof fetch,
+    fetch: handlerFetch(handler),
   };
 }

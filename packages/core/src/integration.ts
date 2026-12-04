@@ -239,7 +239,7 @@ export function acquiresByConnectLogin(auth: { type?: unknown; connect?: unknown
  * Appstrate layers four additional cross-field rules AFPS leaves to the
  * consumer:
  *   1. `authorized_uris` MUST be non-empty unless `allow_all_uris` is set.
- *   2. `default_scopes` ⊆ `scope_catalog` (when both declared).
+ *   2. `required_scopes` ⊆ `scope_catalog` (when both declared).
  *   3. `scope_catalog[].implies` targets MUST exist in the catalog; no
  *      self-imply.
  *   4. `tools_policy.{name}.required_scopes` is a per-auth map
@@ -359,8 +359,8 @@ export function findInvalidScopeTokens(manifest: unknown): AuthManifestIssue[] {
     });
   };
   for (const [authKey, auth] of Object.entries(auths ?? {})) {
-    const a = (auth ?? {}) as { default_scopes?: unknown; scope_catalog?: unknown };
-    check(authKey, a.default_scopes, ["auths", authKey, "default_scopes"]);
+    const a = (auth ?? {}) as { required_scopes?: unknown; scope_catalog?: unknown };
+    check(authKey, a.required_scopes, ["auths", authKey, "required_scopes"]);
     const catalog = Array.isArray(a.scope_catalog) ? a.scope_catalog : [];
     check(
       authKey,
@@ -376,6 +376,23 @@ export function findInvalidScopeTokens(manifest: unknown): AuthManifestIssue[] {
     }
   }
   return found;
+}
+
+/**
+ * The auths that carry `default_scopes`, which is not an AFPS field (§7.4): a WRITE-path policy.
+ * The schema keeps unknown fields, so without it the key would be stored and read by nothing.
+ */
+export function findRetiredDefaultScopes(manifest: unknown): AuthManifestIssue[] {
+  if (typeof manifest !== "object" || manifest === null) return [];
+  const { auths } = manifest as { auths?: unknown };
+  return Object.entries(auths ?? {})
+    .filter(([, auth]) => typeof auth === "object" && auth !== null && "default_scopes" in auth)
+    .map(([authKey]) => ({
+      authKey,
+      path: ["auths", authKey, "default_scopes"],
+      message:
+        "default_scopes is not an AFPS field: declare the scopes every connection needs in required_scopes, and a tool's own in tools_policy.<tool>.required_scopes",
+    }));
 }
 
 /**
@@ -737,15 +754,15 @@ export const integrationManifestSchema = afpsIntegrationManifestSchema.superRefi
       }
     }
 
-    // (2) default_scopes ⊆ scope_catalog.
-    if (auth.scope_catalog && auth.default_scopes) {
+    // (2) required_scopes ⊆ scope_catalog.
+    if (auth.scope_catalog && auth.required_scopes) {
       const catalog = new Set(auth.scope_catalog.map((s) => s.value));
-      for (const s of auth.default_scopes) {
+      for (const s of auth.required_scopes) {
         if (!catalog.has(s)) {
           ctx.addIssue({
             code: "custom",
-            message: `default scope "${s}" is not declared in scope_catalog`,
-            path: ["auths", authKey, "default_scopes"],
+            message: `required scope "${s}" is not declared in scope_catalog`,
+            path: ["auths", authKey, "required_scopes"],
           });
         }
       }
@@ -1518,8 +1535,8 @@ export function findUnexposedDefaultTools(manifest: unknown): {
  * Precedence: explicit `[]`/`["…"]`/`"*"` ⟶ as-is; `undefined` ⟶ integration
  * `default_tools` (or `undefined` if the integration declares none).
  *
- * This is the selection a run spawns with. OAuth scope inference takes only its
- * wildcard: an inherited array contributes no scope, the agent's own selection does.
+ * This is the selection a run spawns with, and the one OAuth scopes are inferred from
+ * ({@link requiredScopesForAgent}): an inherited selection counts as a written one.
  */
 export function resolveEffectiveToolSelection(
   agentSelection: readonly string[] | "*" | undefined,
@@ -1527,20 +1544,6 @@ export function resolveEffectiveToolSelection(
 ): readonly string[] | "*" | undefined {
   if (agentSelection !== undefined) return agentSelection;
   return readDefaultTools(manifest);
-}
-
-/**
- * The tool selection an agent's OAuth scopes are inferred from: `"*"` when its effective
- * selection ({@link resolveEffectiveToolSelection}) is the wildcard, written or inherited from
- * `default_tools`, else the agent's own array, `[]` when it wrote none. Tool names inherited
- * from `default_tools` contribute no scope.
- */
-export function resolveScopeToolSelection(
-  agentSelection: readonly string[] | "*" | undefined,
-  manifest: IntegrationManifest,
-): readonly string[] | "*" {
-  const effective = resolveEffectiveToolSelection(agentSelection, manifest);
-  return isToolsWildcard(effective) ? TOOLS_WILDCARD : (agentSelection ?? []);
 }
 
 /**
@@ -1565,8 +1568,7 @@ export function selectedApiCallConfigs(
 
 /**
  * True when `name` is an api_call tool name — the bare `api_call` or a
- * per-auth `api_call__{authToken}` variant. Used to recognise api_call selections
- * that never appear in `tools_policy`.
+ * per-auth `api_call__{authToken}` variant.
  */
 export function isApiCallToolName(name: string): boolean {
   return name === API_CALL_TOOL_NAME || name.startsWith(`${API_CALL_TOOL_NAME}__`);
@@ -1606,14 +1608,10 @@ export function connectableAuthKeysForAgent(
 }
 
 /**
- * Required oauth scopes for an agent's use of (integration, authKey): the
- * union of tool-inferred scopes ({@link scopesContributedByTools}) and the
- * agent's explicitly-selected scopes.
- *
- * Wildcard path: when `agentTools === "*"` (AFPS §4.4 wildcard, requires
- * the integration's `allow_undeclared_tools: true`), per-tool inference is
- * bypassed and the selected auth's `default_scopes` (§7.4) is used as the
- * baseline, still unioned with any explicit `agentScopes`.
+ * The oauth scopes an agent's use of (integration, authKey) requires: those its tool selection
+ * contributes ({@link scopesContributedByTools}, which reads an absent selection as the
+ * integration's `default_tools`) and the ones it selects explicitly. The auth's own
+ * `required_scopes` are not an agent's: every connect requests them ({@link authRequiredScopes}).
  *
  * `agentScopes` are filtered to what `authKey`'s own `scope_catalog` declares,
  * because the two ends of that selection are validated against DIFFERENT sets.
@@ -1638,16 +1636,21 @@ export function requiredScopesForAgent(input: {
     input.manifest.auths?.[input.authKey],
     input.agentScopes,
   ).declared;
-  if (isToolsWildcard(input.agentTools)) {
-    const defaultScopes = input.manifest.auths?.[input.authKey]?.default_scopes ?? [];
-    return [...new Set([...defaultScopes, ...viaExplicit])];
-  }
-  const viaTools = scopesContributedByTools({
-    manifest: input.manifest,
-    authKey: input.authKey,
-    agentTools: input.agentTools,
-  });
-  return [...new Set([...viaTools, ...viaExplicit])];
+  return [...new Set([...scopesContributedByTools(input), ...viaExplicit])];
+}
+
+/** The scopes every connection of `authKey` is requested with, whatever is selected (AFPS §7.4). */
+export function authRequiredScopes(manifest: IntegrationManifest, authKey: string): string[] {
+  return manifest.auths?.[authKey]?.required_scopes ?? [];
+}
+
+/**
+ * The scopes a connection of `authKey` requests when its caller names none: the auth's
+ * `required_scopes` and those the integration's `default_tools` require.
+ */
+export function defaultConnectionScopes(manifest: IntegrationManifest, authKey: string): string[] {
+  const viaDefaultTools = scopesContributedByTools({ manifest, authKey, agentTools: undefined });
+  return [...new Set([...authRequiredScopes(manifest, authKey), ...viaDefaultTools])];
 }
 
 /**
@@ -1683,29 +1686,26 @@ export function partitionScopesByAuthCatalog(
 }
 
 /**
- * Union of `required_scopes[authKey]` across the agent's selected tools — the
- * scopes the given auth must be granted for the selected tools. With the
- * per-auth `required_scopes` map this is a direct lookup by `authKey`; tools
- * that declare no scopes under `authKey` contribute nothing. Returns `[]` when
- * the agent picked zero tools. The wildcard form (`"*"`) is handled by
- * {@link requiredScopesForAgent}; this helper sees the array form only.
+ * Union of `tools_policy[tool].required_scopes[authKey]` across a tool selection: the scopes
+ * the auth must be granted for those tools. The wildcard names every `tools_policy` entry (a
+ * tool the manifest does not enumerate declares none); an `api_upload` counts as its
+ * `api_call`, which every chunk dispatches through. No selection (`undefined`) is the
+ * integration's `default_tools` ({@link resolveEffectiveToolSelection}).
  */
 export function scopesContributedByTools(input: {
   manifest: IntegrationManifest;
   authKey: string;
-  agentTools: readonly string[] | undefined;
+  agentTools: readonly string[] | "*" | undefined;
 }): string[] {
-  if (!input.agentTools || input.agentTools.length === 0) return [];
-  const toolsRecord = input.manifest.tools_policy;
-  if (!toolsRecord) return [];
-
-  const out = new Set<string>();
-  for (const toolName of input.agentTools) {
-    const scopesForAuth = toolsRecord[toolName]?.required_scopes?.[input.authKey];
-    if (!scopesForAuth) continue;
-    for (const s of scopesForAuth) out.add(s);
-  }
-  return [...out];
+  const { manifest, authKey } = input;
+  const agentTools = resolveEffectiveToolSelection(input.agentTools, manifest);
+  const table = manifest.tools_policy;
+  if (!table || agentTools === undefined) return [];
+  const hidden = hiddenToolNames(manifest);
+  const names = isToolsWildcard(agentTools)
+    ? Object.keys(table).filter((name) => !hidden.has(name))
+    : [...agentTools, ...selectedApiCallConfigs(manifest, agentTools).map((cfg) => cfg.toolName)];
+  return [...new Set(names.flatMap((name) => table[name]?.required_scopes?.[authKey] ?? []))];
 }
 
 /**
@@ -1833,9 +1833,7 @@ export function validateAgentIntegrationScopes(
   if (isToolsWildcard(selection.tools)) {
     // AFPS §4.4 wildcard — the agent opts into every upstream tool. Only
     // valid when the integration explicitly authorizes the pass-through
-    // via `allow_undeclared_tools: true` (§7.8). The integration schema
-    // already enforces that this flag requires ≥1 auth with non-empty
-    // `default_scopes`, so the scope set is well-defined at this point.
+    // via `allow_undeclared_tools: true` (§7.8).
     if (!allowsUndeclaredTools(integrationManifest)) {
       errors.push({
         field: `integrations_configuration.${selection.id}.tools`,
@@ -2102,11 +2100,12 @@ export interface ConnectionResolutionError {
    * {@link missingScopes} (required minus granted); `not_connected` ends at a
    * consent that has to stand on its own, so the full set is the only thing it
    * can be built from. Never on `needs_reconnection`: a reconnect re-consents
-   * what the row holds plus `default_scopes`, adding no agent's scopes. The caller forwards
-   * it as the connect kickoff's `scopes` body field, which unions it with the
-   * auth's `default_scopes` and anything already granted. Omitted when the
-   * auth is not `oauth2`, when the agent's selection requires no scopes, or
-   * when no auth key could be determined.
+   * what the row holds plus the auth's `required_scopes`, adding no agent's scopes. The caller
+   * forwards it as the connect kickoff's `scopes` body field, which unions it with the
+   * auth's `required_scopes` and anything already granted. Empty when the agent's
+   * selection requires no scopes: forwarded as such, it keeps the consent to the
+   * auth's `required_scopes`. Omitted when the auth is not `oauth2` or when no
+   * auth key could be determined.
    */
   requiredScopes?: string[];
   /**

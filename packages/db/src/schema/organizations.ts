@@ -276,7 +276,7 @@ export type ModelConfigProvidedBy = (typeof MODEL_CONFIG_PROVIDED_BY)[number];
 
 /**
  * A model configuration: what the organization offers of one catalog family
- * (`familyOf`, `catalogProviderId ?? providerId`), or of one endpoint of a gateway
+ * (`catalogFamilyOf`, `catalogProviderId ?? providerId`), or of one endpoint of a gateway
  * provider (`baseUrlOverridable`). Its connections (`model_provider_credentials.config_id`)
  * hold the secrets, its models (`org_models.config_id`) the ids it offers.
  *

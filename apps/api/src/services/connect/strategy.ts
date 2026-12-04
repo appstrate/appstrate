@@ -64,6 +64,8 @@ export interface BeginOptions {
   scopes?: string[];
   /** Force the IdP account picker (explicit "add another connection"). */
   forceAccountSelect?: boolean;
+  /** An OAuth client the caller chose for this connect, ahead of the effective default. */
+  clientRef?: string;
 }
 
 /** Result of `begin` — a browser redirect plus the CSRF/correlation state. */

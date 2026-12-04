@@ -35,7 +35,7 @@ async function count(database: PendingDatabase, query: SQL): Promise<number> {
  *
  * No ledger table: each `pending` predicate reads the data the script fixes, with EXACTLY the
  * script's own `WHERE`, so a half-applied script is caught and the script always clears the
- * refusal it causes.
+ * refusal it causes. `0065` also acts beyond its predicate, while no space choice exists anywhere.
  */
 export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   {
@@ -192,6 +192,96 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "the release after the one that ships `0062`: delete this entry, its test case and the README note, " +
       "and add the drizzle migration that makes both `config_id` columns NOT NULL and drops " +
       "`model_provider_credentials.base_url_override`, `org_models.provider_id` and `org_models.credential_id`.",
+  },
+  {
+    script: "scripts/migration/0063-rename-default-scopes.ts",
+    // No migration opens this window, the release does: `0121` is the newest one it applies.
+    after: "0121",
+    // EXACTLY what `0063` rewrites: a draft or a published manifest of an organization integration
+    // with an auth carrying `default_scopes`.
+    pending: (database) =>
+      count(
+        database,
+        sql`
+      WITH manifests AS (
+        SELECT id AS package_id, draft_manifest AS manifest FROM packages
+        UNION ALL
+        SELECT package_id, manifest FROM package_versions
+      )
+      SELECT count(*)::int AS pending
+      FROM manifests m
+      JOIN packages p ON p.id = m.package_id
+      WHERE p.type = 'integration' AND p.source <> 'system'
+        AND jsonb_typeof(m.manifest -> 'auths') = 'object'
+        AND EXISTS (
+          SELECT 1 FROM jsonb_each(m.manifest -> 'auths') AS a(key, auth)
+          WHERE jsonb_typeof(auth) = 'object' AND auth ? 'default_scopes')
+    `,
+      ),
+    consequence:
+      "Integration scopes not renamed: organization integration manifests still declare " +
+      "`auths.<key>.default_scopes` (`0063` not run). Nothing reads that field, so every new " +
+      "connection on such an auth is requested without the scopes it lists, and saving such a " +
+      "draft is refused.",
+    removeWhen:
+      "the release after the one that ships `0063`: delete this entry and its test case, and with " +
+      "them `findRetiredDefaultScopes` (`@appstrate/core/integration`), its tests, its two callers " +
+      "(`checkManifest`, the bundle import preflight) and its sentence in `AGENTS.md`.",
+  },
+  {
+    script: "scripts/migration/0064-flag-system-client-connections.ts",
+    after: "0122",
+    // EXACTLY `0064`'s `WHERE`: an unflagged connection whose `client_ref` is neither a client
+    // row's UUID nor a client metadata document's URL, i.e. a `SYSTEM_INTEGRATIONS` client id.
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT count(*)::int AS pending FROM integration_connections
+          WHERE client_ref IS NOT NULL
+            AND NOT needs_reconnection
+            AND client_ref !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            AND client_ref !~ '^https?://'`,
+      ),
+    consequence:
+      "Connections minted by a platform client not flagged for reconnection: they are pinned to a " +
+      "`SYSTEM_INTEGRATIONS` client id, which no longer names a client (`0064` not run). They would " +
+      "read as healthy until their token expires, then fail every refresh.",
+    removeWhen: "the release after the one that ships `0064`: delete this entry and its test case.",
+  },
+  {
+    script: "scripts/migration/0065-explicit-oauth-client-defaults.ts",
+    after: "0125",
+    // `0065`'s `PENDING`, verbatim (its test holds the two equal): flagged space rows (steps a and
+    // d) and org tiers with manual clients and none flagged (step c). Step b's fallback is not
+    // counted: after the release a space with own clients, no choice and no org default is
+    // legitimate (it chose to inherit, or its chosen client was deleted).
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT (
+      (SELECT count(*) FROM integration_oauth_clients WHERE space_id IS NOT NULL AND is_default)
+      + (SELECT count(*) FROM (
+          SELECT DISTINCT g.org_id, g.integration_package_id, g.auth_key
+          FROM integration_oauth_clients g
+          WHERE g.space_id IS NULL
+            AND NOT g.auto_provisioned
+            AND NOT EXISTS (SELECT 1 FROM integration_oauth_clients f
+              WHERE f.org_id = g.org_id AND f.space_id IS NULL
+                AND f.integration_package_id = g.integration_package_id
+                AND f.auth_key = g.auth_key
+                AND f.is_default)
+        ) AS unflagged)
+    )::int AS pending`,
+      ),
+    consequence:
+      "OAuth client defaults still implicit: space clients carry the default flag, and org tiers have no flagged client (migration 0125 applied, `0065` " +
+      "not). The release reads an org default from its flag and a space default from the choice on its placement row, " +
+      "so until it runs, spaces and organizations with several clients lose the default they had " +
+      "and new connections are refused with `oauth_client_default_missing`.",
+    removeWhen:
+      "the release after the one that ships `0065`: delete this entry, its test case and the README note, " +
+      "and add the drizzle migration adding `CHECK (space_id IS NULL OR NOT is_default)` on " +
+      "`integration_oauth_clients` (validating, no data script: `0065` cleared every space flag).",
   },
 ];
 

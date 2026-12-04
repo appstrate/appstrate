@@ -24,12 +24,11 @@
  * The default WITHOUT a row only ever switches on packages the deployment
  * ships, which are placed everywhere by construction. It is
  * `source = 'system'`, with one narrowing for integrations: the deployment
- * ships dozens of integration packages and OFFERS only the subset
- * `SYSTEM_INTEGRATIONS` names ({@link listSystemIntegrationIds}); the rest are
- * catalog entries a space activates deliberately. Reading `source` alone there
- * would switch the whole catalog on in every space. The system integrations
- * bound to the runtime ({@link listRuntimeBoundSystemIntegrationIds}) are
- * offered too: they serve the run's own tools.
+ * ships dozens of integration packages, and they are catalog entries a space
+ * activates deliberately. Reading `source` alone there would switch the whole
+ * catalog on in every space. Only the system integrations bound to the runtime
+ * ({@link listRuntimeBoundSystemIntegrationIds}) are on without a row: they
+ * serve the run's own tools.
  *
  * The two forms are twins, not two rules: a table-driven test
  * (`package-activation-parity.test.ts`) walks every (type × source × row) cell
@@ -43,7 +42,6 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { packages, spacePackages } from "@appstrate/db/schema";
 import type { OrgOfferMode } from "@appstrate/db/schema";
 import type { PackageType } from "@appstrate/core/validation";
-import { listSystemIntegrationIds } from "./integration-client-registry.ts";
 import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
 import { offeredToSpaceOrgSql } from "./package-placement.ts";
 
@@ -56,9 +54,9 @@ export interface ActivatablePackage {
   orgOffer: OrgOfferMode | null;
 }
 
-/** The integration ids active without a row: the offered ones and the runtime-bound ones. */
+/** The integration ids active without a row: the runtime-bound ones, which serve the run's own tools. */
 function activeWithoutRowIntegrationIds(): ReadonlySet<string> {
-  return new Set([...listSystemIntegrationIds(), ...listRuntimeBoundSystemIntegrationIds()]);
+  return new Set(listRuntimeBoundSystemIntegrationIds());
 }
 
 /**
@@ -72,10 +70,7 @@ export function isActiveByDefault(pkg: Omit<ActivatablePackage, "orgOffer">): bo
 
 /**
  * Does the deployment alone make the package run in EVERY space: shipped by the
- * platform (`source = 'system'`, placed everywhere) AND active by default? An
- * integration the organization published and `SYSTEM_INTEGRATIONS` names is
- * active-without-row by {@link isActiveByDefault} but placed only where it is
- * homed or shared, so an offer still changes something for it.
+ * platform (`source = 'system'`, placed everywhere) AND active by default?
  */
 export function isActiveEverywhereByDefault(pkg: Omit<ActivatablePackage, "orgOffer">): boolean {
   return pkg.source === "system" && isActiveByDefault(pkg);
@@ -140,18 +135,18 @@ export function placementVia(
  * query), against which the organization's `on_by_default` offer is read. A query that omits it loses the row half silently rather than loudly: every
  * package falls back to the deployment default, which is not the same question.
  *
- * The `IN (…)` list is the system-integration registry, read from memory at
- * query-build time: it is a boot-time env constant (a handful of ids), so
- * inlining it costs nothing and keeps the default identical to the in-memory
- * twin instead of approximating it with `source = 'system'`.
+ * The `IN (…)` list is the runtime-bound integration ids, read from memory at
+ * query-build time: it is a boot-time constant (a handful of ids), so inlining
+ * it costs nothing and keeps the default identical to the in-memory twin
+ * instead of approximating it with `source = 'system'`.
  */
 export function activeHereSql(spaceId: string | AnyPgColumn) {
-  const offered = [...activeWithoutRowIntegrationIds()];
+  const runtimeBound = [...activeWithoutRowIntegrationIds()];
   const systemDefault = or(
     and(ne(packages.type, "integration"), eq(packages.source, "system")),
     and(
       eq(packages.type, "integration"),
-      offered.length > 0 ? inArray(packages.id, offered) : sql`false`,
+      runtimeBound.length > 0 ? inArray(packages.id, runtimeBound) : sql`false`,
     ),
   );
   return or(

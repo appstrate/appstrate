@@ -38,7 +38,11 @@ import {
   readBundleFromBuffer,
 } from "@appstrate/afps-runtime/bundle";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { findRuntimeBinding, findUnevaluableExpressions } from "@appstrate/core/integration";
+import {
+  findRetiredDefaultScopes,
+  findRuntimeBinding,
+  findUnevaluableExpressions,
+} from "@appstrate/core/integration";
 import { parsePackageZip } from "@appstrate/core/zip";
 import { db } from "@appstrate/db/client";
 import { packages, packageVersions } from "@appstrate/db/schema";
@@ -747,18 +751,22 @@ function assertBundleScopesNotReserved(bundle: Bundle): void {
 }
 
 /**
- * Refuse a runtime-bound dependency integration (`findRuntimeBinding`; the root is judged by
- * {@link assertBundleRootConforms}): the binding makes the platform serve its tools with the
- * run's authority, so only a system package may carry the key. Unlike the root-only gates, a
- * dependency is judged — no stored package can carry the key, so the refusal never blocks a
- * bundle of already-published copies.
+ * Refuse a dependency integration carrying a key no stored package may hold (the root is judged
+ * by {@link assertBundleRootConforms}): a runtime binding (`findRuntimeBinding`), which makes the
+ * platform serve its tools with the run's authority, and `default_scopes`
+ * (`findRetiredDefaultScopes`), which the boot waits on (`PENDING_DATA_SCRIPTS`). Unlike the
+ * root-only gates, a dependency is judged — no stored package carries either key, so the refusal
+ * never blocks a bundle of already-published copies.
  */
-function assertBundleRuntimeBindingsSystemOnly(bundle: Bundle): void {
+function assertBundleDependenciesStorable(bundle: Bundle): void {
   for (const [identity, pkg] of bundle.packages) {
     if (identity === bundle.root || pkg.manifest.type !== "integration") continue;
     const packageId = parsePackageIdentity(identity)?.packageId;
     if (packageId && isSystemPackage(packageId)) continue;
-    assertNoManifestViolations(findRuntimeBinding(pkg.manifest), `${identity}: `);
+    assertNoManifestViolations(
+      [...findRuntimeBinding(pkg.manifest), ...findRetiredDefaultScopes(pkg.manifest)],
+      `${identity}: `,
+    );
   }
 }
 
@@ -770,7 +778,7 @@ export async function preflightBundleImport(
   const bundle = await readOrBuildBundle(bytes, scope);
   assertBundleRootConforms(bundle);
   assertBundleScopesNotReserved(bundle);
-  assertBundleRuntimeBindingsSystemOnly(bundle);
+  assertBundleDependenciesStorable(bundle);
   await authorize(bundle);
   const carried = carriedVersionsById(bundle);
   await assertBundleAgentsExposeCallableTools(bundle, scope.orgId, scope.spaceId, carried);

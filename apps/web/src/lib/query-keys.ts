@@ -185,9 +185,19 @@ export const orgKeys = {
   all: ["orgs"] as const,
 };
 
-/** Drops every row answered under the previous authority (org switch, role preview); `["orgs"]` is spared because `OrgGate` blocks on it. */
+/** `GET /api/me/invitations`: the account's own, the same answer under every organization. */
+export const PENDING_INVITATIONS_PATH = "/api/me/invitations";
+
+/**
+ * Drops every row answered under the previous authority (org switch, role preview). `["orgs"]` is
+ * spared because `OrgGate` blocks on it, the pending invitations because no organization answers
+ * them: dropped, the switcher's dot would go out and come back on every switch.
+ */
 export function removeOrgScopedQueries(qc: QueryClient) {
-  qc.removeQueries({ predicate: (q) => q.queryKey[0] !== orgKeys.all[0] });
+  qc.removeQueries({
+    predicate: ({ queryKey }) =>
+      queryKey[0] !== orgKeys.all[0] && queryKey[1] !== PENDING_INVITATIONS_PATH,
+  });
 }
 
 /** Per-actor agent persistence (memories + pinned slots). */

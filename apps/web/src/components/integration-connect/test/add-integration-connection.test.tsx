@@ -26,7 +26,7 @@ const DETAIL = {
       type: "oauth2",
       connections: [],
       has_oauth_client: false,
-      has_system_client: false,
+      system_clients: [],
       client_auto_provisioned: false,
     },
   ],

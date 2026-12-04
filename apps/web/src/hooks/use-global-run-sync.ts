@@ -36,9 +36,11 @@ import {
 /**
  * Refresh every cache an `integration_connections` change moves. `refetchOnWindowFocus` is off,
  * so these move only on a live frame or the reconnect reconciliation; the server filters by actor.
+ * A connection also settles the notices that asked for it (a reconnection, a connection request).
  */
 function handleConnectionUpdate(qc: QueryClient) {
   void invalidateIntegrationQueries(qc);
+  invalidateNotificationQueries(qc);
 }
 
 /**

@@ -99,9 +99,9 @@ describe("IntegrationToolPicker — required switch", () => {
   });
 });
 
-// A run infers scopes from the tools the agent ITSELF selects: tools inherited from the
-// integration's `default_tools` show as selected and require none, and a `"*"`, written or
-// inherited, takes the auth's `default_scopes` instead.
+// A run infers scopes from the effective tool selection: tools inherited from the integration's
+// `default_tools` count like a written list, and a `"*"`, written or inherited, counts every tool
+// the manifest declares a policy for.
 describe("IntegrationToolPicker — inferred scopes", () => {
   const INFERRED = `data-testid="integ-inferred-scope-${ID}-search.read"`;
   const WILDCARD_NOTICE = i18n.t("settings:agentEditor.integrations.wildcard.scopesNotice");
@@ -113,7 +113,7 @@ describe("IntegrationToolPicker — inferred scopes", () => {
         auths: {
           primary: {
             type: "oauth2",
-            default_scopes: ["base"],
+            required_scopes: ["base"],
             scope_catalog: [
               { value: "base", label: "Base" },
               { value: "search.read", label: "Search" },
@@ -122,6 +122,7 @@ describe("IntegrationToolPicker — inferred scopes", () => {
           },
         },
         ...(defaultTools !== undefined ? { default_tools: defaultTools } : {}),
+        tools_policy: { search: { required_scopes: { primary: ["search.read"] } } },
       },
       allow_undeclared_tools: true,
       tool_catalog: [{ name: "search", policy: { required_scopes: { primary: ["search.read"] } } }],
@@ -134,20 +135,20 @@ describe("IntegrationToolPicker — inferred scopes", () => {
     expect(renderOver({ tools: ["search"] }, "*")).toContain(INFERRED);
   });
 
-  it("shows none for tools inherited from `default_tools`, which stay shown as selected", () => {
+  it("shows the scopes of tools inherited from `default_tools`, which stay shown as selected", () => {
     const html = renderOver({}, ["search"]);
     expect(html).toContain('data-checked=""');
-    expect(html).not.toContain(INFERRED);
-    // The agent's explicit scopes are all the run requires then.
+    expect(html).toContain(INFERRED);
+    // The agent's explicit scopes come on top of the inferred ones.
     const pinned = renderOver({ scopes: ["extra"] }, ["search"]);
     expect(pinned).toContain(`data-testid="integ-pinned-scope-${ID}-extra"`);
-    expect(pinned).not.toContain(INFERRED);
+    expect(pinned).toContain(INFERRED);
   });
 
-  it('names the default scopes for a `"*"`, inherited as written', () => {
+  it('infers the scopes of every declared tool for a `"*"`, inherited as written', () => {
     for (const html of [renderOver({ tools: "*" }), renderOver({}, "*")]) {
       expect(html).toContain(WILDCARD_NOTICE);
-      expect(html).not.toContain(INFERRED);
+      expect(html).toContain(INFERRED);
     }
     expect(renderOver({ tools: ["search"] })).not.toContain(WILDCARD_NOTICE);
   });

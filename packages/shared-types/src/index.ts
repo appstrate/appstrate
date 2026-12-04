@@ -274,6 +274,7 @@ export type EnrichedRun = RunWireDto & {
 export interface AppConfigFeatures {
   googleAuth: boolean;
   githubAuth: boolean;
+  microsoftAuth: boolean;
   smtp: boolean;
   /** AUTH_DISABLE_SIGNUP — webapp hides "Create account" links and copy. */
   signupDisabled: boolean;
@@ -533,6 +534,8 @@ export interface OrgInvitation {
   /** Space memberships applied when the invitation is accepted (RBAC spec §5). */
   space_assignments: SpaceAssignment[];
   token: string;
+  /** `declined`: the invitee turned it down; listed until it would have expired. */
+  status: "pending" | "declined";
   expiresAt: string;
   createdAt: string;
 }
@@ -1316,6 +1319,11 @@ export interface ProviderRegistryEntry {
   defaultBaseUrl: string;
   baseUrlOverridable: boolean;
   authMode: "api_key" | "oauth2";
+  /**
+   * The provider a configuration of this entry's family is stored under: the entry itself, or the
+   * family's own provider for a connection that joins it (`claude-code` → `anthropic`).
+   */
+  config_provider_id: string;
   /** Surface in the picker's "Featured" group. Module-supplied metadata. */
   featured: boolean;
   /** Models are searched live on the provider and any id is accepted, not only `models`. */

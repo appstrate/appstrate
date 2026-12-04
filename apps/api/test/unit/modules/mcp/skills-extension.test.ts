@@ -36,11 +36,14 @@ type Fixture = Omit<ServedSkillsContext, "listActiveSkills"> & {
 function buildSkillServer(ctx: Fixture) {
   return createServer({
     ...ctx,
-    listActiveSkills: async (definition) =>
-      (await ctx.listActiveSkills(definition)).map(({ spaceId, packageId }) => ({
-        spaceId,
-        read: () => ctx.readSkill(spaceId, packageId, definition),
-      })),
+    listActiveSkills: async (definition, spaceIds) =>
+      (await ctx.listActiveSkills(definition))
+        .filter(({ spaceId }) => !spaceIds || spaceIds.includes(spaceId))
+        .map(({ spaceId, packageId }) => ({
+          spaceId,
+          packageId,
+          read: () => ctx.readSkill(spaceId, packageId, definition),
+        })),
   });
 }
 
@@ -371,6 +374,77 @@ describe("skills/list, skills/get and resources/read", () => {
     }
   });
 
+  it("lists a package active in several spaces once, at the first space that serves it", async () => {
+    const reads: string[] = [];
+    const s = server({
+      spaceIds: [SPACE, "spc_2", "spc_3"],
+      listActiveSkills: async () => [
+        ...placed("@acme/tone", "@acme/voice"),
+        { spaceId: "spc_2", packageId: "@acme/tone" },
+        { spaceId: "spc_2", packageId: "@acme/voice" },
+        { spaceId: "spc_3", packageId: "@acme/voice" },
+        { spaceId: "spc_3", packageId: "@acme/mood" },
+      ],
+      readSkill: async (spaceId, packageId, definition) => {
+        reads.push(`${spaceId} ${packageId}`);
+        // `@acme/voice` is refused in spc_1, readable in spc_2 and spc_3.
+        if (packageId === "@acme/voice" && spaceId === SPACE) throw forbidden("no");
+        return snapshot(packageId, definition);
+      },
+    });
+    const listed = await s.list("published");
+    expect(listed.map((entry) => entry.uri)).toEqual([
+      "skill://spc_1/acme/tone/tone/SKILL.md",
+      "skill://spc_2/acme/voice/tone/SKILL.md",
+      "skill://spc_3/acme/mood/tone/SKILL.md",
+    ]);
+    // No space of a package is read past the one that served it.
+    expect(reads.sort()).toEqual([
+      "spc_1 @acme/tone",
+      "spc_1 @acme/voice",
+      "spc_2 @acme/voice",
+      "spc_3 @acme/mood",
+    ]);
+    // A subset lists that subset's skills, deduplicated the same way.
+    expect((await s.list("published", ["spc_2", "spc_3"])).map((entry) => entry.uri)).toEqual([
+      "skill://spc_2/acme/tone/tone/SKILL.md",
+      "skill://spc_2/acme/voice/tone/SKILL.md",
+      "skill://spc_3/acme/mood/tone/SKILL.md",
+    ]);
+    // The URI of a space whose copy is not listed still reads it there.
+    for (const uri of [
+      "skill://spc_2/acme/tone/tone/SKILL.md",
+      "skill://spc_3/acme/voice/tone/SKILL.md",
+    ]) {
+      expect((await s.entry(uri))?.uri).toBe(uri);
+      expect(await s.file(uri)).not.toBeNull();
+      expect(await s.skillFiles(uri)).not.toBeNull();
+    }
+  });
+
+  it("falls through a space whose copy is unknown or a changed injected draft", async () => {
+    const changed = conflict("injected_draft_changed", "The draft of '@acme/tone' changed.");
+    const s = server({
+      spaceIds: [SPACE, "spc_3", "spc_4"],
+      listActiveSkills: async () =>
+        [SPACE, "spc_3", "spc_4"].map((spaceId) => ({ spaceId, packageId: "@acme/tone" })),
+      readSkill: async (spaceId, packageId, definition) => {
+        if (spaceId === SPACE) return null;
+        if (spaceId === "spc_3") {
+          return {
+            ...snapshot(packageId, definition),
+            readSnapshot: () => Promise.reject(changed),
+          };
+        }
+        return snapshot(packageId, definition);
+      },
+    });
+    expect((await s.list("draft")).map((entry) => entry.uri)).toEqual([
+      "skill://spc_4/acme/tone@draft/tone/SKILL.md",
+    ]);
+    expect(s.unservable).toEqual([]);
+  });
+
   it("refuses a URI whose name segment is not the served name", async () => {
     const s = server();
     const p = await pair(s);
@@ -467,12 +541,12 @@ describe("the served skill cache", () => {
     };
     const server = buildSkillServer(ctx);
     await expect(server.list("published")).rejects.toThrow("storage unavailable");
-    for (let i = 0; i < 2; i++) {
-      expect((await server.list("published")).map((entry) => entry.uri)).toEqual([
-        TONE,
-        TONE.replace(SPACE, "spc_2"),
-      ]);
-    }
+    // Cold cache: both spaces' reads of the one archive share a single read.
+    const other = TONE.replace(SPACE, "spc_2");
+    const [inFirst, inOther] = await Promise.all([server.entry(TONE), server.entry(other)]);
+    expect([inFirst?.uri, inOther?.uri]).toEqual([TONE, other]);
+    expect(reads).toBe(2);
+    expect((await server.list("published")).map((entry) => entry.uri)).toEqual([TONE]);
     expect(reads).toBe(2);
   });
 

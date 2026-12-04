@@ -49,7 +49,6 @@ import { ToolsWithoutPermissionNotice } from "./tools-without-permission-notice"
 import {
   getAllowUndeclaredTools,
   getAuths,
-  isWildcardUsable,
   getToolsPolicy,
   setAllowUndeclaredTools,
   setToolsPolicy,
@@ -383,7 +382,7 @@ function ToolPolicyForm({
   );
 }
 
-/** AFPS §7.8: the wildcard needs an auth that can grant any tool wholesale. */
+/** AFPS §7.8: `allow_undeclared_tools` lets an agent select every tool of the server via `tools: "*"`. */
 function AllowUndeclaredToggle({
   manifest,
   onChange,
@@ -393,7 +392,6 @@ function AllowUndeclaredToggle({
 }) {
   const { t } = useTranslation("agents");
   const allowUndeclared = getAllowUndeclaredTools(manifest);
-  const usable = isWildcardUsable(getAuths(manifest));
   // The grammar of every activation setting (collaborator SSO, for one): a
   // toggle row, its consequence as the description.
   return (
@@ -406,24 +404,13 @@ function AllowUndeclaredToggle({
             {t("integrationEditor.allowUndeclaredTools.label")}
           </Label>
         }
-        description={
-          <>
-            {t("integrationEditor.allowUndeclaredTools.summary")}
-            {/* Why the toggle is off stays in view: it is what the reader acts on. */}
-            {!usable && (
-              <span className="text-destructive mt-1 block">
-                {t("integrationEditor.allowUndeclaredTools.requiresWildcardUsableAuth")}
-              </span>
-            )}
-          </>
-        }
+        description={t("integrationEditor.allowUndeclaredTools.summary")}
         details={t("integrationEditor.allowUndeclaredTools.description")}
       >
         <Switch
           id="allow-undeclared-tools"
           data-testid="integration-editor-allow-undeclared-tools"
           checked={allowUndeclared}
-          disabled={!usable && !allowUndeclared}
           onCheckedChange={(checked) => onChange(setAllowUndeclaredTools(manifest, checked))}
         />
       </SettingRow>

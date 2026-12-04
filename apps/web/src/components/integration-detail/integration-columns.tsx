@@ -17,9 +17,10 @@
  */
 
 import { Badge } from "@appstrate/ui/components/badge";
+import { InfoTip } from "@appstrate/ui/components/info-tip";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpFromLine, Building2, CircleCheck, Pencil, Trash2 } from "lucide-react";
+import { ArrowUpFromLine, Pencil, Trash2 } from "lucide-react";
 import type { DataColumn } from "../data-table";
 import { TableRowActions } from "../table-row-actions";
 import { rowActionsColumn } from "../row-actions-column";
@@ -29,9 +30,10 @@ import type { ConnectionAuthContext } from "../../lib/integration-presentation";
 import type { IntegrationManifestView } from "../../hooks/use-integrations";
 import type { ConnectionRow } from "../../lib/connection-rows";
 import { useRowSpacesColumn } from "../space-column";
-import { useWorkingSpaceWording } from "../../hooks/use-overview-mode";
 import { ScopeSummaryText } from "../integration-connect/scope-summary-text";
-import type { ClientRow } from "../../lib/integration-clients";
+import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { clientDisplayName, defaultBadges, type ClientRow } from "../../lib/integration-clients";
+import { ConnectionsCell, DefaultInCell } from "./client-cells";
 import {
   AccountCell,
   ConnectionActionsCell,
@@ -45,16 +47,15 @@ import {
 
 /** The label key of a client's level; an auto-provisioned client is told apart, at any tier. */
 export function clientLevelKey({ client, level }: ClientRow) {
-  if (level === "system") return "source.builtIn";
   if (client.auto_provisioned) return "source.autoProvisioned";
   return level === "org" ? "source.org" : "source.space";
 }
 
 /**
  * What the caller may do to a client: a space's own one is the space admin's, an organization
- * one the org integrations admin's, the system's nobody's. A system client is the platform's and
- * an auto-provisioned one was minted by the server at connect time: neither has settings an admin
- * could edit (the auto-provisioned one may be deleted, which re-triggers registration).
+ * one the org integrations admin's. An adopted platform client holds no credentials and an
+ * auto-provisioned one was minted by the server at connect time: neither has settings an admin
+ * could edit (both may be deleted; deleting the auto-provisioned one re-triggers registration).
  *
  * `canDeleteOrgMachineClients` (the caller holds `org-integrations:configure`) is apart from
  * `canManageOrg`, which an auto-provisioned auth never grants (it has no org list to manage):
@@ -68,51 +69,49 @@ export function clientDeeds(
   const ownLevel = level === "space" || (level === "org" && canManageOrg);
   const deletable =
     ownLevel || (level === "org" && client.auto_provisioned && canDeleteOrgMachineClients);
-  return { ownLevel, editable: ownLevel && !client.auto_provisioned, deletable };
+  return {
+    ownLevel,
+    editable: ownLevel && !client.auto_provisioned && client.system_client_ref === null,
+    deletable,
+  };
 }
 
 /**
- * The OAuth client column set: which client, at what level, whether this space
- * uses it, and what may be done to it.
+ * The OAuth client column set: which client, at what level, where it is the default, how many
+ * connections it minted, and what may be done to it.
  *
  * ONE table for both tiers (`lib/integration-clients.ts` merges the space's and
- * the organization's lists): a client appears once, and "used here" is the
- * single verdict that matters for a new connection.
+ * the organization's lists): a client appears once. Defaults are chosen in the two fields above the
+ * table, never from a row.
  *
  * What a row offers follows its level: a space's own client can be edited,
  * shared with the organization or deleted by whoever configures the space; an
- * organization client only by an org integrations admin; the system's by nobody.
+ * organization client only by an org integrations admin. An adopted platform client is badged; one
+ * the deployment no longer provides is only deleted.
  */
 export function useIntegrationClientColumns({
-  canUseHere,
   canManageOrg,
   canDeleteOrgMachineClients,
-  canChooseOrgDefault,
   pendingClientRef,
-  onUseHere,
-  onUseForOrg,
+  deleteLockReason,
   onEdit,
   onPromote,
   onDelete,
 }: {
-  /** Choosing one only means something when the space can mint with more than one. */
-  canUseHere: boolean;
   /** The caller holds `org-integrations:configure`, on an auth with an org list (not auto-provisioned). */
   canManageOrg: boolean;
   /** The caller holds `org-integrations:configure`: it may delete the org's auto-provisioned client. */
   canDeleteOrgMachineClients: boolean;
-  /** Same rule for the organization's own choice. */
-  canChooseOrgDefault: boolean;
   /** The row with a write in flight — only that row shows pending. */
   pendingClientRef: string | null;
-  onUseHere: (row: ClientRow) => void;
-  onUseForOrg: (row: ClientRow) => void;
+  /** Why the server would refuse deleting the row's client (a default another client must replace first). */
+  deleteLockReason: (row: ClientRow) => string | undefined;
   onEdit: (row: ClientRow) => void;
   onPromote: (row: ClientRow) => void;
   onDelete: (row: ClientRow) => void;
 }): DataColumn<ClientRow>[] {
   const { t } = useTranslation("settings");
-  const spaceWording = useWorkingSpaceWording("settings");
+  const workingSpaceId = useCurrentSpaceId();
 
   return [
     {
@@ -120,62 +119,68 @@ export function useIntegrationClientColumns({
       header: t("oauthClients.clientIdColumn"),
       width: 200,
       elastic: true,
-      cell: ({ client }) => (
-        <CellText title={client.client_id} className="text-sm">
-          {client.client_id}
-        </CellText>
-      ),
+      cell: ({ client }) => {
+        const name = clientDisplayName(client);
+        return (
+          <span className="flex items-center gap-2">
+            <CellText title={name} className="min-w-0 text-sm">
+              {name}
+            </CellText>
+            {client.system_client_ref !== null && (
+              <Badge variant="secondary" className="shrink-0">
+                {t("integration.clients.platformBadge")}
+              </Badge>
+            )}
+            {!client.available && (
+              <>
+                <Badge
+                  variant="failed"
+                  className="shrink-0"
+                  data-testid={`oauth-client-unavailable-${client.client_ref}`}
+                >
+                  {t("integration.clients.unavailable")}
+                </Badge>
+                <InfoTip>{t("integration.clients.unavailableHint")}</InfoTip>
+              </>
+            )}
+          </span>
+        );
+      },
     },
     {
       id: "level",
       header: t("integration.clients.col.level"),
-      width: 104,
+      width: 130,
       cell: (row) => <CellText>{t(clientLevelKey(row))}</CellText>,
     },
     {
-      id: "use",
-      header: t("integration.clients.col.use"),
-      width: 168,
-      cell: (row) =>
-        row.usedHere ? (
-          <Badge variant="success">
-            {spaceWording("integration.clients.usedHere", "integration.clients.usedIn")}
-          </Badge>
-        ) : row.orgDefault ? (
-          <CellText>{t("integration.clients.orgDefault")}</CellText>
-        ) : null,
+      id: "defaultIn",
+      header: t("integration.clients.col.defaultIn"),
+      width: 180,
+      elastic: true,
+      cell: (row) => (
+        <DefaultInCell
+          badges={defaultBadges(row, workingSpaceId)}
+          clientRef={row.client.client_ref}
+        />
+      ),
+    },
+    {
+      id: "connections",
+      header: t("integration.clients.col.connections"),
+      width: 170,
+      cell: (row) => <ConnectionsCell row={row} />,
     },
     rowActionsColumn((row) => {
       const { client, level } = row;
       const { editable, deletable } = clientDeeds(row, canManageOrg, canDeleteOrgMachineClients);
-      const promotable = level === "space" && !client.auto_provisioned && canManageOrg;
-      // An auto-provisioned client is listed for display and deletion, never chosen as a default.
-      const choosable = !client.auto_provisioned;
-      const useHere = choosable && canUseHere && row.inSpaceList && !row.usedHere;
-      const useForOrg = choosable && canChooseOrgDefault && row.inOrgList && !row.orgDefault;
+      const promotable =
+        level === "space" && !client.auto_provisioned && client.available && canManageOrg;
       return (
         <TableRowActions
-          menuLabel={t("providers.moreActions", { name: client.client_id })}
+          menuLabel={t("providers.moreActions", { name: clientDisplayName(client) })}
           isPending={pendingClientRef === client.client_ref}
           actions={[
-            {
-              id: "use-here",
-              label: spaceWording("integration.clients.useHere", "integration.clients.useIn"),
-              icon: CircleCheck,
-              onSelect: () => onUseHere(row),
-              disabled: pendingClientRef !== null,
-              hidden: !useHere,
-              testId: `set-default-client-${client.client_ref}`,
-            },
-            {
-              id: "use-for-org",
-              label: t("integration.clients.useForOrg"),
-              icon: Building2,
-              onSelect: () => onUseForOrg(row),
-              disabled: pendingClientRef !== null,
-              hidden: !useForOrg,
-              testId: `org-set-default-client-${client.client_ref}`,
-            },
             {
               id: "promote",
               label: t("integration.clients.promote.action"),
@@ -198,6 +203,7 @@ export function useIntegrationClientColumns({
               icon: Trash2,
               onSelect: () => onDelete(row),
               disabled: pendingClientRef === client.client_ref,
+              reason: deleteLockReason(row),
               destructive: true,
               hidden: !deletable,
               testId: `oauth-client-delete-${client.client_ref}`,

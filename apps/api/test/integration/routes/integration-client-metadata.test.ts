@@ -306,7 +306,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
         [AUTH_KEY]: {
           type: "oauth2",
           tokenEndpointAuthMethod: opts.method ?? "none",
-          defaultScopes: ["read"],
+          requiredScopes: ["read"],
           codeChallengeMethodsSupported: ["S256"],
           ...(opts.declaresIssuer ? { issuer: meta.base } : {}),
           ...(opts.tokenEndpoint ? { tokenEndpoint: opts.tokenEndpoint } : {}),
@@ -1034,13 +1034,19 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
 
   it("registers by DCR on an instance no server can fetch a document from, even if advertised", async () => {
     await install({ cimd: true, registration: true });
+    const used: Array<string | undefined> = [];
     for (const appUrl of ["http://localhost:3000", "https://localhost:3000", "https://10.0.0.5"]) {
       setEnv("APP_URL", appUrl);
-      const { resolved } = await connectClient();
+      const { resolved, picked } = await connectClient();
       expect(resolved.metadataDocumentClient).toBeUndefined();
-      expect(resolved.orgClients).toHaveLength(1);
+      used.push(resolved.orgDefault?.id, picked?.clientRef);
     }
     expect(meta.registrations).toBe(1);
+    // Every connect after the first reuses the client the first one registered.
+    const rows = await db.select().from(integrationOauthClients);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ clientId: "dcr-1", autoProvisioned: true });
+    expect(used).toEqual(Array(6).fill(rows[0]!.id));
   });
 
   it("says why when the server accepts only documents and the instance presents none", async () => {
@@ -1189,15 +1195,15 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
         headers: authHeaders(ctx),
       });
       expect(res.status).toBe(200);
-      return ((await res.json()) as { data: Array<Record<string, unknown>> }).data;
+      return (await res.json()) as {
+        data: Array<Record<string, unknown>>;
+        default: { client_ref: string; inherited: boolean } | null;
+      };
     };
-    expect(await clientsOf()).toEqual([
-      expect.objectContaining({
-        client_ref: leftover!.id,
-        auto_provisioned: true,
-        is_default: false,
-      }),
-    ]);
+    expect(await clientsOf()).toMatchObject({
+      data: [{ client_ref: leftover!.id, auto_provisioned: true }],
+      default: null,
+    });
     // The auth is not connectable through it.
     const detail = await app.request(`/api/integrations/${INTEGRATION}`, {
       headers: authHeaders(ctx),
@@ -1227,9 +1233,9 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       },
     );
     expect(created.status).toBe(201);
+    const adminApp = ((await created.json()) as { id: string }).id;
     const after = await clientsOf();
-    expect(after.find((c) => c.client_id === "admin-app")).toMatchObject({ is_default: true });
-    expect(after.find((c) => c.client_id === "dcr-x")).toMatchObject({ is_default: false });
+    expect(after.default).toEqual({ client_ref: adminApp, inherited: true });
 
     // And the leftover can be deleted.
     const removed = await app.request(
@@ -1237,7 +1243,7 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       { method: "DELETE", headers: orgOnlyHeaders(ctx) },
     );
     expect(removed.status).toBeLessThan(300);
-    expect((await clientsOf()).map((c) => c.client_id)).toEqual(["admin-app"]);
+    expect((await clientsOf()).data.map((c) => c.client_id)).toEqual(["admin-app"]);
   });
 
   it("binds a per-server DCR row's redirect URI to the flow's own server", async () => {
@@ -1258,6 +1264,8 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       autoProvisioned: true,
       issuer: "https://honest-x.example.com",
       secretKeyUnavailable: false,
+      system_client_ref: null,
+      systemClientUnavailable: false,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -1272,8 +1280,8 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       }) as unknown as IntegrationManifest;
     const pick = (auth: AfpsManifestAuth, flowIssuer: string) =>
       resolveConnectClient(INTEGRATION, AUTH_KEY, manifestOf(auth), auth, {
-        spaceClients: [],
-        orgClients: [row],
+        spaceChoice: null,
+        orgDefault: row,
         authorizationServer: { issuer: flowIssuer, issParameterSupported: false },
       } as Parameters<typeof resolveConnectClient>[4]);
 

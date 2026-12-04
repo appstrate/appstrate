@@ -6,7 +6,7 @@
  * After the AFPS migration the integration manifest is snake_case with a
  * `source` discriminant (`local` | `remote` | `none`), per-auth `delivery.http`
  * value templates (`{$credential.<field>}`), `authorized_uris`, and OAuth
- * endpoint fields (`authorization_endpoint`, `token_endpoint`, `default_scopes`,
+ * endpoint fields (`authorization_endpoint`, `token_endpoint`, `required_scopes`,
  * …). These builders centralise the new shape so the integration / credential /
  * connect test suites don't each re-declare it. Returns `IntegrationManifest`.
  */
@@ -76,7 +76,7 @@ interface AuthSpec {
   authorizationEndpoint?: string;
   tokenEndpoint?: string;
   issuer?: string;
-  defaultScopes?: string[];
+  requiredScopes?: string[];
   scopeCatalog?: Array<{ value: string; label: string; implies?: string[] }>;
   tokenEndpointAuthMethod?: "client_secret_post" | "client_secret_basic" | "none";
   /** AFPS `authorization_params` — extra static query params on the authorize URL. */
@@ -107,7 +107,7 @@ function buildAuth(spec: AuthSpec): Record<string, unknown> {
     if (spec.issuer) auth.issuer = spec.issuer;
     if (spec.authorizationEndpoint) auth.authorization_endpoint = spec.authorizationEndpoint;
     if (spec.tokenEndpoint) auth.token_endpoint = spec.tokenEndpoint;
-    if (spec.defaultScopes) auth.default_scopes = spec.defaultScopes;
+    if (spec.requiredScopes) auth.required_scopes = spec.requiredScopes;
     if (spec.scopeCatalog) auth.scope_catalog = spec.scopeCatalog;
     if (spec.tokenEndpointAuthMethod)
       auth.token_endpoint_auth_method = spec.tokenEndpointAuthMethod;
@@ -133,17 +133,32 @@ function buildAuth(spec: AuthSpec): Record<string, unknown> {
         ...(spec.requiredCredentialFields ? { required: spec.requiredCredentialFields } : {}),
       },
     };
-    // `default_scopes` is OPTIONAL on non-oauth2 auths (the field is purely
-    // informational there — no consent step), but the integration schema
-    // accepts it. Forward it so tests can use a non-oauth2 auth with
-    // `allow_undeclared_tools: true` (which requires non-empty default_scopes).
-    if (spec.defaultScopes) auth.default_scopes = spec.defaultScopes;
   }
   if (spec.connect) auth.connect = spec.connect;
   auth.delivery =
     spec.delivery ??
     httpHeaderDelivery({ name: "Authorization", prefix: "Bearer ", field: "api_key" });
   return auth;
+}
+
+/** The `read`/`write`/`admin` scope catalog of the Gmail-like integration scope-set tests use. */
+export const GMAIL_SCOPE_CATALOG = [
+  { value: "read", label: "Read" },
+  { value: "write", label: "Write" },
+  { value: "admin", label: "Admin" },
+];
+
+/** A Google-like oauth2 auth requiring `read`, choosing from `scopeCatalog` (none: no closed set). */
+export function googleOAuthAuth(scopeCatalog?: typeof GMAIL_SCOPE_CATALOG): AuthSpec {
+  return {
+    type: "oauth2",
+    authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+    tokenEndpoint: "https://oauth2.googleapis.com/token",
+    requiredScopes: ["read"],
+    scopeCatalog,
+    authorizedUris: ["https://www.googleapis.com/**"],
+    delivery: httpHeaderDelivery({ name: "Authorization", prefix: "Bearer ", field: "x" }),
+  };
 }
 
 /** The inline `source.server` of a local integration, in builder terms. */

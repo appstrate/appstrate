@@ -96,14 +96,11 @@ export const integrationConnections = pgTable(
     // and nulled by every clear. NULL on a flagged row = died before they were recorded.
     needsReconnectionCause: text("needs_reconnection_cause").$type<CredentialDeathCause>(),
     needsReconnectionAt: timestamp("needs_reconnection_at", { withTimezone: true }),
-    // Which OAuth client minted this connection — a flat client id: the env id
-    // of a system client (SYSTEM_INTEGRATIONS), the `integration_oauth_clients.id`
-    // of a custom (space or org) client, or the URL of this instance's Client ID
-    // Metadata Document (its `client_id`, no row: apps/api
-    // `lib/integration-client-metadata.ts`). Pinned so token refresh resolves
-    // the SAME client credentials that minted the tokens. Resolved system-first,
-    // then document URL, then DB-by-id (mirrors the model-provider credential
-    // pattern), so a system id MUST NOT be UUID-shaped.
+    // Which OAuth client minted this connection: the `integration_oauth_clients.id`
+    // of a space or org client (one that adopted a system client included), or
+    // the URL of this instance's Client ID Metadata Document (its `client_id`, no
+    // row: apps/api `lib/integration-client-metadata.ts`). Pinned so token refresh
+    // resolves the SAME client credentials that minted the tokens.
     //
     // INVARIANT: NULL ⟺ a non-oauth2 auth (api_key / login_secret), which has no
     // OAuth client. Every oauth2 connection carries a non-null client_ref (set
@@ -304,10 +301,13 @@ export const integrationConnectionShares = pgTable(
 );
 
 /**
- * Custom (BYO-app) OAuth2 clients for integration auths: a space row overrides the
- * org rows (`space_id IS NULL`) every space inherits (space > org > system client).
- * At most one `is_default` per tier and `(integration, auth)`. The service keeps a
- * space row's `org_id` equal to its space's org.
+ * OAuth2 clients of integration auths: a space row serves its space, the org rows
+ * (`space_id IS NULL`) serve every space. A row either holds its own credentials
+ * (BYO-app) or ADOPTS a client the deployment ships (`system_client_ref`), in
+ * which case it holds none. `is_default` flags the ORG default only, at most one per
+ * `(org, integration, auth)`; a space's own choice lives in
+ * `space_packages.oauth_client_defaults`. The service keeps a space row's `org_id`
+ * equal to its space's org.
  */
 export const integrationOauthClients = pgTable(
   "integration_oauth_clients",
@@ -321,6 +321,15 @@ export const integrationOauthClients = pgTable(
       .notNull()
       .references(() => packages.id, { onDelete: "cascade" }),
     authKey: text("auth_key").notNull(),
+    /**
+     * The id of the deployment's client this row adopts (`SYSTEM_INTEGRATIONS`,
+     * apps/api `services/integration-client-registry.ts`), or NULL for a row
+     * holding its own credentials. No foreign key: the registry is the env. An id
+     * the env no longer declares leaves the row unusable (no connect, no refresh)
+     * until it is deleted or the entry comes back.
+     */
+    systemClientRef: text("system_client_ref"),
+    /** The client id registered at the provider; the empty string on an adopting row, which has none of its own. */
     clientId: text("client_id").notNull(),
     /**
      * v1 envelope ciphertext over `{ client_secret: "..." }`, or the empty
@@ -373,10 +382,7 @@ export const integrationOauthClients = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
-    // One default per tier: space rows here, org rows (NULL `space_id`) below.
-    uniqueIndex("idx_ioc_one_default")
-      .on(table.spaceId, table.integrationId, table.authKey)
-      .where(sql`${table.isDefault}`),
+    // One org default per (org, integration, auth); space rows are never flagged.
     uniqueIndex("idx_ioc_one_org_default")
       .on(table.orgId, table.integrationId, table.authKey)
       .where(sql`${table.isDefault} AND ${table.spaceId} IS NULL`),
@@ -410,8 +416,23 @@ export const integrationOauthClients = pgTable(
     // comes with an explicit `'none'`, which is stored as no ciphertext at all.
     check(
       "ioc_public_iff_no_secret",
-      sql`(${table.tokenEndpointAuthMethod} = 'none' AND ${table.clientSecretEncrypted} = '') OR (${table.tokenEndpointAuthMethod} IS DISTINCT FROM 'none' AND ${table.clientSecretEncrypted} <> '')`,
+      sql`${table.systemClientRef} IS NOT NULL OR (${table.tokenEndpointAuthMethod} = 'none' AND ${table.clientSecretEncrypted} = '') OR (${table.tokenEndpointAuthMethod} IS DISTINCT FROM 'none' AND ${table.clientSecretEncrypted} <> '')`,
     ),
+    // An adopting row carries nothing of its own; any other row carries a client id.
+    check(
+      "ioc_system_xor_own",
+      sql`(${table.systemClientRef} IS NULL AND ${table.clientId} <> '') OR (${table.systemClientRef} IS NOT NULL AND ${table.clientId} = '' AND ${table.clientSecretEncrypted} = '' AND ${table.tokenEndpointAuthMethod} IS NULL AND ${table.redirectUri} IS NULL AND NOT ${table.autoProvisioned})`,
+    ),
+    // A tier adopts a given system client once.
+    uniqueIndex("idx_ioc_one_adoption")
+      .on(
+        table.orgId,
+        sql`coalesce(${table.spaceId}, '')`,
+        table.integrationId,
+        table.authKey,
+        table.systemClientRef,
+      )
+      .where(sql`${table.systemClientRef} IS NOT NULL`),
     check(
       "ioc_issuer_is_auto",
       sql`${table.issuer} IS NULL OR (${table.autoProvisioned} AND ${table.issuer} <> '')`,

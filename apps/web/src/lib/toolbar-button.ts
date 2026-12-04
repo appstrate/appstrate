@@ -13,3 +13,12 @@ export const TOOLBAR_ACTION = `${TOOLBAR_SIZE} bg-card`;
 
 /** The one filled deed of a bar (Activate): the toolbar's size, the variant's own fill. */
 export const TOOLBAR_PRIMARY = TOOLBAR_SIZE;
+
+/**
+ * A header deed on a phone (below `sm`): a 32px square showing its icon alone, so a title, a
+ * primary deed and the « Actions » trigger keep one row at 390px. The label stays in the
+ * accessible name (`TOOLBAR_PHONE_LABEL`), so the deed reads the same on every format.
+ */
+export const TOOLBAR_PHONE_ICON = "max-sm:size-8 max-sm:p-0";
+/** A header deed's label: visually hidden below `sm`, still its accessible name. */
+export const TOOLBAR_PHONE_LABEL = "max-sm:sr-only";

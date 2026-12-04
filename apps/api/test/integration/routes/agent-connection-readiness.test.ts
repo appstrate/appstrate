@@ -537,9 +537,9 @@ describe("GET /api/agents/:scope/:name/connection-readiness", () => {
 });
 
 // #1131 — Google's token endpoint echoes the OIDC scope `email` as
-// `https://www.googleapis.com/auth/userinfo.email`. A wildcard agent
-// (`tools: "*"`) requires the raw `default_scopes`, so without the catalog
-// alias the connection read as missing `email` and every launch 409'd. Uses
+// `https://www.googleapis.com/auth/userinfo.email`. An agent that selects `email`
+// requires it raw, so without the catalog alias the connection read as missing
+// `email` and every launch 409'd. Uses
 // the REAL `@appstrate/gmail-mcp` source manifest, located by name (a version
 // bump renames its directory), and the grant Google actually stores.
 describe("connection-readiness — Google-echoed `email` scope (#1131)", () => {
@@ -567,7 +567,7 @@ describe("connection-readiness — Google-echoed `email` scope (#1131)", () => {
     ctx = await createTestContext({ orgSlug: "rdyorg" });
   });
 
-  async function seedWildcardGmailAgent(grant: string[]) {
+  async function seedGmailAgent(grant: string[]) {
     const manifest = loadGmailMcpManifest();
     await seedPackage({
       id: GMAIL,
@@ -591,9 +591,11 @@ describe("connection-readiness — Google-echoed `email` scope (#1131)", () => {
         version: "1.0.0",
         type: "agent",
         schema_version: "0.2",
-        display_name: "Gmail Wildcard Agent",
+        display_name: "Gmail Agent",
         dependencies: { integrations: { [GMAIL]: `^${manifest.version as string}` } },
-        integrations_configuration: { [GMAIL]: { tools: "*" } },
+        integrations_configuration: {
+          [GMAIL]: { tools: ["search_threads"], scopes: ["email"] },
+        },
       },
     });
     await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, GMAIL_AGENT);
@@ -633,8 +635,8 @@ describe("connection-readiness — Google-echoed `email` scope (#1131)", () => {
     });
   }
 
-  it("the real Google grant satisfies a wildcard agent — readiness clean, launch not 409", async () => {
-    await seedWildcardGmailAgent(GOOGLE_GRANT);
+  it("the real Google grant satisfies the agent — readiness clean, launch not 409", async () => {
+    await seedGmailAgent(GOOGLE_GRANT);
 
     const body = await readiness();
     expect(body.errors).toEqual([]);
@@ -649,7 +651,7 @@ describe("connection-readiness — Google-echoed `email` scope (#1131)", () => {
 
   it("still blocks when a real non-email scope is missing (discriminating control)", async () => {
     const readonly = "https://www.googleapis.com/auth/gmail.readonly";
-    await seedWildcardGmailAgent(GOOGLE_GRANT.filter((s) => s !== readonly));
+    await seedGmailAgent(GOOGLE_GRANT.filter((s) => s !== readonly));
 
     const body = await readiness();
     expect(body.blocks_run).toBe(true);
@@ -666,7 +668,7 @@ describe("connection-readiness — Google-echoed `email` scope (#1131)", () => {
 
   it("ranks the picker's candidates least privilege first, the order the launch's 409 lists them in", async () => {
     // Listed oldest first, the broad one would lead.
-    await seedWildcardGmailAgent([...GOOGLE_GRANT, "https://www.googleapis.com/auth/gmail.modify"]);
+    await seedGmailAgent([...GOOGLE_GRANT, "https://www.googleapis.com/auth/gmail.modify"]);
     await seedGmailConnection("Lecture", GOOGLE_GRANT);
 
     const body = await readiness();
@@ -693,13 +695,13 @@ describe("connection-readiness — Google-echoed `email` scope (#1131)", () => {
   });
 });
 
-// An agent that writes no `tools` inherits the integration's `default_tools`. An inherited `"*"`
-// is the wildcard form for scopes, as a written one is: the auth's `default_scopes` are
-// required. Inherited tool NAMES contribute no scope.
+// An agent that writes no `tools` inherits the integration's `default_tools`, and the inherited
+// selection contributes its tools' scopes as a written one does; `"*"` is every `tools_policy`
+// entry. The auth's own `required_scopes` are the connect's, not the agent's.
 describe("connection-readiness — scopes of an inherited tool selection", () => {
   const WILD = "@rdyorg/wild";
 
-  /** `search` requires `search.read` on an auth whose `default_scopes` is `base`. */
+  /** `search` requires `search.read` on an auth whose own `required_scopes` is `base`. */
   function wildManifest(defaultTools?: string[] | "*"): Record<string, unknown> {
     return {
       ...remoteIntegrationManifest({
@@ -709,7 +711,7 @@ describe("connection-readiness — scopes of an inherited tool selection", () =>
             type: "oauth2",
             authorizationEndpoint: "https://provider.example.com/authorize",
             tokenEndpoint: "https://provider.example.com/token",
-            defaultScopes: ["base"],
+            requiredScopes: ["base"],
             scopeCatalog: [
               { value: "base", label: "Base" },
               { value: "search.read", label: "Search" },
@@ -798,42 +800,46 @@ describe("connection-readiness — scopes of an inherited tool selection", () =>
     };
   }
 
-  const requiresDefaultScopes = {
+  const requiresSearchScope = {
     blocksRun: true,
     code: "insufficient_scopes",
-    missing: ["base"],
-    required: ["base"],
-    candidate: [["missing", ["base"]]],
+    missing: ["search.read"],
+    required: ["search.read"],
+    candidate: [["missing", ["search.read"]]],
     launch: "missing_integration_connection",
   };
 
-  it('a written `"*"` requires the auth\'s `default_scopes`', async () => {
-    expect(await verdictOf({ config: { tools: "*" } })).toEqual(requiresDefaultScopes);
+  it('a written `"*"` requires the scopes of every `tools_policy` entry', async () => {
+    expect(await verdictOf({ config: { tools: "*" } })).toEqual(requiresSearchScope);
   });
 
   it('an inherited `"*"` requires them too: same readiness, same candidate, same 409', async () => {
-    expect(await verdictOf({ defaultTools: "*" })).toEqual(requiresDefaultScopes);
+    expect(await verdictOf({ defaultTools: "*" })).toEqual(requiresSearchScope);
   });
 
-  it("an inherited array requires no scope: the connection binds and the launch clears the gate", async () => {
-    expect(await verdictOf({ defaultTools: ["search"] })).toEqual({
+  it("an inherited array requires its tools' scopes", async () => {
+    expect(await verdictOf({ defaultTools: ["search"] })).toEqual(requiresSearchScope);
+  });
+
+  it("an inherited array adds its tools' scopes to the agent's explicit scopes", async () => {
+    expect(await verdictOf({ defaultTools: ["search"], config: { scopes: ["extra"] } })).toEqual({
+      blocksRun: true,
+      code: "insufficient_scopes",
+      missing: ["search.read", "extra"],
+      required: ["search.read", "extra"],
+      candidate: [["missing", ["search.read", "extra"]]],
+      launch: "missing_integration_connection",
+    });
+  });
+
+  it("an inherited selection naming no tool that carries a scope requires none", async () => {
+    expect(await verdictOf({ defaultTools: ["lookup"] })).toEqual({
       blocksRun: false,
       code: null,
       missing: [],
       required: [],
       candidate: [["exact", []]],
       launch: "model_not_configured",
-    });
-  });
-
-  it("an inherited array adds nothing to the agent's explicit scopes", async () => {
-    expect(await verdictOf({ defaultTools: ["search"], config: { scopes: ["extra"] } })).toEqual({
-      blocksRun: true,
-      code: "insufficient_scopes",
-      missing: ["extra"],
-      required: ["extra"],
-      candidate: [["missing", ["extra"]]],
-      launch: "missing_integration_connection",
     });
   });
 

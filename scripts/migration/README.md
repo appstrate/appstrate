@@ -996,7 +996,7 @@ a yanked version is still resolved, so delete it. System packages are skipped: t
 them.
 
 `0035` also prints three advisories, which never make it exit non-zero (#1913, #1923). `[scope]`:
-a `default_scopes`, `scope_catalog` or `tools_policy.*.required_scopes` entry that is not one RFC
+an `auths.*.required_scopes`, `scope_catalog` or `tools_policy.*.required_scopes` entry that is not one RFC
 6749 scope token (`findInvalidScopeTokens`); the manifest still loads and runs, and its next save
 is refused until the scope is fixed. `[default-tools]`: a `default_tools` entry the manifest
 does not expose (`findUnexposedDefaultTools`): `hidden_tools` lists it, or it is a connect tool or
@@ -1708,3 +1708,108 @@ Rollback: restore the `pg_dump`; merged models are deleted.
 | 0060 | not yet             | `org_settings.personal_space_role` (a preset key) moved into `organizations.personal_space_preset_role`, then the key removed (#2437) — **run after drizzle `0118` and BEFORE the app starts**: the release refuses to boot while an organization still holds the key; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                         | each organization printed with the column's new value, in one transaction rolled back on a dry run; a second `--apply` writes nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | 0061 | not yet             | stored chat tool parts brought to the current stamps: `output.actedSpaceIds` moved into `resultProviderMetadata.appstrate.actedSpaceIds` (merged, never overwriting), and the trailing `[turn budget]` text block of a tool result given its `_meta` marker (`turnBudgetNoteBlock`) — **display only, not a boot guard**: until it has run an old conversation loses the space badge of its calls and shows the budget note text in old results; `.ts`, dry run by default, `--apply` to commit                                                                                                                                                                                              | dry run prints `messages scanned`, `parts rewritten (actedSpaceIds)`, `dropped (malformed actedSpaceIds)`, `blocks marked (turn budget)` and `rows changed`; `--apply` commits per page, exits 1 unless none is left; a second run finds nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                             |
 | 0062 | not yet             | every model connection and organization model joined to a model configuration, duplicates merged, `personal_model_credentials` removed (#2451) — **run after drizzle `0119`, BEFORE the app starts** (boot guard); dry run by default                                                                                                                                                                                                                                                                                                                                                                                                                                                        | per-organization report; `--apply` exits 1 unless none is left. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 0063 | not yet             | `auths.<key>.default_scopes` renamed to `required_scopes` in the draft and the published manifests of every organization integration (#2499) — **run BEFORE the app starts** (boot guard); dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                                                                                                            | the dry run lists the rows per store; a second `--apply` rewrites none. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 0064 | not yet             | connections pinned to a `SYSTEM_INTEGRATIONS` client id flagged `needs_reconnection` (cause `unrefreshable`): a platform client is used through the row that adopts it, so that id names no client any more (#2505) — **run after drizzle `0122` and BEFORE the app starts**: the release refuses to boot while one is unflagged; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                              | each connection printed with its integration and the platform client id, in one transaction rolled back on a dry run; a second `--apply` writes nothing. Count them on a replica before the release and record the number here                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 0065 | not yet             | every OAuth client default made explicit: flagged space clients and the old oldest-client fallbacks become choices in `space_packages.oauth_client_defaults` (a space where the integration is not placed gets none, counted), an org tier with manual clients and none flagged flags its oldest, space flags are cleared — **run after drizzle `0125` and BEFORE the app starts**: the release refuses to boot while one is pending; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                          | every choice, org flag and unwritten choice printed, in one transaction rolled back on a dry run; a second `--apply` writes nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+
+## Detail — `default_scopes` becomes `required_scopes` (script `0063`)
+
+Nothing reads `auths.<key>.default_scopes` (#2499): the scopes every connection requests are the
+auth's `required_scopes`, and the manifest write paths refuse the old key
+(`findRetiredDefaultScopes`). `0063` renames the key in `packages.draft_manifest` and
+`package_versions.manifest` of every organization integration, so each connection keeps requesting
+what it requested. System packages ship migrated and are skipped.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0063-rename-default-scopes.ts` is the dry
+run (rolled back; it lists the rows it would rewrite); `--apply` commits, in one transaction. Run
+it in the release window, after the image is installed and BEFORE the app starts: the release
+refuses to boot while a stored manifest still carries the key (`PENDING_DATA_SCRIPTS`).
+
+- The list is added to the `required_scopes` the auth already declares, if any; a `default_scopes`
+  that is empty or not a list is dropped.
+- A rewritten draft's `lock_version` is incremented, so an editor tab opened before the window
+  saves against a stale `If-Match` and is refused.
+- The archive of a published version is not rewritten: restore and fork read
+  `package_versions.manifest`. An archive exported before this release and imported again is
+  refused until the key is renamed in its manifest.
+- Re-running it is a no-op.
+
+A connection requested for no agent keeps asking for what it asked. What an AGENT requires
+changes with the release, script or not: an agent selecting `tools: "*"` requires the scopes of
+every `tools_policy` entry (it required the auth's `default_scopes`), and an agent inheriting
+`default_tools` requires those tools' scopes (it required none). A connection that covered such an
+agent may answer `insufficient_scopes` at its next run; reconnecting it with the scopes the
+refusal names clears it. To narrow consent, move the scopes that only some tools need from
+`required_scopes` to `tools_policy.<tool>.required_scopes.<auth>` (`tools_policy.api_call…` for an
+`api_call`), and publish a new version.
+
+## Detail — Connections minted by a platform client flagged for reconnection (script `0064`, drizzle `0122`)
+
+**Run after drizzle `0122` has applied, before the platform serves: the release refuses to boot
+while a connection is pending (the `0064` entry of `PENDING_DATA_SCRIPTS`). Sequence: apply the
+migrations alone, run the script, start the platform.** A client declared in `SYSTEM_INTEGRATIONS` is no
+longer used on its own (#2505): an administrator adopts it by registering an OAuth client that
+references it, and the connections it mints are pinned to that row. A connection minted before is
+pinned to the platform client's id, which names no client any more: its refresh cannot resolve.
+
+`0064` sets `needs_reconnection = true` (cause `unrefreshable`) on every unflagged connection whose
+`client_ref` is neither a client row's UUID nor a client metadata document's URL. Tokens,
+`client_ref` and `updated_at` are left alone. One transaction, dry run by default (each connection
+is printed with its integration and the platform client id), `--apply` commits, a second `--apply`
+writes nothing.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0064-flag-system-client-connections.ts [--apply]`;
+under PGlite, the database named and the app stopped (`lib/database-target.ts`).
+
+What it does not do: it activates no integration and adopts no client. After the release, an
+integration named in `SYSTEM_INTEGRATIONS` is inactive in every space that holds no row for it, and
+its platform client mints nothing until an administrator adopts it (integration page, "Register an
+OAuth client"). Each flagged connection is then reconnected once by its owner, which pins it to the
+adopting row. The script writes the flag directly: no `credential.needs_reconnection` webhook, notice
+or audit entry tells the owners, so tell them from the dry run's list. Before the release, count on a replica the connections the dry run lists and check
+that every `SYSTEM_INTEGRATIONS` entry declares at least one client (an entry without one is
+refused at boot).
+
+Rollback: restore the backup. Without one, before starting the previous release, delete the clients
+adopted since (`integration_oauth_clients` rows with a `system_client_ref`: that release would read
+them as clients with an empty `client_id`) and set `needs_reconnection` back to `false` (cause and
+date to NULL) on the listed ids.
+
+## Detail — OAuth client defaults become explicit (script `0065`, drizzle `0125`)
+
+**Run after drizzle `0125` has applied, before the platform serves: the release refuses to boot
+while a default is still implicit (the `0065` entry of `PENDING_DATA_SCRIPTS`).** A default used to
+be a flag on a client row with a fallback to the oldest manual client when none was flagged. The
+release reads an org default from its flag alone and a space's default from its choice on the
+integration's placement row, `space_packages.oauth_client_defaults` (auth key → client id); a space
+with no entry inherits the org default.
+
+`0065` writes down what the old rules produced, in one transaction, dry run by default (every row
+is printed), `--apply` commits, a second `--apply` writes nothing. It acts while the boot guard
+would refuse (a flagged space row, or an org tier with manual clients and none flagged) or while no
+space choice exists anywhere, which holds before the release and stops at the first choice written
+after it: a re-run after the release writes nothing, since a space may then legitimately hold own
+clients with no choice. Run it once, at the release:
+
+- every flagged space client becomes a space choice;
+- a space with manual clients of its own, none flagged and no choice yet, whose org flags none for
+  that auth, chooses its oldest one;
+- an org tier with manual clients and none flagged flags its oldest manual client;
+- every space row's flag is cleared. An auto-provisioned client is never a default.
+
+A choice lands on the space's `space_packages` row for the integration. Where the integration is
+placed without one (system package, home, organization offer) the script creates the row the
+service would (`updateSpacePackage`): `enabled` only under an `on_by_default` offer, which is
+what `isActiveWithoutRow` gives an integration holding OAuth clients (such an integration is never
+runtime-bound), so writing a choice never activates anything. Where the integration is not placed
+in the space at all, no choice is written: the script lists it and counts it (`space choices not
+written`). Such a space's own clients can mint nothing there while the integration is not placed;
+for each listed line, either place the integration in that space and choose the client again
+(`PUT /api/integrations/{packageId}/auths/{authKey}/default-client`), or delete the space's
+orphan clients.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0065-explicit-oauth-client-defaults.ts [--apply]`;
+under PGlite, the database named and the app stopped (`lib/database-target.ts`).
+
+Rollback: restore the `pg_dump`. A space choice can name an organization client, which the previous
+release cannot express (it only knows a flag on a space's own row), so there is no reverse script.

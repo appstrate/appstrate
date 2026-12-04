@@ -7,19 +7,19 @@
  *
  *   1. An `space_packages` row EXISTS → its `enabled` flag wins (the
  *      explicit, sticky operator decision; a disabled row stays inactive).
- *   2. NO row → auto-active iff the integration is a SYSTEM integration (offered
- *      via `SYSTEM_INTEGRATIONS`, with or WITHOUT a shared OAuth client — a DCR
- *      remote MCP ships no client yet is still auto-active). Else inactive.
+ *   2. NO row → active iff an `on_by_default` org offer exists or the integration
+ *      is runtime-bound. Naming an integration in `SYSTEM_INTEGRATIONS` activates
+ *      NOTHING: it only offers OAuth clients an administrator may adopt.
  *
  * Covers `isIntegrationActive` (single) + `listActiveIntegrationIds` (batched),
- * including the sticky-disable path (system integration explicitly turned off
+ * including the sticky-disable path (an integration explicitly turned off
  * never silently re-activates).
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { seedOrgOffer, seedPackage, seedSpace } from "../../helpers/seed.ts";
 import { spacePackages } from "@appstrate/db/schema";
 import {
   isIntegrationActive,
@@ -42,8 +42,8 @@ describe("integration activation precedence", () => {
   beforeEach(async () => {
     await truncateAll();
     ctx = await createTestContext({ orgSlug: "myorg" });
-    // Listing gmail (with a shared client) and remote-mcp (NO client, DCR) makes
-    // both SYSTEM integrations (auto-active). clickup is not listed.
+    // gmail and remote-mcp each ship a platform client. Naming them changes
+    // nothing about activation; clickup is not listed.
     initSystemIntegrations([
       {
         id: SYSTEM_INTEGRATION,
@@ -56,7 +56,17 @@ describe("integration activation precedence", () => {
           },
         ],
       },
-      { id: DCR_INTEGRATION },
+      {
+        id: DCR_INTEGRATION,
+        clients: [
+          {
+            id: "remote-system",
+            auth_key: "oauth",
+            client_id: "remote-client",
+            token_endpoint_auth_method: "none",
+          },
+        ],
+      },
     ]);
     // Homed in the space under test: a `space_packages` row only speaks for a
     // space the package is PLACED in, and what these cases separate is the
@@ -79,18 +89,28 @@ describe("integration activation precedence", () => {
     await db.insert(spacePackages).values({ spaceId: ctx.defaultSpaceId, packageId, enabled });
   }
 
-  it("auto-activates a system integration with no install row", async () => {
+  it("does NOT activate an integration named in SYSTEM_INTEGRATIONS with no row", async () => {
+    expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
+    expect(await isIntegrationActive(DCR_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
+  });
+
+  it("activates it through an on_by_default org offer, with no row", async () => {
+    await seedOrgOffer(ctx.orgId, SYSTEM_INTEGRATION, "on_by_default");
     expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(true);
+    // Not offered → still off.
+    expect(await isIntegrationActive(DCR_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
   });
 
-  it("auto-activates a DCR system integration that ships no client", async () => {
-    // Membership in SYSTEM_INTEGRATIONS — not client presence — drives
-    // auto-active, so a remote MCP relying on Dynamic Client Registration is on
-    // by default even without a static client.
-    expect(await isIntegrationActive(DCR_INTEGRATION, ctx.defaultSpaceId)).toBe(true);
+  it("an `available` offer places but does not activate", async () => {
+    await seedOrgOffer(ctx.orgId, SYSTEM_INTEGRATION, "available");
+    expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
   });
 
-  it("respects an explicit disable on a DCR system integration (sticky opt-out)", async () => {
+  it("activates after an explicit enabled row, and the row wins over an offer when disabled", async () => {
+    await installRow(SYSTEM_INTEGRATION, true);
+    expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(true);
+
+    await seedOrgOffer(ctx.orgId, DCR_INTEGRATION, "on_by_default");
     await installRow(DCR_INTEGRATION, false);
     expect(await isIntegrationActive(DCR_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
   });
@@ -99,19 +119,8 @@ describe("integration activation precedence", () => {
     expect(await isIntegrationActive(PLAIN_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
   });
 
-  it("respects an explicit disable on a system integration (sticky opt-out wins)", async () => {
-    await installRow(SYSTEM_INTEGRATION, false);
-    expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
-  });
-
-  it("honors an explicit enabled row on a system integration (row wins, same outcome)", async () => {
-    // An explicit enabled=true row takes the row branch (not the auto-active
-    // fallback). The outcome matches auto-active, but this asserts the
-    // "row EXISTS → enabled flag wins" branch fires for a system integration too
-    // — so a later auto-active policy change can't silently flip an opted-in one.
+  it("lists an explicitly enabled system-named integration as active (batched)", async () => {
     await installRow(SYSTEM_INTEGRATION, true);
-    expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(true);
-
     const ids = await listActiveIntegrationIds([SYSTEM_INTEGRATION], ctx.defaultSpaceId);
     expect(ids.has(SYSTEM_INTEGRATION)).toBe(true);
   });
@@ -127,36 +136,37 @@ describe("integration activation precedence", () => {
   });
 
   it("batched listActiveIntegrationIds applies the same precedence", async () => {
-    // system + no row → active; non-system + no row → inactive.
-    const both = await listActiveIntegrationIds(
-      [SYSTEM_INTEGRATION, PLAIN_INTEGRATION],
+    // named in env + no row → inactive; plain + no row → inactive; offered on_by_default → active.
+    await seedOrgOffer(ctx.orgId, DCR_INTEGRATION, "on_by_default");
+    const first = await listActiveIntegrationIds(
+      [SYSTEM_INTEGRATION, PLAIN_INTEGRATION, DCR_INTEGRATION],
       ctx.defaultSpaceId,
     );
-    expect(both.has(SYSTEM_INTEGRATION)).toBe(true);
-    expect(both.has(PLAIN_INTEGRATION)).toBe(false);
+    expect(first.has(SYSTEM_INTEGRATION)).toBe(false);
+    expect(first.has(PLAIN_INTEGRATION)).toBe(false);
+    expect(first.has(DCR_INTEGRATION)).toBe(true);
 
-    // Disable the system one, enable the plain one → flips both.
-    await installRow(SYSTEM_INTEGRATION, false);
-    await installRow(PLAIN_INTEGRATION, true);
+    // Enable the system-named one, disable the offered one → flips both.
+    await installRow(SYSTEM_INTEGRATION, true);
+    await installRow(DCR_INTEGRATION, false);
     const flipped = await listActiveIntegrationIds(
-      [SYSTEM_INTEGRATION, PLAIN_INTEGRATION],
+      [SYSTEM_INTEGRATION, PLAIN_INTEGRATION, DCR_INTEGRATION],
       ctx.defaultSpaceId,
     );
-    expect(flipped.has(SYSTEM_INTEGRATION)).toBe(false);
-    expect(flipped.has(PLAIN_INTEGRATION)).toBe(true);
+    expect(flipped.has(SYSTEM_INTEGRATION)).toBe(true);
+    expect(flipped.has(DCR_INTEGRATION)).toBe(false);
   });
 
   it("resolveIntegrationActivations applies the same precedence + carries block flag", async () => {
-    // This is the shared resolver feeding BOTH the settings list endpoint and
-    // the agent-editor detail endpoint. Regression guard: the detail path used
-    // to drop the system fallback, hiding env-backed system integrations in the
-    // agent editor. system (no row) → active; plain (no row) → inactive.
+    // The shared resolver feeding BOTH the settings list endpoint and the
+    // agent-editor detail endpoint. No row: env-named → inactive, offered → active.
+    await seedOrgOffer(ctx.orgId, DCR_INTEGRATION, "on_by_default");
     const map = await resolveIntegrationActivations(
       [SYSTEM_INTEGRATION, DCR_INTEGRATION, PLAIN_INTEGRATION],
       ctx.defaultSpaceId,
     );
     expect(map.get(SYSTEM_INTEGRATION)).toMatchObject({
-      active: true,
+      active: false,
       blockUserConnections: false,
     });
     expect(map.get(DCR_INTEGRATION)).toMatchObject({ active: true, blockUserConnections: false });
@@ -168,10 +178,10 @@ describe("integration activation precedence", () => {
     // Every requested id is present even with no row.
     expect(map.size).toBe(3);
 
-    // Explicit disable on the system one is sticky and wins over auto-active.
-    await installRow(SYSTEM_INTEGRATION, false);
+    // An explicit row wins either way.
+    await installRow(SYSTEM_INTEGRATION, true);
     const after = await resolveIntegrationActivations([SYSTEM_INTEGRATION], ctx.defaultSpaceId);
-    expect(after.get(SYSTEM_INTEGRATION)?.active).toBe(false);
+    expect(after.get(SYSTEM_INTEGRATION)?.active).toBe(true);
 
     // Empty input → empty map (no query).
     expect((await resolveIntegrationActivations([], ctx.defaultSpaceId)).size).toBe(0);

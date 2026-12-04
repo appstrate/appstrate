@@ -2,6 +2,7 @@
 
 import { Card } from "@appstrate/ui/components/card";
 import { useState } from "react";
+import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -15,11 +16,14 @@ import { FormItem } from "@/components/app-ui/form-item";
 import { useAuth } from "../../hooks/use-auth";
 import { useAppConfig } from "../../hooks/use-app-config";
 import { client } from "../../api/client";
-import { GoogleIcon, GitHubIcon } from "../../components/icons";
 import { NewPasswordFields } from "../../components/auth-fields";
 import { ReauthModal } from "../../components/reauth-modal";
+import { SocialAuthErrorAlert } from "../../components/social-auth-error-alert";
+import { useSocialAuthError } from "../../hooks/use-social-auth-error";
 import { SessionNotFreshError } from "../../lib/auth-errors";
 import { availableReauthMethods } from "../../lib/reauth-methods";
+import { linkSocialRequest } from "../../lib/social-auth";
+import { enabledSocialProviders } from "../../lib/social-providers";
 import { errorMessage, toastError } from "../../lib/mutation-error";
 import { ApiError } from "../../api/errors";
 import { SettingsSkeleton } from "../../components/loading-skeletons";
@@ -39,7 +43,9 @@ function LinkedAccountsSection({
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const { features } = useAppConfig();
-  const { linkGoogle, linkGithub, unlinkAccount } = useAuth();
+  const { linkSocial, unlinkAccount } = useAuth();
+  const location = useLocation();
+  const socialRefusal = useSocialAuthError("preferences.socialFailed");
   const [unlinking, setUnlinking] = useState<string | false>(false);
   const [linking, setLinking] = useState<string | false>(false);
   // Account row id (`LinkedAccount["id"]`) awaiting a step-up re-login, not a
@@ -70,40 +76,12 @@ function LinkedAccountsSection({
     }
   };
 
-  if (!features.googleAuth && !features.githubAuth) return null;
+  const socialProviders = enabledSocialProviders(features);
+  if (socialProviders.length === 0) return null;
 
-  const googleAccount = accounts?.find((a) => a.providerId === "google");
-  const githubAccount = accounts?.find((a) => a.providerId === "github");
   const credentialAccount = accounts?.find((a) => a.providerId === "credential");
   const totalAccounts = accounts?.length ?? 0;
   const canUnlink = totalAccounts > 1;
-
-  const socialProviders = [
-    ...(features.googleAuth
-      ? [
-          {
-            id: "google",
-            name: "Google",
-            icon: GoogleIcon,
-            account: googleAccount,
-            link: linkGoogle,
-            linkKey: "preferences.linkGoogle" as const,
-          },
-        ]
-      : []),
-    ...(features.githubAuth
-      ? [
-          {
-            id: "github",
-            name: "GitHub",
-            icon: GitHubIcon,
-            account: githubAccount,
-            link: linkGithub,
-            linkKey: "preferences.linkGithub" as const,
-          },
-        ]
-      : []),
-  ];
 
   return (
     <div className="mb-6">
@@ -113,6 +91,8 @@ function LinkedAccountsSection({
       <p className="text-muted-foreground mb-4 text-sm">
         {t("preferences.linkedAccountsDescription")}
       </p>
+      {/* A refused link, or a refused social re-login of the step-up modal, comes back here. */}
+      <SocialAuthErrorAlert refusal={socialRefusal} className="mb-4" />
       {accounts === undefined ? (
         <SettingsSkeleton rows={2} />
       ) : (
@@ -133,7 +113,7 @@ function LinkedAccountsSection({
           {socialProviders.map((provider) => {
             const Icon = provider.icon;
             // Bound to a local so the narrowing survives into the click handlers.
-            const account = provider.account;
+            const account = accounts.find((a) => a.providerId === provider.id);
             return account ? (
               <Card key={provider.id} className="flex items-center justify-between p-4">
                 <div className="flex items-center gap-3">
@@ -157,7 +137,7 @@ function LinkedAccountsSection({
                     })
                   }
                 >
-                  {t("preferences.unlinkGoogle")}
+                  {t("preferences.unlink")}
                 </PendingButton>
               </Card>
             ) : (
@@ -176,7 +156,7 @@ function LinkedAccountsSection({
                   onClick={async () => {
                     setLinking(provider.id);
                     try {
-                      await provider.link();
+                      await linkSocial(linkSocialRequest(provider.id, location));
                     } finally {
                       setLinking(false);
                     }
@@ -194,7 +174,7 @@ function LinkedAccountsSection({
         onClose={() => setConfirmUnlink(null)}
         title={t("preferences.unlinkConfirmTitle", { provider: confirmUnlink?.name ?? "" })}
         description={t("preferences.unlinkConfirm", { provider: confirmUnlink?.name ?? "" })}
-        confirmLabel={t("preferences.unlinkGoogle")}
+        confirmLabel={t("preferences.unlink")}
         isPending={unlinking !== false}
         onConfirm={() => {
           if (!confirmUnlink) return;

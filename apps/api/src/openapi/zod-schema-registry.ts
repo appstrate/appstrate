@@ -141,9 +141,12 @@ import {
   connectSessionSchema,
   connectSubmitSchema,
   setDefaultClientSchema,
+  setOrgDefaultClientSchema,
   discoverIntegrationSchema,
   connectionIdBodySchema,
 } from "../routes/integrations.ts";
+import { scopeSetCreateSchema, scopeSetUpdateSchema } from "../routes/org-integrations.ts";
+import { connectionRequestCreateSchema } from "../routes/connection-requests.ts";
 
 // ---------------------------------------------------------------------------
 // Registry type and entries
@@ -640,7 +643,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     method: "POST",
     path: "/api/integrations/{packageId}/auths/{authKey}/oauth-clients",
     jsonSchema: toJsonSchema(oauthClientCreateSchema),
-    description: "Register a custom integration OAuth client",
+    description: "Register an integration OAuth client",
   },
   {
     method: "PATCH",
@@ -747,7 +750,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "PUT",
     path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client",
-    jsonSchema: toJsonSchema(setDefaultClientSchema),
+    jsonSchema: toJsonSchema(setOrgDefaultClientSchema),
     description: "Select the org-level default OAuth client for an integration auth",
   },
   {
@@ -761,6 +764,24 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/org-integrations/{scope}/{name}/tool-policy/blocks",
     jsonSchema: toJsonSchema(blockToolsSchema),
     description: "Block tools of the integration in every space of the organization",
+  },
+  {
+    method: "POST",
+    path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/scope-sets",
+    jsonSchema: toJsonSchema(scopeSetCreateSchema),
+    description: "Create a scope set of an integration auth",
+  },
+  {
+    method: "PATCH",
+    path: "/api/org-integrations/{scope}/{name}/scope-sets/{scopeSetId}",
+    jsonSchema: toJsonSchema(scopeSetUpdateSchema),
+    description: "Update a scope set",
+  },
+  {
+    method: "POST",
+    path: "/api/connection-requests",
+    jsonSchema: toJsonSchema(connectionRequestCreateSchema),
+    description: "Ask members of the space to connect an integration auth with a scope set",
   },
 
   // ─── Member integration pins (routes/me.ts) ─────────────────────────────

@@ -63,8 +63,9 @@ type ConnectSessionInput = Omit<ConnectSessionClaims, "jti" | "exp" | "v" | "csr
  * run-kickoff offer (`preflight-connect-offer.ts`) — so the actor projection
  * (`user_id` XOR `end_user_id`, which `actorFromClaims` reverses) and the
  * omit-when-absent shape of the optional claims are written once. Optional
- * fields are omitted rather than set to a falsy value: the claims are signed
- * and replayed verbatim, so `scopes: []` and "no scopes" must not both appear.
+ * fields are omitted rather than set to a falsy value, except `scopes`: an
+ * absent list asks for the default connection and an empty one for the
+ * required scopes alone, so the claim is minted whenever a list is given.
  */
 export function connectClaimsFor(input: {
   scope: SpaceScope;
@@ -75,6 +76,7 @@ export function connectClaimsFor(input: {
   delegated?: boolean;
   scopes?: readonly string[];
   forceAccountSelect?: boolean;
+  clientRef?: string;
 }): ConnectSessionInput {
   return {
     org_id: input.scope.orgId,
@@ -86,8 +88,9 @@ export function connectClaimsFor(input: {
     auth_key: input.authKey,
     ...(input.connectionId ? { connection_id: input.connectionId } : {}),
     ...(input.delegated ? { delegated: true as const } : {}),
-    ...(input.scopes && input.scopes.length > 0 ? { scopes: [...input.scopes] } : {}),
+    ...(input.scopes ? { scopes: [...input.scopes] } : {}),
     ...(input.forceAccountSelect ? { force_account_select: true } : {}),
+    ...(input.clientRef ? { client_ref: input.clientRef } : {}),
   };
 }
 

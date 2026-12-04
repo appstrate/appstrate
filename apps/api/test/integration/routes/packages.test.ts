@@ -14,6 +14,7 @@ import {
 } from "../../helpers/auth.ts";
 import {
   seedAgent,
+  seedOrgOffer,
   seedPackage,
   seedPackageVersion,
   seedSpace,
@@ -859,13 +860,13 @@ describe("Packages API", () => {
   // ═══════════════════════════════════════════════
 
   describe("GET /api/packages/integrations (the active set)", () => {
-    const ENV_SYSTEM = "@pkgorg/gmail"; // env SYSTEM integration, no install row
+    const ENV_SYSTEM = "@pkgorg/gmail"; // named in SYSTEM_INTEGRATIONS (offers a client), no install row
     const PLAIN = "@pkgorg/clickup"; // org integration, not installed
     const INSTALLED = "@pkgorg/notion"; // org integration, installed + enabled
 
     beforeEach(async () => {
       // A deployment offering a shared OAuth client for gmail via
-      // SYSTEM_INTEGRATIONS — auto-active without an install row.
+      // SYSTEM_INTEGRATIONS — which activates nothing.
       initSystemIntegrations([
         {
           id: ENV_SYSTEM,
@@ -911,9 +912,19 @@ describe("Packages API", () => {
       return new Set(body.data.map((i) => i.id));
     }
 
-    it("includes an env-backed SYSTEM integration with no install row (regression)", async () => {
+    it("excludes an integration named in SYSTEM_INTEGRATIONS with no install row (the env activates nothing)", async () => {
       const ids = await activeIds();
-      expect(ids.has(ENV_SYSTEM)).toBe(true);
+      expect(ids.has(ENV_SYSTEM)).toBe(false);
+    });
+
+    it("includes it once an on_by_default org offer or an explicit row activates it", async () => {
+      await seedOrgOffer(ctx.orgId, ENV_SYSTEM, "on_by_default");
+      expect((await activeIds()).has(ENV_SYSTEM)).toBe(true);
+    });
+
+    it("includes it once a space row switches it on", async () => {
+      await seedSpacePackage(ctx.defaultSpaceId, ENV_SYSTEM, { enabled: true });
+      expect((await activeIds()).has(ENV_SYSTEM)).toBe(true);
     });
 
     it("includes an installed + enabled org integration", async () => {
@@ -926,7 +937,8 @@ describe("Packages API", () => {
       expect(ids.has(PLAIN)).toBe(false);
     });
 
-    it("excludes a SYSTEM integration with a sticky explicit disable", async () => {
+    it("excludes a SYSTEM integration with a sticky explicit disable, offer or not", async () => {
+      await seedOrgOffer(ctx.orgId, ENV_SYSTEM, "on_by_default");
       await seedSpacePackage(ctx.defaultSpaceId, ENV_SYSTEM, { enabled: false });
       const ids = await activeIds();
       expect(ids.has(ENV_SYSTEM)).toBe(false);
@@ -2096,8 +2108,6 @@ describe("Packages API", () => {
         hidden_tools: ["list_messages"],
         tools_policy: { list_messages: { required_scopes: { primary: ["read"] } } },
       });
-      const primary = (manifest.auths as Record<string, Record<string, unknown>>).primary!;
-      primary.default_scopes = ["read"];
       await seedPackage({
         id: integrationId,
         orgId: ctx.orgId,

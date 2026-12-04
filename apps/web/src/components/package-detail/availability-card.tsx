@@ -63,8 +63,10 @@ export function AvailabilityCard({
 
 /**
  * The header pill of a package page: the same sentence as the card's « Dans cet espace » row,
- * green when the working space runs the package. The page leaves it out in « Tous les espaces »,
- * where the spaces it is active in say it.
+ * green when the working space runs the package. Absent for the expected case, a package active
+ * in its home space: it says only what the reader would not assume (switched off here, or
+ * running here through a share, the organization or the platform). The page leaves it out in
+ * « Tous les espaces », where the spaces it is active in say it.
  */
 export function AvailabilityBadge({
   type,
@@ -75,6 +77,7 @@ export function AvailabilityBadge({
 }) {
   const { t } = useTranslation("settings");
   const { key, params } = availabilityLabel(availability, type);
+  if (availability.state === "active" && availability.via === "home") return null;
   return (
     <Badge variant={availability.state === "active" ? "success" : "warning"} className="shrink-0">
       {t(key, params)}
