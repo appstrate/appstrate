@@ -59,7 +59,8 @@
         {
           "value": "https://www.googleapis.com/auth/gmail.compose",
           "label": "Compose drafts",
-          "description": "Create, read, update, and send drafts."
+          "description": "Create, read, update, and send drafts.",
+          "implies": ["https://www.googleapis.com/auth/gmail.send"]
         },
         {
           "value": "https://www.googleapis.com/auth/gmail.send",
@@ -74,7 +75,8 @@
         {
           "value": "https://www.googleapis.com/auth/gmail.modify",
           "label": "Modify messages & threads",
-          "description": "Apply/remove labels on messages and threads, and forward messages (no permanent deletion)."
+          "description": "Read, send, label, trash and mark spam on all mail; no permanent deletion.",
+          "implies": ["https://www.googleapis.com/auth/gmail.send"]
         },
         {
           "value": "https://www.googleapis.com/auth/gmail.settings.basic",
