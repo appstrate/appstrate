@@ -3,7 +3,7 @@
 import { useTranslation } from "react-i18next";
 import { Alert, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
-import { usePackageActivation } from "../../hooks/use-library";
+import { usePackageActivationFlow } from "../package-audience/use-package-activation-flow";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 
 /**
@@ -16,23 +16,26 @@ import { useOverviewMode } from "../../hooks/use-overview-mode";
 export function AgentInactiveAlert({ packageId }: { packageId: string }) {
   const { t } = useTranslation("agents");
   const { on: overview } = useOverviewMode();
-  const { mayActivate, activate, pending } = usePackageActivation(packageId);
+  const { mayActivate, activate, pending, dialog } = usePackageActivationFlow(packageId);
 
   if (overview) return null;
 
   return (
-    <Alert
-      variant="destructive"
-      className="mb-4"
-      action={
-        mayActivate && (
-          <Button size="sm" disabled={pending} onClick={() => activate()}>
-            {t("detail.activate")}
-          </Button>
-        )
-      }
-    >
-      <AlertTitle>{t("detail.deactivatedHere")}</AlertTitle>
-    </Alert>
+    <>
+      <Alert
+        variant="destructive"
+        className="mb-4"
+        action={
+          mayActivate && (
+            <Button size="sm" disabled={pending} onClick={() => activate()}>
+              {t("detail.activate")}
+            </Button>
+          )
+        }
+      >
+        <AlertTitle>{t("detail.deactivatedHere")}</AlertTitle>
+      </Alert>
+      {dialog}
+    </>
   );
 }

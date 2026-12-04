@@ -2,77 +2,28 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
-import { useSetOrgOffer, type OrgOfferMode } from "../hooks/use-library";
-import { offerChangeStep, type OfferChoice } from "../lib/org-offer-change";
-import { OptionSelect } from "./app-ui/option-select";
-import { ConfirmModal } from "./confirm-modal";
-import { OrgOfferClosureDialog } from "./org-offer-closure-dialog";
-import type { OfferWarning } from "../lib/org-offer-closure";
+import type { OrgOfferMode } from "../hooks/use-library";
+import { AUDIENCE_LABEL_KEY, type OfferChoice } from "../lib/org-offer-change";
+import { PackageAudienceDialog } from "./package-audience/audience-dialog";
 
 /** Same box for the two rows. */
 const ROW_CLASS =
   "border-border flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm";
 
-/**
- * The row's markup: the package's offer to the organization and the choice of its mode.
- * `onChange` is `undefined` when the reader may see the offer, not change it.
- */
-function OrgOfferChoiceRow({
-  name,
-  choice,
-  pending,
-  onChange,
-  className,
-}: {
-  name: string;
-  className?: string;
-  choice: OfferChoice;
-  pending: boolean;
-  onChange: ((next: OfferChoice) => void) | undefined;
-}) {
-  const { t } = useTranslation("settings");
-  const labels: Record<OfferChoice, string> = {
-    none: t("catalogue.orgOffer.modeNone"),
-    available: t("catalogue.orgOffer.modeAvailable"),
-    on_by_default: t("catalogue.orgOffer.modeOnByDefault"),
-  };
-  const help =
-    choice === "available"
-      ? t("catalogue.orgOffer.helpAvailable")
-      : choice === "on_by_default"
-        ? t("catalogue.orgOffer.helpOnByDefault")
-        : t("catalogue.orgOffer.helpNone");
-  return (
-    <div className={cn(ROW_CLASS, className)}>
-      <div className="min-w-0">
-        <p className="font-medium">{t("catalogue.orgOffer.label")}</p>
-        <p className="text-muted-foreground mt-0.5 text-xs">{help}</p>
-      </div>
-      {onChange ? (
-        <OptionSelect
-          value={choice}
-          onValueChange={(next) => onChange(next as OfferChoice)}
-          disabled={pending}
-          aria-label={t("catalogue.orgOffer.switch", { package: name })}
-          className="w-56 shrink-0"
-          options={(["none", "available", "on_by_default"] as const).map((value) => ({
-            value,
-            label: labels[value],
-          }))}
-        />
-      ) : (
-        <span className="shrink-0 font-medium">{labels[choice]}</span>
-      )}
-    </div>
-  );
-}
+/** One sentence under the audience, saying where the package runs because of it. */
+const AUDIENCE_HELP_KEY: Record<OfferChoice, string> = {
+  none: "audience.none.help",
+  on_for_admins: "audience.admins.help",
+  on_by_default: "audience.organization.help",
+};
 
 /**
- * Offers a package to the whole organization, in one of two modes, or withdraws the offer. A
- * package the deployment already activates everywhere takes no offer: a plain row says so. Shown
- * to a reader who may change the offer (`org_offerable`) and, read-only, to anyone else when it
- * stands. Withdrawing or downgrading asks first (see `offerChangeStep`).
+ * « Qui peut l'utiliser »: the audience of a package and, for a reader who may change it
+ * (`org_offerable`), « Modifier », which opens the audience dialog. Read-only for anyone else
+ * while an offer stands, absent otherwise. A package the deployment already activates everywhere
+ * takes no offer: a plain row says so.
  */
 export function OrgOfferRow({
   item,
@@ -88,22 +39,7 @@ export function OrgOfferRow({
   className?: string;
 }) {
   const { t } = useTranslation("settings");
-  const setOffer = useSetOrgOffer();
-  const [pendingChoice, setPendingChoice] = useState<"none" | "available" | null>(null);
-  const [closure, setClosure] = useState<{
-    mode: OrgOfferMode;
-    warnings: OfferWarning[];
-  } | null>(null);
-  const offerIn = (mode: OrgOfferMode, onDone?: () => void) =>
-    setOffer.mutate(
-      { packageId: item.id, mode },
-      {
-        onSuccess: (warnings) => {
-          if (warnings && warnings.length > 0) setClosure({ mode, warnings });
-          onDone?.();
-        },
-      },
-    );
+  const [editing, setEditing] = useState(false);
   if (item.active_by_default && !item.org_offer) {
     return (
       <div className={cn(ROW_CLASS, className)}>
@@ -117,53 +53,31 @@ export function OrgOfferRow({
     );
   }
   if (!item.org_offer && !item.org_offerable) return null;
-  const name = item.name || item.id;
   const choice: OfferChoice = item.org_offer ?? "none";
-  const change = (next: OfferChoice) => {
-    const step = offerChangeStep(choice, next);
-    if (step === "confirm_withdraw") setPendingChoice("none");
-    else if (step === "confirm_available") setPendingChoice("available");
-    else if (step === "apply" && next !== "none") offerIn(next);
-  };
   return (
     <>
-      <OrgOfferChoiceRow
-        name={name}
-        choice={choice}
-        pending={setOffer.isPending}
-        className={className}
-        onChange={item.org_offerable ? change : undefined}
-      />
-      <ConfirmModal
-        open={pendingChoice === "none"}
-        onClose={() => setPendingChoice(null)}
-        title={t("catalogue.orgOffer.withdrawTitle")}
-        description={t("catalogue.orgOffer.withdrawConfirm", { name })}
-        confirmLabel={t("catalogue.orgOffer.withdrawAction")}
-        isPending={setOffer.isPending}
-        onConfirm={() =>
-          setOffer.mutate(
-            { packageId: item.id, mode: null },
-            { onSuccess: () => setPendingChoice(null) },
-          )
-        }
-      />
-      <ConfirmModal
-        open={pendingChoice === "available"}
-        onClose={() => setPendingChoice(null)}
-        title={t("catalogue.orgOffer.availableTitle")}
-        description={t("catalogue.orgOffer.availableConfirm")}
-        confirmLabel={t("catalogue.orgOffer.availableAction")}
-        isPending={setOffer.isPending}
-        onConfirm={() => offerIn("available", () => setPendingChoice(null))}
-      />
-      {closure && (
-        <OrgOfferClosureDialog
-          warnings={closure.warnings}
-          mode={closure.mode}
-          onClose={() => setClosure(null)}
-        />
-      )}
+      <div className={cn(ROW_CLASS, className)} data-testid="package-audience-row">
+        <div className="min-w-0">
+          <p>
+            <span className="text-muted-foreground">{t("audience.label")} · </span>
+            <span className="font-medium">{t(AUDIENCE_LABEL_KEY[choice])}</span>
+          </p>
+          <p className="text-muted-foreground mt-0.5 text-xs">{t(AUDIENCE_HELP_KEY[choice])}</p>
+        </div>
+        {item.org_offerable && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="shrink-0"
+            aria-label={t("audience.edit", { package: item.name || item.id })}
+            onClick={() => setEditing(true)}
+          >
+            {t("audience.editAction")}
+          </Button>
+        )}
+      </div>
+      {editing && <PackageAudienceDialog item={item} onClose={() => setEditing(false)} />}
     </>
   );
 }

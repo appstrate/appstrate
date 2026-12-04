@@ -110,7 +110,7 @@ describe("package overview", () => {
     it("says a package the deployment activates everywhere takes no offer", () => {
       const html = render({ availability: { ...AVAILABILITY, active_by_default: true } });
       expect(html).toContain(t("catalogue.orgOffer.defaultActive"));
-      expect(html).not.toContain(t("catalogue.orgOffer.label"));
+      expect(html).not.toContain(t("audience.label"));
     });
     it("opens the catalogue on the version the page reads, as the actions menu does", () => {
       const html = render({ historical: true, catalogueVersion: "1.2.0" });
@@ -119,9 +119,9 @@ describe("package overview", () => {
       expect(render()).toContain(t("catalogue.openInCatalogue"));
     });
     it("draws the offer row only when the offer stands or the reader may change it", () => {
-      expect(render()).not.toContain(t("catalogue.orgOffer.label"));
+      expect(render()).not.toContain(t("audience.label"));
       const html = render({ availability: { ...AVAILABILITY, org_offerable: true } });
-      expect(html).toContain(t("catalogue.orgOffer.label"));
+      expect(html).toContain(t("audience.label"));
     });
   });
 });

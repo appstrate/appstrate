@@ -108,15 +108,19 @@ test("an admin offers an agent to the organization, a guest adds it to their spa
   expect((await guestClient.get(`/packages/agents/${scope}/${name}`)).status()).toBe(404);
 
   // ── The admin offers it to the organization ──
-  // A personal space receives a package only through the offer: `available`
-  // places it in every space without switching it on.
+  // A personal space receives a package only through the offer, which places
+  // AND activates it in every space it reaches. The guest switches it off in
+  // their own space: the one way an offered package is placed there and off.
   const offered = await apiClient.put(`/packages/${scope}/${name}/org-offer`, {
-    org_offer: "available",
+    org_offer: "on_by_default",
   });
   expect(offered.status(), await offered.text()).toBe(201);
+  expect(
+    (await guestClient.delete(`/spaces/${guestSpaceId}/packages/${scope}/${name}`)).status(),
+  ).toBe(204);
 
-  // ── The guest finds it and switches it on in their own space ──
-  // It is READABLE now, and still not runnable: a placement nobody activated
+  // ── The guest finds it and switches it back on in their own space ──
+  // It is READABLE now, and not runnable: a placement switched off
   // runs nowhere. No `?version=` selector anywhere in this test but the
   // negative control below — an omitted selector is what resolves the latest
   // published version.
@@ -253,16 +257,19 @@ test("a placement shared OFF is switched on from the catalogue and lands on an a
   expect(joined.status()).toBe(200);
   const personalId = await personalSpaceOf(request, member.cookie, orgId);
   const shared = await apiClient.put(`/packages/${scope}/${name}/org-offer`, {
-    org_offer: "available",
+    org_offer: "on_by_default",
   });
   expect(shared.status(), await shared.text()).toBe(201);
 
-  // Placed OFF: the offer writes no row, so the member's space lists nothing yet.
+  // The offer activates the member's space; the member switches it off there.
   const memberClient = createApiClient(request, {
     cookie: member.cookie,
     orgId,
     spaceId: personalId,
   });
+  expect(
+    (await memberClient.delete(`/spaces/${personalId}/packages/${scope}/${name}`)).status(),
+  ).toBe(204);
   const placed = await memberClient.get(`/spaces/${personalId}/packages`);
   expect(placed.status()).toBe(200);
   expect(
@@ -335,9 +342,18 @@ test("a guest finds a placement shared OFF in the catalogue and switches it on",
   expect(accepted.status()).toBe(200);
   const guestSpaceId = await personalSpaceOf(request, guest.cookie, orgId);
   const shared = await apiClient.put(`/packages/${scope}/${name}/org-offer`, {
-    org_offer: "available",
+    org_offer: "on_by_default",
   });
   expect(shared.status(), await shared.text()).toBe(201);
+  // The offer activates the guest's space; the guest switches it off there, then back on below.
+  const guestClient = createApiClient(request, {
+    cookie: guest.cookie,
+    orgId,
+    spaceId: guestSpaceId,
+  });
+  expect(
+    (await guestClient.delete(`/spaces/${guestSpaceId}/packages/${scope}/${name}`)).status(),
+  ).toBe(204);
 
   const page = await (await createAuthedContext(browser, guest, orgId, guestSpaceId)).newPage();
   try {

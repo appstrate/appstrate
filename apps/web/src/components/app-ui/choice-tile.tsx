@@ -3,12 +3,14 @@
 /**
  * One radio choice drawn as a tile: icon, title, description, then whatever the caller lists
  * below. The radio is named by the title alone; the description and the children describe it.
+ * `disabled` greys one tile out: its description then says why it cannot be chosen.
  */
 
 import { useId, type ComponentProps, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { FieldDescription, FieldLabel } from "@appstrate/ui/components/field";
 import { RadioGroupItem } from "@appstrate/ui/components/radio-group";
+import { cn } from "@appstrate/ui/cn";
 
 export function ChoiceTile({
   id,
@@ -16,6 +18,7 @@ export function ChoiceTile({
   icon: Icon,
   title,
   description,
+  disabled,
   children,
   ...labelProps
 }: Omit<ComponentProps<typeof FieldLabel>, "title" | "children" | "htmlFor"> & {
@@ -24,6 +27,7 @@ export function ChoiceTile({
   icon: LucideIcon;
   title: ReactNode;
   description: ReactNode;
+  disabled?: boolean;
   children?: ReactNode;
 }) {
   const titleId = useId();
@@ -32,12 +36,16 @@ export function ChoiceTile({
   return (
     <FieldLabel
       htmlFor={id}
-      className="group/tile hover:bg-muted/40 relative w-full flex-col items-start gap-3 rounded-lg border p-4 transition-colors"
+      className={cn(
+        "group/tile relative w-full flex-col items-start gap-3 rounded-lg border p-4 transition-colors",
+        disabled ? "cursor-not-allowed opacity-60" : "hover:bg-muted/40",
+      )}
       {...labelProps}
     >
       <RadioGroupItem
         value={value}
         id={id}
+        disabled={disabled}
         aria-labelledby={titleId}
         aria-describedby={children ? `${descriptionId} ${extraId}` : descriptionId}
         className="absolute top-4 right-4"
