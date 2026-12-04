@@ -16,6 +16,7 @@ import { getActor } from "../lib/actor.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import {
   loadManifestOrThrow,
+  setOrgDefaultClientEnforcement,
   setOrgDefaultIntegrationClient,
 } from "../services/integration-connections.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
@@ -27,6 +28,7 @@ import {
   updateScopeSet,
 } from "../services/integration-scope-sets.ts";
 import {
+  clientList,
   oauthClientHandlers,
   setOrgDefaultClientSchema,
   toolPolicyHandlers,
@@ -61,6 +63,8 @@ export const scopeSetUpdateSchema = z
     message: "Set at least one of name, description, scopes",
   });
 
+export const defaultClientEnforcementSchema = z.object({ enforced: z.boolean() }).strict();
+
 /** An empty description is no description. */
 const descriptionOrNull = (value: string | null | undefined) => value || null;
 
@@ -74,6 +78,25 @@ export function createOrgIntegrationsRouter() {
   const configure = requirePermission("org-integrations", "configure");
   router.get("/:scope{@[^/]+}/:name/auths/:authKey/clients", configure, clients.list);
   router.put("/:scope{@[^/]+}/:name/auths/:authKey/default-client", configure, clients.setDefault);
+  router.put(
+    "/:scope{@[^/]+}/:name/auths/:authKey/default-client/enforcement",
+    configure,
+    async (c) => {
+      const packageId = packageIdOf(c);
+      const authKey = c.req.param("authKey")!;
+      const body = await readJsonBody(c, defaultClientEnforcementSchema);
+      const scope = getOrgScope(c);
+      await setOrgDefaultClientEnforcement(scope, packageId, authKey, body.enforced);
+      const list = await clientList(c, scope, packageId, authKey);
+      await recordAuditFromContext(c, {
+        action: "integration.default_client.enforcement_set",
+        resourceType: "integration",
+        resourceId: `${packageId}#${authKey}`,
+        after: { enforced: body.enforced, clientRef: list.org_default_ref },
+      });
+      return c.json(list);
+    },
+  );
   router.post("/:scope{@[^/]+}/:name/auths/:authKey/oauth-clients", configure, clients.create);
   router.patch("/:scope{@[^/]+}/:name/oauth-clients/:clientId", configure, clients.update);
   // Also deletes every connection the client minted in any space of the org.

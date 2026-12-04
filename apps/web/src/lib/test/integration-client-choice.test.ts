@@ -34,6 +34,7 @@ const list: IntegrationClientList = {
   clients: [client("sp_1", "space"), client("org_a", "org")],
   default: { client_ref: "org_a", inherited: true },
   org_default_ref: "org_a",
+  default_enforced: false,
 };
 
 describe("clientChoiceOptions", () => {
@@ -49,11 +50,22 @@ describe("clientChoiceOptions", () => {
       clients: [client("org_a", "org"), client("org_b", "org")],
       default: { client_ref: "org_a", inherited: false },
       org_default_ref: "org_a",
+      default_enforced: false,
     };
     const options = clientChoiceOptions(orgList, true);
 
     expect(options.choices.map((c) => c.clientRef)).toEqual(["org_a", "org_b"]);
     expect(options.defaultRef).toBe("org_a");
+  });
+
+  it("offers the organization default alone while the organization enforces it", () => {
+    const options = clientChoiceOptions({ ...list, default_enforced: true }, false);
+
+    expect(options.choices.map((c) => c.clientRef)).toEqual(["org_a"]);
+    expect(options.defaultRef).toBe("org_a");
+    expect(
+      clientChoiceOffered({ mayChoose: true, oauth2: true, autoProvisioned: false, ...options }),
+    ).toBe(false);
   });
 
   it("leaves out an unavailable or auto-provisioned client", () => {
@@ -94,7 +106,12 @@ describe("clientChoiceOffered", () => {
 
   it("counts only the clients of the target: an org row reads the org list", () => {
     const orgOnly = clientChoiceOptions(
-      { clients: [client("org_a", "org")], default: null, org_default_ref: null },
+      {
+        clients: [client("org_a", "org")],
+        default: null,
+        org_default_ref: null,
+        default_enforced: false,
+      },
       true,
     ).choices;
     expect(orgOnly).toHaveLength(1);

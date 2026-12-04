@@ -369,6 +369,12 @@ export const integrationOauthClients = pgTable(
     /** Optional pre-registered redirect URI; falls back to the platform default at connect time. */
     redirectUri: text("redirect_uri"),
     isDefault: boolean("is_default").notNull().default(false),
+    /**
+     * The organization enforces its default: every space connects through this client, whatever
+     * the space chose. Only the org default carries it (`ioc_enforced_is_default`), and it moves
+     * with the flag when the default changes.
+     */
+    defaultEnforced: boolean("default_enforced").notNull().default(false),
     // Provenance: `true` for a client minted automatically via DCR/CIMD at
     // connect time (remote MCP public client), `false` for an admin-registered
     // (BYO-app) client. Multi-custom registration is an oauth2-classic feature;
@@ -399,6 +405,7 @@ export const integrationOauthClients = pgTable(
         sql`coalesce(${table.issuer}, '')`,
       )
       .where(sql`${table.autoProvisioned}`),
+    check("ioc_enforced_is_default", sql`NOT ${table.defaultEnforced} OR ${table.isDefault}`),
     // Values are the three methods `@appstrate/connect` implements.
     check(
       "ioc_auth_method_values",

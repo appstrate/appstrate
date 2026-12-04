@@ -33,12 +33,23 @@ export interface ClientChoiceOptions {
 /**
  * Clients usable at the connect's target. A space target offers every usable client and defaults to
  * the space's effective default; an organization-level reconnect offers the org's own and defaults
- * to the org default.
+ * to the org default. While the organization enforces its default, that client alone: the server
+ * refuses any other.
  */
 export function clientChoiceOptions(
   list: IntegrationClientList,
   orgLevel: boolean,
 ): ClientChoiceOptions {
+  const options = allClientChoices(list, orgLevel);
+  return list.default_enforced
+    ? {
+        ...options,
+        choices: options.choices.filter((choice) => choice.clientRef === list.org_default_ref),
+      }
+    : options;
+}
+
+function allClientChoices(list: IntegrationClientList, orgLevel: boolean): ClientChoiceOptions {
   return orgLevel
     ? {
         choices: orgDefaultChoices(mergeClientTiers([], list.clients, list)),

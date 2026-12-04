@@ -39,7 +39,15 @@ function client(ref: string, source: IntegrationClient["source"]): IntegrationCl
   };
 }
 
-function renderTable({ overview, loaded = true }: { overview: boolean; loaded?: boolean }) {
+function renderTable({
+  overview,
+  loaded = true,
+  enforced = false,
+}: {
+  overview: boolean;
+  loaded?: boolean;
+  enforced?: boolean;
+}) {
   const queryClient = memberSpaceClient([
     testSpace("spc_a", ORG_MANAGER),
     testSpace("spc_b", ORG_MANAGER),
@@ -49,6 +57,7 @@ function renderTable({ overview, loaded = true }: { overview: boolean; loaded?: 
     hasMore: false,
     default: { client_ref: "org_a", inherited: false },
     org_default_ref: "org_a",
+    default_enforced: enforced,
     data: clients,
   });
   if (loaded) {
@@ -93,6 +102,23 @@ describe("the default-client fields", () => {
     const html = renderTable({ overview: false });
     expect(html).toContain("space-default-client-primary");
     expect(html).toContain("org-default-client-primary");
+  });
+
+  it("offers the organization's manager the enforcement switch, off by default", () => {
+    const html = renderTable({ overview: false });
+    expect(html).toContain("enforce-org-client-primary");
+    expect(html).toContain("Imposer ce client à tous les espaces");
+    expect(html).not.toContain("L’organisation impose son client par défaut");
+  });
+
+  it("while the organization enforces its default, the space's field reads as text with the reason", () => {
+    const html = renderTable({ overview: false, enforced: true });
+    expect(html).toContain("L’organisation impose son client par défaut");
+    // No select for the space: its testid sits on a paragraph.
+    expect(html).toMatch(/<p[^>]*data-testid="space-default-client-primary"/);
+    expect(html).toMatch(
+      /aria-checked="true"[^>]*data-testid="enforce-org-client-primary"|data-testid="enforce-org-client-primary"[^>]*aria-checked="true"/,
+    );
   });
 
   it("waits with one field per field to come, plus the organization's heading", () => {

@@ -883,6 +883,13 @@
       "when": 1796302000000,
       "tag": "0125_space_package_oauth_client_defaults",
       "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "7",
+      "when": 1796388400000,
+      "tag": "0126_oauth_client_default_enforced",
+      "breakpoints": true
     }
   ]
 }

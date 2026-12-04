@@ -29,7 +29,12 @@ import {
   orgOnlyHeaders,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedApiKey, seedPackage, seedPublishedVersion } from "../../helpers/seed.ts";
+import {
+  seedApiKey,
+  seedOAuthClient,
+  seedPackage,
+  seedPublishedVersion,
+} from "../../helpers/seed.ts";
 import { apiIntegrationManifest, httpHeaderDelivery } from "../../helpers/integration-manifests.ts";
 import {
   createStrictAuthorizationServer,
@@ -48,7 +53,10 @@ import {
 import { and, eq } from "drizzle-orm";
 import { decryptCredentialsToStringMap } from "@appstrate/connect";
 import { refreshConnectionCredential } from "../../../src/services/integration-token-refresh.ts";
-import { readIntegrationAuth } from "../../../src/services/integration-connections.ts";
+import {
+  readIntegrationAuth,
+  setOrgDefaultClientEnforcement,
+} from "../../../src/services/integration-connections.ts";
 import { getCache } from "../../../src/infra/index.ts";
 import type { AfpsManifestAuth } from "../../../src/services/integration-manifest-helpers.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
@@ -654,6 +662,35 @@ describe("integration OAuth2 flow (conformant provider)", () => {
     await consentAndCallback(authUrl);
     expect(await storedConnection()).not.toBeNull();
     expect(provider.tokenRequests[0]!.status).toBe(200);
+  });
+
+  it("stores nothing when the org enforces another client while the flow is in flight", async () => {
+    startProvider({
+      clientId: "cid",
+      clientSecret: "shh",
+      acceptedAuthMethods: ["client_secret_post"],
+    });
+    await setup(
+      ctx,
+      provider,
+      { tokenEndpointAuthMethod: "client_secret_post" },
+      { clientId: "cid", clientSecret: "shh" },
+    );
+    await seedOAuthClient({
+      orgId: ctx.orgId,
+      spaceId: null,
+      integrationId: INTEGRATION,
+      authKey: AUTH_KEY,
+      clientId: "org-approved",
+      isDefault: true,
+    });
+    // Started through the space's own client, before the organization enforces its default.
+    const authUrl = await beginConnect(ctx);
+    await setOrgDefaultClientEnforcement({ orgId: ctx.orgId }, INTEGRATION, AUTH_KEY, true);
+
+    const html = await consentAndCallback(authUrl);
+    expect(await storedConnection()).toBeNull();
+    expect(html).toContain("window.close");
   });
 
   it("scopes to its space a connection an API key began, through an org client", async () => {

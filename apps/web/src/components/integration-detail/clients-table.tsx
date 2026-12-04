@@ -6,6 +6,9 @@ import { ChevronDown, KeyRound, Plus } from "lucide-react";
 import { acquiresByConnectLogin } from "@appstrate/core/integration";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
+import { Label } from "@appstrate/ui/components/label";
+import { Skeleton } from "@appstrate/ui/components/skeleton";
+import { Switch } from "@appstrate/ui/components/switch";
 import { CheckboxField } from "../app-ui/checkbox-field";
 import {
   DropdownMenu,
@@ -27,7 +30,8 @@ import { SkeletonLine } from "../skeleton-line";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { useOverviewMode, useWorkingSpaceWording } from "../../hooks/use-overview-mode";
-import { SettingsGroup } from "../settings/setting-row";
+import { SettingRow, SettingsGroup } from "../settings/setting-row";
+import { SaveFeedback } from "../settings/save-feedback";
 import { DefaultClientField, type DefaultClientOption } from "./default-client-field";
 import { clientDeeds, useIntegrationClientColumns } from "./integration-columns";
 import {
@@ -60,6 +64,7 @@ import {
   useIntegrationClients,
   useSetSpaceDefaultIntegrationClient,
   useSetOrgDefaultIntegrationClient,
+  useSetOrgDefaultClientEnforcement,
   useCreateIntegrationOAuthClient,
   useUpdateIntegrationOAuthClient,
   useDeleteIntegrationOAuthClient,
@@ -407,6 +412,8 @@ export function ClientsTable({
   const platformRedirectUri = detail?.platform_redirect_uri ?? "";
   const setSpaceDefault = useSetSpaceDefaultIntegrationClient();
   const setOrgDefault = useSetOrgDefaultIntegrationClient();
+  const setEnforcement = useSetOrgDefaultClientEnforcement();
+  const [confirmEnforce, setConfirmEnforce] = useState(false);
   const deleteSpaceClient = useDeleteIntegrationOAuthClient("space");
   const deleteOrgClient = useDeleteIntegrationOAuthClient("org");
   const promote = usePromoteIntegrationOAuthClient();
@@ -422,6 +429,9 @@ export function ClientsTable({
   const [showManual, setShowManual] = useState(false);
 
   const spaceDefault = spaceClients.data?.default ?? null;
+  // The organization enforces its default: a space registers no client and chooses no default.
+  const enforced = spaceClients.data?.default_enforced ?? false;
+  const offDefault = orgClients.data?.off_default;
   const rows = mergeClientTiers(
     spaceClients.data?.clients ?? [],
     canManageOrg ? orgClients.data?.clients : undefined,
@@ -460,7 +470,11 @@ export function ClientsTable({
   const hasAutoClient = rows.some((row) => row.client.auto_provisioned);
   // Classic auths always allow registering more clients; auto-provisioned
   // auths only via the opt-in escape hatch (and only when none is registered yet).
-  const canRegister = !autoProvisioned || (showManual && !hasAutoClient);
+  const registrable = !autoProvisioned || (showManual && !hasAutoClient);
+  // A space registers none while the organization enforces its default.
+  const canRegisterInSpace = registrable && !enforced;
+  const canRegisterInOrg = registrable && canManageOrg;
+  const canRegister = canRegisterInSpace || canRegisterInOrg;
   const tierOf = (row: ClientRow): IntegrationClientTier => (row.level === "org" ? "org" : "space");
   // A parameter typed in the URL opens only what the table itself would offer.
   const editClient = useUrlModalTarget(
@@ -474,7 +488,7 @@ export function ClientsTable({
   const editedRow = editClient.target;
   const modal: ModalState = editedRow
     ? { mode: "edit", tier: tierOf(editedRow), client: editedRow.client }
-    : canRegister && (newTier === "space" || (newTier === "org" && canManageOrg))
+    : (newTier === "space" && canRegisterInSpace) || (newTier === "org" && canRegisterInOrg)
       ? { mode: "create", tier: newTier }
       : null;
   const closeModal = editedRow ? editClient.close : () => setNewTier(null);
@@ -506,6 +520,13 @@ export function ClientsTable({
   // test ids and the compact size.
   const registerClient = (inEmpty: boolean) => {
     if (!canRegister) return null;
+    // One level only: the space's without the organization right, the organization's while it
+    // enforces its default.
+    const oneTier: IntegrationClientTier | null = !canRegisterInOrg
+      ? "space"
+      : canRegisterInSpace
+        ? null
+        : "org";
     const trigger = (
       <Button
         type="button"
@@ -513,16 +534,16 @@ export function ClientsTable({
         variant="outline"
         className={inEmpty ? undefined : "h-7 text-xs"}
         data-testid={inEmpty ? undefined : `oauth-client-register-${authKey}`}
-        onClick={canManageOrg ? undefined : () => setNewTier("space")}
+        onClick={oneTier ? () => setNewTier(oneTier) : undefined}
       >
         <Plus />
         {t("integration.clients.register")}
-        {canManageOrg && <ChevronDown />}
+        {!oneTier && <ChevronDown />}
       </Button>
     );
     // Two levels to register at: the level is chosen before the form,
     // so one form serves both.
-    if (!canManageOrg) return trigger;
+    if (oneTier) return trigger;
     return (
       <DropdownMenu>
         <DropdownMenuTrigger render={trigger} />
@@ -559,6 +580,14 @@ export function ClientsTable({
             <div className="mb-4">
               <SkeletonLine className="mb-4 w-32 text-base font-semibold" />
               <SettingsSkeleton rows={1} />
+              {/* The enforcement switch: label over description, the switch beside them. */}
+              <div className="mt-8 flex items-center justify-between gap-4">
+                <div className="min-w-0 flex-1">
+                  <SkeletonLine className="w-56 text-sm" />
+                  <SkeletonLine className="mt-1 w-72 max-w-full text-xs leading-relaxed" />
+                </div>
+                <Skeleton className="h-6 w-11 rounded-full" />
+              </div>
             </div>
           )}
         </div>
@@ -567,10 +596,14 @@ export function ClientsTable({
         <div className="mb-4" data-testid={`oauth-client-space-default-${authKey}`}>
           <DefaultClientField
             label={t("integration.clients.spaceDefault.label")}
-            description={t("integration.clients.spaceDefault.description")}
+            description={t(
+              enforced
+                ? "integration.clients.spaceDefault.enforced"
+                : "integration.clients.spaceDefault.description",
+            )}
             options={spaceOptions}
             value={spaceDefaultValue(spaceDefault)}
-            canWrite={canConfigure}
+            canWrite={canConfigure && !enforced}
             mutation={setSpaceDefault}
             onSelect={(value) =>
               setSpaceDefault.mutate({
@@ -600,6 +633,39 @@ export function ClientsTable({
             }
             testId={`org-default-client-${authKey}`}
           />
+          {orgDefaultRow && (
+            <SettingRow
+              variant="toggle"
+              label={
+                <Label htmlFor={`enforce-org-client-${authKey}`} className="cursor-pointer">
+                  {t("integration.clients.enforce.label")}
+                </Label>
+              }
+              description={t("integration.clients.enforce.description")}
+              status={
+                <SaveFeedback
+                  pending={setEnforcement.isPending}
+                  success={setEnforcement.isSuccess}
+                  error={setEnforcement.isError}
+                />
+              }
+            >
+              <Switch
+                id={`enforce-org-client-${authKey}`}
+                data-testid={`enforce-org-client-${authKey}`}
+                checked={orgClients.data?.default_enforced === true}
+                disabled={setEnforcement.isPending}
+                onCheckedChange={(checked) => {
+                  // Enforcing overrides what spaces chose: said, with the counts, before it applies.
+                  if (checked) return setConfirmEnforce(true);
+                  setEnforcement.mutate({
+                    params: { path: { packageId, authKey } },
+                    body: { enforced: false },
+                  });
+                }}
+              />
+            </SettingRow>
+          )}
         </SettingsGroup>
       )}
       {/* The space's default mints nothing: said beside its field, so only where the field is. */}
@@ -695,6 +761,34 @@ export function ClientsTable({
           );
         }}
       />
+      <ConfirmModal
+        open={confirmEnforce}
+        onClose={() => setConfirmEnforce(false)}
+        title={t("integration.clients.enforce.confirmTitle")}
+        description={t("integration.clients.enforce.confirmDescription")}
+        confirmLabel={t("integration.clients.enforce.confirm")}
+        variant="default"
+        isPending={setEnforcement.isPending}
+        onConfirm={() =>
+          setEnforcement.mutate(
+            { params: { path: { packageId, authKey } }, body: { enforced: true } },
+            { onSuccess: () => setConfirmEnforce(false) },
+          )
+        }
+      >
+        {offDefault && (
+          <ul className="text-muted-foreground flex list-disc flex-col gap-1 pl-5 text-sm">
+            <li>
+              {t("integration.clients.enforce.confirmSpaces", { count: offDefault.space_count })}
+            </li>
+            <li>
+              {t("integration.clients.enforce.confirmConnections", {
+                count: offDefault.connection_count,
+              })}
+            </li>
+          </ul>
+        )}
+      </ConfirmModal>
       <ConfirmModal
         open={confirmPromote !== null}
         onClose={() => setConfirmPromote(null)}

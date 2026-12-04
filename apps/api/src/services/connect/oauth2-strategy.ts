@@ -45,6 +45,7 @@ import {
   extractIdentity,
   getIntegrationConnectionCredentialFields,
   readIntegrationAuth,
+  assertClientAllowedByEnforcement,
   resolveClientChoice,
   resolveConnectClient,
   saveIntegrationConnection,
@@ -408,6 +409,13 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
     if (input.kind === "fields") return this.completeFromLogin(ctx, input.credentials);
     const result = input.result;
     const { manifest, auth } = await readIntegrationAuth(ctx.scope, ctx.integrationId, ctx.authKey);
+    // The client was chosen when the flow started: an enforcement set since then still holds.
+    await assertClientAllowedByEnforcement(
+      ctx.scope,
+      result.packageId,
+      result.authKey,
+      result.clientRef,
+    );
     const server = authorizationServer(manifest, auth as AfpsManifestAuth, result.issuer);
     const { issuer, declaredEndpoints } = server;
     const log = { packageId: result.packageId, authKey: result.authKey };
