@@ -6166,6 +6166,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/icons/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Icons of a held Iconify set
+         * @description Public. Icons of one of the Iconify sets this instance holds (`lucide`, `logos`, `simple-icons`, `mdi`, `cib`, embedded in the image), in the format of Iconify's own API, so the dashboard draws a manifest `icon` such as `logos:slack-icon` without asking a third-party host. `file` is `<prefix>.json`; `icons` lists the names wanted. An alias of the set is served under its own name as the icon it points to. A name the set lacks is listed in `not_found`. Stateless and cacheable for a week.
+         */
+        get: operations["getIconSetIcons"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/integration-bundle/{scope}/{name}": {
         parameters: {
             query?: never;
@@ -33771,6 +33791,89 @@ export interface operations {
                         uptime_ms?: number;
                         checks?: Record<string, never>;
                     };
+                };
+            };
+        };
+    };
+    getIconSetIcons: {
+        parameters: {
+            query: {
+                /** @description Comma-separated kebab-case icon names, at most 100 distinct. */
+                icons: string;
+            };
+            header?: never;
+            path: {
+                /** @description `<prefix>.json`: the prefix of a held set. */
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The icons of the set that were found */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    /** @description `public, max-age=604800`. */
+                    "Cache-Control"?: string;
+                    /** @description `nosniff`. */
+                    "X-Content-Type-Options"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "prefix": "logos",
+                     *       "icons": {
+                     *         "slack-icon": {
+                     *           "body": "<path fill=\"#E01E5A\" d=\"M53.841 161.32c0 14.832…\"/>",
+                     *           "left": 0,
+                     *           "top": 0,
+                     *           "width": 256,
+                     *           "height": 256
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        /** @description The set's prefix. */
+                        prefix: string;
+                        /** @description The icons found, by the name asked for. */
+                        icons: {
+                            [key: string]: {
+                                /** @description The SVG markup inside the icon's `<svg>`. */
+                                body: string;
+                                /** @description `viewBox` x origin. */
+                                left: number;
+                                /** @description `viewBox` y origin. */
+                                top: number;
+                                /** @description `viewBox` width. */
+                                width: number;
+                                /** @description `viewBox` height. */
+                                height: number;
+                            };
+                        };
+                        /** @description The names asked for that the set lacks; absent when none. */
+                        not_found?: string[];
+                    };
+                };
+            };
+            /** @description `icons` is missing, names more than 100 icons or holds a malformed name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description `file` names no held set */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
         };

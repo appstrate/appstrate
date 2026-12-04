@@ -189,49 +189,83 @@ describe("operation tags ↔ chat locales", () => {
 });
 
 describe("manifestIcons", () => {
-  it("keeps an image URL as it is, with the type a data URI declares", () => {
-    expect(manifestIcons("https://example.test/a.svg")).toEqual([
+  const svgOf = (icon: { src: string } | undefined) =>
+    atob((icon?.src ?? "").slice("data:image/svg+xml;base64,".length));
+
+  it("keeps an image URL as it is, with the type a data URI declares", async () => {
+    expect(await manifestIcons("https://example.test/a.svg")).toEqual([
       { src: "https://example.test/a.svg" },
     ]);
-    expect(manifestIcons("data:image/png;base64,AAAA")).toEqual([
+    expect(await manifestIcons("data:image/png;base64,AAAA")).toEqual([
       { src: "data:image/png;base64,AAAA", mimeType: "image/png" },
     ]);
   });
 
-  it("drops an image URL an MCP client may not load", () => {
-    expect(manifestIcons("http://example.test/a.svg")).toBeUndefined();
-    expect(manifestIcons("data:text/html;base64,AAAA")).toBeUndefined();
+  it("drops an image URL an MCP client may not load", async () => {
+    expect(await manifestIcons("http://example.test/a.svg")).toBeUndefined();
+    expect(await manifestIcons("data:text/html;base64,AAAA")).toBeUndefined();
   });
 
-  it("draws a Lucide icon as two inline SVG data URIs, one per theme", () => {
-    const icons = manifestIcons("lucide:bot") ?? [];
+  it("draws a Lucide icon as two inline SVG data URIs, one per theme, in that theme's colour", async () => {
+    const icons = (await manifestIcons("lucide:bot")) ?? [];
     expect(icons.map((icon) => icon.theme)).toEqual(["light", "dark"]);
     for (const icon of icons) {
       expect(icon.mimeType).toBe("image/svg+xml");
       expect(icon.src.startsWith("data:image/svg+xml;base64,")).toBe(true);
     }
-    const [light, dark] = icons.map((icon) =>
-      atob(icon.src.slice("data:image/svg+xml;base64,".length)),
+    const [light, dark] = icons.map(svgOf);
+    // The set strokes in `currentColor`: the root's `color` is what the image draws in.
+    expect(light).toContain('stroke="currentColor"');
+    expect(light).toContain('color="#18181b"');
+    expect(dark).toContain('color="#fafafa"');
+  });
+
+  it("draws an icon of another held set inline, never pointing at a third-party host", async () => {
+    const [logo, ...rest] = (await manifestIcons("logos:slack-icon")) ?? [];
+    // A multicolour logo is drawn once, in its own colours.
+    expect(rest).toEqual([]);
+    expect(logo?.theme).toBeUndefined();
+    expect(logo?.mimeType).toBe("image/svg+xml");
+    expect(svgOf(logo)).toContain('viewBox="0 0 256 256"');
+    expect(svgOf(logo)).not.toContain("currentColor");
+
+    const brand = (await manifestIcons("simple-icons:clickup")) ?? [];
+    expect(brand.map((icon) => icon.theme)).toEqual(["light", "dark"]);
+    expect(svgOf(brand[0])).toContain('viewBox="0 0 24 24"');
+  });
+
+  it("reads an alias of a set as the icon it names", async () => {
+    expect(await manifestIcons("simple-icons:amazonaws")).toEqual(
+      await manifestIcons("simple-icons:amazonwebservices"),
     );
-    expect(light).toContain('stroke="#18181b"');
-    expect(dark).toContain('stroke="#fafafa"');
   });
 
-  it("names no icon for a Lucide name the set lacks", () => {
-    expect(manifestIcons("lucide:no-such-icon-anywhere")).toBeUndefined();
+  it("names no icon for a name a held set lacks, nor for a set the platform does not hold", async () => {
+    expect(await manifestIcons("lucide:no-such-icon-anywhere")).toBeUndefined();
+    expect(await manifestIcons("logos:no-such-icon-anywhere")).toBeUndefined();
+    expect(await manifestIcons("devicon:react")).toBeUndefined();
   });
 
-  it("points an Iconify id of another set at Iconify's SVG file", () => {
-    expect(manifestIcons("logos:slack-icon")).toEqual([
-      { src: "https://api.iconify.design/logos/slack-icon.svg", mimeType: "image/svg+xml" },
-    ]);
-  });
-
-  it("draws an emoji as an inline SVG, and a value nothing can draw as none", () => {
-    const [emoji] = manifestIcons("emoji:🚜") ?? [];
+  it("draws an emoji as an inline SVG, and a value nothing can draw as none", async () => {
+    const [emoji] = (await manifestIcons("emoji:🚜")) ?? [];
     expect(emoji?.mimeType).toBe("image/svg+xml");
     expect(decodeURIComponent(emoji?.src ?? "")).toContain("🚜");
-    expect(manifestIcons("icon.png")).toBeUndefined();
-    expect(manifestIcons(undefined)).toBeUndefined();
+    expect(await manifestIcons("icon.png")).toBeUndefined();
+    expect(await manifestIcons(undefined)).toBeUndefined();
+  });
+
+  it("draws the icon of every system package", async () => {
+    const root = new URL("../../../../../../scripts/system-packages/", import.meta.url);
+    const glob = new Bun.Glob("*/manifest.json");
+    const undrawn: string[] = [];
+    let seen = 0;
+    for await (const path of glob.scan(root.pathname)) {
+      const { icon } = (await Bun.file(new URL(path, root)).json()) as { icon?: unknown };
+      if (icon === undefined) continue;
+      seen++;
+      if (!(await manifestIcons(icon))) undrawn.push(`${path}: ${String(icon)}`);
+    }
+    expect(seen).toBeGreaterThan(0);
+    expect(undrawn).toEqual([]);
   });
 });

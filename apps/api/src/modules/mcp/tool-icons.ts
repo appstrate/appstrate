@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The icon of each platform tool in `tools/list` (MCP `Tool.icons`): inline `data:` SVG, so a
- * client fetches nothing, one per theme. Shapes from Lucide (ISC licence, https://lucide.dev).
+ * The icons the platform hands an MCP client, all inline `data:` SVG so a client fetches nothing:
+ * each platform tool's in `tools/list` (MCP `Tool.icons`, shapes from Lucide, ISC licence,
+ * https://lucide.dev), and a subject's, from its manifest `icon`.
  */
 
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { parseIcon } from "@appstrate/core/appearance";
 import { escapeHtml } from "@appstrate/core/html";
-import { lucideIconBody } from "../../lib/lucide-icons.ts";
+import { iconifyIcon, type IconShape } from "../../lib/iconify-icons.ts";
 import type { PresentationIcon } from "@appstrate/core/mcp-presentation";
 import type { McpToolName } from "./tools.ts";
 
@@ -35,39 +36,54 @@ const SHAPES = {
     '<path d="M12 20v2"/><path d="M12 2v2"/><path d="M17 20v2"/><path d="M17 2v2"/><path d="M2 12h2"/><path d="M2 17h2"/><path d="M2 7h2"/><path d="M20 12h2"/><path d="M20 17h2"/><path d="M20 7h2"/><path d="M7 20v2"/><path d="M7 2v2"/><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="8" y="8" width="8" height="8" rx="1"/>',
 } satisfies Record<McpToolName, string>;
 
-function svgDataUri(shape: string, stroke: string): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${shape}</svg>`;
+/** The colour of a single-colour icon (`currentColor`), per theme. */
+const THEME_COLORS = { light: "#18181b", dark: "#fafafa" } as const;
+
+function svgDataUri(shape: IconShape, color?: string): string {
+  // `color` on the root sets what `currentColor` reads inside an image, black by default.
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${shape.width}" height="${shape.height}" viewBox="${shape.left} ${shape.top} ${shape.width} ${shape.height}"${color ? ` color="${color}"` : ""}>${shape.body}</svg>`;
   return `data:image/svg+xml;base64,${btoa(svg)}`;
 }
 
-/** A Lucide shape as one inline SVG icon per theme. */
-function themedIcons(shape: string): PresentationIcon[] {
-  return [
-    {
-      src: svgDataUri(shape, "#18181b"),
-      mimeType: "image/svg+xml",
-      sizes: ["any"],
-      theme: "light",
-    },
-    { src: svgDataUri(shape, "#fafafa"), mimeType: "image/svg+xml", sizes: ["any"], theme: "dark" },
-  ];
+/**
+ * An icon as inline SVG: one per theme when it draws in `currentColor` (Lucide, Simple Icons, …),
+ * else one in its own colours (SVG Logos).
+ */
+function inlineIcons(shape: IconShape): PresentationIcon[] {
+  const base = { mimeType: "image/svg+xml", sizes: ["any"] };
+  if (!shape.body.includes("currentColor")) return [{ src: svgDataUri(shape), ...base }];
+  return (["light", "dark"] as const).map((theme) => ({
+    src: svgDataUri(shape, THEME_COLORS[theme]),
+    ...base,
+    theme,
+  }));
+}
+
+/** A platform tool's Lucide shape, stroked as the set strokes it. */
+function toolShape(paths: string): IconShape {
+  return {
+    body: `<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">${paths}</g>`,
+    left: 0,
+    top: 0,
+    width: 24,
+    height: 24,
+  };
 }
 
 /** The icons of a platform tool, by name; `undefined` for a name no platform tool has. */
 export function toolIcons(name: string): Tool["icons"] {
-  return Object.hasOwn(SHAPES, name) ? themedIcons(SHAPES[name as McpToolName]) : undefined;
+  return Object.hasOwn(SHAPES, name)
+    ? inlineIcons(toolShape(SHAPES[name as McpToolName]))
+    : undefined;
 }
-
-/** Iconify's SVG endpoint: `{base}/{prefix}/{name}.svg`. */
-const ICONIFY_SVG_BASE = "https://api.iconify.design";
 
 /**
  * A manifest `icon` (`parseIcon`'s grammar) as MCP icons a client draws from `src` alone: an image
- * `https:` URL or `data:image/` URI as it is, a Lucide icon as inline SVGs (one per theme), an
- * emoji as an inline SVG, any other Iconify id as its file on Iconify. `undefined` for a value no
- * client may load: an `http:` URL, a Lucide name the set lacks.
+ * `https:` URL or `data:image/` URI as it is, an Iconify id of a set the platform holds
+ * (`lucide:`, `logos:`, …) and an emoji as inline SVG. `undefined` for a value no client may
+ * load: an `http:` URL, an Iconify id no held set has.
  */
-export function manifestIcons(value: unknown): PresentationIcon[] | undefined {
+export async function manifestIcons(value: unknown): Promise<PresentationIcon[] | undefined> {
   const icon = parseIcon(value);
   if (!icon) return undefined;
   switch (icon.kind) {
@@ -77,13 +93,10 @@ export function manifestIcons(value: unknown): PresentationIcon[] | undefined {
       const mime = /^data:(image\/[a-z0-9.+-]+)[;,]/i.exec(icon.src)?.[1];
       return [{ src: icon.src, ...(mime ? { mimeType: mime.toLowerCase() } : {}) }];
     }
-    case "lucide": {
-      const body = lucideIconBody(icon.name);
-      return body === undefined ? undefined : themedIcons(body);
-    }
+    case "lucide":
     case "iconify": {
-      const [prefix, name] = icon.id.split(":");
-      return [{ src: `${ICONIFY_SVG_BASE}/${prefix}/${name}.svg`, mimeType: "image/svg+xml" }];
+      const shape = await iconifyIcon(icon.kind === "lucide" ? `lucide:${icon.name}` : icon.id);
+      return shape && inlineIcons(shape);
     }
     case "emoji": {
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><text x="12" y="12" font-size="18" text-anchor="middle" dominant-baseline="central">${escapeHtml(icon.emoji)}</text></svg>`;

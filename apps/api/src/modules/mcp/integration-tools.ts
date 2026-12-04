@@ -455,7 +455,7 @@ export async function searchIntegrationTools(
       pendingShown,
       unpublishedShown,
     ),
-    subjects: integrationSubjects(
+    subjects: await integrationSubjects(
       read.integrations,
       shown.map((tool) => tool.integration_package_id),
     ),
@@ -463,13 +463,13 @@ export async function searchIntegrationTools(
 }
 
 /** The integration `id` as a presentation names and draws it. */
-function integrationSubject(
+async function integrationSubject(
   identities: CallableListing["integrations"],
   id: string,
-): PresentationSubject {
+): Promise<PresentationSubject> {
   const identity = identities.find((entry) => entry.integration_package_id === id);
   const icon = identity?.icon;
-  const icons = manifestIcons(icon);
+  const icons = await manifestIcons(icon);
   const parsed = parseIcon(icon);
   return {
     kind: "integration",
@@ -485,8 +485,8 @@ function integrationSubject(
 function integrationSubjects(
   identities: CallableListing["integrations"],
   ids: readonly string[],
-): PresentationSubject[] {
-  return [...new Set(ids)].map((id) => integrationSubject(identities, id));
+): Promise<PresentationSubject[]> {
+  return Promise.all([...new Set(ids)].map((id) => integrationSubject(identities, id)));
 }
 
 /** The requests an `api_call` holds; none read when its arguments carry no non-empty `requests` array. */
@@ -503,12 +503,12 @@ function singleRequestMethod(requests: unknown[] | undefined): string | undefine
 }
 
 /** How a call of `tool` is shown: its integration, and a typed tool's title or an `api_call`'s method. */
-function toolCallPresentation(
+async function toolCallPresentation(
   read: CallableListing,
   tool: CallableTool,
   args: unknown,
-): ToolPresentation {
-  const subject = integrationSubject(read.integrations, tool.integration_package_id);
+): Promise<ToolPresentation> {
+  const subject = await integrationSubject(read.integrations, tool.integration_package_id);
   if (tool.kind === "remote") {
     return { call: "remote_tool", title: tool.title || tool.remote_name, subject };
   }
@@ -684,8 +684,11 @@ export function buildCallIntegrationToolTool(ctx: IntegrationToolContext): Appst
     }
     if ("refusal" in found) return refuse(found.refusal);
     const { tool } = found;
-    const refuseCall = (refusal: Refusal): CallToolResult =>
-      withPresentation(refuse(refusal), toolCallPresentation(read, tool, call.data.arguments));
+    const refuseCall = async (refusal: Refusal): Promise<CallToolResult> =>
+      withPresentation(
+        refuse(refusal),
+        await toolCallPresentation(read, tool, call.data.arguments),
+      );
 
     let toolArguments: unknown = call.data.arguments;
     if (tool.schema) {
@@ -726,7 +729,7 @@ export function buildCallIntegrationToolTool(ctx: IntegrationToolContext): Appst
         });
       }
     }
-    const presentation = toolCallPresentation(read, tool, toolArguments);
+    const presentation = await toolCallPresentation(read, tool, toolArguments);
     const outcome = await tool.execute(toolArguments, extra, call.data.connection_id);
     if ("code" in outcome) return withPresentation(refuse(outcome), presentation);
     ctx.observe({

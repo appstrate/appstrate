@@ -152,6 +152,8 @@ export default defineConfig({
         changeOrigin: false,
         ws: true,
       },
+      // The icons of the Iconify sets the platform holds (`ManifestGlyph`).
+      "/icons": { target: process.env.VITE_API_ORIGIN ?? "http://localhost:3000" },
     },
   },
   resolve: {

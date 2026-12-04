@@ -792,7 +792,9 @@ result's `content`; the schema is `toolPresentationSchema` in
   A `subject` is `{ kind, id, display_name?, icons?, icon? }`, `kind` one of `agent`,
   `skill`, `integration`, `user`. An integration's `icons` are MCP `Icon`s
   (`{ src, mimeType?, sizes?, theme? }`) a client draws from `src` alone: its
-  manifest image URL or data URI as it is, a Lucide icon as two inline SVGs (one
-  per theme), another Iconify id as its SVG on `api.iconify.design`, an emoji as
-  an inline SVG. `icon` is the manifest token itself (`lucide:`, an Iconify id or
-  `emoji:`, never a URL), for a client that draws tokens.
+  manifest image URL or data URI as it is, an Iconify id of a set the platform
+  holds (`lucide`, `logos`, `simple-icons`, `mdi`, `cib`) as inline SVG (two, one
+  per theme, for an icon drawn in `currentColor`; one for a multicolour logo), an
+  emoji as an inline SVG. No `icons` point at a third-party host, and an Iconify
+  id of another set gets none. `icon` is the manifest token itself (`lucide:`, an
+  Iconify id or `emoji:`, never a URL), for a client that draws tokens.

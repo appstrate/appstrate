@@ -39,13 +39,14 @@ Upgrading applies drizzle `0126`. **Upgrade floor: `v1.0.0-beta.74`**, with its 
 ### MCP clients
 
 - **BREAKING**: an item of a `describe` call with `ids` that is refused carries `kind: "tool_refusal"` or `"route_refusal"` and no longer `isError: true`.
-- An integration's Lucide icon in MCP `icons` is two inline SVG data URIs, one per theme, instead of a URL on `api.iconify.design`: a client draws it without a third-party request. Other Iconify sets keep their `api.iconify.design` URL.
+- An integration's Iconify icon in MCP `icons` is inline SVG, never a URL on `api.iconify.design`: a client draws it without a third-party request. The platform holds five sets, `lucide`, `logos`, `simple-icons`, `mdi` and `cib`: an icon drawn in `currentColor` (Lucide, Simple Icons, Material Design Icons, CoreUI Brands) is two data URIs, one per theme, a multicolour logo one. An Iconify id of any other set gets no `icons` (its `icon` token still travels).
 - The sidecar's `resources/read` answers an unknown blob URI with `-32002` (`Resource not found`, with `data.uri`) as the MCP specification states (it answered `-32602`).
 - Text a member wrote (connection labels, agent and skill descriptions) reaches the chat prompt as one quoted, flattened, bounded string.
 
 ### Dashboard
 
 - **BREAKING**: a chat user message accepts `metadata.appstrate` only as `{ resume }`; anything else is a `400`.
+- **BREAKING**: a manifest `icon` naming an Iconify id is drawn from the platform's own copy of its set, read through the new public `GET /icons/{prefix}.json?icons=…` (the format of Iconify's API), and never from `api.iconify.design`. The sets held are `lucide`, `logos`, `simple-icons`, `mdi` and `cib`, every icon of the system packages among them; an id of another set shows the package's initials. A deployment whose browsers could not reach Iconify now draws these icons.
 - A first connection to a Google or Microsoft integration asks which account to use instead of taking the one the browser is signed in to. An address that is both a work and a personal Microsoft account could connect as the personal one, and the integration then read an empty mailbox (#2559).
 
 ## [1.0.0-beta.74] - 2026-12-04
