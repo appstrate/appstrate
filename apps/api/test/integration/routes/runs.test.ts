@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeEach, beforeAll, afterAll } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { auditEvents, runLogs, runs } from "@appstrate/db/schema";
+import { auditEvents, modelProviderCredentials, runLogs, runs } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
@@ -375,6 +375,20 @@ describe("Runs API", () => {
       const [row] = await db.select().from(runs).where(eq(runs.id, body.id!));
       expect(row!.modelLabel).toBe("Echo Default GPT");
       expect(row!.modelSource).toBe("org");
+      // The label is stamped with the pinned connection, not read live.
+      expect(row!.modelConnectionLabel).toBe("Echo Default GPT credential");
+      expect(row!.modelCredentialId).not.toBeNull();
+
+      // A rename afterwards does not rewrite the connection the run was served by.
+      await db
+        .update(modelProviderCredentials)
+        .set({ label: "Renamed since" })
+        .where(eq(modelProviderCredentials.id, row!.modelCredentialId!));
+      const reread = await app.request(`/api/runs/${body.id}`, { headers: authHeaders(ctx) });
+      expect(reread.status).toBe(200);
+      expect(
+        ((await reread.json()) as { model_connection_label: string }).model_connection_label,
+      ).toBe("Echo Default GPT credential");
       // The org's own API key is spent by the platform LLM proxy, on this pin.
       expect(row!.inferenceRoute).toBe("proxy");
       expect(row!.modelId).toBe(modelDbId);

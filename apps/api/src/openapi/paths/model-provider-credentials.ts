@@ -25,7 +25,7 @@ export const modelProviderCredentialsPaths = {
           name: "fields",
           in: "query",
           description:
-            "Comma-separated allowlist of fields to return per provider (`providerId` is always included). Allowed: providerId, displayName, iconUrl, description, docsUrl, apiShape, defaultBaseUrl, baseUrlOverridable, authMode, config_provider_id, featured, live_model_search, models. An unknown field is a 400.",
+            "Comma-separated allowlist of fields to return per provider (`providerId` is always included). Allowed: providerId, displayName, iconUrl, description, docsUrl, apiShape, defaultBaseUrl, baseUrlOverridable, authMode, configProviderId, featured, live_model_search, models. An unknown field is a 400.",
           schema: { type: "string" },
         },
       ],
@@ -50,11 +50,11 @@ export const modelProviderCredentialsPaths = {
                       // CASING: these provider fields (`providerId`,
                       // `displayName`, `iconUrl`, `docsUrl`, `apiShape`,
                       // `defaultBaseUrl`, `baseUrlOverridable`, `authMode`,
-                      // `featured`) and the nested model fields (`contextWindow`,
+                      // `featured`, `configProviderId`) and the nested model fields (`contextWindow`,
                       // `maxTokens`, `cacheRead`, `cacheWrite`, `tiers`,
                       // `inputTokensAbove`) are the 4e carve-out names of
                       // `docs/CASING_CONVENTIONS.md`, camelCase on the wire; any
-                      // other field (`config_provider_id`, `live_model_search`) is snake_case.
+                      // other field (`live_model_search`) is snake_case.
                       required: ["providerId"],
                       properties: {
                         providerId: { type: "string" },
@@ -75,10 +75,10 @@ export const modelProviderCredentialsPaths = {
                         defaultBaseUrl: { type: "string" },
                         baseUrlOverridable: { type: "boolean" },
                         authMode: { type: "string", enum: ["api_key", "oauth2"] },
-                        config_provider_id: {
+                        configProviderId: {
                           type: "string",
                           description:
-                            "The provider a configuration of this entry's family is stored under (`provider_id` of `POST /api/model-configs`): the entry itself, or its family's provider when it is a way to connect that family (`claude-code` → `anthropic`).",
+                            "The provider a configuration of this entry's family is stored under (`providerId` of `POST /api/model-configs`): the entry itself, or its family's provider when it is a way to connect that family (`claude-code` → `anthropic`).",
                         },
                         featured: {
                           type: "boolean",
@@ -171,7 +171,7 @@ export const modelProviderCredentialsPaths = {
       tags: ["Model Provider Credentials"],
       summary: "List model provider credentials",
       description:
-        "Returns the LLM model provider credentials (API-key + OAuth alike) of the current organization. Plaintext keys / OAuth tokens are never exposed. **Permission:** `model-provider-credentials:read` lists every credential of the organization; a caller holding only `model-provider-credentials:connect` lists their own personal credentials and no organization or built-in one. Each credential carries its owner (`owner_type`, `owner_id`, `owner_name`).",
+        "Returns the LLM model provider credentials (API-key + OAuth alike) of the current organization. Plaintext keys / OAuth tokens are never exposed. **Permission:** `model-provider-credentials:read` lists every credential of the organization; a caller holding only `model-provider-credentials:connect` lists their own personal credentials and no organization or built-in one. Each credential carries its owner (`owner_type`, `owner_id`, `owner_name`). The list is in serving order (subscriptions before API keys, then oldest, then lowest id); `serving_rank` states the position of each connection that serves now among those of its side.",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }],
       responses: {
         "200": {
@@ -207,7 +207,10 @@ export const modelProviderCredentialsPaths = {
                     owner_name: null,
                     allowed_actions: ["edit", "delete", "test"],
                     config_id: "0f1e2d3c-4b5a-4968-8776-655443322110",
+                    serving_rank: 1,
                     suspended: false,
+                    suspended_at: null,
+                    suspended_by: null,
                     serves_model_ids: [],
                     created_by: "usr_cm3abc123",
                     createdAt: "2026-01-10T08:00:00Z",

@@ -46,7 +46,7 @@ describe("integration OAuth client adoption constraints", () => {
       .insert(integrationOauthClients)
       .values({
         ...base,
-        clientId: "",
+        clientId: null,
         clientSecretEncrypted: "",
         systemClientRef: "gmail-sys",
         ...values,
@@ -100,6 +100,21 @@ describe("integration OAuth client adoption constraints", () => {
         insert({ systemClientRef: null, clientId: "", clientSecretEncrypted: "enc" }),
       ),
     ).toEqual({ code: "23514", name: "ioc_system_xor_own" });
+  });
+
+  it("refuses an own row with a NULL client_id", async () => {
+    expect(
+      await violation(
+        insert({ systemClientRef: null, clientId: null, clientSecretEncrypted: "enc" }),
+      ),
+    ).toEqual({ code: "23514", name: "ioc_system_xor_own" });
+  });
+
+  it("refuses an adopting row whose client_id is the empty string", async () => {
+    expect(await violation(insert({ clientId: "" }))).toEqual({
+      code: "23514",
+      name: "ioc_system_xor_own",
+    });
   });
 
   it("accepts an own row with a client_id", async () => {

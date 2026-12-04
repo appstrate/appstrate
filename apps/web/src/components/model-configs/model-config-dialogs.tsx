@@ -152,7 +152,7 @@ export function ModelConfigEndpointDialog({
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const update = useUpdateModelConfig({ errorHandledByCaller: true });
-  const provider = getProviderById(config.provider_id, registry);
+  const provider = getProviderById(config.providerId, registry);
   const {
     register,
     handleSubmit,

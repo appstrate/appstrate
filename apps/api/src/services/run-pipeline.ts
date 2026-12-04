@@ -21,6 +21,7 @@ import { toBundleApiError } from "./run-launcher/bundle-error-mapping.ts";
 import { createRun, appendRunLog, recordRunUnavailableTools } from "./state/runs.ts";
 import { materializeRunUploads, type PendingUploadMaterialization } from "./files.ts";
 import { requireBoundModel, resolveModelCascade } from "./org-models.ts";
+import { loadCredentialBinding } from "./model-providers/credentials.ts";
 import { executeAgentInBackground } from "./run-launcher/execute-background.ts";
 import { inferenceRouteOf } from "./run-launcher/subscription-run-policy.ts";
 import { validateAgentReadiness } from "./agent-readiness.ts";
@@ -612,6 +613,11 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
 
   // --- Step 5: Create run record (with sink state) ---
   const agentDenorm = extractRunAgentDenorm(agent);
+  // The serving connection and its label as they read now, pinned together. An alias hides its backing.
+  const pinnedCredentialId = plan.llmConfig.aliased ? null : (plan.llmConfig.credentialId ?? null);
+  const modelConnectionLabel = pinnedCredentialId
+    ? ((await loadCredentialBinding(orgId, pinnedCredentialId))?.label ?? null)
+    : null;
   const createStart = Date.now();
   await runWithSpan("appstrate.run.create", { attributes: spanAttributes }, () =>
     createRun(
@@ -655,7 +661,8 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         // credentials → its provider and endpoint — straight to the backing.
         // Drop it for aliases; the operator audit trail already recorded the
         // create. Non-aliased runs keep it for the connections/credentials panel.
-        modelCredentialId: plan.llmConfig.aliased ? null : (plan.llmConfig.credentialId ?? null),
+        modelCredentialId: pinnedCredentialId,
+        modelConnectionLabel,
         payerUserId: plan.llmConfig.payerUserId ?? null,
         consumedFileIds: params.consumedFileIds,
       },

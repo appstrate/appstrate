@@ -56,3 +56,18 @@ it("pins `@earendil-works/pi-ai` to PI_SDK_VERSION in every manifest declaring i
     Object.fromEntries(Object.keys(declared).map((key) => [key, PI_SDK_VERSION])),
   );
 });
+
+it('pins every root `overrides["@earendil-works/*"]` to PI_SDK_VERSION', async () => {
+  // Overrides also pin packages no manifest declares (agent-core, codemode, mcp, …):
+  // a stale one silently resolves a transitive Pi package at another version.
+  const root = (await Bun.file(join(REPO_ROOT, "package.json")).json()) as {
+    overrides?: Record<string, string>;
+  };
+  const piOverrides = Object.fromEntries(
+    Object.entries(root.overrides ?? {}).filter(([name]) => name.startsWith("@earendil-works/")),
+  );
+  expect(Object.keys(piOverrides).length).toBeGreaterThan(0);
+  expect(piOverrides).toEqual(
+    Object.fromEntries(Object.keys(piOverrides).map((name) => [name, PI_SDK_VERSION])),
+  );
+});

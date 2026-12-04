@@ -42,11 +42,15 @@ export function usePendingInvitationCount(): number {
 }
 
 /**
- * Join the organization of an invitation: it is in the org list when this
- * resolves with its id (`useAutoSelect` picks from that list). Throws the refusal.
+ * Join the organization of an invitation, by its listed `id` or by the e-mailed link's `token`:
+ * it is in the org list when this resolves with its id (`useAutoSelect` picks from that list).
+ * Throws the refusal.
  */
-async function joinOrganization(queryClient: QueryClient, token: string) {
-  const { data } = await client.POST("/invite/{token}/accept", { params: { path: { token } } });
+async function joinOrganization(queryClient: QueryClient, by: { id: string } | { token: string }) {
+  const { data } =
+    "id" in by
+      ? await client.POST("/api/me/invitations/{id}/accept", { params: { path: by } })
+      : await client.POST("/invite/{token}/accept", { params: { path: by } });
   await queryClient.invalidateQueries({ queryKey: orgKeys.all });
   // An existing member keeps their role, whatever the invitation offered.
   if (data && !data.created) {
@@ -71,7 +75,7 @@ export function invitationJoinMutation(
   onJoined: (orgId: string) => void,
 ) {
   return {
-    mutationFn: (token: string) => joinOrganization(queryClient, token),
+    mutationFn: (id: string) => joinOrganization(queryClient, { id }),
     onSuccess: (orgId: string | undefined) => {
       if (orgId) onJoined(orgId);
     },
@@ -88,17 +92,15 @@ export function invitationJoinMutation(
  */
 export function invitationDeclineMutation(queryClient: QueryClient) {
   return {
-    mutationFn: async (token: string) => {
-      await client.POST("/api/me/invitations/{token}/decline", {
-        params: { path: { token } },
-      });
+    mutationFn: async (id: string) => {
+      await client.POST("/api/me/invitations/{id}/decline", { params: { path: { id } } });
     },
     onSettled: () => invalidatePaths(queryClient, [PENDING_INVITATIONS_PATH]),
   };
 }
 
 /**
- * The answers to a list of invitations, one at a time: `joining` or `declining` is the token in
+ * The answers to a list of invitations, one at a time: `joining` or `declining` is the invitation id in
  * flight, and `busy` holds every other answer back meanwhile.
  */
 export function useInvitationAnswers(onJoined: (orgId: string) => void) {
@@ -133,7 +135,7 @@ export function useAcceptInvitation() {
   const open = useOpenJoinedOrganization();
   return useCallback(
     async (token: string) => {
-      const orgId = await joinOrganization(queryClient, token);
+      const orgId = await joinOrganization(queryClient, { token });
       if (orgId) open(orgId);
     },
     [queryClient, open],

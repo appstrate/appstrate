@@ -44,6 +44,10 @@ import {
   localIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
 import { persistCredentialBundle } from "../../../src/services/integration-connections.ts";
+import {
+  renotifyScopeSetRequests,
+  settleRecipients,
+} from "../../../src/services/connection-requests.ts";
 
 const app = getTestApp();
 
@@ -150,6 +154,15 @@ describe("connection requests", () => {
     return ((await res.json()) as { data: RequestBody[]; hasMore: boolean }).data;
   };
 
+  // Connections seeded straight into the table settle as the connect paths do.
+  const settle = (owner: TestContext) =>
+    settleRecipients({
+      orgId: ctx.orgId,
+      userId: owner.user.id,
+      packageId: PACKAGE,
+      authKey: "google",
+    });
+
   const statusOf = async (userId: string, headers?: Record<string, string>) =>
     (await list(headers))[0]!.recipients.find((r) => r.userId === userId)!.status;
 
@@ -209,7 +222,7 @@ describe("connection requests", () => {
     });
 
     const audit = (await db.select().from(auditEvents)).find(
-      (e) => e.action === "connection_request.created",
+      (e) => e.action === "integration.connection_request.created",
     );
     expect(audit).toMatchObject({ resourceType: "connection_request", resourceId: created.id });
   });
@@ -280,26 +293,35 @@ describe("connection requests", () => {
     expect(await db.select().from(connectionRequests)).toHaveLength(0);
   });
 
-  it("derives fulfilled from the recipient's own connections, and pending again when the set grows", async () => {
+  it("stores fulfilled from the recipient's own connections, and pending again when the set grows", async () => {
     const otherUser = await memberContext(ctx, "member", "operator");
     await create({ recipient_user_ids: [operator.user.id, otherUser.user.id] });
     expect(await statusOf(operator.user.id)).toBe("pending");
 
     // Covers `read` (required) but not `write` (the set).
     const connection = await seedConnection(operator, ["read"]);
+    await settle(operator);
     expect(await statusOf(operator.user.id)).toBe("pending");
 
     await db
       .update(integrationConnections)
       .set({ scopesGranted: ["read", "write"] })
       .where(eq(integrationConnections.id, connection));
+    await settle(operator);
     expect(await statusOf(operator.user.id)).toBe("fulfilled");
     expect(await statusOf(otherUser.user.id)).toBe("pending");
 
+    // Deleting the connection keeps the answer on record.
+    await db.delete(integrationConnections).where(eq(integrationConnections.id, connection));
+    expect(await statusOf(operator.user.id)).toBe("fulfilled");
+
+    // The set grows: the recipient is judged again.
+    await seedConnection(operator, ["read", "write"]);
     await db
       .update(integrationScopeSets)
       .set({ scopes: ["write", "admin"] })
       .where(eq(integrationScopeSets.id, setId));
+    await renotifyScopeSetRequests(ctx.orgId, setId);
     expect(await statusOf(operator.user.id)).toBe("pending");
   });
 
@@ -372,6 +394,7 @@ describe("connection requests", () => {
     await create({});
     const colleague = await memberContext(ctx, "member", "operator");
     await seedConnection(colleague, ["read", "write"], { shared: true });
+    await settle(operator);
     expect(await statusOf(operator.user.id)).toBe("pending");
 
     await db.insert(integrationConnections).values({
@@ -385,6 +408,7 @@ describe("connection requests", () => {
       scopesGranted: ["read", "write"],
       label: "Ailleurs",
     });
+    await settle(operator);
     expect(await statusOf(operator.user.id)).toBe("pending");
   });
 
@@ -459,6 +483,7 @@ describe("connection requests", () => {
     expect(data[0]!.recipients.map((r) => r.userId)).toEqual([operator.user.id]);
 
     await seedConnection(operator, ["read", "write"]);
+    await settle(operator);
     const fulfilled = await app.request("/api/connection-requests/received", {
       headers: authHeaders(operator),
     });
@@ -560,11 +585,14 @@ describe("connection requests", () => {
     });
     expect(((await received.json()) as { data: unknown[] }).data).toEqual([]);
     expect(
-      (await db.select().from(auditEvents)).some((e) => e.action === "connection_request.declined"),
+      (await db.select().from(auditEvents)).some(
+        (e) => e.action === "integration.connection_request.declined",
+      ),
     ).toBe(true);
 
     // Connecting after a decline answers the request; the decline stays on record.
     await seedConnection(operator, ["read", "write"]);
+    await settle(operator);
     expect(await statusOf(operator.user.id)).toBe("fulfilled");
     expect(
       (await list())[0]!.recipients.find((r) => r.userId === operator.user.id)?.declined_at,
@@ -591,7 +619,7 @@ describe("connection requests", () => {
     expect(await notices()).toHaveLength(0);
     expect(
       (await db.select().from(auditEvents)).some(
-        (e) => e.action === "connection_request.cancelled",
+        (e) => e.action === "integration.connection_request.cancelled",
       ),
     ).toBe(true);
 
@@ -602,18 +630,48 @@ describe("connection requests", () => {
     expect(again.status).toBe(404);
   });
 
-  it("deletes the requests, recipients and notices of a scope set deleted through the org route", async () => {
-    await create({});
+  it("refuses to delete a scope set an open request uses, listing it (409), then deletes it once closed", async () => {
+    const created = (await (await create({})).json()) as RequestBody;
+    const del = () =>
+      app.request(`/api/org-integrations/${PACKAGE}/scope-sets/${setId}`, {
+        method: "DELETE",
+        headers: orgOnlyHeaders(ctx),
+      });
+
+    const refused = await del();
+    expect(refused.status).toBe(409);
+    const body = (await refused.json()) as { code: string; requests: { id: string }[] };
+    expect(body.code).toBe("scope_set_in_use");
+    expect(body.requests.map((r) => r.id)).toEqual([created.id]);
+    expect(await db.select().from(connectionRequests)).toHaveLength(1);
     expect(await notices()).toHaveLength(1);
 
-    const res = await app.request(`/api/org-integrations/${PACKAGE}/scope-sets/${setId}`, {
-      method: "DELETE",
-      headers: orgOnlyHeaders(ctx),
-    });
-    expect(res.status).toBe(204);
+    // The only recipient connects: the request is closed and goes with the set.
+    await seedConnection(operator, ["read", "write"]);
+    await settle(operator);
+    expect((await del()).status).toBe(204);
     expect(await db.select().from(connectionRequests)).toHaveLength(0);
     expect(await db.select().from(connectionRequestRecipients)).toHaveLength(0);
     expect(await notices()).toHaveLength(0);
+  });
+
+  it("paginates `received` with a real hasMore", async () => {
+    for (let i = 0; i < 3; i++) {
+      const set = await seedSet(["write"]);
+      await create({ scope_set_id: set });
+    }
+    const page = async (query: string) =>
+      (await (
+        await app.request(`/api/connection-requests/received${query}`, {
+          headers: authHeaders(operator),
+        })
+      ).json()) as { data: RequestBody[]; hasMore: boolean };
+    const first = await page("?limit=2");
+    expect(first.data).toHaveLength(2);
+    expect(first.hasMore).toBe(true);
+    const second = await page("?limit=2&offset=2");
+    expect(second.data).toHaveLength(1);
+    expect(second.hasMore).toBe(false);
   });
 
   // PGlite runs one statement at a time, so only a real PostgreSQL can show the wait: the

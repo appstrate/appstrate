@@ -42,13 +42,13 @@ import type {
 } from "@appstrate/connect/integration-credentials";
 import type { ActiveConnectInputs, MitmCredentialSource } from "./integration-mitm-listener.ts";
 import { matchesAuthorizedUriSpec } from "@appstrate/afps-shared/authorized-uris";
-import { computeBackoffDelayMs, isRetryableHttpStatus } from "@appstrate/afps-shared/backoff";
 import {
   OBSERVED_TOOLS_MAX_BYTES,
   OBSERVED_TOOLS_MAX_COUNT,
-  type UnavailableTool,
+  type ToolsObservedBody,
 } from "@appstrate/core/sidecar-types";
 import { logger } from "./logger.ts";
+import { platformUrl, postToPlatform } from "./platform-post.ts";
 
 /**
  * Machine-readable categories for credential-failure signals (W3). Two
@@ -664,14 +664,13 @@ export function postIntegrationCredentialsRefresh(
   opts: { platformApiUrl: string; runToken: string; fetchFn?: typeof fetch },
   rejectedRequest?: RejectedRequest,
 ): Promise<Response> {
-  const fetchFn = opts.fetchFn ?? fetch;
-  return fetchFn(
-    `${opts.platformApiUrl}/internal/integration-credentials/${integrationId}/refresh${credentialsQuery(connectionId, credentialRevision, rejectedRequest)}`,
-    {
-      method: "POST",
-      headers: { Authorization: `Bearer ${opts.runToken}` },
-    },
-  );
+  // One attempt: a refresh counts a rejection, so a retry could count it twice.
+  return postToPlatform({
+    platformApiUrl: opts.platformApiUrl,
+    runToken: opts.runToken,
+    ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
+    path: `/internal/integration-credentials/${integrationId}/refresh${credentialsQuery(connectionId, credentialRevision, rejectedRequest)}`,
+  });
 }
 
 /**
@@ -696,55 +695,35 @@ export function capObservedTools<T>(
 
 /** Budget of a whole tools-observed report, every attempt and pause included: boot waits for it. */
 const TOOLS_OBSERVED_TIMEOUT_MS = 10_000;
-/** Retries after the first attempt: the route is idempotent, so a network error or 5xx is retried. */
+/** The route is idempotent, so a failed attempt is retried. */
 const TOOLS_OBSERVED_RETRIES = 2;
-/** Backoff of a retry (`computeBackoffDelayMs`: 500 ms, then 1 s, capped). */
-const TOOLS_OBSERVED_BACKOFF = { baseMs: 500, capMs: 2_000 } as const;
+const TOOLS_OBSERVED_BACKOFF = { baseMs: 500, capMs: 2_000, jitterRatio: 0.5 } as const;
+/** One attempt, so a hung one leaves budget for the retries. */
+const TOOLS_OBSERVED_ATTEMPT_TIMEOUT_MS = 3_000;
 
 /**
  * What a run's remote upstream listed, reported so the platform can snapshot it. The whole report
- * shares one deadline; a network error or a 5xx is retried after a short pause within it, any
- * other answer is final.
+ * shares one deadline, retries and pauses included; a transport error or a 5xx is retried after
+ * a short jittered pause within it, any other answer (a 429 included) is final.
  */
-export async function postIntegrationToolsObserved(
+export function postIntegrationToolsObserved(
   integrationId: string,
   connectionId: string | undefined,
-  observed: {
-    /** Omitted: the report only carries `unavailable` and records no snapshot. */
-    tools?: readonly unknown[];
-    truncated?: boolean;
-    unavailable: readonly UnavailableTool[];
-  },
-  opts: {
-    platformApiUrl: string;
-    runToken: string;
-    fetchFn?: typeof fetch;
-    /** Retry pauses; tests inject a zero delay. Defaults to `computeBackoffDelayMs`. */
-    retryDelayMs?: (attempt: number) => number;
-  },
+  /** Omitted `tools`: the report only carries `unavailable` and records no snapshot. */
+  observed: ToolsObservedBody,
+  opts: { platformApiUrl: string; runToken: string; fetchFn?: typeof fetch },
 ): Promise<Response> {
-  const fetchFn = opts.fetchFn ?? fetch;
-  const delayMs =
-    opts.retryDelayMs ??
-    ((attempt: number) => computeBackoffDelayMs(attempt, TOOLS_OBSERVED_BACKOFF));
-  const url = `${opts.platformApiUrl}/internal/integration-credentials/${integrationId}/tools-observed${credentialsQuery(connectionId)}`;
-  const body = JSON.stringify(observed);
   const deadline = AbortSignal.timeout(TOOLS_OBSERVED_TIMEOUT_MS);
-  for (let attempt = 0; ; attempt++) {
-    const last = attempt >= TOOLS_OBSERVED_RETRIES;
-    try {
-      const res = await fetchFn(url, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${opts.runToken}`, "Content-Type": "application/json" },
-        body,
-        signal: deadline,
-      });
-      if (!isRetryableHttpStatus(res.status) || last) return res;
-    } catch (err) {
-      if (last || deadline.aborted) throw err;
-    }
-    await Bun.sleep(delayMs(attempt + 1));
-  }
+  return postToPlatform({
+    platformApiUrl: opts.platformApiUrl,
+    runToken: opts.runToken,
+    ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
+    path: `/internal/integration-credentials/${integrationId}/tools-observed${credentialsQuery(connectionId)}`,
+    body: JSON.stringify(observed),
+    retry: { count: TOOLS_OBSERVED_RETRIES, backoff: TOOLS_OBSERVED_BACKOFF },
+    attemptTimeoutMs: TOOLS_OBSERVED_ATTEMPT_TIMEOUT_MS,
+    deadline: () => deadline,
+  });
 }
 
 /**
@@ -789,7 +768,10 @@ export async function fetchInitialIntegrationCredentials(
   opts: { platformApiUrl: string; runToken: string; fetchFn?: typeof fetch },
 ): Promise<IntegrationCredentialsWire> {
   const fetchFn = opts.fetchFn ?? fetch;
-  const url = `${opts.platformApiUrl}/internal/integration-credentials/${integrationId}${credentialsQuery(connectionId)}`;
+  const url = platformUrl(
+    opts.platformApiUrl,
+    `/internal/integration-credentials/${integrationId}${credentialsQuery(connectionId)}`,
+  );
   const res = await fetchFn(url, {
     headers: { Authorization: `Bearer ${opts.runToken}` },
   });

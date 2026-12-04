@@ -104,13 +104,20 @@ export function candidateServes(
   );
 }
 
-/** The serving order: subscription (oauth2) before API key, then oldest. */
+/**
+ * The serving order: subscription (oauth2) before API key, then oldest, then lowest id (a
+ * deterministic order when `created_at` ties).
+ */
 export function compareServingOrder(
-  a: Pick<ConnectionCandidate, "providerId" | "createdAt">,
-  b: Pick<ConnectionCandidate, "providerId" | "createdAt">,
+  a: Pick<ConnectionCandidate, "id" | "providerId" | "createdAt">,
+  b: Pick<ConnectionCandidate, "id" | "providerId" | "createdAt">,
 ): number {
   const rank = (c: typeof a): number => (isOAuthModelProvider(c.providerId) ? 0 : 1);
-  return rank(a) - rank(b) || a.createdAt.getTime() - b.createdAt.getTime();
+  return (
+    rank(a) - rank(b) ||
+    a.createdAt.getTime() - b.createdAt.getTime() ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  );
 }
 
 /**
@@ -118,7 +125,7 @@ export function compareServingOrder(
  * {@link compareServingOrder}. Pure: no read. `connections` are the configuration's.
  */
 export function rankCandidates<
-  T extends Pick<ConnectionCandidate, "providerId" | "ownerUserId" | "createdAt">,
+  T extends Pick<ConnectionCandidate, "id" | "providerId" | "ownerUserId" | "createdAt">,
 >(connections: readonly T[], query: CandidateQuery): T[] {
   return connections.filter((c) => candidateServes(c, query)).sort(compareServingOrder);
 }

@@ -160,7 +160,7 @@ async function setupSystemPinned(
       spaceId: ctx.defaultSpaceId,
       integrationId: packageId,
       authKey: "google",
-      clientId: "",
+      clientId: null,
       clientSecretEncrypted: "",
       systemClientRef: systemId,
     })

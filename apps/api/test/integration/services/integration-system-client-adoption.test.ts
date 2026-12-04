@@ -204,7 +204,7 @@ describe("platform OAuth client adoption", () => {
           integrationId: GMAIL,
           authKey: "google",
           systemClientRef: SYS,
-          clientId: "",
+          clientId: null,
           clientSecretEncrypted: "",
           // An org row carries the org default flag; a space's default is its own choice row.
           isDefault: tier === "org",
@@ -343,7 +343,7 @@ describe("platform OAuth client adoption", () => {
         spaceId: null,
         orgId: ctx.orgId,
         systemClientRef: SYS,
-        clientId: "",
+        clientId: null,
         isDefault: true,
       });
       expect(await list("org")).toEqual([
@@ -414,7 +414,7 @@ describe("platform OAuth client adoption", () => {
           integrationId: GMAIL,
           authKey: "google",
           systemClientRef: ref,
-          clientId: "",
+          clientId: null,
           clientSecretEncrypted: "",
           isDefault: true,
         })
@@ -466,7 +466,12 @@ describe("platform OAuth client adoption", () => {
       __resetSystemIntegrationsForTest();
 
       expect(await list("space")).toEqual([
-        expect.objectContaining({ client_ref: id, available: false, client_id: "" }),
+        expect.objectContaining({
+          client_ref: id,
+          available: false,
+          client_id: null,
+          client_id_fingerprint: null,
+        }),
       ]);
 
       await expectProblem(await connectStart(), 409, { code: "system_client_unavailable" });

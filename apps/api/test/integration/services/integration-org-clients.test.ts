@@ -325,7 +325,7 @@ describe("org-level integration OAuth clients", () => {
 
     it("a platform client nobody adopted is not connectable (refused as for no client)", async () => {
       seedSystemClient();
-      await expect(connectClientId(spaceA)).rejects.toMatchObject({ status: 403 });
+      await expect(connectClientId(spaceA)).rejects.toMatchObject({ status: 409 });
     });
 
     it("an org adoption is inherited by the spaces: they connect with the PLATFORM client_id", async () => {
@@ -342,12 +342,12 @@ describe("org-level integration OAuth clients", () => {
     it("an org adoption does not reach another org", async () => {
       seedSystemClient();
       await seedAdoption({ spaceId: null, isDefault: true });
-      await expect(connectClientId(otherSpace)).rejects.toMatchObject({ status: 403 });
+      await expect(connectClientId(otherSpace)).rejects.toMatchObject({ status: 409 });
     });
 
     it("never inherits another org's org clients", async () => {
       await seedClient({ spaceId: null, clientId: "org-default", isDefault: true });
-      await expect(connectClientId(otherSpace)).rejects.toMatchObject({ status: 403 });
+      await expect(connectClientId(otherSpace)).rejects.toMatchObject({ status: 409 });
     });
   });
 

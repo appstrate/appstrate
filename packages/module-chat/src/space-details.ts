@@ -372,7 +372,9 @@ function agentLines(details: readonly SpaceDetail[], level: Level): string[] {
       return `${label(space.name)}${notes.length ? ` (${notes.join("; ")})` : ""}`;
     });
     const description =
-      level === "full" ? flattenName(agent.description, DESCRIPTION_MAX_CHARS) : "";
+      level === "full" && agent.description.trim()
+        ? JSON.stringify(flattenName(agent.description, DESCRIPTION_MAX_CHARS))
+        : "";
     return `- ${head(id, agent.name)} — in ${where.join(", ")}${agent.takesInput ? "; takes input" : ""}${
       description ? `. ${description}` : ""
     }`;

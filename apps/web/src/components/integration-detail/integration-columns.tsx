@@ -31,6 +31,7 @@ import type { IntegrationManifestView } from "../../hooks/use-integrations";
 import type { ConnectionRow } from "../../lib/connection-rows";
 import { useRowSpacesColumn } from "../space-column";
 import { ScopeSummaryText } from "../integration-connect/scope-summary-text";
+import { formatDateField } from "../../lib/format-date";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { clientDisplayName, defaultBadges, type ClientRow } from "../../lib/integration-clients";
 import { ConnectionsCell, DefaultInCell } from "./client-cells";
@@ -141,6 +142,23 @@ export function useIntegrationClientColumns({
                   {t("integration.clients.unavailable")}
                 </Badge>
                 <InfoTip>{t("integration.clients.unavailableHint")}</InfoTip>
+              </>
+            )}
+            {client.last_refresh_error !== null && (
+              <>
+                <Badge
+                  variant="warning"
+                  className="shrink-0"
+                  data-testid={`oauth-client-refresh-error-${client.client_ref}`}
+                >
+                  {t("integration.clients.refreshError", { code: client.last_refresh_error })}
+                </Badge>
+                <InfoTip>
+                  {t("integration.clients.refreshErrorHint", {
+                    code: client.last_refresh_error,
+                    date: formatDateField(client.last_refresh_error_at, "datetime"),
+                  })}
+                </InfoTip>
               </>
             )}
           </span>

@@ -19,6 +19,7 @@
  *   - `GET    /:packageId/tool-policy`               — the tools listed, and what the space and the org approved and blocked
  *   - `POST   /:packageId/tool-policy/approvals`     — admin, dashboard session: approve (pin) tool definitions, declared or not
  *   - `DELETE /:packageId/tool-policy/approvals/:toolName` — admin, dashboard session: withdraw a tool's approvals
+ *   - `DELETE /:packageId/tool-policy/approvals/:toolName/:fingerprint` — the same, for one definition
  *   - `POST   /:packageId/tool-policy/blocks`        — admin, dashboard session: block tools in the space
  *   - `DELETE /:packageId/tool-policy/blocks/:toolName`    — admin, dashboard session: lift a block
  *   - `GET    /:packageId/auths/:authKey/scope-sets` — the organization's scope sets of one auth
@@ -978,9 +979,13 @@ export function toolPolicyHandlers(targetOf: (c: Context<AppEnv>) => Promise<Too
       await audit(c, target, "integration.tool.approved", approved);
       return c.body(null, 204);
     },
+    /** Withdraws every approved definition of the tool, or the one `:fingerprint` names. */
     async revoke(c: Context<AppEnv>) {
       const target = await targetOf(c);
-      const revoked = await revokeToolApproval(target, toolNameParam(c));
+      const fingerprint = toolFingerprintSchema.optional().safeParse(c.req.param("fingerprint"));
+      if (!fingerprint.success)
+        throw invalidRequest("fingerprint is not a fingerprint", "fingerprint");
+      const revoked = await revokeToolApproval(target, toolNameParam(c), fingerprint.data);
       await audit(c, target, "integration.tool.approval_revoked", revoked);
       return c.body(null, 204);
     },
@@ -1352,6 +1357,11 @@ export function createIntegrationsRouter() {
   router.get(toolPolicyPath, requirePermission("integrations", "read"), toolPolicy.read);
   router.post(`${toolPolicyPath}/approvals`, ...toolPolicyWrite, toolPolicy.approve);
   router.delete(`${toolPolicyPath}/approvals/:toolName`, ...toolPolicyWrite, toolPolicy.revoke);
+  router.delete(
+    `${toolPolicyPath}/approvals/:toolName/:fingerprint`,
+    ...toolPolicyWrite,
+    toolPolicy.revoke,
+  );
   router.post(`${toolPolicyPath}/blocks`, ...toolPolicyWrite, toolPolicy.block);
   router.delete(`${toolPolicyPath}/blocks/:toolName`, ...toolPolicyWrite, toolPolicy.unblock);
 

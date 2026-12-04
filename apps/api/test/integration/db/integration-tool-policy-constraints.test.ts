@@ -129,7 +129,7 @@ describe("integration tool policy constraints", () => {
       recipientType: "user" as const,
       recipientId: ctx.user.id,
       type: "integration_tools_review" as const,
-      payload: { packageId, display_name: "Remote" },
+      payload: { packageId, integration_name: "Remote" },
     });
 
     it("keeps one unread notice per package, a second package having its own", async () => {
@@ -138,9 +138,10 @@ describe("integration tool policy constraints", () => {
         code: "23505",
         name: "uq_notifications_tools_review_unread",
       });
-      await db
-        .insert(notifications)
-        .values({ ...review(), payload: { packageId: "@testorg/other", display_name: "Other" } });
+      await db.insert(notifications).values({
+        ...review(),
+        payload: { packageId: "@testorg/other", integration_name: "Other" },
+      });
     });
   });
 });

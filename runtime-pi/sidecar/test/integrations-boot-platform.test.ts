@@ -200,7 +200,6 @@ describe("bootIntegrations — platform endpoint tools-observed report", () => {
         runToken: "run-token",
         callReporter: noCallReporter,
         fetchFn,
-        retryDelayMs: () => 0,
       });
       // The boot awaited the report: it has landed.
       expect(reports).toHaveLength(1);

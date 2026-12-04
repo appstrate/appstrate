@@ -2,8 +2,8 @@
 
 /**
  * Connection requests: a space governor asks members to connect an integration auth, with a scope
- * set as the expected permissions. Whether a recipient answered is derived from their connections
- * at read time (`services/connection-requests.ts`), never stored; only a decline is.
+ * set as the expected permissions. A recipient's answer is stored: `declined_at` or `fulfilled_at`
+ * (`services/connection-requests.ts`).
  */
 
 import { pgTable, text, uuid, timestamp, index, foreignKey, primaryKey } from "drizzle-orm/pg-core";
@@ -61,6 +61,8 @@ export const connectionRequestRecipients = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     declinedAt: timestamp("declined_at", { withTimezone: true }),
+    // Set when one of the recipient's connections covered the request, even after a decline.
+    fulfilledAt: timestamp("fulfilled_at", { withTimezone: true }),
   },
   (table) => [
     primaryKey({ columns: [table.requestId, table.userId] }),

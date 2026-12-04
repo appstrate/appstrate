@@ -163,7 +163,6 @@
     "@earendil-works/pi-schema": "1.7.0",
     "@earendil-works/pi-telemetry": "1.7.0",
     "@earendil-works/pi-tui": "1.7.0",
-    "dompurify": "3.5.1",
     "cross-spawn": "7.1.2"
   }
 }

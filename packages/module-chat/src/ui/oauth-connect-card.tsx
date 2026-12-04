@@ -38,6 +38,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAui, useAuiState } from "@assistant-ui/react";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
 import { CheckIcon } from "lucide-react";
+import type { AppstrateResumeMetadata } from "@appstrate/core/chat-turn-metadata";
 import { encodePackageIdPath } from "@appstrate/core/naming";
 import { realtimeRunsUrl } from "@appstrate/core/realtime-url";
 // The correlation rule and the origin check in front of it come from core, not
@@ -57,13 +58,12 @@ import { orgSpaceFromHeaders, requestInSpace } from "./run-events.ts";
 import {
   claimResume,
   connectedSince,
-  encodeResume,
   isOfferExpired,
   offerTaken,
   resumeInstruction,
+  resumeMessage,
   type CompletionDetail,
   type OfferConnection,
-  type ResumeMeta,
 } from "./auth-offer.ts";
 import { createConnectWaiter, routeCompletion } from "./connect-waiter.ts";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
@@ -198,7 +198,7 @@ export function OAuthConnectCard({
       ).json(),
     enabled: !!packageId && readsIntegration && !!transport && !!orgId && !!spaceId,
   });
-  const meta = useMemo<ResumeMeta | null>(() => {
+  const meta = useMemo<AppstrateResumeMetadata | null>(() => {
     const read = integration.data;
     if (!packageId || !read) return null;
     return { packageId, name: read.display_name, icon: read.icon ?? undefined };
@@ -259,20 +259,16 @@ export function OAuthConnectCard({
       // card from the same tool call): a second append would fork the conversation into two
       // concurrent turns.
       if (!claimResume({ packageId, toolCallId })) return;
-      aui.thread().append({
-        content: [
-          {
-            type: "text",
-            // The marker + encoded meta make the UI render this turn as a
-            // discreet connected chip (see thread.tsx UserMessage) rather than a
-            // raw user bubble; the human sentence is what the model acts on.
-            text: encodeResume(
-              meta ?? { packageId: packageId ?? "" },
-              resumeInstruction(label, runStarted),
-            ),
-          },
-        ],
-      });
+      // The typed resume metadata makes the thread draw this turn as a discreet connected line
+      // rather than a raw user bubble; the instruction is what the model acts on.
+      aui
+        .thread()
+        .append(
+          resumeMessage(
+            meta ?? (packageId ? { packageId } : {}),
+            resumeInstruction(label, runStarted),
+          ),
+        );
     },
     [aui, label, meta, packageId, runStarted, t, toolCallId],
   );

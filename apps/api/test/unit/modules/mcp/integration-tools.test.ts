@@ -1263,6 +1263,49 @@ describe("call_integration_tool — an api_call's presentation", () => {
   });
 });
 
+describe("search — the subject icon of an integration", () => {
+  const subjectsFor = async (icon: string) => {
+    const dispatch: Dispatch = async () => {
+      const listing = (await listingOf([apiCallTool()])().json()) as {
+        integrations: Record<string, unknown>[];
+      };
+      return Response.json({
+        ...listing,
+        integrations: listing.integrations.map((entry) => ({ ...entry, icon })),
+      });
+    };
+    const found = await searchIntegrationTools(
+      [{ id: "spc_1" }] as McpSpace[],
+      () => ({
+        origin: "https://test.local",
+        authHeaders: new Headers(),
+        dispatch,
+        observe: () => {},
+        runs: false,
+      }),
+      { tokens: [], limit: 10, cachedOnly: true },
+      undefined,
+    );
+    if ("refused" in found) throw new Error("refused");
+    return found.subjects;
+  };
+
+  it("forwards a token a surface draws from its own bundle", async () => {
+    expect(await subjectsFor("logos:gmail")).toEqual([
+      expect.objectContaining({ id: INTEGRATION, icon: "logos:gmail" }),
+    ]);
+  });
+
+  it("forwards no token for an image URL, which travels as `icons` only", async () => {
+    const [subject] = await subjectsFor("https://example.test/a.svg");
+    expect(subject).not.toHaveProperty("icon");
+    expect(subject?.icons).toEqual([{ src: "https://example.test/a.svg" }]);
+    const [plain] = await subjectsFor("http://example.test/a.svg");
+    expect(plain).not.toHaveProperty("icon");
+    expect(plain).not.toHaveProperty("icons");
+  });
+});
+
 describe("typed tools of a remote MCP integration", () => {
   const REMOTE = "@acme/docs";
   const inputSchema = {

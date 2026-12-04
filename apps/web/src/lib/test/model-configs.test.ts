@@ -226,7 +226,7 @@ describe("the request bodies", () => {
         baseUrl: "https://ignored",
         providedBy: "members",
       }),
-    ).toEqual({ provider_id: "anthropic", provided_by: "members" });
+    ).toEqual({ providerId: "anthropic", provided_by: "members" });
   });
 
   it("creates a gateway with its endpoint and its label, trimmed", () => {
@@ -238,7 +238,7 @@ describe("the request bodies", () => {
         providedBy: "organization",
       }),
     ).toEqual({
-      provider_id: "openai-compatible",
+      providerId: "openai-compatible",
       label: "Ollama",
       base_url: "http://localhost:11434",
       provided_by: "organization",
@@ -527,20 +527,26 @@ describe("servingPlaces", () => {
   const key = (id: string, over: Partial<Parameters<typeof connectionFixture>[0]> = {}) =>
     connectionFixture({ id, ...over });
 
-  it("numbers the connections in service in the server's order", () => {
-    expect([...servingPlaces([key("a"), key("b"), key("c")])]).toEqual([
+  it("shows the server's rank of each connection in service", () => {
+    expect([
+      ...servingPlaces([
+        key("a", { serving_rank: 1 }),
+        key("b", { serving_rank: 2 }),
+        key("c", { serving_rank: 3 }),
+      ]),
+    ]).toEqual([
       ["a", 1],
       ["b", 2],
       ["c", 3],
     ]);
   });
 
-  it("gives no place to a suspended or dead connection, and closes the gap", () => {
+  it("gives no place to a connection with no serving rank", () => {
     const places = servingPlaces([
-      key("a", { suspended: true }),
-      key("b"),
-      key("c", { needs_reconnection: true }),
-      key("d"),
+      key("a", { serving_rank: null }),
+      key("b", { serving_rank: 1 }),
+      key("c", { serving_rank: null }),
+      key("d", { serving_rank: 2 }),
     ]);
     expect([...places]).toEqual([
       ["b", 1],
@@ -549,12 +555,13 @@ describe("servingPlaces", () => {
   });
 
   it("numbers nothing where a single connection is in service", () => {
-    expect(servingPlaces([key("a"), key("b", { suspended: true })]).size).toBe(0);
+    expect(servingPlaces([key("a"), key("b", { serving_rank: null })]).size).toBe(0);
   });
 
   it("orders each member's own connections apart", () => {
-    const of = (id: string, owner: string) => key(id, { owner_type: "user", owner_id: owner });
-    const places = servingPlaces([of("a1", "u1"), of("b1", "u2"), of("a2", "u1")]);
+    const of = (id: string, owner: string, rank: number) =>
+      key(id, { owner_type: "user", owner_id: owner, serving_rank: rank });
+    const places = servingPlaces([of("a1", "u1", 1), of("b1", "u2", 1), of("a2", "u1", 2)]);
     expect([...places]).toEqual([
       ["a1", 1],
       ["a2", 2],

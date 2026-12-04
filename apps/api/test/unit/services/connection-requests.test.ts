@@ -3,6 +3,7 @@
 import { describe, it, expect } from "bun:test";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import {
+  coversRequest,
   missingScopesOfRequest,
   recipientStatus,
 } from "../../../src/services/connection-requests.ts";
@@ -43,22 +44,15 @@ const manifest = {
   },
 } as unknown as IntegrationManifest;
 
-const status = (
-  overrides: Partial<Omit<Parameters<typeof recipientStatus>[0], "connections">> & {
-    connections?: { scopesGranted: string[]; needsReconnection?: boolean }[];
-  },
+const covering = (
+  connections: { scopesGranted: string[]; needsReconnection?: boolean }[],
+  m: IntegrationManifest | null = manifest,
 ) =>
-  recipientStatus({
-    declinedAt: null,
-    canConnect: true,
-    manifest,
+  coversRequest({
+    manifest: m,
     authKey: "google",
     setScopes: ["write"],
-    ...overrides,
-    connections: (overrides.connections ?? []).map((c) => ({
-      needsReconnection: false,
-      ...c,
-    })),
+    connections: connections.map((c) => ({ needsReconnection: false, ...c })),
   });
 
 describe("missingScopesOfRequest", () => {
@@ -87,59 +81,38 @@ describe("missingScopesOfRequest", () => {
   });
 });
 
-describe("recipientStatus", () => {
-  const covering = { scopesGranted: ["read", "write"] };
-  const declinedAt = new Date();
-  const cases: [string, Parameters<typeof status>[0], ReturnType<typeof status>][] = [
-    ["unavailable once the recipient can no longer connect", { canConnect: false }, "unavailable"],
-    ["declined over the lost right", { canConnect: false, declinedAt }, "declined"],
-    [
-      "fulfilled by a covering connection over the lost right",
-      { canConnect: false, connections: [covering] },
-      "fulfilled",
-    ],
-    ["pending with no connection", {}, "pending"],
-    [
-      "fulfilled by one of several connections covering the request",
-      { connections: [{ scopesGranted: ["read"] }, covering] },
-      "fulfilled",
-    ],
-    [
-      "pending when every connection covers less",
-      { connections: [{ scopesGranted: ["read"] }] },
-      "pending",
-    ],
-    [
-      "pending when the covering connection needs reconnection",
-      { connections: [{ ...covering, needsReconnection: true }] },
-      "pending",
-    ],
-    ["declined when no connection covers the request", { declinedAt }, "declined"],
-    [
-      "declined when the connection covers less",
-      { declinedAt, connections: [{ scopesGranted: ["read"] }] },
-      "declined",
-    ],
-    [
-      "fulfilled by a covering connection whatever the decline says",
-      { declinedAt, connections: [covering] },
-      "fulfilled",
-    ],
-    [
-      "pending with no manifest to judge against",
-      { manifest: null, connections: [covering] },
-      "pending",
-    ],
-    [
-      "declined with no manifest when they declined",
-      { manifest: null, connections: [covering], declinedAt },
-      "declined",
-    ],
-  ];
+describe("coversRequest", () => {
+  const full = { scopesGranted: ["read", "write"] };
 
-  it("derives the status of each case", () => {
-    for (const [name, input, expected] of cases) {
-      expect({ name, status: status(input) }).toEqual({ name, status: expected });
-    }
+  it("is covered when one of several connections holds the scopes", () => {
+    expect(
+      covering([{ scopesGranted: ["read"] }, { ...full, needsReconnection: true }, full]),
+    ).toBe(true);
+  });
+
+  it("is not covered when every connection holds less", () => {
+    expect(covering([{ scopesGranted: ["read"] }, { scopesGranted: ["write"] }])).toBe(false);
+    expect(covering([])).toBe(false);
+  });
+
+  it("is not covered when the covering connection needs reconnection", () => {
+    expect(covering([{ ...full, needsReconnection: true }])).toBe(false);
+  });
+
+  it("is not covered without a manifest to judge against", () => {
+    expect(covering([full], null)).toBe(false);
+  });
+});
+
+describe("recipientStatus", () => {
+  const at = new Date();
+  const status = (fulfilledAt: Date | null, declinedAt: Date | null, canConnect: boolean) =>
+    recipientStatus({ fulfilledAt, declinedAt, canConnect });
+
+  it("reads the stored answer: fulfilled over declined over unavailable over pending", () => {
+    expect(status(null, null, true)).toBe("pending");
+    expect(status(null, null, false)).toBe("unavailable");
+    expect(status(null, at, false)).toBe("declined");
+    expect(status(at, at, false)).toBe("fulfilled");
   });
 });

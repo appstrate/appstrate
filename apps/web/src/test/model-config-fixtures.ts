@@ -16,7 +16,7 @@ export function providerEntryFixture(
 ): ProviderRegistryEntry {
   return {
     providerId,
-    config_provider_id: "anthropic",
+    configProviderId: "anthropic",
     displayName,
     iconUrl: "anthropic",
     description: null,
@@ -35,14 +35,14 @@ export function providerEntryFixture(
 export function modelConfigFixture(overrides: Partial<ModelConfigInfo> = {}): ModelConfigInfo {
   return {
     id: "cfg_1",
-    provider_id: "anthropic",
+    providerId: "anthropic",
     provider_name: "Anthropic",
     label: "Anthropic",
     base_url: null,
     provided_by: "organization",
     accepts: [
-      { provider_id: "anthropic", display_name: "Anthropic", auth_mode: "api_key" },
-      { provider_id: "claude-code", display_name: "Claude Code", auth_mode: "oauth2" },
+      { providerId: "anthropic", displayName: "Anthropic", authMode: "api_key" },
+      { providerId: "claude-code", displayName: "Claude Code", authMode: "oauth2" },
     ],
     org_connection: "active",
     personal_connection_count: 0,
@@ -74,7 +74,10 @@ export function connectionFixture(
     created_by: null,
     allowed_actions: ["edit", "delete", "test"],
     config_id: "cfg_1",
+    serving_rank: 1,
     suspended: false,
+    suspended_at: null,
+    suspended_by: null,
     serves_model_ids: [],
     needs_reconnection: false,
     createdAt: CREATED,

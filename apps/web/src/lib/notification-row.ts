@@ -97,7 +97,7 @@ export function notificationRow(
       : null;
     return {
       title: t("notifications.integrationToolsReview", {
-        name: review?.display_name ?? review?.packageId ?? "",
+        name: review?.integration_name ?? review?.packageId ?? "",
       }),
       status: null,
       message: null,

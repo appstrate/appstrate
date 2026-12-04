@@ -25,6 +25,7 @@ import { z } from "zod";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { AppstrateRequestExtra, AppstrateToolDefinition } from "@appstrate/mcp-transport";
 import { renderFieldPath } from "@appstrate/core/api-errors";
+import { parseIcon } from "@appstrate/core/appearance";
 import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type { DispatchContext } from "./api-call-batch.ts";
 import { INTEGRATION_TOOLS_PATH } from "./catalog.ts";
@@ -467,12 +468,16 @@ function integrationSubject(
   id: string,
 ): PresentationSubject {
   const identity = identities.find((entry) => entry.integration_package_id === id);
-  const icons = manifestIcons(identity?.icon);
+  const icon = identity?.icon;
+  const icons = manifestIcons(icon);
+  const parsed = parseIcon(icon);
   return {
     kind: "integration",
     id,
     ...(identity && { display_name: identity.display_name }),
     ...(icons ? { icons } : {}),
+    // Only a token a surface draws from its own bundle; an image URL travels as `icons`.
+    ...(parsed && parsed.kind !== "url" ? { icon } : {}),
   };
 }
 

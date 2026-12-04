@@ -70,6 +70,9 @@ function clientRow(
     client_ref: `${level}_a`,
     source: level,
     client_id: `${level}_a.apps.example.com`,
+    client_id_fingerprint: null,
+    last_refresh_error: null,
+    last_refresh_error_at: null,
     auto_provisioned: autoProvisioned,
     has_client_secret: true,
     token_endpoint_auth_method: null,
@@ -92,8 +95,8 @@ function clientRow(
   };
 }
 
-const ADOPTED = { system_client_ref: "sys_a", client_id: "sys_9f2c" };
-const UNAVAILABLE = { system_client_ref: "sys_a", client_id: "", available: false };
+const ADOPTED = { system_client_ref: "sys_a", client_id: null, client_id_fingerprint: "sys_9f2c" };
+const UNAVAILABLE = { system_client_ref: "sys_a", client_id: null, available: false };
 
 describe("an OAuth client's level", () => {
   it("names the tier, and an auto-provisioned client apart at any tier", () => {
@@ -280,5 +283,44 @@ describe("the default-in and connections columns", () => {
     await i18n.changeLanguage("fr");
     const row = { ...clientRow("space"), connectionCount: 1 };
     expect(render(<>{clientColumnCell("connections")(row)}</>)).toContain("1 dans cet espace");
+  });
+});
+
+describe("an OAuth client whose last refresh the provider refused", () => {
+  const REFUSED = {
+    last_refresh_error: "invalid_client",
+    last_refresh_error_at: "2026-03-04T12:00:00Z",
+  };
+
+  it("shows a warning naming the code", async () => {
+    await i18n.changeLanguage("fr");
+    const html = renderToStaticMarkup(<>{clientCell()(clientRow("space", false, REFUSED))}</>);
+    expect(html).toContain("oauth-client-refresh-error-space_a");
+    expect(html).toContain(
+      i18n.t("integration.clients.refreshError", { ns: "settings", code: "invalid_client" }),
+    );
+  });
+
+  it("words the hint with the code and the date, in each language", async () => {
+    for (const [lang, date] of [
+      ["fr", "04/03/2026"],
+      ["en", "03/04/2026"],
+    ] as const) {
+      await i18n.changeLanguage(lang);
+      const hint = i18n.t("integration.clients.refreshErrorHint", {
+        ns: "settings",
+        code: "invalid_client",
+        date,
+      });
+      expect(hint).toContain("invalid_client");
+      expect(hint).toContain(date);
+    }
+  });
+
+  it("CONTROL: a client with no recorded refusal shows no warning", async () => {
+    await i18n.changeLanguage("fr");
+    expect(renderToStaticMarkup(<>{clientCell()(clientRow("space"))}</>)).not.toContain(
+      "oauth-client-refresh-error",
+    );
   });
 });

@@ -66,7 +66,7 @@ export const modelConfigsPaths = {
       tags: ["Models"],
       summary: "Create a model configuration",
       description:
-        "Create a configuration. `provider_id` is normalised to its family's representative provider (`claude-code` → `anthropic`). An organization may hold several configurations of one family or endpoint, for instance one provided by the organization and one by its members; a label left out is the provider's, numbered when another configuration already carries it. **Permission:** `models:write`.",
+        "Create a configuration. `providerId` is normalised to its family's representative provider (`claude-code` → `anthropic`). An organization may hold several configurations of one family or endpoint, for instance one provided by the organization and one by its members; a label left out is the provider's, numbered when another configuration already carries it. **Permission:** `models:write`.",
       parameters: [{ $ref: "#/components/parameters/XOrgId" }],
       requestBody: {
         required: true,
@@ -74,9 +74,9 @@ export const modelConfigsPaths = {
           "application/json": {
             schema: {
               type: "object",
-              required: ["provider_id"],
+              required: ["providerId"],
               properties: {
-                provider_id: {
+                providerId: {
                   type: "string",
                   minLength: 1,
                   description:

@@ -774,7 +774,7 @@ describe("authorization server chosen per connection (AFPS §7.3)", () => {
       { clientRef: client!.id, oauthResource: null },
     );
     expect(refresh!.tokenEndpoint).toBe(`${otherBase}/oauth/token`);
-    expect(refresh!.clientId).toBe(client!.clientId);
+    expect(refresh!.clientId).toBe(client!.clientId!);
     expect(refresh!.tokenEndpointAuthMethod).toBe("none");
     expect(refresh).not.toHaveProperty("resource");
 

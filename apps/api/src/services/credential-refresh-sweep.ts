@@ -80,6 +80,11 @@ async function claimIntegrationConnections(limit: number, now: Date): Promise<st
   return rows.map((r) => r.id);
 }
 
+/** The causes that blame the client registration or the request it makes, never the grant. */
+function isRefusedClientCause(cause: unknown): boolean {
+  return cause === "oauth_client_rejected" || cause === "oauth_request_misconfigured";
+}
+
 /** Names each refused OAuth client once per pass: its connections all fail the same way. */
 function warnRefusedClientOnce(
   seen: Set<string>,
@@ -141,7 +146,7 @@ async function refreshIntegrationConnection(id: string, refused: Set<string>): P
     logger.info("credential_refresh_integration_refreshed", fields);
     return;
   }
-  if (outcome.status === "retry" && outcome.cause === "oauth_client_rejected") {
+  if (isRefusedClientCause(outcome.cause)) {
     warnRefusedClientOnce(refused, `integration:${integrationId}:${row.clientRef}`, {
       ...fields,
       clientRef: row.clientRef,
@@ -195,7 +200,7 @@ async function refreshModelCredential(id: string, refused: Set<string>): Promise
     if (
       err instanceof ApiError &&
       err.status === 502 &&
-      err.extensions?.cause === "oauth_client_rejected"
+      isRefusedClientCause(err.extensions?.cause)
     ) {
       const [row] = await db
         .select({ providerId: modelProviderCredentials.providerId })

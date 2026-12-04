@@ -11,7 +11,7 @@
  * JSON-response mode, so it would answer every 2025 request over SSE; the v1
  * leg answers JSON unless the request carries a progress token, and opens an
  * SSE body with a comment so Bun sends its headers at once. The SDK's leg can
- * replace it once it offers a JSON answer.
+ * replace it once it offers a JSON answer (#2563).
  *
  * Lives beside its one consumer, so `@appstrate/mcp-transport` (shipped in the
  * runtime image) never depends on the v2 server.

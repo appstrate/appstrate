@@ -15,7 +15,7 @@ const { client } = await import("../../api/client.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { invitationDeclineMutation } = await import("../use-invitations.ts");
 
-/** One decline of `tok_acme`, answered by `decline`; `steps` is what was read again, in order. */
+/** One decline of `inv_acme`, answered by `decline`; `steps` is what was read again, in order. */
 async function decline(answer: () => Promise<{ data: unknown }>) {
   const post = spyOn(client, "POST").mockImplementation(answer as never);
   const queryClient = new QueryClient();
@@ -25,7 +25,7 @@ async function decline(answer: () => Promise<{ data: unknown }>) {
   });
   const observer = new MutationObserver(queryClient, invitationDeclineMutation(queryClient));
   try {
-    const outcome = await observer.mutate("tok_acme").then(
+    const outcome = await observer.mutate("inv_acme").then(
       () => "declined" as const,
       (error: unknown) => error,
     );
@@ -36,12 +36,12 @@ async function decline(answer: () => Promise<{ data: unknown }>) {
 }
 
 describe("a decline asked from a list of invitations", () => {
-  it("declines the invitation by its token, then reads the invitations again", async () => {
+  it("declines the invitation by its id, then reads the invitations again", async () => {
     const { outcome, steps, requests } = await decline(async () => ({ data: undefined }));
 
     expect(outcome).toBe("declined");
     expect(requests).toEqual([
-      ["/api/me/invitations/{token}/decline", { params: { path: { token: "tok_acme" } } }],
+      ["/api/me/invitations/{id}/decline", { params: { path: { id: "inv_acme" } } }],
     ]);
     expect(steps).toEqual(['read ["get","/api/me/invitations"]']);
   });

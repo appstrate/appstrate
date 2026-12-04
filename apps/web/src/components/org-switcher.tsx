@@ -201,8 +201,8 @@ export function SwitcherInvitations({
     <div className="mt-1 border-t pt-1">
       <ColumnHeader label={t("switcher.invitations")} />
       <ul aria-label={t("switcher.invitations")} className="flex flex-col gap-1">
-        {shown.map(({ token, org, role, inviter_name }) => (
-          <li key={token} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-2 py-1">
+        {shown.map(({ id, org, role, inviter_name }) => (
+          <li key={id} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-2 py-1">
             <span className="flex min-w-40 flex-1 items-center gap-2.5">
               <IdentityTile {...orgTile(org)} className="size-6" />
               <span className="flex min-w-0 flex-1 flex-col">
@@ -220,10 +220,10 @@ export function SwitcherInvitations({
                 variant="ghost"
                 size="sm"
                 className="desktop-pointer:h-7 text-muted-foreground h-11 px-2.5 text-xs"
-                pending={declining === token}
+                pending={declining === id}
                 disabled={busy}
                 aria-label={t("invite.declineOrg", { ns: "settings", org: org.name })}
-                onClick={() => decline(token)}
+                onClick={() => decline(id)}
               >
                 {t("invite.decline", { ns: "settings" })}
               </PendingButton>
@@ -231,10 +231,10 @@ export function SwitcherInvitations({
                 variant="outline"
                 size="sm"
                 className="desktop-pointer:h-7 h-11 px-2.5 text-xs"
-                pending={joining === token}
+                pending={joining === id}
                 disabled={busy}
                 aria-label={t("invite.joinOrg", { ns: "settings", org: org.name })}
-                onClick={() => join(token)}
+                onClick={() => join(id)}
               >
                 {t("invite.join", { ns: "settings" })}
               </PendingButton>

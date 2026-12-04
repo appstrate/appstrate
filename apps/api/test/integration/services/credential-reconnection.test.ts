@@ -41,6 +41,7 @@ import {
   recordModelCredentialRefreshFailure,
   recordModelCredentialRejection,
 } from "../../../src/services/model-providers/credentials.ts";
+import { createConnectionNotice } from "../../../src/services/state/notifications.ts";
 import { getEnv } from "@appstrate/env";
 
 const HOUR_MS = 3_600_000;
@@ -313,7 +314,59 @@ describe("integration connection death", () => {
         integration_name: "Gmail",
         label: "Pierre Gmail",
         cause: "refresh_token_revoked",
+        connection_id: connId,
       });
+    });
+
+    it("reconnecting the connection reads its unread notice", async () => {
+      const connId = await seedConnection();
+      await markIntegrationConnectionNeedsReconnection(connId, "refresh_token_revoked");
+      await until(async () => (await bellRows()).length === 1);
+      expect((await bellRows())[0]!.readAt).toBeNull();
+      const [row] = await db
+        .select({ accountId: integrationConnections.accountId })
+        .from(integrationConnections)
+        .where(eq(integrationConnections.id, connId));
+
+      await saveIntegrationConnection(
+        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        {
+          packageId: GMAIL_PACKAGE_ID,
+          authKey: "primary",
+          accountId: row!.accountId,
+          credentials: { access_token: "new", refresh_token: "new-rt" },
+          actor: { type: "user", id: ctx.user.id },
+          connectionId: connId,
+          clientRef: clientId,
+        },
+      );
+
+      const rows = await bellRows();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.readAt).toBeInstanceOf(Date);
+    });
+
+    it("a second death notice for the same connection is absorbed while the first is unread", async () => {
+      const connId = await seedConnection();
+      await markIntegrationConnectionNeedsReconnection(connId, "refresh_token_revoked");
+      await until(async () => (await bellRows()).length === 1);
+
+      await createConnectionNotice("credential_needs_reconnection", {
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        recipient: { type: "user", id: ctx.user.id },
+        payload: {
+          packageId: GMAIL_PACKAGE_ID,
+          integration_name: "Gmail",
+          label: "Pierre Gmail",
+          cause: "refresh_failures_exhausted",
+          connection_id: connId,
+        },
+      });
+
+      const rows = await bellRows();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.payload).toMatchObject({ cause: "refresh_token_revoked" });
     });
 
     it("lands in the space an org-level connection was connected from", async () => {

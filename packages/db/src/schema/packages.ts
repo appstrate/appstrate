@@ -118,6 +118,11 @@ export const spacePackages = pgTable(
     index("idx_space_packages_package_id").on(table.packageId),
     // Referencing-side index for the `user` SET NULL action.
     index("idx_space_packages_shared_by").on(table.sharedBy),
+    // A map auth key → client id: an object whose values are all strings.
+    check(
+      "space_packages_oauth_client_defaults_shape",
+      sql`jsonb_typeof(${table.oauthClientDefaults}) = 'object' AND NOT jsonb_path_exists(${table.oauthClientDefaults}, '$.* ? (@.type() <> "string")')`,
+    ),
   ],
 );
 

@@ -6,6 +6,7 @@
  * for that package: an override replaces the version for the WHOLE tree, so a stale one
  * silently runs workspaces below their declared floor. The override's floor (`4.6.5` for
  * `^4.6.5` / `~4.6.5`) must satisfy each range.
+ * `npm:<name>@<version>` is checked on its version; `github:` and `file:` have no floor and are skipped.
  */
 
 import { readFileSync } from "node:fs";
@@ -39,10 +40,12 @@ export function checkOverrides(
 ): string[] {
   const problems: string[] = [];
   for (const [name, value] of Object.entries(overrides)) {
-    const floor = overrideFloor(value);
+    if (/^(github|file):/i.test(value.trim())) continue;
+    const floor = overrideFloor(value.trim().replace(/^npm:.*@/, ""));
     if (floor === null) {
       problems.push(
-        `overrides.${name} = \`${value}\` — use \`x.y.z\`, \`^x.y.z\` or \`~x.y.z\` so it can be checked.`,
+        `overrides.${name} = \`${value}\` — unrecognised form; use \`x.y.z\`, \`^x.y.z\`, \`~x.y.z\`, ` +
+          `\`npm:<name>@<version>\`, \`github:…\` or \`file:…\` so it can be checked.`,
       );
       continue;
     }

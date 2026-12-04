@@ -254,7 +254,11 @@ async function doRefresh(credentialId: string, expectedOrgId?: string): Promise<
           oauthError: err.oauthError,
           error: err.message,
         });
-        throw notRefreshed(credentialId, "oauth_client_rejected", err);
+        throw notRefreshed(
+          credentialId,
+          err.kind === "client_rejected" ? "oauth_client_rejected" : "oauth_request_misconfigured",
+          err,
+        );
       case "transient": {
         // The streak flags the credential only once its token expired past the grace window.
         const env = getEnv();

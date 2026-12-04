@@ -50,11 +50,11 @@ const CONFIGS = "/api/model-configs";
 
 interface ConfigInfo {
   id: string;
-  provider_id: string;
+  providerId: string;
   label: string;
   base_url: string | null;
   provided_by: "organization" | "members";
-  accepts: { provider_id: string; auth_mode: string }[];
+  accepts: { providerId: string; authMode: string }[];
   org_connection: "active" | "needs_reconnection" | "none";
   own_connection: "active" | "needs_reconnection" | "none";
   personal_connection_count: number | null;
@@ -97,7 +97,7 @@ async function list(as: TestContext = owner): Promise<ConfigInfo[]> {
 }
 
 const gateway = (base_url: string, extra: Record<string, unknown> = {}) =>
-  create({ provider_id: "openai-compatible", base_url, ...extra });
+  create({ providerId: "openai-compatible", base_url, ...extra });
 
 /** An API key of the owner carrying exactly `scopes`, as request headers. */
 async function keyWith(scopes: string[]): Promise<Record<string, string>> {
@@ -112,9 +112,9 @@ async function keyWith(scopes: string[]): Promise<Record<string, string>> {
 
 describe("POST /api/model-configs", () => {
   it("creates a family configuration, filed under the family's provider", async () => {
-    const config = await create({ provider_id: "openai" });
+    const config = await create({ providerId: "openai" });
     expect(config).toMatchObject({
-      provider_id: "openai",
+      providerId: "openai",
       base_url: null,
       provided_by: "organization",
       org_connection: "none",
@@ -123,7 +123,7 @@ describe("POST /api/model-configs", () => {
       model_count: 0,
     });
     // Its accepted connection providers include the family's subscription wrapper.
-    expect(config.accepts.map((a) => a.provider_id)).toEqual(
+    expect(config.accepts.map((a) => a.providerId)).toEqual(
       expect.arrayContaining(["openai", "test-oauth"]),
     );
   });
@@ -134,7 +134,7 @@ describe("POST /api/model-configs", () => {
       provided_by: "members",
     });
     expect(config).toMatchObject({
-      provider_id: "openai-compatible",
+      providerId: "openai-compatible",
       base_url: "https://gateway.example.test/v1",
       label: "Our gateway",
       provided_by: "members",
@@ -142,8 +142,8 @@ describe("POST /api/model-configs", () => {
   });
 
   it("holds several configurations of a family or endpoint, numbering the derived label", async () => {
-    const first = await create({ provider_id: "anthropic" });
-    const second = await create({ provider_id: "anthropic", provided_by: "members" });
+    const first = await create({ providerId: "anthropic" });
+    const second = await create({ providerId: "anthropic", provided_by: "members" });
     expect([first.label, second.label]).toEqual(["Anthropic", "Anthropic 2"]);
     expect(second.provided_by).toBe("members");
 
@@ -154,23 +154,23 @@ describe("POST /api/model-configs", () => {
 
   it("refuses a gateway without base_url, a family with one, an unknown provider and a non-http endpoint", async () => {
     await expectInvalidParam(
-      await send("POST", CONFIGS, { provider_id: "openai-compatible" }),
+      await send("POST", CONFIGS, { providerId: "openai-compatible" }),
       "base_url",
     );
     await expectInvalidParam(
       await send("POST", CONFIGS, {
-        provider_id: "openai",
+        providerId: "openai",
         base_url: "https://elsewhere.example.test/v1",
       }),
       "base_url",
     );
     await expectInvalidParam(
-      await send("POST", CONFIGS, { provider_id: "@nope/provider" }),
-      "provider_id",
+      await send("POST", CONFIGS, { providerId: "@nope/provider" }),
+      "providerId",
     );
     await expectRejectedField(
       await send("POST", CONFIGS, {
-        provider_id: "openai-compatible",
+        providerId: "openai-compatible",
         base_url: "ftp://gateway.example.test",
       }),
       "base_url",
@@ -180,15 +180,15 @@ describe("POST /api/model-configs", () => {
 
   it("refuses an unknown field", async () => {
     await expectRejectedField(
-      await send("POST", CONFIGS, { provider_id: "openai", providerId: "openai" }),
-      "providerId",
+      await send("POST", CONFIGS, { providerId: "openai", provider_id: "openai" }),
+      "provider_id",
     );
   });
 });
 
 describe("GET /api/model-configs", () => {
   it("states the organization connection, the personal count and the model count", async () => {
-    const config = await create({ provider_id: "openai" });
+    const config = await create({ providerId: "openai" });
     await seedOrgModelProviderKey({
       orgId: owner.orgId,
       providerId: "openai",
@@ -229,8 +229,8 @@ describe("GET /api/model-configs", () => {
 
   it("counts the agents pinned on its models and the enabled schedules they serve", async () => {
     const [a, b] = [
-      await create({ provider_id: "openai" }),
-      await create({ provider_id: "anthropic" }),
+      await create({ providerId: "openai" }),
+      await create({ providerId: "anthropic" }),
     ];
     const modelA = await seedOrgModel({ orgId: owner.orgId, configId: a.id, modelId: "gpt-5.5" });
     const modelB = await seedOrgModel({ orgId: owner.orgId, configId: b.id });
@@ -272,7 +272,7 @@ describe("GET /api/model-configs", () => {
   });
 
   it("counts a schedule only where its agent is active, and never another organization's", async () => {
-    const a = await create({ provider_id: "openai" });
+    const a = await create({ providerId: "openai" });
     const modelA = await seedOrgModel({ orgId: owner.orgId, configId: a.id, modelId: "gpt-5.5" });
     const schedule = (orgId: string, spaceId: string, packageId: string, userId: string) =>
       seedSchedule({ orgId, spaceId, packageId, userId, modelIdOverride: modelA.id });
@@ -305,8 +305,8 @@ describe("GET /api/model-configs", () => {
 
   it("counts the schedules falling back to the organization default on its configuration", async () => {
     const [a, b] = [
-      await create({ provider_id: "openai" }),
-      await create({ provider_id: "anthropic" }),
+      await create({ providerId: "openai" }),
+      await create({ providerId: "anthropic" }),
     ];
     const modelA = await seedOrgModel({ orgId: owner.orgId, configId: a.id, modelId: "gpt-5.5" });
     const modelB = await seedOrgModel({ orgId: owner.orgId, configId: b.id });
@@ -337,7 +337,7 @@ describe("GET /api/model-configs", () => {
   });
 
   it("lists only the caller's organization", async () => {
-    await create({ provider_id: "openai" });
+    await create({ providerId: "openai" });
     const other = await createTestContext({ orgSlug: "configs-other" });
     expect(await list(other)).toEqual([]);
   });
@@ -361,14 +361,14 @@ describe("PATCH /api/model-configs/:id", () => {
   });
 
   it("refuses an endpoint on a family configuration, and an unknown configuration as absent", async () => {
-    const config = await create({ provider_id: "openai" });
+    const config = await create({ providerId: "openai" });
     await expectInvalidParam(
       await send("PATCH", `${CONFIGS}/${config.id}`, { base_url: "https://x.example.test" }),
       "base_url",
     );
 
     const foreign = await createTestContext({ orgSlug: "configs-foreign" });
-    const theirs = await create({ provider_id: "openai" }, foreign);
+    const theirs = await create({ providerId: "openai" }, foreign);
     expect((await send("PATCH", `${CONFIGS}/${theirs.id}`, { label: "Mine" })).status).toBe(404);
     expect((await send("PATCH", `${CONFIGS}/not-a-uuid`, { label: "Mine" })).status).toBe(404);
   });
@@ -376,7 +376,7 @@ describe("PATCH /api/model-configs/:id", () => {
 
 describe("DELETE /api/model-configs/:id", () => {
   it("deletes the configuration with its connections and models, and clears the default", async () => {
-    const config = await create({ provider_id: "openai" });
+    const config = await create({ providerId: "openai" });
     const key = await seedOrgModelProviderKey({
       orgId: owner.orgId,
       providerId: "openai",
@@ -424,11 +424,11 @@ describe("DELETE /api/model-configs/:id", () => {
 
 describe("permissions", () => {
   it("lets a member read, and refuses them create, edit and delete", async () => {
-    const config = await create({ provider_id: "openai" });
+    const config = await create({ providerId: "openai" });
     const member = await memberContext(owner, "member");
 
     expect((await send("GET", CONFIGS, undefined, member)).status).toBe(200);
-    expect((await send("POST", CONFIGS, { provider_id: "anthropic" }, member)).status).toBe(403);
+    expect((await send("POST", CONFIGS, { providerId: "anthropic" }, member)).status).toBe(403);
     expect((await send("PATCH", `${CONFIGS}/${config.id}`, { label: "x" }, member)).status).toBe(
       403,
     );
@@ -438,7 +438,7 @@ describe("permissions", () => {
 
   it("lets an admin create, edit and delete", async () => {
     const admin = await memberContext(owner, "admin");
-    const config = await create({ provider_id: "anthropic" }, admin);
+    const config = await create({ providerId: "anthropic" }, admin);
     expect(
       (await send("PATCH", `${CONFIGS}/${config.id}`, { label: "Claude" }, admin)).status,
     ).toBe(200);
@@ -477,7 +477,7 @@ describe("PATCH /api/model-configs/:id — the endpoint is frozen by connections
   });
 
   it("refuses a blank label and an empty patch with 400", async () => {
-    const config = await create({ provider_id: "openai" });
+    const config = await create({ providerId: "openai" });
     await expectRejectedField(
       await send("PATCH", `${CONFIGS}/${config.id}`, { label: "   " }),
       "label",
@@ -493,7 +493,7 @@ describe("DELETE /api/model-configs/:id — API key scopes", () => {
     (await db.select().from(modelConfigs).where(eq(modelConfigs.orgId, owner.orgId))).length;
 
   it("needs models:delete and model-provider-credentials:delete", async () => {
-    const config = await create({ provider_id: "openai" });
+    const config = await create({ providerId: "openai" });
     await seedOrgModelProviderKey({
       orgId: owner.orgId,
       providerId: "openai",
@@ -524,20 +524,20 @@ describe("POST /api/model-configs — the family's provider", () => {
   afterAll(() => seedTestModelProviders());
 
   it("files a wrapper's configuration under its family's provider", async () => {
-    const wrapped = await create({ provider_id: "test-oauth" });
-    expect(wrapped.provider_id).toBe("openai");
+    const wrapped = await create({ providerId: "test-oauth" });
+    expect(wrapped.providerId).toBe("openai");
   });
 
   it("keeps a wrapper's own id when its family is no registered provider", async () => {
-    const config = await create({ provider_id: TEST_FAMILYLESS_PROVIDER.providerId });
-    expect(config.provider_id).toBe(TEST_FAMILYLESS_PROVIDER.providerId);
-    expect(config.accepts.map((a) => a.provider_id)).toEqual([TEST_FAMILYLESS_PROVIDER.providerId]);
+    const config = await create({ providerId: TEST_FAMILYLESS_PROVIDER.providerId });
+    expect(config.providerId).toBe(TEST_FAMILYLESS_PROVIDER.providerId);
+    expect(config.accepts.map((a) => a.providerId)).toEqual([TEST_FAMILYLESS_PROVIDER.providerId]);
   });
 });
 
 describe("GET /api/model-configs — connection facts", () => {
   it("reports an organization connection that needs reconnection, until an active one exists", async () => {
-    const config = await create({ provider_id: "openai" });
+    const config = await create({ providerId: "openai" });
     await seedOrgModelProviderOAuth({
       orgId: owner.orgId,
       providerId: "test-oauth",
@@ -558,7 +558,7 @@ describe("GET /api/model-configs — connection facts", () => {
   });
 
   it("counts members with a personal connection, not their connections", async () => {
-    const config = await create({ provider_id: "openai" });
+    const config = await create({ providerId: "openai" });
     const alice = await memberContext(owner, "member");
     const bob = await memberContext(owner, "member");
     // Alice holds two connections (a key and a subscription), Bob one.
@@ -587,7 +587,7 @@ describe("GET /api/model-configs — connection facts", () => {
   });
 
   it("withholds the personal count from a caller without model-provider-credentials:read, API key and chat loopback bearer alike", async () => {
-    const config = await create({ provider_id: "openai" });
+    const config = await create({ providerId: "openai" });
     const member = await memberContext(owner, "member");
     await seedOrgModelProviderKey({
       orgId: owner.orgId,
@@ -628,7 +628,7 @@ describe("GET /api/model-configs — connection facts", () => {
     },
   ] as const) {
     it(`states the caller's own connection on a configuration provided by ${providedBy === "members" ? "members" : "the organization, a leftover counted all the same"}`, async () => {
-      const config = await create({ provider_id: "openai", provided_by: providedBy });
+      const config = await create({ providerId: "openai", provided_by: providedBy });
       const member = await memberContext(owner, "member");
       await seedOrgModelProviderKey({
         orgId: owner.orgId,
@@ -646,7 +646,7 @@ describe("GET /api/model-configs — connection facts", () => {
 
 describe("DELETE /api/model-configs/:id — scope of the removal", () => {
   async function configWithModel(providerId: string, modelId: string) {
-    const config = await create({ provider_id: providerId });
+    const config = await create({ providerId: providerId });
     await seedOrgModelProviderKey({ orgId: owner.orgId, providerId, configId: config.id });
     const model = await seedOrgModel({
       orgId: owner.orgId,
@@ -673,7 +673,7 @@ describe("DELETE /api/model-configs/:id — scope of the removal", () => {
 
   it("answers 404 for another organization's configuration and removes nothing", async () => {
     const foreign = await createTestContext({ orgSlug: "configs-delete-foreign" });
-    const theirs = await create({ provider_id: "openai" }, foreign);
+    const theirs = await create({ providerId: "openai" }, foreign);
     await seedOrgModelProviderKey({
       orgId: foreign.orgId,
       providerId: "openai",
@@ -701,7 +701,7 @@ describe("PATCH /api/model-configs/:id — the side", () => {
     { from: "members", to: "organization" },
   ] as const) {
     it(`refuses leaving the ${from} side while it holds connections, counting only those, then accepts once they are gone`, async () => {
-      const config = await create({ provider_id: "openai", provided_by: from });
+      const config = await create({ providerId: "openai", provided_by: from });
       const member = await memberContext(owner, "member");
       const key = await seedOrgModelProviderKey({
         orgId: owner.orgId,
@@ -729,7 +729,7 @@ describe("PATCH /api/model-configs/:id — the side", () => {
   }
 
   it("refuses turning to the members a configuration whose models back an alias, not one holding the default", async () => {
-    const config = await create({ provider_id: "openai" });
+    const config = await create({ providerId: "openai" });
     const alias = await seedOrgModel({
       orgId: owner.orgId,
       configId: config.id,

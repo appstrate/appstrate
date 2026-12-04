@@ -7,9 +7,8 @@
  *   set -a && . ./.env && set +a && \
  *     bun scripts/migration/0059-personal-space-audience.ts [--apply]
  *
- * Run after drizzle `0117` has applied and BEFORE the app starts (`pg_dump` first): the platform
- * refuses to boot until it has run (the `0059` entry of `PENDING_DATA_SCRIPTS`,
- * `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). Dry run by default (rolled back);
+ * Run after drizzle `0117` has applied and BEFORE the app starts (`pg_dump` first), before
+ * upgrading past the floor `v1.0.0-beta.74`; nothing checks it at boot. Dry run by default (rolled back);
  * `--apply` commits; a second `--apply` writes nothing. Targets `DATABASE_URL` or
  * `PGLITE_DATA_DIR`, exits 2 with neither (`lib/database-target.ts`).
  *

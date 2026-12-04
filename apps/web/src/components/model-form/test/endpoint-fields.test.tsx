@@ -33,7 +33,7 @@ const OPENAI_COMPATIBLE: ProviderRegistryEntry = {
   defaultBaseUrl: "http://localhost:11434",
   baseUrlOverridable: true,
   authMode: "api_key",
-  config_provider_id: "openai-compatible",
+  configProviderId: "openai-compatible",
   featured: false,
   live_model_search: false,
   models: [],

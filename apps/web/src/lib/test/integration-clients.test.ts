@@ -43,6 +43,9 @@ function client(
     client_ref: ref,
     source,
     client_id: `${ref}.apps.example.com`,
+    client_id_fingerprint: null,
+    last_refresh_error: null,
+    last_refresh_error_at: null,
     auto_provisioned: false,
     has_client_secret: true,
     token_endpoint_auth_method: null,
@@ -351,8 +354,10 @@ describe("clientDisplayName", () => {
 
   it("names an adopted client by the platform's reference, available or not", () => {
     const adopted = { ...client("a", "org"), system_client_ref: "gmail-platform" };
-    expect(clientDisplayName({ ...adopted, client_id: "sys_9f2c" })).toBe("gmail-platform");
-    expect(clientDisplayName({ ...adopted, client_id: "", available: false })).toBe(
+    expect(
+      clientDisplayName({ ...adopted, client_id: null, client_id_fingerprint: "sys_9f2c" }),
+    ).toBe("gmail-platform");
+    expect(clientDisplayName({ ...adopted, client_id: null, available: false })).toBe(
       "gmail-platform",
     );
   });

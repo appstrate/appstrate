@@ -241,7 +241,8 @@ describe("Me API (/api/me)", () => {
       const res = await app.request("/api/me/invitations", { headers });
       const body = (await res.json()) as {
         data: Array<{
-          token: string;
+          id: string;
+          expiresAt: string;
           org: { id: string; name: string; icon: string | null; color: string | null };
           role: string;
           inviter_name: string | null;
@@ -272,7 +273,8 @@ describe("Me API (/api/me)", () => {
       expect(status).toBe(200);
       expect(data).toEqual([
         {
-          token: inv.token,
+          id: inv.id,
+          expiresAt: expect.any(String),
           org: { id: ctx.orgId, name: "Inviting Org", icon: "emoji:🚀", color: "blue" },
           role: "admin",
           inviter_name: "Inviter Display",
@@ -306,7 +308,7 @@ describe("Me API (/api/me)", () => {
 
       const { data } = await list({ Cookie: invitee.cookie });
 
-      expect(data.map((item) => item.token)).toEqual([pending.token]);
+      expect(data.map((item) => item.id)).toEqual([pending.id]);
     });
 
     it("matches the address whatever its case", async () => {
@@ -316,7 +318,7 @@ describe("Me API (/api/me)", () => {
 
       const { data } = await list({ Cookie: invitee.cookie });
 
-      expect(data.map((item) => item.token)).toEqual([inv.token]);
+      expect(data.map((item) => item.id)).toEqual([inv.id]);
     });
 
     it("lists the newest invitation first", async () => {
@@ -331,7 +333,7 @@ describe("Me API (/api/me)", () => {
 
       const { data } = await list({ Cookie: invitee.cookie });
 
-      expect(data.map((item) => item.token)).toEqual([newer.token, older.token]);
+      expect(data.map((item) => item.id)).toEqual([newer.id, older.id]);
     });
 
     it("names no inviter once that account is gone", async () => {
@@ -343,17 +345,19 @@ describe("Me API (/api/me)", () => {
       expect(data[0]?.inviter_name).toBeNull();
     });
 
-    it("hands out the token the accept door takes, and stops listing it once accepted", async () => {
+    it("addresses an invitation by id, never listing its token, and stops listing it once accepted", async () => {
       const invitee = await createTestUser({ emailVerified: true });
       await seedInvitation({ orgId: ctx.orgId, email: invitee.email, invitedBy: ctx.user.id });
       const { data } = await list({ Cookie: invitee.cookie });
 
-      const accept = await app.request(`/invite/${data[0]!.token}/accept`, {
+      expect(data[0]).not.toHaveProperty("token");
+      const accept = await app.request(`/api/me/invitations/${data[0]!.id}/accept`, {
         method: "POST",
         headers: { Cookie: invitee.cookie },
       });
 
       expect(accept.status).toBe(200);
+      expect(((await accept.json()) as { id: string }).id).toBe(ctx.orgId);
       expect((await list({ Cookie: invitee.cookie })).data).toEqual([]);
     });
 

@@ -105,7 +105,7 @@ export function PreferencesModelsPage() {
               <PersonalConfigRow
                 key={config.id}
                 config={config}
-                provider={getProviderById(config.provider_id, registry ?? [])}
+                provider={getProviderById(config.providerId, registry ?? [])}
                 own={own}
                 canConnect={canConnect}
                 onConnect={

@@ -9,9 +9,9 @@
  * lists instead of refusing.
  */
 
-import { and, asc, count, eq } from "drizzle-orm";
+import { and, asc, count, desc, eq, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { integrationScopeSets } from "@appstrate/db/schema";
+import { connectionRequests, integrationScopeSets } from "@appstrate/db/schema";
 import {
   partitionScopesByAuthCatalog,
   type IntegrationManifest,
@@ -21,7 +21,7 @@ import { isUniqueViolation, isUuid } from "../lib/db-helpers.ts";
 import { toISORequired } from "../lib/date-helpers.ts";
 import type { OrgScope } from "../lib/scope.ts";
 import { loadManifestOrThrow } from "./integration-connections.ts";
-import { renotifyScopeSetRequests } from "./connection-requests.ts";
+import { pendingRecipientExists, renotifyScopeSetRequests } from "./connection-requests.ts";
 import { deleteConnectionRequestNotices } from "./state/notifications.ts";
 
 const SCOPE_SETS_PER_AUTH_MAX = 50;
@@ -141,37 +141,42 @@ export async function createScopeSet(
   assertScopeSetAuth(auth, authKey);
   assertScopesInAuthCatalog(auth, authKey, input.scopes);
 
-  const [existing] = await db
-    .select({ n: count() })
-    .from(integrationScopeSets)
-    .where(
-      and(
-        eq(integrationScopeSets.orgId, scope.orgId),
-        eq(integrationScopeSets.packageId, packageId),
-        eq(integrationScopeSets.authKey, authKey),
-      ),
-    );
-  if ((existing?.n ?? 0) >= SCOPE_SETS_PER_AUTH_MAX) {
-    throw conflict(
-      "scope_sets_limit",
-      `At most ${SCOPE_SETS_PER_AUTH_MAX} scope sets per integration auth`,
-    );
-  }
-
   try {
-    const [row] = await db
-      .insert(integrationScopeSets)
-      .values({
-        orgId: scope.orgId,
-        packageId,
-        authKey,
-        name: input.name,
-        description: input.description,
-        scopes: input.scopes,
-        createdBy: actorUserId,
-      })
-      .returning();
-    return toWire(row!, auth);
+    // No row lock covers a count: an advisory lock per auth keeps concurrent creates under the cap.
+    return await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`scope-sets:${scope.orgId}:${packageId}:${authKey}`})::bigint)`,
+      );
+      const [existing] = await tx
+        .select({ n: count() })
+        .from(integrationScopeSets)
+        .where(
+          and(
+            eq(integrationScopeSets.orgId, scope.orgId),
+            eq(integrationScopeSets.packageId, packageId),
+            eq(integrationScopeSets.authKey, authKey),
+          ),
+        );
+      if ((existing?.n ?? 0) >= SCOPE_SETS_PER_AUTH_MAX) {
+        throw conflict(
+          "scope_sets_limit",
+          `At most ${SCOPE_SETS_PER_AUTH_MAX} scope sets per integration auth`,
+        );
+      }
+      const [row] = await tx
+        .insert(integrationScopeSets)
+        .values({
+          orgId: scope.orgId,
+          packageId,
+          authKey,
+          name: input.name,
+          description: input.description,
+          scopes: input.scopes,
+          createdBy: actorUserId,
+        })
+        .returning();
+      return toWire(row!, auth);
+    });
   } catch (err) {
     if (isUniqueViolation(err, NAME_TAKEN_CONSTRAINT)) throw nameTaken(input.name);
     throw err;
@@ -228,19 +233,38 @@ export async function updateScopeSet(
   return { previous: toWire(row, auth), updated: toWire(updated, auth) };
 }
 
+/**
+ * Deletes a set no open request uses; refuses with a 409 listing the open requests (a recipient
+ * has neither declined nor been fulfilled). Closed requests go with the set through the FK cascade.
+ */
 export async function deleteScopeSet(
   scope: OrgScope,
   packageId: string,
   scopeSetId: string,
 ): Promise<Pick<ScopeSetWire, "auth_key" | "name" | "description" | "scopes">> {
   if (!isUuid(scopeSetId)) throw notFound("Scope set not found");
-  // The FK cascade takes the requests; their notices carry no FK, so go in the same transaction.
+  // The closed requests' notices carry no FK, so go in the same transaction.
   return db.transaction(async (tx) => {
+    // Locked: a request being created on the set waits for this check, or sees the set gone.
     const [row] = await tx
-      .delete(integrationScopeSets)
+      .select()
+      .from(integrationScopeSets)
       .where(rowFilter(scope, packageId, scopeSetId))
-      .returning();
+      .for("update");
     if (!row) throw notFound("Scope set not found");
+    const open = await tx
+      .select({ id: connectionRequests.id, spaceId: connectionRequests.spaceId })
+      .from(connectionRequests)
+      .where(and(eq(connectionRequests.scopeSetId, scopeSetId), pendingRecipientExists()))
+      .orderBy(desc(connectionRequests.createdAt), desc(connectionRequests.id));
+    if (open.length > 0) {
+      throw conflict(
+        "scope_set_in_use",
+        `Scope set '${row.name}' is used by ${open.length} open connection request(s): cancel them before deleting it`,
+        { requests: open },
+      );
+    }
+    await tx.delete(integrationScopeSets).where(rowFilter(scope, packageId, scopeSetId));
     await deleteConnectionRequestNotices(tx, scope.orgId, {
       key: "scope_set_id",
       value: scopeSetId,

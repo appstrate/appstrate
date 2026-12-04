@@ -246,7 +246,7 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
       expect(
         await resolveIntegrationClientById(clients[0]!.id, scope, REMOTE, AUTH_KEY, "none"),
       ).toEqual({
-        clientId: clients[0]!.clientId,
+        clientId: clients[0]!.clientId!,
         clientSecret: "",
         tokenEndpointAuthMethod: "none",
         issuer: as.base,
@@ -398,7 +398,7 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
       issuer: as.base,
       redirectUri: integrationCallbackUrlFor(as.base),
     });
-    expect(as.refreshedBy).toEqual([client!.clientId]);
+    expect(as.refreshedBy).toEqual([client!.clientId!]);
   });
 
   it("a legacy row (issuer NULL, shared callback) refreshes its connection and serves no new flow", async () => {

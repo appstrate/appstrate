@@ -175,7 +175,7 @@ describe("oauth2 acquired by connect.login — connect routes", () => {
         spaceId: null,
         integrationId: INTEGRATION_ID,
         authKey: "account",
-        clientId: "",
+        clientId: null,
         clientSecretEncrypted: "",
         systemClientRef: "mobile-sso-sys",
         isDefault: true,

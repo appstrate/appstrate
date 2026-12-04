@@ -21,12 +21,12 @@ import {
   createInProcessPair,
   readToolIntegration,
   TOOL_INTEGRATION_META_KEY,
-  McpError,
   wrapClient,
   type AppstrateRequestExtra,
   type AppstrateToolDefinition,
 } from "@appstrate/mcp-transport";
 import { McpHost, normaliseNamespace } from "../mcp-host.ts";
+import { McpError } from "@modelcontextprotocol/sdk/types.js";
 import { BlobStore } from "../blob-store.ts";
 import { TokenBudget } from "../token-budget.ts";
 import type { ToolOutputBudgetDeps } from "../tool-output-spill.ts";

@@ -961,7 +961,8 @@ function describeIds(raw: unknown): { list?: string[] } | { refusal: Refusal } {
 /**
  * The answer of a `describe` given `ids`: one item per id, in order, each with its `id` and what
  * a lone describe of it returns (every describe answer is a `jsonResult`, so its
- * `structuredContent`), a refused one marked `isError: true`. A `usage` shared by every described
+ * `structuredContent`; a refused one carries the `kind` (`tool_refusal` or `route_refusal`) that
+ * `jsonResult` stamps on every refusal). A `usage` shared by every described
  * item (the integration tools': long, the same for every tool of one kind) is given once, at the
  * top. The call is an error only when no item could be described.
  */
@@ -973,9 +974,8 @@ function batchDescribeResult(
   const items: Record<string, unknown>[] = results.map((result, index) => ({
     id: ids[index],
     ...asRecord(result.structuredContent),
-    ...(result.isError ? { isError: true } : {}),
   }));
-  const described = items.filter((item) => item.isError !== true);
+  const described = items.filter((_, index) => !results[index]!.isError);
   const [first] = described;
   const usage =
     described.length > 1 &&
@@ -1052,7 +1052,7 @@ function buildDescribeTool(
           description:
             `Several items of the same \`kind\`, at most ${MAX_DESCRIBE_IDS}: the answer lists ` +
             "each under `items`, in this order, each with its `id`; an item that cannot be " +
-            "described carries `isError: true` and its refusal, and does not fail the others. " +
+            "described is its refusal, with `kind` `tool_refusal` or `route_refusal`, and does not fail the others. " +
             "A `usage` every described integration tool shares is given once, at the top.",
         },
       },
