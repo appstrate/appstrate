@@ -37,7 +37,7 @@ import { RemoveFromSpaceConfirm } from "../remove-from-space-confirm";
 import { isOwnedSource } from "./owned-source";
 import { usePackageFork } from "./use-package-fork";
 import { MoveHomeSpaceDialog } from "./move-home-space-dialog";
-import { SharePackageDialog, SHARE_PARAM } from "./share-package-dialog";
+import { PackageAudienceDialog, SHARE_PARAM } from "../package-audience/audience-dialog";
 import { useCatalogueEntry } from "./catalogue-link";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
 import {
@@ -337,12 +337,9 @@ export function usePackageActions({
         />
       )}
       {share.value === packageId && canShare && (
-        <SharePackageDialog
+        <PackageAudienceDialog
+          item={{ id: packageId, name: displayName }}
           onClose={share.close}
-          packageId={packageId}
-          type={type}
-          homeSpaceId={detail?.home_space_id}
-          canPublish={canWrite}
           onMoveHome={() => {
             share.close();
             setMovingHome(true);

@@ -14,16 +14,22 @@ export interface RemovalTarget {
   targetLabel: string;
 }
 
-/** Asks before taking a package out of a space: its settings there go, its schedules stop. */
+/**
+ * Asks before taking a package out of a space: its settings there go, its schedules stop. It
+ * removes the package itself, unless `onConfirm` is given: the caller then applies the removal
+ * (the audience dialog, with the rest of its save).
+ */
 export function RemoveFromSpaceConfirm({
   removal,
   onClose,
   onRemoved,
+  onConfirm,
 }: {
   removal: RemovalTarget | null;
   onClose: () => void;
   /** After the server removed it, once the dialog is closed; passing it means the caller leaves the page. */
   onRemoved?: () => void;
+  onConfirm?: () => void;
 }) {
   const { t } = useTranslation("settings");
   const removing = useRemovePackageFromSpace();
@@ -39,8 +45,9 @@ export function RemoveFromSpaceConfirm({
       }
       confirmLabel={t("catalogue.revokeAction")}
       isPending={removing.isPending}
-      onConfirm={() =>
-        removal &&
+      onConfirm={() => {
+        if (!removal) return;
+        if (onConfirm) return onConfirm();
         removing.remove(removal, {
           leavesPage: onRemoved !== undefined,
           onSuccess: () => {
@@ -49,8 +56,8 @@ export function RemoveFromSpaceConfirm({
             onClose();
             onRemoved?.();
           },
-        })
-      }
+        });
+      }}
     />
   );
 }

@@ -1,69 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useQueryClient } from "@tanstack/react-query";
-import { $api, type components } from "../api/client";
+import { $api } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
-import { useInvalidatePaths } from "./use-invalidate-paths";
-import { useOrgOnlyScope } from "./use-org-scope";
 import { useInvalidatePackageActivation } from "./use-library";
 
-export type PackageShare = components["schemas"]["PackageShare"];
-
-/** A package's audience; only a holder of the type's `share` in its home space may read it, so `enabled` avoids a 403 for anyone else. */
-export function usePackageShares(packageId: string, enabled: boolean) {
-  const scope = useOrgOnlyScope();
-  return $api.useQuery(
-    "get",
-    "/api/packages/{scope}/{name}/shares",
-    { params: { path: splitPackageRef(packageId), header: scope.header } },
-    { enabled: enabled && scope.enabled, select: (envelope) => envelope.data },
-  );
-}
-
-/** Every write changes what the RECIPIENT sees (placement, local instance), so the library is invalidated with the share list. */
-function useInvalidateShares() {
-  const invalidateShares = useInvalidatePaths("/api/packages/{scope}/{name}/shares");
-  const invalidateActivation = useInvalidatePackageActivation();
-  return () => {
-    invalidateShares();
-    invalidateActivation();
-  };
-}
-
+/** Places a package in a team space (`POST …/shares`); every write changes what the recipient sees, so the libraries refresh. */
 export function useSharePackage() {
-  const invalidate = useInvalidateShares();
+  const invalidate = useInvalidatePackageActivation();
   return $api.useMutation("post", "/api/packages/{scope}/{name}/shares", {
     meta: { errorHandledByCaller: true },
     onSuccess: invalidate,
   });
 }
 
-function useRevokePackageShare() {
-  return $api.useMutation("delete", "/api/packages/{scope}/{name}/shares/{spaceId}");
-}
-
-/** Removes a package from one target (the sharer withdrawing an audience, or the recipient leaving a placement): the server drops the row, its settings, and disables its schedules there. `target` is the space id. */
-export function useRemovePackageFromSpace() {
-  const revoke = useRevokePackageShare();
-  const invalidate = useInvalidateShares();
+/**
+ * Removes a package from one target (the sharer withdrawing a placement, or the recipient leaving
+ * it): the server drops the row, its settings, and disables its schedules there. `target` is the
+ * space id. `remove` reports through its callbacks; `removeAsync` is awaited by a caller that
+ * shows the refusal itself (`errorHandledByCaller`).
+ */
+export function useRemovePackageFromSpace({
+  errorHandledByCaller,
+}: { errorHandledByCaller?: true } = {}) {
+  const revoke = $api.useMutation("delete", "/api/packages/{scope}/{name}/shares/{spaceId}", {
+    meta: errorHandledByCaller ? { errorHandledByCaller } : undefined,
+  });
+  const invalidate = useInvalidatePackageActivation();
   const qc = useQueryClient();
+  const params = (removal: { packageId: string; target: string }) => ({
+    params: { path: { ...splitPackageRef(removal.packageId), spaceId: removal.target } },
+  });
   return {
     isPending: revoke.isPending,
     remove: (
       removal: { packageId: string; target: string },
       options?: { onSuccess?: () => void; leavesPage?: boolean },
     ) =>
-      revoke.mutate(
-        { params: { path: { ...splitPackageRef(removal.packageId), spaceId: removal.target } } },
-        {
-          onSuccess: () => {
-            // A caller leaving the removed package's page only marks queries stale: refetching
-            // that page now would 404, and the next page refetches what it mounts.
-            if (options?.leavesPage) void qc.invalidateQueries({ refetchType: "none" });
-            else invalidate();
-            options?.onSuccess?.();
-          },
+      revoke.mutate(params(removal), {
+        onSuccess: () => {
+          // A caller leaving the removed package's page only marks queries stale: refetching
+          // that page now would 404, and the next page refetches what it mounts.
+          if (options?.leavesPage) void qc.invalidateQueries({ refetchType: "none" });
+          else invalidate();
+          options?.onSuccess?.();
         },
-      ),
+      }),
+    removeAsync: async (removal: { packageId: string; target: string }) => {
+      await revoke.mutateAsync(params(removal));
+      invalidate();
+    },
   };
 }

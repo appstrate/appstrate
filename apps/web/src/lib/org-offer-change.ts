@@ -25,13 +25,13 @@ export const AUDIENCE_LABEL_KEY: Record<OfferChoice, string> = {
 
 /**
  * The audience the dialog opens on: the standing one, or, when an activation opened it, the
- * narrowest that serves that activation (the space alone when it may take the package by itself,
- * the administrators when it is a personal space).
+ * narrowest that serves that activation (the space alone, or the administrators when the working
+ * space takes the package only through an offer: a personal space it is not homed in).
  */
 export function initialAudience(
   current: OfferChoice,
-  activation: { manual: boolean } | undefined,
+  activation: { offerOnly: boolean } | undefined,
 ): OfferChoice {
   if (!activation || current !== "none") return current;
-  return activation.manual ? "none" : "on_for_admins";
+  return activation.offerOnly ? "on_for_admins" : "none";
 }
