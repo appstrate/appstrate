@@ -506,7 +506,7 @@
   },
   "overrides": {
     "@ai-sdk/provider-utils": "^5.0.83",
-    "@ai-sdk/react": "^4.0.186",
+    "@ai-sdk/react": "^4.0.191",
     "@earendil-works/pi-agent-core": "1.6.0",
     "@earendil-works/pi-ai": "1.6.0",
     "@earendil-works/pi-codemode": "1.6.0",
@@ -514,10 +514,10 @@
     "@earendil-works/pi-schema": "1.6.0",
     "@earendil-works/pi-telemetry": "1.6.0",
     "@earendil-works/pi-tui": "1.6.0",
-    "ai": "^7.0.181",
+    "ai": "^7.0.186",
     "cross-spawn": "7.1.2",
     "dompurify": "3.5.1",
-    "jose": "6.2.18",
+    "jose": "6.2.19",
     "zod": "4.6.7",
   },
   "packages": {
@@ -2139,7 +2139,7 @@
 
     "jiti": ["jiti@2.7.0", "", { "bin": { "jiti": "lib/jiti-cli.mjs" } }, "sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ=="],
 
-    "jose": ["jose@6.2.18", "", {}, "sha512-doV4thUwgkrycJH4yLeqwTGIIZphHl+pk7CPReuMIhYhncmgzdko85MaCG4YQFTxqMFr1/oEH32tZuKKovcDEg=="],
+    "jose": ["jose@6.2.19", "", {}, "sha512-NnThKzdK4dJTUQOBoMB0bF3Xmw4EtbFTo4xzeLaoBwcuOdBVDQcKB3/86DUTWjVMXkZOdaqZVo2OU6DllhS+9Q=="],
 
     "js-levenshtein": ["js-levenshtein@1.1.6", "", {}, "sha512-X2BB11YZtrRqY4EnQcLX5Rh373zbK4alC1FW7D7MBhL2gtcC17cTnr6DmfHZeS0s2rTHjUTMMHfG7gO8SSdw+g=="],
 
