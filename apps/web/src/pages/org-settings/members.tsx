@@ -127,7 +127,7 @@ export function OrgSettingsMembersPage() {
     isRemoving: removeMemberMutation.isPending,
     onChangeRole: handleRoleChange,
     onRemove: handleRemove,
-    spaces: seesEverySpace ? (member) => member.spaces.map((space) => space.name) : undefined,
+    showSpaces: seesEverySpace,
   });
 
   const openedUser = memberParam.target;

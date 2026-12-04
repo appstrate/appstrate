@@ -24,7 +24,8 @@ import type { OrgRole } from "@appstrate/shared-types";
 import { OrgRoleSelect } from "../../components/org-role-select";
 import { TableRowActions } from "../../components/table-row-actions";
 import { rowActionsColumn } from "../../components/row-actions-column";
-import { CellDate, CellEmpty, CellList, CellText } from "../../components/table-cells";
+import { CellDate, CellEmpty, CellText } from "../../components/table-cells";
+import { SpaceTilesOf } from "../../components/space-name";
 
 type OrgMember = components["schemas"]["OrgMember"];
 
@@ -35,7 +36,7 @@ export function useMemberColumns({
   isRemoving,
   onChangeRole,
   onRemove,
-  spaces,
+  showSpaces,
 }: {
   /** Which roles this actor may move that member to. Empty = not theirs to change. */
   assignableRoles: (member: OrgMember) => readonly OrgRole[];
@@ -44,8 +45,8 @@ export function useMemberColumns({
   isRemoving: boolean;
   onChangeRole: (member: OrgMember, role: OrgRole) => void;
   onRemove: (member: OrgMember) => void;
-  /** The spaces this person reaches, when the caller may see every one. */
-  spaces?: (member: OrgMember) => string[];
+  /** Lists the spaces each person reaches: for a caller who may see every one. */
+  showSpaces: boolean;
 }): DataColumn<OrgMember>[] {
   const { t } = useTranslation(["settings", "common"]);
 
@@ -100,14 +101,19 @@ export function useMemberColumns({
         );
       },
     },
-    ...(spaces
+    ...(showSpaces
       ? [
           {
             id: "spaces",
             header: t("orgSettings.inviteSpacesLabel"),
             width: 100,
             elastic: true,
-            cell: (member: OrgMember) => <CellList items={spaces(member)} />,
+            cell: (member: OrgMember) =>
+              member.spaces.length > 0 ? (
+                <SpaceTilesOf spaceIds={member.spaces.map((space) => space.id)} />
+              ) : (
+                <CellEmpty />
+              ),
           },
         ]
       : []),
