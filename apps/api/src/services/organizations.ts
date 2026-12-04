@@ -229,11 +229,17 @@ export async function updateOrganization(
 // `.partial()`: the two readers it had now take the base straight from
 // `@appstrate/core/permissions` or the patch schema below.
 import {
+  ORG_ROLES_WITH_FULL_ACCESS,
   orgSettingsReadSchema,
   orgSettingsSchema as orgSettingsBaseSchema,
   spaceRoleReferenceSchema,
   type SpaceRolePreset,
 } from "@appstrate/core/permissions";
+
+/** Owner or admin: the roles an `on_for_admins` offer reaches the personal space of. */
+function hasFullAccess(role: OrgRole): boolean {
+  return (ORG_ROLES_WITH_FULL_ACCESS as readonly OrgRole[]).includes(role);
+}
 
 /**
  * Body of `PATCH /api/orgs/{orgId}/settings` — an RFC 7396 merge over the org settings
@@ -607,6 +613,7 @@ async function removeMemberInTx(
   tx: Tx,
   orgId: string,
   userId: string,
+  role: OrgRole,
 ): Promise<MemberExitResult & { disabledScheduleIds: string[] }> {
   await tx.delete(organizationMembers).where(
     scopedWhere(organizationMembers, {
@@ -719,13 +726,23 @@ async function removeMemberInTx(
     })
     .where(departedSchedules)
     .returning({ id: schedules.id });
+  // With the membership gone the orphaned personal space leaves the admins' offers, like a
+  // demotion: else a conversion to a team space or a re-invite as member would keep them running.
+  // After the disable above, so the member's own schedules keep `actor_left_org`.
+  const offerSchedules = hasFullAccess(role)
+    ? await retractAdminOffersFromPersonalSpace(tx, orgId, userId)
+    : [];
 
   return {
     orphanedSpaceIds,
     revokedApiKeyIds: revokedKeys.map((row) => row.id),
     unsharedShares: unshared.shares,
     deletedModelCredentialIds: deletedModelCredentials.map((row) => row.id),
-    disabledScheduleIds: [...unshared.disabledScheduleIds, ...disabled.map((row) => row.id)],
+    disabledScheduleIds: [
+      ...unshared.disabledScheduleIds,
+      ...disabled.map((row) => row.id),
+      ...offerSchedules,
+    ],
   };
 }
 
@@ -742,7 +759,7 @@ async function exitOrg(
     await authorize(tx, member.role);
     // Runs on every exit; only a leave can fail it (an owner is removed only by another owner).
     if (member.role === "owner") await assertAnotherOwnerRemains(tx, orgId, userId);
-    return removeMemberInTx(tx, orgId, userId);
+    return removeMemberInTx(tx, orgId, userId, member.role);
   });
   // Cached resolutions may still carry the removed member's personal credentials.
   clearResolvedModelCache();
@@ -880,8 +897,8 @@ export async function leaveOrganization(orgId: string, userId: string): Promise<
  * 403 when the actor is not a member, `assignableRolesForMember` does not offer
  * `role`, or owner is granted or taken outside a dashboard session.
  *
- * @returns the previous role, the space grants the promotion revoked and the
- *   connection shares the demotion withdrew, for the audit.
+ * @returns the previous role, the space grants the promotion revoked, the
+ *   connection shares the demotion withdrew and the schedules it disabled, for the audit.
  */
 export async function updateMemberRole(
   orgId: string,
@@ -894,8 +911,10 @@ export async function updateMemberRole(
   unsharedShares: ConnectionShare[];
   /** The member's personal-space override a promotion to owner or admin dropped, if any. */
   personalSpaceRoleCleared: SpaceRoleColumns | null;
+  /** The schedules the change disabled (shares withdrawn, offers to the admins retracted); jobs already removed. */
+  disabledScheduleIds: string[];
 }> {
-  const { disabledScheduleIds, ...result } = await db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     await lockOrganizationRow(tx, orgId);
     const target = await lockOrgMember(tx, orgId, targetUserId);
     if (!target) throw notFound("Member not found");
@@ -918,17 +937,14 @@ export async function updateMemberRole(
           extra: [eq(organizationMembers.userId, targetUserId)],
         }),
       );
+    const fullAccess = hasFullAccess(role);
     // Unread by an owner or admin. Dropped first, so `revoked` never lists the personal space.
-    const personalSpaceRoleCleared =
-      role === "owner" || role === "admin"
-        ? await deletePersonalSpaceOverride(tx, orgId, targetUserId)
-        : null;
+    const personalSpaceRoleCleared = fullAccess
+      ? await deletePersonalSpaceOverride(tx, orgId, targetUserId)
+      : null;
     // An admin/owner's explicit space rows are unreadable (the org role answers
     // first) and would silently restore on a later demotion (RBAC spec §3.2).
-    const revoked =
-      role === "owner" || role === "admin"
-        ? await deleteSpaceMembershipsInOrg(tx, orgId, targetUserId)
-        : [];
+    const revoked = fullAccess ? await deleteSpaceMembershipsInOrg(tx, orgId, targetUserId) : [];
     // A demotion drops the implicit reach of the org role (admin → member,
     // member → guest on open spaces). Member row (above), then the spaces: see `lockSpaceRow`.
     await lockSpacesOfSharedConnections(tx, orgId, targetUserId);
@@ -936,12 +952,11 @@ export async function updateMemberRole(
     const unshared = await unshareConnectionsOfOwnersWithoutAccess(tx, {
       orgId,
       userId: targetUserId,
-      stopSharingAllSpaces: role !== "owner" && role !== "admin",
+      stopSharingAllSpaces: !fullAccess,
     });
     // Their personal space leaves the reach of the offers made to the admins.
-    const wasAdmin = target.role === "owner" || target.role === "admin";
     const offerSchedules =
-      wasAdmin && role !== "owner" && role !== "admin"
+      hasFullAccess(target.role) && !fullAccess
         ? await retractAdminOffersFromPersonalSpace(tx, orgId, targetUserId)
         : [];
     return {
@@ -952,7 +967,7 @@ export async function updateMemberRole(
       disabledScheduleIds: [...unshared.disabledScheduleIds, ...offerSchedules],
     };
   });
-  await removeScheduleJobs(disabledScheduleIds);
+  await removeScheduleJobs(result.disabledScheduleIds);
   return result;
 }
 
