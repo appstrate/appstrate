@@ -57,11 +57,12 @@ export const packageSourceValues = ["local", "system"] as const;
 export const packageSourceEnum = pgEnum("package_source", packageSourceValues);
 
 /**
- * How a package offered to its organization (`org_package_offers.mode`) reaches the spaces that hold
- * no row of their own: `available` is placed and switchable, `on_by_default` is placed and active.
- * A text column guarded by a CHECK, not a `pgEnum`.
+ * Which spaces an offer to the organization (`org_package_offers.mode`) reaches, when they hold no
+ * row of their own: `on_by_default` every space, `on_for_admins` the personal spaces of the
+ * organization's owners and admins. Reached means placed AND active. A text column guarded by a
+ * CHECK, not a `pgEnum`.
  */
-export const orgOfferModeValues = ["available", "on_by_default"] as const;
+export const orgOfferModeValues = ["on_for_admins", "on_by_default"] as const;
 export type OrgOfferMode = (typeof orgOfferModeValues)[number];
 
 /**
