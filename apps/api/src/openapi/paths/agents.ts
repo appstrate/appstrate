@@ -738,7 +738,7 @@ export const agentsPaths = {
             },
             "Appstrate-Space-Approved-Tools": {
               description:
-                'Comma-separated list, each element `encodeURIComponent("<integrationId>:<tool>")` (a tool name may itself contain a comma or non-ASCII characters; decode each element after splitting on `,`). Present only when the exported agent selects tools that run in the current space because the space approved their definition (undeclared tools of a closed catalog the organization has not approved: an organization approval holds in any space of the organization). The archive does not carry that approval: whoever imports it elsewhere must review those tools there.',
+                'An RFC 9651 Structured Field List of Inner Lists of two strings, `("<integrationId>" "<tool>")`, e.g. `("@acme/notion" "export_all"), ("@acme/crm" "créer")` (non-ASCII text is a Display String, `%"cr%c3%a9er"`). Present only when the exported agent selects tools that run in the current space because the space approved their definition (undeclared tools of a closed catalog the organization has not approved: an organization approval holds in any space of the organization). The archive does not carry that approval: whoever imports it elsewhere must review those tools there.',
               schema: { type: "string" },
             },
           },

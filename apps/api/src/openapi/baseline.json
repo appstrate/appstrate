@@ -2181,7 +2181,7 @@
                 }
               },
               "Appstrate-Space-Approved-Tools": {
-                "description": "Comma-separated list, each element `encodeURIComponent(\"<integrationId>:<tool>\")` (a tool name may itself contain a comma or non-ASCII characters; decode each element after splitting on `,`). Present only when the exported agent selects tools that run in the current space because the space approved their definition (undeclared tools of a closed catalog the organization has not approved: an organization approval holds in any space of the organization). The archive does not carry that approval: whoever imports it elsewhere must review those tools there.",
+                "description": "An RFC 9651 Structured Field List of Inner Lists of two strings, `(\"<integrationId>\" \"<tool>\")`, e.g. `(\"@acme/notion\" \"export_all\"), (\"@acme/crm\" \"créer\")` (non-ASCII text is a Display String, `%\"cr%c3%a9er\"`). Present only when the exported agent selects tools that run in the current space because the space approved their definition (undeclared tools of a closed catalog the organization has not approved: an organization approval holds in any space of the organization). The archive does not carry that approval: whoever imports it elsewhere must review those tools there.",
                 "schema": {
                   "type": "string"
                 }
@@ -8478,6 +8478,93 @@
         }
       }
     },
+    "/api/integrations/{packageId}/tool-policy/approvals/{toolName}/{fingerprint}": {
+      "delete": {
+        "operationId": "revokeIntegrationToolDefinitionApproval",
+        "tags": ["Integrations"],
+        "summary": "Withdraw the approval of one definition of a tool in the space",
+        "description": "Removes the one approved fingerprint of the tool set for this space; its other approved definitions and any organization approval stay. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` with the fingerprint, when a definition was removed. Requires `integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "name": "packageId",
+            "in": "path",
+            "required": true,
+            "description": "Integration package id (e.g. `@official/gmail`).",
+            "schema": {
+              "type": "string",
+              "pattern": "^@[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$"
+            }
+          },
+          {
+            "name": "toolName",
+            "in": "path",
+            "required": true,
+            "description": "The tool's name as the server lists it, 1 to 128 characters (percent-encode a `/`).",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "description": "The approved definition's fingerprint: 64 lowercase hexadecimal characters.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The definition is no longer approved",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "403": {
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/integrations/{packageId}/tool-policy/blocks": {
       "post": {
         "operationId": "blockIntegrationTools",
@@ -9303,6 +9390,9 @@
                     "auth_key",
                     "system_client_ref",
                     "client_id",
+                    "client_id_fingerprint",
+                    "last_refresh_error",
+                    "last_refresh_error_at",
                     "has_client_secret",
                     "token_endpoint_auth_method",
                     "redirect_uri",
@@ -9330,8 +9420,20 @@
                       "description": "The id of the platform client this client adopts, or `null` for a client registered with its own credentials."
                     },
                     "client_id": {
-                      "type": "string",
-                      "description": "The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client."
+                      "type": ["string", "null"],
+                      "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (a deployment secret, see `client_id_fingerprint`)."
+                    },
+                    "client_id_fingerprint": {
+                      "type": ["string", "null"],
+                      "description": "For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client."
+                    },
+                    "last_refresh_error": {
+                      "type": ["string", "null"],
+                      "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
+                    },
+                    "last_refresh_error_at": {
+                      "type": ["string", "null"],
+                      "format": "date-time"
                     },
                     "has_client_secret": {
                       "type": "boolean"
@@ -9471,6 +9573,9 @@
                     "auth_key",
                     "system_client_ref",
                     "client_id",
+                    "client_id_fingerprint",
+                    "last_refresh_error",
+                    "last_refresh_error_at",
                     "has_client_secret",
                     "token_endpoint_auth_method",
                     "redirect_uri",
@@ -9498,8 +9603,20 @@
                       "description": "The id of the platform client this client adopts, or `null` for a client registered with its own credentials."
                     },
                     "client_id": {
-                      "type": "string",
-                      "description": "The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client."
+                      "type": ["string", "null"],
+                      "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (a deployment secret, see `client_id_fingerprint`)."
+                    },
+                    "client_id_fingerprint": {
+                      "type": ["string", "null"],
+                      "description": "For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client."
+                    },
+                    "last_refresh_error": {
+                      "type": ["string", "null"],
+                      "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
+                    },
+                    "last_refresh_error_at": {
+                      "type": ["string", "null"],
+                      "format": "date-time"
                     },
                     "has_client_secret": {
                       "type": "boolean"
@@ -9664,6 +9781,9 @@
                     "auth_key",
                     "system_client_ref",
                     "client_id",
+                    "client_id_fingerprint",
+                    "last_refresh_error",
+                    "last_refresh_error_at",
                     "has_client_secret",
                     "token_endpoint_auth_method",
                     "redirect_uri",
@@ -9691,8 +9811,20 @@
                       "description": "The id of the platform client this client adopts, or `null` for a client registered with its own credentials."
                     },
                     "client_id": {
-                      "type": "string",
-                      "description": "The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client."
+                      "type": ["string", "null"],
+                      "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (a deployment secret, see `client_id_fingerprint`)."
+                    },
+                    "client_id_fingerprint": {
+                      "type": ["string", "null"],
+                      "description": "For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client."
+                    },
+                    "last_refresh_error": {
+                      "type": ["string", "null"],
+                      "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
+                    },
+                    "last_refresh_error_at": {
+                      "type": ["string", "null"],
+                      "format": "date-time"
                     },
                     "has_client_secret": {
                       "type": "boolean"
@@ -9914,6 +10046,9 @@
                           "system_client_ref",
                           "available",
                           "client_id",
+                          "client_id_fingerprint",
+                          "last_refresh_error",
+                          "last_refresh_error_at",
                           "auto_provisioned",
                           "has_client_secret",
                           "token_endpoint_auth_method",
@@ -9940,8 +10075,20 @@
                             "description": "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise."
                           },
                           "client_id": {
-                            "type": "string",
-                            "description": "The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`."
+                            "type": ["string", "null"],
+                            "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`."
+                          },
+                          "client_id_fingerprint": {
+                            "type": ["string", "null"],
+                            "description": "For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) of its client_id; `null` for a client with its own credentials, or when it is not `available`."
+                          },
+                          "last_refresh_error": {
+                            "type": ["string", "null"],
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client (a refused client or request; the provider's text stays in the server log), cleared by the next refresh through it that succeeds. `null` when none."
+                          },
+                          "last_refresh_error_at": {
+                            "type": ["string", "null"],
+                            "format": "date-time"
                           },
                           "default_in_space_ids": {
                             "type": "array",
@@ -10098,6 +10245,9 @@
                           "system_client_ref",
                           "available",
                           "client_id",
+                          "client_id_fingerprint",
+                          "last_refresh_error",
+                          "last_refresh_error_at",
                           "auto_provisioned",
                           "has_client_secret",
                           "token_endpoint_auth_method",
@@ -10124,8 +10274,20 @@
                             "description": "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise."
                           },
                           "client_id": {
-                            "type": "string",
-                            "description": "The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`."
+                            "type": ["string", "null"],
+                            "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`."
+                          },
+                          "client_id_fingerprint": {
+                            "type": ["string", "null"],
+                            "description": "For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) of its client_id; `null` for a client with its own credentials, or when it is not `available`."
+                          },
+                          "last_refresh_error": {
+                            "type": ["string", "null"],
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client (a refused client or request; the provider's text stays in the server log), cleared by the next refresh through it that succeeds. `null` when none."
+                          },
+                          "last_refresh_error_at": {
+                            "type": ["string", "null"],
+                            "format": "date-time"
                           },
                           "default_in_space_ids": {
                             "type": "array",
@@ -10459,13 +10621,13 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
-            "description": "Insufficient permissions. oauth2 declaring `connect.login`: the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing` (409), or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden`."
+            "description": "Insufficient permissions. oauth2 declaring `connect.login`: the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403)."
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). An auth with no registered OAuth client is the 403; clients registered with none the default here is `oauth_client_default_missing`.",
+            "description": "`identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). No usable OAuth client at connect time: None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`, or `connection_scope_narrowing` to reconnect an organization-level connection.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10658,7 +10820,7 @@
             "$ref": "#/components/responses/ValidationError"
           },
           "403": {
-            "description": "Insufficient permissions; `oauth_client_choice_forbidden` for a `client_ref` from a caller who does not manage the OAuth clients of the target; or the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing` (409), or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden`.",
+            "description": "Insufficient permissions; `oauth_client_choice_forbidden` for a `client_ref` from a caller who does not manage the OAuth clients of the target; or the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10671,7 +10833,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description). `oauth_client_default_missing` without one: the space holds OAuth clients of its own and no default (no choice of its own, no organization default to inherit).",
+            "description": "`system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description). Without a `client_ref`, the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`, or `connection_scope_narrowing` to reconnect an organization-level connection.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10856,7 +11018,17 @@
             }
           },
           "403": {
-            "description": "The space has no OAuth client registered for this auth and none could be auto-provisioned; the page says the failure is permanent and to ask an administrator, while the operator-facing detail naming the exact remedy stays on the server log — this route carries no session (HTML error page). For an auth whose client is pre-registered the link stays reusable, so a retry after the administrator registers one needs no re-mint and the page says to open the link again. For an auth that auto-provisions its client at the authorization server (DCR) the link is burned — reaching this refusal means a registration was already attempted upstream, and a reusable link would replay it on every click — so the page says to request a new connection link instead.",
+            "description": "The auth's OAuth client cannot be used (its secret cannot be decrypted) or its authorization server's client could not be provisioned (HTML error page); the operator-facing detail stays on the server log.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The space has no OAuth client usable for this auth: none registered (`oauth_client_not_registered`) or clients of its own and no default (`oauth_client_default_missing`) (HTML error page). The page says the failure is permanent and to ask an administrator, while the operator-facing detail naming the exact remedy stays on the server log — this route carries no session. For an auth whose client is pre-registered the link stays reusable, so a retry after the administrator registers one needs no re-mint and the page says to open the link again. For an auth that auto-provisions its client at the authorization server (DCR) the link is burned — reaching this refusal means a registration was already attempted upstream, and a reusable link would replay it on every click — so the page says to request a new connection link instead.",
             "content": {
               "text/html": {
                 "schema": {
@@ -11265,7 +11437,7 @@
             "description": "Invalid body, CSRF token, credentials or variables. oauth2: any other 400 refusal of the flow is `connection_not_ready`, with a generic detail. A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent. The page session survives and the form can be submitted again, unless an oauth2 `connect.login` token request was sent (a `login_rejected` from the token endpoint, a refusal after it)."
           },
           "403": {
-            "description": "oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. oauth2 declaring `connect.login`: the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing` (409), or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden`.",
+            "description": "oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. oauth2 declaring `connect.login`: the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11298,7 +11470,7 @@
             "description": "No active connect session (an oauth2 `connect.login` form already submitted included), or the integration or auth is gone. oauth2: a 404 refusal of the flow is `connection_not_ready`, with a generic detail."
           },
           "409": {
-            "description": "`identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). An auth with no registered OAuth client is the 403; clients registered with none the default here is `oauth_client_default_missing`.",
+            "description": "`identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). No usable OAuth client at connect time: None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`, or `connection_scope_narrowing` to reconnect an organization-level connection.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13373,6 +13545,9 @@
                           "system_client_ref",
                           "available",
                           "client_id",
+                          "client_id_fingerprint",
+                          "last_refresh_error",
+                          "last_refresh_error_at",
                           "auto_provisioned",
                           "has_client_secret",
                           "token_endpoint_auth_method",
@@ -13399,8 +13574,20 @@
                             "description": "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise."
                           },
                           "client_id": {
-                            "type": "string",
-                            "description": "The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`."
+                            "type": ["string", "null"],
+                            "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`."
+                          },
+                          "client_id_fingerprint": {
+                            "type": ["string", "null"],
+                            "description": "For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) of its client_id; `null` for a client with its own credentials, or when it is not `available`."
+                          },
+                          "last_refresh_error": {
+                            "type": ["string", "null"],
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client (a refused client or request; the provider's text stays in the server log), cleared by the next refresh through it that succeeds. `null` when none."
+                          },
+                          "last_refresh_error_at": {
+                            "type": ["string", "null"],
+                            "format": "date-time"
                           },
                           "default_in_space_ids": {
                             "type": "array",
@@ -13556,6 +13743,9 @@
                           "system_client_ref",
                           "available",
                           "client_id",
+                          "client_id_fingerprint",
+                          "last_refresh_error",
+                          "last_refresh_error_at",
                           "auto_provisioned",
                           "has_client_secret",
                           "token_endpoint_auth_method",
@@ -13582,8 +13772,20 @@
                             "description": "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise."
                           },
                           "client_id": {
-                            "type": "string",
-                            "description": "The registered OAuth client_id. For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) — never the real client_id, which is a deployment secret — or the empty string when it is not `available`. Display-only; the connect/refresh keyspace is `client_ref`."
+                            "type": ["string", "null"],
+                            "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`."
+                          },
+                          "client_id_fingerprint": {
+                            "type": ["string", "null"],
+                            "description": "For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) of its client_id; `null` for a client with its own credentials, or when it is not `available`."
+                          },
+                          "last_refresh_error": {
+                            "type": ["string", "null"],
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client (a refused client or request; the provider's text stays in the server log), cleared by the next refresh through it that succeeds. `null` when none."
+                          },
+                          "last_refresh_error_at": {
+                            "type": ["string", "null"],
+                            "format": "date-time"
                           },
                           "default_in_space_ids": {
                             "type": "array",
@@ -13756,6 +13958,9 @@
                     "auth_key",
                     "system_client_ref",
                     "client_id",
+                    "client_id_fingerprint",
+                    "last_refresh_error",
+                    "last_refresh_error_at",
                     "has_client_secret",
                     "token_endpoint_auth_method",
                     "redirect_uri",
@@ -13783,8 +13988,20 @@
                       "description": "The id of the platform client this client adopts, or `null` for a client registered with its own credentials."
                     },
                     "client_id": {
-                      "type": "string",
-                      "description": "The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client."
+                      "type": ["string", "null"],
+                      "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (a deployment secret, see `client_id_fingerprint`)."
+                    },
+                    "client_id_fingerprint": {
+                      "type": ["string", "null"],
+                      "description": "For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client."
+                    },
+                    "last_refresh_error": {
+                      "type": ["string", "null"],
+                      "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
+                    },
+                    "last_refresh_error_at": {
+                      "type": ["string", "null"],
+                      "format": "date-time"
                     },
                     "has_client_secret": {
                       "type": "boolean"
@@ -13920,6 +14137,9 @@
                     "auth_key",
                     "system_client_ref",
                     "client_id",
+                    "client_id_fingerprint",
+                    "last_refresh_error",
+                    "last_refresh_error_at",
                     "has_client_secret",
                     "token_endpoint_auth_method",
                     "redirect_uri",
@@ -13947,8 +14167,20 @@
                       "description": "The id of the platform client this client adopts, or `null` for a client registered with its own credentials."
                     },
                     "client_id": {
-                      "type": "string",
-                      "description": "The registered OAuth client_id; for a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint, or the empty string when the platform no longer provides that client."
+                      "type": ["string", "null"],
+                      "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (a deployment secret, see `client_id_fingerprint`)."
+                    },
+                    "client_id_fingerprint": {
+                      "type": ["string", "null"],
+                      "description": "For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client."
+                    },
+                    "last_refresh_error": {
+                      "type": ["string", "null"],
+                      "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
+                    },
+                    "last_refresh_error_at": {
+                      "type": ["string", "null"],
+                      "format": "date-time"
                     },
                     "has_client_secret": {
                       "type": "boolean"
@@ -14357,7 +14589,7 @@
         },
         "tags": ["Integrations"],
         "summary": "Delete a scope set",
-        "description": "Requires `org-integrations:configure`, which is never granted to an API key.",
+        "description": "Refused with a 409 `scope_set_in_use` while an open connection request (a recipient has neither declined nor been fulfilled) uses the set: the body lists them in `requests` (`id`, `spaceId`). Closed requests are deleted with the set. Requires `org-integrations:configure`, which is never granted to an API key.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -14396,6 +14628,24 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`scope_set_in_use`: open connection requests use the set",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
           }
         }
       }
@@ -14726,6 +14976,89 @@
         }
       }
     },
+    "/api/org-integrations/{scope}/{name}/tool-policy/approvals/{toolName}/{fingerprint}": {
+      "delete": {
+        "operationId": "revokeOrgIntegrationToolDefinitionApproval",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Integrations"],
+        "summary": "Withdraw the organization's approval of one definition of a tool",
+        "description": "Removes the one fingerprint of the tool the organization approved; its other approved definitions stay. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`) with the fingerprint, when a definition was removed. Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          },
+          {
+            "name": "toolName",
+            "in": "path",
+            "required": true,
+            "description": "The tool's name as the server lists it, 1 to 128 characters (percent-encode a `/`).",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "description": "The approved definition's fingerprint: 64 lowercase hexadecimal characters.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The definition is no longer approved by the organization",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "403": {
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/org-integrations/{scope}/{name}/tool-policy/blocks": {
       "post": {
         "operationId": "blockOrgIntegrationTools",
@@ -14908,7 +15241,7 @@
         "operationId": "listConnectionRequests",
         "tags": ["Integrations"],
         "summary": "List the connection requests of the space",
-        "description": "Newest first, paginated with `limit` (default 50, at most 200) and `offset`. Each recipient's `status` is derived at read time. Requires `connection-requests:read` (space presets `admin` and `builder`), never granted to an API key.",
+        "description": "Newest first, paginated with `limit` (default 50, at most 200) and `offset`. Each recipient's `status` is stored: declined, or fulfilled with the covering connection. Requires `connection-requests:read` (space presets `admin` and `builder`), never granted to an API key.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -15147,13 +15480,26 @@
         "operationId": "listReceivedConnectionRequests",
         "tags": ["Integrations"],
         "summary": "List the requests waiting for the caller in this space",
-        "description": "The caller's own pending requests: `recipients` holds the caller alone. A declined or fulfilled request is not listed. Requires `integrations:connect`; only the caller's own requests are served, and any other id is a 404. An API key acts as the member who created it; an end-user is nobody's recipient.",
+        "description": "The caller's own pending requests: `recipients` holds the caller alone. A declined or fulfilled request is not listed. Newest first, paginated with `limit` (default and maximum 200) and `offset`; `hasMore` says whether more follow. Requires `integrations:connect`; only the caller's own requests are served, and any other id is a 404. An API key acts as the member who created it; an end-user is nobody's recipient.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
           },
           {
             "$ref": "#/components/parameters/XSpaceId"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 200
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
           }
         ],
         "responses": {
@@ -15190,6 +15536,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -16485,7 +16834,7 @@
         },
         "tags": ["Models"],
         "summary": "Create a model configuration",
-        "description": "Create a configuration. `provider_id` is normalised to its family's representative provider (`claude-code` → `anthropic`). An organization may hold several configurations of one family or endpoint, for instance one provided by the organization and one by its members; a label left out is the provider's, numbered when another configuration already carries it. **Permission:** `models:write`.",
+        "description": "Create a configuration. `providerId` is normalised to its family's representative provider (`claude-code` → `anthropic`). An organization may hold several configurations of one family or endpoint, for instance one provided by the organization and one by its members; a label left out is the provider's, numbered when another configuration already carries it. **Permission:** `models:write`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -16497,9 +16846,9 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["provider_id"],
+                "required": ["providerId"],
                 "properties": {
-                  "provider_id": {
+                  "providerId": {
                     "type": "string",
                     "minLength": 1,
                     "description": "A registered provider (`GET /api/model-provider-credentials/registry`)."
@@ -16724,7 +17073,7 @@
           {
             "name": "fields",
             "in": "query",
-            "description": "Comma-separated allowlist of fields to return per provider (`providerId` is always included). Allowed: providerId, displayName, iconUrl, description, docsUrl, apiShape, defaultBaseUrl, baseUrlOverridable, authMode, config_provider_id, featured, live_model_search, models. An unknown field is a 400.",
+            "description": "Comma-separated allowlist of fields to return per provider (`providerId` is always included). Allowed: providerId, displayName, iconUrl, description, docsUrl, apiShape, defaultBaseUrl, baseUrlOverridable, authMode, configProviderId, featured, live_model_search, models. An unknown field is a 400.",
             "schema": {
               "type": "string"
             }
@@ -16792,9 +17141,9 @@
                             "type": "string",
                             "enum": ["api_key", "oauth2"]
                           },
-                          "config_provider_id": {
+                          "configProviderId": {
                             "type": "string",
-                            "description": "The provider a configuration of this entry's family is stored under (`provider_id` of `POST /api/model-configs`): the entry itself, or its family's provider when it is a way to connect that family (`claude-code` → `anthropic`)."
+                            "description": "The provider a configuration of this entry's family is stored under (`providerId` of `POST /api/model-configs`): the entry itself, or its family's provider when it is a way to connect that family (`claude-code` → `anthropic`)."
                           },
                           "featured": {
                             "type": "boolean",
@@ -16911,7 +17260,7 @@
         },
         "tags": ["Model Provider Credentials"],
         "summary": "List model provider credentials",
-        "description": "Returns the LLM model provider credentials (API-key + OAuth alike) of the current organization. Plaintext keys / OAuth tokens are never exposed. **Permission:** `model-provider-credentials:read` lists every credential of the organization; a caller holding only `model-provider-credentials:connect` lists their own personal credentials and no organization or built-in one. Each credential carries its owner (`owner_type`, `owner_id`, `owner_name`).",
+        "description": "Returns the LLM model provider credentials (API-key + OAuth alike) of the current organization. Plaintext keys / OAuth tokens are never exposed. **Permission:** `model-provider-credentials:read` lists every credential of the organization; a caller holding only `model-provider-credentials:connect` lists their own personal credentials and no organization or built-in one. Each credential carries its owner (`owner_type`, `owner_id`, `owner_name`). The list is in serving order (subscriptions before API keys, then oldest, then lowest id); `serving_rank` states the position of each connection that serves now among those of its side.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -16965,7 +17314,10 @@
                       "owner_name": null,
                       "allowed_actions": ["edit", "delete", "test"],
                       "config_id": "0f1e2d3c-4b5a-4968-8776-655443322110",
+                      "serving_rank": 1,
                       "suspended": false,
+                      "suspended_at": null,
+                      "suspended_by": null,
                       "serves_model_ids": [],
                       "created_by": "usr_cm3abc123",
                       "createdAt": "2026-01-10T08:00:00Z",
@@ -20609,7 +20961,7 @@
         },
         "tags": ["Invitations"],
         "summary": "List the pending invitations addressed to the caller",
-        "description": "The pending, unexpired organization invitations addressed to the caller's email, newest first. Only a **verified** email lists any: without the invitation link, verification is the proof that the caller reads the invited mailbox. Each item carries the `token` that `POST /invite/{token}/accept` takes, so it answers a dashboard session only (any other credential: `403 dashboard_session_required`), as does `POST /api/me/invitations/{token}/decline`, which turns one down. **Does NOT require `X-Org-Id`**: the list belongs to the account and crosses organizations.",
+        "description": "The pending, unexpired organization invitations addressed to the caller's email, newest first. Only a **verified** email lists any: without the invitation link, verification is the proof that the caller reads the invited mailbox. Each item is addressed by its `id`: `POST /api/me/invitations/{id}/accept` joins and `POST /api/me/invitations/{id}/decline` turns one down; the secret token is never listed, it lives only in the e-mailed link. A dashboard session only (any other credential: `403 dashboard_session_required`). **Does NOT require `X-Org-Id`**: the list belongs to the account and crosses organizations.",
         "responses": {
           "200": {
             "description": "Pending invitations",
@@ -20635,11 +20987,16 @@
                       "type": "array",
                       "items": {
                         "type": "object",
-                        "required": ["token", "org", "role", "inviter_name"],
+                        "required": ["id", "expiresAt", "org", "role", "inviter_name"],
                         "properties": {
-                          "token": {
+                          "id": {
                             "type": "string",
-                            "description": "The invitation's token, as `/invite/{token}` takes it."
+                            "format": "uuid",
+                            "description": "The invitation's id, as the accept and decline routes take it."
+                          },
+                          "expiresAt": {
+                            "type": "string",
+                            "format": "date-time"
                           },
                           "org": {
                             "type": "object",
@@ -20683,7 +21040,8 @@
                   "hasMore": false,
                   "data": [
                     {
-                      "token": "8f2c…",
+                      "id": "3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+                      "expiresAt": "2026-12-18T10:00:00Z",
                       "org": {
                         "id": "org_abc123",
                         "name": "Acme Corp",
@@ -20707,7 +21065,96 @@
         }
       }
     },
-    "/api/me/invitations/{token}/decline": {
+    "/api/me/invitations/{id}/accept": {
+      "post": {
+        "operationId": "acceptMyInvitation",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Invitations"],
+        "summary": "Accept a pending invitation addressed to the caller",
+        "description": "Joins the organization of one of the invitations `GET /api/me/invitations` lists, by its `id`: the same join as the e-mailed link's `POST /invite/{token}/accept`, with the listing's rule instead of the link's proof: a dashboard session only (any other credential: `403 dashboard_session_required`), whose account holds the invited address, verified. **Does NOT require `X-Org-Id`**.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Invitation id (UUID), as `GET /api/me/invitations` lists it.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Invitation accepted: the joined organization (same shape as the items in GET /api/orgs) plus `created`. A caller who was already a member keeps their role.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Organization"
+                    },
+                    {
+                      "type": "object",
+                      "required": ["created"],
+                      "properties": {
+                        "created": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Not the dashboard's session (`dashboard_session_required`) or an unverified address (`email_not_verified`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown invitation, or one addressed to another account",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Invitation already accepted, cancelled, declined, or expired",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/invitations/{id}/decline": {
       "post": {
         "operationId": "declineMyInvitation",
         "x-appstrate-space": {
@@ -20715,14 +21162,16 @@
         },
         "tags": ["Invitations"],
         "summary": "Decline a pending invitation addressed to the caller",
-        "description": "Turns down one of the invitations `GET /api/me/invitations` lists, by its `token`. The invitation becomes `declined`, a terminal state: its link no longer joins (`410 invitation_declined`) and its inviter sees it declined in the organization's invitations, from where the address can be invited again. Same rule as the listing: a dashboard session only (any other credential: `403 dashboard_session_required`), whose account holds the invited address, verified. **Does NOT require `X-Org-Id`**.",
+        "description": "Turns down one of the invitations `GET /api/me/invitations` lists, by its `id`. The invitation becomes `declined`, a terminal state: its link no longer joins (`410 invitation_declined`) and its inviter sees it declined in the organization's invitations, from where the address can be invited again. Same rule as the listing: a dashboard session only (any other credential: `403 dashboard_session_required`), whose account holds the invited address, verified. **Does NOT require `X-Org-Id`**.",
         "parameters": [
           {
-            "name": "token",
+            "name": "id",
             "in": "path",
             "required": true,
+            "description": "Invitation id (UUID), as `GET /api/me/invitations` lists it.",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "uuid"
             }
           }
         ],
@@ -20742,7 +21191,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "description": "Not the dashboard's session (`dashboard_session_required`), an unverified address (`email_not_verified`), or an invitation sent to another address (`email_mismatch`)",
+            "description": "Not the dashboard's session (`dashboard_session_required`) or an unverified address (`email_not_verified`)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20750,17 +21199,17 @@
                 },
                 "example": {
                   "type": "about:blank",
-                  "title": "Email mismatch",
+                  "title": "Email not verified",
                   "status": 403,
-                  "detail": "This invitation is for newuser@example.com",
-                  "code": "email_mismatch",
+                  "detail": "Verify this account's email address to answer the invitations sent to it",
+                  "code": "email_not_verified",
                   "request_id": "req_stu901"
                 }
               }
             }
           },
           "404": {
-            "description": "Invitation not found",
+            "description": "Unknown invitation, or one addressed to another account",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22893,6 +23342,148 @@
         }
       }
     },
+    "/icons/{file}": {
+      "get": {
+        "operationId": "getIconSetIcons",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Integrations"],
+        "summary": "Icons of a held Iconify set",
+        "description": "Public. Icons of one of the Iconify sets this instance holds (`lucide`, `logos`, `simple-icons`, `mdi`, `cib`, embedded in the image), in the format of Iconify's own API, so the dashboard draws a manifest `icon` such as `logos:slack-icon` without asking a third-party host. `file` is `<prefix>.json`; `icons` lists the names wanted. An alias of the set is served under its own name as the icon it points to. A name the set lacks is listed in `not_found`. Stateless and cacheable for a week.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "description": "`<prefix>.json`: the prefix of a held set.",
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z0-9]+(-[a-z0-9]+)*\\.json$"
+            }
+          },
+          {
+            "name": "icons",
+            "in": "query",
+            "required": true,
+            "description": "Comma-separated kebab-case icon names, at most 100 distinct.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The icons of the set that were found",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "description": "`public, max-age=604800`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "`nosniff`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["prefix", "icons"],
+                  "properties": {
+                    "prefix": {
+                      "type": "string",
+                      "description": "The set's prefix."
+                    },
+                    "icons": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["body", "left", "top", "width", "height"],
+                        "properties": {
+                          "body": {
+                            "type": "string",
+                            "description": "The SVG markup inside the icon's `<svg>`."
+                          },
+                          "left": {
+                            "type": "number",
+                            "description": "`viewBox` x origin."
+                          },
+                          "top": {
+                            "type": "number",
+                            "description": "`viewBox` y origin."
+                          },
+                          "width": {
+                            "type": "number",
+                            "description": "`viewBox` width."
+                          },
+                          "height": {
+                            "type": "number",
+                            "description": "`viewBox` height."
+                          }
+                        }
+                      },
+                      "description": "The icons found, by the name asked for."
+                    },
+                    "not_found": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The names asked for that the set lacks; absent when none."
+                    }
+                  }
+                },
+                "example": {
+                  "prefix": "logos",
+                  "icons": {
+                    "slack-icon": {
+                      "body": "<path fill=\"#E01E5A\" d=\"M53.841 161.32c0 14.832…\"/>",
+                      "left": 0,
+                      "top": 0,
+                      "width": 256,
+                      "height": 256
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`icons` is missing, names more than 100 icons or holds a malformed name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`file` names no held set",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/oauth/client-metadata/{document}": {
       "get": {
         "operationId": "getOAuthClientMetadataDocument",
@@ -23312,9 +23903,10 @@
                             "upstream_transient",
                             "discovery_transient",
                             "connection_changed",
-                            "oauth_client_rejected"
+                            "oauth_client_rejected",
+                            "oauth_request_misconfigured"
                           ],
-                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted."
+                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
                         }
                       }
                     }
@@ -23351,9 +23943,10 @@
                             "upstream_transient",
                             "discovery_transient",
                             "connection_changed",
-                            "oauth_client_rejected"
+                            "oauth_client_rejected",
+                            "oauth_request_misconfigured"
                           ],
-                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted."
+                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
                         }
                       }
                     }
@@ -23438,9 +24031,10 @@
                             "upstream_transient",
                             "discovery_transient",
                             "connection_changed",
-                            "oauth_client_rejected"
+                            "oauth_client_rejected",
+                            "oauth_request_misconfigured"
                           ],
-                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted."
+                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
                         }
                       }
                     }
@@ -23477,9 +24071,10 @@
                             "upstream_transient",
                             "discovery_transient",
                             "connection_changed",
-                            "oauth_client_rejected"
+                            "oauth_client_rejected",
+                            "oauth_request_misconfigured"
                           ],
-                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted."
+                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
                         }
                       }
                     }
@@ -23591,9 +24186,10 @@
                             "upstream_transient",
                             "discovery_transient",
                             "connection_changed",
-                            "oauth_client_rejected"
+                            "oauth_client_rejected",
+                            "oauth_request_misconfigured"
                           ],
-                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted."
+                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
                         }
                       }
                     }
@@ -23633,9 +24229,10 @@
                             "upstream_transient",
                             "discovery_transient",
                             "connection_changed",
-                            "oauth_client_rejected"
+                            "oauth_client_rejected",
+                            "oauth_request_misconfigured"
                           ],
-                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted."
+                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
                         }
                       }
                     }
@@ -23767,9 +24364,10 @@
                             "upstream_transient",
                             "discovery_transient",
                             "connection_changed",
-                            "oauth_client_rejected"
+                            "oauth_client_rejected",
+                            "oauth_request_misconfigured"
                           ],
-                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted."
+                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
                         }
                       }
                     }
@@ -23809,9 +24407,10 @@
                             "upstream_transient",
                             "discovery_transient",
                             "connection_changed",
-                            "oauth_client_rejected"
+                            "oauth_client_rejected",
+                            "oauth_request_misconfigured"
                           ],
-                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client or its request (invalid_client, unauthorized_client, invalid_scope or unsupported_grant_type): its registration or the integration's manifest must be fixed, a reconnect cannot, so the failure is never counted."
+                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
                         }
                       }
                     }
@@ -24469,14 +25068,15 @@
                                 "type": ["object", "null"],
                                 "additionalProperties": false,
                                 "description": "Render-without-join data.",
-                                "required": ["packageId", "display_name"],
+                                "required": ["packageId", "integration_name"],
                                 "properties": {
                                   "packageId": {
                                     "type": "string",
                                     "description": "The remote integration whose tools to review."
                                   },
-                                  "display_name": {
-                                    "type": "string"
+                                  "integration_name": {
+                                    "type": "string",
+                                    "description": "The integration's display name as stamped when the notice was written."
                                   }
                                 }
                               },
@@ -24750,6 +25350,10 @@
                                   "label": {
                                     "type": "string",
                                     "description": "The connection's label."
+                                  },
+                                  "connection_id": {
+                                    "type": "string",
+                                    "description": "The dead connection; the notice is read when it is reconnected. Absent from notices written before it was recorded."
                                   },
                                   "cause": {
                                     "type": "string",
@@ -24984,14 +25588,15 @@
                                 "type": ["object", "null"],
                                 "additionalProperties": false,
                                 "description": "Render-without-join data.",
-                                "required": ["packageId", "display_name"],
+                                "required": ["packageId", "integration_name"],
                                 "properties": {
                                   "packageId": {
                                     "type": "string",
                                     "description": "The remote integration whose tools to review."
                                   },
-                                  "display_name": {
-                                    "type": "string"
+                                  "integration_name": {
+                                    "type": "string",
+                                    "description": "The integration's display name as stamped when the notice was written."
                                   }
                                 }
                               },
@@ -25265,6 +25870,10 @@
                                   "label": {
                                     "type": "string",
                                     "description": "The connection's label."
+                                  },
+                                  "connection_id": {
+                                    "type": "string",
+                                    "description": "The dead connection; the notice is read when it is reconnected. Absent from notices written before it was recorded."
                                   },
                                   "cause": {
                                     "type": "string",
@@ -25579,14 +26188,15 @@
                           "type": ["object", "null"],
                           "additionalProperties": false,
                           "description": "Render-without-join data.",
-                          "required": ["packageId", "display_name"],
+                          "required": ["packageId", "integration_name"],
                           "properties": {
                             "packageId": {
                               "type": "string",
                               "description": "The remote integration whose tools to review."
                             },
-                            "display_name": {
-                              "type": "string"
+                            "integration_name": {
+                              "type": "string",
+                              "description": "The integration's display name as stamped when the notice was written."
                             }
                           }
                         },
@@ -25855,6 +26465,10 @@
                             "label": {
                               "type": "string",
                               "description": "The connection's label."
+                            },
+                            "connection_id": {
+                              "type": "string",
+                              "description": "The dead connection; the notice is read when it is reconnected. Absent from notices written before it was recorded."
                             },
                             "cause": {
                               "type": "string",
@@ -26046,14 +26660,15 @@
                           "type": ["object", "null"],
                           "additionalProperties": false,
                           "description": "Render-without-join data.",
-                          "required": ["packageId", "display_name"],
+                          "required": ["packageId", "integration_name"],
                           "properties": {
                             "packageId": {
                               "type": "string",
                               "description": "The remote integration whose tools to review."
                             },
-                            "display_name": {
-                              "type": "string"
+                            "integration_name": {
+                              "type": "string",
+                              "description": "The integration's display name as stamped when the notice was written."
                             }
                           }
                         },
@@ -26322,6 +26937,10 @@
                             "label": {
                               "type": "string",
                               "description": "The connection's label."
+                            },
+                            "connection_id": {
+                              "type": "string",
+                              "description": "The dead connection; the notice is read when it is reconnected. Absent from notices written before it was recorded."
                             },
                             "cause": {
                               "type": "string",
@@ -42048,7 +42667,7 @@
           "status": {
             "type": "string",
             "enum": ["pending", "declined"],
-            "description": "`declined`: the invitee turned it down (`POST /api/me/invitations/{token}/decline`). Listed until the date it would have expired, or until the same address is invited again; its token joins nothing, and it is not edited."
+            "description": "`declined`: the invitee turned it down (`POST /api/me/invitations/{id}/decline`). Listed until the date it would have expired, or until the same address is invited again; its token joins nothing, and it is not edited."
           },
           "expiresAt": {
             "type": "string",
@@ -43092,7 +43711,7 @@
           },
           "model_connection_label": {
             "type": ["string", "null"],
-            "description": "Name of the model connection the run was launched on (`modelCredentialId`). `null` for a built-in or aliased model, and once that connection is deleted. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended."
+            "description": "Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended."
           },
           "runner_name": {
             "type": ["string", "null"],
@@ -43922,7 +44541,10 @@
           "owner_name",
           "allowed_actions",
           "config_id",
+          "serving_rank",
           "suspended",
+          "suspended_at",
+          "suspended_by",
           "serves_model_ids",
           "created_by",
           "createdAt",
@@ -43971,7 +44593,7 @@
               "credentials_undecryptable",
               null
             ],
-            "description": "Why the credential died: set with `needs_reconnection` and cleared with it. `null` while healthy, and when not recorded. A credential whose stored secret cannot be decrypted reads `credentials_undecryptable`, derived rather than stored, with `needs_reconnection_at` `null`."
+            "description": "Why the credential died: set with `needs_reconnection` and cleared with it. `null` while healthy, and when not recorded."
           },
           "needs_reconnection_at": {
             "type": ["string", "null"],
@@ -44008,6 +44630,20 @@
             "type": "boolean",
             "description": "Set aside by whoever may `edit` it (`PATCH` with `suspended`): it serves no call and the next connection of its configuration does, until it is resumed. Its secret stays stored and refreshed, and `test` still reaches it. Always `false` on a built-in credential."
           },
+          "serving_rank": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "description": "Position among the connections of its side (the organization's, or one member's own) that serve now, in the order they are tried: `1` serves first. Subscriptions come before API keys, then the oldest, then the lowest id. `null` on a suspended or dead connection, which serves nothing, and on a built-in credential."
+          },
+          "suspended_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When it was set aside; `null` unless `suspended`."
+          },
+          "suspended_by": {
+            "type": ["string", "null"],
+            "description": "The user who set it aside; `null` unless `suspended`, when a delegate (an API key or an end user) did it, and once that user is deleted."
+          },
           "serves_model_ids": {
             "type": "array",
             "items": {
@@ -44032,7 +44668,7 @@
         "type": "object",
         "required": [
           "id",
-          "provider_id",
+          "providerId",
           "provider_name",
           "label",
           "base_url",
@@ -44052,7 +44688,7 @@
             "type": "string",
             "format": "uuid"
           },
-          "provider_id": {
+          "providerId": {
             "type": "string",
             "description": "The family's representative provider (`anthropic` serves Anthropic keys and Claude Code subscriptions), or the gateway provider."
           },
@@ -44076,15 +44712,15 @@
             "description": "The providers whose connections fit this configuration, API keys first.",
             "items": {
               "type": "object",
-              "required": ["provider_id", "display_name", "auth_mode"],
+              "required": ["providerId", "displayName", "authMode"],
               "properties": {
-                "provider_id": {
+                "providerId": {
                   "type": "string"
                 },
-                "display_name": {
+                "displayName": {
                   "type": "string"
                 },
-                "auth_mode": {
+                "authMode": {
                   "type": "string",
                   "enum": ["api_key", "oauth2"]
                 }
@@ -44964,7 +45600,7 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["userId", "name", "email", "status", "declined_at"],
+              "required": ["userId", "name", "email", "status", "declined_at", "fulfilled_at"],
               "properties": {
                 "userId": {
                   "type": "string"
@@ -44978,11 +45614,16 @@
                 "status": {
                   "type": "string",
                   "enum": ["pending", "fulfilled", "declined", "unavailable"],
-                  "description": "`fulfilled` when they own a healthy connection of this integration auth, reachable in the space, covering the auth's `required_scopes` and the set's scopes the catalog still lists, even after a decline; else `declined` once the recipient declined; else `unavailable` when they can no longer connect in the space (they no longer hold `integrations:connect` there); else `pending`."
+                  "description": "`fulfilled` once `fulfilled_at` is stored, i.e. once one of their healthy connections of this integration auth, reachable in the space, covered the auth's `required_scopes` and the set's scopes the catalog still lists (even after a decline; a scope set edit judges it again); else `declined` once the recipient declined; else `unavailable` when they can no longer connect in the space (they no longer hold `integrations:connect` there); else `pending`."
                 },
                 "declined_at": {
                   "type": ["string", "null"],
                   "format": "date-time"
+                },
+                "fulfilled_at": {
+                  "type": ["string", "null"],
+                  "format": "date-time",
+                  "description": "When a connection of the recipient covered the request; null until then."
                 }
               }
             }

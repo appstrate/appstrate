@@ -257,12 +257,26 @@ jobs:
           BEFORE: ${{ steps.before.outputs.commit }}
         run: |
           set -euo pipefail
-          scripts_at() { git show "$1:$GUARD" 2>/dev/null | grep -oE 'scripts/migration/[A-Za-z0-9._-]+' | sort -u || true; }
+          # The guard imports the database layer, so it cannot be executed at two
+          # commits from a sparse checkout: read the entries' `script:` lines
+          # instead. Anchored on the line start, so a path quoted in a comment is
+          # not an entry; a missing file names nothing and never blocks the deploy.
+          scripts_at() {
+            local sha="$1" source
+            if ! source="$(git show "$sha:$GUARD" 2>/dev/null)"; then
+              echo "::warning title=Guard file missing::$GUARD does not exist at $sha: no data script is named for it." >&2
+              return 0
+            fi
+            { grep -E '^[[:space:]]+script: "scripts/migration/[A-Za-z0-9._-]+",?$' <<<"$source" || true; } |
+              sed -E 's/^[[:space:]]+script: "([^"]+)".*$/\1/' | sort -u
+          }
           if [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             echo "Previous commit unknown: no comparison"
             exit 0
           fi
-          ADDED="$(comm -13 <(scripts_at "$BEFORE") <(scripts_at "$GITHUB_SHA") | paste -sd ' ' -)"
+          BEFORE_SCRIPTS="$(scripts_at "$BEFORE")"
+          AFTER_SCRIPTS="$(scripts_at "$GITHUB_SHA")"
+          ADDED="$(comm -13 <(printf '%s\n' "$BEFORE_SCRIPTS") <(printf '%s\n' "$AFTER_SCRIPTS") | paste -sd ' ' -)"
           echo "added=$ADDED" >> "$GITHUB_OUTPUT"
           if [ -n "$ADDED" ]; then
             echo "::notice title=Data script added::This deploy adds $ADDED to PENDING_DATA_SCRIPTS. Staging applies it before the platform starts (MIGRATIONS_DATA_SCRIPTS=apply-disposable-data, docs/deployment/STAGING.md)."

@@ -88,17 +88,26 @@ export interface NotificationPayloads {
    */
   credential_needs_reconnection: {
     packageId: string;
-    /** The integration's display name stamped at write time. */
+    /** The integration's display name, stamped at write time. */
     integration_name: string;
     label: string;
     cause: CredentialDeathCause;
+    /**
+     * The dead connection. Always written (`createConnectionNotice` requires it); optional here
+     * because rows written before it was stamped lack it.
+     */
+    connection_id?: string;
   };
   /** A remote integration's catalog changed in a way the space has not reviewed yet. */
-  integration_tools_review: { packageId: string; display_name: string };
+  integration_tools_review: {
+    packageId: string;
+    /** The integration's display name, stamped at write time. */
+    integration_name: string;
+  };
   /** A server asked one of the recipient's connections for scopes it does not hold (step-up). */
   connection_scopes_requested: {
     packageId: string;
-    /** The integration's display name stamped at write time. */
+    /** The integration's display name, stamped at write time. */
     integration_name: string;
     connection_id: string;
     label: string;
@@ -106,7 +115,7 @@ export interface NotificationPayloads {
   /** A space governor asked the recipient to connect an integration with a scope set. */
   connection_requested: {
     packageId: string;
-    /** The integration's display name stamped at write time. */
+    /** The integration's display name, stamped at write time. */
     integration_name: string;
     request_id: string;
     auth_key: string;
@@ -241,6 +250,10 @@ export const notifications = pgTable(
     uniqueIndex("uq_notifications_scopes_requested_unread")
       .on(table.recipientType, table.recipientId, sql`(${table.payload}->>'connection_id')`)
       .where(sql`${table.type} = 'connection_scopes_requested' AND ${table.readAt} IS NULL`),
+    // One unread death notice per (recipient, connection): read when the connection is reconnected.
+    uniqueIndex("uq_notifications_credential_dead_unread")
+      .on(table.recipientType, table.recipientId, sql`(${table.payload}->>'connection_id')`)
+      .where(sql`${table.type} = 'credential_needs_reconnection' AND ${table.readAt} IS NULL`),
     // One unread connection-request notice per (recipient, request).
     uniqueIndex("uq_notifications_connection_requested_unread")
       .on(table.recipientType, table.recipientId, sql`(${table.payload}->>'request_id')`)

@@ -65,7 +65,8 @@ function render({
     object: "list",
     hasMore: false,
     data: Array.from({ length: invitations }, (_, i) => ({
-      token: `tok_${i}`,
+      id: `inv_${i}`,
+      expiresAt: "2026-12-18T10:00:00Z",
       org: { id: `org_inv_${i}`, name: `Invitante ${i}`, icon: null, color: null },
       role: "member",
       inviter_name: null,

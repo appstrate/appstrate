@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it } from "bun:test";
-import {
-  connectionCallJournal,
-  createCallReporter,
-  type CallReporter,
-  type IntegrationCallRecord,
-} from "../call-reporter.ts";
+import type { IntegrationCallRecord } from "@appstrate/core/sidecar-types";
+import { connectionCallJournal, createCallReporter, type CallReporter } from "../call-reporter.ts";
 import { _setLogSinkForTesting } from "../logger.ts";
 import { createTestApp } from "./helpers/authed-app.ts";
 import { recordingCallReporter } from "./helpers/call-journal.ts";
@@ -185,12 +181,9 @@ describe("createCallReporter", () => {
     _setLogSinkForTesting((_level, line) => logs.push(line));
     const answers: Array<() => Response> = [
       () => new Response(null, { status: 403 }),
-      () => {
+      ...Array.from({ length: 2 }, () => () => {
         throw new Error("connection refused");
-      },
-      () => {
-        throw new Error("connection refused");
-      },
+      }),
     ];
     const { posts, fetchFn } = platform(() => answers.shift()!());
     const reporter = createCallReporter({
@@ -204,7 +197,7 @@ describe("createCallReporter", () => {
     reporter.report(record());
     await reporter.drain();
     await reporter.drain();
-    // A 4xx is final; a transport failure is attempted twice.
+    // A 4xx is final; a transport failure is attempted twice (one retry).
     expect(posts).toHaveLength(3);
     expect(logs.join("\n")).toContain("integration call report refused, records dropped");
     expect(logs.join("\n")).toContain("integration call report failed, records dropped");
@@ -214,10 +207,9 @@ describe("createCallReporter", () => {
     const answers: Array<() => Response> = [
       () => new Response(null, { status: 204 }),
       () => new Response(null, { status: 429 }),
-      () => new Response(null, { status: 503 }),
-      () => new Response(null, { status: 503 }),
-      () => new Response(null, { status: 500 }),
-      () => new Response(null, { status: 500 }),
+      ...[503, 500].flatMap((status) =>
+        Array.from({ length: 2 }, () => () => new Response(null, { status })),
+      ),
     ];
     const { fetchFn } = platform(() => answers.shift()!());
     const reporter = createCallReporter({
@@ -237,7 +229,7 @@ describe("createCallReporter", () => {
 });
 
 describe("createCallReporter — retry and drain deadline", () => {
-  it("retries a failed POST once with the same records, then stops", async () => {
+  it("retries a failed POST with the same records until it lands", async () => {
     const answers: Array<() => Response> = [
       () => new Response(null, { status: 502 }),
       () => new Response(null, { status: 204 }),

@@ -91,7 +91,7 @@ describe("formatSpaceDetails", () => {
       "",
       "Agents:",
       "- `@acme/brief` (brief) — in Ventes (draft only: launch it with version=draft)",
-      "- `@acme/digest` (digest) — in Perso, Ventes. Daily digest.",
+      '- `@acme/digest` (digest) — in Perso, Ventes. "Daily digest."',
       "- `@acme/post` (post) — in Ventes (refused until `@appstrate/slack` is switched on)",
       "- `@acme/sync` (sync) — in Ventes (refused until `@appstrate/gmail`, `@appstrate/slack` are switched on)",
     ]);

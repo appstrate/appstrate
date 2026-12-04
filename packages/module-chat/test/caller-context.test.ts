@@ -232,7 +232,8 @@ describe("formatCallerContext", () => {
   it("lists the turn's skills with discovery on, and none when the turn cannot load one", () => {
     const raw = { user: { name: "Ada" }, org: { role: "member" } };
     const skillCatalogue = [listedSkill("@acme/pdf", "Reads PDFs.", "1.0.0")];
-    const PDF_LINE = "- `@acme/pdf` (v1.0.0) `skill://space-1/acme/pdf/pdf/SKILL.md` — Reads PDFs.";
+    const PDF_LINE =
+      '- `@acme/pdf` (v1.0.0) `skill://space-1/acme/pdf/pdf/SKILL.md` — "Reads PDFs."';
     const out = contextText(raw, { ...BASE_OPTS, skillCatalogue });
     expect(out.split("## Skills")).toHaveLength(2);
     expect(out).toContain(PDF_LINE);
@@ -473,11 +474,11 @@ describe("formatCallerContext", () => {
     );
     expect(out).toContain("## Skills");
     expect(out).toContain(
-      "- `@appstrate/web-research` (v1.2.0) `skill://space-1/appstrate/web-research/web-research/SKILL.md` — Multi-source web search.",
+      '- `@appstrate/web-research` (v1.2.0) `skill://space-1/appstrate/web-research/web-research/SKILL.md` — "Multi-source web search."',
     );
     // A draft has no version → no version suffix rendered.
     expect(out).toContain(
-      "- `@acme/pdf` `skill://space-1/acme/pdf@draft/pdf/SKILL.md` — Reads PDFs.",
+      '- `@acme/pdf` `skill://space-1/acme/pdf@draft/pdf/SKILL.md` — "Reads PDFs."',
     );
     // A blank description adds nothing.
     expect(out.endsWith("- `@acme/bare` `skill://space-1/acme/bare@draft/bare/SKILL.md`")).toBe(
@@ -1090,7 +1091,7 @@ describe("buildCallerContextBlock", () => {
     });
     expect(skills.calls.sort()).toEqual(["close", "skills/list", "skills/list draft"]);
     expect(out).toContain(
-      "- `@acme/a` `skill://spc_1/acme/a@draft/a/SKILL.md` — A\n- `@acme/c` (v2.0.0) `skill://spc_1/acme/c/c/SKILL.md` — A",
+      '- `@acme/a` `skill://spc_1/acme/a@draft/a/SKILL.md` — "A"\n- `@acme/c` (v2.0.0) `skill://spc_1/acme/c/c/SKILL.md` — "A"',
     );
     expect(out).not.toContain("<skill");
     expect(injected).toEqual({ skills: {} });
@@ -1110,7 +1111,7 @@ describe("buildCallerContextBlock", () => {
       drafts: false,
       client: readOnly.open,
     });
-    expect(readOnlyOut).toContain("- `@acme/a` (v1.0.0) `skill://spc_1/acme/a/a/SKILL.md` — A");
+    expect(readOnlyOut).toContain('- `@acme/a` (v1.0.0) `skill://spc_1/acme/a/a/SKILL.md` — "A"');
     expect(readOnlyOut).not.toContain("@draft");
     expect(readOnlyOut).not.toContain("@acme/new");
 

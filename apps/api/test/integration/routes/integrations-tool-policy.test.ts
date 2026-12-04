@@ -169,6 +169,7 @@ describe("integration tool policy routes", () => {
   const keyWrites = [
     ["POST", "/approvals", { tools: [{ name: "other_tool", fingerprint: fp("other_tool") }] }],
     ["DELETE", "/approvals/write_file"],
+    ["DELETE", `/approvals/write_file/${fp("write_file")}`],
     ["POST", "/blocks", { tools: ["write_file"] }],
     ["DELETE", "/blocks/other_tool"],
   ] as const;
@@ -315,6 +316,29 @@ describe("integration tool policy routes", () => {
         { toolName: "write_file", fingerprint: fp("write_file", "Writes, v2"), level: "space" },
       ].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
     );
+  });
+
+  it("revokes one approved definition by fingerprint, auditing it, and refuses a malformed fingerprint", async () => {
+    await listed(tool("write_file", "Writes"));
+    await approve({ name: "write_file", fingerprint: fp("write_file", "Writes") });
+    await listed(tool("write_file", "Writes, v2"));
+    await approve({ name: "write_file", fingerprint: fp("write_file", "Writes, v2") });
+
+    expect((await send("DELETE", "/approvals/write_file/not-a-fingerprint")).status).toBe(400);
+    expect(
+      (await send("DELETE", `/approvals/write_file/${fp("write_file", "Writes")}`)).status,
+    ).toBe(204);
+    expect((await view()).approvals.map((a) => a.fingerprint)).toEqual([
+      fp("write_file", "Writes, v2"),
+    ]);
+
+    const rows = await db
+      .select({ after: auditEvents.after })
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "integration.tool.approval_revoked"));
+    expect(rows.map((r) => r.after)).toEqual([
+      { toolName: "write_file", fingerprint: fp("write_file", "Writes"), level: "space" },
+    ]);
   });
 
   it("accepts a definition already approved at the per-tool limit, refuses a new one with tool_approvals_limit", async () => {

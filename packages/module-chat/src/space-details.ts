@@ -10,7 +10,7 @@
  */
 
 import type { AppstrateMcpClient } from "@appstrate/mcp-transport";
-import { flattenName } from "@appstrate/core/mcp-spaces";
+import { flattenName, quoteMemberText } from "@appstrate/core/mcp-spaces";
 import { getMeResultSchema } from "@appstrate/core/me-context";
 import { logger } from "./logger.ts";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
@@ -241,7 +241,8 @@ export async function readSpaceDetails(
   return details.filter((detail): detail is SpaceDetail => detail !== undefined);
 }
 
-const label = (value: string): string => flattenName(value, 80);
+const LABEL_MAX_CHARS = 80;
+const label = (value: string): string => flattenName(value, LABEL_MAX_CHARS);
 const head = (id: string, name: string): string => {
   const shown = label(name);
   return shown && shown !== id ? `\`${id}\` (${shown})` : `\`${id}\``;
@@ -334,7 +335,7 @@ function integrationLines(details: readonly SpaceDetail[], level: Level): string
       level === "full"
         ? [...entry.connections.values()].map(
             (connection) =>
-              `${JSON.stringify(label(connection.label))} (${connection.owned ? "yours" : "a colleague's"})`,
+              `${quoteMemberText(connection.label, LABEL_MAX_CHARS)} (${connection.owned ? "yours" : "a colleague's"})`,
           )
         : [];
     return `- ${head(id, entry.name)} — ${where.join("; ")}${
@@ -372,7 +373,9 @@ function agentLines(details: readonly SpaceDetail[], level: Level): string[] {
       return `${label(space.name)}${notes.length ? ` (${notes.join("; ")})` : ""}`;
     });
     const description =
-      level === "full" ? flattenName(agent.description, DESCRIPTION_MAX_CHARS) : "";
+      level === "full" && agent.description.trim()
+        ? quoteMemberText(agent.description, DESCRIPTION_MAX_CHARS)
+        : "";
     return `- ${head(id, agent.name)} — in ${where.join(", ")}${agent.takesInput ? "; takes input" : ""}${
       description ? `. ${description}` : ""
     }`;

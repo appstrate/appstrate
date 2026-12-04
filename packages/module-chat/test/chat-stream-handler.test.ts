@@ -2856,7 +2856,7 @@ describe("handleChatStream", () => {
           await collectUiChunks(res);
           const system = calls[0]!.system;
           expect(system).toContain(
-            `- \`${ONLY_B}\` (v1.0.0) \`${uriIn(spaceB, ONLY_B)}\` — ${ONLY_B} in ${spaceB}\n` +
+            `- \`${ONLY_B}\` (v1.0.0) \`${uriIn(spaceB, ONLY_B)}\` — "${ONLY_B} in ${spaceB}"\n` +
               `- \`${TONE}\` (v1.0.0) \`${uriIn(ctx.defaultSpaceId, TONE)}\``,
           );
           expect(system).not.toContain("<skill id=");

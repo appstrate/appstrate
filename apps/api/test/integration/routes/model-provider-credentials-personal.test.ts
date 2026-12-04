@@ -148,7 +148,7 @@ describe("personal model credentials — routes", () => {
         method: "POST",
         headers: jsonHeaders(admin),
         body: JSON.stringify({
-          provider_id: CUSTOM_ENDPOINT_PROVIDER,
+          providerId: CUSTOM_ENDPOINT_PROVIDER,
           base_url: "https://llm.example.test/v1",
           provided_by: "members",
         }),

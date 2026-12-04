@@ -60,6 +60,10 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
     reason: "signed connect page cookie; manifest display data only",
   },
   getInvitationInfo: { category: "public", reason: "invitation token in URL is the credential" },
+  getLucideIcon: {
+    category: "public",
+    reason: "static icon file from the embedded Lucide set, no tenant data",
+  },
   getOAuthClientMetadataDocument: {
     category: "public",
     reason: "OAuth client metadata document an authorization server fetches, no credential",
@@ -146,6 +150,10 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
   listMyInvitations: {
     category: "user-only",
     reason: "requireDashboardSession; rows matched to the caller's own verified email",
+  },
+  acceptMyInvitation: {
+    category: "user-only",
+    reason: "requireDashboardSession; the invitation must name the caller's own verified email",
   },
   declineMyInvitation: {
     category: "user-only",

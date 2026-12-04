@@ -161,16 +161,8 @@ export interface AcceptedAdvisory {
  * (6.1.4 → 6.1.7), `protobufjs` (7.5.4 → 7.6.6, also clearing the new critical
  * 1244633), `ws` (8.20.0 → 8.22.2), `body-parser`, `systeminformation` and the
  * 6.x/7.x `undici` copies were moved to patched releases inside their consumers'
- * ranges by editing those `bun.lock` entries in place; `dompurify`, pinned
- * exactly to a vulnerable 3.4.15 by `monaco-editor` (latest 0.57.0), is lifted
- * to 3.4.17 by a root `overrides` entry. The `braces` entry was deleted: its
+ * ranges by editing those `bun.lock` entries in place. The `braces` entry was deleted: its
  * advisory no longer matches the installed 3.0.3.
- *
- * Re-measured 2026-12-04: `dompurify` 1251537 (high, <3.5.0) hit the 3.4.17 that
- * `monaco-editor` 0.58.0, still the latest, pins exactly; the override is now
- * 3.5.1. The override only cleans the installed tree: monaco's ESM build loads
- * its own vendored copy (`esm/vs/base/browser/dompurify/dompurify.js`, 3.4.17)
- * and never sets `SAFE_FOR_TEMPLATES`, the option the advisory concerns.
  *
  * The rest are pinned by transitive semver ranges — an exact pin in one case
  * (`js-yaml` below) — and forcing them with root `overrides` is a separate
@@ -244,12 +236,24 @@ const ACCEPTED_ADVISORIES: AcceptedAdvisory[] = [
     packageName: "minimatch",
     reason:
       "Shipped in the agent runtime — minimatch@11.0.3, pinned EXACTLY by " +
-      "@earendil-works/pi-coding-agent (1.6.0 here, and still by 1.7.0), so no Pi bump lifts " +
+      "@earendil-works/pi-coding-agent (1.7.0 here), so no Pi bump lifts " +
       "it; the hoisted copy is already 11.0.9. Pi compiles a pattern in its find tool, its " +
       "package manager and its model scope resolver; the platform calls neither of the last " +
       "two, and a find pattern is the agent's own, compiled in its own run. CPU time of that " +
       "run only.",
     expires: "2026-12-31",
+  },
+
+  // ── dompurify — monaco-editor 0.58.0 pins 3.4.17 EXACTLY ──
+  // Retire this entry once monaco-editor > 0.58 bundles DOMPurify >= 3.5.
+  {
+    id: 1251537,
+    packageName: "dompurify",
+    reason:
+      "SAFE_FOR_TEMPLATES bypass in dompurify < 3.5.0, pinned EXACTLY at 3.4.17 by " +
+      "monaco-editor 0.58.0 (still the latest). Monaco's ESM build loads its own vendored copy, " +
+      "not the npm package, and never sets SAFE_FOR_TEMPLATES; nothing in this repo imports dompurify.",
+    expires: "2027-03-04",
   },
 ];
 

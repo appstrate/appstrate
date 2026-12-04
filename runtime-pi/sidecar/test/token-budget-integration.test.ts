@@ -28,12 +28,12 @@ import { buildSidecarRuntimeDeps, type AppDeps } from "../app.ts";
 import { createTestApp } from "./helpers/authed-app.ts";
 import { mountMcp } from "../mcp.ts";
 import { buildApiCallHost } from "./helpers/api-call-host.ts";
+import { McpError } from "@modelcontextprotocol/sdk/types.js";
 import { BlobStore } from "../blob-store.ts";
 import { TokenBudget, estimateTokens } from "../token-budget.ts";
 import type { CredentialsResponse } from "../helpers.ts";
 import {
   createInProcessPair,
-  McpError,
   wrapClient,
   type AppstrateToolDefinition,
 } from "@appstrate/mcp-transport";

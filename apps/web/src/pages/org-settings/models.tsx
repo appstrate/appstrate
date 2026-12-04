@@ -195,7 +195,7 @@ export function OrgSettingsModelsPage() {
                 <ModelConfigRow
                   key={config.id}
                   config={config}
-                  provider={getProviderById(config.provider_id, registry ?? [])}
+                  provider={getProviderById(config.providerId, registry ?? [])}
                   models={modelsOfConfig(models, config.id)}
                   connections={connections}
                   orgConnectionCount={countsOrgConnections ? connections.org.length : null}

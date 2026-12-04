@@ -27,7 +27,7 @@ const modelConfigProvidedBySchema = z.enum(MODEL_CONFIG_PROVIDED_BY);
 
 export const createModelConfigSchema = z
   .object({
-    provider_id: z.string().min(1, "provider_id is required"),
+    providerId: z.string().min(1, "providerId is required"),
     label: z.string().trim().min(1).max(120).optional(),
     /** Required for a gateway provider (its endpoint), refused for any other. */
     base_url: endpointUrlSchema.optional(),
@@ -67,7 +67,7 @@ export function createModelConfigsRouter() {
   router.post("/", requirePermission("models", "write"), async (c) => {
     const data = await readJsonBody(c, createModelConfigSchema);
     const id = await createModelConfig(c.get("orgId"), c.get("user").id, {
-      providerId: data.provider_id,
+      providerId: data.providerId,
       label: data.label,
       baseUrl: data.base_url,
       providedBy: data.provided_by,
@@ -80,7 +80,7 @@ export function createModelConfigsRouter() {
       resourceType: "model_config",
       resourceId: id,
       after: {
-        providerId: config.provider_id,
+        providerId: config.providerId,
         label: config.label,
         baseUrl: config.base_url,
         providedBy: config.provided_by,

@@ -124,11 +124,13 @@ on the barrels' real consumers.
 (`pi-sdk`), excluded from the `production-dependencies` group: a Pi bump is
 one PR that carries nothing else. Dependabot never merges, so the PR waits for a
 person; updates to this dependency are a deliberate human decision, not an
-automated background bump. Two pins sit outside any manifest Dependabot reads
+automated background bump. Three pins sit outside any manifest Dependabot reads
 and are set by hand in that PR: `PI_SDK_VERSION`
-(`packages/runner-pi/src/provider-map.ts`) and the optional peers of
-`packages/afps-runtime/package.json` (`packages/runner-pi/test/pi-sdk-version.test.ts`
-fails until both match).
+(`packages/runner-pi/src/provider-map.ts`), the optional peers of
+`packages/afps-runtime/package.json`, and the `overrides["@earendil-works/*"]`
+of the root `package.json` (several of those packages are declared in no
+manifest). `packages/runner-pi/test/pi-sdk-version.test.ts` fails until all
+three match.
 
 ### Live model catalog — later registry data, never later code
 
@@ -177,7 +179,7 @@ transitively, so this is a single edit:
 // package.json (root)
 {
   "overrides": {
-    "zod": "4.4.3",
+    // ... existing entries stay as they are ...
     // --- emergency Pi SDK substitution (pick ONE form per package) ---
 
     // a) npm alias to a published fork under our own scope:
@@ -192,6 +194,10 @@ transitively, so this is a single edit:
   },
 }
 ```
+
+`bun run verify:overrides` (part of `check`) accepts these three forms: an `npm:`
+alias is checked on the version after its last `@`, `github:` and `file:` carry
+no semver floor and are skipped.
 
 Then:
 

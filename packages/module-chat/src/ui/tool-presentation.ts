@@ -132,8 +132,12 @@ export function presentationMethod(presentation: ToolPresentation | undefined): 
     : undefined;
 }
 
-/** The image a client draws for a subject: the light one, else the first. */
+/**
+ * What the chat draws for a subject: its manifest icon token (a Lucide one comes from the bundle,
+ * nothing is fetched), else the light image a client draws, else the first.
+ */
 export function subjectIconSrc(subject: PresentationSubject): string | undefined {
+  if (subject.icon) return subject.icon;
   const icons = subject.icons;
   return (icons?.find((icon) => icon.theme !== "dark") ?? icons?.[0])?.src;
 }

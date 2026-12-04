@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { isAttachmentUri } from "./file-uri.ts";
 import { withByteCap } from "./safe-json.ts";
+import { appstrateResumeSchema } from "./chat-turn-metadata.ts";
 
 export const AGENT_PROMPT_PART_TYPE = "data-agent-prompt";
 
@@ -20,6 +21,9 @@ export const agentPromptDataSchema = clientAgentPromptDataSchema.extend({
 /** Ceiling on the turn's last (persisted) message; attachments ride as references. */
 export const CHAT_MESSAGE_MAX_BYTES = 256 * 1024;
 
+/** The `metadata.appstrate` a user message may carry. */
+const userAppstrateMetadataSchema = z.strictObject({ resume: appstrateResumeSchema });
+
 const messageShape = z.looseObject({
   id: z.string().optional(),
   role: z.enum(["user", "assistant"]),
@@ -32,6 +36,13 @@ function validateMessage(
   issue: (path: (string | number)[], reason: string) => void,
 ) {
   if (submitted && message.id === undefined) issue(["id"], "The new message requires an id.");
+  const metadata = (message as { metadata?: { appstrate?: unknown } | null }).metadata;
+  if (
+    message.role === "user" &&
+    metadata?.appstrate !== undefined &&
+    !userAppstrateMetadataSchema.safeParse(metadata.appstrate).success
+  )
+    issue(["metadata", "appstrate"], "Invalid appstrate metadata on a user message.");
   let launches = 0;
   for (const [index, part] of message.parts.entries()) {
     if (part.type === "text" && typeof part.text !== "string")

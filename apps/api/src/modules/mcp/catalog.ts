@@ -102,10 +102,11 @@ const CONNECTION_REQUEST_WRITES: ReadonlySet<string> = new Set([
   "DELETE /api/connection-requests/{id}",
 ]);
 
-/** The invitations waiting for an account and the door that declines one: answering them is a person's click on the dashboard. */
+/** The invitations waiting for an account and the doors that answer one: answering them is a person's click on the dashboard. */
 const PENDING_INVITATIONS_PATHS: ReadonlySet<string> = new Set([
   "/api/me/invitations",
-  "/api/me/invitations/{token}/decline",
+  "/api/me/invitations/{id}/accept",
+  "/api/me/invitations/{id}/decline",
 ]);
 
 /** The served-skill routes of the package API, which `appstrate code sync` reads. */

@@ -82,6 +82,7 @@ import type { CredentialBundle } from "@appstrate/connect/connect";
 import { McpHost } from "./mcp-host.ts";
 import { runnerKeyOf } from "./runner-peers.ts";
 import { logger } from "./logger.ts";
+import { platformUrl } from "./platform-post.ts";
 import type { HostResolver, PeerCheck } from "./helpers.ts";
 import { createOpensslCertGenerator } from "./ca-cert-openssl.ts";
 import { createCertMinter, type CertMinter } from "./integration-cert-minter.ts";
@@ -210,8 +211,6 @@ interface BundleFetchOptions {
    * Defaults to the system resolver.
    */
   resolveHostFn?: HostResolver;
-  /** Override for tests: pause before a tools-observed retry (default: exponential backoff). */
-  retryDelayMs?: (attempt: number) => number;
 }
 
 interface BootIntegrationsResult {
@@ -315,9 +314,12 @@ async function fetchBundleBytes(
   // the bytes match the manifest the spawn-resolver read. Only a system
   // integration has none (boot registry, single version, served by id alone) —
   // for anything else the route rejects an absent `?version=`.
-  const url = integrationVersion
-    ? `${opts.platformApiUrl}/internal/integration-bundle/${integrationId}?version=${encodeURIComponent(integrationVersion)}`
-    : `${opts.platformApiUrl}/internal/integration-bundle/${integrationId}`;
+  const url = platformUrl(
+    opts.platformApiUrl,
+    integrationVersion
+      ? `/internal/integration-bundle/${integrationId}?version=${encodeURIComponent(integrationVersion)}`
+      : `/internal/integration-bundle/${integrationId}`,
+  );
   const f = opts.fetchFn ?? fetch;
   const res = await f(url, { headers: { Authorization: `Bearer ${opts.runToken}` } });
   if (!res.ok) {
@@ -879,7 +881,7 @@ export async function connectPlatformIntegration(
   opts: Pick<BundleFetchOptions, "platformApiUrl" | "runToken" | "fetchFn">,
   deps: Pick<ConnectRemoteHttpDeps, "connectDeadlineMs"> = {},
 ): Promise<AppstrateMcpClient> {
-  const endpoint = `${opts.platformApiUrl.replace(/\/$/, "")}/internal/mcp`;
+  const endpoint = platformUrl(opts.platformApiUrl, "/internal/mcp");
   const baseFetch = opts.fetchFn ?? fetch;
   const platformFetch = mcpFetch(async (input, init) => {
     const headers = new Headers(init?.headers);

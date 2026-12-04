@@ -60,6 +60,10 @@ const listQuerySchema = z
   })
   .strict();
 
+const receivedQuerySchema = z
+  .object({ limit: z.string().optional(), offset: z.string().optional() })
+  .strict();
+
 export function createConnectionRequestsRouter() {
   const router = new Hono<AppEnv>();
   const read = requirePermission("connection-requests", "read");
@@ -85,10 +89,15 @@ export function createConnectionRequestsRouter() {
   });
 
   router.get("/received", connect, async (c) => {
-    parseEmptyQuery(c);
+    parseStrictQuery(c, receivedQuerySchema);
+    const { limit, offset } = parseListPagination(c, { defaultLimit: 200, maxLimit: 200 });
     const userId = recipientId(c);
     if (userId === null) return c.json(listResponse([]));
-    return c.json(listResponse(await listReceivedConnectionRequests(getSpaceScope(c), userId)));
+    const { data, hasMore } = await listReceivedConnectionRequests(getSpaceScope(c), userId, {
+      limit,
+      offset,
+    });
+    return c.json(listResponse(data, { hasMore }));
   });
 
   // Creating and cancelling are a person's act on the dashboard, as the tool-policy writes.
@@ -102,7 +111,7 @@ export function createConnectionRequestsRouter() {
       message: body.message || null,
     });
     await recordAuditFromContext(c, {
-      action: "connection_request.created",
+      action: "integration.connection_request.created",
       resourceType: "connection_request",
       resourceId: request.id,
       after: {
@@ -119,7 +128,7 @@ export function createConnectionRequestsRouter() {
     const id = c.req.param("id");
     const removed = await cancelConnectionRequest(getSpaceScope(c), id);
     await recordAuditFromContext(c, {
-      action: "connection_request.cancelled",
+      action: "integration.connection_request.cancelled",
       resourceType: "connection_request",
       resourceId: id,
       before: removed,
@@ -133,7 +142,7 @@ export function createConnectionRequestsRouter() {
     const id = c.req.param("id");
     await declineConnectionRequest(getSpaceScope(c), id, userId);
     await recordAuditFromContext(c, {
-      action: "connection_request.declined",
+      action: "integration.connection_request.declined",
       resourceType: "connection_request",
       resourceId: id,
     });

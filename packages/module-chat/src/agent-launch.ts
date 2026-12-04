@@ -3,7 +3,7 @@
 // A composer agent launch (`agent-prompt.ts`), resolved into its instructions by `prompts/get`.
 
 import type { UIMessage } from "ai";
-import { ErrorCode, jsonRpcErrorOf, type AppstrateMcpClient } from "@appstrate/mcp-transport";
+import { MCP_ERROR_CODE, jsonRpcErrorOf, type AppstrateMcpClient } from "@appstrate/mcp-transport";
 import { badGateway, invalidRequest } from "@appstrate/core/api-errors";
 import { agentPromptOfParts } from "./agent-prompt.ts";
 import { uiMessageText } from "./message-text.ts";
@@ -40,7 +40,7 @@ export async function resolveAgentPrompt(
           .join("\n\n");
       } catch (err) {
         // The server answers one `-32602` for a name it does not serve and for one it cannot launch.
-        if (jsonRpcErrorOf(err)?.code === ErrorCode.InvalidParams) {
+        if (jsonRpcErrorOf(err)?.code === MCP_ERROR_CODE.InvalidParams) {
           throw invalidRequest(
             `"${name}" is not an agent this conversation can launch.`,
             "messages",

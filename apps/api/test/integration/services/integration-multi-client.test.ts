@@ -37,6 +37,7 @@ import {
   listIntegrationClients,
   resolveIntegrationClientById,
   resolveConnectClient,
+  loadConnectDefaults,
   setSpaceDefaultIntegrationClient,
 } from "../../../src/services/integration-connections.ts";
 import { ensureIntegrationOAuthClient } from "../../../src/services/integration-oauth-provisioning.ts";
@@ -576,10 +577,10 @@ describe("integration multi-client", () => {
         has_client_secret: true,
       });
       expect(clients[0]).not.toHaveProperty("is_default");
-      // The real system client_id (a deployment secret) must NEVER leak — the
-      // descriptor carries an opaque `sys_` fingerprint instead.
-      expect(clients[0]!.client_id).not.toBe("sys-client.apps.googleusercontent.com");
-      expect(clients[0]!.client_id).toMatch(/^sys_[0-9a-f]{16}$/);
+      // The real system client_id (a deployment secret) must NEVER leak — an
+      // adoption has no `client_id` of its own and carries an opaque `sys_` fingerprint.
+      expect(clients[0]!.client_id).toBeNull();
+      expect(clients[0]!.client_id_fingerprint).toMatch(/^sys_[0-9a-f]{16}$/);
     });
 
     it("lists an org adoption to a space as `org`, the inherited default", async () => {
@@ -624,7 +625,7 @@ describe("integration multi-client", () => {
       expect(listed.default).toEqual({ client_ref: adoptionId, inherited: true });
     });
 
-    it("marks an adopting row unavailable, with an empty client_id, once the platform client is gone", async () => {
+    it("marks an adopting row unavailable, with no client_id nor fingerprint, once the platform client is gone", async () => {
       seedSystemClient();
       await seedAdoption({ space: true });
       __resetSystemIntegrationsForTest();
@@ -632,7 +633,8 @@ describe("integration multi-client", () => {
       expect(clients).toHaveLength(1);
       expect(clients[0]).toMatchObject({
         available: false,
-        client_id: "",
+        client_id: null,
+        client_id_fingerprint: null,
         system_client_ref: SYSTEM_ID,
       });
     });
@@ -734,6 +736,8 @@ describe("integration multi-client", () => {
         integration_package_id: INTEGRATION,
         auth_key: AUTH_KEY,
         client_id: clientId,
+        lastRefreshError: null,
+        lastRefreshErrorAt: null,
         clientSecret: "secret",
         has_client_secret: true,
         token_endpoint_auth_method: null,
@@ -819,7 +823,7 @@ describe("integration multi-client", () => {
       );
       expect(() =>
         resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, resolved),
-      ).toThrow(expect.objectContaining({ status: 403, code: "oauth_client_not_registered" }));
+      ).toThrow(expect.objectContaining({ status: 409, code: "oauth_client_not_registered" }));
     });
 
     it("with no default anywhere, the space's own clients decide the refusal", () => {
@@ -840,7 +844,7 @@ describe("integration multi-client", () => {
       );
       for (const reconnectsOrgRow of [false, true]) {
         expect(resolve(false, reconnectsOrgRow)).toThrow(
-          expect.objectContaining({ status: 403, code: "oauth_client_not_registered" }),
+          expect.objectContaining({ status: 409, code: "oauth_client_not_registered" }),
         );
       }
     });
@@ -899,7 +903,7 @@ describe("integration multi-client", () => {
         }),
       ).toThrow(
         expect.objectContaining({
-          status: 403,
+          status: 409,
           code: "oauth_client_not_registered",
           extensions: { system_client_refs: [SYSTEM_ID] },
           message: expect.stringContaining(`adopting the platform client '${SYSTEM_ID}'`),
@@ -956,6 +960,21 @@ describe("integration multi-client", () => {
       expect(() =>
         resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, resolved),
       ).toThrow(expect.objectContaining({ status: 409, code: "system_client_unavailable" }));
+    });
+  });
+
+  describe("loadConnectDefaults on a corrupted choice", () => {
+    it("throws when the space's stored default names a client that does not exist", async () => {
+      await seedCustomClient("a", "sa", false);
+      await seedSpaceClientChoice(
+        ctx.defaultSpaceId,
+        INTEGRATION,
+        AUTH_KEY,
+        "00000000-0000-4000-8000-000000000000",
+      );
+      await expect(loadConnectDefaults(scope, INTEGRATION, AUTH_KEY)).rejects.toThrow(
+        /space client default names OAuth client '00000000-0000-4000-8000-000000000000'/,
+      );
     });
   });
 

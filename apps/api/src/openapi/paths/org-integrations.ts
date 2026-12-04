@@ -22,6 +22,7 @@ import {
   scopeSetIdParam,
   scopeSetUpdateBodySchema,
   setOrgDefaultClientBodySchema,
+  toolFingerprintParam,
   toolNameParam,
   toolPolicyViewSchema,
   toolPolicyWrite403,
@@ -284,12 +285,19 @@ export const orgIntegrationsPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["Integrations"],
       summary: "Delete a scope set",
-      description: PERMISSION_NOTE,
+      description: `Refused with a 409 \`scope_set_in_use\` while an open connection request (a recipient has neither declined nor been fulfilled) uses the set: the body lists them in \`requests\` (\`id\`, \`spaceId\`). Closed requests are deleted with the set. ${PERMISSION_NOTE}`,
       parameters: [...packageParams, scopeSetIdParam],
       responses: {
         "204": { description: "Scope set deleted", headers: STD_RESPONSE_HEADERS },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": {
+          description: "`scope_set_in_use`: open connection requests use the set",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
+          },
+        },
       },
     },
   },
@@ -350,6 +358,28 @@ export const orgIntegrationsPaths = {
       responses: {
         "204": {
           description: "No organization approval of the tool remains",
+          headers: STD_RESPONSE_HEADERS,
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": orgToolPolicyWrite403,
+        "404": { $ref: "#/components/responses/NotFound" },
+        "429": { $ref: "#/components/responses/RateLimited" },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/tool-policy/approvals/{toolName}/{fingerprint}": {
+    delete: {
+      operationId: "revokeOrgIntegrationToolDefinitionApproval",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Withdraw the organization's approval of one definition of a tool",
+      description:
+        "Removes the one fingerprint of the tool the organization approved; its other approved definitions stay. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`) with the fingerprint, when a definition was removed. " +
+        TOOL_POLICY_WRITE_NOTE,
+      parameters: [...packageParams, toolNameParam, toolFingerprintParam],
+      responses: {
+        "204": {
+          description: "The definition is no longer approved by the organization",
           headers: STD_RESPONSE_HEADERS,
         },
         "400": { $ref: "#/components/responses/ValidationError" },

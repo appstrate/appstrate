@@ -120,6 +120,7 @@ export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
   defaultBaseUrl: "4e model-provider registry",
   baseUrlOverridable: "4e model-provider registry",
   docsUrl: "4e model-provider registry",
+  configProviderId: "4e model-provider registry",
   contextWindow: "4e model-provider registry",
   maxTokens: "4e model-provider registry",
   cacheRead: "4e model-provider registry (cost)",

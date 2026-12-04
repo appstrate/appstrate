@@ -109,6 +109,13 @@ describe("rankCandidates — the serving order", () => {
     expect(ranked.map((c) => c.id)).toEqual(["older", "newer"]);
   });
 
+  it("breaks a tie on the creation instant by id, whatever the input order", () => {
+    const pair = [conn("b-key", "openai", null, 5), conn("a-key", "openai", null, 5)];
+    const q = { ...query, providedBy: "organization" as const };
+    expect(rankCandidates(pair, q).map((c) => c.id)).toEqual(["a-key", "b-key"]);
+    expect(rankCandidates([...pair].reverse(), q).map((c) => c.id)).toEqual(["a-key", "b-key"]);
+  });
+
   it("never serves an alias with a subscription", () => {
     expect(ids({ providedBy: "organization", aliased: true })).toEqual(["org-key"]);
   });
@@ -545,7 +552,7 @@ describe("model resolution — a suspended connection", () => {
   const setSuspended = async (id: string, suspended: boolean) => {
     await db
       .update(modelProviderCredentials)
-      .set({ suspended })
+      .set({ suspended, suspendedAt: suspended ? new Date() : null })
       .where(eq(modelProviderCredentials.id, id));
     clearResolvedModelCache();
   };

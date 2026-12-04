@@ -31,9 +31,10 @@
  */
 
 import { DEFAULT_REQUEST_TIMEOUT_MSEC } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
+  MCP_ERROR_CODE,
+  McpSurfaceError,
   notifyDetached,
   RESOURCE_BLOB_MAX_BYTES,
   RESOURCE_OVERSIZED_NOTE,
@@ -961,7 +962,8 @@ function describeIds(raw: unknown): { list?: string[] } | { refusal: Refusal } {
 /**
  * The answer of a `describe` given `ids`: one item per id, in order, each with its `id` and what
  * a lone describe of it returns (every describe answer is a `jsonResult`, so its
- * `structuredContent`), a refused one marked `isError: true`. A `usage` shared by every described
+ * `structuredContent`; a refused one carries the `kind` (`tool_refusal` or `route_refusal`) that
+ * `jsonResult` stamps on every refusal). A `usage` shared by every described
  * item (the integration tools': long, the same for every tool of one kind) is given once, at the
  * top. The call is an error only when no item could be described.
  */
@@ -973,9 +975,8 @@ function batchDescribeResult(
   const items: Record<string, unknown>[] = results.map((result, index) => ({
     id: ids[index],
     ...asRecord(result.structuredContent),
-    ...(result.isError ? { isError: true } : {}),
   }));
-  const described = items.filter((item) => item.isError !== true);
+  const described = items.filter((_, index) => !results[index]!.isError);
   const [first] = described;
   const usage =
     described.length > 1 &&
@@ -1052,7 +1053,7 @@ function buildDescribeTool(
           description:
             `Several items of the same \`kind\`, at most ${MAX_DESCRIBE_IDS}: the answer lists ` +
             "each under `items`, in this order, each with its `id`; an item that cannot be " +
-            "described carries `isError: true` and its refusal, and does not fail the others. " +
+            "described is its refusal, with `kind` `tool_refusal` or `route_refusal`, and does not fail the others. " +
             "A `usage` every described integration tool shares is given once, at the top.",
         },
       },
@@ -2379,11 +2380,11 @@ async function readSkillResource(ctx: McpToolContext, uri: string): Promise<Read
   try {
     return await ctx.skills.read(uri);
   } catch (err) {
-    if (!(err instanceof McpError)) throw err;
+    if (!(err instanceof McpSurfaceError)) throw err;
     throw new ToolRefusal({
-      code: err.code === RESOURCE_NOT_FOUND_ERROR_CODE ? "not_found" : "invalid_argument",
+      code: err.code === MCP_ERROR_CODE.ResourceNotFound ? "not_found" : "invalid_argument",
       error:
-        err.code === RESOURCE_NOT_FOUND_ERROR_CODE ? `Skill file not found: ${uri}` : err.message,
+        err.code === MCP_ERROR_CODE.ResourceNotFound ? `Skill file not found: ${uri}` : err.message,
       arguments: ["uri"],
     });
   }
@@ -2533,9 +2534,6 @@ function buildFileResourceReader(ctx: McpToolContext): {
   };
 }
 
-/** JSON-RPC code for an unknown resource (MCP 2025-11-25, resources "Error Handling"). */
-export const RESOURCE_NOT_FOUND_ERROR_CODE = -32002;
-
 /**
  * `resources/read` for `appfile://` URIs: a refusal is a JSON-RPC error here, as
  * the resource protocol has no tool-result channel. A file that does not
@@ -2549,8 +2547,8 @@ export function buildFileResourceProvider(ctx: McpToolContext): AppstrateResourc
       reader.read(uri).catch((err: unknown) => {
         if (!(err instanceof ToolRefusal)) throw err;
         const { code, error } = err.refusal;
-        throw new McpError(
-          code === "not_found" ? RESOURCE_NOT_FOUND_ERROR_CODE : ErrorCode.InvalidParams,
+        throw new McpSurfaceError(
+          code === "not_found" ? MCP_ERROR_CODE.ResourceNotFound : MCP_ERROR_CODE.InvalidParams,
           error,
           { uri },
         );

@@ -150,6 +150,7 @@ export function createOrgIntegrationsRouter() {
   router.get(path, configure, toolPolicy.read);
   router.post(`${path}/approvals`, ...write, toolPolicy.approve);
   router.delete(`${path}/approvals/:toolName`, ...write, toolPolicy.revoke);
+  router.delete(`${path}/approvals/:toolName/:fingerprint`, ...write, toolPolicy.revoke);
   router.post(`${path}/blocks`, ...write, toolPolicy.block);
   router.delete(`${path}/blocks/:toolName`, ...write, toolPolicy.unblock);
   return router;

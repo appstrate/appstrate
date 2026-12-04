@@ -15,7 +15,10 @@
 
 import type { IntegrationConnectCompletion } from "@appstrate/core/connect-handshake";
 import { readConnectOffers } from "../connect-offer.ts";
+import type { AppstrateResumeMetadata } from "@appstrate/core/chat-turn-metadata";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
+import { parseResume, rawResumeOf } from "./resume-metadata.ts";
+import { sourceMessage } from "./turn-error-state.ts";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 
 export interface AuthOffer {
@@ -72,66 +75,23 @@ export function claimResume(card: ResumeClaim, now = Date.now()): boolean {
 }
 
 /**
- * Prefix the chat auto-resume message carries so the UI can render it as a
- * discreet "connected" notice instead of a raw user bubble. It is an invisible
- * separator (U+2063) so the model still reads the instruction and nothing shows
- * even if a surface fails to special-case it. Persisted with the message, so
- * the swap survives a reload. Shared with `oauth-connect-card` (writer) and
- * `thread`'s UserMessage (reader).
+ * The resume message appended once a connection lands: the instruction the model reads, and the
+ * typed `metadata.appstrate.resume` the thread draws as a "connected" line. It rides assistant-ui's
+ * `custom` bag, lifted on send by `withAppstrateMetadata`.
  */
-export const INTEGRATION_RESUME_MARKER = "⁣appstrate:integration-connected⁣";
-
-/** Invisible (U+2063) separator between the encoded meta and the human text. */
-const RESUME_FIELD_SEP = "⁣";
-
-/** Integration identity the resume chip renders (icon + display name). */
-export interface ResumeMeta {
-  packageId: string;
-  name?: string;
-  /** Iconify id (e.g. `logos:google-gmail`) or an image URL. */
-  icon?: string;
+export function resumeMessage(resume: AppstrateResumeMetadata, instruction: string) {
+  return {
+    content: [{ type: "text" as const, text: instruction }],
+    metadata: { custom: { appstrate: { resume } } },
+  };
 }
 
 /**
- * Build the auto-resume message text: `MARKER + JSON(meta) + SEP + human`. The
- * model reads the human instruction; the UI strips the marker, parses the meta,
- * and renders the connected chip. Meta rides in the (persisted) text so the
- * chip survives a reload without a refetch.
+ * The raw resume a thread message carries, read off the AI SDK message behind it (assistant-ui
+ * keeps only its own metadata shape). Reference-stable, for state selectors.
  */
-export function encodeResume(meta: ResumeMeta, human: string): string {
-  return `${INTEGRATION_RESUME_MARKER}${JSON.stringify(meta)}${RESUME_FIELD_SEP}${human}`;
-}
-
-/** Decode a resume message; null when `text` isn't one. */
-export function parseResume(text: string): ResumeMeta | null {
-  if (!text.startsWith(INTEGRATION_RESUME_MARKER)) return null;
-  const rest = text.slice(INTEGRATION_RESUME_MARKER.length);
-  const json = rest.split(RESUME_FIELD_SEP, 1)[0] ?? "";
-  try {
-    const meta = JSON.parse(json) as ResumeMeta;
-    if (meta && typeof meta.packageId === "string") return meta;
-  } catch {
-    // Show a bare notice when the metadata cannot be decoded.
-  }
-  return { packageId: "" };
-}
-
-/** A thread message, as far as a resume turn is read off it. */
-interface ResumeCarrier {
-  role?: string;
-  content?: unknown;
-  parts?: unknown;
-}
-
-/** The resume text a message carries, or null. A string, so a state selector returning it is stable. */
-export function resumeTextOf(message: ResumeCarrier): string | null {
-  const parts = message.content ?? message.parts;
-  if (!Array.isArray(parts)) return null;
-  for (const part of parts as readonly { text?: unknown }[]) {
-    if (typeof part?.text === "string" && part.text.startsWith(INTEGRATION_RESUME_MARKER))
-      return part.text;
-  }
-  return null;
+export function rawResumeOfThreadMessage(message: unknown): unknown {
+  return rawResumeOf(sourceMessage(message));
 }
 
 /**
@@ -141,15 +101,14 @@ export function resumeTextOf(message: ResumeCarrier): string | null {
  * offer of one more connection to an integration already connected must stay open.
  */
 export function offerTaken(
-  messages: readonly ResumeCarrier[],
+  messages: readonly unknown[],
   index: number,
   packageId: string | undefined,
 ): boolean {
   if (!packageId) return false;
-  return messages.slice(index + 1).some((message) => {
-    const text = message.role === "user" ? resumeTextOf(message) : null;
-    return text !== null && parseResume(text)?.packageId === packageId;
-  });
+  return messages
+    .slice(index + 1)
+    .some((message) => parseResume(rawResumeOfThreadMessage(message))?.packageId === packageId);
 }
 
 /** A row of `GET /api/integrations/{packageId}/connections`, as far as an offer reads it. */

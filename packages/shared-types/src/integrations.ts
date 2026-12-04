@@ -193,8 +193,13 @@ export interface IntegrationOAuthClient {
    * holds its own credentials.
    */
   system_client_ref: string | null;
-  /** The registered `client_id`; for an adopted platform client an opaque fingerprint. */
-  client_id: string;
+  /** The registered `client_id`; `null` for an adopted platform client (a deployment secret). */
+  client_id: string | null;
+  /** An adopted platform client's opaque `sys_…` fingerprint; `null` for an own client or once unavailable. */
+  client_id_fingerprint: string | null;
+  /** The last refresh failure blamed on this client, cleared by the next successful refresh; `null` if none. */
+  last_refresh_error: string | null;
+  last_refresh_error_at: string | null;
   /** True when the client carries a secret (confidential client). */
   has_client_secret: boolean;
   /**

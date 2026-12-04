@@ -1562,6 +1562,8 @@
   "integration.clients.platformBadge": "Plateforme",
   "integration.clients.unavailable": "Indisponible",
   "integration.clients.unavailableHint": "La plateforme ne fournit plus ce client : aucune nouvelle connexion n’est possible. Choisissez un autre client à utiliser, puis reconnectez ses connexions avec lui. Le supprimer supprime ses connexions.",
+  "integration.clients.refreshError": "Refus du fournisseur : {{code}}",
+  "integration.clients.refreshErrorHint": "Le fournisseur a refusé le dernier renouvellement de jeton à cause de ce client ou de sa requête (« {{code}} », le {{date}}). Vérifiez l’identifiant, le secret et les portées du client. L’alerte disparaît au prochain renouvellement réussi.",
   "integration.clients.inUseUnavailable": "Aucune nouvelle connexion possible : la plateforme ne fournit plus le client {{client}}, défini comme client par défaut. Choisissez-en un autre dans le champ ci-dessus, enregistrez-en un, ou demandez à l’administrateur de la plateforme de le rétablir.",
   "integration.connection.lock.orgDefaultAsk": "Connexion utilisée par défaut dans l’espace. Demandez à un admin d’en choisir une autre avant de la supprimer ou d’arrêter de la partager.",
   "integration.connection.lock.adminPinAsk": "Connexion imposée à un agent par un admin. Demandez-lui de la retirer avant de la supprimer ou d’arrêter de la partager.",

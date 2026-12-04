@@ -6,14 +6,47 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Operators
+
+Upgrading applies drizzle `0126`. **Upgrade floor: `v1.0.0-beta.74`**, with its data scripts run. The boot guards of scripts `0058`, `0059` and `0060` are removed (beta.74 already refused to start until they had run).
+
+1. Drain the runs, stop the platform, take a `pg_dump` and verify it.
+2. Start the platform: the migrations apply at boot.
+3. After the release, while the platform runs, run the three scripts that fix display and scope-set deletion, none a boot guard: `0068-settle-connection-request-recipients.ts --apply`, `0066-integration-tools-review-notice-name.sql` (`psql -f`), then `0067-chat-resume-metadata.ts --apply`. Until `0068` has run, a recipient already covered by a connection before the upgrade shows as pending and the scope set of their request cannot be deleted. Until `0067` has run, an old chat conversation shows the resume sentinel as text instead of its resume notice.
+
+- Drizzle `0126` rewrites the `client_id` of every row adopting a platform OAuth client from `''` to `NULL`, then re-states `ioc_system_xor_own`. It adds a shape CHECK on `space_packages.oauth_client_defaults` (an object of strings), `last_refresh_error` and `last_refresh_error_at` on `integration_oauth_clients`, `fulfilled_at` on `connection_request_recipients`, one unread `credential_needs_reconnection` notice per recipient and connection, `suspended_at` and `suspended_by` on `model_provider_credentials` (a connection already suspended gets its `updated_at` as the date), and `runs.model_connection_label`.
+- The `dompurify` root override is replaced by a dated accepted advisory: `monaco-editor` loads its own vendored copy and never sets `SAFE_FOR_TEMPLATES`.
+
 ### Upgrade and client changes
 
+- **BREAKING**: an OAuth client that adopts a platform client carries `client_id: null`; its display fingerprint (`sys_…`) moves to the new `client_id_fingerprint`, in the client DTOs and the client lists (`GET …/auths/{authKey}/clients`).
+- **BREAKING**: `oauth_client_not_registered` answers `409` (it answered `403`).
+- **BREAKING**: an `invalid_scope` or `unsupported_grant_type` answer of a token endpoint is the new credential-failure cause `oauth_request_misconfigured` (it was `oauth_client_rejected`, which now means `invalid_client` / `unauthorized_client` only). An OAuth client shows the code of the last refresh it made fail as `last_refresh_error` / `last_refresh_error_at`, cleared by the next successful refresh.
+- **BREAKING**: the payload of an `integration_tools_review` notice names the integration `integration_name` (it was `display_name`). A `credential_needs_reconnection` payload gains `connection_id`, and the notice is read when the connection is reconnected.
+- **BREAKING**: `GET /api/me/invitations` returns each invitation's `id` and `expiresAt`, never its token. `POST /api/me/invitations/{id}/accept` is new and `POST /api/me/invitations/{token}/decline` becomes `POST /api/me/invitations/{id}/decline`, both authorized by the account's verified email. The emailed link keeps `/invite/{token}/accept`.
+- **BREAKING**: the `Appstrate-Space-Approved-Tools` header of an agent bundle export is an RFC 9651 List of inner lists, `("@scope/name" "tool"), …` (non-ASCII text as Display Strings).
+- **BREAKING**: deleting a scope set a connection request still waits on answers `409 scope_set_in_use`, listing the requests. The audit actions of connection requests are named `integration.connection_request.created`, `.cancelled` and `.declined`.
+- **BREAKING**: a connection request recipient's answer is stored: `fulfilled_at` is set when one of their connections covers the request and stays set if that connection later dies. `GET /api/connection-requests/received` filters in SQL and takes `limit` / `offset`.
+- `DELETE /api/integrations/{packageId}/tool-policy/approvals/{toolName}/{fingerprint}` (and its organization twin) withdraws one approved definition of a tool.
+- **BREAKING**: `POST /api/model-configs` takes `providerId` (it took `provider_id`); `ModelConfig.provider_id` is `providerId` and `accepts[]` is `{ providerId, displayName, authMode }`; the provider registry's `config_provider_id` is `configProviderId`, `fields` filter included (`docs/CASING_CONVENTIONS.md` 4e).
+- **BREAKING**: a model connection whose stored secret no longer decrypts is flagged `needs_reconnection` with cause `credentials_undecryptable` the first time it is loaded, and the sidecar's token request answers `410` (it answered `404`).
+- A model connection gains `suspended_at`, `suspended_by` and `serving_rank` (its place among the connections of its side that serve now). Connections created at the same instant are tried in id order. A run keeps the label of the model connection it launched with (`model_connection_label`), whatever happens to the connection later.
+- The sidecar's POSTs to the platform's internal routes share one retry rule: a transport error or a `5xx` is retried after a jittered backoff, a `429` is final (its window outlasts every caller's budget). The tools-observed report no longer retries a `429` and caps each attempt at 3 s; the call journal now pauses before its one retry.
 - **BREAKING**: `force_account_select` is removed from `POST /api/integrations/{packageId}/auths/{authKey}/connect/oauth2` and `POST …/connect/session`; a body still carrying it is answered `400`. The integration's manifest decides instead: the authorize parameters it lists under `_meta["dev.appstrate/oauth"].new_connection_params` of an auth are sent on every connect without `connection_id`, and never on a reconnect or scope upgrade. Drop the field from the calls that send it (#2559).
 - The Google and Microsoft system integrations declare `new_connection_params: { "prompt": "select_account" }` (Gmail 1.1.9, Gmail MCP 2.4.1, Google Calendar, Contacts, Drive, Forms and Sheets 1.0.8, YouTube 1.0.7, Microsoft Outlook, Teams and OneDrive 1.0.7, Dynamics 365 1.0.6). An integration of your own that relied on the dashboard's "add another connection" to show the provider's account chooser now declares it the same way; one that declares nothing receives no `prompt` from the platform, which also ends the refusal Dropbox answered to a second connection.
 - A `prompt` in `authorization_params` and one in `new_connection_params` are sent together (`consent select_account`, the `authorization_params` values first), so Google keeps `consent` and shows the account chooser. `authorization_params.prompt: none` is sent as written.
 
+### MCP clients
+
+- **BREAKING**: an item of a `describe` call with `ids` that is refused carries `kind: "tool_refusal"` or `"route_refusal"` and no longer `isError: true`.
+- An integration's Iconify icon in MCP `icons` is inline SVG, never a URL on `api.iconify.design`: a client draws it without a third-party request. The platform holds five sets, `lucide`, `logos`, `simple-icons`, `mdi` and `cib`: an icon drawn in `currentColor` (Lucide, Simple Icons, Material Design Icons, CoreUI Brands) is two data URIs, one per theme, a multicolour logo one. An Iconify id of any other set gets no `icons` (its `icon` token still travels).
+- The sidecar's `resources/read` answers an unknown blob URI with `-32002` (`Resource not found`, with `data.uri`) as the MCP specification states (it answered `-32602`).
+- Text a member wrote (connection labels, agent and skill descriptions) reaches the chat prompt as one quoted, flattened, bounded string.
+
 ### Dashboard
 
+- **BREAKING**: a chat user message accepts `metadata.appstrate` only as `{ resume }`; anything else is a `400`.
+- **BREAKING**: a manifest `icon` naming an Iconify id is drawn from the platform's own copy of its set, read through the new public `GET /icons/{prefix}.json?icons=…` (the format of Iconify's API), and never from `api.iconify.design`. The sets held are `lucide`, `logos`, `simple-icons`, `mdi` and `cib`, every icon of the system packages among them; an id of another set shows the package's initials. A deployment whose browsers could not reach Iconify now draws these icons.
 - A first connection to a Google or Microsoft integration asks which account to use instead of taking the one the browser is signed in to. An address that is both a work and a personal Microsoft account could connect as the personal one, and the integration then read an empty mailbox (#2559).
 
 ## [1.0.0-beta.74] - 2026-12-04

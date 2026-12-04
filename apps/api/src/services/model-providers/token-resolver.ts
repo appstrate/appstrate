@@ -72,10 +72,12 @@ async function loadCredentialState(
   // ever bypassed by a refactor, the data layer refuses to surface a
   // credential outside the caller's org.
   const loaded = await loadCredentialRow(credentialId, expectedOrgId);
-  // An unreadable blob (`blob: null`) is indistinguishable here from a missing
-  // credential — same 404; a missing key has already thrown the 503.
-  if (!loaded || !loaded.blob) {
+  if (!loaded) {
     throw notFound(`OAuth model provider credential not found: ${credentialId}`);
+  }
+  // The load flipped the row.
+  if (!loaded.blob) {
+    throw needsReconnection(credentialId, "credentials_undecryptable");
   }
   if (loaded.config.authMode !== "oauth2") {
     throw notFound(
@@ -254,7 +256,11 @@ async function doRefresh(credentialId: string, expectedOrgId?: string): Promise<
           oauthError: err.oauthError,
           error: err.message,
         });
-        throw notRefreshed(credentialId, "oauth_client_rejected", err);
+        throw notRefreshed(
+          credentialId,
+          err.kind === "client_rejected" ? "oauth_client_rejected" : "oauth_request_misconfigured",
+          err,
+        );
       case "transient": {
         // The streak flags the credential only once its token expired past the grace window.
         const env = getEnv();

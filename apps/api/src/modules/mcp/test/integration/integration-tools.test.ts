@@ -1286,7 +1286,8 @@ describe("mcp integration tools", () => {
           // Given once, at the top: every described tool shares it.
           expect(item.usage).toBeUndefined();
         }
-        expect(items[2]).toMatchObject({ isError: true, code: "unknown_tool" });
+        expect(items[2]).toMatchObject({ kind: "tool_refusal", code: "unknown_tool" });
+        expect(items[2]).not.toHaveProperty("isError");
 
         // Only refusals: the call itself is an error.
         const none = await callTool(caller, "describe", {

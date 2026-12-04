@@ -27,8 +27,8 @@ import {
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { MAX_REQUIRED_SCOPES, sanitiseRequiredScopes } from "@appstrate/core/www-authenticate";
-import { settleScopeRequestNotices } from "./state/notifications.ts";
-import { settleFulfilledRequestNotices } from "./connection-requests.ts";
+import { settleReconnectionNotices, settleScopeRequestNotices } from "./state/notifications.ts";
+import { settleRecipients } from "./connection-requests.ts";
 import { recordRunScopeRequest } from "./state/runs.ts";
 import {
   spacePackages,
@@ -207,7 +207,15 @@ import type {
  * row that adopted a system client, `client_id` and `clientSecret` are that client's, read from the
  * registry, and `client_id` is a deployment secret: it never leaves through this shape.
  */
-export interface IntegrationOAuthClientWithSecret extends IntegrationOAuthClient {
+export interface IntegrationOAuthClientWithSecret extends Omit<
+  IntegrationOAuthClient,
+  "client_id" | "client_id_fingerprint" | "last_refresh_error" | "last_refresh_error_at"
+> {
+  /** The client's real id; `null` on an adopted client the deployment no longer provides. */
+  client_id: string | null;
+  /** The last refresh failure blamed on this client, until a refresh through it succeeds. */
+  lastRefreshError: string | null;
+  lastRefreshErrorAt: string | null;
   /** Row PK — the connection's `client_ref` when this client mints it. */
   id: string;
   clientSecret: string;
@@ -983,6 +991,8 @@ function projectClientWithSecret(row: IntegrationOAuthClientRow): IntegrationOAu
     integration_package_id: row.integrationId,
     auth_key: row.authKey,
     client_id: row.clientId,
+    lastRefreshError: row.lastRefreshError,
+    lastRefreshErrorAt: row.lastRefreshErrorAt?.toISOString() ?? null,
     clientSecret: secret,
     // From the column, never from the decrypt: an unreadable secret is not an absent one, and
     // `assertConnectClientUsable` stops the row rather than send it as public.
@@ -1017,7 +1027,9 @@ function projectAdoptedClient(
     spaceId: row.spaceId,
     integration_package_id: row.integrationId,
     auth_key: row.authKey,
-    client_id: system?.clientId ?? "",
+    client_id: system?.clientId ?? null,
+    lastRefreshError: row.lastRefreshError,
+    lastRefreshErrorAt: row.lastRefreshErrorAt?.toISOString() ?? null,
     clientSecret: system?.clientSecret ?? "",
     has_client_secret: system?.clientSecret !== undefined,
     // The entry's declaration, `null` when it defers to the manifest; never inferred.
@@ -1046,15 +1058,28 @@ export function toPublicClient(client: IntegrationOAuthClientWithSecret): Integr
     issuer: _issuer,
     secretKeyUnavailable: _secretKeyUnavailable,
     systemClientUnavailable: _systemClientUnavailable,
+    lastRefreshError,
+    lastRefreshErrorAt,
     ...rest
   } = client;
-  return { ...rest, client_id: publicClientId(client) };
+  return {
+    ...rest,
+    client_id: publicClientId(client),
+    client_id_fingerprint: publicClientFingerprint(client),
+    last_refresh_error: lastRefreshError,
+    last_refresh_error_at: lastRefreshErrorAt,
+  };
 }
 
-/** The `client_id` a response may carry: a system client's is a deployment secret, shown as a fingerprint. */
-function publicClientId(client: IntegrationOAuthClientWithSecret): string {
-  if (client.system_client_ref === null) return client.client_id;
-  return client.systemClientUnavailable ? "" : fingerprintSystemClientId(client.client_id);
+/** The `client_id` a response may carry: an adopted platform client's is a deployment secret, so `null`. */
+function publicClientId(client: IntegrationOAuthClientWithSecret): string | null {
+  return client.system_client_ref === null ? client.client_id : null;
+}
+
+/** An adopted platform client's display fingerprint; `null` for an own client or an unavailable one. */
+function publicClientFingerprint(client: IntegrationOAuthClientWithSecret): string | null {
+  if (client.system_client_ref === null || client.client_id === null) return null;
+  return fingerprintSystemClientId(client.client_id);
 }
 
 /** A client row's tier: a space, or its org (stored as `space_id IS NULL`). */
@@ -1216,11 +1241,14 @@ function defaultsOf(
   org: readonly IntegrationOAuthClientWithSecret[],
   choiceId: string | null,
 ): Omit<ClientDefaults, "spaceHasOwnClients"> {
-  return {
-    spaceChoice:
-      choiceId === null ? null : ([...space, ...org].find((c) => c.id === choiceId) ?? null),
-    orgDefault: org.find((c) => c.isDefault) ?? null,
-  };
+  const spaceChoice =
+    choiceId === null ? null : ([...space, ...org].find((c) => c.id === choiceId) ?? null);
+  // Deleting a client clears the choices naming it in the same transaction: one that names no
+  // client of this space or its org is a corrupted map, not an inheritance.
+  if (choiceId !== null && spaceChoice === null) {
+    throw new Error(`space client default names OAuth client '${choiceId}', which does not exist`);
+  }
+  return { spaceChoice, orgDefault: org.find((c) => c.isDefault) ?? null };
 }
 
 /** A space's defaults for a connect: its choice and the org default, among the manual clients it can use. */
@@ -1461,7 +1489,7 @@ export async function adoptSystemIntegrationClient(
   }
   const row = await insertTierClient(owner, packageId, authKey, true, {
     systemClientRef,
-    clientId: "",
+    clientId: null,
     clientSecretEncrypted: "",
   }).catch((err: unknown) => {
     if (!isUniqueViolation(err, ADOPTION_INDEX)) throw err;
@@ -1727,7 +1755,8 @@ function customConnectClient(
   const callback = client.redirect_uri ? taggedCallbackOf(client.redirect_uri) : undefined;
   if (callback) assertRedirectBoundToFlow(client, callback, flowIssuer);
   return {
-    clientId: client.client_id,
+    // Non-null: `assertConnectClientUsable` refused an adopted client the platform no longer provides.
+    clientId: client.client_id!,
     redirectUri: client.redirect_uri ?? null,
     ...(callback ? { redirectTag: callback.tag } : {}),
     clientRef: client.id,
@@ -1820,9 +1849,9 @@ function oauthClientNotRegistered(integrationId: string, authKey: string): ApiEr
       ? `, its own or by adopting the platform client ${offered.map((id) => `'${id}'`).join(" or ")}`
       : "";
   return new ApiError({
-    status: 403,
+    status: 409,
     code: "oauth_client_not_registered",
-    title: "Forbidden",
+    title: "OAuth Client Not Registered",
     detail: `Administrator must register OAuth client credentials for '${integrationId}' auth '${authKey}' before connection${remedy}`,
     extensions: { system_client_refs: offered },
   });
@@ -1898,6 +1927,9 @@ export async function resolveIntegrationClientById(
     const method = sys.tokenEndpointAuthMethod ?? manifestAuthMethod;
     return resolved(sys.clientId, method === "none" ? "" : (sys.clientSecret ?? ""), method);
   }
+  // An own client always carries its id (`ioc_system_xor_own`).
+  if (row.clientId === null) return null;
+  const rowClientId = row.clientId;
   const bound = (client: ResolvedOAuthClient | null): ResolvedOAuthClient | null =>
     client && row.issuer !== null ? { ...client, issuer: row.issuer } : client;
 
@@ -1905,7 +1937,7 @@ export async function resolveIntegrationClientById(
   const method = row.tokenEndpointAuthMethod ?? manifestAuthMethod;
   // A public client stores no ciphertext (`ioc_public_iff_no_secret` makes emptiness "none").
   if (method === "none") {
-    return bound(resolved(row.clientId, "", "none"));
+    return bound(resolved(rowClientId, "", "none"));
   }
 
   const stored = decryptStoredCredential(
@@ -1916,7 +1948,48 @@ export async function resolveIntegrationClientById(
   const clientSecret = stored.client_secret ?? "";
   // An empty secret is not normalised to "none" (which would send `client_secret=`): the refresh
   // refuses the pair through `assertClientAuthCoherent` before anything reaches the wire.
-  return bound(resolved(row.clientId, clientSecret, method));
+  return bound(resolved(rowClientId, clientSecret, method));
+}
+
+/**
+ * Remember on the OAuth client row the refresh failure blamed on it (a refused client or request),
+ * so an administrator sees it beyond the log. Only the RFC 6749 §5.2 `error` code is kept: the
+ * provider's free text stays in the log, since space members read the client list. A document or
+ * unknown ref names no row: skipped.
+ */
+export async function recordClientRefreshError(
+  orgId: string,
+  clientRef: string | null,
+  oauthError: string,
+): Promise<void> {
+  if (clientRef === null || !isUuid(clientRef)) return;
+  await db
+    .update(integrationOauthClients)
+    .set({
+      lastRefreshError: oauthError,
+      lastRefreshErrorAt: new Date(),
+    })
+    .where(
+      and(eq(integrationOauthClients.id, clientRef), eq(integrationOauthClients.orgId, orgId)),
+    );
+}
+
+/** A refresh through the client succeeded: its recorded failure is stale. */
+export async function clearClientRefreshError(
+  orgId: string,
+  clientRef: string | null,
+): Promise<void> {
+  if (clientRef === null || !isUuid(clientRef)) return;
+  await db
+    .update(integrationOauthClients)
+    .set({ lastRefreshError: null, lastRefreshErrorAt: null })
+    .where(
+      and(
+        eq(integrationOauthClients.id, clientRef),
+        eq(integrationOauthClients.orgId, orgId),
+        isNotNull(integrationOauthClients.lastRefreshError),
+      ),
+    );
 }
 
 /** A client that can connect an integration auth, as the UI lists it; never its secret. */
@@ -1929,8 +2002,13 @@ interface IntegrationClientDescriptor {
   system_client_ref: string | null;
   /** False when the adopted platform client is no longer provided: the client can be deleted, not used. */
   available: boolean;
-  /** The registered `client_id`; for an adopted platform client an opaque fingerprint (display only). */
-  client_id: string;
+  /** The registered `client_id`; `null` for an adopted platform client. */
+  client_id: string | null;
+  /** An adopted platform client's opaque display fingerprint (`sys_…`); `null` otherwise or once unavailable. */
+  client_id_fingerprint: string | null;
+  /** The RFC 6749 `error` code of the last refresh failure blamed on this client, cleared by the next success. */
+  last_refresh_error: string | null;
+  last_refresh_error_at: string | null;
   /** True for a DCR machine client — read-only in the UI (no manual edit). */
   auto_provisioned: boolean;
   /** True when the client carries a non-empty secret (confidential client). */
@@ -2079,6 +2157,9 @@ function describeClient(
     system_client_ref: client.system_client_ref,
     available: !client.systemClientUnavailable,
     client_id: publicClientId(client),
+    client_id_fingerprint: publicClientFingerprint(client),
+    last_refresh_error: client.lastRefreshError,
+    last_refresh_error_at: client.lastRefreshErrorAt,
     auto_provisioned: client.autoProvisioned,
     has_client_secret: client.has_client_secret,
     token_endpoint_auth_method: client.token_endpoint_auth_method,
@@ -2886,7 +2967,7 @@ export async function persistCredentialBundle(
       throw new Error("persistCredentialBundle: insert returned no row");
     }
     if (userId) {
-      await settleFulfilledRequestNotices({
+      await settleRecipients({
         orgId: target.scope.orgId,
         userId,
         packageId: insertPackageId,
@@ -3008,6 +3089,8 @@ export async function persistCredentialBundle(
         .where(eq(integrationConnections.id, target.connectionId))
         .returning();
       if (!updated) return undefined;
+      // A reconnect revives the connection: the death notice it answered is over.
+      await settleReconnectionNotices(tx, target.scope.orgId, updated.id);
       if (input.scopesGranted !== undefined && updated.requestedScopes.length === 0)
         await settleScopeRequestNotices(tx, target.scope.orgId, updated.id);
       const shares = (await loadConnectionShares(tx, [updated.id])).get(updated.id) ?? [];
@@ -3018,7 +3101,7 @@ export async function persistCredentialBundle(
     }
     if (row.widened) target.onScopeWidened?.(row.widened);
     if (target.actor.type === "user") {
-      await settleFulfilledRequestNotices({
+      await settleRecipients({
         orgId: target.scope.orgId,
         userId: target.actor.id,
         packageId: target.packageId,

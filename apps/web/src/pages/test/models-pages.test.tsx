@@ -59,21 +59,21 @@ const ANTHROPIC = {
 const SERVED = modelConfigFixture();
 const UNSERVED = modelConfigFixture({
   id: "cfg_2",
-  provider_id: "mistral",
+  providerId: "mistral",
   provider_name: "Mistral",
   label: "Mistral",
   org_connection: "none",
-  accepts: [{ provider_id: "anthropic", display_name: "Anthropic", auth_mode: "api_key" }],
+  accepts: [{ providerId: "anthropic", displayName: "Anthropic", authMode: "api_key" }],
 });
 const BY_MEMBERS = modelConfigFixture({
   id: "cfg_3",
-  provider_id: "openai",
+  providerId: "openai",
   provider_name: "OpenAI",
   label: "OpenAI",
   provided_by: "members",
   org_connection: "none",
   personal_connection_count: 3,
-  accepts: [{ provider_id: "anthropic", display_name: "Anthropic", auth_mode: "api_key" }],
+  accepts: [{ providerId: "anthropic", displayName: "Anthropic", authMode: "api_key" }],
 });
 const SONNET = model({ id: "mdl_sonnet", label: "Claude Sonnet", is_default: true });
 const SYSTEM = model({
@@ -505,7 +505,11 @@ describe("A configuration row, open", () => {
   });
 
   it("numbers the connections in service in the order they are tried, and says the rule", () => {
-    const html = renderRow([orgSub, orgKey, { ...readOnly, suspended: true }]);
+    const html = renderRow([
+      { ...orgSub, serving_rank: 1 },
+      { ...orgKey, serving_rank: 2 },
+      { ...readOnly, suspended: true, serving_rank: null },
+    ]);
     expect(html).toContain(settingsFr["modelConfigs.connections.order"]);
     expect(html).toContain('title="Essayée en position 1"');
     expect(html).toContain('title="Essayée en position 2"');

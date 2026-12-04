@@ -219,8 +219,8 @@ export async function seedOAuthClient(opts: {
   spaceId: string | null;
   integrationId: string;
   authKey: string;
-  /** Ignored for an adoption, which stores no `client_id`. */
-  clientId?: string;
+  /** Ignored for an adoption, which stores no `client_id` (NULL). */
+  clientId?: string | null;
   /** Default `${clientId}-secret`; `null` stores none (a public client). */
   clientSecret?: string | null;
   /** A stored ciphertext as is, in place of encrypting `clientSecret` (an unreadable one). */
@@ -233,7 +233,7 @@ export async function seedOAuthClient(opts: {
   issuer?: string | null;
 }): Promise<string> {
   const adopts = opts.systemClientRef !== undefined;
-  const clientId = adopts ? "" : (opts.clientId ?? `client-${crypto.randomUUID()}`);
+  const clientId = adopts ? null : (opts.clientId ?? `client-${crypto.randomUUID()}`);
   const secret = opts.clientSecret === undefined ? `${clientId}-secret` : opts.clientSecret;
   const [row] = await db
     .insert(integrationOauthClients)

@@ -327,6 +327,8 @@ export const runs = pgTable(
     modelCredentialId: uuid("model_credential_id").references(() => modelProviderCredentials.id, {
       onDelete: "set null",
     }),
+    /** The connection's label as it read at launch, stamped with `model_credential_id`; NULL = not recorded. */
+    modelConnectionLabel: text("model_connection_label"),
     /**
      * The member whose own credential pays this run's inference: set iff
      * `model_source = 'user'`, stamped at launch, the one fact every later

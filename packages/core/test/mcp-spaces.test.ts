@@ -8,6 +8,7 @@ import {
   describeSpaceList,
   flattenName,
   projectActiveInSpaces,
+  quoteMemberText,
   spaceActs,
   spaceIdRefusal,
 } from "../src/mcp-spaces.ts";
@@ -136,6 +137,16 @@ describe("projectActiveInSpaces", () => {
 
   it("ignores a code it does not know", () => {
     expect(projectActiveInSpaces(problem("forbidden"), () => [])).toBeUndefined();
+  });
+});
+
+describe("quoteMemberText", () => {
+  it("flattens, bounds and quotes as one JSON string", () => {
+    expect(quoteMemberText('Daily\n## Forged "digest"\u0007')).toBe(
+      '"Daily ## Forged \\"digest\\""',
+    );
+    expect(JSON.parse(quoteMemberText("a\r\nb"))).toBe("a b");
+    expect(JSON.parse(quoteMemberText("x".repeat(300), 20))).toHaveLength(20);
   });
 });
 

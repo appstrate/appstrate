@@ -243,7 +243,7 @@ export async function approveTools(
     if (overLimit.length > 0) {
       throw conflict(
         "tool_approvals_limit",
-        `At most ${MAX_APPROVED_FINGERPRINTS_PER_TOOL} definitions of one tool can be approved, and a withdrawal removes every approved definition of the tool: withdraw the approvals of ${overLimit.join(", ")} first, then approve the definition to keep.`,
+        `At most ${MAX_APPROVED_FINGERPRINTS_PER_TOOL} definitions of one tool can be approved: withdraw one approved definition of ${overLimit.join(", ")} (by fingerprint) or all of them first, then approve the definition to keep.`,
         { tools: overLimit },
       );
     }
@@ -268,14 +268,26 @@ export async function approveTools(
   });
 }
 
-/** Withdraws every approval of the tool set at the target's level; answers the rows withdrawn. */
+/**
+ * Withdraws the approvals of the tool set at the target's level, every definition or only the one
+ * `fingerprint` names; answers the rows withdrawn.
+ */
 export async function revokeToolApproval(
   target: Pick<ToolPolicyTarget, "level" | "packageId">,
   toolName: string,
+  fingerprint?: string,
 ): Promise<{ toolName: string; fingerprint: string }[]> {
   return db
     .delete(integrationToolApprovals)
-    .where(and(approvalsAt(target), eq(integrationToolApprovals.toolName, toolName)))
+    .where(
+      and(
+        approvalsAt(target),
+        eq(integrationToolApprovals.toolName, toolName),
+        fingerprint === undefined
+          ? undefined
+          : eq(integrationToolApprovals.fingerprint, fingerprint),
+      ),
+    )
     .returning({
       toolName: integrationToolApprovals.toolName,
       fingerprint: integrationToolApprovals.fingerprint,
@@ -388,7 +400,7 @@ export async function unblockTool(
 }
 
 /**
- * `<integrationId>:<tool>` for each tool an agent selects that only this space's approval makes
+ * `[integrationId, tool]` for each tool an agent selects that only this space's approval makes
  * usable at all (undeclared, on a closed remote catalog): what an export carries out of the space
  * without the approval that backs it. A pinned declared tool runs elsewhere without one, and a tool
  * the organization approved stays approved in any space of the organization. The
@@ -398,7 +410,7 @@ export async function unblockTool(
 export async function selectedApprovedTools(
   scope: SpaceScope,
   agentManifest: Record<string, unknown>,
-): Promise<string[]> {
+): Promise<[integrationId: string, tool: string][]> {
   const perIntegration = await Promise.all(
     parseManifestIntegrations(agentManifest).map(async (entry) => {
       const read = await readIntegrationManifestForConnect(scope, entry.id);
@@ -417,7 +429,7 @@ export async function selectedApprovedTools(
       const selection = resolveEffectiveToolSelection(entry.tools, read.manifest);
       return namedToolSelection(read.manifest, selection, policy)
         .filter((tool) => standing.has(tool) && !declared.has(tool) && !governed.has(tool))
-        .map((tool) => `${entry.id}:${tool}`);
+        .map((tool): [string, string] => [entry.id, tool]);
     }),
   );
   return perIntegration.flat();

@@ -1608,13 +1608,13 @@ describe("OAuth2 connect initiate", () => {
     await seedIntegration(ctx.orgId, gmailManifest("@myorg/gmail"));
   });
 
-  it("rejects connect when no OAuth client is registered (403)", async () => {
+  it("rejects connect when no OAuth client is registered (409)", async () => {
     const res = await app.request("/api/integrations/@myorg/gmail/auths/google/connect/oauth2", {
       method: "POST",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
       body: "{}",
     });
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(409);
   });
 
   it("remote MCP oauth2 with no pre-registered client takes the auto-DCR path (503 when discovery cannot reach the AS)", async () => {
@@ -1622,7 +1622,7 @@ describe("OAuth2 connect initiate", () => {
     // connect is attempted even with no pre-registered client (unlike a classic
     // oauth2 auth, which the UI gates earlier). Discovery against the
     // unreachable `.invalid` AS yields no registration_endpoint, so DCR is a
-    // best-effort no-op and the flow falls back to the "no client" 403 — never
+    // best-effort no-op and the flow falls back to the "no client" 409 — never
     // throwing. Exercises the remote auto-DCR branch end-to-end.
     await seedIntegration(ctx.orgId, remoteMcpManifest("@myorg/remote-mcp"));
     const res = await app.request(
@@ -2310,7 +2310,8 @@ describe("multi-client: list + platform-client connect", () => {
       data: Array<{
         client_ref: string;
         source: string;
-        client_id: string;
+        client_id: string | null;
+        client_id_fingerprint: string | null;
         system_client_ref: string | null;
         available: boolean;
       }>;
@@ -2325,10 +2326,11 @@ describe("multi-client: list + platform-client connect", () => {
     });
     expect(body.default).toEqual({ client_ref: adopted.id, inherited: false });
     expect(JSON.stringify(body.data)).not.toContain("sys-secret");
-    // Neither the secret NOR the real system client_id leaks — the descriptor
-    // returns an opaque `sys_` fingerprint for adopted platform clients.
+    // Neither the secret NOR the real system client_id leaks — an adoption has no
+    // `client_id` of its own and carries an opaque `sys_` fingerprint instead.
     expect(JSON.stringify(body.data)).not.toContain("sys-client.apps.googleusercontent.com");
-    expect(body.data[0]!.client_id).toMatch(/^sys_[0-9a-f]{16}$/);
+    expect(body.data[0]!.client_id).toBeNull();
+    expect(body.data[0]!.client_id_fingerprint).toMatch(/^sys_[0-9a-f]{16}$/);
   });
 
   it("GET clients lists the custom client (default) + the adoption once an org registers its own app", async () => {
@@ -2367,23 +2369,14 @@ describe("multi-client: list + platform-client connect", () => {
     expect(body.state).toBeTruthy();
   });
 
-  it("refuses to connect with a platform client nobody adopted (403, as for no client)", async () => {
+  it("refuses to connect with a platform client nobody adopted (409, as for no client)", async () => {
     seedSystem();
     const res = await app.request("/api/integrations/@myorg/gmail/auths/google/connect/oauth2", {
       method: "POST",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
       body: "{}",
     });
-    expect(res.status).toBe(403);
-  });
-
-  it("still 403s when no client exists at all", async () => {
-    const res = await app.request("/api/integrations/@myorg/gmail/auths/google/connect/oauth2", {
-      method: "POST",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: "{}",
-    });
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(409);
   });
 
   it("connects with the org's custom client by default when one is registered", async () => {

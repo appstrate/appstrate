@@ -28,6 +28,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
+import { withAppstrateMetadata } from "./resume-metadata.ts";
 import { useAISDKRuntime } from "@assistant-ui/react-ai-sdk";
 import { useChat } from "@ai-sdk/react";
 import type { UIMessage } from "ai";
@@ -918,7 +919,7 @@ function ConversationInner({
   // turn reads them from.
   const { sendMessage } = chat;
   const send = useCallback<typeof sendMessage>(
-    (message, options) => sendMessage(sendWithDirectives(message), options),
+    (message, options) => sendMessage(withAppstrateMetadata(sendWithDirectives(message)), options),
     [sendMessage],
   );
   const chatWithServerStop = useMemo(

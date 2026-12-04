@@ -843,7 +843,7 @@ describe("search across spaces", () => {
     expect(mixed.isError).toBe(false);
     expect(mixed.data.items).toEqual([
       expect.objectContaining({ id: toneUri(), kind: "skill" }),
-      expect.objectContaining({ id: teamUri(), isError: true, code: "space_mismatch" }),
+      expect.objectContaining({ id: teamUri(), kind: "tool_refusal", code: "space_mismatch" }),
     ]);
   });
 

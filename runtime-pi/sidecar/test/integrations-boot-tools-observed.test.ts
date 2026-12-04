@@ -3,9 +3,9 @@
 /**
  * The tools-observed report is best-effort: a platform that refuses it (400) or cannot be
  * reached leaves the integration registered and the boot report intact. Driven through
- * `bootIntegrations` against a fake remote MCP server behind a stubbed `fetchFn`; retry pauses
- * are 0 ms. The boot awaits its reports, so they have landed when it returns. Retry counts are
- * pinned in integration-credentials-source.test.ts.
+ * `bootIntegrations` against a fake remote MCP server behind a stubbed `fetchFn`. The boot
+ * awaits its reports, so they have landed when it returns; a rejecting report spends its real
+ * retry pauses. Retry rules are pinned in platform-post.test.ts.
  *
  * Also pins that the space policy (`blockedTools`, `approvedToolFingerprints`) reaches
  * `host.register`, on the remote and the local path: a gated tool is absent from the booted tools.
@@ -42,8 +42,6 @@ const tool = (name: string): AppstrateToolDefinition => ({
   handler: async () => ({ content: [{ type: "text", text: "ok" }] }),
 });
 
-const noDelay = () => 0;
-
 const remoteServer = (upstreamTools: AppstrateToolDefinition[]) =>
   handlerFetch(modernMcpHandler({ tools: upstreamTools }));
 
@@ -73,7 +71,6 @@ async function bootWith(
       runToken: "run-token",
       callReporter: noCallReporter,
       fetchFn,
-      retryDelayMs: noDelay,
     });
     const toolNames = result.tools.map((t) => t.descriptor.name);
     await result.shutdown();

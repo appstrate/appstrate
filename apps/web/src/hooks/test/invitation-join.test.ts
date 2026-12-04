@@ -20,7 +20,7 @@ const { default: i18n, i18nReady } = await import("../../i18n.ts");
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-/** One join of `tok_acme`, answered by `accept`; `steps` is what happened, in order. */
+/** One join of `inv_acme`, answered by `accept`; `steps` is what happened, in order. */
 async function join(accept: () => Promise<{ data: unknown }>) {
   const post = spyOn(client, "POST").mockImplementation(accept as never);
   const queryClient = new QueryClient();
@@ -33,7 +33,7 @@ async function join(accept: () => Promise<{ data: unknown }>) {
     invitationJoinMutation(queryClient, (orgId) => steps.push(`open ${orgId}`)),
   );
   try {
-    const outcome = await observer.mutate("tok_acme").then(
+    const outcome = await observer.mutate("inv_acme").then(
       () => "joined" as const,
       (error: unknown) => error,
     );
@@ -51,7 +51,7 @@ describe("a join asked from a list of invitations", () => {
 
     expect(outcome).toBe("joined");
     expect(requests).toEqual([
-      ["/invite/{token}/accept", { params: { path: { token: "tok_acme" } } }],
+      ["/api/me/invitations/{id}/accept", { params: { path: { id: "inv_acme" } } }],
     ]);
     expect(steps).toEqual(['read ["orgs"]', "open org_acme", 'read ["get","/api/me/invitations"]']);
   });

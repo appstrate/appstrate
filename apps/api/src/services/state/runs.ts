@@ -39,7 +39,6 @@ import {
   files,
   fileLinks,
   chatSessions,
-  modelProviderCredentials,
   type PricingStatus,
   type InferenceRoute,
 } from "@appstrate/db/schema";
@@ -210,6 +209,7 @@ const enrichedRunColumns = {
   runOrigin: runs.runOrigin,
   contextSnapshot: runs.contextSnapshot,
   modelCredentialId: runs.modelCredentialId,
+  modelConnectionLabel: runs.modelConnectionLabel,
   connectionOverrides: runs.connectionOverrides,
   dependencyOverrides: runs.dependencyOverrides,
   resolvedConnections: runs.resolvedConnections,
@@ -226,11 +226,6 @@ function enrichedRunSelect(actor: Actor | null) {
     endUserName: sql<string | null>`coalesce(${endUsers.name}, ${endUsers.externalId})`,
     apiKeyName: apiKeys.name,
     scheduleName: schedules.name,
-    // By primary key, so the three reads need no extra join.
-    modelConnectionLabel: sql<string | null>`(
-      select ${modelProviderCredentials.label} from ${modelProviderCredentials}
-      where ${modelProviderCredentials.id} = ${runs.modelCredentialId}
-    )`,
     packageEphemeral: packages.ephemeral,
     unread: unreadRunCondition(actor),
     // OUTPUT file count — correlated scalar subquery over `files`,
@@ -261,7 +256,6 @@ type EnrichedRunRow = {
   endUserName: string | null;
   apiKeyName: string | null;
   scheduleName: string | null;
-  modelConnectionLabel: string | null;
   packageEphemeral: boolean | null;
   unread: boolean;
   outputFileCount: number;
@@ -426,7 +420,7 @@ function mapEnrichedRun(r: EnrichedRunRow, canReadAgentInput: boolean): Enriched
     end_user_name: r.endUserName ?? null,
     api_key_name: r.apiKeyName ?? null,
     schedule_name: r.scheduleName ?? null,
-    model_connection_label: r.modelConnectionLabel ?? null,
+    model_connection_label: r.run.modelConnectionLabel ?? null,
     connections_used: projectConnectionsUsed(snapshot),
     integrations_unbound: projectIntegrationsUnbound(r.run.integrationsUnbound, r.run.id),
     package_ephemeral: r.packageEphemeral ?? false,
@@ -700,6 +694,8 @@ interface CreateRunParams {
    * platform-origin runs whose model resolves to an OAuth provider.
    */
   modelCredentialId?: string | null;
+  /** That connection's label at launch (`runs.model_connection_label`). */
+  modelConnectionLabel?: string | null;
   /** The member whose own credential pays the run: see `runs.payer_user_id`. */
   payerUserId?: string | null;
 }
@@ -827,6 +823,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       runnerName: params.runnerName ?? null,
       runnerKind: params.runnerKind ?? null,
       modelCredentialId: params.modelCredentialId ?? null,
+      modelConnectionLabel: params.modelConnectionLabel ?? null,
       payerUserId: params.payerUserId ?? null,
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }

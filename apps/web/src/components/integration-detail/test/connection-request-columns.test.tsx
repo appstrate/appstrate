@@ -30,6 +30,7 @@ const REQUEST: ConnectionRequest = {
       email: "bob@acme.test",
       status: "pending",
       declined_at: null,
+      fulfilled_at: null,
     },
     {
       userId: "u2",
@@ -37,6 +38,7 @@ const REQUEST: ConnectionRequest = {
       email: "carol@acme.test",
       status: "fulfilled",
       declined_at: null,
+      fulfilled_at: "2026-12-01T11:30:00Z",
     },
     {
       userId: "u3",
@@ -44,6 +46,7 @@ const REQUEST: ConnectionRequest = {
       email: "dan@acme.test",
       status: "declined",
       declined_at: "2026-12-01T11:00:00Z",
+      fulfilled_at: null,
     },
   ],
 };

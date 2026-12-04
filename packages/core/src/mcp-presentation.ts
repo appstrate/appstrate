@@ -25,8 +25,13 @@ const presentationSubjectSchema = z.object({
   /** Package id (`@scope/name`), or the user's id. */
   id: z.string().min(1),
   display_name: z.string().min(1).optional(),
-  /** An integration's logo, one image per theme at most. */
+  /** An integration's logo as MCP icons: images a client draws from their `src` alone, one per theme at most. */
   icons: z.array(presentationIconSchema).min(1).optional(),
+  /**
+   * An integration's manifest `icon` token (`@appstrate/core/appearance` grammar, e.g. `lucide:mail`),
+   * for a client that draws tokens itself (the platform's chat draws a Lucide one from its bundle).
+   */
+  icon: z.string().min(1).optional(),
 });
 
 /** The entity a call acted on, or one a search listed. */

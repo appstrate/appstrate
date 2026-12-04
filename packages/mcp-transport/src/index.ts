@@ -33,10 +33,12 @@ import {
   ListPromptsRequestSchema,
   ListResourcesRequestSchema,
   ListToolsRequestSchema,
+  McpError as V1McpError,
   ReadResourceRequestSchema,
   type Implementation,
-  type ServerNotification,
 } from "@modelcontextprotocol/sdk/types.js";
+import { McpSurfaceError } from "./errors.ts";
+import type { WireProgressNotification } from "./wire-types.ts";
 import {
   createMcpSurface,
   methodEntries,
@@ -49,7 +51,9 @@ import {
   type CreateMcpServerOptions,
 } from "./surface.ts";
 
-export { createMcpSurface, isMcpToolName, methodEntries } from "./surface.ts";
+export { createMcpSurface, isMcpToolName } from "./surface.ts";
+export { MCP_ERROR_CODE, McpSurfaceError } from "./errors.ts";
+export type { WireProgressNotification } from "./wire-types.ts";
 export type {
   AppstratePromptProvider,
   AppstrateRequestExtra,
@@ -108,7 +112,15 @@ export function createMcpServer(
 
   for (const [method, handler] of methodEntries(surface)) {
     server.setRequestHandler(REQUEST_SCHEMAS[method], (request, extra) =>
-      handler(request.params ?? {}, extra),
+      handler(request.params ?? {}, {
+        signal: extra.signal,
+        _meta: extra._meta,
+        sendNotification: (notification) => extra.sendNotification(notification),
+      }).catch((err: unknown) => {
+        throw err instanceof McpSurfaceError
+          ? new V1McpError(err.code, err.message, err.data)
+          : err;
+      }),
     );
   }
 
@@ -178,7 +190,7 @@ export async function createInProcessPair(
 /** Fire-and-forget: a failed send (client gone) goes to `onError`, never fails the handler. */
 export function notifyDetached(
   extra: AppstrateRequestExtra,
-  notification: ServerNotification,
+  notification: WireProgressNotification,
   onError: (err: unknown) => void,
 ): void {
   Promise.resolve()
@@ -186,9 +198,6 @@ export function notifyDetached(
     .catch(onError);
 }
 
-// Re-export the SDK error primitives so callers don't need a second
-// dependency line just to inspect error codes thrown by the server.
-export { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 export type {
   CallToolResult,
   GetPromptResult,

@@ -7,8 +7,12 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import { AGENT_PROMPT_META_KEY, type AppstrateRequestExtra } from "@appstrate/mcp-transport";
+import {
+  AGENT_PROMPT_META_KEY,
+  MCP_ERROR_CODE,
+  McpSurfaceError,
+  type AppstrateRequestExtra,
+} from "@appstrate/mcp-transport";
 import {
   buildAgentPromptProvider,
   type PromptSpace,
@@ -313,8 +317,9 @@ describe("agent prompts — prompts/get", () => {
         () => undefined,
         (rejection: unknown) => rejection,
       );
-      if (!(error instanceof McpError)) throw new Error(`expected an McpError for ${name}`);
-      expect(error.code).toBe(ErrorCode.InvalidParams);
+      if (!(error instanceof McpSurfaceError))
+        throw new Error(`expected a McpSurfaceError for ${name}`);
+      expect(error.code).toBe(MCP_ERROR_CODE.InvalidParams);
       expect(error.message).toContain(`Invalid prompt name: ${name}`);
     }
   });
@@ -345,8 +350,8 @@ describe("agent prompts — prompts/get", () => {
         () => undefined,
         (rejection: unknown) => rejection,
       );
-      if (!(error instanceof McpError)) throw new Error("expected an McpError");
-      expect(error.code).toBe(ErrorCode.InternalError);
+      if (!(error instanceof McpSurfaceError)) throw new Error("expected a McpSurfaceError");
+      expect(error.code).toBe(MCP_ERROR_CODE.InternalError);
     }
   });
 });

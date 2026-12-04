@@ -35,6 +35,7 @@ import { ApiError, forbidden, invalidRequest, notFound, validationFailed } from 
 import { readJsonBody } from "@appstrate/core/request-body";
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { getSpaceScope } from "../lib/scope.ts";
+import { serializeStringListOfLists } from "@appstrate/core/structured-fields";
 import { selectedApprovedTools } from "../services/integration-tool-policy.ts";
 import { callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { loadSchedule } from "../services/scheduler.ts";
@@ -754,7 +755,7 @@ export function createAgentsRouter() {
       // between bundle download and run creation).
       let versionLabel: string;
       let bytes: Uint8Array;
-      let approvedTools: string[];
+      let approvedTools: [integrationId: string, tool: string][];
       try {
         let bundle;
         if (useDraft) {
@@ -849,14 +850,11 @@ export function createAgentsRouter() {
           "X-Bundle-Integrity": wireIntegrity,
           "X-Bundle-Version": versionLabel,
           // Tools that run here only because this space approved them: the archive does not carry
-          // that approval, so the importer is told which ones to review. Each element is
-          // percent-encoded: a tool name may carry the "," that separates them.
+          // that approval, so the importer is told which ones to review. A header, not archive
+          // metadata: it depends on this space, and the archive stays byte-identical per version.
+          // An RFC 9651 List of Inner Lists `("@scope/name" "tool")`.
           ...(approvedTools.length > 0
-            ? {
-                "Appstrate-Space-Approved-Tools": approvedTools
-                  .map((tool) => encodeURIComponent(tool))
-                  .join(","),
-              }
+            ? { "Appstrate-Space-Approved-Tools": serializeStringListOfLists(approvedTools) }
             : {}),
         },
       });

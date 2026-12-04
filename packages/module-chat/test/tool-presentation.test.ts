@@ -9,7 +9,7 @@
 import { describe, it, expect } from "bun:test";
 import { BookOpenIcon, EyeIcon, FileTextIcon, PlugIcon, Trash2Icon, ZapIcon } from "lucide-react";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
-import { callPresentation, showCall } from "../src/ui/tool-presentation.ts";
+import { callPresentation, showCall, subjectIconSrc } from "../src/ui/tool-presentation.ts";
 import {
   activityGroupOf,
   endsInActivity,
@@ -406,5 +406,27 @@ describe("the run line holding the turn's status region", () => {
     expect(runLineHoldsTurnStatus([run], undefined, ctx)).toBe(false);
     // The call settled: the loading line is back.
     expect(runLineHoldsTurnStatus([done], "r", ctx)).toBe(false);
+  });
+});
+
+describe("subjectIconSrc", () => {
+  const subject = { kind: "integration", id: "@acme/gmail" } as const;
+
+  it("draws the manifest token when there is one, so a Lucide icon is never fetched", () => {
+    expect(
+      subjectIconSrc({
+        ...subject,
+        icon: "lucide:mail",
+        icons: [{ src: "https://app.example/icons/lucide/mail.svg" }],
+      }),
+    ).toBe("lucide:mail");
+  });
+
+  it("falls back to the light image, else the first", () => {
+    const dark = { src: "https://example.test/dark.svg", theme: "dark" as const };
+    const light = { src: "https://example.test/light.svg", theme: "light" as const };
+    expect(subjectIconSrc({ ...subject, icons: [dark, light] })).toBe(light.src);
+    expect(subjectIconSrc({ ...subject, icons: [dark] })).toBe(dark.src);
+    expect(subjectIconSrc(subject)).toBeUndefined();
   });
 });

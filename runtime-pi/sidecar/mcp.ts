@@ -47,8 +47,8 @@ import {
   parseMcpPost,
   serveStatelessPost,
   type McpPost,
-  ErrorCode,
-  McpError,
+  MCP_ERROR_CODE,
+  McpSurfaceError,
   API_CALL_ERROR_META_KEY,
   API_CALL_TOOL_META_KEY,
   API_UPLOAD_TOOL_META_KEY,
@@ -1056,9 +1056,10 @@ function buildBlobResourceProvider(blobStore: BlobStore) {
       if (linked) return linked;
       const record = blobStore.read(uri);
       if (!record) {
-        // -32002 maps to InvalidParams in the SDK error code enum and
-        // is the closest match for "URI doesn't resolve" per spec.
-        throw new McpError(ErrorCode.InvalidParams, `Resource not found: ${uri}`);
+        // -32002: the MCP spec's code for a URI that does not resolve.
+        throw new McpSurfaceError(MCP_ERROR_CODE.ResourceNotFound, `Resource not found: ${uri}`, {
+          uri,
+        });
       }
       // Same predicate as the spill decision in `responseToToolResult` — a body
       // stored as text must read back as text. These were two separate lists

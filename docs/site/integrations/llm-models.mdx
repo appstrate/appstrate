@@ -45,7 +45,7 @@ A model belongs to a **configuration**: a provider family (`anthropic`, `openai`
 # 1. A custom endpoint provider takes its endpoint from a configuration (the other providers
 #    get their family's configuration implicitly when it is the only one, created when missing)
 appstrate api POST /api/model-configs -d '{
-  "provider_id": "openai-compatible",
+  "providerId": "openai-compatible",
   "base_url": "https://llm.internal.example.com/v1"
 }'
 # -> { "id": "<configId>", ... }

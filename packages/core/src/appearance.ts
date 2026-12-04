@@ -13,7 +13,8 @@
  * - an Iconify icon id (`<prefix>:<name>`, e.g. `logos:slack-icon`), whose
  *   prefix stands as the URI scheme. The `lucide` prefix is singled out because
  *   an Appstrate surface draws it from its own bundle rather than from the
- *   Iconify API — it is the set a picked icon comes from;
+ *   platform's copy of the other Iconify sets — it is the set a picked icon
+ *   comes from;
  * - `emoji:<one emoji>`, the prefix again standing as the scheme.
  *
  * Reading is lenient (`parseIcon`: anything a surface cannot draw is `null`,

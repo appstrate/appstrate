@@ -381,7 +381,7 @@ describe("POST /api/model-providers-oauth/pair/redeem — several configurations
       method: "POST",
       headers: authHeaders(ctx, { "Content-Type": "application/json" }),
       body: JSON.stringify({
-        provider_id: configProviderOf("claude-code"),
+        providerId: configProviderOf("claude-code"),
         provided_by: providedBy,
       }),
     });

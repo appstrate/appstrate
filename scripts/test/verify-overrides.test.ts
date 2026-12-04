@@ -52,7 +52,26 @@ describe("checkOverrides", () => {
   });
 
   it("reports an override it cannot floor", () => {
-    expect(checkOverrides({ zod: ">=4" }, [])[0]).toContain("overrides.zod");
+    const problems = checkOverrides({ zod: ">=4" }, []);
+    expect(problems[0]).toContain("overrides.zod");
+    expect(problems[0]).toContain("unrecognised form");
+  });
+
+  it("checks the version of an npm alias like a plain override", () => {
+    const manifests = [manifest("a/package.json", { zod: "^4.6.5" })];
+    expect(checkOverrides({ zod: "npm:@appstrate/zod-fork@4.6.5" }, manifests)).toEqual([]);
+    expect(checkOverrides({ zod: "npm:@appstrate/zod-fork@4.5.0" }, manifests)).toHaveLength(1);
+    expect(checkOverrides({ zod: "npm:zod-fork" }, manifests)[0]).toContain("unrecognised form");
+  });
+
+  it("accepts github: and file: forks without a semver floor", () => {
+    const manifests = [manifest("a/package.json", { zod: "^4.6.5" })];
+    expect(
+      checkOverrides(
+        { zod: "github:appstrate/zod-fork#v4.0.0", ai: "file:./vendor/ai-7.0.0.tgz" },
+        manifests,
+      ),
+    ).toEqual([]);
   });
 });
 

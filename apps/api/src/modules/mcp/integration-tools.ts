@@ -25,6 +25,7 @@ import { z } from "zod";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { AppstrateRequestExtra, AppstrateToolDefinition } from "@appstrate/mcp-transport";
 import { renderFieldPath } from "@appstrate/core/api-errors";
+import { parseIcon } from "@appstrate/core/appearance";
 import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type { DispatchContext } from "./api-call-batch.ts";
 import { INTEGRATION_TOOLS_PATH } from "./catalog.ts";
@@ -454,7 +455,7 @@ export async function searchIntegrationTools(
       pendingShown,
       unpublishedShown,
     ),
-    subjects: integrationSubjects(
+    subjects: await integrationSubjects(
       read.integrations,
       shown.map((tool) => tool.integration_package_id),
     ),
@@ -462,17 +463,21 @@ export async function searchIntegrationTools(
 }
 
 /** The integration `id` as a presentation names and draws it. */
-function integrationSubject(
+async function integrationSubject(
   identities: CallableListing["integrations"],
   id: string,
-): PresentationSubject {
+): Promise<PresentationSubject> {
   const identity = identities.find((entry) => entry.integration_package_id === id);
-  const icons = manifestIcons(identity?.icon);
+  const icon = identity?.icon;
+  const icons = await manifestIcons(icon);
+  const parsed = parseIcon(icon);
   return {
     kind: "integration",
     id,
     ...(identity && { display_name: identity.display_name }),
     ...(icons ? { icons } : {}),
+    // Only a token a surface draws from its own bundle; an image URL travels as `icons`.
+    ...(parsed && parsed.kind !== "url" ? { icon } : {}),
   };
 }
 
@@ -480,8 +485,8 @@ function integrationSubject(
 function integrationSubjects(
   identities: CallableListing["integrations"],
   ids: readonly string[],
-): PresentationSubject[] {
-  return [...new Set(ids)].map((id) => integrationSubject(identities, id));
+): Promise<PresentationSubject[]> {
+  return Promise.all([...new Set(ids)].map((id) => integrationSubject(identities, id)));
 }
 
 /** The requests an `api_call` holds; none read when its arguments carry no non-empty `requests` array. */
@@ -498,12 +503,12 @@ function singleRequestMethod(requests: unknown[] | undefined): string | undefine
 }
 
 /** How a call of `tool` is shown: its integration, and a typed tool's title or an `api_call`'s method. */
-function toolCallPresentation(
+async function toolCallPresentation(
   read: CallableListing,
   tool: CallableTool,
   args: unknown,
-): ToolPresentation {
-  const subject = integrationSubject(read.integrations, tool.integration_package_id);
+): Promise<ToolPresentation> {
+  const subject = await integrationSubject(read.integrations, tool.integration_package_id);
   if (tool.kind === "remote") {
     return { call: "remote_tool", title: tool.title || tool.remote_name, subject };
   }
@@ -679,8 +684,11 @@ export function buildCallIntegrationToolTool(ctx: IntegrationToolContext): Appst
     }
     if ("refusal" in found) return refuse(found.refusal);
     const { tool } = found;
-    const refuseCall = (refusal: Refusal): CallToolResult =>
-      withPresentation(refuse(refusal), toolCallPresentation(read, tool, call.data.arguments));
+    const refuseCall = async (refusal: Refusal): Promise<CallToolResult> =>
+      withPresentation(
+        refuse(refusal),
+        await toolCallPresentation(read, tool, call.data.arguments),
+      );
 
     let toolArguments: unknown = call.data.arguments;
     if (tool.schema) {
@@ -721,7 +729,7 @@ export function buildCallIntegrationToolTool(ctx: IntegrationToolContext): Appst
         });
       }
     }
-    const presentation = toolCallPresentation(read, tool, toolArguments);
+    const presentation = await toolCallPresentation(read, tool, toolArguments);
     const outcome = await tool.execute(toolArguments, extra, call.data.connection_id);
     if ("code" in outcome) return withPresentation(refuse(outcome), presentation);
     ctx.observe({

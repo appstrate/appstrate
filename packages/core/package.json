@@ -45,6 +45,7 @@
     "./api-errors": "./src/api-errors.ts",
     "./request-body": "./src/request-body.ts",
     "./etag": "./src/etag.ts",
+    "./structured-fields": "./src/structured-fields.ts",
     "./pagination-link": "./src/pagination-link.ts",
     "./list-query": "./src/list-query.ts",
     "./error-cause": "./src/error-cause.ts",

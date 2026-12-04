@@ -329,8 +329,8 @@ export const integrationOauthClients = pgTable(
      * until it is deleted or the entry comes back.
      */
     systemClientRef: text("system_client_ref"),
-    /** The client id registered at the provider; the empty string on an adopting row, which has none of its own. */
-    clientId: text("client_id").notNull(),
+    /** The client id registered at the provider; NULL on an adopting row, which has none of its own. */
+    clientId: text("client_id"),
     /**
      * v1 envelope ciphertext over `{ client_secret: "..." }`, or the empty
      * string for a public client.
@@ -378,6 +378,13 @@ export const integrationOauthClients = pgTable(
     autoProvisioned: boolean("auto_provisioned").notNull().default(false),
     // Server an auto-provisioned client is registered at and bound to (AFPS §7.3, RFC 9700 §4.4).
     issuer: text("issuer"),
+    /**
+     * The RFC 6749 §5.2 `error` of the last refresh the token endpoint refused because of this
+     * client or its request (`oauth_client_rejected` / `oauth_request_misconfigured`), cleared by
+     * the next successful refresh. NULL when the last refresh worked or none ran.
+     */
+    lastRefreshError: text("last_refresh_error"),
+    lastRefreshErrorAt: timestamp("last_refresh_error_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -399,6 +406,11 @@ export const integrationOauthClients = pgTable(
         sql`coalesce(${table.issuer}, '')`,
       )
       .where(sql`${table.autoProvisioned}`),
+    // The refresh error and its date are written and cleared together.
+    check(
+      "ioc_refresh_error_dated",
+      sql`(${table.lastRefreshError} IS NULL) = (${table.lastRefreshErrorAt} IS NULL)`,
+    ),
     // Values are the three methods `@appstrate/connect` implements.
     check(
       "ioc_auth_method_values",
@@ -421,7 +433,7 @@ export const integrationOauthClients = pgTable(
     // An adopting row carries nothing of its own; any other row carries a client id.
     check(
       "ioc_system_xor_own",
-      sql`(${table.systemClientRef} IS NULL AND ${table.clientId} <> '') OR (${table.systemClientRef} IS NOT NULL AND ${table.clientId} = '' AND ${table.clientSecretEncrypted} = '' AND ${table.tokenEndpointAuthMethod} IS NULL AND ${table.redirectUri} IS NULL AND NOT ${table.autoProvisioned})`,
+      sql`(${table.systemClientRef} IS NULL AND ${table.clientId} IS NOT NULL AND ${table.clientId} <> '') OR (${table.systemClientRef} IS NOT NULL AND ${table.clientId} IS NULL AND ${table.clientSecretEncrypted} = '' AND ${table.tokenEndpointAuthMethod} IS NULL AND ${table.redirectUri} IS NULL AND NOT ${table.autoProvisioned})`,
     ),
     // A tier adopts a given system client once.
     uniqueIndex("idx_ioc_one_adoption")
