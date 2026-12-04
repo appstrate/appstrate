@@ -2191,13 +2191,14 @@ export function createPackagesRouter() {
     const orgId = c.get("orgId");
     const { pkg, authorizeHome } = await assertPackageOfferAccess(c, packageId);
     const { org_offer: mode } = await readJsonBody(c, packageOrgOfferSchema);
-    const { created, previousMode } = await offerPackageToOrg({
+    const { created, previousMode, disabledScheduleIds } = await offerPackageToOrg({
       orgId,
       packageId,
       offeredBy: c.get("user").id,
       mode,
       authorizeHome,
     });
+    await removeScheduleJobs(disabledScheduleIds);
     if (created) {
       await recordAuditFromContext(c, {
         action: "package.offered_to_org",
@@ -2211,7 +2212,11 @@ export function createPackagesRouter() {
         resourceType: "package",
         resourceId: packageId,
         before: { mode: previousMode },
-        after: { orgId, mode },
+        after: {
+          orgId,
+          mode,
+          ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
+        },
       });
     }
     return c.json(

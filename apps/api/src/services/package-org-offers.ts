@@ -1,25 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A package OFFERED to its organization (RBAC spec §6.10): placed in every space
- * of the organization that holds no `space_packages` row of its own. The offer's
- * `mode` says whether it is also active there (`on_by_default`) or waits for
- * the space to switch it on (`available`). A row always wins, `enabled = false`
- * being the sticky opt-out. Presence of the `org_package_offers` row is the offer.
+ * A package OFFERED to its organization (RBAC spec §6.10): placed and active in every space the
+ * offer reaches that holds no `space_packages` row of its own. The offer's `mode` names those
+ * spaces: every space of the organization (`on_by_default`), or the personal spaces of its owners
+ * and admins (`on_for_admins`). A row always wins, `enabled = false` being the sticky opt-out.
+ * Presence of the `org_package_offers` row is the offer.
+ *
+ * When the reach shrinks (the offer is withdrawn or narrowed, an owner or admin is demoted), the
+ * spaces it leaves lose the package: {@link retractOfferFromSpaces}.
  *
  * Authority is the route's (`assertPackageOfferAccess`), re-asked here against
  * the home locked by {@link loadPlaceablePackage}, exactly as `placePackage` does.
  */
 
-import { and, eq, inArray, ne, notInArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import type { OrgOfferMode } from "@appstrate/db/schema";
-import { orgPackageOffers, schedules, spacePackages, spaces } from "@appstrate/db/schema";
+import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
 import { forbidden, invalidRequest } from "../lib/errors.ts";
 import { assertHasPublishedVersion, loadPlaceablePackage } from "./space-packages.ts";
 import type { ActivationWarning, PlacementAuthority } from "./space-packages.ts";
 import { isActiveByDefault, isActiveEverywhereByDefault } from "./package-activation.ts";
-import { disableArmedSchedules, listOrgOffers, withdrawPlacement } from "./package-placement.ts";
+import {
+  disableArmedSchedules,
+  listOrgOffers,
+  spacesReachedBy,
+  withdrawPlacement,
+} from "./package-placement.ts";
 import { selectorlessAgentManifest } from "./agent-version-resolver.ts";
 import { usedIntegrations } from "./integration-connection-resolver.ts";
 import type { PackageType } from "@appstrate/core/validation";
@@ -42,11 +50,54 @@ async function loadOfferablePackage(
 }
 
 /**
+ * Take the offer away from `spaceIds`, spaces it reached and no longer does. Each loses the
+ * package unless it placed it itself: a row that only decided about the offer (`placed_by_offer`)
+ * is deleted through `withdrawPlacement`, and a space holding no row has its armed schedules of
+ * the package disabled (`package_removed`). The home is left alone: still placed, now merely
+ * inactive, its schedules fail visibly like any deactivated package's. Runs after the offer row
+ * (or the role that made the space reachable) has changed, in the same transaction.
+ *
+ * @returns the disabled schedule ids, whose jobs the caller removes once committed.
+ */
+async function retractOfferFromSpaces(
+  tx: Tx,
+  pkg: { id: string; homeSpaceId: string | null },
+  spaceIds: readonly string[],
+): Promise<string[]> {
+  const lost = spaceIds.filter((spaceId) => spaceId !== pkg.homeSpaceId);
+  if (lost.length === 0) return [];
+  const rows = await tx
+    .select({ spaceId: spacePackages.spaceId, placedByOffer: spacePackages.placedByOffer })
+    .from(spacePackages)
+    .where(and(eq(spacePackages.packageId, pkg.id), inArray(spacePackages.spaceId, lost)));
+  const disabled: string[] = [];
+  for (const row of rows) {
+    if (!row.placedByOffer) continue;
+    disabled.push(...(await withdrawPlacement(tx, pkg.id, row.spaceId)).disabledScheduleIds);
+  }
+  const withRow = new Set(rows.map((row) => row.spaceId));
+  const noRow = lost.filter((spaceId) => !withRow.has(spaceId));
+  if (noRow.length > 0) {
+    disabled.push(
+      ...(await disableArmedSchedules(
+        tx,
+        and(eq(schedules.packageId, pkg.id), inArray(schedules.spaceId, noRow)),
+      )),
+    );
+  }
+  return disabled;
+}
+
+/**
  * Offer `packageId` to the organization in `mode`. Idempotent: a repeat in the
  * same mode leaves the offer as it is; a different mode rewrites it (`previousMode` is
- * the mode it had). A package homed in a space needs a
+ * the mode it had), and the spaces the new mode no longer reaches lose the package
+ * ({@link retractOfferFromSpaces}). A package homed in a space needs a
  * published version (`409 package_has_no_version`): outside its home it runs
  * its latest published version. A system package has no home and no such rule.
+ *
+ * @returns `disabledScheduleIds`: the schedules a narrowing disabled, whose jobs the caller
+ *   removes once committed.
  */
 export async function offerPackageToOrg(params: {
   orgId: string;
@@ -54,11 +105,17 @@ export async function offerPackageToOrg(params: {
   offeredBy: string;
   mode: OrgOfferMode;
   authorizeHome: PlacementAuthority["authorizeHome"];
-}): Promise<{ created: boolean; previousMode: OrgOfferMode | null }> {
+}): Promise<{
+  created: boolean;
+  previousMode: OrgOfferMode | null;
+  disabledScheduleIds: string[];
+}> {
   const { orgId, packageId, offeredBy, mode, authorizeHome } = params;
   return db.transaction(async (tx) => {
     const pkg = await loadOfferablePackage(tx, orgId, packageId, authorizeHome);
-    if (pkg.orgOffer === mode) return { created: false, previousMode: mode };
+    if (pkg.orgOffer === mode) {
+      return { created: false, previousMode: mode, disabledScheduleIds: [] };
+    }
     if (isActiveEverywhereByDefault(pkg)) {
       throw invalidRequest(
         `'${packageId}' is already active in every space by the deployment's default: an offer would change nothing.`,
@@ -69,7 +126,15 @@ export async function offerPackageToOrg(params: {
         .update(orgPackageOffers)
         .set({ mode })
         .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.packageId, packageId)));
-      return { created: false, previousMode: pkg.orgOffer };
+      const stillReached = new Set(await spacesReachedBy(orgId, mode, tx));
+      const left = (await spacesReachedBy(orgId, pkg.orgOffer, tx)).filter(
+        (spaceId) => !stillReached.has(spaceId),
+      );
+      return {
+        created: false,
+        previousMode: pkg.orgOffer,
+        disabledScheduleIds: await retractOfferFromSpaces(tx, pkg, left),
+      };
     }
     if (pkg.homeSpaceId !== null) await assertHasPublishedVersion(pkg.id, tx);
     const inserted = await tx
@@ -77,16 +142,22 @@ export async function offerPackageToOrg(params: {
       .values({ orgId, packageId, offeredBy, mode })
       .onConflictDoNothing()
       .returning({ packageId: orgPackageOffers.packageId });
-    return { created: inserted.length > 0, previousMode: null };
+    return { created: inserted.length > 0, previousMode: null, disabledScheduleIds: [] };
   });
 }
 
+/** How far an offer reaches, for comparing two of them: none, the admins' personal spaces, every space. */
+function reachRank(mode: OrgOfferMode | null | undefined): number {
+  return mode === "on_by_default" ? 2 : mode === "on_for_admins" ? 1 : 0;
+}
+
 /**
- * The integrations an offered AGENT declares that a personal space cannot switch on: neither
- * offered to the organization nor active by default (`[]` for any other `type`). Offering
- * activates nothing by cascade (credentials stay a per-space decision); it only names them.
- * An integration the organization cannot see is not declared as far as the manifest loader
- * knows, so it is skipped and its existence never leaks.
+ * The integrations an offered AGENT declares whose own offer reaches fewer spaces than the
+ * agent's: not offered, or offered to the admins while the agent is offered to everyone, and not
+ * active by default (`[]` for any other `type`). In the personal spaces the agent reaches and
+ * they do not, nobody can switch them on. Offering activates nothing by cascade (credentials stay
+ * a per-space decision); it only names them. An integration the organization cannot see is not
+ * declared as far as the manifest loader knows, so it is skipped and its existence never leaks.
  */
 export async function offerClosureWarnings(
   orgId: string,
@@ -97,21 +168,22 @@ export async function offerClosureWarnings(
   const manifest = await selectorlessAgentManifest(packageId);
   if (!manifest) return [];
   const declared = (await usedIntegrations([manifest], orgId))[0]!;
-  const offers = await listOrgOffers(
-    orgId,
-    declared.map((req) => req.integrationId),
-  );
+  const offers = await listOrgOffers(orgId, [
+    packageId,
+    ...declared.map((req) => req.integrationId),
+  ]);
+  const agentReach = reachRank(offers.get(packageId));
   return declared
     .filter(
       (req) =>
-        !offers.has(req.integrationId) &&
+        reachRank(offers.get(req.integrationId)) < agentReach &&
         !isActiveByDefault({ id: req.integrationId, type: "integration", source: null }),
     )
     .map(({ integrationId, required }) => ({
       field: `integrations.${integrationId}`,
       code: "integration_not_offered",
       title: "Integration Not Offered",
-      message: `'${integrationId}' is not offered to the organization: a personal space cannot switch it on; ${
+      message: `'${integrationId}' is not offered to every space this agent is offered to: a personal space the agent reaches cannot switch it on; ${
         required
           ? "a launch of this agent there is refused until it is offered."
           : "a run there proceeds without it."
@@ -122,14 +194,9 @@ export async function offerClosureWarnings(
 
 /**
  * Withdraw the offer. Idempotent (`removed: false` when there was none). In the
- * same transaction, the armed schedules of the package are disabled
- * (`package_removed`) in every space that loses it with the offer: spaces
- * whose row only decided about the offer (`placed_by_offer`, deleted here
- * through `withdrawPlacement`), and spaces of the organization holding no row
- * of their own, other than its home (still
- * placed, now merely inactive: its schedules fail visibly like any deactivated
- * package's), and none at all when the deployment's default alone still
- * activates it in every space.
+ * same transaction, every space the offer reached loses the package
+ * ({@link retractOfferFromSpaces}), and none at all when the deployment's
+ * default alone still activates it in every space.
  *
  * @returns the disabled schedule ids, whose jobs the caller removes once committed.
  */
@@ -149,49 +216,37 @@ export async function withdrawOrgOffer(params: {
     if (isActiveEverywhereByDefault(pkg)) {
       return { removed: true, disabledScheduleIds: [] };
     }
-    // Rows that decided about the offer go with it, schedules off like any withdrawal.
-    const offerRows = await tx
-      .select({ spaceId: spacePackages.spaceId })
-      .from(spacePackages)
-      .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
-      .where(
-        and(
-          eq(spacePackages.packageId, packageId),
-          eq(spacePackages.placedByOffer, true),
-          eq(spaces.orgId, orgId),
-        ),
-      );
-    const fromRows: string[] = [];
-    for (const { spaceId } of offerRows) {
-      fromRows.push(...(await withdrawPlacement(tx, packageId, spaceId)).disabledScheduleIds);
-    }
-    const lost = await tx
-      .select({ id: spaces.id })
-      .from(spaces)
-      .where(
-        and(
-          eq(spaces.orgId, orgId),
-          notInArray(
-            spaces.id,
-            tx
-              .select({ id: spacePackages.spaceId })
-              .from(spacePackages)
-              .where(eq(spacePackages.packageId, packageId)),
-          ),
-          pkg.homeSpaceId === null ? undefined : ne(spaces.id, pkg.homeSpaceId),
-        ),
-      );
-    if (lost.length === 0) return { removed: true, disabledScheduleIds: fromRows };
-    const fromNoRow = await disableArmedSchedules(
-      tx,
-      and(
-        eq(schedules.packageId, packageId),
-        inArray(
-          schedules.spaceId,
-          lost.map((space) => space.id),
-        ),
-      ),
-    );
-    return { removed: true, disabledScheduleIds: [...fromRows, ...fromNoRow] };
+    const left = await spacesReachedBy(orgId, pkg.orgOffer, tx);
+    return { removed: true, disabledScheduleIds: await retractOfferFromSpaces(tx, pkg, left) };
   });
+}
+
+/**
+ * An owner or admin of `orgId` stops being one: their personal space leaves the reach of every
+ * `on_for_admins` offer, and loses those packages ({@link retractOfferFromSpaces}). Runs in the
+ * role change's transaction, after the role is written.
+ *
+ * @returns the disabled schedule ids, whose jobs the caller removes once committed.
+ */
+export async function retractAdminOffersFromPersonalSpace(
+  tx: Tx,
+  orgId: string,
+  userId: string,
+): Promise<string[]> {
+  const [personal] = await tx
+    .select({ id: spaces.id })
+    .from(spaces)
+    .where(and(eq(spaces.orgId, orgId), eq(spaces.ownerUserId, userId)))
+    .limit(1);
+  if (!personal) return [];
+  const offered = await tx
+    .select({ id: packages.id, homeSpaceId: packages.homeSpaceId })
+    .from(orgPackageOffers)
+    .innerJoin(packages, eq(packages.id, orgPackageOffers.packageId))
+    .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.mode, "on_for_admins")));
+  const disabled: string[] = [];
+  for (const pkg of offered) {
+    disabled.push(...(await retractOfferFromSpaces(tx, pkg, [personal.id])));
+  }
+  return disabled;
 }

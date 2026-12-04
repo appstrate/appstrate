@@ -49,6 +49,7 @@ import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { assertSpaceInScope, spaceListingOrder } from "./spaces.ts";
 import {
   isPersonalSpace,
+  listOffersReachingSpace,
   listOrgOffers,
   placementReadFilter,
   placementRowJoin,
@@ -104,10 +105,13 @@ async function currentPlacement(tx: Tx, packageId: string, spaceId: string) {
  * serializes against every row writer (they all hold `FOR SHARE`). The offer is
  * read AFTER the lock, in a statement of its own, so it is current. Lock order:
  * `packages`, then the `space_packages` row.
+ *
+ * `orgOffer` answers for the scope asked: under a `SpaceScope`, the offer as it
+ * reaches that space (`null` when it does not); under an `OrgScope`, the offer itself.
  */
 export async function loadPlaceablePackage(
   tx: Tx,
-  scope: OrgScope,
+  scope: OrgScope | SpaceScope,
   packageId: string,
   lock: "share" | "update" = "share",
 ) {
@@ -124,11 +128,14 @@ export async function loadPlaceablePackage(
     .limit(1)
     .for(lock);
   if (!pkg) throw notFound(`Package '${packageId}' not found in this organization`);
-  const orgOffer = (await listOrgOffers(scope.orgId, [packageId], tx)).get(packageId) ?? null;
-  return { ...pkg, orgOffer };
+  const offers =
+    "spaceId" in scope
+      ? await listOffersReachingSpace(scope.spaceId, [packageId], tx)
+      : await listOrgOffers(scope.orgId, [packageId], tx);
+  return { ...pkg, orgOffer: offers.get(packageId) ?? null };
 }
 
-/** Placed here without a row — shipped with the deployment, homed here, or offered to the organization. */
+/** Placed here without a row — shipped with the deployment, homed here, or reached by an offer to the organization. */
 function placedWithoutRow(
   pkg: { source: string | null; homeSpaceId: string | null; orgOffer: OrgOfferMode | null },
   spaceId: string,
