@@ -143,27 +143,17 @@ export function parseIcon(value: unknown): AppearanceIcon | null {
   return { kind: "iconify", id: value };
 }
 
+/** The eight hues, the only colours a derived colour is drawn from. */
+const HUES = ["blue", "emerald", "violet", "amber", "rose", "cyan", "pink", "orange"] as const;
+
 /**
  * The palette: `neutral`, `transparent` (no tile colour: the icon, emoji or
- * image drawn on whatever lies under it), then the eight hues a derived colour
- * is drawn from.
+ * image drawn on whatever lies under it), then the eight hues. The first two
+ * are only ever chosen, never derived.
  */
-export const APPEARANCE_COLORS = [
-  "neutral",
-  "transparent",
-  "blue",
-  "emerald",
-  "violet",
-  "amber",
-  "rose",
-  "cyan",
-  "pink",
-  "orange",
-] as const;
+export const APPEARANCE_COLORS = ["neutral", "transparent", ...HUES] as const;
 
 export type AppearanceColor = (typeof APPEARANCE_COLORS)[number];
-
-const HUES = APPEARANCE_COLORS.filter((color) => color !== "neutral" && color !== "transparent");
 
 export function isAppearanceColor(value: unknown): value is AppearanceColor {
   return (APPEARANCE_COLORS as readonly unknown[]).includes(value);

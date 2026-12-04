@@ -284,7 +284,7 @@ function SidebarOpener({ className }: { className?: string }) {
       onClick={toggleSidebar}
     >
       <Menu className="size-5" aria-hidden="true" />
-      <OrgSpaceTile ring="ring-canvas" />
+      <OrgSpaceTile surface="canvas" />
       {(unreadRuns > 0 || unreadNotifications > 0 || pendingInvitations > 0) && (
         <span className="ring-canvas bg-destructive pointer-events-none absolute top-1 left-6 size-2 rounded-full ring-2" />
       )}
