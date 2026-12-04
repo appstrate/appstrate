@@ -359,11 +359,13 @@ describeRequiresDocker("waitForExit", () => {
       const id = await createRawContainer(["sleep", "60"]);
       await startContainer(id);
 
-      const exit = waitForExit(id);
+      // Attach the expectation first: the poll may see "removing"/"dead" and
+      // reject while removeContainer is still in flight.
+      const exit = expect(waitForExit(id)).rejects.toThrow(DockerContainerDisappearedError);
       await removeContainer(id);
       untrackContainer(id);
 
-      await expect(exit).rejects.toThrow(DockerContainerDisappearedError);
+      await exit;
     },
     TIMEOUT,
   );
