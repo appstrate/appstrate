@@ -48,6 +48,7 @@ function completionsSendsOff(model: Model<Api>): boolean | undefined {
     case "zai":
     case "qwen":
     case "deepseek":
+    case "ant-ling":
     case "openrouter":
     case "together":
     case "baseten":
@@ -61,7 +62,7 @@ function completionsSendsOff(model: Model<Api>): boolean | undefined {
 
 /** Pi's `detectCompat` thinking format, by provider. */
 function detectedFormat({ provider }: Model<Api>): string {
-  if (provider === "deepseek") return "deepseek";
+  if (provider === "deepseek" || provider === "ant-ling") return "deepseek";
   if (provider === "zai" || provider === "zai-coding-cn") return "zai";
   if (provider === "together") return "together";
   if (provider === "openrouter") return "openrouter";
