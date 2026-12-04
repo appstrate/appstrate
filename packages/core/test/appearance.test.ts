@@ -210,12 +210,13 @@ describe("palette", () => {
     }
   });
 
-  it("derives a stable hue, never neutral, spread over the hues", () => {
+  it("derives a stable hue, never neutral nor transparent, spread over the hues", () => {
     expect(derivedColor("org_abc")).toBe(derivedColor("org_abc"));
     const seen = new Set<string>();
     for (let i = 0; i < 64; i++) {
       const color = derivedColor(`spc_${i}`);
       expect(color).not.toBe("neutral");
+      expect(color).not.toBe("transparent");
       expect(isAppearanceColor(color)).toBe(true);
       seen.add(color);
     }
@@ -224,6 +225,7 @@ describe("palette", () => {
 
   it("resolves a valid key as is, anything else to the derived hue", () => {
     expect(resolveColor("neutral", "org_abc")).toBe("neutral");
+    expect(resolveColor("transparent", "org_abc")).toBe("transparent");
     expect(resolveColor("rose", "org_abc")).toBe("rose");
     for (const value of [null, undefined, "red", 3]) {
       expect(resolveColor(value, "org_abc")).toBe(derivedColor("org_abc"));

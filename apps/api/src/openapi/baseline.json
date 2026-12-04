@@ -18850,7 +18850,7 @@
                     },
                     "color": {
                       "type": ["string", "null"],
-                      "description": "The colour, a palette key: `neutral`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral`); `neutral` is an explicit choice. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
+                      "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
                     },
                     "role": {
                       "type": "string",
@@ -19039,6 +19039,7 @@
                     "type": ["string", "null"],
                     "enum": [
                       "neutral",
+                      "transparent",
                       "blue",
                       "emerald",
                       "violet",
@@ -20540,7 +20541,7 @@
                           },
                           "color": {
                             "type": ["string", "null"],
-                            "description": "The colour, a palette key: `neutral`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral`); `neutral` is an explicit choice. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
+                            "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
                           },
                           "role": {
                             "type": "string",
@@ -20657,7 +20658,7 @@
                               },
                               "color": {
                                 "type": ["string", "null"],
-                                "description": "The colour, a palette key: `neutral`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral`); `neutral` is an explicit choice. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
+                                "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
                               }
                             }
                           },
@@ -31060,6 +31061,7 @@
                     "type": ["string", "null"],
                     "enum": [
                       "neutral",
+                      "transparent",
                       "blue",
                       "emerald",
                       "violet",
@@ -41813,7 +41815,7 @@
           },
           "color": {
             "type": ["string", "null"],
-            "description": "The colour, a palette key: `neutral`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral`); `neutral` is an explicit choice. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
+            "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
           },
           "role": {
             "type": "string",
@@ -42077,7 +42079,7 @@
           },
           "color": {
             "type": ["string", "null"],
-            "description": "The colour, a palette key: `neutral`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral`); `neutral` is an explicit choice. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
+            "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
           },
           "createdAt": {
             "type": "string",
@@ -42187,7 +42189,7 @@
           },
           "color": {
             "type": ["string", "null"],
-            "description": "The colour, a palette key: `neutral`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral`); `neutral` is an explicit choice. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
+            "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
           },
           "display_name": {
             "type": "string"
@@ -42346,7 +42348,7 @@
           },
           "color": {
             "type": ["string", "null"],
-            "description": "The colour, a palette key: `neutral`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral`); `neutral` is an explicit choice. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
+            "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
           },
           "display_name": {
             "type": "string",
@@ -45104,7 +45106,7 @@
           },
           "color": {
             "type": ["string", "null"],
-            "description": "The colour, a palette key: `neutral`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral`); `neutral` is an explicit choice. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
+            "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
           },
           "isDefault": {
             "type": "boolean",

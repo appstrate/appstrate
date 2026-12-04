@@ -213,7 +213,7 @@ export const APPEARANCE_PROPERTIES = {
   },
   color: {
     type: ["string", "null"],
-    description: `The colour, a palette key: ${APPEARANCE_COLORS.map((c) => `\`${c}\``).join(", ")}. \`null\` means derived from the resource id (a stable hue, never \`neutral\`); \`neutral\` is an explicit choice. An agent's is \`_meta["dev.appstrate/ui"].color\`, \`null\` when that is not a palette key.`,
+    description: `The colour, a palette key: ${APPEARANCE_COLORS.map((c) => `\`${c}\``).join(", ")}. \`null\` means derived from the resource id (a stable hue, never \`neutral\` nor \`transparent\`); \`neutral\` and \`transparent\` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is \`_meta["dev.appstrate/ui"].color\`, \`null\` when that is not a palette key.`,
   },
 } as const;
 
