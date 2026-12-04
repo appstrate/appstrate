@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/gmail-mcp",
-  "version": "2.3.8",
+  "version": "2.4.0",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Gmail",
@@ -62,14 +62,24 @@
           "description": "Create, read, update, and send drafts."
         },
         {
+          "value": "https://www.googleapis.com/auth/gmail.send",
+          "label": "Send email",
+          "description": "Send messages and replies on the user's behalf (no read access)."
+        },
+        {
           "value": "https://www.googleapis.com/auth/gmail.labels",
           "label": "Manage labels",
-          "description": "Create, list, and delete labels."
+          "description": "Create, list, update, and delete labels."
         },
         {
           "value": "https://www.googleapis.com/auth/gmail.modify",
           "label": "Modify messages & threads",
-          "description": "Apply/remove labels on messages and threads (no permanent deletion)."
+          "description": "Apply/remove labels on messages and threads, and forward messages (no permanent deletion)."
+        },
+        {
+          "value": "https://www.googleapis.com/auth/gmail.settings.basic",
+          "label": "Manage filters & basic settings",
+          "description": "Create and list filters, and manage basic mail settings."
         }
       ],
       "authorized_uris": ["https://gmailmcp.googleapis.com/**"],
@@ -97,7 +107,8 @@
     "get_message",
     "get_draft",
     "list_drafts",
-    "list_labels"
+    "list_labels",
+    "list_filters"
   ],
   "tools_policy": {
     "search_threads": {
@@ -130,14 +141,49 @@
         "primary": ["https://www.googleapis.com/auth/gmail.readonly"]
       }
     },
+    "list_filters": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/gmail.readonly"]
+      }
+    },
     "create_draft": {
       "required_scopes": {
         "primary": ["https://www.googleapis.com/auth/gmail.compose"]
       }
     },
+    "update_draft": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/gmail.compose"]
+      }
+    },
+    "send_message": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/gmail.send"]
+      }
+    },
+    "reply": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/gmail.send"]
+      }
+    },
+    "forward": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/gmail.modify"]
+      }
+    },
     "create_label": {
       "required_scopes": {
         "primary": ["https://www.googleapis.com/auth/gmail.labels"]
+      }
+    },
+    "update_label": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/gmail.labels"]
+      }
+    },
+    "create_filter": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/gmail.settings.basic"]
       }
     },
     "apply_sensitive_message_label": {
