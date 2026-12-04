@@ -25,6 +25,7 @@ import { isActiveByDefault, isActiveEverywhereByDefault } from "./package-activa
 import {
   disableArmedSchedules,
   listOrgOffers,
+  offerReachRank,
   spacesReachedBy,
   withdrawPlacement,
 } from "./package-placement.ts";
@@ -155,11 +156,6 @@ export async function offerPackageToOrg(params: {
   });
 }
 
-/** How far an offer reaches, for comparing two of them: none, the admins' personal spaces, every space. */
-function reachRank(mode: OrgOfferMode | null | undefined): number {
-  return mode === "on_by_default" ? 2 : mode === "on_for_admins" ? 1 : 0;
-}
-
 /**
  * The integrations an offered AGENT declares whose own offer reaches fewer spaces than the
  * agent's: not offered, or offered to the admins while the agent is offered to everyone, and not
@@ -181,11 +177,11 @@ export async function offerClosureWarnings(
     packageId,
     ...declared.map((req) => req.integrationId),
   ]);
-  const agentReach = reachRank(offers.get(packageId));
+  const agentReach = offerReachRank(offers.get(packageId));
   return declared
     .filter(
       (req) =>
-        reachRank(offers.get(req.integrationId)) < agentReach &&
+        offerReachRank(offers.get(req.integrationId)) < agentReach &&
         !isActiveByDefault({ id: req.integrationId, type: "integration", source: null }),
     )
     .map(({ integrationId, required }) => ({

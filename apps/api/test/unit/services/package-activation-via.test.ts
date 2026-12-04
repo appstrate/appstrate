@@ -108,28 +108,10 @@ const CELLS: Array<[string, Pkg, Row, PlacementVia | null]> = [
   ],
   ["homed elsewhere, share row, offered", local({ orgOffer: "on_by_default" }), SHARE, "shared"],
   ["homed elsewhere, offer row, offer withdrawn", local(), OFFER_ROW, "shared"],
-  // An `on_for_admins` offer that reaches the space places exactly as an `on_by_default` one does.
+  // The offer's mode is not what is read: only its presence is.
   [
     "homed elsewhere, offered to admins, no row",
     local({ orgOffer: "on_for_admins" }),
-    undefined,
-    "organization",
-  ],
-  [
-    "homed elsewhere, offered to admins, offer row",
-    local({ orgOffer: "on_for_admins" }),
-    OFFER_ROW,
-    "organization",
-  ],
-  [
-    "homed elsewhere, offered to admins, share row",
-    local({ orgOffer: "on_for_admins" }),
-    SHARE,
-    "shared",
-  ],
-  [
-    "unlisted system integration, offered to admins, no row",
-    system({ type: "integration", orgOffer: "on_for_admins" }),
     undefined,
     "organization",
   ],
@@ -167,11 +149,11 @@ describe("isActiveByDefault", () => {
     expect(isActiveByDefault(local({ orgOffer: "on_by_default" }))).toBe(false);
   });
 
-  it("activates without a row under any offer that reaches the space", () => {
+  it("activates without a row under an offer, whatever its mode, or by the default", () => {
     expect(isActiveWithoutRow(local({ orgOffer: "on_by_default" }))).toBe(true);
     expect(isActiveWithoutRow(local({ orgOffer: "on_for_admins" }))).toBe(true);
     expect(isActiveWithoutRow(local({ orgOffer: null }))).toBe(false);
-    expect(isActiveWithoutRow(system({ orgOffer: "on_for_admins" }))).toBe(true);
+    expect(isActiveWithoutRow(system())).toBe(true);
   });
 
   it("is what isActiveWithoutRow reads once the offer is set aside", () => {

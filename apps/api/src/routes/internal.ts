@@ -332,7 +332,7 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
     }
     // Same activation rule as the spawn resolver / agent readiness (single
     // source of truth): an enabled row, or with no row the deployment's
-    // default or an `on_by_default` offer. A disabled row stays inactive.
+    // default or an offer that reaches the space. A disabled row stays inactive.
     if (!(await isIntegrationActive(packageId, run.spaceId))) {
       throw notFound(`Integration '${packageId}' is not active in this space`);
     }

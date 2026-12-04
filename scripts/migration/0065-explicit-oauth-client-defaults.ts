@@ -32,11 +32,14 @@
  * and a database whose only implicit defaults are step b's is still made explicit.
  *
  * A choice lands on the space's placement row. A space placed without one (system package, home,
- * organization offer) gets the row `updateSpacePackage` (`apps/api/src/services/space-packages.ts`)
- * would create: `enabled` true only under an `on_by_default` offer, which is what
- * `isActiveWithoutRow` (`services/package-activation.ts`) gives an integration holding OAuth clients
- * (such an integration is never runtime-bound), and `placed_by_offer` as `offerOnlyRow`. A space
- * where the integration is not placed at all gets no choice: it is counted and listed instead.
+ * an organization offer that reaches the space) gets the row `updateSpacePackage`
+ * (`apps/api/src/services/space-packages.ts`) would create: `enabled` true only under an offer that
+ * reaches the space, which is what `isActiveWithoutRow` (`services/package-activation.ts`) gives an
+ * integration holding OAuth clients (such an integration is never runtime-bound), and
+ * `placed_by_offer` as `offerOnlyRow`. An `on_by_default` offer reaches every space of the
+ * organization, an `on_for_admins` one the personal spaces of its owners and admins
+ * (`modeReachesOfferSpaceSql`, `services/package-placement.ts`). A space where the integration is
+ * not placed at all gets no choice: it is counted and listed instead.
  *
  * An auto-provisioned client is never a default and is left alone.
  */
@@ -107,13 +110,18 @@ const writeSpaceChoices = (picks: SQL) => sql`
           THEN 'created'
         ELSE 'unplaced'
       END AS placement,
-      COALESCE(o.mode = 'on_by_default', false) AS enabled_without_row,
+      o.package_id IS NOT NULL AS enabled_without_row,
       p.source <> 'system' AND p.home_space_id IS DISTINCT FROM k.space_id AS offer_only
     FROM pick k
     JOIN spaces s ON s.id = k.space_id
     JOIN packages p ON p.id = k.integration_id
     LEFT JOIN space_packages sp ON sp.space_id = k.space_id AND sp.package_id = k.integration_id
     LEFT JOIN org_package_offers o ON o.org_id = s.org_id AND o.package_id = k.integration_id
+      AND (o.mode = 'on_by_default'
+        OR (o.mode = 'on_for_admins' AND s.owner_user_id IS NOT NULL
+          AND EXISTS (SELECT 1 FROM org_members m
+            WHERE m.org_id = s.org_id AND m.user_id = s.owner_user_id
+              AND m.role IN ('owner', 'admin'))))
     WHERE NOT COALESCE(sp.oauth_client_defaults ? k.auth_key, false)
   ),
   grouped AS (
