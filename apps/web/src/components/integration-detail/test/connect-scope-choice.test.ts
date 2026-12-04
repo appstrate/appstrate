@@ -8,6 +8,7 @@ import type {
 import {
   agentScopes,
   connectPopupInput,
+  coveredScopes,
   initialSelection,
   initialSelectionForRequest,
   isToolIncluded,
@@ -23,6 +24,7 @@ import {
   toolOptions,
   toolSourceId,
   type ScopeSelection,
+  type ToolOption,
 } from "../connect-scope-choice";
 
 const GOOGLE = {
@@ -239,6 +241,15 @@ describe("scope selection", () => {
   const CLEANER = { id: "@acme/cleaner", label: "Ménage", scopes: ["write", "delete"] };
   const pick = (selection: ScopeSelection, ...sources: (typeof WRITER)[]) =>
     sources.reduce(toggleSource, selection);
+  // No `implies` in this catalog: what is covered is what is ticked.
+  const NO_IMPLIES = {
+    manifest: { auths: {} } as unknown as IntegrationManifestView,
+    authKey: "a",
+  };
+  const missing = (selection: ScopeSelection, sourceId: string) =>
+    missingScopes(selection, coveredScopes(selection, NO_IMPLIES), sourceId);
+  const included = (selection: ScopeSelection, tool: ToolOption) =>
+    isToolIncluded(selection, coveredScopes(selection, NO_IMPLIES), tool);
 
   it("ticks what a chosen source needs, and unticks only what it alone brought on removal", () => {
     const withWriter = pick(START, WRITER);
@@ -255,13 +266,13 @@ describe("scope selection", () => {
   it("lets a scope a source needs be unticked by hand, and names it as missing", () => {
     const unticked = toggleScope(pick(START, WRITER), "write");
     expect(tickedScopes(unticked)).toEqual(["read"]);
-    expect(missingScopes(unticked, WRITER.id)).toEqual(["write"]);
-    expect(missingScopes(toggleScope(unticked, "write"), WRITER.id)).toEqual([]);
+    expect(missing(unticked, WRITER.id)).toEqual(["write"]);
+    expect(missing(toggleScope(unticked, "write"), WRITER.id)).toEqual([]);
   });
 
   it("hands a scope ticked from the start over to the source once unticked by hand", () => {
     const unticked = toggleScope(pick(START, WRITER), "read");
-    expect(missingScopes(unticked, WRITER.id)).toEqual(["read"]);
+    expect(missing(unticked, WRITER.id)).toEqual(["read"]);
     expect(tickedScopes(pick(toggleScope(unticked, "read"), WRITER))).toEqual([]);
   });
 
@@ -283,9 +294,55 @@ describe("scope selection", () => {
 
   it("says a tool left unticked is usable once its scopes are ticked", () => {
     const tool = { name: "update", scopes: ["write"], isDefault: false };
-    expect(isToolIncluded(START, tool)).toBe(false);
-    expect(isToolIncluded(pick(START, WRITER), tool)).toBe(true);
-    expect(isToolIncluded(toggleTool(pick(START, WRITER), tool), tool)).toBe(false);
+    expect(included(START, tool)).toBe(false);
+    expect(included(pick(START, WRITER), tool)).toBe(true);
+    expect(included(toggleTool(pick(START, WRITER), tool), tool)).toBe(false);
+  });
+
+  describe("through the catalog's `implies`", () => {
+    // gmail-mcp's shape: `gmail.modify` implies `gmail.send`, the server covers a send with it.
+    const IMPLYING = {
+      authKey: "google",
+      manifest: {
+        auths: {
+          google: {
+            ...GOOGLE,
+            scope_catalog: [
+              ...(GOOGLE.scope_catalog ?? []),
+              { value: "gmail.modify", label: "Modifier", implies: ["gmail.send"] },
+            ],
+          },
+        },
+      } as unknown as IntegrationManifestView,
+    };
+    const covered = (selection: ScopeSelection) => coveredScopes(selection, IMPLYING);
+    const FORWARD: ToolOption = { name: "forward", scopes: ["gmail.modify"], isDefault: false };
+    const SEND: ToolOption = { name: "send_message", scopes: ["gmail.send"], isDefault: false };
+    const DRAFT: ToolOption = { name: "draft", scopes: ["gmail.compose"], isDefault: false };
+    const EMPTY: ScopeSelection = { manual: [], dropped: [], sources: [] };
+
+    it("says a tool is usable when a ticked scope implies the one it needs", () => {
+      const withForward = toggleTool(EMPTY, FORWARD);
+      expect(isToolIncluded(withForward, covered(withForward), SEND)).toBe(true);
+    });
+
+    it("does not include a tool whose scope no ticked scope implies", () => {
+      const withForward = toggleTool(EMPTY, FORWARD);
+      expect(isToolIncluded(withForward, covered(withForward), DRAFT)).toBe(false);
+      const withSend = toggleTool(EMPTY, SEND);
+      expect(isToolIncluded(withSend, covered(withSend), FORWARD)).toBe(false);
+    });
+
+    it("does not call missing a scope unticked by hand that a ticked one still implies", () => {
+      const both = toggleTool(toggleTool(EMPTY, FORWARD), SEND);
+      const unticked = toggleScope(both, "gmail.send");
+      expect(tickedScopes(unticked)).toEqual(["gmail.modify"]);
+      expect(missingScopes(unticked, covered(unticked), toolSourceId(SEND.name))).toEqual([]);
+      const neither = toggleScope(unticked, "gmail.modify");
+      expect(missingScopes(neither, covered(neither), toolSourceId(SEND.name))).toEqual([
+        "gmail.send",
+      ]);
+    });
   });
 });
 

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { cn } from "@appstrate/ui/cn";
 import {
+  coveredScopes,
   isToolIncluded,
   tickedScopes,
   toggleScope,
@@ -45,7 +46,8 @@ export function ScopeComposer({
   const { choice } = target;
   const ticked = tickedScopes(selection);
   const catalog = target.manifest.auths?.[target.authKey]?.scope_catalog ?? [];
-  const included = tools.filter((tool) => isToolIncluded(selection, tool)).length;
+  const covered = coveredScopes(selection, target);
+  const included = tools.filter((tool) => isToolIncluded(selection, covered, tool)).length;
   const twoPanes = tools.length > 0;
   const help =
     mode === "connect"
@@ -65,11 +67,17 @@ export function ScopeComposer({
           formId={formId}
           tools={tools}
           selection={selection}
+          covered={covered}
           onToggle={(tool) => onSelectionChange((prev) => toggleTool(prev, tool))}
           scopeLabels={(scopes) => scopeLabels(target.manifest, target.authKey, scopes)}
         />
       )}
-      <AgentScopeGroup {...target} selection={selection} onChange={onSelectionChange} />
+      <AgentScopeGroup
+        {...target}
+        selection={selection}
+        covered={covered}
+        onChange={onSelectionChange}
+      />
     </>
   );
 
