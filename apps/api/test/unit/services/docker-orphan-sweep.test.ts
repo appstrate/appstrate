@@ -90,7 +90,10 @@ function ofRun(runId: string, container: StubContainer): StubContainer {
  * touches are implemented; anything else fails loudly rather than silently
  * returning a shape the code under test would misread.
  */
-function stubEngine(containers: StubContainer[], options: { inspect404?: boolean } = {}): void {
+function stubEngine(
+  containers: StubContainer[],
+  options: { inspect404?: boolean; inspectStatus?: string } = {},
+): void {
   const now = Math.floor(Date.now() / 1000);
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input.toString());
@@ -114,7 +117,7 @@ function stubEngine(containers: StubContainer[], options: { inspect404?: boolean
     if (url.pathname.endsWith("/json")) {
       // Container inspect — used by waitForExit.
       if (options.inspect404) return new Response("no such container", { status: 404 });
-      return json({ State: { Status: "exited", ExitCode: 0 } });
+      return json({ State: { Status: options.inspectStatus ?? "exited", ExitCode: 0 } });
     }
     if (method === "DELETE") {
       const id = url.pathname.replace("/containers/", "").replace(/\?.*$/, "");
@@ -301,6 +304,16 @@ describe("waitForExit", () => {
       DockerContainerDisappearedError,
     );
   });
+
+  for (const status of ["removing", "dead"]) {
+    it(`rejects on "${status}": its 137 is the removal's SIGKILL, not the process's exit`, async () => {
+      stubEngine([], { inspectStatus: status });
+
+      await expect(waitForExit("removed-container-id")).rejects.toThrow(
+        DockerContainerDisappearedError,
+      );
+    });
+  }
 
   it("names the container it lost, so the failure is diagnosable", async () => {
     stubEngine([], { inspect404: true });

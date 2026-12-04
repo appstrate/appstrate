@@ -559,8 +559,12 @@ export async function waitForExit(containerId: string): Promise<number> {
     }
     const data = (await res.json()) as { State?: { Status?: string; ExitCode?: number } };
     const status = data.State?.Status;
-    if (status === "exited" || status === "dead") {
-      return data.State?.ExitCode ?? 0;
+    if (status === "exited") return data.State?.ExitCode ?? 0;
+    // "removing" and "dead" are the daemon taking the container away: the
+    // ExitCode they carry is the removal's own SIGKILL (137), not the
+    // process's outcome. The 404 that follows would say the same thing.
+    if (status === "removing" || status === "dead") {
+      throw new DockerContainerDisappearedError(containerId);
     }
     await new Promise((r) => setTimeout(r, delayMs));
     delayMs = Math.min(delayMs * 2, maxDelayMs);
