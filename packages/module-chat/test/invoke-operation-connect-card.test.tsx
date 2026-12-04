@@ -10,12 +10,6 @@ import { describe, expect, it } from "bun:test";
 import { renderConnectCard } from "./connect-card-render.tsx";
 import { InvokeOperationBreakout, type ToolPartProps } from "../src/ui/tool-uis.tsx";
 
-/** The stamp the server puts on a call: `connect` for a connect operation, none for another. */
-const callKindFor = (operationId: string) =>
-  operationId.startsWith("initiateIntegration")
-    ? { kind: "connect", packageId: "@appstrate/gmail" }
-    : undefined;
-
 function breakout(operationId: string, offer: Record<string, string>): string {
   const props = {
     type: "tool-call",
@@ -25,7 +19,6 @@ function breakout(operationId: string, offer: Record<string, string>): string {
     argsText: "",
     result: { output: { ok: true }, connectOffers: [offer] },
     status: { type: "complete" },
-    providerMetadata: { appstrate: { callKind: callKindFor(operationId) } },
   } as unknown as ToolPartProps;
   return renderConnectCard(<InvokeOperationBreakout {...props} />);
 }
@@ -47,7 +40,7 @@ describe("InvokeOperationBreakout connect card", () => {
     expect(html).toContain("connect.start");
   });
 
-  it("reads the kind from the stamp: the same operation unstamped draws nothing", () => {
+  it("draws nothing for a connect kickoff naming no integration", () => {
     const props = {
       type: "tool-call",
       toolCallId: "call_1",

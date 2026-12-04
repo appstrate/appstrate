@@ -8,22 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Operators
 
-Upgrading applies drizzle `0126` to `0128`. **Upgrade floor: `v1.0.0-beta.74`.** A database must have run beta.74's data scripts before this release: `0126` stops the upgrade, naming the remedy, while `notifications` still holds a `package_shared` row (script `0059` not run). The boot guards of scripts `0058`, `0059` and `0060` are removed (beta.74 already refused to start until they had run).
+Upgrading applies drizzle `0126`. **Upgrade floor: `v1.0.0-beta.74`**, with its data scripts run. The boot guards of scripts `0058`, `0059` and `0060` are removed (beta.74 already refused to start until they had run).
 
 1. Drain the runs, stop the platform, take a `pg_dump` and verify it.
 2. Start the platform: the migrations apply at boot.
-3. After the release, while the platform runs, run the two display-only scripts: `0066-integration-tools-review-notice-name.sql` (`psql -f`), then `0067-chat-resume-metadata.ts --apply`. Until `0067` has run, old chat conversations lose their resume notices, connect cards, run lines and created-package links.
+3. After the release, while the platform runs, run the two display-only scripts: `0066-integration-tools-review-notice-name.sql` (`psql -f`), then `0067-chat-resume-metadata.ts --apply`. Until `0067` has run, an old chat conversation shows the resume sentinel as text instead of its resume notice.
 
-- Drizzle `0124` re-states `notifications_type_valid` `NOT VALID`, as `0117` and `0121` left it: a database that had not run script `0059` yet aborted the whole `0124` batch. `0126` validates it.
-- Drizzle `0127` rewrites the `client_id` of every row adopting a platform OAuth client from `''` to `NULL`, then re-states `ioc_system_xor_own`. It adds a shape CHECK on `space_packages.oauth_client_defaults` (an object of strings), `last_refresh_error` and `last_refresh_error_at` on `integration_oauth_clients`, `fulfilled_at` and `fulfilled_connection_id` on `connection_request_recipients`, and one unread `credential_needs_reconnection` notice per recipient and connection.
-- Drizzle `0128` adds `suspended_at` and `suspended_by` to `model_provider_credentials` (a connection already suspended gets its `updated_at` as the date), and `runs.model_connection_label`.
+- Drizzle `0126` rewrites the `client_id` of every row adopting a platform OAuth client from `''` to `NULL`, then re-states `ioc_system_xor_own`. It adds a shape CHECK on `space_packages.oauth_client_defaults` (an object of strings), `last_refresh_error` and `last_refresh_error_at` on `integration_oauth_clients`, `fulfilled_at` on `connection_request_recipients`, one unread `credential_needs_reconnection` notice per recipient and connection, `suspended_at` and `suspended_by` on `model_provider_credentials` (a connection already suspended gets its `updated_at` as the date), and `runs.model_connection_label`.
 - The `dompurify` root override is replaced by a dated accepted advisory: `monaco-editor` loads its own vendored copy and never sets `SAFE_FOR_TEMPLATES`.
 
 ### Upgrade and client changes
 
 - **BREAKING**: an OAuth client that adopts a platform client carries `client_id: null`; its display fingerprint (`sys_…`) moves to the new `client_id_fingerprint`, in the client DTOs and the client lists (`GET …/auths/{authKey}/clients`).
 - **BREAKING**: `oauth_client_not_registered` answers `409` (it answered `403`).
-- **BREAKING**: an `invalid_scope` or `unsupported_grant_type` answer of a token endpoint is the new credential-failure cause `oauth_request_misconfigured` (it was `oauth_client_rejected`, which now means `invalid_client` / `unauthorized_client` only). The model-token `502` carries the RFC 6749 code as `oauth_error`. An OAuth client shows the code of the last refresh it made fail as `last_refresh_error` / `last_refresh_error_at`, cleared by the next successful refresh.
+- **BREAKING**: an `invalid_scope` or `unsupported_grant_type` answer of a token endpoint is the new credential-failure cause `oauth_request_misconfigured` (it was `oauth_client_rejected`, which now means `invalid_client` / `unauthorized_client` only). An OAuth client shows the code of the last refresh it made fail as `last_refresh_error` / `last_refresh_error_at`, cleared by the next successful refresh.
 - **BREAKING**: the payload of an `integration_tools_review` notice names the integration `integration_name` (it was `display_name`). A `credential_needs_reconnection` payload gains `connection_id`, and the notice is read when the connection is reconnected.
 - **BREAKING**: `GET /api/me/invitations` returns each invitation's `id` and `expiresAt`, never its token. `POST /api/me/invitations/{id}/accept` is new and `POST /api/me/invitations/{token}/decline` becomes `POST /api/me/invitations/{id}/decline`, both authorized by the account's verified email. The emailed link keeps `/invite/{token}/accept`.
 - **BREAKING**: the `Appstrate-Space-Approved-Tools` header of an agent bundle export is an RFC 9651 List of inner lists, `("@scope/name" "tool"), …` (non-ASCII text as Display Strings).

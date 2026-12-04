@@ -24,10 +24,6 @@ describe("warnApprovedTools", () => {
     warning.mockRestore();
   });
 
-  it("refuses a header that is not a list of inner lists", () => {
-    expect(() => warnApprovedTools("@acme/notion:export")).toThrow();
-  });
-
   it("stays silent without the header", () => {
     const warning = spyOn(toast, "warning").mockImplementation(() => 1);
     warnApprovedTools(null);

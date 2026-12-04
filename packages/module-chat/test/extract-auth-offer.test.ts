@@ -23,7 +23,7 @@ describe("extractAuthOffers", () => {
     expect(
       extractAuthOffers({
         content: [],
-        connectOffers: [{ ...OFFER, state: "st", offered_at: "2026-12-01T10:00:00.000Z" }],
+        connectOffers: [{ ...OFFER, state: "st", offeredAt: "2026-12-01T10:00:00.000Z" }],
       }),
     ).toEqual([{ authUrl: OFFER.connect_url, state: "st", offeredAt: "2026-12-01T10:00:00.000Z" }]);
     // initiateIntegrationConnect returns { connect_url, expiresAt } — no state.

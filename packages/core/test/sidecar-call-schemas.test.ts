@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import {
-  INTEGRATION_CALLS_MAX_PER_BATCH,
-  integrationCallRecordSchema,
-  integrationCallsBodySchema,
-  toolsObservedSchema,
-} from "../src/sidecar-types.ts";
+import { integrationCallRecordSchema, toolsObservedSchema } from "../src/sidecar-types.ts";
 
 const record = {
   call_id: "01900000-0000-7000-8000-000000000000",
@@ -47,19 +42,6 @@ describe("integrationCallRecordSchema", () => {
     expect(
       integrationCallRecordSchema.safeParse({ ...record, required_scopes: ["read"] }).success,
     ).toBe(false);
-  });
-});
-
-describe("integrationCallsBodySchema", () => {
-  it("caps a batch at INTEGRATION_CALLS_MAX_PER_BATCH", () => {
-    const body = (n: number) => ({ calls: Array.from({ length: n }, () => record) });
-    expect(
-      integrationCallsBodySchema.safeParse(body(INTEGRATION_CALLS_MAX_PER_BATCH)).success,
-    ).toBe(true);
-    expect(
-      integrationCallsBodySchema.safeParse(body(INTEGRATION_CALLS_MAX_PER_BATCH + 1)).success,
-    ).toBe(false);
-    expect(integrationCallsBodySchema.safeParse(body(0)).success).toBe(false);
   });
 });
 

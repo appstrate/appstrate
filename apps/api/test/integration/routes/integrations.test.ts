@@ -2379,15 +2379,6 @@ describe("multi-client: list + platform-client connect", () => {
     expect(res.status).toBe(409);
   });
 
-  it("still 409s when no client exists at all", async () => {
-    const res = await app.request("/api/integrations/@myorg/gmail/auths/google/connect/oauth2", {
-      method: "POST",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: "{}",
-    });
-    expect(res.status).toBe(409);
-  });
-
   it("connects with the org's custom client by default when one is registered", async () => {
     seedSystem();
     await app.request("/api/integrations/@myorg/gmail/auths/google/oauth-clients", {

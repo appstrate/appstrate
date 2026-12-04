@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   modelConfigs,
@@ -331,24 +331,20 @@ async function listConfigConnections(
   executor: DbOrTx = db,
 ): Promise<ConfigConnection[]> {
   if (configIds.length === 0) return [];
-  return (
-    executor
-      .select({
-        id: modelProviderCredentials.id,
-        providerId: modelProviderCredentials.providerId,
-        ownerUserId: modelProviderCredentials.ownerUserId,
-        createdAt: modelProviderCredentials.createdAt,
-        suspended: modelProviderCredentials.suspended,
-        configId: modelConfigs.id,
-      })
-      .from(modelProviderCredentials)
-      .innerJoin(modelConfigs, eq(modelConfigs.id, modelProviderCredentials.configId))
-      .where(
-        and(eq(modelProviderCredentials.orgId, orgId), inArray(modelConfigs.id, [...configIds])),
-      )
-      // The serving order's own tie-break, so a read never depends on the heap order.
-      .orderBy(asc(modelProviderCredentials.createdAt), asc(modelProviderCredentials.id))
-  );
+  return executor
+    .select({
+      id: modelProviderCredentials.id,
+      providerId: modelProviderCredentials.providerId,
+      ownerUserId: modelProviderCredentials.ownerUserId,
+      createdAt: modelProviderCredentials.createdAt,
+      suspended: modelProviderCredentials.suspended,
+      configId: modelConfigs.id,
+    })
+    .from(modelProviderCredentials)
+    .innerJoin(modelConfigs, eq(modelConfigs.id, modelProviderCredentials.configId))
+    .where(
+      and(eq(modelProviderCredentials.orgId, orgId), inArray(modelConfigs.id, [...configIds])),
+    );
 }
 
 /** A model row with its configuration, as serving reads it. */

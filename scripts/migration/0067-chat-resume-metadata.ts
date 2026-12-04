@@ -2,37 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * 0067 — stored chat messages rewritten to the typed forms the chat reads now:
+ * 0067 — the resume turn of a stored chat conversation moves from a text sentinel to
+ * `metadata.appstrate.resume`:
  *
  *   set -a && . ./.env && set +a && \
  *     bun scripts/migration/0067-chat-resume-metadata.ts [--apply]
  *
- * (a) Resume turns. The message the chat appended once a connection landed carried a text sentinel
- * (U+2063 + `appstrate:integration-connected` + U+2063, then the integration as JSON, a U+2063, and the
- * instruction); the thread recognised it by `startsWith`. It is now the typed `metadata.appstrate.resume`
- * (`appstrateResumeSchema`, `@appstrate/core/chat-turn-metadata`) and the text is the instruction alone.
- * A user text part starting with the sentinel is cut down to its instruction and the decoded integration
- * (`packageId`, `name`, `icon`, each kept only when a non-empty string) is written to the message's
- * metadata; an unreadable integration leaves an empty resume (a bare notice, as before). An existing
- * `appstrate.resume` is kept.
- *
- * (b) Connect offers. A stored tool output's `connectOffers` entries spelled their domain timestamp
- * `offeredAt`; it is now `offered_at` (`connectOfferSchema`, `@appstrate/core/chat-contract`), while
- * `expiresAt` and `packageId` keep their carve-out 4b spelling. An offer of a connect operation
- * (`initiateIntegrationConnect` / `initiateIntegrationOAuth`) with no `packageId` takes the
- * `path_params.packageId` of its call's input, as the server stamps it today.
- *
- * (c) Call kinds. A tool part with no `callProviderMetadata.appstrate.callKind` gets the one the engine
- * stamps today from the tool's name and input (`connect`, `run_launch`, `run_and_wait`, `package_created`,
- * `package_imported`), so the thread, which no longer chooses by tool name, still draws old calls.
- *
- * Not a boot guard: not running it changes what an old conversation DISPLAYS, nothing else. The app may
- * keep running. Only `chat_messages.content` is written. `--apply` commits per page of 100 rows: each
- * page is selected FOR UPDATE, rewritten and committed in its own short transaction (`lock_timeout`
- * 5s), so locks are never held across pages. The rewrite is idempotent and keyset-resumable: an
- * interrupted run is simply re-run. The final "left" verification runs outside any write transaction
- * and exits 1 unless nothing is left. Targets `DATABASE_URL` or
- * `PGLITE_DATA_DIR`, exits 2 with neither (`lib/database-target.ts`).
+ * The message the chat appended once a connection landed started with U+2063 +
+ * `appstrate:integration-connected` + U+2063, then the integration as JSON, a U+2063 and the
+ * instruction. A user text part starting with the sentinel is cut down to its instruction, and the
+ * decoded integration (`packageId`, `name`, `icon`, each kept only when a non-empty string) is written
+ * to the message's `metadata.appstrate.resume` (an existing one is kept). Not a boot guard: without it
+ * an old resume turn is shown as a plain user message. Only `chat_messages.content` is written, per
+ * page of 100 rows in its own transaction; idempotent and resumable, a re-run finishes an interrupted
+ * one. Dry run by default; exits 1 when rows remain after `--apply`. Targets `DATABASE_URL` or
+ * `PGLITE_DATA_DIR`, exits 2 with neither.
  */
 
 import { parseArgs } from "node:util";
@@ -40,7 +24,6 @@ import { and, eq, gt, sql } from "drizzle-orm";
 import type { Db } from "@appstrate/db/client";
 import { chatMessages, type ChatMessageContent } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { scopedNameRegex } from "@appstrate/core/validation";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 
 /** The retired sentinel and its field separator (both U+2063). */
@@ -55,46 +38,7 @@ const isObject = (value: unknown): value is Json =>
 const nonEmpty = (value: unknown): string | undefined =>
   typeof value === "string" && value !== "" ? value : undefined;
 
-const isToolPart = (part: Json): boolean =>
-  part.type === "dynamic-tool" || (typeof part.type === "string" && part.type.startsWith("tool-"));
-
-const toolNameOf = (part: Json): string =>
-  part.type === "dynamic-tool"
-    ? String(part.toolName ?? "")
-    : String(part.type).slice("tool-".length);
-
-const CONNECT_OPERATIONS = new Set(["initiateIntegrationConnect", "initiateIntegrationOAuth"]);
-const RUN_LAUNCH_OPERATIONS = new Set(["runAgent", "runInline"]);
-const CREATE_OPERATIONS: Record<string, string> = {
-  createAgent: "agent",
-  createSkill: "skill",
-  createIntegrationPackage: "integration",
-};
-
-/** The integration a connect call acted on: its `path_params.packageId`, when it is a package id. */
-function connectPackageOf(input: unknown): string | undefined {
-  const id =
-    isObject(input) && isObject(input.path_params) ? input.path_params.packageId : undefined;
-  return typeof id === "string" && scopedNameRegex.test(id) ? id : undefined;
-}
-
-/** The kind the engine stamps on a call of `toolName` with `input` (`toolCallKindOf`, module-chat). */
-function callKindOf(toolName: string, input: unknown): Json | undefined {
-  if (toolName === "run_and_wait") return { kind: "run_and_wait" };
-  if (toolName === "import_package_file") return { kind: "package_imported" };
-  if (toolName !== "invoke_operation" || !isObject(input)) return undefined;
-  const operationId = input.operation_id;
-  if (typeof operationId !== "string") return undefined;
-  if (CONNECT_OPERATIONS.has(operationId)) {
-    const packageId = connectPackageOf(input);
-    return packageId ? { kind: "connect", packageId } : undefined;
-  }
-  if (RUN_LAUNCH_OPERATIONS.has(operationId)) return { kind: "run_launch" };
-  const packageType = CREATE_OPERATIONS[operationId];
-  return packageType ? { kind: "package_created", packageType } : undefined;
-}
-
-/** `text` as the resume it was and the instruction it carried; `null` when it is no resume text. */
+/** `text` as the resume it carried and its instruction; `null` when it is no resume text. */
 function decodeResumeText(text: string): { resume: Json; instruction: string } | null {
   if (!text.startsWith(MARKER)) return null;
   const rest = text.slice(MARKER.length);
@@ -116,113 +60,34 @@ function decodeResumeText(text: string): { resume: Json; instruction: string } |
   return { resume, instruction };
 }
 
-const RENAMES: readonly (readonly [string, string])[] = [["offeredAt", "offered_at"]];
-
-/** One stored offer with `offered_at`, stamped with `fallbackPackage` when it names no integration. */
-function rewriteOffer(offer: unknown, fallbackPackage: string | undefined): unknown {
-  if (!isObject(offer)) return offer;
-  const next: Json = {};
-  for (const [key, value] of Object.entries(offer)) {
-    const renamed = RENAMES.find(([old]) => old === key)?.[1];
-    if (renamed === undefined) next[key] = value;
-    else if (!(renamed in offer)) next[renamed] = value;
-  }
-  if (next.packageId === undefined && fallbackPackage !== undefined) {
-    next.packageId = fallbackPackage;
-  }
-  return next;
-}
-
-function rewriteOffersIn(holder: Json, fallbackPackage: string | undefined): Json {
-  const offers = holder.connectOffers;
-  if (!Array.isArray(offers)) return holder;
-  const next = offers.map((offer) => rewriteOffer(offer, fallbackPackage));
-  return JSON.stringify(next) === JSON.stringify(offers)
-    ? holder
-    : { ...holder, connectOffers: next };
-}
-
-export interface Rewritten {
-  content: ChatMessageContent;
-  resumes: number;
-  offers: number;
-  kinds: number;
-}
-
-/** One stored message with the three contracts brought to the current form. Pure, so it is tested without a database. */
-export function rewriteChatContent(content: ChatMessageContent): Rewritten {
-  let resumes = 0;
-  let offers = 0;
-  let kinds = 0;
+/** One stored message with its resume sentinel replaced; the same object when it holds none. Pure. */
+export function rewriteChatContent(content: ChatMessageContent): ChatMessageContent {
+  if (content.role !== "user" || !Array.isArray(content.parts)) return content;
   let metadata: unknown = content.metadata;
-  const rawParts: unknown = content.parts;
-  const parts = (Array.isArray(rawParts) ? rawParts : []).map((part: unknown) => {
-    if (!isObject(part)) return part;
-    if (part.type === "text" && content.role === "user" && typeof part.text === "string") {
-      const decoded = decodeResumeText(part.text);
-      if (!decoded) return part;
-      resumes += 1;
-      const root = isObject(metadata) ? metadata : {};
-      const appstrate = isObject(root.appstrate) ? root.appstrate : {};
-      if (appstrate.resume === undefined) {
-        metadata = { ...root, appstrate: { ...appstrate, resume: decoded.resume } };
-      }
-      return { ...part, text: decoded.instruction };
+  let changed = false;
+  const parts = content.parts.map((part: unknown) => {
+    if (!isObject(part) || part.type !== "text" || typeof part.text !== "string") return part;
+    const decoded = decodeResumeText(part.text);
+    if (!decoded) return part;
+    changed = true;
+    const root = isObject(metadata) ? metadata : {};
+    const appstrate = isObject(root.appstrate) ? root.appstrate : {};
+    if (appstrate.resume === undefined) {
+      metadata = { ...root, appstrate: { ...appstrate, resume: decoded.resume } };
     }
-    if (!isToolPart(part)) return part;
-    let next: Json = part;
-    const name = toolNameOf(part);
-
-    if (isObject(part.output)) {
-      const operationId = isObject(part.input) ? part.input.operation_id : undefined;
-      const fallback =
-        name === "invoke_operation" &&
-        typeof operationId === "string" &&
-        CONNECT_OPERATIONS.has(operationId)
-          ? connectPackageOf(part.input)
-          : undefined;
-      let output: Json = rewriteOffersIn(part.output, fallback);
-      if (isObject(output.output)) {
-        const inner = rewriteOffersIn(output.output, fallback);
-        if (inner !== output.output) output = { ...output, output: inner };
-      }
-      if (output !== part.output) {
-        offers += 1;
-        next = { ...next, output };
-      }
-    }
-
-    const meta = isObject(part.callProviderMetadata) ? part.callProviderMetadata : {};
-    const appstrate = isObject(meta.appstrate) ? meta.appstrate : {};
-    if (appstrate.callKind === undefined) {
-      const callKind = callKindOf(name, part.input);
-      if (callKind) {
-        kinds += 1;
-        next = {
-          ...next,
-          callProviderMetadata: { ...meta, appstrate: { ...appstrate, callKind } },
-        };
-      }
-    }
-    return next;
+    return { ...part, text: decoded.instruction };
   });
-  if (resumes === 0 && offers === 0 && kinds === 0) return { content, resumes, offers, kinds };
+  if (!changed) return content;
   return {
-    content: {
-      ...content,
-      parts,
-      ...(metadata === undefined ? {} : { metadata }),
-    } as ChatMessageContent,
-    resumes,
-    offers,
-    kinds,
-  };
+    ...content,
+    parts,
+    ...(metadata === undefined ? {} : { metadata }),
+  } as ChatMessageContent;
 }
 
-/** Narrows the scan to messages that can carry any form; the exact test is `rewriteChatContent`. */
-const CANDIDATE = sql`(${chatMessages.content}::text LIKE '%integration-connected%' OR ${chatMessages.content}::text LIKE '%connectOffers%' OR ${chatMessages.content}::text LIKE '%invoke_operation%' OR ${chatMessages.content}::text LIKE '%run_and_wait%' OR ${chatMessages.content}::text LIKE '%import_package_file%')`;
+const CANDIDATE = sql`${chatMessages.content}::text LIKE '%integration-connected%'`;
 
-type Counts = { scanned: number; resumes: number; offers: number; kinds: number; rows: number };
+type Counts = { scanned: number; rewritten: number };
 
 const PAGE_SIZE = 100;
 
@@ -245,22 +110,17 @@ async function scanPage(
   const rows = await (write ? page.for("update") : page);
   for (const row of rows) {
     counts.scanned++;
-    const { content, resumes, offers, kinds } = rewriteChatContent(row.content);
-    if (resumes === 0 && offers === 0 && kinds === 0) continue;
-    counts.rows++;
-    counts.resumes += resumes;
-    counts.offers += offers;
-    counts.kinds += kinds;
+    const content = rewriteChatContent(row.content);
+    if (content === row.content) continue;
+    counts.rewritten++;
     if (write) await write(row.seq, content);
   }
   return { size: rows.length, last: rows[rows.length - 1]?.seq };
 }
 
-const emptyCounts = (): Counts => ({ scanned: 0, resumes: 0, offers: 0, kinds: 0, rows: 0 });
-
 /** Read-only scan of every candidate page; writes nothing. */
 async function scanChatResumeMetadata(database: Pick<Db, "select">): Promise<Counts> {
-  const counts = emptyCounts();
+  const counts: Counts = { scanned: 0, rewritten: 0 };
   let after: number | undefined;
   for (;;) {
     const { size, last } = await scanPage(database, after, counts);
@@ -275,7 +135,7 @@ export async function pendingChatResumeMetadata(): Promise<Counts> {
 }
 
 const describe = (c: Counts) =>
-  `messages scanned: ${c.scanned}, resume turns rewritten: ${c.resumes}, tool parts with offers rewritten: ${c.offers}, call kinds stamped: ${c.kinds}, rows changed: ${c.rows}`;
+  `messages scanned: ${c.scanned}, resume turns rewritten: ${c.rewritten}`;
 
 export async function runChatResumeMetadata(options: {
   apply: boolean;
@@ -291,8 +151,8 @@ export async function runChatResumeMetadata(options: {
   }
 
   // One transaction per page: the FOR UPDATE locks last for that page only, and a failure mid-run
-  // leaves committed pages in the current form (the rewrite is idempotent, so a re-run resumes).
-  const done = emptyCounts();
+  // leaves committed pages rewritten (the rewrite is idempotent, so a re-run resumes).
+  const done: Counts = { scanned: 0, rewritten: 0 };
   let after: number | undefined;
   for (;;) {
     const { size, last } = await db.transaction(async (tx) => {
@@ -307,8 +167,8 @@ export async function runChatResumeMetadata(options: {
   }
   out(describe(done));
   const left = await scanChatResumeMetadata(db);
-  out(`left: ${left.rows}`);
-  if (left.rows !== 0) throw new Error("chat messages in the old form are left after --apply");
+  out(`left: ${left.rewritten}`);
+  if (left.rewritten !== 0) throw new Error("resume sentinels are left after --apply");
   out("0067: APPLIED — committed.");
 }
 

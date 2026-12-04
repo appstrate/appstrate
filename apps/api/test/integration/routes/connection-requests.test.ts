@@ -310,34 +310,13 @@ describe("connection requests", () => {
     await settle(operator);
     expect(await statusOf(operator.user.id)).toBe("fulfilled");
     expect(await statusOf(otherUser.user.id)).toBe("pending");
-    const [stored] = await db
-      .select()
-      .from(connectionRequestRecipients)
-      .where(eq(connectionRequestRecipients.userId, operator.user.id));
-    expect(stored?.fulfilledAt).not.toBeNull();
-    expect(stored?.fulfilledConnectionId).toBe(connection);
 
     // Deleting the connection keeps the answer on record.
     await db.delete(integrationConnections).where(eq(integrationConnections.id, connection));
-    const [kept] = await db
-      .select()
-      .from(connectionRequestRecipients)
-      .where(eq(connectionRequestRecipients.userId, operator.user.id));
-    expect(kept?.fulfilledAt).not.toBeNull();
-    expect(kept?.fulfilledConnectionId).toBeNull();
+    expect(await statusOf(operator.user.id)).toBe("fulfilled");
 
     // The set grows: the recipient is judged again.
-    await db.insert(integrationConnections).values({
-      integrationId: PACKAGE,
-      authKey: "google",
-      accountId: "acct-again",
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      userId: operator.user.id,
-      credentialsEncrypted: encryptCredentialEnvelope({ outputs: { x: "secret" } }),
-      scopesGranted: ["read", "write"],
-      label: "Encore",
-    });
+    await seedConnection(operator, ["read", "write"]);
     await db
       .update(integrationScopeSets)
       .set({ scopes: ["write", "admin"] })

@@ -35,7 +35,6 @@ const DEFAULT_FLUSH_INTERVAL_MS = 2_000;
 const QUEUED_BATCHES = 5;
 /** One POST attempt; the deadline of a drain already running when the attempt starts bounds it too. */
 const POST_TIMEOUT_MS = 3_000;
-/** Retries after the first attempt. */
 const POST_RETRIES = 2;
 const POST_BACKOFF = { baseMs: 200, capMs: 1_000 } as const;
 
@@ -45,7 +44,7 @@ export function createCallReporter(opts: {
   fetchFn?: typeof fetch;
   flushIntervalMs?: number;
   maxBatch?: number;
-  /** Retry pauses; tests inject zero. Defaults to the backoff of `postToPlatform`. */
+  /** Retry pauses; tests inject zero. */
   retryDelayMs?: (retry: number) => number;
   /** Overrides {@link CALL_JOURNAL_DRAIN_DEADLINE_MS}; tests only, to avoid waiting it out. */
   drainDeadlineMs?: number;

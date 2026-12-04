@@ -789,11 +789,9 @@ const USER_PART_COMPONENTS = {
 } satisfies React.ComponentProps<typeof MessagePrimitive.Parts>["components"];
 
 export function UserMessage() {
-  // The OAuth auto-resume turn (oauth-connect-card) is a real user message — it drives the model
-  // to continue — but its instruction is noise as a bubble. A message carrying the typed resume
-  // metadata renders a discreet "connected" line instead (persisted with the message, so it
-  // survives a reload). The selector returns the stored value itself (reference-stable); it is
-  // parsed in render.
+  // The OAuth auto-resume turn drives the model but is noise as a bubble: a message carrying the
+  // resume metadata renders a discreet "connected" line. The selector returns the stored value
+  // (reference-stable); it is parsed in render.
   const { t } = useChatHost();
   const rawResume = useAuiState((s) => rawResumeOfThreadMessage(s.message));
   const resume = React.useMemo(() => parseResume(rawResume), [rawResume]);

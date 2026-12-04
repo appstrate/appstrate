@@ -74,13 +74,10 @@ function inService(
  * service gets no place: nothing to order.
  */
 export function servingPlaces(
-  connections: readonly Pick<
-    ModelProviderCredentialInfo,
-    "id" | "owner_id" | "serving_rank" | "needs_reconnection" | "suspended"
-  >[],
+  connections: readonly Pick<ModelProviderCredentialInfo, "id" | "owner_id" | "serving_rank">[],
 ): Map<string, number> {
   const byOwner = new Map<string | null, { id: string; rank: number }[]>();
-  for (const connection of connections.filter(inService)) {
+  for (const connection of connections) {
     if (connection.serving_rank === null) continue;
     byOwner.set(connection.owner_id, [
       ...(byOwner.get(connection.owner_id) ?? []),

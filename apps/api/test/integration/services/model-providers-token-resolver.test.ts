@@ -745,7 +745,7 @@ describe("OAuth model providers — token-resolver hardening", () => {
 
         expect(await refusal(() => forceRefreshOAuthModelProviderToken(id))).toMatchObject({
           status: 502,
-          extensions: { cause, oauth_error: error },
+          extensions: { cause },
         });
         expect(await readFailureRow(id)).toEqual({
           refreshFailureCount: max - 1,

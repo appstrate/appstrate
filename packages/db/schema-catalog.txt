@@ -100,7 +100,6 @@ column connection_calls.run_id text
 column connection_calls.space_id text not null
 column connection_request_recipients.declined_at timestamp with time zone
 column connection_request_recipients.fulfilled_at timestamp with time zone
-column connection_request_recipients.fulfilled_connection_id uuid
 column connection_request_recipients.request_id uuid not null
 column connection_request_recipients.user_id text not null
 column connection_requests.auth_key text not null
@@ -823,7 +822,6 @@ constraint connection_calls connection_calls_no_connection_no_owner CHECK (((con
 constraint connection_calls connection_calls_one_context CHECK (((run_id IS NULL) OR (chat_session_id IS NULL)))
 constraint connection_calls connection_calls_owner_type_valid CHECK (((owner_type IS NULL) OR (owner_type = ANY (ARRAY['user'::text, 'end_user'::text]))))
 constraint connection_calls connection_calls_pkey PRIMARY KEY (id)
-constraint connection_request_recipients connection_request_recipients_fulfilled_connection_fk FOREIGN KEY (fulfilled_connection_id) REFERENCES integration_connections(id) ON DELETE SET NULL
 constraint connection_request_recipients connection_request_recipients_request_fk FOREIGN KEY (request_id) REFERENCES connection_requests(id) ON DELETE CASCADE
 constraint connection_request_recipients connection_request_recipients_request_id_user_id_pk PRIMARY KEY (request_id, user_id)
 constraint connection_request_recipients connection_request_recipients_user_id_user_id_fk FOREIGN KEY (user_id) REFERENCES "user"(id) ON DELETE CASCADE
@@ -1176,7 +1174,6 @@ index CREATE INDEX idx_connection_calls_chat_session_id ON public.connection_cal
 index CREATE INDEX idx_connection_calls_connection_id ON public.connection_calls USING btree (connection_id, id)
 index CREATE INDEX idx_connection_calls_run_id ON public.connection_calls USING btree (run_id, id) WHERE (run_id IS NOT NULL)
 index CREATE INDEX idx_connection_calls_space_id ON public.connection_calls USING btree (space_id, id)
-index CREATE INDEX idx_connection_request_recipients_connection ON public.connection_request_recipients USING btree (fulfilled_connection_id) WHERE (fulfilled_connection_id IS NOT NULL)
 index CREATE INDEX idx_connection_request_recipients_user ON public.connection_request_recipients USING btree (user_id)
 index CREATE INDEX idx_connection_requests_created_by ON public.connection_requests USING btree (created_by) WHERE (created_by IS NOT NULL)
 index CREATE INDEX idx_connection_requests_list ON public.connection_requests USING btree (org_id, space_id, package_id)

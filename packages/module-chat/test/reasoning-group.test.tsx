@@ -330,7 +330,6 @@ describe("the reasoning of an assistant turn", () => {
     const run = {
       type: "dynamic-tool",
       toolName: "run_and_wait",
-      callProviderMetadata: { appstrate: { callKind: { kind: "run_and_wait" } } },
       toolCallId: "call_run",
       state: "input-available",
       input: { kind: "agent", scope: "@acme", name: "digest" },
@@ -346,7 +345,6 @@ describe("the reasoning of an assistant turn", () => {
     const run = {
       type: "dynamic-tool",
       toolName: "run_and_wait",
-      callProviderMetadata: { appstrate: { callKind: { kind: "run_and_wait" } } },
       toolCallId: "call_run",
       state: "output-available",
       input: { kind: "agent", scope: "@acme", name: "digest" },

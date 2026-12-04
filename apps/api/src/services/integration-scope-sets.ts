@@ -146,8 +146,7 @@ export async function createScopeSet(
   assertScopesInAuthCatalog(auth, authKey, input.scopes);
 
   try {
-    // The cap counts rows that may not exist yet, which no row lock covers: writers of one auth
-    // take an advisory lock, so two concurrent creates cannot both count under it.
+    // No row lock covers a count: an advisory lock per auth keeps concurrent creates under the cap.
     return await db.transaction(async (tx) => {
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtext(${`scope-sets:${scope.orgId}:${packageId}:${authKey}`})::bigint)`,

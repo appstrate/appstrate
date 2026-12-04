@@ -18,24 +18,6 @@ import { runModelCredentialNeedsReconnectionMirror } from "../../../../../script
 const run = (apply: boolean, lines: string[] = []) =>
   runModelCredentialNeedsReconnectionMirror({ apply, out: (line) => lines.push(line) });
 
-/** Unflagged credentials whose blob still says flagged: exactly what the script mirrors. */
-const pending = async () => {
-  const rows = await db
-    .select({ blob: modelProviderCredentials.credentialsEncrypted })
-    .from(modelProviderCredentials)
-    .where(eq(modelProviderCredentials.needsReconnection, false));
-  let count = 0;
-  for (const { blob } of rows) {
-    try {
-      if (decryptCredentials<{ needsReconnection?: boolean }>(blob).needsReconnection === true)
-        count++;
-    } catch {
-      // Unreadable: the script lists it and leaves it alone.
-    }
-  }
-  return count;
-};
-
 const columnOf = async (id: string) =>
   (
     await db
@@ -95,10 +77,10 @@ describe("0058 — model credential needs_reconnection mirror", () => {
   });
 
   it("--apply flags only the drifted row, leaves an unreadable blob alone, and a second run finds nothing", async () => {
-    // The guard counts the drifted row alone: an unreadable blob never holds the boot.
-    expect(await pending()).toBe(1);
-    await run(true);
-    expect(await pending()).toBe(0);
+    const first: string[] = [];
+    await run(true, first);
+    expect(first).toContain("blob flagged, column not: 1");
+    expect(first).toContain("flagged: 1");
 
     expect(await columnOf(drifted)).toBe(true);
     expect(await columnOf(healthy)).toBe(false);

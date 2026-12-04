@@ -12,10 +12,9 @@ export const APPROVED_TOOLS_HEADER = "Appstrate-Space-Approved-Tools";
 
 /** Warns that the importing space must approve the tools this export relies on; silent without any. */
 export function warnApprovedTools(header: string | null | undefined): void {
-  const tools = parseStringListOfLists(header ?? "").map(
-    ([integrationId, tool]) => `${integrationId}:${tool}`,
-  );
+  const tools = parseStringListOfLists(header ?? "");
   if (tools.length > 0) {
-    toast.warning(i18n.t("common:export.approvedTools", { tools: tools.join(", ") }));
+    const list = tools.map(([integrationId, tool]) => `${integrationId}:${tool}`).join(", ");
+    toast.warning(i18n.t("common:export.approvedTools", { tools: list }));
   }
 }

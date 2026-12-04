@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { isAttachmentUri } from "./file-uri.ts";
 import { withByteCap } from "./safe-json.ts";
-import { userMessageAppstrateMetadataSchema } from "./chat-turn-metadata.ts";
+import { appstrateResumeSchema } from "./chat-turn-metadata.ts";
 
 export const AGENT_PROMPT_PART_TYPE = "data-agent-prompt";
 
@@ -34,13 +34,12 @@ function validateMessage(
 ) {
   if (submitted && message.id === undefined) issue(["id"], "The new message requires an id.");
   const metadata = (message as { metadata?: { appstrate?: unknown } | null }).metadata;
-  if (message.role === "user" && metadata?.appstrate !== undefined) {
-    if (!userMessageAppstrateMetadataSchema.safeParse(metadata.appstrate).success)
-      issue(
-        ["metadata", "appstrate"],
-        "A user message's appstrate metadata holds at most a resume: { resume: { packageId, name?, icon? } }.",
-      );
-  }
+  if (
+    message.role === "user" &&
+    metadata?.appstrate !== undefined &&
+    !z.strictObject({ resume: appstrateResumeSchema }).safeParse(metadata.appstrate).success
+  )
+    issue(["metadata", "appstrate"], "Invalid appstrate metadata on a user message.");
   let launches = 0;
   for (const [index, part] of message.parts.entries()) {
     if (part.type === "text" && typeof part.text !== "string")

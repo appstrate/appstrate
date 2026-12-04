@@ -321,9 +321,16 @@ describe("Model Provider Keys API", () => {
 
   describe("serving_rank", () => {
     it("ranks the connections that serve, in order, and gives none to a suspended one", async () => {
-      const first = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
-      const second = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
-      const third = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
+      // Distinct creation dates: a tie is broken by the random id.
+      const seed = (n: number) =>
+        seedOrgModelProviderKey({
+          orgId: ctx.orgId,
+          providerId: "openai",
+          createdAt: new Date(Date.UTC(2026, 0, n)),
+        });
+      const first = await seed(1);
+      const second = await seed(2);
+      const third = await seed(3);
       const list = async () => {
         const res = await app.request("/api/model-provider-credentials", {
           headers: authHeaders(ctx),
@@ -650,9 +657,8 @@ describe("Model Provider Keys API", () => {
             eq(auditEvents.resourceId, key.id),
           ),
         );
-      expect(audit?.before).toEqual({ suspended: false, suspendedAt: null, suspendedBy: null });
-      expect(audit?.after).toMatchObject({ suspended: true, suspendedBy: ctx.user.id });
-      expect(typeof (audit?.after as { suspendedAt: unknown }).suspendedAt).toBe("string");
+      expect(audit?.before).toEqual({ suspended: false });
+      expect(audit?.after).toEqual({ suspended: true });
 
       const resumed = await patch(false);
       expect(await resumed.json()).toMatchObject({

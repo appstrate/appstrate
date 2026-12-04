@@ -78,11 +78,9 @@ export function claimResume(card: ResumeClaim, now = Date.now()): boolean {
 }
 
 /**
- * The resume message the chat appends once a connection lands: the instruction the model reads,
- * and the typed `metadata.appstrate.resume` the thread reads to draw a discreet "connected" line
- * in place of a user bubble (and to tell an offer was taken). The metadata rides assistant-ui's
- * `custom` bag, which the send path lifts to the message's `appstrate` metadata
- * (`withAppstrateMetadata`, `resume-metadata.ts`); it persists with the message, so a reload agrees.
+ * The resume message appended once a connection lands: the instruction the model reads, and the
+ * typed `metadata.appstrate.resume` the thread draws as a "connected" line. It rides assistant-ui's
+ * `custom` bag, lifted on send by `withAppstrateMetadata`.
  */
 export function resumeMessage(resume: AppstrateResumeMetadata, instruction: string) {
   return {
@@ -91,17 +89,11 @@ export function resumeMessage(resume: AppstrateResumeMetadata, instruction: stri
   };
 }
 
-/** A thread message, as far as a resume turn is read off it. */
-interface ResumeCarrier {
-  role?: string;
-}
-
 /**
  * The raw resume a thread message carries, read off the AI SDK message behind it (assistant-ui
- * keeps only its own metadata shape). A reference-stable value, so a state selector returning it
- * does not churn.
+ * keeps only its own metadata shape). Reference-stable, for state selectors.
  */
-export function rawResumeOfThreadMessage(message: ResumeCarrier): unknown {
+export function rawResumeOfThreadMessage(message: unknown): unknown {
   return rawResumeOf(sourceMessage(message));
 }
 
@@ -112,7 +104,7 @@ export function rawResumeOfThreadMessage(message: ResumeCarrier): unknown {
  * offer of one more connection to an integration already connected must stay open.
  */
 export function offerTaken(
-  messages: readonly ResumeCarrier[],
+  messages: readonly unknown[],
   index: number,
   packageId: string | undefined,
 ): boolean {
@@ -125,13 +117,8 @@ export function offerTaken(
 /** A row of `GET /api/integrations/{packageId}/connections`, as far as an offer reads it. */
 export interface OfferConnection {
   createdAt: string;
-  /** A list of space ids on the caller's own rows only (the API's documented owner-only field). */
+  /** Carried by the caller's own rows only. */
   shared_space_ids?: unknown;
-}
-
-/** Whether the row is the caller's own: only its owner is given `shared_space_ids`. */
-function isOwnConnection(connection: OfferConnection): boolean {
-  return Array.isArray(connection.shared_space_ids);
 }
 
 /**
@@ -147,7 +134,8 @@ export function connectedSince(
   const since = offeredAt ? Date.parse(offeredAt) : NaN;
   if (!connections || !Number.isFinite(since)) return false;
   return connections.some(
-    (connection) => isOwnConnection(connection) && Date.parse(connection.createdAt) >= since,
+    (connection) =>
+      connection.shared_space_ids !== undefined && Date.parse(connection.createdAt) >= since,
   );
 }
 
@@ -158,7 +146,7 @@ export function extractAuthOffers(result: unknown): AuthOffer[] {
     ...(offer.state ? { state: offer.state } : {}),
     ...(offer.packageId ? { packageId: offer.packageId } : {}),
     ...(offer.expiresAt ? { expiresAt: offer.expiresAt } : {}),
-    ...(offer.offered_at ? { offeredAt: offer.offered_at } : {}),
+    ...(offer.offeredAt ? { offeredAt: offer.offeredAt } : {}),
   }));
 }
 

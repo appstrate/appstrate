@@ -13,6 +13,7 @@ import {
   readAppstrateToolPartMetadata,
   type AppstrateToolPartMetadata,
 } from "@appstrate/core/chat-turn-metadata";
+import { toolCallKindOf, type ToolCallKind } from "./call-kind.ts";
 import { outcomeSpaceOf } from "./conversation-scope.ts";
 
 /** A call's outcome stamp, parsed once when its result lands. */
@@ -28,11 +29,9 @@ export function callPartSpaceOf(part: {
   return outcomeSpaceOf(part.stored, part.providerMetadata);
 }
 
-/** What the server stamped the call as (`callKind`), read off its call-side metadata. */
-export function callKindOf(part: {
-  providerMetadata?: unknown;
-}): AppstrateToolPartMetadata["callKind"] {
-  return readAppstrateToolPartMetadata(part.providerMetadata)?.callKind;
+/** What a call is, computed from its tool name and arguments. */
+export function callKindOf(part: { toolName: string; args?: unknown }): ToolCallKind | undefined {
+  return toolCallKindOf(part.toolName, part.args);
 }
 
 /** The stored parts' `resultProviderMetadata` of the tool calls behind `message`, by call id. */

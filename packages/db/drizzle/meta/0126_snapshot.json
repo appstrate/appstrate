@@ -1,5 +1,5 @@
 {
-  "id": "dcf4b149-d441-4c89-93f5-e0d256ae0171",
+  "id": "a03fe39a-608e-4d49-abf9-79e0e75c538c",
   "prevId": "3830b2cd-0d7c-4639-b388-1ee0538af1fa",
   "version": "7",
   "dialect": "postgresql",
@@ -809,6 +809,18 @@
           "notNull": true,
           "default": false
         },
+        "suspended_at": {
+          "name": "suspended_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "suspended_by": {
+          "name": "suspended_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_by": {
           "name": "created_by",
           "type": "text",
@@ -904,6 +916,21 @@
           "method": "btree",
           "with": {}
         },
+        "idx_model_provider_credentials_suspended_by": {
+          "name": "idx_model_provider_credentials_suspended_by",
+          "columns": [
+            {
+              "expression": "suspended_by",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "idx_model_provider_credentials_config_id": {
           "name": "idx_model_provider_credentials_config_id",
           "columns": [
@@ -928,6 +955,15 @@
           "columnsFrom": ["org_id"],
           "columnsTo": ["id"],
           "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "model_provider_credentials_suspended_by_user_id_fk": {
+          "name": "model_provider_credentials_suspended_by_user_id_fk",
+          "tableFrom": "model_provider_credentials",
+          "tableTo": "user",
+          "columnsFrom": ["suspended_by"],
+          "columnsTo": ["id"],
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "model_provider_credentials_created_by_user_id_fk": {
@@ -965,6 +1001,10 @@
         "model_provider_credentials_needs_reconnection_cause_valid": {
           "name": "model_provider_credentials_needs_reconnection_cause_valid",
           "value": "needs_reconnection_cause IS NULL OR needs_reconnection_cause IN ('refresh_token_revoked', 'refresh_token_missing', 'refresh_failures_exhausted', 'unrefreshable', 'credentials_undecryptable')"
+        },
+        "model_provider_credentials_suspended_record": {
+          "name": "model_provider_credentials_suspended_record",
+          "value": "suspended = (suspended_at IS NOT NULL)"
         },
         "model_provider_credentials_needs_reconnection_record": {
           "name": "model_provider_credentials_needs_reconnection_record",
@@ -3614,7 +3654,12 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "space_packages_oauth_client_defaults_shape": {
+          "name": "space_packages_oauth_client_defaults_shape",
+          "value": "jsonb_typeof(\"space_packages\".\"oauth_client_defaults\") = 'object' AND NOT jsonb_path_exists(\"space_packages\".\"oauth_client_defaults\", '$.* ? (@.type() <> \"string\")')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.llm_usage": {
@@ -4706,6 +4751,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "model_connection_label": {
+          "name": "model_connection_label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "payer_user_id": {
           "name": "payer_user_id",
           "type": "text",
@@ -5688,6 +5739,34 @@
           "method": "btree",
           "with": {}
         },
+        "uq_notifications_credential_dead_unread": {
+          "name": "uq_notifications_credential_dead_unread",
+          "columns": [
+            {
+              "expression": "recipient_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "recipient_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "(\"payload\"->>'connection_id')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"notifications\".\"type\" = 'credential_needs_reconnection' AND \"notifications\".\"read_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "uq_notifications_connection_requested_unread": {
           "name": "uq_notifications_connection_requested_unread",
           "columns": [
@@ -6536,7 +6615,7 @@
           "name": "client_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "client_secret_encrypted": {
           "name": "client_secret_encrypted",
@@ -6573,6 +6652,18 @@
         "issuer": {
           "name": "issuer",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_refresh_error": {
+          "name": "last_refresh_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_refresh_error_at": {
+          "name": "last_refresh_error_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
@@ -6813,7 +6904,7 @@
         },
         "ioc_system_xor_own": {
           "name": "ioc_system_xor_own",
-          "value": "(\"integration_oauth_clients\".\"system_client_ref\" IS NULL AND \"integration_oauth_clients\".\"client_id\" <> '') OR (\"integration_oauth_clients\".\"system_client_ref\" IS NOT NULL AND \"integration_oauth_clients\".\"client_id\" = '' AND \"integration_oauth_clients\".\"client_secret_encrypted\" = '' AND \"integration_oauth_clients\".\"token_endpoint_auth_method\" IS NULL AND \"integration_oauth_clients\".\"redirect_uri\" IS NULL AND NOT \"integration_oauth_clients\".\"auto_provisioned\")"
+          "value": "(\"integration_oauth_clients\".\"system_client_ref\" IS NULL AND \"integration_oauth_clients\".\"client_id\" IS NOT NULL AND \"integration_oauth_clients\".\"client_id\" <> '') OR (\"integration_oauth_clients\".\"system_client_ref\" IS NOT NULL AND \"integration_oauth_clients\".\"client_id\" IS NULL AND \"integration_oauth_clients\".\"client_secret_encrypted\" = '' AND \"integration_oauth_clients\".\"token_endpoint_auth_method\" IS NULL AND \"integration_oauth_clients\".\"redirect_uri\" IS NULL AND NOT \"integration_oauth_clients\".\"auto_provisioned\")"
         },
         "ioc_issuer_is_auto": {
           "name": "ioc_issuer_is_auto",
@@ -7525,6 +7616,414 @@
           "columns": ["org_id", "package_id", "connection_id"]
         }
       },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.integration_scope_sets": {
+      "name": "integration_scope_sets",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "package_id": {
+          "name": "package_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "auth_key": {
+          "name": "auth_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scopes": {
+          "name": "scopes",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_integration_scope_sets_package": {
+          "name": "idx_integration_scope_sets_package",
+          "columns": [
+            {
+              "expression": "package_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_integration_scope_sets_created_by": {
+          "name": "idx_integration_scope_sets_created_by",
+          "columns": [
+            {
+              "expression": "created_by",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"integration_scope_sets\".\"created_by\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "integration_scope_sets_org_id_organizations_id_fk": {
+          "name": "integration_scope_sets_org_id_organizations_id_fk",
+          "tableFrom": "integration_scope_sets",
+          "tableTo": "organizations",
+          "columnsFrom": ["org_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "integration_scope_sets_package_id_packages_id_fk": {
+          "name": "integration_scope_sets_package_id_packages_id_fk",
+          "tableFrom": "integration_scope_sets",
+          "tableTo": "packages",
+          "columnsFrom": ["package_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "integration_scope_sets_created_by_user_id_fk": {
+          "name": "integration_scope_sets_created_by_user_id_fk",
+          "tableFrom": "integration_scope_sets",
+          "tableTo": "user",
+          "columnsFrom": ["created_by"],
+          "columnsTo": ["id"],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "uq_integration_scope_sets_name": {
+          "name": "uq_integration_scope_sets_name",
+          "nullsNotDistinct": false,
+          "columns": ["org_id", "package_id", "auth_key", "name"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.connection_request_recipients": {
+      "name": "connection_request_recipients",
+      "schema": "",
+      "columns": {
+        "request_id": {
+          "name": "request_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "declined_at": {
+          "name": "declined_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fulfilled_at": {
+          "name": "fulfilled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "idx_connection_request_recipients_user": {
+          "name": "idx_connection_request_recipients_user",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "connection_request_recipients_user_id_user_id_fk": {
+          "name": "connection_request_recipients_user_id_user_id_fk",
+          "tableFrom": "connection_request_recipients",
+          "tableTo": "user",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "connection_request_recipients_request_fk": {
+          "name": "connection_request_recipients_request_fk",
+          "tableFrom": "connection_request_recipients",
+          "tableTo": "connection_requests",
+          "columnsFrom": ["request_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "connection_request_recipients_request_id_user_id_pk": {
+          "name": "connection_request_recipients_request_id_user_id_pk",
+          "columns": ["request_id", "user_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.connection_requests": {
+      "name": "connection_requests",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "space_id": {
+          "name": "space_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "package_id": {
+          "name": "package_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "auth_key": {
+          "name": "auth_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_set_id": {
+          "name": "scope_set_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "message": {
+          "name": "message",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_connection_requests_list": {
+          "name": "idx_connection_requests_list",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "space_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "package_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_connection_requests_package": {
+          "name": "idx_connection_requests_package",
+          "columns": [
+            {
+              "expression": "package_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_connection_requests_scope_set": {
+          "name": "idx_connection_requests_scope_set",
+          "columns": [
+            {
+              "expression": "scope_set_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_connection_requests_created_by": {
+          "name": "idx_connection_requests_created_by",
+          "columns": [
+            {
+              "expression": "created_by",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"connection_requests\".\"created_by\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "connection_requests_org_id_organizations_id_fk": {
+          "name": "connection_requests_org_id_organizations_id_fk",
+          "tableFrom": "connection_requests",
+          "tableTo": "organizations",
+          "columnsFrom": ["org_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "connection_requests_package_id_packages_id_fk": {
+          "name": "connection_requests_package_id_packages_id_fk",
+          "tableFrom": "connection_requests",
+          "tableTo": "packages",
+          "columnsFrom": ["package_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "connection_requests_scope_set_id_integration_scope_sets_id_fk": {
+          "name": "connection_requests_scope_set_id_integration_scope_sets_id_fk",
+          "tableFrom": "connection_requests",
+          "tableTo": "integration_scope_sets",
+          "columnsFrom": ["scope_set_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "connection_requests_created_by_user_id_fk": {
+          "name": "connection_requests_created_by_user_id_fk",
+          "tableFrom": "connection_requests",
+          "tableTo": "user",
+          "columnsFrom": ["created_by"],
+          "columnsTo": ["id"],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "connection_requests_space_org_fk": {
+          "name": "connection_requests_space_org_fk",
+          "tableFrom": "connection_requests",
+          "tableTo": "spaces",
+          "columnsFrom": ["space_id", "org_id"],
+          "columnsTo": ["id", "org_id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -11331,408 +11830,6 @@
           "value": "restricted = false OR space_id IS NOT NULL"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.connection_request_recipients": {
-      "name": "connection_request_recipients",
-      "schema": "",
-      "columns": {
-        "request_id": {
-          "name": "request_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "declined_at": {
-          "name": "declined_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "idx_connection_request_recipients_user": {
-          "name": "idx_connection_request_recipients_user",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "connection_request_recipients_request_fk": {
-          "name": "connection_request_recipients_request_fk",
-          "tableFrom": "connection_request_recipients",
-          "tableTo": "connection_requests",
-          "columnsFrom": ["request_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "connection_request_recipients_user_id_user_id_fk": {
-          "name": "connection_request_recipients_user_id_user_id_fk",
-          "tableFrom": "connection_request_recipients",
-          "tableTo": "user",
-          "columnsFrom": ["user_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "connection_request_recipients_request_id_user_id_pk": {
-          "name": "connection_request_recipients_request_id_user_id_pk",
-          "columns": ["request_id", "user_id"]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.integration_scope_sets": {
-      "name": "integration_scope_sets",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "package_id": {
-          "name": "package_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "auth_key": {
-          "name": "auth_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "scopes": {
-          "name": "scopes",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "idx_integration_scope_sets_package": {
-          "name": "idx_integration_scope_sets_package",
-          "columns": [
-            {
-              "expression": "package_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_integration_scope_sets_created_by": {
-          "name": "idx_integration_scope_sets_created_by",
-          "columns": [
-            {
-              "expression": "created_by",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"integration_scope_sets\".\"created_by\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "integration_scope_sets_org_id_organizations_id_fk": {
-          "name": "integration_scope_sets_org_id_organizations_id_fk",
-          "tableFrom": "integration_scope_sets",
-          "tableTo": "organizations",
-          "columnsFrom": ["org_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "integration_scope_sets_package_id_packages_id_fk": {
-          "name": "integration_scope_sets_package_id_packages_id_fk",
-          "tableFrom": "integration_scope_sets",
-          "tableTo": "packages",
-          "columnsFrom": ["package_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "integration_scope_sets_created_by_user_id_fk": {
-          "name": "integration_scope_sets_created_by_user_id_fk",
-          "tableFrom": "integration_scope_sets",
-          "tableTo": "user",
-          "columnsFrom": ["created_by"],
-          "columnsTo": ["id"],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "uq_integration_scope_sets_name": {
-          "name": "uq_integration_scope_sets_name",
-          "nullsNotDistinct": false,
-          "columns": ["org_id", "package_id", "auth_key", "name"]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.connection_requests": {
-      "name": "connection_requests",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "space_id": {
-          "name": "space_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "package_id": {
-          "name": "package_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "auth_key": {
-          "name": "auth_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "scope_set_id": {
-          "name": "scope_set_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "message": {
-          "name": "message",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "idx_connection_requests_list": {
-          "name": "idx_connection_requests_list",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "space_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "package_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_connection_requests_package": {
-          "name": "idx_connection_requests_package",
-          "columns": [
-            {
-              "expression": "package_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_connection_requests_scope_set": {
-          "name": "idx_connection_requests_scope_set",
-          "columns": [
-            {
-              "expression": "scope_set_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_connection_requests_created_by": {
-          "name": "idx_connection_requests_created_by",
-          "columns": [
-            {
-              "expression": "created_by",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"connection_requests\".\"created_by\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "connection_requests_org_id_organizations_id_fk": {
-          "name": "connection_requests_org_id_organizations_id_fk",
-          "tableFrom": "connection_requests",
-          "tableTo": "organizations",
-          "columnsFrom": ["org_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "connection_requests_package_id_packages_id_fk": {
-          "name": "connection_requests_package_id_packages_id_fk",
-          "tableFrom": "connection_requests",
-          "tableTo": "packages",
-          "columnsFrom": ["package_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "connection_requests_scope_set_id_integration_scope_sets_id_fk": {
-          "name": "connection_requests_scope_set_id_integration_scope_sets_id_fk",
-          "tableFrom": "connection_requests",
-          "tableTo": "integration_scope_sets",
-          "columnsFrom": ["scope_set_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "connection_requests_created_by_user_id_fk": {
-          "name": "connection_requests_created_by_user_id_fk",
-          "tableFrom": "connection_requests",
-          "tableTo": "user",
-          "columnsFrom": ["created_by"],
-          "columnsTo": ["id"],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "connection_requests_space_org_fk": {
-          "name": "connection_requests_space_org_fk",
-          "tableFrom": "connection_requests",
-          "tableTo": "spaces",
-          "columnsFrom": ["space_id", "org_id"],
-          "columnsTo": ["id", "org_id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     }
   },

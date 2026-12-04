@@ -3,6 +3,7 @@
 import { db } from "@appstrate/db/client";
 import type { AssignableOrgRole } from "@appstrate/shared-types";
 import { ApiError, gone } from "../lib/errors.ts";
+import { getClientIpFromRequest } from "../lib/client-ip.ts";
 import { auditSpaceAssignments } from "../lib/space-role-assignment.ts";
 import { listedOrgPermissions } from "../lib/permissions.ts";
 import { getOrgById, getOrgMember, provisionMember } from "./organizations.ts";
@@ -18,7 +19,7 @@ import { markInvitationAccepted, type Invitation } from "./invitations.ts";
 export async function joinOrganizationWithInvitation(
   invitation: Invitation,
   userId: string,
-  request: { ip: string | null; userAgent: string | null },
+  request: Request,
 ) {
   const org = await getOrgById(invitation.orgId);
   if (!org) {
@@ -30,13 +31,8 @@ export async function joinOrganizationWithInvitation(
     });
   }
 
-  // Claim the single-use token and add the membership in ONE transaction so
-  // the two writes can never half-apply (user joined but invite still pending,
-  // or vice versa). The claim is conditional on `status = 'pending'`, so two
-  // concurrent accepts can't both succeed — the loser sees 0 rows claimed and
-  // is reported as already-accepted. `provisionMember` is idempotent (it
-  // swallows the unique violation and its personal-space upsert is a no-op on
-  // an existing one), so an existing membership keeps the claim valid.
+  // Claim (conditional on `status = 'pending'`) and membership share one transaction: a concurrent
+  // accept loses the claim; `provisionMember` is idempotent, so an existing member keeps it valid.
   const claimed = await db.transaction(async (tx) => {
     const current = await markInvitationAccepted(invitation.id, tx);
     if (!current) return null;
@@ -50,7 +46,7 @@ export async function joinOrganizationWithInvitation(
     const role = member?.role ?? invitedRole;
     const assignments = await applySpaceAssignments(tx, {
       orgId: current.orgId,
-      userId: userId,
+      userId,
       addedBy: current.invitedBy,
       assignments: current.spaceAssignments,
       onMissing: "skip",
@@ -63,24 +59,8 @@ export async function joinOrganizationWithInvitation(
     throw gone("invitation_accepted", "Invitation already accepted");
   }
 
-  // Acceptance attribution. The `org_invitations` row records only THAT it was
-  // accepted — its `accepted_by` / `accepted_at` columns were dropped in
-  // migration 0055 because nothing read them, on the stated grounds that "who
-  // accepted it and when is in the audit log". Nothing wrote that audit row,
-  // so the claim was false and dropping the columns lost the attribution
-  // outright; this is the write that makes it true. It joins the three
-  // sibling invitation mutations (`org.invitation_created` / `_cancelled` /
-  // `_role_updated` in `routes/organizations.ts`) under the same
-  // `resourceType`. Recorded only AFTER the claim is won, so a loser of the
-  // concurrent race never logs an acceptance it did not perform.
-  //
-  // `recordAudit`, not `recordAuditFromContext`: this route is mounted BEFORE
-  // the platform auth + org-context middleware (the invitee is not yet a
-  // member of the org they are joining), so the context carries neither
-  // `orgId` nor `user` — the wrapper would attribute this to `system` and then
-  // drop the row for want of an orgId. Both come from the values this handler
-  // already verified. The insert is best-effort inside `recordAudit`: the
-  // membership is committed either way.
+  // `recordAudit`, not the context wrapper: the invitee is no member yet, so the context has no org.
+  // Written after the claim is won, so a race loser never logs an acceptance.
   await recordAudit({
     orgId: invitation.orgId,
     actorType: "user",
@@ -93,12 +73,10 @@ export async function joinOrganizationWithInvitation(
       role: claimed.invitation.role,
       spaceAssignments: auditSpaceAssignments(claimed.assignments),
     },
-    ip: request.ip,
-    userAgent: request.userAgent,
+    ip: getClientIpFromRequest(request),
+    userAgent: request.headers.get("user-agent"),
   });
 
-  // Bare joined-org resource — same shape as the items in GET /api/orgs.
-  // The web accept page reads `id` to pin the org store.
   return {
     id: org.id,
     name: org.name,

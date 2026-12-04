@@ -281,15 +281,8 @@ export async function listPendingInvitationsForUser(userId: string) {
  * flips the status to `expired`: without it an expired-but-not-yet-swept
  * invitation was still acceptable.
  *
- * `status` is the whole write. The row used to also record `accepted_by` /
- * `accepted_at`, which nothing ever read back — see the `orgInvitations` table
- * doc; both columns were dropped in `0055`. Who accepted and when is in the
- * audit log, which outlives the invitation row: the `org.invitation_accepted`
- * event written by `routes/invitations.ts` right after this call wins its
- * claim, whose `actor_id` is the who and whose `created_at` is the when.
- * That write did not exist when the columns were dropped, so the substitute
- * was a claim and not a fact for one release; `test/integration/routes/
- * invitations.test.ts` now asserts it.
+ * `status` is the whole write; who accepted and when is the `org.invitation_accepted` audit row
+ * (`services/invitation-accept.ts`).
  */
 export async function markInvitationAccepted(invitationId: string, tx: DbOrTx = db) {
   const [claimed] = await tx
@@ -318,8 +311,8 @@ async function getInvitationById(invitationId: string) {
 
 /**
  * The usable invitation `invitationId` when the caller's account holds its address, verified: the
- * listing's rule (`listPendingInvitationsForUser`), since no link proves the mailbox here. An
- * unknown id is a 404, an invitation no longer pending a 410, another address a 403.
+ * listing's rule (`listPendingInvitationsForUser`), since no link proves the mailbox here.
+ * Unknown id: 404; no longer pending: 410; another address: 403.
  */
 export async function getInvitationForInvitee(
   invitationId: string,
@@ -354,12 +347,9 @@ export async function getInvitationForInvitee(
 }
 
 /**
- * The invitee turns a pending invitation down: `pending → declined`, a terminal state its inviter
- * sees in the organization's invitations. The rule is the listing's (`listPendingInvitationsForUser`):
- * the caller's account holds the invited address, verified, since no link proves the mailbox here.
- * An invitation no longer pending is refused by why, as accepting it is. The flip is one conditional
- * UPDATE, so a decline racing an accept, a cancel or another decline lets exactly one through; the
- * loser is answered from the row as it now stands.
+ * The invitee turns a pending invitation down: `pending → declined`, one conditional UPDATE, so a
+ * decline racing an accept, a cancel or another decline lets exactly one through; the loser is
+ * answered from the row as it now stands. Same door and rule as `getInvitationForInvitee`.
  */
 export async function declineInvitation(invitationId: string, userId: string): Promise<Invitation> {
   const invitation = await getInvitationForInvitee(invitationId, userId);

@@ -656,7 +656,7 @@ describe("integration refresh-failure escalation", () => {
       });
       token.setResponse({ error }, status);
 
-      expect(await refresh(connId)).toMatchObject({ status: "retry", cause, oauthError: error });
+      expect(await refresh(connId)).toMatchObject({ status: "retry", cause });
       const row = await readRow(connId);
       expect(row.refreshFailureCount).toBe(max - 1);
       expect(row.needsReconnection).toBe(false);

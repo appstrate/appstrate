@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The slice of HTTP Structured Field Values (RFC 9651) the platform writes into a header: a List
- * of Inner Lists of strings, e.g. `("@acme/notion" "export_all"), ("@acme/crm" "créer")`.
- *
- * A string is a Sf-String (`"…"`, `\` and `"` escaped) when it is printable ASCII, else a Display
- * String (`%"…"`, UTF-8 percent-encoded in lowercase hex, `%` and `"` encoded too). No parameters,
- * no other item type: the parser refuses what the serializer never writes.
+ * The slice of HTTP Structured Field Values (RFC 9651) written into a header: a List of Inner
+ * Lists of strings, e.g. `("@acme/notion" "export_all"), ("@acme/crm" "créer")`. A string is an
+ * sf-string (`"…"`) when printable ASCII, else a Display String (`%"…"`, lowercase percent-encoded
+ * UTF-8). No parameters, no other item type: the parser refuses what the serializer never writes.
  */
 
 const encoder = new TextEncoder();
@@ -63,14 +61,6 @@ function parseString(cur: Cursor): string {
     const char = cur.peek();
     if (char === undefined) cur.fail("unterminated string");
     cur.pos++;
-    if (char === '"') {
-      try {
-        flush();
-      } catch {
-        cur.fail("a display string must be valid UTF-8");
-      }
-      return out;
-    }
     const code = char.charCodeAt(0);
     if (code < 0x20 || code > 0x7e) cur.fail("a string holds printable ASCII only");
     if (display && char === "%") {
@@ -85,6 +75,7 @@ function parseString(cur: Cursor): string {
     } catch {
       cur.fail("a display string must be valid UTF-8");
     }
+    if (char === '"') return out;
     if (!display && char === "\\") {
       const escaped = cur.peek();
       if (escaped !== '"' && escaped !== "\\") cur.fail("only a quote or a backslash is escaped");

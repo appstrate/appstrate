@@ -11,9 +11,6 @@ import { Hono } from "hono";
 import { notFound } from "../lib/errors.ts";
 import { lucideIconSvg } from "../lib/lucide-icons.ts";
 
-/** Long, not immutable: a dependency bump may redraw an icon. */
-const CACHE_CONTROL = "public, max-age=604800";
-
 const FILE_PATTERN = /^([a-z0-9]+(?:-[a-z0-9]+)*)\.svg$/;
 
 export function createIconsRouter() {
@@ -25,9 +22,8 @@ export function createIconsRouter() {
     return new Response(svg, {
       headers: {
         "Content-Type": "image/svg+xml",
-        "Cache-Control": CACHE_CONTROL,
+        "Cache-Control": "public, max-age=604800",
         "X-Content-Type-Options": "nosniff",
-        // A file opened as a document runs nothing and loads nothing.
         "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
       },
     });

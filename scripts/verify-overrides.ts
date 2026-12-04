@@ -6,10 +6,7 @@
  * for that package: an override replaces the version for the WHOLE tree, so a stale one
  * silently runs workspaces below their declared floor. The override's floor (`4.6.5` for
  * `^4.6.5` / `~4.6.5`) must satisfy each range.
- *
- * The emergency-fork forms of docs/architecture/SUPPLY_CHAIN.md §4 are accepted: `npm:<name>@<version>`
- * is checked on the version after the last `@`; `github:` and `file:` carry no semver floor, so they
- * are accepted and skipped.
+ * `npm:<name>@<version>` is checked on its version; `github:` and `file:` have no floor and are skipped.
  */
 
 import { readFileSync } from "node:fs";
@@ -36,22 +33,6 @@ export function overrideFloor(value: string): string | null {
   return FLOOR_RE.exec(value.trim())?.[1] ?? null;
 }
 
-/** `github:` / `file:` overrides replace a package by an artifact that has no semver floor. */
-function isUnversionedSource(value: string): boolean {
-  return /^(github|file):/i.test(value.trim());
-}
-
-/**
- * The version an `npm:<name>@<version>` alias resolves to, checked like a plain override.
- * `undefined` when `value` is not an alias; `null` when it is one without a floorable version.
- */
-function aliasFloor(value: string): string | null | undefined {
-  const trimmed = value.trim();
-  if (!trimmed.startsWith("npm:")) return undefined;
-  const at = trimmed.lastIndexOf("@");
-  return at > "npm:".length ? overrideFloor(trimmed.slice(at + 1)) : null;
-}
-
 /** Every violation of `overrides` against the declared ranges of `manifests`. Pure. */
 export function checkOverrides(
   overrides: Record<string, string>,
@@ -59,9 +40,8 @@ export function checkOverrides(
 ): string[] {
   const problems: string[] = [];
   for (const [name, value] of Object.entries(overrides)) {
-    if (isUnversionedSource(value)) continue;
-    const alias = aliasFloor(value);
-    const floor = alias === undefined ? overrideFloor(value) : alias;
+    if (/^(github|file):/i.test(value.trim())) continue;
+    const floor = overrideFloor(value.trim().replace(/^npm:.*@/, ""));
     if (floor === null) {
       problems.push(
         `overrides.${name} = \`${value}\` — unrecognised form; use \`x.y.z\`, \`^x.y.z\`, \`~x.y.z\`, ` +

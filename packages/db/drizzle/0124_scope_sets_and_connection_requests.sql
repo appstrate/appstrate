@@ -1,14 +1,3 @@
--- Scope sets and connection requests (#2506), plus one notification kind, `connection_requested`
--- (the CHECK re-stated, plus one unread notice per request).
---
--- The kind CHECK is re-stated `NOT VALID`, as `0117` and `0121` left it: on a database where
--- `scripts/migration/0059-personal-space-audience.ts` has not run yet, `package_shared` rows still
--- sit in `notifications` and must not abort the batch. `0126` validates it.
---
--- LOCK AND COST. Drizzle runs this file in ONE transaction. The new tables are empty. On
--- `notifications`, the CHECK swap takes ACCESS EXCLUSIVE until the batch commits but scans nothing
--- (`NOT VALID`); the partial unique index takes SHARE and reads the whole table once, so its cost
--- scales with the notification count (one row per notice, no retention).
 CREATE TABLE "integration_scope_sets" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"org_id" uuid NOT NULL,
@@ -61,4 +50,4 @@ CREATE INDEX "idx_connection_requests_package" ON "connection_requests" USING bt
 CREATE INDEX "idx_connection_requests_scope_set" ON "connection_requests" USING btree ("scope_set_id");--> statement-breakpoint
 CREATE INDEX "idx_connection_requests_created_by" ON "connection_requests" USING btree ("created_by") WHERE "connection_requests"."created_by" IS NOT NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX "uq_notifications_connection_requested_unread" ON "notifications" USING btree ("recipient_type","recipient_id",("payload"->>'request_id')) WHERE "notifications"."type" = 'connection_requested' AND "notifications"."read_at" IS NULL;--> statement-breakpoint
-ALTER TABLE "notifications" ADD CONSTRAINT "notifications_type_valid" CHECK (type IN ('run_failed', 'agent_message', 'credential_needs_reconnection', 'integration_tools_review', 'connection_scopes_requested', 'connection_requested')) NOT VALID;
+ALTER TABLE "notifications" ADD CONSTRAINT "notifications_type_valid" CHECK (type IN ('run_failed', 'agent_message', 'credential_needs_reconnection', 'integration_tools_review', 'connection_scopes_requested', 'connection_requested'));

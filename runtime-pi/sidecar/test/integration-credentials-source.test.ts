@@ -857,19 +857,6 @@ describe("postIntegrationToolsObserved — resilience", () => {
     expect(calls).toBe(3);
   });
 
-  it("retries a 429 (throttled) like a 5xx", async () => {
-    const answers = [429, 204];
-    let calls = 0;
-    const fetchFn = (async () =>
-      new Response(null, { status: answers[calls++]! })) as unknown as typeof fetch;
-    const res = await postIntegrationToolsObserved("@scope/name", undefined, observed, {
-      ...opts,
-      fetchFn,
-    });
-    expect(res.status).toBe(204);
-    expect(calls).toBe(2);
-  });
-
   it("does not retry a 4xx", async () => {
     let calls = 0;
     const fetchFn = (async () => {

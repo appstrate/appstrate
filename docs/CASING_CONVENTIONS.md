@@ -362,13 +362,11 @@ Reason: SIEM queries (Datadog, Splunk) need stable field names.
 
 #### Carve-out 4o — Chat message metadata (`appstrate.turn`, `appstrate.resume`, tool-part `appstrate`)
 
-**File**: `packages/core/src/chat-turn-metadata.ts` (`AppstrateTurnMetadata`, `AppstrateToolPartMetadata`, `appstrateResumeSchema`). Three Appstrate-owned entries ride the AI SDK's metadata and are persisted inside the stored message (`chat_messages.content`, an AI SDK `UIMessage`), a TS contract shared by the engine and the chat UI rather than a REST body; both are **camelCase**:
+**File**: `packages/core/src/chat-turn-metadata.ts` (`AppstrateTurnMetadata`, `AppstrateToolPartMetadata`, `appstrateResumeSchema`). Three Appstrate-owned entries ride the AI SDK's metadata and are persisted inside the stored message (`chat_messages.content`, an AI SDK `UIMessage`), a TS contract shared by the engine and the chat UI rather than a REST body; all are **camelCase**:
 
 - `metadata.appstrate.turn` (`AppstrateTurnMetadata`): `finishReason`, `errorCategory`, `stepCount`, `modelId`, `modelLabel`, …
 - `metadata.appstrate.resume` on a USER message (`appstrateResumeSchema`): `packageId`, `name`, `icon` — the integration whose connection the message resumes the conversation after. The server accepts nothing else under a user message's `appstrate` metadata.
-- `providerMetadata.appstrate` on a tool part (`callProviderMetadata` / `resultProviderMetadata`, `AppstrateToolPartMetadata`): `lookup`, `spaceId`, `callKind` (a discriminated union on `kind`, with `packageId` / `packageType`), `presentation`, `durationMs`, `actedSpaceIds`. The nested `presentation` is the MCP wire object (`toolPresentationSchema`, `@appstrate/core/mcp-presentation`), snake_case, carried as is.
-
-The stored connect offers of a tool output (`connectOffers`, `connectOfferSchema` in `@appstrate/core/chat-contract`) are NOT part of this carve-out: their entries are snake_case (`connect_url`, `state`, `offered_at`) except the 4b names `expiresAt` and `packageId`; only the envelope key `connectOffers` beside `content` keeps its spelling.
+- `providerMetadata.appstrate` on a tool part (`callProviderMetadata` / `resultProviderMetadata`, `AppstrateToolPartMetadata`): `lookup`, `spaceId`, `presentation`, `durationMs`, `actedSpaceIds`. The nested `presentation` is the MCP wire object (`toolPresentationSchema`, `@appstrate/core/mcp-presentation`), snake_case, carried as is.
 
 #### Carve-out 4p — Agent tool arguments (`api_call` / `api_upload`)
 

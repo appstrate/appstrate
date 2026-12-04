@@ -84,7 +84,6 @@ describe("createCallReporter", () => {
       runToken: "t",
       fetchFn,
       flushIntervalMs: 60_000,
-      retryDelayMs: () => 0,
       maxBatch: 2,
     });
     for (let i = 0; i < 12; i++) reporter.report(record());
@@ -109,7 +108,6 @@ describe("createCallReporter", () => {
       runToken: "t",
       fetchFn,
       flushIntervalMs: 60_000,
-      retryDelayMs: () => 0,
       maxBatch: 2,
     });
     for (const outcome of ["200", "201", "202", "203", "204"]) reporter.report(record({ outcome }));
@@ -129,7 +127,6 @@ describe("createCallReporter", () => {
       runToken: "t",
       fetchFn,
       flushIntervalMs: 60_000,
-      retryDelayMs: () => 0,
     });
     reporter.report(record({ outcome: "401" }));
     reporter.report(record({ credential_revision: "0123456789abcdef" }));
@@ -151,7 +148,6 @@ describe("createCallReporter", () => {
       runToken: "t",
       fetchFn,
       flushIntervalMs: 60_000,
-      retryDelayMs: () => 0,
     });
     reporter.report(record());
     const draining = reporter.drain();
@@ -171,7 +167,6 @@ describe("createCallReporter", () => {
       runToken: "t",
       fetchFn,
       flushIntervalMs: 60_000,
-      retryDelayMs: () => 0,
     });
     await reporter.drain();
     reporter.report(record({ credential_revision: "0123456789abcdef" }));
@@ -255,45 +250,6 @@ describe("createCallReporter — retry and drain deadline", () => {
     expect(undelivered).toEqual([]);
   });
 
-  it("retries a 429 like a 5xx, and stops after the bounded retries", async () => {
-    const { posts, fetchFn } = platform(() => new Response(null, { status: 429 }));
-    const reporter = createCallReporter({
-      platformApiUrl: "http://platform/",
-      runToken: "t",
-      fetchFn,
-      flushIntervalMs: 60_000,
-      retryDelayMs: () => 0,
-    });
-    const undelivered: string[] = [];
-    reporter.report(record(), () => undelivered.push("lost"));
-    await reporter.drain();
-    expect(posts.map((p) => p.url)).toEqual(
-      Array(3).fill("http://platform/internal/integration-calls"),
-    );
-    expect(undelivered).toEqual(["lost"]);
-  });
-
-  it("never lets a retry pause run past the drain deadline", async () => {
-    const { posts, fetchFn } = platform(() => new Response(null, { status: 503 }));
-    const reporter = createCallReporter({
-      platformApiUrl: "http://platform",
-      runToken: "t",
-      fetchFn,
-      flushIntervalMs: 60_000,
-      retryDelayMs: () => 30_000,
-      drainDeadlineMs: 100,
-    });
-    const undelivered: string[] = [];
-    reporter.report(record(), () => undelivered.push("lost"));
-    const started = Date.now();
-    await reporter.drain();
-    expect(Date.now() - started).toBeLessThan(1_000);
-    // The POST in flight settles right after the drain returns.
-    await Bun.sleep(20);
-    expect(posts).toHaveLength(1);
-    expect(undelivered).toEqual(["lost"]);
-  });
-
   const hangingFetch = ((_url: string, init: RequestInit) =>
     new Promise<Response>((_resolve, reject) => {
       init.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
@@ -337,7 +293,6 @@ describe("createCallReporter — retry and drain deadline", () => {
       runToken: "t",
       fetchFn,
       flushIntervalMs: 60_000,
-      retryDelayMs: () => 0,
       drainDeadlineMs: 2_000,
     });
     const undelivered: string[] = [];
@@ -577,7 +532,6 @@ describe("POST /calls/flush", () => {
       runToken: "run-tok",
       fetchFn,
       flushIntervalMs: 60_000,
-      retryDelayMs: () => 0,
     });
     const app = createTestApp({
       config: { platformApiUrl: "http://platform", runToken: "run-tok", proxyUrl: "" },

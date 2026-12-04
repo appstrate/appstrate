@@ -17,12 +17,8 @@ interface IconData {
 const ICONS: Readonly<Record<string, IconData>> = lucide.icons;
 const ALIASES: Readonly<Record<string, { parent: string }>> = lucide.aliases;
 
-const svgs = new Map<string, string>();
-
 /** The SVG file of a Lucide icon (or alias) by name; `undefined` for a name the set lacks. */
 export function lucideIconSvg(name: string): string | undefined {
-  const cached = svgs.get(name);
-  if (cached !== undefined) return cached;
   const icon = Object.hasOwn(ICONS, name)
     ? ICONS[name]
     : Object.hasOwn(ALIASES, name)
@@ -31,7 +27,5 @@ export function lucideIconSvg(name: string): string | undefined {
   if (!icon) return undefined;
   const width = icon.width ?? lucide.width;
   const height = icon.height ?? lucide.height;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${icon.body}</svg>`;
-  svgs.set(name, svg);
-  return svg;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${icon.body}</svg>`;
 }

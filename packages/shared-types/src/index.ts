@@ -229,8 +229,7 @@ export type EnrichedRun = RunWireDto & {
   schedule_name: string | null;
   /**
    * Name of the model connection the run was launched on (`modelCredentialId`), as it read at
-   * launch; `null` for a built-in or aliased model, an unserved one, and a run launched before
-   * the label was recorded.
+   * launch; `null` for a built-in or aliased model, and an unserved one.
    */
   model_connection_label: string | null;
   /** Connections resolved for this run, for the "connexions utilisées" panel. Null when the agent declares no integrations. */

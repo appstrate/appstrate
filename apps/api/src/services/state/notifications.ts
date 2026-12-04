@@ -164,10 +164,8 @@ export async function insertUserNotifications<
 /**
  * Tell a connection's owner about it: `credential_needs_reconnection` (it died; one announcement per
  * flip, no `runId`; model-provider credentials write no row here, who receives it is undecided
- * #1310) or `connection_scopes_requested` (a server asked for scopes it does not hold). Both are
- * held to one unread notice per (recipient, connection) by a partial unique index
- * (`uq_notifications_credential_dead_unread`, `uq_notifications_scopes_requested_unread`); the
- * conflict-free insert absorbs the repeat.
+ * #1310) or `connection_scopes_requested` (a server asked for scopes it does not hold). A partial unique
+ * index holds each to one unread notice per (recipient, connection); a repeat is absorbed.
  */
 export async function createConnectionNotice<
   K extends "credential_needs_reconnection" | "connection_scopes_requested",
@@ -215,10 +213,7 @@ export async function settleScopeRequestNotices(
     );
 }
 
-/**
- * Read the unread `credential_needs_reconnection` notice of a connection once it is reconnected:
- * the death it announced is over, so the bell stops asking for the reconnection.
- */
+/** Read the unread `credential_needs_reconnection` notice of a connection once it is reconnected. */
 export async function settleReconnectionNotices(
   executor: DbOrTx,
   orgId: string,

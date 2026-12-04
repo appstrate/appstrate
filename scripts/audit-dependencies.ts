@@ -161,16 +161,8 @@ export interface AcceptedAdvisory {
  * (6.1.4 → 6.1.7), `protobufjs` (7.5.4 → 7.6.6, also clearing the new critical
  * 1244633), `ws` (8.20.0 → 8.22.2), `body-parser`, `systeminformation` and the
  * 6.x/7.x `undici` copies were moved to patched releases inside their consumers'
- * ranges by editing those `bun.lock` entries in place; `dompurify`, pinned
- * exactly to a vulnerable 3.4.15 by `monaco-editor` (latest 0.57.0), is lifted
- * to 3.4.17 by a root `overrides` entry. The `braces` entry was deleted: its
+ * ranges by editing those `bun.lock` entries in place. The `braces` entry was deleted: its
  * advisory no longer matches the installed 3.0.3.
- *
- * Re-measured 2026-12-04: `dompurify` 1251537 (high, <3.5.0) hit the 3.4.17 that
- * `monaco-editor` 0.58.0, still the latest, pins exactly. The root override was
- * dropped for a dated `ACCEPTED_ADVISORIES` entry: monaco's ESM build loads its
- * own vendored copy (`esm/vs/base/browser/dompurify/dompurify.js`, 3.4.17) and
- * never sets `SAFE_FOR_TEMPLATES`, the option the advisory concerns.
  *
  * The rest are pinned by transitive semver ranges — an exact pin in one case
  * (`js-yaml` below) — and forcing them with root `overrides` is a separate
@@ -260,9 +252,7 @@ const ACCEPTED_ADVISORIES: AcceptedAdvisory[] = [
     reason:
       "SAFE_FOR_TEMPLATES bypass in dompurify < 3.5.0, pinned EXACTLY at 3.4.17 by " +
       "monaco-editor 0.58.0 (still the latest). Monaco's ESM build loads its own vendored copy, " +
-      "not the npm package, and its sanitizer never sets SAFE_FOR_TEMPLATES; no source file of " +
-      "this repo imports dompurify. A root override would only silence the audit, not change " +
-      "shipped code.",
+      "not the npm package, and never sets SAFE_FOR_TEMPLATES; nothing in this repo imports dompurify.",
     expires: "2027-03-04",
   },
 ];

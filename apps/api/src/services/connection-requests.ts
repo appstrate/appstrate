@@ -2,9 +2,8 @@
 
 /**
  * Connection requests: a space governor asks members to connect an integration auth, with a scope
- * set as the expected permissions. A recipient's answer is stored on their row: `declined_at`, or
- * `fulfilled_at` plus the covering connection ({@link settleRecipients}); {@link recipientStatus}
- * reads it.
+ * set as the expected permissions. A recipient's answer is stored on their row: `declined_at` or
+ * `fulfilled_at` ({@link settleFulfilledRequestNotices}); {@link recipientStatus} reads it.
  */
 
 import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
@@ -81,10 +80,8 @@ export function missingScopesOfRequest(input: {
 }
 
 /**
- * The id of the connection that covers a request, when one does: a healthy connection (of the
- * recipient, of the request's integration and auth, reachable in its space) holding the auth's
- * `required_scopes` and the set's scopes the catalog still lists. With no manifest to judge them
- * against (the integration is no longer usable here) nothing covers.
+ * The id of the healthy connection (of the recipient, the request's integration and auth) that
+ * holds the scopes the request expects; `null` when none does, or with no manifest to judge by.
  */
 export function coveringConnectionId(input: {
   manifest: IntegrationManifest | null;
@@ -111,10 +108,8 @@ export function coveringConnectionId(input: {
 }
 
 /**
- * The one rule of a recipient's state, for every reader: `fulfilled` once `fulfilledAt` is stored
- * (connecting after a decline answers the request, so it wins over `declinedAt`); else `declined`
- * when `declinedAt` is set; else `unavailable` when they can no longer connect in the space (no
- * longer a holder of `integrations:connect`); else `pending`.
+ * A recipient's state: `fulfilled` once `fulfilledAt` is stored (it wins over a decline); else
+ * `declined`; else `unavailable` when they no longer hold `integrations:connect`; else `pending`.
  */
 export function recipientStatus(input: {
   fulfilledAt: Date | null;
@@ -136,7 +131,6 @@ interface ViewFilter {
   packageId?: string;
   ids?: readonly string[];
   scopeSetId?: string;
-  authKey?: string;
   /** Only the requests this user still has to answer (neither declined nor fulfilled), and only their own recipient row. */
   pendingForUserId?: string;
   /** Only the requests with a recipient who has neither declined nor fulfilled. */
@@ -148,10 +142,7 @@ async function manifestOrNull(scope: SpaceScope, packageId: string) {
   return read.ok ? read.manifest : null;
 }
 
-/**
- * Requests of the space with their recipients' state: two reads for the page, plus one manifest
- * load per distinct integration it holds.
- */
+/** Requests of the space with their recipients' state. */
 async function loadViews(
   scope: SpaceScope,
   filter: ViewFilter,
@@ -184,7 +175,6 @@ async function loadViews(
         filter.scopeSetId === undefined
           ? undefined
           : eq(connectionRequests.scopeSetId, filter.scopeSetId),
-        filter.authKey === undefined ? undefined : eq(connectionRequests.authKey, filter.authKey),
         filter.pendingForUserId === undefined && !filter.hasPendingRecipient
           ? undefined
           : exists(
@@ -396,7 +386,7 @@ export async function createConnectionRequest(
   });
 
   // A recipient who already holds a covering connection has answered.
-  await settleRecipients({ orgId, requestIds: [requestId] });
+  await settleFulfilledRequestNotices({ orgId, requestIds: [requestId] });
   const {
     views: [view],
   } = await loadViews(scope, { ids: [requestId] }, { limit: 1, offset: 0 });
@@ -449,7 +439,7 @@ async function notifyPendingRecipients(scope: SpaceScope, view: RequestView): Pr
  * judged again, and those who no longer cover theirs are asked again, in every space holding one.
  */
 export async function renotifyScopeSetRequests(orgId: string, scopeSetId: string): Promise<void> {
-  await settleRecipients({ orgId, scopeSetId, reevaluate: true });
+  await settleFulfilledRequestNotices({ orgId, scopeSetId, reevaluate: true });
   const spaces = await db
     .selectDistinct({ spaceId: connectionRequests.spaceId })
     .from(connectionRequests)
@@ -481,11 +471,9 @@ interface SettleFilter {
 
 /**
  * Store who covers what: each matching recipient without an answer whose connection covers the
- * request gets `fulfilled_at` and that connection, and its notice is read. A recipient holding
- * only a connection that covers less keeps asking. Declined recipients are judged too (connecting
- * after a decline answers the request).
+ * request gets `fulfilled_at` and its notice read, declined recipients included.
  */
-async function settleRecipients(filter: SettleFilter): Promise<void> {
+export async function settleFulfilledRequestNotices(filter: SettleFilter): Promise<void> {
   const { orgId } = filter;
   const rows = await db
     .select({
@@ -582,7 +570,7 @@ async function settleRecipients(filter: SettleFilter): Promise<void> {
     if (connectionId !== null && row.fulfilledAt === null) {
       const written = await db
         .update(connectionRequestRecipients)
-        .set({ fulfilledAt: new Date(), fulfilledConnectionId: connectionId })
+        .set({ fulfilledAt: new Date() })
         .where(and(target, isNull(connectionRequestRecipients.fulfilledAt)))
         .returning({ userId: connectionRequestRecipients.userId });
       if (written.length > 0)
@@ -590,24 +578,10 @@ async function settleRecipients(filter: SettleFilter): Promise<void> {
     } else if (connectionId === null && row.fulfilledAt !== null && filter.reevaluate) {
       await db
         .update(connectionRequestRecipients)
-        .set({ fulfilledAt: null, fulfilledConnectionId: null })
+        .set({ fulfilledAt: null })
         .where(and(target, isNotNull(connectionRequestRecipients.fulfilledAt)));
     }
   }
-}
-
-/**
- * A member connected an integration auth: the requests that connection covers are stored as
- * fulfilled for them, and their notices read. A request it leaves uncovered (fewer scopes than the
- * set asks for) keeps asking.
- */
-export async function settleFulfilledRequestNotices(params: {
-  orgId: string;
-  userId: string;
-  packageId: string;
-  authKey: string;
-}): Promise<void> {
-  await settleRecipients(params);
 }
 
 function requestFilter(scope: SpaceScope, requestId: string): SQL {

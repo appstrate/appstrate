@@ -543,9 +543,9 @@ describe("servingPlaces", () => {
 
   it("gives no place to a suspended or dead connection", () => {
     const places = servingPlaces([
-      key("a", { suspended: true, serving_rank: null }),
+      key("a", { serving_rank: null }),
       key("b", { serving_rank: 1 }),
-      key("c", { needs_reconnection: true, serving_rank: null }),
+      key("c", { serving_rank: null }),
       key("d", { serving_rank: 2 }),
     ]);
     expect([...places]).toEqual([
@@ -555,18 +555,13 @@ describe("servingPlaces", () => {
   });
 
   it("numbers nothing where a single connection is in service", () => {
-    expect(servingPlaces([key("a"), key("b", { suspended: true, serving_rank: null })]).size).toBe(
-      0,
-    );
+    expect(servingPlaces([key("a"), key("b", { serving_rank: null })]).size).toBe(0);
   });
 
   it("orders each member's own connections apart", () => {
-    const of = (id: string, owner: string) => key(id, { owner_type: "user", owner_id: owner });
-    const places = servingPlaces([
-      { ...of("a1", "u1"), serving_rank: 1 },
-      { ...of("b1", "u2"), serving_rank: 1 },
-      { ...of("a2", "u1"), serving_rank: 2 },
-    ]);
+    const of = (id: string, owner: string, rank: number) =>
+      key(id, { owner_type: "user", owner_id: owner, serving_rank: rank });
+    const places = servingPlaces([of("a1", "u1", 1), of("b1", "u2", 1), of("a2", "u1", 2)]);
     expect([...places]).toEqual([
       ["a1", 1],
       ["a2", 2],

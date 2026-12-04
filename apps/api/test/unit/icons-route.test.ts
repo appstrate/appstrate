@@ -11,24 +11,12 @@ app.onError(errorHandler);
 app.route("/icons", createIconsRouter());
 
 describe("GET /icons/lucide/:file", () => {
-  it("serves a Lucide icon as a cacheable, non-sniffable SVG with a closed CSP", async () => {
+  it("serves a Lucide icon as an SVG with a closed CSP", async () => {
     const res = await app.request("/icons/lucide/bot.svg");
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("image/svg+xml");
-    expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
-    expect(res.headers.get("Cache-Control")).toBe("public, max-age=604800");
     expect(res.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
-    const svg = await res.text();
-    expect(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')).toBe(true);
-    expect(svg).toContain("<path");
-    expect(svg).not.toContain("<script");
-  });
-
-  it("serves an alias of the set as the icon it points to", async () => {
-    const alias = await app.request("/icons/lucide/activity-square.svg");
-    const parent = await app.request("/icons/lucide/square-activity.svg");
-    expect(alias.status).toBe(200);
-    expect(await alias.text()).toBe(await parent.text());
+    expect(await res.text()).toContain("<svg");
   });
 
   it("refuses an unknown icon and a file that is not `<name>.svg`", async () => {

@@ -45,17 +45,11 @@ function needsReconnection(credentialId: string, cause: CredentialFailureCause):
 }
 
 /** 502: not refreshed now, the credential stays usable. `err.message` never holds the IdP body. */
-function notRefreshed(
-  credentialId: string,
-  cause: CredentialFailureCause,
-  err: Error,
-  /** The token endpoint's RFC 6749 §5.2 `error` code, when the failure rests on one. */
-  oauthError?: string,
-): ApiError {
+function notRefreshed(credentialId: string, cause: CredentialFailureCause, err: Error): ApiError {
   return badGateway(
     `OAuth credential ${credentialId} was not refreshed: ` +
       `${CREDENTIAL_FAILURE_SENTENCES[cause]} (${err.message})`,
-    { cause, ...(oauthError !== undefined ? { oauth_error: oauthError } : {}) },
+    { cause },
   );
 }
 
@@ -81,7 +75,7 @@ async function loadCredentialState(
   if (!loaded) {
     throw notFound(`OAuth model provider credential not found: ${credentialId}`);
   }
-  // An unreadable blob was flipped by the load (a missing key has already thrown the 503).
+  // The load flipped the row.
   if (!loaded.blob) {
     throw needsReconnection(credentialId, "credentials_undecryptable");
   }
@@ -266,7 +260,6 @@ async function doRefresh(credentialId: string, expectedOrgId?: string): Promise<
           credentialId,
           err.kind === "client_rejected" ? "oauth_client_rejected" : "oauth_request_misconfigured",
           err,
-          err.oauthError,
         );
       case "transient": {
         // The streak flags the credential only once its token expired past the grace window.

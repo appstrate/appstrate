@@ -1291,7 +1291,7 @@ Rollback: `0100` is one-way at boot — an older build inserts `space_packages` 
 
 ## Detail — Personal spaces take the org offer only (script `0059`, drizzle `0117`)
 
-**Boot refusal removed (#2562).** The release after v1.0.0-beta.74 no longer checks for `0059`: it requires that the script has run (upgrade floor, #1787). A database below v1.0.0-beta.72 upgrades to a release between beta.72 and beta.74 first, runs `0059` there, then upgrades. Drizzle `0126` validates `notifications_type_valid` and stops the batch with that remedy if `package_shared` rows remain.
+**Boot refusal removed (#2562).** The release after v1.0.0-beta.74 no longer checks for `0059`: it requires that the script has run (upgrade floor, #1787). A database below v1.0.0-beta.72 upgrades to a release between beta.72 and beta.74 first, runs `0059` there, then upgrades.
 
 **Not a runbook.** A personal space runs what its owner creates, what the organization offers
 (`org_package_offers`, either mode) and what the deployment runs by default; a share no longer
@@ -1718,7 +1718,7 @@ Rollback: restore the `pg_dump`; merged models are deleted.
 | 0064 | not yet             | connections pinned to a `SYSTEM_INTEGRATIONS` client id flagged `needs_reconnection` (cause `unrefreshable`): a platform client is used through the row that adopts it, so that id names no client any more (#2505) — **run after drizzle `0122` and BEFORE the app starts**: the release refuses to boot while one is unflagged; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                              | each connection printed with its integration and the platform client id, in one transaction rolled back on a dry run; a second `--apply` writes nothing. Count them on a replica before the release and record the number here                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 0065 | not yet             | every OAuth client default made explicit: flagged space clients and the old oldest-client fallbacks become choices in `space_packages.oauth_client_defaults` (a space where the integration is not placed gets none, counted), an org tier with manual clients and none flagged flags its oldest, space flags are cleared — **run after drizzle `0125` and BEFORE the app starts**: the release refuses to boot while one is pending; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                          | every choice, org flag and unwritten choice printed, in one transaction rolled back on a dry run; a second `--apply` writes nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | 0066 | not yet             | the `display_name` key of an `integration_tools_review` notice's payload renamed `integration_name`, the key the other integration notices use (#2562) — **display only, not a boot guard**: run AFTER the release; until it has run, such a notice shows the integration's package id; `.sql`, idempotent                                                                                                                                                                                                                                                                                                                                                                                   |
-| 0067 | not yet             | stored chat messages brought to the typed chat contracts (#2562): the resume sentinel of a user message becomes `metadata.appstrate.resume`, stored `connectOffers` spell `offered_at` and get `packageId` stamped server-side, and old tool parts get their `callKind` stamp — **display only, not a boot guard**: until it has run, an old conversation loses its resume notice, its connect cards, run lines and created-package links; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                     |
+| 0067 | not yet             | stored chat messages brought to the typed resume (#2562): the resume sentinel of a user message becomes `metadata.appstrate.resume` — **display only, not a boot guard**: until it has run, an old conversation shows the sentinel text instead of its resume notice; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                          |
 
 ## Detail — `default_scopes` becomes `required_scopes` (script `0063`)
 
@@ -1837,19 +1837,14 @@ on a restored dump to measure it. Run after the release:
 
 Rollback: none needed; the previous release reads `display_name` and would show the package id.
 
-## Detail — Chat messages brought to the typed chat contracts (script `0067`)
+## Detail — Chat resume turns brought to the typed resume (script `0067`)
 
-**Display only; not a boot guard.** Three stored shapes of a chat message changed and the readers
-keep no compatibility read. (a) A connect card resumed the conversation with a user message whose
-text started with a sentinel (`U+2063appstrate:integration-connected…`) followed by JSON; the
+**Display only; not a boot guard.** A connect card resumed the conversation with a user message
+whose text started with a sentinel (`U+2063appstrate:integration-connected…`) followed by JSON; the
 resume is now `metadata.appstrate.resume` (`appstrateResumeSchema`, `@appstrate/core/chat-turn-metadata`)
-and the text is the instruction alone. (b) A stored connect offer (`connectOffers` of a tool
-result) spells its domain timestamp `offered_at` (it was `offeredAt`), `expiresAt` and `packageId`
-keeping their carve-out 4b spelling (`connectOfferSchema`), and `packageId` is stamped by the server
-from the call instead of read from the arguments the model wrote. (c) A tool part is drawn by its `callProviderMetadata.appstrate.callKind`
-stamp (connect, run launch, run and wait, package created or imported), never by its tool name.
-Until `0067` has run, an old conversation loses its resume notice, its connect cards, its run lines
-and its created-package links; nothing is refused, nothing is lost, the app may keep running.
+and the text is the instruction alone. The reader keeps no compatibility read: until `0067` has run,
+an old conversation shows the sentinel text instead of its resume notice. Nothing is refused, the
+app may keep running.
 
 `0067` rewrites `chat_messages.content` only. Dry run by default (counts printed, nothing
 written); `--apply` commits per page of 100 rows, each page selected `FOR UPDATE` and committed in

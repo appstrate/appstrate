@@ -207,9 +207,8 @@ export function InvokeOperationBreakout(props: ToolPartProps) {
   const call = callKindOf(props);
   const phase = deriveToolPhase(props);
 
-  // Mounted from the kickoff's input being complete (before the result carries the connect url),
-  // so the connect card does not appear mid-stream. A kickoff that settles without an offer (a
-  // failure included: its step's cross says so, the panel says why) leaves no card.
+  // Mounted once the kickoff's input names its integration (before the result carries the url).
+  // A kickoff that settles without an offer (a failure included) leaves no card.
   if (call?.kind === "connect") {
     // One connect card: each connect route mints a single link.
     const offer = extractAuthOffers(result)[0];
@@ -220,7 +219,6 @@ export function InvokeOperationBreakout(props: ToolPartProps) {
         spaceId={callPartSpaceOf(props)}
         authUrl={offer?.authUrl}
         state={offer?.state}
-        // The integration the server stamped on the call, and on the offer it minted.
         packageId={offer?.packageId ?? call.packageId}
         toolCallId={props.toolCallId}
         expiresAt={offer?.expiresAt}

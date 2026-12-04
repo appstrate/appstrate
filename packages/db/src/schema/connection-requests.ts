@@ -2,14 +2,13 @@
 
 /**
  * Connection requests: a space governor asks members to connect an integration auth, with a scope
- * set as the expected permissions. A recipient's answer is stored: `declined_at`, or `fulfilled_at`
- * with the connection that covered the request (`services/connection-requests.ts`).
+ * set as the expected permissions. A recipient's answer is stored: `declined_at` or `fulfilled_at`
+ * (`services/connection-requests.ts`).
  */
 
 import { pgTable, text, uuid, timestamp, index, foreignKey, primaryKey } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { user } from "./auth.ts";
-import { integrationConnections } from "./integrations.ts";
 import { organizations } from "./organizations.ts";
 import { spaces } from "./spaces.ts";
 import { packages } from "./packages.ts";
@@ -64,8 +63,6 @@ export const connectionRequestRecipients = pgTable(
     declinedAt: timestamp("declined_at", { withTimezone: true }),
     // Set when one of the recipient's connections covered the request, even after a decline.
     fulfilledAt: timestamp("fulfilled_at", { withTimezone: true }),
-    // The covering connection; null once it is deleted (`fulfilledAt` stays).
-    fulfilledConnectionId: uuid("fulfilled_connection_id"),
   },
   (table) => [
     primaryKey({ columns: [table.requestId, table.userId] }),
@@ -75,16 +72,7 @@ export const connectionRequestRecipients = pgTable(
       columns: [table.requestId],
       foreignColumns: [connectionRequests.id],
     }).onDelete("cascade"),
-    foreignKey({
-      name: "connection_request_recipients_fulfilled_connection_fk",
-      columns: [table.fulfilledConnectionId],
-      foreignColumns: [integrationConnections.id],
-    }).onDelete("set null"),
     // The recipient's own requests, and the FK cascade on user delete.
     index("idx_connection_request_recipients_user").on(table.userId),
-    // FK SET NULL on connection delete.
-    index("idx_connection_request_recipients_connection")
-      .on(table.fulfilledConnectionId)
-      .where(sql`${table.fulfilledConnectionId} IS NOT NULL`),
   ],
 );

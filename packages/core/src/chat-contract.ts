@@ -258,15 +258,19 @@ export type InjectedSkill = InjectedSkills["skills"][string];
 /** `authExtra` key of the turn's MCP bearer carrying {@link InjectedSkills}. */
 export const INJECTED_SKILLS_AUTH_EXTRA = "injectedSkills";
 
-const optionalText = z.string().optional().catch(undefined);
+/** A connect link the chat offers as a card, as it is STORED in a tool output's `connectOffers`. */
+export const connectOfferFieldsSchema = z.object({
+  /** The headless OAuth2 start pairs its link with a correlation `state`. */
+  state: z.string().optional(),
+  /** RFC 3339. */
+  expiresAt: z.string().optional(),
+  /** Integration the link connects (`@scope/name`), stamped by the server. */
+  packageId: z.string().optional(),
+  /** RFC 3339, when the chat offered the link (server clock). */
+  offeredAt: z.string().optional(),
+});
 
-/**
- * A connect link the chat offers as a card, as it is STORED in a tool output's `connectOffers`
- * (snake_case, except `expiresAt` and `packageId`, which keep their carve-out 4b spelling, the one
- * the platform's own wire uses). `connect_url` is validated at capture time:
- * an absolute http(s) href. Every other field is optional and dropped when malformed.
- */
-export const connectOfferSchema = z.object({
+export const connectOfferSchema = connectOfferFieldsSchema.extend({
   /** Absolute http(s) URL, normalized. */
   connect_url: z.string().transform((value, ctx) => {
     const href = normalizeHttpUrl(value);
@@ -276,32 +280,6 @@ export const connectOfferSchema = z.object({
     }
     return href;
   }),
-  /** The headless OAuth2 start pairs its link with a correlation `state`. */
-  state: optionalText,
-  /** RFC 3339. */
-  expiresAt: optionalText,
-  /**
-   * Integration the link connects (`@scope/name`), stamped by the server: from the run-kickoff 409
-   * item that carries the link, or from the connect operation's own path parameter.
-   */
-  packageId: optionalText,
-  /** RFC 3339, when the chat offered the link (server clock). */
-  offered_at: optionalText,
 });
 
-export type ConnectOffer = {
-  connect_url: string;
-  state?: string;
-  expiresAt?: string;
-  packageId?: string;
-  offered_at?: string;
-};
-
-/** The offer a stored value holds, with only its defined fields; `null` when it is not one. */
-export function parseConnectOffer(value: unknown): ConnectOffer | null {
-  const parsed = connectOfferSchema.safeParse(value);
-  if (!parsed.success) return null;
-  return Object.fromEntries(
-    Object.entries(parsed.data).filter(([, v]) => v !== undefined),
-  ) as ConnectOffer;
-}
+export type ConnectOffer = z.infer<typeof connectOfferSchema>;

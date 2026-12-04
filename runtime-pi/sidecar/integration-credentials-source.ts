@@ -695,9 +695,8 @@ export function capObservedTools<T>(
 
 /** Budget of a whole tools-observed report, every attempt and pause included: boot waits for it. */
 const TOOLS_OBSERVED_TIMEOUT_MS = 10_000;
-/** Retries after the first attempt: the route is idempotent, so a transport error, 5xx or 429 is retried. */
+/** The route is idempotent, so a failed attempt is retried. */
 const TOOLS_OBSERVED_RETRIES = 2;
-/** Backoff of a retry (`computeBackoffDelayMs`: 500 ms, then 1 s, capped). */
 const TOOLS_OBSERVED_BACKOFF = { baseMs: 500, capMs: 2_000 } as const;
 
 /**
@@ -714,7 +713,7 @@ export function postIntegrationToolsObserved(
     platformApiUrl: string;
     runToken: string;
     fetchFn?: typeof fetch;
-    /** Retry pauses; tests inject a zero delay. Defaults to `computeBackoffDelayMs`. */
+    /** Retry pauses; tests inject zero. */
     retryDelayMs?: (attempt: number) => number;
   },
 ): Promise<Response> {

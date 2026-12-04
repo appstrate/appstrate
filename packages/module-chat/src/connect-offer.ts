@@ -21,7 +21,11 @@
  */
 
 import { normalizeHttpUrl } from "@appstrate/core/url";
-import { parseConnectOffer, type ConnectOffer } from "@appstrate/core/chat-contract";
+import {
+  connectOfferFieldsSchema,
+  connectOfferSchema,
+  type ConnectOffer,
+} from "@appstrate/core/chat-contract";
 import { scopedNameRegex } from "@appstrate/core/validation";
 
 export type { ConnectOffer };
@@ -103,19 +107,10 @@ function under(untrusted: Untrusted, key: string): Untrusted {
 
 const reached = (paths: readonly Path[]) => paths.some((path) => path.length === 0);
 
-/**
- * The optional offer fields of a wire payload, read under the platform's own spelling
- * (`expiresAt` / `packageId`: casing carve-out 4b, as stored) and validated by the stored schema.
- */
+/** The optional offer fields of a wire payload (`expiresAt` / `packageId`: casing carve-out 4b). */
 function pickOfferFields(obj: Record<string, unknown>): Omit<ConnectOffer, "connect_url"> {
-  const { connect_url: _url, ...fields } =
-    parseConnectOffer({
-      connect_url: "https://offer.invalid/",
-      state: obj.state,
-      expiresAt: obj.expiresAt,
-      packageId: obj.packageId,
-    }) ?? {};
-  return fields;
+  const parsed = connectOfferFieldsSchema.safeParse(obj);
+  return parsed.success ? parsed.data : {};
 }
 
 /** A tool result's `connectOffers`, each dated `at`; anything else is passed on as it is. */
@@ -123,7 +118,7 @@ export function datedConnectOffers(offers: unknown, at: Date): unknown {
   if (!Array.isArray(offers)) return offers;
   const offeredAt = at.toISOString();
   return offers.map((offer: unknown) =>
-    offer !== null && typeof offer === "object" ? { ...offer, offered_at: offeredAt } : offer,
+    offer !== null && typeof offer === "object" ? { ...offer, offeredAt } : offer,
   );
 }
 
@@ -251,11 +246,7 @@ export function isConnectOperation(operationId: unknown): operationId is string 
   return typeof operationId === "string" && CONNECT_OPERATIONS.has(operationId);
 }
 
-/**
- * The integration a connect operation acts on: its `packageId` path parameter, which the platform
- * resolves the route with. Read here, on the server, so the offer carries it and no client reads
- * it off arguments the model wrote.
- */
+/** The integration a connect operation acts on: its `packageId` path parameter. */
 export function connectPackageIdOf(args: unknown): string | undefined {
   const params = (args as { path_params?: { packageId?: unknown } } | null | undefined)
     ?.path_params;
@@ -359,14 +350,8 @@ export function readConnectOffers(result: unknown): ConnectOffer[] {
 
 function asConnectOffers(value: unknown): ConnectOffer[] {
   if (!Array.isArray(value)) return [];
-  const out: ConnectOffer[] = [];
-  for (const item of value) {
-    const offer = asConnectOffer(item);
-    if (offer) out.push(offer);
-  }
-  return out;
-}
-
-function asConnectOffer(value: unknown): ConnectOffer | null {
-  return parseConnectOffer(value);
+  return value.flatMap((item) => {
+    const parsed = connectOfferSchema.safeParse(item);
+    return parsed.success ? [parsed.data] : [];
+  });
 }

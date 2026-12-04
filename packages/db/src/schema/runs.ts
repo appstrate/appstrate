@@ -327,11 +327,7 @@ export const runs = pgTable(
     modelCredentialId: uuid("model_credential_id").references(() => modelProviderCredentials.id, {
       onDelete: "set null",
     }),
-    /**
-     * The label of that connection as it read at launch, stamped with `model_credential_id` (and
-     * null with it, for an alias): a rename or a deletion later does not rewrite what served the
-     * run. NULL = not recorded, including every run launched before the column existed.
-     */
+    /** The connection's label as it read at launch, stamped with `model_credential_id`; NULL = not recorded. */
     modelConnectionLabel: text("model_connection_label"),
     /**
      * The member whose own credential pays this run's inference: set iff

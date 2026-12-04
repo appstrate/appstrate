@@ -189,7 +189,6 @@ import {
 } from "./integration-service.ts";
 import { assertSpaceInScope } from "./spaces.ts";
 import { updateSpacePackage } from "./space-packages.ts";
-import { parseOauthClientDefaults } from "../lib/oauth-client-defaults.ts";
 import { recordAudit, trackAudit } from "./audit.ts";
 
 // ─────────────────────────────────────────────
@@ -1208,7 +1207,9 @@ async function readSpaceChoice(
   executor: DbOrTx = db,
 ): Promise<string | null> {
   const [row] = await executor
-    .select({ defaults: spacePackages.oauthClientDefaults })
+    .select({
+      clientId: sql<string | null>`${spacePackages.oauthClientDefaults} ->> ${authKey}::text`,
+    })
     .from(spacePackages)
     .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
     .where(
@@ -1219,8 +1220,7 @@ async function readSpaceChoice(
       ),
     )
     .limit(1);
-  // A malformed map fails loudly: reading around it would hand the space the org default.
-  return row ? (parseOauthClientDefaults(row.defaults)[authKey] ?? null) : null;
+  return row?.clientId ?? null;
 }
 
 /** The two defaults of a space's auth: its own choice, and the org default it inherits. */

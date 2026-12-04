@@ -146,7 +146,7 @@ async function refreshIntegrationConnection(id: string, refused: Set<string>): P
     logger.info("credential_refresh_integration_refreshed", fields);
     return;
   }
-  if (isRefusedClientCause(outcome.status === "retry" ? outcome.cause : undefined)) {
+  if (isRefusedClientCause(outcome.cause)) {
     warnRefusedClientOnce(refused, `integration:${integrationId}:${row.clientRef}`, {
       ...fields,
       clientRef: row.clientRef,
