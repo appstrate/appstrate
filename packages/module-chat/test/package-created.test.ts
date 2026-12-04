@@ -9,11 +9,11 @@ import {
 
 describe("packageCreatedByOperation", () => {
   it.each([
-    ["createAgent", "agent", "/agents/@acme/triage"],
-    ["createSkill", "skill", "/skills/@acme/triage"],
-    ["createIntegrationPackage", "integration", "/integrations/@acme/triage"],
-  ] as const)("reads %s's 201 body and links the %s page", (operation, type, href) => {
-    const created = packageCreatedByOperation(operation, {
+    ["agent", "/agents/@acme/triage"],
+    ["skill", "/skills/@acme/triage"],
+    ["integration", "/integrations/@acme/triage"],
+  ] as const)("reads a %s create's 201 body and links its page", (type, href) => {
+    const created = packageCreatedByOperation(type, {
       status: 201,
       body: { id: "@acme/triage" },
     });
@@ -21,10 +21,9 @@ describe("packageCreatedByOperation", () => {
     expect(packagePageHref(created!)).toBe(href);
   });
 
-  it("names nothing for another operation, or a body without an id", () => {
-    expect(packageCreatedByOperation("listAgents", { body: { id: "@acme/x" } })).toBeNull();
-    expect(packageCreatedByOperation("createSkill", { body: {} })).toBeNull();
-    expect(packageCreatedByOperation("createSkill", null)).toBeNull();
+  it("names nothing for a body without an id", () => {
+    expect(packageCreatedByOperation("skill", { body: {} })).toBeNull();
+    expect(packageCreatedByOperation("skill", null)).toBeNull();
   });
 });
 

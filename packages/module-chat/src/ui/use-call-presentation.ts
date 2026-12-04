@@ -28,6 +28,13 @@ export function callPartSpaceOf(part: {
   return outcomeSpaceOf(part.stored, part.providerMetadata);
 }
 
+/** What the server stamped the call as (`callKind`), read off its call-side metadata. */
+export function callKindOf(part: {
+  providerMetadata?: unknown;
+}): AppstrateToolPartMetadata["callKind"] {
+  return readAppstrateToolPartMetadata(part.providerMetadata)?.callKind;
+}
+
 /** The stored parts' `resultProviderMetadata` of the tool calls behind `message`, by call id. */
 export function resultMetadataOf(message: ThreadMessage): Map<string, unknown> {
   const metadata = new Map<string, unknown>();

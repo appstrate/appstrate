@@ -123,7 +123,7 @@ const RUN_TOOLS_MCP_PATHS: ReadonlySet<string> = new Set(["/internal/mcp", "/api
  * 9728 well-known (no recursive self-invocation), the run MCP server (a transport
  * for the process executing a run, not an operation), the served-skill
  * routes (the endpoint serves skills through the Skills extension, not as
- * operations), the spec document and its viewer, which `describe`
+ * operations), the icon files (images, not operations), the spec document and its viewer, which `describe`
  * already serves piecewise, and the credential proxy and its tool routes, which
  * `call_integration_tool` and the `integration_tool` kind of `search` and `describe`
  * alone reach (`integration-tools.ts`), and the writes of a space's or the organization's tool policy
@@ -139,6 +139,7 @@ function isExcludedOperation(method: string, pathTemplate: string): boolean {
     RUN_TOOLS_MCP_PATHS.has(pathTemplate) ||
     SERVED_SKILLS_PATHS.has(pathTemplate) ||
     pathTemplate.startsWith("/.well-known/oauth-protected-resource") ||
+    pathTemplate.startsWith("/icons/") ||
     pathTemplate === "/api/openapi.json" ||
     pathTemplate === "/api/docs" ||
     pathTemplate === CREDENTIAL_PROXY_PATH ||

@@ -60,6 +60,10 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
     reason: "signed connect page cookie; manifest display data only",
   },
   getInvitationInfo: { category: "public", reason: "invitation token in URL is the credential" },
+  getLucideIcon: {
+    category: "public",
+    reason: "static icon file from the embedded Lucide set, no tenant data",
+  },
   getOAuthClientMetadataDocument: {
     category: "public",
     reason: "OAuth client metadata document an authorization server fetches, no credential",

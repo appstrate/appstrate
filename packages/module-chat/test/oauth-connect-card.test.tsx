@@ -13,13 +13,14 @@
 import { describe, expect, it } from "bun:test";
 
 import { renderConnectCard, textMessage, type ThreadMessage } from "./connect-card-render.tsx";
-import { encodeResume } from "../src/ui/auth-offer.ts";
 import { OAuthConnectCard } from "../src/ui/oauth-connect-card.tsx";
 
 const GMAIL = "@appstrate/gmail";
 
-const resume = (packageId: string) =>
-  textMessage(`resume_${packageId}`, "user", encodeResume({ packageId }, "connected"));
+const resume = (packageId: string): ThreadMessage => ({
+  ...textMessage(`resume_${packageId}`, "user", "connected"),
+  metadata: { appstrate: { resume: { packageId } } },
+});
 
 /** The card of the turn's assistant message, with `after` following it in the thread. */
 const render = ({ expiresAt, after }: { expiresAt?: string; after?: ThreadMessage[] } = {}) =>

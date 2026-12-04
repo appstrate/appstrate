@@ -12,6 +12,7 @@ import {
   formatBudgetDuration,
   mergeTurnMetadata,
   readAppstrateToolPartMetadata,
+  resumeFromMessage,
   turnLimitReached,
   turnMetadataFromMessage,
 } from "../src/chat-turn-metadata.ts";
@@ -232,5 +233,40 @@ describe("readAppstrateToolPartMetadata", () => {
     expect(read?.spaceId).toBeUndefined();
     expect(read?.lookup).toBeUndefined();
     expect(read?.durationMs).toBe(5);
+  });
+});
+
+describe("a call's kind stamp", () => {
+  it("reads each variant, and drops one that is malformed", () => {
+    const kind = (callKind: unknown) =>
+      readAppstrateToolPartMetadata({ appstrate: { callKind, durationMs: 1 } });
+    expect(kind({ kind: "connect", packageId: "@a/b" })?.callKind).toEqual({
+      kind: "connect",
+      packageId: "@a/b",
+    });
+    expect(kind({ kind: "run_launch" })?.callKind).toEqual({ kind: "run_launch" });
+    expect(kind({ kind: "package_created", packageType: "skill" })?.callKind).toEqual({
+      kind: "package_created",
+      packageType: "skill",
+    });
+    expect(kind({ kind: "connect" })?.callKind).toBeUndefined();
+    expect(kind({ kind: "launch_run" })?.callKind).toBeUndefined();
+    expect(kind({ kind: "connect" })?.durationMs).toBe(1);
+  });
+});
+
+describe("a message's resume", () => {
+  it("is read off a user message's typed metadata only", () => {
+    const resume = { packageId: "@a/b", name: "B" };
+    expect(resumeFromMessage({ role: "user", metadata: { appstrate: { resume } } })).toEqual(
+      resume,
+    );
+    expect(
+      resumeFromMessage({ role: "assistant", metadata: { appstrate: { resume } } }),
+    ).toBeNull();
+    expect(
+      resumeFromMessage({ role: "user", metadata: { appstrate: { resume: { x: 1 } } } }),
+    ).toBeNull();
+    expect(resumeFromMessage({ role: "user", parts: [] })).toBeNull();
   });
 });

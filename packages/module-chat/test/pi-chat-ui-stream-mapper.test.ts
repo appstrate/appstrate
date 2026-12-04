@@ -148,7 +148,7 @@ describe("PiChatUiStreamMapper", () => {
     ]);
 
     // The offers are dated where they are persisted: a card tells a connection made since.
-    const dated = [{ ...connectOffers[0], offeredAt: expect.any(String) }];
+    const dated = [{ ...connectOffers[0], offered_at: expect.any(String) }];
     expect(chunks).toEqual([
       {
         type: "tool-output-available",
@@ -496,7 +496,7 @@ describe("the space a tool call is stamped with", () => {
       assistantMessageEvent: {
         type: "toolcall_end",
         contentIndex: 0,
-        toolCall: { id: "call_1", name: "mcp__platform__run_and_wait", arguments: args },
+        toolCall: { id: "call_1", name: "mcp__platform__search", arguments: args },
         partial: {},
       },
     } as AgentSessionEvent,
@@ -619,6 +619,83 @@ describe("a call of a lookup tool", () => {
       start: undefined,
       available: { appstrate: { spaceId: "spc_o" } },
     });
+  });
+});
+
+describe("a call's kind", () => {
+  const chunksOf = (name: string, args: Record<string, unknown>) => {
+    const mapper = new PiChatUiStreamMapper();
+    const events: AgentSessionEvent[] = [
+      { type: "message_start", message: {} },
+      {
+        type: "message_update",
+        message: {},
+        assistantMessageEvent: {
+          type: "toolcall_start",
+          contentIndex: 0,
+          partial: { content: [{ type: "toolCall", id: "call_1", name }] },
+        },
+      } as AgentSessionEvent,
+      {
+        type: "message_update",
+        message: {},
+        assistantMessageEvent: {
+          type: "toolcall_end",
+          contentIndex: 0,
+          toolCall: { id: "call_1", name, arguments: args },
+          partial: {},
+        },
+      } as AgentSessionEvent,
+    ];
+    const chunks = events.flatMap((e) => mapper.map(e)) as Array<{
+      type: string;
+      providerMetadata?: unknown;
+    }>;
+    return {
+      start: chunks.find((c) => c.type === "tool-input-start")?.providerMetadata,
+      available: chunks.find((c) => c.type === "tool-input-available")?.providerMetadata,
+    };
+  };
+
+  it("stamps a connect kickoff with the integration the call acts on, once its input is complete", () => {
+    const { start, available } = chunksOf("mcp__platform__invoke_operation", {
+      operation_id: "initiateIntegrationConnect",
+      path_params: { packageId: "@appstrate/gmail" },
+    });
+    expect(start).toBeUndefined();
+    expect(available).toEqual({
+      appstrate: { callKind: { kind: "connect", packageId: "@appstrate/gmail" } },
+    });
+  });
+
+  it("stamps run launches and package creations by operation", () => {
+    expect(
+      chunksOf("mcp__platform__invoke_operation", { operation_id: "runAgent" }).available,
+    ).toEqual({ appstrate: { callKind: { kind: "run_launch" } } });
+    expect(
+      chunksOf("mcp__platform__invoke_operation", { operation_id: "createSkill" }).available,
+    ).toEqual({ appstrate: { callKind: { kind: "package_created", packageType: "skill" } } });
+    expect(
+      chunksOf("mcp__platform__invoke_operation", { operation_id: "listAgents" }).available,
+    ).toBeUndefined();
+  });
+
+  it("stamps a kind the tool's name fixes from its first chunk", () => {
+    const runAndWait = chunksOf("mcp__platform__run_and_wait", {});
+    expect(runAndWait.start).toEqual({ appstrate: { callKind: { kind: "run_and_wait" } } });
+    expect(runAndWait.available).toEqual(runAndWait.start);
+    expect(chunksOf("mcp__platform__import_package_file", {}).start).toEqual({
+      appstrate: { callKind: { kind: "package_imported" } },
+    });
+  });
+
+  it("stamps no connect kind when the call names no valid integration", () => {
+    expect(
+      chunksOf("mcp__platform__invoke_operation", {
+        operation_id: "initiateIntegrationOAuth",
+        path_params: { packageId: "not a package id" },
+      }).available,
+    ).toBeUndefined();
   });
 });
 

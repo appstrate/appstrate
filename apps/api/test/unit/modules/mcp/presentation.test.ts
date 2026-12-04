@@ -5,6 +5,7 @@
 import { describe, it, expect } from "bun:test";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import { getEnv } from "@appstrate/env";
 import {
   readToolPresentation,
   type PresentationSubject,
@@ -203,11 +204,16 @@ describe("manifestIcons", () => {
     expect(manifestIcons("data:text/html;base64,AAAA")).toBeUndefined();
   });
 
-  it("points an Iconify id, Lucide's included, at its SVG file", () => {
-    expect(manifestIcons("logos:slack-icon")).toEqual([
-      { src: "https://api.iconify.design/logos/slack-icon.svg", mimeType: "image/svg+xml" },
-    ]);
-    expect(manifestIcons("lucide:bot")?.[0]?.src).toBe("https://api.iconify.design/lucide/bot.svg");
+  it("points a Lucide icon at this instance's own file, never at a third-party host", () => {
+    const [icon] = manifestIcons("lucide:bot") ?? [];
+    expect(icon?.mimeType).toBe("image/svg+xml");
+    expect(new URL(icon!.src).origin).toBe(new URL(getEnv().APP_URL).origin);
+    expect(new URL(icon!.src).pathname).toBe("/icons/lucide/bot.svg");
+  });
+
+  it("names no icon for a Lucide name the set lacks or an Iconify id of another set", () => {
+    expect(manifestIcons("lucide:no-such-icon-anywhere")).toBeUndefined();
+    expect(manifestIcons("logos:slack-icon")).toBeUndefined();
   });
 
   it("draws an emoji as an inline SVG, and a value nothing can draw as none", () => {

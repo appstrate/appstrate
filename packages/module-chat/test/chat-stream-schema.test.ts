@@ -164,3 +164,29 @@ describe("chatStreamSchema body fields", () => {
     ).toBe(false);
   });
 });
+
+describe("chatStreamSchema user message metadata", () => {
+  const withMetadata = (metadata: unknown) => ({
+    messages: [{ id: "msg_1", role: "user", parts: [{ type: "text", text: "go" }], metadata }],
+  });
+
+  it("accepts a resume, and the empty custom bag every send carries", () => {
+    expect(
+      chatStreamSchema.safeParse(
+        withMetadata({ appstrate: { resume: { packageId: "@a/b", name: "B" } } }),
+      ).success,
+    ).toBe(true);
+    expect(chatStreamSchema.safeParse(withMetadata({ custom: {} })).success).toBe(true);
+  });
+
+  it("refuses anything else under a user message's appstrate metadata", () => {
+    for (const appstrate of [
+      { turn: { stepCount: 1, maxSteps: 2, maxStepsReached: false } },
+      { resume: { packageId: "@a/b", extra: 1 } },
+      { resume: { packageId: "" }, other: true },
+      "resume",
+    ]) {
+      expect(chatStreamSchema.safeParse(withMetadata({ appstrate })).success).toBe(false);
+    }
+  });
+});

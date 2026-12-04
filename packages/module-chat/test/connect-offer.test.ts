@@ -176,6 +176,24 @@ describe("offerScopeOf", () => {
     }
   });
 
+  it("stamps the integration a connect operation acts on onto its offer, server-side", () => {
+    const split = offerScopeOf("invoke_operation", {
+      arguments: {
+        operation_id: "initiateIntegrationConnect",
+        path_params: { packageId: "@appstrate/gmail" },
+      },
+    })({ status: 200, body: { connect_url: PLATFORM } });
+    expect(split.offers).toEqual([{ connect_url: PLATFORM, packageId: "@appstrate/gmail" }]);
+    // A path parameter that is no package id stamps nothing.
+    const bad = offerScopeOf("invoke_operation", {
+      arguments: {
+        operation_id: "initiateIntegrationConnect",
+        path_params: { packageId: "nope" },
+      },
+    })({ status: 200, body: { connect_url: PLATFORM } });
+    expect(bad.offers).toEqual([{ connect_url: PLATFORM }]);
+  });
+
   it("redacts, but never offers, a link in anything else, whoever wrote it", () => {
     // A run's result read back, a file, an unknown tool: the platform stores them, someone
     // else wrote them.

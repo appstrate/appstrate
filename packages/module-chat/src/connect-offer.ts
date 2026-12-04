@@ -21,6 +21,10 @@
  */
 
 import { normalizeHttpUrl } from "@appstrate/core/url";
+import { parseConnectOffer, type ConnectOffer } from "@appstrate/core/chat-contract";
+import { scopedNameRegex } from "@appstrate/core/validation";
+
+export type { ConnectOffer };
 
 /**
  * Placeholder that replaces a connect/authorize URL in the MODEL-visible tool
@@ -56,34 +60,6 @@ const CONNECT_URL_KEYS = new Set(["connect_url", "auth_url"]);
 
 /** Depth bound for the redaction walk — MCP payloads are shallow. */
 const MAX_REDACT_DEPTH = 16;
-
-/**
- * Typed connect offer captured while redacting. Keys are wire-shaped
- * (snake_case, straight off the platform payload) — deliberately so: the inner
- * `connect_url` key is itself in {@link CONNECT_URL_KEYS}, so if an offer
- * object ever strays through the redactor again it gets scrubbed rather than
- * leaked.
- */
-export interface ConnectOffer {
-  /** Absolute http(s) URL — validated at capture time. */
-  connect_url: string;
-  /** Porte B (the headless OAuth2 start) pairs `auth_url` with a correlation `state`. */
-  state?: string;
-  /** RFC 3339. */
-  expiresAt?: string;
-  /**
-   * Integration the link connects (`@scope/name`). A run-kickoff 409 item
-   * pairs it with `connect_url`; the card uses it for the integration's
-   * icon and display name, and to claim the resume append.
-   */
-  packageId?: string;
-  /**
-   * RFC 3339, when the chat offered the link: stamped on the persisted tool output
-   * ({@link datedConnectOffers}), on the server's clock, the one the connections' `createdAt` is
-   * read on. A card compares the two to tell a connection made since.
-   */
-  offeredAt?: string;
-}
 
 interface SplitResult {
   /** Redacted value; the ORIGINAL reference when nothing changed (prompt-cache friendly). */
@@ -128,16 +104,18 @@ function under(untrusted: Untrusted, key: string): Untrusted {
 const reached = (paths: readonly Path[]) => paths.some((path) => path.length === 0);
 
 /**
- * Optional offer fields, read under their wire spelling only — same reason as
- * {@link CONNECT_URL_KEYS} (`expiresAt` / `packageId`: casing carve-out 4b).
+ * The optional offer fields of a wire payload, read under the platform's own spelling
+ * (`expiresAt` / `packageId`: casing carve-out 4b, as stored) and validated by the stored schema.
  */
 function pickOfferFields(obj: Record<string, unknown>): Omit<ConnectOffer, "connect_url"> {
-  return {
-    ...(typeof obj.state === "string" ? { state: obj.state } : {}),
-    ...(typeof obj.expiresAt === "string" ? { expiresAt: obj.expiresAt } : {}),
-    ...(typeof obj.packageId === "string" ? { packageId: obj.packageId } : {}),
-    ...(typeof obj.offeredAt === "string" ? { offeredAt: obj.offeredAt } : {}),
-  };
+  const { connect_url: _url, ...fields } =
+    parseConnectOffer({
+      connect_url: "https://offer.invalid/",
+      state: obj.state,
+      expiresAt: obj.expiresAt,
+      packageId: obj.packageId,
+    }) ?? {};
+  return fields;
 }
 
 /** A tool result's `connectOffers`, each dated `at`; anything else is passed on as it is. */
@@ -145,7 +123,7 @@ export function datedConnectOffers(offers: unknown, at: Date): unknown {
   if (!Array.isArray(offers)) return offers;
   const offeredAt = at.toISOString();
   return offers.map((offer: unknown) =>
-    offer !== null && typeof offer === "object" ? { ...offer, offeredAt } : offer,
+    offer !== null && typeof offer === "object" ? { ...offer, offered_at: offeredAt } : offer,
   );
 }
 
@@ -273,6 +251,29 @@ export function isConnectOperation(operationId: unknown): operationId is string 
   return typeof operationId === "string" && CONNECT_OPERATIONS.has(operationId);
 }
 
+/**
+ * The integration a connect operation acts on: its `packageId` path parameter, which the platform
+ * resolves the route with. Read here, on the server, so the offer carries it and no client reads
+ * it off arguments the model wrote.
+ */
+export function connectPackageIdOf(args: unknown): string | undefined {
+  const params = (args as { path_params?: { packageId?: unknown } } | null | undefined)
+    ?.path_params;
+  const id = params?.packageId;
+  return typeof id === "string" && scopedNameRegex.test(id) ? id : undefined;
+}
+
+/** {@link splitConnectPayload}, each offer without an integration of its own stamped with `packageId`. */
+function stampingPackage(packageId: string): OfferScope {
+  return (payload) => {
+    const split = splitConnectPayload(payload);
+    return {
+      redacted: split.redacted,
+      offers: split.offers.map((offer) => (offer.packageId ? offer : { ...offer, packageId })),
+    };
+  };
+}
+
 /** `describe`: an item (the payload carries its `kind`) is what members and servers wrote, so none is offered; any other payload is a refusal. */
 const describeScope: OfferScope = (payload) =>
   typeof payload === "object" && payload !== null && "kind" in payload
@@ -313,7 +314,9 @@ export function offerScopeOf(
   if (call.relayed) return RELAYED;
   if (toolName === "invoke_operation") {
     const operationId = (call.arguments as { operation_id?: unknown } | undefined)?.operation_id;
-    return isConnectOperation(operationId) ? splitConnectPayload : UNOFFERED;
+    if (!isConnectOperation(operationId)) return UNOFFERED;
+    const packageId = connectPackageIdOf(call.arguments);
+    return packageId ? stampingPackage(packageId) : splitConnectPayload;
   }
   return OFFER_SOURCES[toolName] ?? UNOFFERED;
 }
@@ -365,9 +368,5 @@ function asConnectOffers(value: unknown): ConnectOffer[] {
 }
 
 function asConnectOffer(value: unknown): ConnectOffer | null {
-  if (value == null || typeof value !== "object") return null;
-  const o = value as Record<string, unknown>;
-  const connectUrl = normalizeHttpUrl(o.connect_url);
-  if (!connectUrl) return null;
-  return { connect_url: connectUrl, ...pickOfferFields(o) };
+  return parseConnectOffer(value);
 }

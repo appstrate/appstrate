@@ -43,7 +43,7 @@ import { LoadingLine, ReasoningStep } from "./reasoning.tsx";
 import { useActivityMode } from "./activity-mode.ts";
 import { ActivityGroup } from "./activity-group.tsx";
 import { activityGroupOf } from "./conversation-tools.ts";
-import { useStoredResults } from "./use-call-presentation.ts";
+import { callKindOf, useStoredResults } from "./use-call-presentation.ts";
 import {
   ImportPackageBreakout,
   InvokeOperationBreakout,
@@ -52,7 +52,8 @@ import {
   type ToolPartProps,
 } from "./tool-uis.tsx";
 import { SkillReadBreakout } from "./skill-load.tsx";
-import { parseResume, resumeTextOf } from "./auth-offer.ts";
+import { parseResume } from "@appstrate/core/chat-turn-metadata";
+import { rawResumeOfThreadMessage } from "./auth-offer.ts";
 import { ActivityLabel, ActivityLine } from "./activity-line.tsx";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
 import {
@@ -788,15 +789,14 @@ const USER_PART_COMPONENTS = {
 } satisfies React.ComponentProps<typeof MessagePrimitive.Parts>["components"];
 
 export function UserMessage() {
-  // The OAuth auto-resume turn (oauth-connect-card) is a real user message — it
-  // drives the model to continue — but showing its raw text as a bubble is
-  // noise. A message carrying the marker renders a discreet "connected" notice instead
-  // (the marker is persisted with the message, so this survives a reload).
-  // Return a stable string from the selector (not a fresh object) and parse in
-  // render, so useAuiState's reference-equality check doesn't churn re-renders.
+  // The OAuth auto-resume turn (oauth-connect-card) is a real user message — it drives the model
+  // to continue — but its instruction is noise as a bubble. A message carrying the typed resume
+  // metadata renders a discreet "connected" line instead (persisted with the message, so it
+  // survives a reload). The selector returns the stored value itself (reference-stable); it is
+  // parsed in render.
   const { t } = useChatHost();
-  const resumeText = useAuiState((s) => resumeTextOf(s.message));
-  const resume = resumeText ? parseResume(resumeText) : null;
+  const rawResume = useAuiState((s) => rawResumeOfThreadMessage(s.message));
+  const resume = React.useMemo(() => parseResume(rawResume), [rawResume]);
   // Plain values from the selectors, never a derived object. See `turn-error-state.ts`.
   const hasBubble = useAuiState(({ message }) => hasBubbleContent(message));
 
@@ -810,7 +810,7 @@ export function UserMessage() {
             {sentenceWithName(
               t,
               "connect.resumed",
-              resume.name || resume.packageId.split("/").pop() || t("connect.integrationName"),
+              resume.name || resume.packageId?.split("/").pop() || t("connect.integrationName"),
             )}
           </ActivityLabel>
           <CheckIcon aria-hidden className="text-primary size-3.5 shrink-0" />
@@ -984,7 +984,9 @@ function ToolPart(props: ToolPartProps) {
     const Breakout = BREAKOUTS[props.toolName];
     return Breakout ? <Breakout {...props} /> : null;
   }
-  if (activity === null && props.toolName === "run_and_wait") return <RunAndWaitLine {...props} />;
+  if (activity === null && callKindOf(props)?.kind === "run_and_wait") {
+    return <RunAndWaitLine {...props} />;
+  }
   return <Step {...props} />;
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { z } from "zod";
+import { packageTypeEnum } from "@afps-spec/schema";
 import { toolPresentationSchema } from "./mcp-presentation.ts";
 import type { ModelErrorCategory, ModelErrorReason } from "./model-error.ts";
 
@@ -243,9 +244,50 @@ export interface AppstrateTurnSummary {
   tokensBefore: number;
 }
 
+/**
+ * The integration a user message resumes the conversation after: the chat sends it once a connect
+ * card's connection lands. It stands in for the message's text in the thread (a discreet
+ * "connected" line); the text part still carries the instruction the model reads. camelCase like
+ * `appstrate.turn` (CASING_CONVENTIONS 4o).
+ */
+export const appstrateResumeSchema = z.strictObject({
+  /** Absent when the card that resumed could not tell which integration it was for. */
+  packageId: z.string().min(1).optional(),
+  name: z.string().optional(),
+  /** Iconify id (e.g. `logos:google-gmail`) or an image URL. */
+  icon: z.string().optional(),
+});
+
+export type AppstrateResumeMetadata = z.infer<typeof appstrateResumeSchema>;
+
+/** What a USER message's `metadata.appstrate` may hold: the resume, and nothing else. */
+export const userMessageAppstrateMetadataSchema = z.strictObject({
+  resume: appstrateResumeSchema,
+});
+
+/** The resume a message's `metadata.appstrate.resume` carries; `null` when absent or malformed. */
+export function resumeFromMessage(message: unknown): AppstrateResumeMetadata | null {
+  return parseResume(rawResumeOf(message));
+}
+
+/** A raw `appstrate.resume` value as the resume it is; `null` when it is none. */
+export function parseResume(raw: unknown): AppstrateResumeMetadata | null {
+  const parsed = appstrateResumeSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+/** The raw `metadata.appstrate.resume` value (reference-stable, for state selectors). */
+export function rawResumeOf(message: unknown): unknown {
+  if (!isRecord(message) || message.role !== "user") return undefined;
+  const metadata = isRecord(message.metadata) ? message.metadata : null;
+  const appstrate = metadata && isRecord(metadata.appstrate) ? metadata.appstrate : null;
+  return appstrate?.resume;
+}
+
 export interface ChatMessageMetadata {
   appstrate?: {
     turn?: AppstrateTurnMetadata;
+    resume?: AppstrateResumeMetadata;
   };
   [key: string]: unknown;
 }
@@ -256,7 +298,28 @@ export interface ChatMessageMetadata {
  * outcome, a failure's included). One shape, each side filling its own fields; camelCase like
  * `appstrate.turn` (CASING_CONVENTIONS 4o), but `presentation` is the MCP wire object, carried as is.
  */
+/**
+ * What a tool call IS, stamped by the server from its name and input as soon as the input is
+ * complete: the UI picks its component by it and never by tool name or operation id.
+ */
+const toolCallKindSchema = z.discriminatedUnion("kind", [
+  /** A connect kickoff; `packageId` is the integration it connects. */
+  z.strictObject({ kind: z.literal("connect"), packageId: z.string().min(1) }),
+  /** An operation that launches a run (`invoke_operation`). */
+  z.strictObject({ kind: z.literal("run_launch") }),
+  /** The `run_and_wait` tool: a run's line of its own. */
+  z.strictObject({ kind: z.literal("run_and_wait") }),
+  /** A create operation: its result names the package it created, of this type. */
+  z.strictObject({ kind: z.literal("package_created"), packageType: packageTypeEnum }),
+  /** A package bundle import: its result names the root package and its type. */
+  z.strictObject({ kind: z.literal("package_imported") }),
+]);
+
+export type AppstrateToolCallKind = z.infer<typeof toolCallKindSchema>;
+
 const appstrateToolPartMetadataSchema = z.object({
+  /** Call side: what the call is (see {@link toolCallKindSchema}). */
+  callKind: toolCallKindSchema.optional().catch(undefined),
   /** Call side: the call is a lookup (a tool that only reads). */
   lookup: z.literal(true).optional().catch(undefined),
   /** Call side: the space the call's input named, when the turn can act in it. */

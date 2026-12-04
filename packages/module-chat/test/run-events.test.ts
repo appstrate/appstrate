@@ -14,7 +14,6 @@ import {
   extractRunPackageId,
   extractRunStatus,
   isRunAutoPresentEligible,
-  isRunLaunchOp,
   isTerminalStatus,
   mergeLogs,
   mergeRunFiles,
@@ -65,12 +64,7 @@ describe("shouldOpenLiveTail", () => {
 });
 
 describe("run-events helpers", () => {
-  it("identifies run launch operations and terminal statuses", () => {
-    expect(isRunLaunchOp("runAgent")).toBe(true);
-    expect(isRunLaunchOp("runInline")).toBe(true);
-    expect(isRunLaunchOp("run_and_wait")).toBe(false);
-    expect(isRunLaunchOp("getRun")).toBe(false);
-
+  it("identifies terminal statuses", () => {
     expect(isTerminalStatus("success")).toBe(true);
     expect(isTerminalStatus("failed")).toBe(true);
     expect(isTerminalStatus("running")).toBe(false);

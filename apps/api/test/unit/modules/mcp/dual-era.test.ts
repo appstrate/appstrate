@@ -5,7 +5,8 @@ import type { SkillEntry } from "@appstrate/core/skill-uri";
 import {
   createMcpHttpClient,
   ErrorCode,
-  McpError,
+  MCP_ERROR_CODE,
+  McpSurfaceError,
   parseMcpPost,
   type AppstratePromptProvider,
   type AppstrateRequestExtra,
@@ -40,7 +41,7 @@ const resources: AppstrateResourceProvider = {
   list: () => [{ uri: ENTRY.uri, name: "refunds", mimeType: "text/markdown" }],
   read: (uri) => {
     if (uri !== ENTRY.uri) {
-      throw new McpError(-32002, "Resource not found", { uri });
+      throw new McpSurfaceError(MCP_ERROR_CODE.ResourceNotFound, "Resource not found", { uri });
     }
     return { contents: [{ uri, mimeType: "text/markdown", text: "# Refunds" }] };
   },
@@ -50,7 +51,7 @@ const skills: AppstrateSkillProvider = {
   list: () => [ENTRY],
   get: (uri) => {
     if (uri === ENTRY.uri) return ENTRY;
-    throw new McpError(ErrorCode.InvalidParams, `Unknown skill: ${uri}`);
+    throw new McpSurfaceError(MCP_ERROR_CODE.InvalidParams, `Unknown skill: ${uri}`);
   },
 };
 
@@ -58,7 +59,7 @@ const prompts: AppstratePromptProvider = {
   list: () => [{ name: "greet", arguments: [{ name: "who", required: true }] }],
   get: (name, args) => {
     if (name !== "greet")
-      throw new McpError(ErrorCode.InvalidParams, `Invalid prompt name: ${name}`);
+      throw new McpSurfaceError(MCP_ERROR_CODE.InvalidParams, `Invalid prompt name: ${name}`);
     return { messages: [{ role: "user", content: { type: "text", text: `Hello ${args.who}` } }] };
   },
 };

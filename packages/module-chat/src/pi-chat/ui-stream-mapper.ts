@@ -31,6 +31,7 @@ import {
 } from "@appstrate/core/chat-turn-metadata";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { datedConnectOffers } from "../connect-offer.ts";
+import { toolCallKindOf } from "./call-kind.ts";
 import type {
   AgentSessionEvent,
   PiAssistantMessageEvent,
@@ -295,12 +296,21 @@ export class PiChatUiStreamMapper {
         this.lastTool = toolName;
         this.open.set(ev.contentIndex, { kind: "tool", id: toolCallId, toolCallId, toolName });
         const lookup = this.lookupTools.has(toolName);
+        // The kind a tool's name alone fixes is stamped from the first chunk, so no line changes
+        // its drawing once the input completes.
+        const callKind = toolCallKindOf(toolName, undefined);
+        const appstrate: AppstrateToolPartMetadata = {
+          ...(lookup && { lookup }),
+          ...(callKind && { callKind }),
+        };
         return [
           {
             type: "tool-input-start",
             toolCallId,
             toolName,
-            ...(lookup && { providerMetadata: toolPartMetadata({ lookup }) }),
+            ...(Object.keys(appstrate).length > 0 && {
+              providerMetadata: toolPartMetadata(appstrate),
+            }),
           },
         ];
       }
@@ -321,9 +331,11 @@ export class PiChatUiStreamMapper {
         const named = dispatchSpace(input);
         const spaceId = named !== undefined && this.turnSpaces.has(named) ? named : undefined;
         const lookup = this.lookupTools.has(toolName);
+        const callKind = toolCallKindOf(toolName, input);
         const appstrate: AppstrateToolPartMetadata = {
           ...(spaceId && { spaceId }),
           ...(lookup && { lookup }),
+          ...(callKind && { callKind }),
         };
         return [
           {

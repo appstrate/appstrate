@@ -8,6 +8,8 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { parseIcon } from "@appstrate/core/appearance";
 import { escapeHtml } from "@appstrate/core/html";
+import { lucideIconSvg } from "../../lib/lucide-icons.ts";
+import { getPublicAppOrigin } from "../../lib/public-url.ts";
 import type { PresentationIcon } from "@appstrate/core/mcp-presentation";
 import type { McpToolName } from "./tools.ts";
 
@@ -54,13 +56,11 @@ export function toolIcons(name: string): Tool["icons"] {
   ];
 }
 
-/** Where the Iconify API serves one icon as an SVG file: the host a client's own Iconify loader asks. */
-const ICONIFY_SVG_BASE = "https://api.iconify.design";
-
 /**
  * A manifest `icon` (`parseIcon`'s grammar) as MCP icons a client draws from `src` alone: an image
- * `https:` URL or `data:image/` URI as it is, an Iconify id as its SVG file on the Iconify API, an
- * emoji as an inline SVG. `undefined` for a value no surface can draw (an `http:` URL included).
+ * `https:` URL or `data:image/` URI as it is, a Lucide icon as its SVG file on this instance's own
+ * origin, an emoji as an inline SVG. `undefined` for a value no surface can draw without a
+ * third-party host: an `http:` URL, a Lucide name the set lacks, any other Iconify id.
  */
 export function manifestIcons(value: unknown): PresentationIcon[] | undefined {
   const icon = parseIcon(value);
@@ -73,11 +73,15 @@ export function manifestIcons(value: unknown): PresentationIcon[] | undefined {
       return [{ src: icon.src, ...(mime ? { mimeType: mime.toLowerCase() } : {}) }];
     }
     case "lucide":
-      return [{ src: `${ICONIFY_SVG_BASE}/lucide/${icon.name}.svg`, mimeType: "image/svg+xml" }];
-    case "iconify": {
-      const [prefix, name] = icon.id.split(":");
-      return [{ src: `${ICONIFY_SVG_BASE}/${prefix}/${name}.svg`, mimeType: "image/svg+xml" }];
-    }
+      if (lucideIconSvg(icon.name) === undefined) return undefined;
+      return [
+        {
+          src: new URL(`/icons/lucide/${icon.name}.svg`, getPublicAppOrigin()).href,
+          mimeType: "image/svg+xml",
+        },
+      ];
+    case "iconify":
+      return undefined;
     case "emoji": {
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><text x="12" y="12" font-size="18" text-anchor="middle" dominant-baseline="central">${escapeHtml(icon.emoji)}</text></svg>`;
       return [

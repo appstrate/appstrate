@@ -40,7 +40,6 @@ import {
   extractRunId,
   extractRunPackageId,
   extractRunStatus,
-  isRunLaunchOp,
 } from "./run-events.ts";
 import {
   extractAuthOffers,
@@ -53,10 +52,9 @@ import {
   packagePageHref,
   type CreatedPackage,
 } from "./package-created.ts";
-import { isConnectOperation } from "../connect-offer.ts";
 import { showCall } from "./tool-presentation.ts";
 import { isCallInProgress } from "./turn-status.ts";
-import { callPartSpaceOf, type StoredResult } from "./use-call-presentation.ts";
+import { callKindOf, callPartSpaceOf, type StoredResult } from "./use-call-presentation.ts";
 import { SubjectGlyph, SubjectStack } from "./subject-glyph.tsx";
 import { deriveToolPhase, httpStatusOf, unwrapToolResult } from "./tool-result.ts";
 
@@ -109,9 +107,6 @@ function RunLaunchLine({
     />
   );
 }
-
-/** `invoke_operation`'s arguments, as its lines read them. */
-type InvokeOperationArgs = { operation_id?: string; path_params?: { packageId?: string } };
 
 /** A call as its thread line reads it: the assistant-ui part, and what its stored part says. */
 type LineCall = Parameters<typeof deriveToolPhase>[0] & {
@@ -209,14 +204,13 @@ export function ToolStep(props: ToolPartProps) {
  */
 export function InvokeOperationBreakout(props: ToolPartProps) {
   const { result } = props;
-  const args = props.args as InvokeOperationArgs | undefined;
-  const opId = args?.operation_id ?? "";
+  const call = callKindOf(props);
   const phase = deriveToolPhase(props);
 
-  // Mounted from the kickoff's first frame (before the result carries the connect url), so the
-  // connect card does not appear mid-stream. A kickoff that settles without an offer (a failure
-  // included: its step's cross says so, the panel says why) leaves no card.
-  if (isConnectOperation(opId)) {
+  // Mounted from the kickoff's input being complete (before the result carries the connect url),
+  // so the connect card does not appear mid-stream. A kickoff that settles without an offer (a
+  // failure included: its step's cross says so, the panel says why) leaves no card.
+  if (call?.kind === "connect") {
     // One connect card: each connect route mints a single link.
     const offer = extractAuthOffers(result)[0];
     if (!offer && (phase === "success" || phase === "error")) return null;
@@ -226,9 +220,8 @@ export function InvokeOperationBreakout(props: ToolPartProps) {
         spaceId={callPartSpaceOf(props)}
         authUrl={offer?.authUrl}
         state={offer?.state}
-        // The connect routes return no `packageId`; the call's own path
-        // param is the integration this connect card connects.
-        packageId={args?.path_params?.packageId}
+        // The integration the server stamped on the call, and on the offer it minted.
+        packageId={offer?.packageId ?? call.packageId}
         toolCallId={props.toolCallId}
         expiresAt={offer?.expiresAt}
         offeredAt={offer?.offeredAt}
@@ -238,13 +231,15 @@ export function InvokeOperationBreakout(props: ToolPartProps) {
 
   // Run launch (runAgent / runInline): the run's progress, from the launch to its terminal
   // status. A launch refused started no run: its step says so, and no run's line stands for it.
-  if (isRunLaunchOp(opId)) {
+  if (call?.kind === "run_launch") {
     if (phase === "error" && !extractRunId(result)) return null;
     return <RunLaunchLine {...props} anchorsCall={false} />;
   }
 
   const created =
-    phase === "success" ? packageCreatedByOperation(opId, unwrapToolResult(result)) : null;
+    call?.kind === "package_created" && phase === "success"
+      ? packageCreatedByOperation(call.packageType, unwrapToolResult(result))
+      : null;
   return created ? (
     <CreatedPackageLink
       created={created}
@@ -294,7 +289,7 @@ function CreatedPackageLink({
 /** The link to the package an import created, in view under its group's line. */
 export function ImportPackageBreakout(props: ToolPartProps) {
   const created =
-    deriveToolPhase(props) === "success"
+    callKindOf(props)?.kind === "package_imported" && deriveToolPhase(props) === "success"
       ? packageCreatedByImport(unwrapToolResult(props.result))
       : null;
   return created ? (

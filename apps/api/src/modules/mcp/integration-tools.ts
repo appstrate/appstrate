@@ -25,6 +25,7 @@ import { z } from "zod";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { AppstrateRequestExtra, AppstrateToolDefinition } from "@appstrate/mcp-transport";
 import { renderFieldPath } from "@appstrate/core/api-errors";
+import { parseIcon } from "@appstrate/core/appearance";
 import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type { DispatchContext } from "./api-call-batch.ts";
 import { INTEGRATION_TOOLS_PATH } from "./catalog.ts";
@@ -473,6 +474,7 @@ function integrationSubject(
     id,
     ...(identity && { display_name: identity.display_name }),
     ...(icons ? { icons } : {}),
+    ...(identity?.icon && parseIcon(identity.icon) ? { icon: identity.icon } : {}),
   };
 }
 
