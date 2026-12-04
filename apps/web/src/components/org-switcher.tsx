@@ -625,7 +625,10 @@ export function OrgSpaceTile({
   if (loading) return <Skeleton className={cn("size-8 shrink-0 rounded-lg", className)} />;
   if (!currentOrg) return null;
   return (
-    <span className={cn("relative shrink-0", className)} aria-hidden="true">
+    // `flex`, never inline: under a span parent an inline root wraps the org tile (a block), and
+    // WebKit then resolves the badge's `-right-1` against a split, zero-width box — the badge
+    // lands on the left corner.
+    <span className={cn("relative flex shrink-0", className)} aria-hidden="true">
       <IdentityTile {...orgTile(currentOrg)} className="size-8 rounded-lg" />
       {currentSpace && (
         <span
