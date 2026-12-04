@@ -132,7 +132,7 @@ export function spaceRoleAssignment(value: string): SpaceRoleReference {
 /**
  * Space pickers use the caller's grantable catalog; org invitations use the org catalog.
  * `enabled: false` fetches NEITHER. The space arm is gated on THAT space's grant, not on `can`
- * (which answers for the current space; the share dialog asks about a package's home).
+ * (which answers for the current space; « Voir en tant que » asks about the space it picks).
  */
 export function useSpaceRoleOptions(spaceId?: string, enabled = true) {
   const { t } = useTranslation("settings");

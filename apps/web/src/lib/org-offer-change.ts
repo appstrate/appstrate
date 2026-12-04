@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { Building2, LayoutGrid, ShieldCheck, type LucideIcon } from "lucide-react";
 import type { OrgOfferMode } from "../hooks/use-library";
 
 /** Who can use a package: the spaces it is placed in one by one, or one of the two offer modes. */
@@ -16,11 +17,32 @@ export function offerChangeNarrows(current: OfferChoice, next: OfferChoice): boo
   return OFFER_CHOICES.indexOf(next) < OFFER_CHOICES.indexOf(current);
 }
 
-/** The `settings` key naming an audience, for the lines that show the current one. */
-export const AUDIENCE_LABEL_KEY: Record<OfferChoice, string> = {
-  none: "audience.none.label",
-  on_for_admins: "audience.admins.label",
-  on_by_default: "audience.organization.label",
+/**
+ * How each audience is drawn: its tile's icon, and its `settings` keys: the name, the tile's
+ * description, and the line saying where it runs (under the standing audience).
+ */
+export const AUDIENCE: Record<
+  OfferChoice,
+  { icon: LucideIcon; label: string; description: string; help: string }
+> = {
+  none: {
+    icon: LayoutGrid,
+    label: "audience.none.label",
+    description: "audience.none.description",
+    help: "audience.none.help",
+  },
+  on_for_admins: {
+    icon: ShieldCheck,
+    label: "audience.admins.label",
+    description: "audience.admins.description",
+    help: "audience.admins.help",
+  },
+  on_by_default: {
+    icon: Building2,
+    label: "audience.organization.label",
+    description: "audience.organization.description",
+    help: "audience.organization.help",
+  },
 };
 
 /**

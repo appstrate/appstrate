@@ -20,8 +20,21 @@ type Row = Pick<
   "org_offer" | "home_space_id" | "home_writable" | "home_shareable" | "placements" | "activation"
 >;
 
-const TEAM: AudienceSpace = { id: "spc_team", name: "Équipe", personal: false, member: true };
-const ME: AudienceSpace = { id: "spc_me", name: "Mon espace", personal: true, member: true };
+const TILE = { icon: null, color: null };
+const TEAM: AudienceSpace = {
+  id: "spc_team",
+  name: "Équipe",
+  ...TILE,
+  personal: false,
+  member: true,
+};
+const ME: AudienceSpace = {
+  id: "spc_me",
+  name: "Mon espace",
+  ...TILE,
+  personal: true,
+  member: true,
+};
 
 const ALLOWED = { activate: "allowed", deactivate: "allowed" } as const;
 /** No placement marked for removal. */
@@ -456,7 +469,13 @@ describe("spaceVerb", () => {
 });
 
 describe("audienceSpaceRows and audienceSpaceChanges", () => {
-  const OTHER: AudienceSpace = { id: "spc_other", name: "Autre", personal: false, member: true };
+  const OTHER: AudienceSpace = {
+    id: "spc_other",
+    name: "Autre",
+    ...TILE,
+    personal: false,
+    member: true,
+  };
   const base = row({
     activation: [
       { spaceId: TEAM.id, ...ALLOWED },

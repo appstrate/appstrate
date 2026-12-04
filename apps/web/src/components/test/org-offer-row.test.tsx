@@ -23,7 +23,7 @@ const { AudienceSpaceList } = await import("../package-audience/audience-space-l
 const { audienceSpaceRows } = await import("../../lib/audience-spaces.ts");
 const { OFFER_CHOICES, initialAudience, offerChangeNarrows } =
   await import("../../lib/org-offer-change.ts");
-const { audienceAsked, setOrgOffer } = await import("../../hooks/use-library.ts");
+const { setOrgOffer } = await import("../../hooks/use-library.ts");
 const { client } = await import("../../api/client.ts");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
@@ -155,22 +155,6 @@ describe("the audience line", () => {
       expect(html).not.toContain(EDIT);
     }
   });
-
-  it("takes the minimal shape of another page, not a library entry", () => {
-    const html = render(
-      <OrgOfferRow
-        item={{
-          id: "@acme/gmail",
-          name: "Gmail",
-          org_offer: "on_by_default",
-          org_offerable: true,
-          active_by_default: false,
-        }}
-      />,
-    );
-    expect(html).toContain(settingsFr["audience.label"]);
-    expect(html).toContain(EDIT);
-  });
 });
 
 describe("the audience choices", () => {
@@ -235,34 +219,6 @@ describe("what a change of audience does", () => {
   });
 });
 
-describe("whether an activation asks the audience first", () => {
-  const allowed = { allowed: true, refusal: null };
-  const refused = { allowed: false, refusal: "notOffered" as const };
-  const unused = { placements: [] };
-  const used = pkg();
-
-  it("asks an administrator refused in their personal space", () => {
-    expect(audienceAsked(pkg(), refused, undefined)).toBe(true);
-  });
-
-  it("asks at the first activation anywhere, and not once a space runs the package", () => {
-    expect(audienceAsked(pkg(), allowed, unused)).toBe(true);
-    expect(audienceAsked(pkg(), allowed, used)).toBe(false);
-    expect(audienceAsked(pkg(), allowed, undefined)).toBe(false);
-  });
-
-  it("never asks a reader who may not offer, nor for a package with an audience or a default", () => {
-    for (const item of [
-      pkg({ org_offerable: false }),
-      pkg({ org_offer: "on_for_admins" }),
-      pkg({ active_by_default: true }),
-    ]) {
-      expect(audienceAsked(item, refused, undefined)).toBe(false);
-      expect(audienceAsked(item, allowed, unused)).toBe(false);
-    }
-  });
-});
-
 describe("setOrgOffer", () => {
   afterEach(() => mock.restore());
   const ok = { response: new Response(null, { status: 200 }) } as never;
@@ -310,9 +266,9 @@ describe("setOrgOffer", () => {
 
 describe("the dialog's spaces", () => {
   const SPACE_ROWS = [
-    { id: "spc_a", name: "Alpha", personal: false, member: true },
-    { id: "spc_b", name: "Beta", personal: false, member: true },
-    { id: "spc_me", name: "Mon espace", personal: true, member: true },
+    { id: "spc_a", name: "Alpha", icon: null, color: null, personal: false, member: true },
+    { id: "spc_b", name: "Beta", icon: null, color: null, personal: false, member: true },
+    { id: "spc_me", name: "Mon espace", icon: null, color: null, personal: true, member: true },
   ];
   function list(item: LibraryPackageItem, next = item.org_offer ?? ("none" as const)) {
     return render(

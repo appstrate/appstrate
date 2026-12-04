@@ -126,12 +126,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
     <div className="flex flex-col gap-8" data-agent-operational-overview>
       {/* The working space's: « Tous les espaces » has none to say. */}
       {!spanning && detail.availability && (
-        <AvailabilityCard
-          type="agent"
-          packageId={packageId}
-          name={detail.display_name ?? packageId}
-          availability={detail.availability}
-        />
+        <AvailabilityCard type="agent" packageId={packageId} availability={detail.availability} />
       )}
       <div className="grid gap-6 xl:grid-cols-3">
         <DetailSectionCard title={t("detail.overview.runs")} icon={PlayCircle} bodyClassName="p-0">

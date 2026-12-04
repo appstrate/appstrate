@@ -21,7 +21,7 @@ export function useSpaceMembers(spaceId: string, enabled = true) {
   );
 }
 
-/** `meta`: the add and share dialogs show a refusal on themselves; the role picker leaves it to the cache. */
+/** `meta`: the add-member dialog shows a refusal on itself; other callers leave it to the cache. */
 export function useAddSpaceMember(meta?: MutationMeta) {
   const invalidate = useInvalidateRoles();
   return $api.useMutation("post", "/api/spaces/{id}/members", {
