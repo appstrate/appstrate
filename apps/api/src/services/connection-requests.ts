@@ -3,10 +3,11 @@
 /**
  * Connection requests: a space governor asks members to connect an integration auth, with a scope
  * set as the expected permissions. A recipient's answer is stored on their row: `declined_at` or
- * `fulfilled_at` ({@link settleRecipients}); {@link recipientStatus} reads it.
+ * `fulfilled_at` ({@link settleRecipients}, set once a connection of theirs covers the request);
+ * {@link recipientStatus} reads it.
  */
 
-import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   connectionRequestRecipients,
@@ -80,21 +81,21 @@ export function missingScopesOfRequest(input: {
 }
 
 /**
- * The id of the healthy connection (of the recipient, the request's integration and auth) that
- * holds the scopes the request expects; `null` when none does, or with no manifest to judge by.
+ * Whether one of the recipient's connections (of the request's integration and auth) is healthy
+ * and holds the scopes the request expects; `false` when none does, or with no manifest to judge by.
  */
-export function coveringConnectionId(input: {
+export function coversRequest(input: {
   manifest: IntegrationManifest | null;
   authKey: string;
   setScopes: readonly string[];
   connections: readonly Pick<
     typeof integrationConnections.$inferSelect,
-    "id" | "scopesGranted" | "needsReconnection"
+    "scopesGranted" | "needsReconnection"
   >[];
-}): string | null {
+}): boolean {
   const { manifest } = input;
-  if (manifest === null) return null;
-  const covering = input.connections.find(
+  if (manifest === null) return false;
+  return input.connections.some(
     (connection) =>
       !connection.needsReconnection &&
       missingScopesOfRequest({
@@ -104,7 +105,6 @@ export function coveringConnectionId(input: {
         granted: connection.scopesGranted,
       }).length === 0,
   );
-  return covering?.id ?? null;
 }
 
 /**
@@ -471,7 +471,8 @@ interface SettleFilter {
 
 /**
  * Store who covers what: each matching recipient without an answer whose connection covers the
- * request gets `fulfilled_at` and its notice read, declined recipients included.
+ * request ({@link coversRequest}) gets `fulfilled_at` and its notice read, declined recipients
+ * included; each pair is written in one transaction.
  */
 export async function settleRecipients(filter: SettleFilter): Promise<void> {
   const { orgId } = filter;
@@ -513,10 +514,7 @@ export async function settleRecipients(filter: SettleFilter): Promise<void> {
     string,
     Map<
       string,
-      Pick<
-        typeof integrationConnections.$inferSelect,
-        "id" | "scopesGranted" | "needsReconnection"
-      >[]
+      Pick<typeof integrationConnections.$inferSelect, "scopesGranted" | "needsReconnection">[]
     >
   >();
   for (const [spaceId, spaceRows] of Map.groupBy(rows, (r) => r.spaceId)) {
@@ -524,7 +522,6 @@ export async function settleRecipients(filter: SettleFilter): Promise<void> {
     const packageIds = [...new Set(spaceRows.map((r) => r.packageId))];
     const found = await db
       .select({
-        id: integrationConnections.id,
         userId: integrationConnections.userId,
         integrationId: integrationConnections.integrationId,
         authKey: integrationConnections.authKey,
@@ -538,8 +535,7 @@ export async function settleRecipients(filter: SettleFilter): Promise<void> {
           usableByAnyUserInSpace(spaceId, userIds),
           inArray(integrationConnections.userId, userIds),
         ),
-      )
-      .orderBy(asc(integrationConnections.createdAt), asc(integrationConnections.id));
+      );
     connectionsBySpace.set(
       spaceId,
       Map.groupBy(found, (c) => `${c.userId}|${c.integrationId}|${c.authKey}`),
@@ -555,7 +551,7 @@ export async function settleRecipients(filter: SettleFilter): Promise<void> {
         await manifestOrNull({ orgId, spaceId: row.spaceId }, row.packageId),
       );
     }
-    const connectionId = coveringConnectionId({
+    const covered = coversRequest({
       manifest: manifests.get(manifestKey) ?? null,
       authKey: row.authKey,
       setScopes: row.setScopes,
@@ -567,15 +563,18 @@ export async function settleRecipients(filter: SettleFilter): Promise<void> {
       eq(connectionRequestRecipients.requestId, row.requestId),
       eq(connectionRequestRecipients.userId, row.userId),
     );
-    if (connectionId !== null && row.fulfilledAt === null) {
-      const written = await db
-        .update(connectionRequestRecipients)
-        .set({ fulfilledAt: new Date() })
-        .where(and(target, isNull(connectionRequestRecipients.fulfilledAt)))
-        .returning({ userId: connectionRequestRecipients.userId });
-      if (written.length > 0)
-        await readConnectionRequestNotice(db, orgId, row.requestId, row.userId);
-    } else if (connectionId === null && row.fulfilledAt !== null && filter.reevaluate) {
+    if (covered && row.fulfilledAt === null) {
+      await db.transaction(async (tx) => {
+        const written = await tx
+          .update(connectionRequestRecipients)
+          .set({ fulfilledAt: new Date() })
+          .where(and(target, isNull(connectionRequestRecipients.fulfilledAt)))
+          .returning({ userId: connectionRequestRecipients.userId });
+        if (written.length > 0) {
+          await readConnectionRequestNotice(tx, orgId, row.requestId, row.userId);
+        }
+      });
+    } else if (!covered && row.fulfilledAt !== null && filter.reevaluate) {
       await db
         .update(connectionRequestRecipients)
         .set({ fulfilledAt: null })

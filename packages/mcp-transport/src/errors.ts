@@ -20,6 +20,7 @@ export class McpSurfaceError extends Error {
 /** The JSON-RPC codes a surface raises. */
 export const MCP_ERROR_CODE = {
   InvalidRequest: -32600,
+  MethodNotFound: -32601,
   InvalidParams: -32602,
   InternalError: -32603,
   /** `resources/read` of an unknown URI (MCP 2025-11-25; the 2026-07-28 codec sends -32602). */

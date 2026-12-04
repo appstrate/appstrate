@@ -142,7 +142,7 @@ async function refreshUnderLock(
     },
     doRefresh: () =>
       doRefresh(
-        { connectionId, clientRef: connection.clientRef },
+        { connectionId, orgId: connection.orgId, clientRef: connection.clientRef },
         packageIdForLog,
         authKeyForLog,
         freshCiphertext,
@@ -153,7 +153,11 @@ async function refreshUnderLock(
 }
 
 async function doRefresh(
-  { connectionId, clientRef }: { connectionId: string; clientRef: string | null },
+  {
+    connectionId,
+    orgId,
+    clientRef,
+  }: { connectionId: string; orgId: string; clientRef: string | null },
   packageId: string,
   authKey: string,
   credentialsEncrypted: string,
@@ -193,7 +197,7 @@ async function doRefresh(
       });
     }
     if (!(err instanceof RefreshError)) throw err;
-    throw await exchangeFailureVerdict(err, { packageId, authKey, connectionId, clientRef });
+    throw await exchangeFailureVerdict(err, { packageId, authKey, connectionId, orgId, clientRef });
   }
 
   // `parseTokenResponse` may return `undefined` for refreshToken on flows
@@ -244,13 +248,19 @@ async function doRefresh(
       : new RefreshVerdictError("retry", "connection_changed");
   }
 
-  await clearClientRefreshError(clientRef);
+  await clearClientRefreshError(orgId, clientRef);
   return { fields: newCreds, expiresAt, credentialRevision: written.credentialRevision };
 }
 
 async function exchangeFailureVerdict(
   err: RefreshError,
-  log: { packageId: string; authKey: string; connectionId: string; clientRef: string | null },
+  log: {
+    packageId: string;
+    authKey: string;
+    connectionId: string;
+    orgId: string;
+    clientRef: string | null;
+  },
 ): Promise<RefreshVerdictError> {
   switch (err.kind) {
     case "revoked":
@@ -267,7 +277,9 @@ async function exchangeFailureVerdict(
           error: err.message,
         },
       );
-      await recordClientRefreshError(log.clientRef, err.oauthError ?? err.kind);
+      if (err.oauthError !== undefined) {
+        await recordClientRefreshError(log.orgId, log.clientRef, err.oauthError);
+      }
       return new RefreshVerdictError(
         "retry",
         err.kind === "client_rejected" ? "oauth_client_rejected" : "oauth_request_misconfigured",

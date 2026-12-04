@@ -29,7 +29,8 @@
  * named route here):
  *   - GET    /orgs                      — orgs the caller belongs to
  *   - GET    /invitations               — pending invitations addressed to the caller's verified email (dashboard session only)
- *   - POST   /invitations/:token/decline — turn one of them down (dashboard session only)
+ *   - POST   /invitations/:id/accept — join through one of them (dashboard session only)
+ *   - POST   /invitations/:id/decline — turn one of them down (dashboard session only)
  *   - GET    /connections               — the caller's integration connections
  *   - PATCH  /connections/:connectionId — rename it
  *   - PUT    /connections/:connectionId/shares/:spaceId — share it into a space
@@ -193,7 +194,12 @@ router.get("/invitations", requireDashboardSession, async (c) => {
 router.post("/invitations/:id/accept", requireDashboardSession, async (c) => {
   const user = c.get("user");
   const invitation = await getInvitationForInvitee(c.req.param("id")!, user.id);
-  return c.json(await joinOrganizationWithInvitation(invitation, user.id, c.req.raw));
+  return c.json(
+    await joinOrganizationWithInvitation(invitation, user.id, {
+      ip: getClientIpFromRequest(c.req.raw),
+      userAgent: c.req.header("user-agent") ?? null,
+    }),
+  );
 });
 
 /**

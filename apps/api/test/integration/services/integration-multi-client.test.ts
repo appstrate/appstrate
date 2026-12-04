@@ -37,6 +37,7 @@ import {
   listIntegrationClients,
   resolveIntegrationClientById,
   resolveConnectClient,
+  loadConnectDefaults,
   setSpaceDefaultIntegrationClient,
 } from "../../../src/services/integration-connections.ts";
 import { ensureIntegrationOAuthClient } from "../../../src/services/integration-oauth-provisioning.ts";
@@ -959,6 +960,21 @@ describe("integration multi-client", () => {
       expect(() =>
         resolveConnectClient(INTEGRATION, AUTH_KEY, LOCAL_MANIFEST, OAUTH2_AUTH, resolved),
       ).toThrow(expect.objectContaining({ status: 409, code: "system_client_unavailable" }));
+    });
+  });
+
+  describe("loadConnectDefaults on a corrupted choice", () => {
+    it("throws when the space's stored default names a client that does not exist", async () => {
+      await seedCustomClient("a", "sa", false);
+      await seedSpaceClientChoice(
+        ctx.defaultSpaceId,
+        INTEGRATION,
+        AUTH_KEY,
+        "00000000-0000-4000-8000-000000000000",
+      );
+      await expect(loadConnectDefaults(scope, INTEGRATION, AUTH_KEY)).rejects.toThrow(
+        /space client default names OAuth client '00000000-0000-4000-8000-000000000000'/,
+      );
     });
   });
 

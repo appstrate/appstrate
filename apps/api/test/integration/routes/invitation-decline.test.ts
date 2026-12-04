@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `POST /api/me/invitations/{id}/decline`: the invitee turns down an invitation listed for
+ * `POST /api/me/invitations/{id}/decline` and `/accept`: the invitee answers an invitation listed for
  * their verified address. The invitation becomes `declined`, a terminal state its link and its
  * acceptance refuse, and its inviter sees it declined until the date it would have expired or
  * until the address is invited again. Every credential but the dashboard's session:
@@ -44,7 +44,7 @@ async function inviterView(ctx: TestContext): Promise<Record<string, string>> {
   return Object.fromEntries(body.invitations.map(({ id, status }) => [id, status]));
 }
 
-describe("POST /api/me/invitations/{id}/decline", () => {
+describe("POST /api/me/invitations/{id}/decline and /accept", () => {
   let ctx: TestContext;
   let invitee: Invitee;
 
@@ -132,13 +132,15 @@ describe("POST /api/me/invitations/{id}/decline", () => {
     expect(await inviterView(ctx)).not.toHaveProperty(inv.id);
   });
 
-  it("refuses an invitation sent to another address with email_mismatch, and leaves it pending", async () => {
+  it("answers an invitation sent to another address as an unknown id, and leaves it pending", async () => {
     const inv = await seedInvitation({ orgId: ctx.orgId, email: "someone-else@test.com" });
 
     const res = await decline(inv.id, { Cookie: invitee.cookie });
 
-    expect(res.status).toBe(403);
-    expect(await codeOf(res)).toBe("email_mismatch");
+    expect(res.status).toBe(404);
+    const body = await res.text();
+    expect(JSON.parse(body).code).toBe("invitation_not_found");
+    expect(body).not.toContain("someone-else@test.com");
     expect(await statusOf(inv.id)).toBe("pending");
   });
 
@@ -189,25 +191,63 @@ describe("POST /api/me/invitations/{id}/decline", () => {
     expect(await codeOf(res)).toBe("invitation_not_found");
   });
 
-  it("accepts by id under the same rule: an unverified address or another's is refused, the invitation stays pending", async () => {
-    const unverified = await createTestUser({ emailVerified: false });
-    const own = await seedInvitation({ orgId: ctx.orgId, email: unverified.email });
-    const foreign = await seedInvitation({ orgId: ctx.orgId, email: "someone-else@test.com" });
+  describe("accept by id", () => {
     const accept = (id: string, cookie: string) =>
       app.request(`/api/me/invitations/${id}/accept`, {
         method: "POST",
         headers: { Cookie: cookie },
       });
 
-    const refused = await accept(own.id, unverified.cookie);
-    expect(refused.status).toBe(403);
-    expect(await codeOf(refused)).toBe("email_not_verified");
-    const mismatch = await accept(foreign.id, invitee.cookie);
-    expect(await codeOf(mismatch)).toBe("email_mismatch");
-    expect(await statusOf(own.id)).toBe("pending");
-    expect(await statusOf(foreign.id)).toBe("pending");
+    it("refuses an unverified address with email_not_verified, the invitation staying pending", async () => {
+      const unverified = await createTestUser({ emailVerified: false });
+      const own = await seedInvitation({ orgId: ctx.orgId, email: unverified.email });
 
-    expect((await accept(own.id, invitee.cookie)).status).toBe(403);
+      const res = await accept(own.id, unverified.cookie);
+
+      expect(res.status).toBe(403);
+      expect(await codeOf(res)).toBe("email_not_verified");
+      expect(await statusOf(own.id)).toBe("pending");
+    });
+
+    it("answers another address's invitation as an unknown id, naming no address", async () => {
+      const foreign = await seedInvitation({ orgId: ctx.orgId, email: "someone-else@test.com" });
+
+      const res = await accept(foreign.id, invitee.cookie);
+
+      expect(res.status).toBe(404);
+      const body = await res.text();
+      expect(JSON.parse(body).code).toBe("invitation_not_found");
+      expect(body).not.toContain("someone-else@test.com");
+      expect(await statusOf(foreign.id)).toBe("pending");
+    });
+
+    it("answers an unknown id with invitation_not_found", async () => {
+      const res = await accept(crypto.randomUUID(), invitee.cookie);
+
+      expect(res.status).toBe(404);
+      expect(await codeOf(res)).toBe("invitation_not_found");
+    });
+
+    it.each([
+      ["accepted", "invitation_accepted"],
+      ["expired", "invitation_expired"],
+    ] as const)("refuses an invitation already %s with 410 %s", async (status, code) => {
+      const inv = await seedInvitation({ orgId: ctx.orgId, email: invitee.email, status });
+
+      const res = await accept(inv.id, invitee.cookie);
+
+      expect(res.status).toBe(410);
+      expect(await codeOf(res)).toBe(code);
+    });
+
+    it("joins the organization through an owned pending invitation", async () => {
+      const inv = await seedInvitation({ orgId: ctx.orgId, email: invitee.email });
+
+      const res = await accept(inv.id, invitee.cookie);
+
+      expect(res.status).toBe(200);
+      expect(await statusOf(inv.id)).toBe("accepted");
+    });
   });
 
   it("lets exactly one of a decline and an accept racing on the same invitation through", async () => {

@@ -243,7 +243,7 @@ export async function approveTools(
     if (overLimit.length > 0) {
       throw conflict(
         "tool_approvals_limit",
-        `At most ${MAX_APPROVED_FINGERPRINTS_PER_TOOL} definitions of one tool can be approved, and withdraw an approved definition of ${overLimit.join(", ")} first (one by fingerprint, or all of them), then approve the definition to keep.`,
+        `At most ${MAX_APPROVED_FINGERPRINTS_PER_TOOL} definitions of one tool can be approved: withdraw one approved definition of ${overLimit.join(", ")} (by fingerprint) or all of them first, then approve the definition to keep.`,
         { tools: overLimit },
       );
     }

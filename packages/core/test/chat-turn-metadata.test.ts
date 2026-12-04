@@ -12,8 +12,6 @@ import {
   formatBudgetDuration,
   mergeTurnMetadata,
   readAppstrateToolPartMetadata,
-  parseResume,
-  rawResumeOf,
   turnLimitReached,
   turnMetadataFromMessage,
 } from "../src/chat-turn-metadata.ts";
@@ -234,16 +232,5 @@ describe("readAppstrateToolPartMetadata", () => {
     expect(read?.spaceId).toBeUndefined();
     expect(read?.lookup).toBeUndefined();
     expect(read?.durationMs).toBe(5);
-  });
-});
-
-describe("a message's resume", () => {
-  it("is read off a user message's typed metadata only", () => {
-    const resume = { packageId: "@a/b", name: "B" };
-    const read = (message: unknown) => parseResume(rawResumeOf(message));
-    expect(read({ role: "user", metadata: { appstrate: { resume } } })).toEqual(resume);
-    expect(read({ role: "assistant", metadata: { appstrate: { resume } } })).toBeNull();
-    expect(read({ role: "user", metadata: { appstrate: { resume: { x: 1 } } } })).toBeNull();
-    expect(read({ role: "user", parts: [] })).toBeNull();
   });
 });

@@ -31,11 +31,6 @@ describe("toolCallKindOf", () => {
     expect(toolCallKindOf("invoke_operation", { operation_id: "listAgents" })).toBeUndefined();
     expect(toolCallKindOf("invoke_operation", undefined)).toBeUndefined();
   });
-
-  it("classifies the tools whose name fixes the kind", () => {
-    expect(toolCallKindOf("run_and_wait", undefined)).toEqual({ kind: "run_and_wait" });
-    expect(toolCallKindOf("import_package_file", {})).toEqual({ kind: "package_imported" });
-  });
 });
 
 describe("callKindOf", () => {
@@ -45,19 +40,20 @@ describe("callKindOf", () => {
   };
 
   it("names no connect while the input streams", () => {
-    const argsText = JSON.stringify(args).slice(0, -2);
-    expect(callKindOf({ toolName: "invoke_operation", args, argsText })).toBeUndefined();
+    expect(
+      callKindOf({ toolName: "invoke_operation", args, inputStreaming: true }),
+    ).toBeUndefined();
   });
 
   it("names the connect once the input is complete", () => {
-    expect(
-      callKindOf({ toolName: "invoke_operation", args, argsText: JSON.stringify(args) }),
-    ).toEqual({ kind: "connect", packageId: "@appstrate/gm" });
+    expect(callKindOf({ toolName: "invoke_operation", args, inputStreaming: false })).toEqual({
+      kind: "connect",
+      packageId: "@appstrate/gm",
+    });
   });
 
-  it("names a kind given by the tool name alone while the input streams", () => {
-    expect(callKindOf({ toolName: "run_and_wait", args: {}, argsText: '{"pa' })).toEqual({
-      kind: "run_and_wait",
-    });
+  it("names no kind for a platform tool whose name alone fixes what it is", () => {
+    expect(toolCallKindOf("run_and_wait", undefined)).toBeUndefined();
+    expect(toolCallKindOf("import_package_file", {})).toBeUndefined();
   });
 });

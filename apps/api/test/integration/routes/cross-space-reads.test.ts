@@ -159,6 +159,7 @@ describe("lists spanning the organization's spaces: the shared reach", () => {
           integration_name: "Ada's integration",
           label: "work",
           cause: "refresh_token_revoked",
+          connection_id: crypto.randomUUID(),
         },
       });
     }

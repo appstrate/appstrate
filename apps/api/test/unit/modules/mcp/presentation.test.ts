@@ -5,7 +5,6 @@
 import { describe, it, expect } from "bun:test";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
-import { getEnv } from "@appstrate/env";
 import {
   readToolPresentation,
   type PresentationSubject,
@@ -204,16 +203,28 @@ describe("manifestIcons", () => {
     expect(manifestIcons("data:text/html;base64,AAAA")).toBeUndefined();
   });
 
-  it("points a Lucide icon at this instance's own file, never at a third-party host", () => {
-    const [icon] = manifestIcons("lucide:bot") ?? [];
-    expect(icon?.mimeType).toBe("image/svg+xml");
-    expect(new URL(icon!.src).origin).toBe(new URL(getEnv().APP_URL).origin);
-    expect(new URL(icon!.src).pathname).toBe("/icons/lucide/bot.svg");
+  it("draws a Lucide icon as two inline SVG data URIs, one per theme", () => {
+    const icons = manifestIcons("lucide:bot") ?? [];
+    expect(icons.map((icon) => icon.theme)).toEqual(["light", "dark"]);
+    for (const icon of icons) {
+      expect(icon.mimeType).toBe("image/svg+xml");
+      expect(icon.src.startsWith("data:image/svg+xml;base64,")).toBe(true);
+    }
+    const [light, dark] = icons.map((icon) =>
+      atob(icon.src.slice("data:image/svg+xml;base64,".length)),
+    );
+    expect(light).toContain('stroke="#18181b"');
+    expect(dark).toContain('stroke="#fafafa"');
   });
 
-  it("names no icon for a Lucide name the set lacks or an Iconify id of another set", () => {
+  it("names no icon for a Lucide name the set lacks", () => {
     expect(manifestIcons("lucide:no-such-icon-anywhere")).toBeUndefined();
-    expect(manifestIcons("logos:slack-icon")).toBeUndefined();
+  });
+
+  it("points an Iconify id of another set at Iconify's SVG file", () => {
+    expect(manifestIcons("logos:slack-icon")).toEqual([
+      { src: "https://api.iconify.design/logos/slack-icon.svg", mimeType: "image/svg+xml" },
+    ]);
   });
 
   it("draws an emoji as an inline SVG, and a value nothing can draw as none", () => {

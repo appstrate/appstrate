@@ -41,7 +41,9 @@ export function usePendingInvitationCount(): number {
   return usePendingInvitations().data?.length ?? 0;
 }
 
-type JoinedOrganization = { id: string; role: Parameters<typeof roleI18nKey>[0]; created: boolean };
+/** The organization joined by `POST /api/me/invitations/{id}/accept`. */
+type JoinedOrganization =
+  paths["/api/me/invitations/{id}/accept"]["post"]["responses"]["200"]["content"]["application/json"];
 
 /**
  * After an accept: the joined organization is in the org list when this resolves with its id

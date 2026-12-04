@@ -144,7 +144,7 @@ export function assertInvitationExists(
   }
 }
 
-/** Every door that reads an invitation by its token refuses one that is no longer pending, by why. */
+/** Every door that reads an invitation by its token or id refuses one that is no longer pending, by why. */
 export function assertInvitationUsable(invitation: Pick<Invitation, "status" | "expiresAt">): void {
   if (invitation.status === "accepted") {
     throw gone("invitation_accepted", "Invitation already accepted");
@@ -311,17 +311,15 @@ async function getInvitationById(invitationId: string) {
 
 /**
  * The usable invitation `invitationId` when the caller's account holds its address, verified: the
- * listing's rule (`listPendingInvitationsForUser`), since no link proves the mailbox here.
- * Unknown id: 404; no longer pending: 410; another address: 403.
+ * listing's rule (`listPendingInvitationsForUser`), since no link proves the mailbox here. The id
+ * is no secret, so ownership is judged before anything else about the invitation: an unknown id
+ * and one addressed to someone else both answer 404. An account whose address is not verified:
+ * 403, whatever the id; an owned invitation no longer pending: 410.
  */
 export async function getInvitationForInvitee(
   invitationId: string,
   userId: string,
 ): Promise<Invitation> {
-  const invitation = await getInvitationById(invitationId);
-  assertInvitationExists(invitation);
-  assertInvitationUsable(invitation);
-
   const [account] = await db
     .select({ email: user.email, emailVerified: user.emailVerified })
     .from(user)
@@ -335,14 +333,10 @@ export async function getInvitationForInvitee(
       detail: "Verify this account's email address to answer the invitations sent to it",
     });
   }
-  if (account.email.toLowerCase() !== invitation.email.toLowerCase()) {
-    throw new ApiError({
-      status: 403,
-      code: "email_mismatch",
-      title: "Email mismatch",
-      detail: `This invitation is for ${invitation.email}`,
-    });
-  }
+  const found = await getInvitationById(invitationId);
+  const invitation = found?.email.toLowerCase() === account.email.toLowerCase() ? found : null;
+  assertInvitationExists(invitation);
+  assertInvitationUsable(invitation);
   return invitation;
 }
 

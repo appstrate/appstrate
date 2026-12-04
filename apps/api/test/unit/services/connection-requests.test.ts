@@ -3,7 +3,7 @@
 import { describe, it, expect } from "bun:test";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import {
-  coveringConnectionId,
+  coversRequest,
   missingScopesOfRequest,
   recipientStatus,
 } from "../../../src/services/connection-requests.ts";
@@ -48,7 +48,7 @@ const covering = (
   connections: { id: string; scopesGranted: string[]; needsReconnection?: boolean }[],
   m: IntegrationManifest | null = manifest,
 ) =>
-  coveringConnectionId({
+  coversRequest({
     manifest: m,
     authKey: "google",
     setScopes: ["write"],
@@ -81,15 +81,35 @@ describe("missingScopesOfRequest", () => {
   });
 });
 
-describe("coveringConnectionId", () => {
+describe("coversRequest", () => {
   const full = { id: "full", scopesGranted: ["read", "write"] };
 
-  it("finds none when the covering connection needs reconnection", () => {
-    expect(covering([{ ...full, needsReconnection: true }])).toBeNull();
+  it("is covered when one of several connections holds the scopes", () => {
+    expect(
+      covering([
+        { id: "partial", scopesGranted: ["read"] },
+        { id: "stale", scopesGranted: ["read", "write"], needsReconnection: true },
+        full,
+      ]),
+    ).toBe(true);
   });
 
-  it("finds none without a manifest to judge against", () => {
-    expect(covering([full], null)).toBeNull();
+  it("is not covered when every connection holds less", () => {
+    expect(
+      covering([
+        { id: "a", scopesGranted: ["read"] },
+        { id: "b", scopesGranted: ["write"] },
+      ]),
+    ).toBe(false);
+    expect(covering([])).toBe(false);
+  });
+
+  it("is not covered when the covering connection needs reconnection", () => {
+    expect(covering([{ ...full, needsReconnection: true }])).toBe(false);
+  });
+
+  it("is not covered without a manifest to judge against", () => {
+    expect(covering([full], null)).toBe(false);
   });
 });
 

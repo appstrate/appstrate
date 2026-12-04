@@ -271,9 +271,8 @@ export const orgProxies = pgTable(
 );
 
 /**
- * Which side's connections serve a model configuration (`model_configs.provided_by`). A rule of the
- * configuration (each member brings their own connection, or the organization's serves), distinct
- * from a connection's `owner_type` (`org|user`), the fact of who owns it.
+ * Which side's connections serve a model configuration (`model_configs.provided_by`), distinct
+ * from a connection's `owner_type` (`docs/CASING_CONVENTIONS.md`).
  */
 export const MODEL_CONFIG_PROVIDED_BY = ["organization", "members"] as const;
 export type ModelConfigProvidedBy = (typeof MODEL_CONFIG_PROVIDED_BY)[number];
@@ -408,8 +407,10 @@ export const modelProviderCredentials = pgTable(
      * configuration does, until it is resumed. Its secret stays stored and refreshed.
      */
     suspended: boolean("suspended").notNull().default(false),
-    // The flag stays the authority; written with it, cleared on resume. `suspendedBy` is NULL for a
-    // delegate suspender and once that user is deleted.
+    // The flag mirrors `suspended_at` the way `needs_reconnection` mirrors `needs_reconnection_at`;
+    // the CHECK `model_provider_credentials_suspended_record` keeps them in step. Written with it,
+    // cleared on resume. `suspendedBy` is NULL for a delegate suspender, once that user is deleted,
+    // or when not recorded (rows suspended before the column existed).
     suspendedAt: timestamp("suspended_at", { withTimezone: true }),
     suspendedBy: text("suspended_by").references(() => user.id, { onDelete: "set null" }),
     // NOTE — there is deliberately no `last_refresh_failure_at` here. There was

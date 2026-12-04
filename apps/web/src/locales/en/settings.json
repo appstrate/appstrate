@@ -1561,6 +1561,8 @@
   "integration.clients.platformBadge": "Platform",
   "integration.clients.unavailable": "Unavailable",
   "integration.clients.unavailableHint": "The platform no longer provides this client, so no new connection is possible. Choose another client to use, then reconnect its connections through it. Deleting it deletes its connections.",
+  "integration.clients.refreshError": "Provider refusal: {{code}}",
+  "integration.clients.refreshErrorHint": "The provider refused the last token refresh because of this client or its request (\"{{code}}\", on {{date}}). Check the client id, secret and scopes. The warning clears on the next successful refresh.",
   "integration.clients.inUseUnavailable": "No new connection is possible: the platform no longer provides the client {{client}}, set as the default client. Choose another one in the field above, register one, or ask the platform administrator to restore it.",
   "integration.connection.lock.orgDefaultAsk": "Connection used by default in the space. Ask an admin to pick another one before deleting it or stopping sharing it.",
   "integration.connection.lock.adminPinAsk": "Connection an admin requires for an agent. Ask them to remove it before deleting it or stopping sharing it.",

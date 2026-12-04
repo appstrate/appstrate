@@ -105,8 +105,8 @@ export function candidateServes(
 }
 
 /**
- * The serving order: subscription (oauth2) before API key, then oldest, then lowest id (ties on
- * `created_at` are not the database's to break).
+ * The serving order: subscription (oauth2) before API key, then oldest, then lowest id (a
+ * deterministic order when `created_at` ties).
  */
 export function compareServingOrder(
   a: Pick<ConnectionCandidate, "id" | "providerId" | "createdAt">,

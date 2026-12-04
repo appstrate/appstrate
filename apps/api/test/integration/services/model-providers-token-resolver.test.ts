@@ -717,13 +717,13 @@ describe("OAuth model providers — token-resolver hardening", () => {
     // A reconnect cannot repair a client the token endpoint refuses: never counted, never flagged,
     // even on a token expired past the grace window with a streak one short of the threshold.
     it.each([
-      ["invalid_client", 401, "oauth_client_rejected"],
-      ["unauthorized_client", 401, "oauth_client_rejected"],
-      ["invalid_scope", 400, "oauth_request_misconfigured"],
-      ["unsupported_grant_type", 400, "oauth_request_misconfigured"],
+      ["invalid_client", "oauth_client_rejected", 401],
+      ["unauthorized_client", "oauth_client_rejected", 401],
+      ["invalid_scope", "oauth_request_misconfigured", 400],
+      ["unsupported_grant_type", "oauth_request_misconfigured", 400],
     ] as const)(
       "a refused client or request (%s) answers 502 %s without counting",
-      async (error, status, cause) => {
+      async (error, cause, status) => {
         const id = await seedOAuthCredential({
           orgId,
           userId,

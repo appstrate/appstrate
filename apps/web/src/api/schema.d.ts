@@ -6166,26 +6166,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/icons/lucide/{file}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Lucide icon file
-         * @description Public. One icon of the Lucide set as an SVG file, served from this instance (the set is embedded in the image): the `src` of the MCP `icons` a platform tool result names for an integration whose manifest `icon` is a `lucide:<name>` token, so a client draws it without asking a third-party host. `file` is `<name>.svg`; an alias of the set is served as the icon it points to. Stateless and cacheable for a week; sent with `X-Content-Type-Options: nosniff` and a CSP that allows no script and no load.
-         */
-        get: operations["getLucideIcon"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/internal/integration-bundle/{scope}/{name}": {
         parameters: {
             query?: never;
@@ -15070,8 +15050,17 @@ export interface operations {
                     "text/html": string;
                 };
             };
-            /** @description The space has no OAuth client registered for this auth and none could be auto-provisioned; the page says the failure is permanent and to ask an administrator, while the operator-facing detail naming the exact remedy stays on the server log — this route carries no session (HTML error page). For an auth whose client is pre-registered the link stays reusable, so a retry after the administrator registers one needs no re-mint and the page says to open the link again. For an auth that auto-provisions its client at the authorization server (DCR) the link is burned — reaching this refusal means a registration was already attempted upstream, and a reusable link would replay it on every click — so the page says to request a new connection link instead. */
+            /** @description The auth's OAuth client cannot be used (its secret cannot be decrypted) or its authorization server's client could not be provisioned (HTML error page); the operator-facing detail stays on the server log. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description The space has no OAuth client usable for this auth: none registered (`oauth_client_not_registered`) or clients of its own and no default (`oauth_client_default_missing`) (HTML error page). The page says the failure is permanent and to ask an administrator, while the operator-facing detail naming the exact remedy stays on the server log — this route carries no session. For an auth whose client is pre-registered the link stays reusable, so a retry after the administrator registers one needs no re-mint and the page says to open the link again. For an auth that auto-provisions its client at the authorization server (DCR) the link is burned — reaching this refusal means a registration was already attempted upstream, and a reusable link would replay it on every click — so the page says to request a new connection link instead. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15227,7 +15216,7 @@ export interface operations {
             };
             /** @description Invalid body, CSRF token, credentials or variables. oauth2: any other 400 refusal of the flow is `connection_not_ready`, with a generic detail. A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent. The page session survives and the form can be submitted again, unless an oauth2 `connect.login` token request was sent (a `login_rejected` from the token endpoint, a refusal after it). */
             400: components["responses"]["ValidationError"];
-            /** @description oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. oauth2 declaring `connect.login`: the auth has no usable OAuth client. None registered is `oauth_client_not_registered` (409), whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing` (409), or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden` (403). */
+            /** @description oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. oauth2 declaring `connect.login`: the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15249,7 +15238,7 @@ export interface operations {
             };
             /** @description No active connect session (an oauth2 `connect.login` form already submitted included), or the integration or auth is gone. oauth2: a 404 refusal of the flow is `connection_not_ready`, with a generic detail. */
             404: components["responses"]["NotFound"];
-            /** @description `identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). An auth with no registered OAuth client is `oauth_client_not_registered`; clients registered with none the default here is `oauth_client_default_missing`. */
+            /** @description `identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). No usable OAuth client at connect time: None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`, or `connection_scope_narrowing` to reconnect an organization-level connection. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15846,10 +15835,10 @@ export interface operations {
             };
             /** @description Invalid body or credentials. A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent. */
             400: components["responses"]["ValidationError"];
-            /** @description Insufficient permissions. oauth2 declaring `connect.login`: the auth has no usable OAuth client. None registered is `oauth_client_not_registered` (409), whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing` (409), or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden` (403). */
+            /** @description Insufficient permissions. oauth2 declaring `connect.login`: the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403). */
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). An auth with no registered OAuth client is `oauth_client_not_registered`; clients registered with none the default here is `oauth_client_default_missing`. */
+            /** @description `identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). No usable OAuth client at connect time: None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`, or `connection_scope_narrowing` to reconnect an organization-level connection. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15972,7 +15961,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
-            /** @description Insufficient permissions; `oauth_client_choice_forbidden` for a `client_ref` from a caller who does not manage the OAuth clients of the target; or the auth has no usable OAuth client. None registered is `oauth_client_not_registered` (409), whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing` (409), or `connection_scope_narrowing` (409) to reconnect an organization-level connection; one whose secret cannot be decrypted is `forbidden` (403). */
+            /** @description Insufficient permissions; `oauth_client_choice_forbidden` for a `client_ref` from a caller who does not manage the OAuth clients of the target; or the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15982,7 +15971,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description). `oauth_client_not_registered` when the auth has no OAuth client at any tier (the platform clients an administrator can adopt are in `system_client_refs`). `oauth_client_default_missing` without a `client_ref`: the space holds OAuth clients of its own and no default (no choice of its own, no organization default to inherit). */
+            /** @description `system_client_unavailable` or `connection_scope_narrowing` for a `client_ref` (see its description). Without a `client_ref`, the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); the space holding clients of its own but no default (no choice of its own and no organization default to inherit) is `oauth_client_default_missing`, or `connection_scope_narrowing` to reconnect an organization-level connection. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20251,7 +20240,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Not the dashboard's session (`dashboard_session_required`), an unverified address (`email_not_verified`), or an invitation sent to another address (`email_mismatch`) */
+            /** @description Not the dashboard's session (`dashboard_session_required`) or an unverified address (`email_not_verified`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -20260,7 +20249,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            404: components["responses"]["NotFound"];
+            /** @description Unknown invitation, or one addressed to another account */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             /** @description Invitation already accepted, cancelled, declined, or expired */
             410: {
                 headers: {
@@ -20294,7 +20291,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Not the dashboard's session (`dashboard_session_required`), an unverified address (`email_not_verified`), or an invitation sent to another address (`email_mismatch`) */
+            /** @description Not the dashboard's session (`dashboard_session_required`) or an unverified address (`email_not_verified`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -20303,17 +20300,17 @@ export interface operations {
                     /**
                      * @example {
                      *       "type": "about:blank",
-                     *       "title": "Email mismatch",
+                     *       "title": "Email not verified",
                      *       "status": 403,
-                     *       "detail": "This invitation is for newuser@example.com",
-                     *       "code": "email_mismatch",
+                     *       "detail": "Verify this account's email address to answer the invitations sent to it",
+                     *       "code": "email_not_verified",
                      *       "request_id": "req_stu901"
                      *     }
                      */
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Invitation not found */
+            /** @description Unknown invitation, or one addressed to another account */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -33774,43 +33771,6 @@ export interface operations {
                         uptime_ms?: number;
                         checks?: Record<string, never>;
                     };
-                };
-            };
-        };
-    };
-    getLucideIcon: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description `<name>.svg`: a Lucide icon name in kebab case. */
-                file: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The icon */
-            200: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    /** @description `public, max-age=604800`. */
-                    "Cache-Control"?: string;
-                    /** @description `nosniff`. */
-                    "X-Content-Type-Options"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "image/svg+xml": string;
-                };
-            };
-            /** @description `file` names no icon of the set */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
         };

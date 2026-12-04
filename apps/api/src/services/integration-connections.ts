@@ -1951,9 +1951,6 @@ export async function resolveIntegrationClientById(
   return bound(resolved(rowClientId, clientSecret, method));
 }
 
-/** An RFC 6749 `error` code is a short token; bound what a misbehaving endpoint can store. */
-const MAX_REFRESH_ERROR_LENGTH = 100;
-
 /**
  * Remember on the OAuth client row the refresh failure blamed on it (a refused client or request),
  * so an administrator sees it beyond the log. Only the RFC 6749 §5.2 `error` code is kept: the
@@ -1961,6 +1958,7 @@ const MAX_REFRESH_ERROR_LENGTH = 100;
  * unknown ref names no row: skipped.
  */
 export async function recordClientRefreshError(
+  orgId: string,
   clientRef: string | null,
   oauthError: string,
 ): Promise<void> {
@@ -1968,14 +1966,19 @@ export async function recordClientRefreshError(
   await db
     .update(integrationOauthClients)
     .set({
-      lastRefreshError: oauthError.slice(0, MAX_REFRESH_ERROR_LENGTH),
+      lastRefreshError: oauthError,
       lastRefreshErrorAt: new Date(),
     })
-    .where(eq(integrationOauthClients.id, clientRef));
+    .where(
+      and(eq(integrationOauthClients.id, clientRef), eq(integrationOauthClients.orgId, orgId)),
+    );
 }
 
 /** A refresh through the client succeeded: its recorded failure is stale. */
-export async function clearClientRefreshError(clientRef: string | null): Promise<void> {
+export async function clearClientRefreshError(
+  orgId: string,
+  clientRef: string | null,
+): Promise<void> {
   if (clientRef === null || !isUuid(clientRef)) return;
   await db
     .update(integrationOauthClients)
@@ -1983,6 +1986,7 @@ export async function clearClientRefreshError(clientRef: string | null): Promise
     .where(
       and(
         eq(integrationOauthClients.id, clientRef),
+        eq(integrationOauthClients.orgId, orgId),
         isNotNull(integrationOauthClients.lastRefreshError),
       ),
     );

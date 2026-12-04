@@ -2,14 +2,12 @@
 
 /**
  * The sidecar's POST path to the platform's `/internal/*` routes: run token, per-attempt timeout,
- * optional overall deadline, and retries (transport error, 5xx, 429) with exponential backoff.
+ * optional overall deadline, and retries (transport error or 5xx) with jittered exponential
+ * backoff. A 429 is returned at once, never retried: the platform's window for it is a minute,
+ * longer than any of these callers' budgets, so a retry would fail and spend the budget.
  */
 
-import {
-  computeBackoffDelayMs,
-  isRetryableHttpStatus,
-  type BackoffOptions,
-} from "@appstrate/afps-shared/backoff";
+import { computeBackoffDelayMs, type BackoffOptions } from "@appstrate/afps-shared/backoff";
 
 /** `base` + `path`, whatever trailing slash `base` carries; `path` starts with `/`. */
 export function platformUrl(base: string, path: string): string {
@@ -24,12 +22,11 @@ export interface PlatformPostOptions {
   path: string;
   /** Sent as `application/json`; omitted for a bodyless POST. */
   body?: string;
-  /** Retries after the first attempt (default 0); only for a POST the platform treats as idempotent. */
-  retries?: number;
-  /** Pause between retries; without it a retry is immediate. */
-  backoff?: BackoffOptions;
-  /** Pause before retry `n` (1-based); overrides `backoff` (tests inject zero). */
-  retryDelayMs?: (retry: number) => number;
+  /**
+   * Retries after the first attempt, with the pauses between them (none by default); only for a
+   * POST the platform treats as idempotent.
+   */
+  retry?: { count: number; backoff: BackoffOptions };
   /** Bound of one attempt. */
   attemptTimeoutMs?: number;
   /** Overall deadline, read per attempt and per pause; once aborted, no further attempt is made. */
@@ -53,10 +50,7 @@ function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
 /** Resolves with the final response whatever its status; rejects with the last transport error. */
 export async function postToPlatform(opts: PlatformPostOptions): Promise<Response> {
   const fetchFn = opts.fetchFn ?? fetch;
-  const retries = opts.retries ?? 0;
-  const { backoff } = opts;
-  const delayMs =
-    opts.retryDelayMs ?? ((retry: number) => (backoff ? computeBackoffDelayMs(retry, backoff) : 0));
+  const retries = opts.retry?.count ?? 0;
   const url = platformUrl(opts.platformApiUrl, opts.path);
   const headers: Record<string, string> = { Authorization: `Bearer ${opts.runToken}` };
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
@@ -76,7 +70,7 @@ export async function postToPlatform(opts: PlatformPostOptions): Promise<Respons
         ...(opts.body !== undefined ? { body: opts.body } : {}),
         ...(signal ? { signal } : {}),
       });
-      if (!isRetryableHttpStatus(res.status)) return res;
+      if (res.status < 500) return res;
       failure = { res };
     } catch (err) {
       failure = { err };
@@ -87,9 +81,12 @@ export async function postToPlatform(opts: PlatformPostOptions): Promise<Respons
     };
     // This attempt's deadline counts even if its owner has cleared it since.
     const ended = () => deadline?.aborted === true || opts.deadline?.()?.aborted === true;
-    if (attempt >= retries || ended()) return settle();
-    await pause(delayMs(attempt + 1), deadline ?? opts.deadline?.());
-    if (ended()) return settle();
+    if (!opts.retry || attempt >= retries || ended()) return settle();
     if ("res" in failure) await failure.res.body?.cancel().catch(() => {});
+    await pause(
+      computeBackoffDelayMs(attempt + 1, opts.retry.backoff),
+      deadline ?? opts.deadline?.(),
+    );
+    if (ended()) return settle();
   }
 }

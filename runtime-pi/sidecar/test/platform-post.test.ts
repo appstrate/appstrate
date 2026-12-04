@@ -14,6 +14,8 @@ function scripted(answers: Array<number | Error>) {
   return { seen, fetchFn };
 }
 
+const zero = { baseMs: 0, capMs: 0 };
+const retry = (count: number) => ({ retry: { count, backoff: zero } });
 const base = { platformApiUrl: "http://api", runToken: "tok", path: "/internal/x" };
 
 describe("platformUrl", () => {
@@ -46,35 +48,50 @@ describe("postToPlatform", () => {
     expect(seen).toHaveLength(1);
   });
 
-  it("retries 5xx, 429 and transport errors, and returns the final answer", async () => {
-    const { seen, fetchFn } = scripted([new Error("down"), 429, 503, 204]);
-    const res = await postToPlatform({ ...base, fetchFn, retries: 3, retryDelayMs: () => 0 });
+  it("retries 5xx and transport errors, and returns the final answer", async () => {
+    const { seen, fetchFn } = scripted([new Error("down"), 500, 503, 204]);
+    const res = await postToPlatform({ ...base, fetchFn, ...retry(3) });
     expect(res.status).toBe(204);
     expect(seen).toHaveLength(4);
   });
 
+  it("returns a 429 at once, without retry", async () => {
+    const { seen, fetchFn } = scripted([429, 204]);
+    const res = await postToPlatform({ ...base, fetchFn, ...retry(3) });
+    expect(res.status).toBe(429);
+    expect(seen).toHaveLength(1);
+  });
+
   it("does not retry another status", async () => {
     const { seen, fetchFn } = scripted([400, 204]);
-    const res = await postToPlatform({ ...base, fetchFn, retries: 3, retryDelayMs: () => 0 });
+    const res = await postToPlatform({ ...base, fetchFn, ...retry(3) });
     expect(res.status).toBe(400);
     expect(seen).toHaveLength(1);
   });
 
-  it("returns the last retryable answer, or rejects with the last error, once retries are spent", async () => {
-    const throttled = scripted([429]);
+  it("pauses by the configured backoff between retries", async () => {
+    const { seen, fetchFn } = scripted([503, 503, 204]);
+    const started = Date.now();
     const res = await postToPlatform({
       ...base,
-      fetchFn: throttled.fetchFn,
-      retries: 2,
-      retryDelayMs: () => 0,
+      fetchFn,
+      retry: { count: 2, backoff: { baseMs: 40, capMs: 40 } },
     });
-    expect(res.status).toBe(429);
-    expect(throttled.seen).toHaveLength(3);
+    expect(res.status).toBe(204);
+    expect(seen).toHaveLength(3);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(70);
+  });
+
+  it("returns the last retryable answer, or rejects with the last error, once retries are spent", async () => {
+    const failing = scripted([503]);
+    const res = await postToPlatform({ ...base, fetchFn: failing.fetchFn, ...retry(2) });
+    expect(res.status).toBe(503);
+    expect(failing.seen).toHaveLength(3);
 
     const down = scripted([new Error("down")]);
-    await expect(
-      postToPlatform({ ...base, fetchFn: down.fetchFn, retries: 1, retryDelayMs: () => 0 }),
-    ).rejects.toThrow("down");
+    await expect(postToPlatform({ ...base, fetchFn: down.fetchFn, ...retry(1) })).rejects.toThrow(
+      "down",
+    );
     expect(down.seen).toHaveLength(2);
   });
 
@@ -85,8 +102,7 @@ describe("postToPlatform", () => {
     const res = await postToPlatform({
       ...base,
       fetchFn,
-      retries: 5,
-      retryDelayMs: () => 30_000,
+      retry: { count: 5, backoff: { baseMs: 30_000, capMs: 30_000 } },
       deadline: () => deadline,
     });
     expect(res.status).toBe(503);
@@ -100,11 +116,49 @@ describe("postToPlatform", () => {
       postToPlatform({
         ...base,
         fetchFn,
-        retries: 5,
-        retryDelayMs: () => 0,
+        ...retry(5),
         deadline: () => AbortSignal.abort(),
       }),
     ).rejects.toThrow("down");
+    expect(seen).toHaveLength(1);
+  });
+
+  it("honours the attempt's deadline once its owner has cleared it", async () => {
+    const { seen, fetchFn } = scripted([503]);
+    const captured = new AbortController();
+    let cleared = false;
+    const fetchAndAbort = (async (...args: Parameters<typeof fetch>) => {
+      const res = await fetchFn(...args);
+      captured.abort();
+      cleared = true;
+      return res;
+    }) as typeof fetch;
+    const res = await postToPlatform({
+      ...base,
+      fetchFn: fetchAndAbort,
+      ...retry(5),
+      deadline: () => (cleared ? undefined : captured.signal),
+    });
+    expect(res.status).toBe(503);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("honours a different deadline signal handed out after the attempt started", async () => {
+    const { seen, fetchFn } = scripted([503]);
+    const later = new AbortController();
+    let calls = 0;
+    const fetchAndAbort = (async (...args: Parameters<typeof fetch>) => {
+      const res = await fetchFn(...args);
+      later.abort();
+      return res;
+    }) as typeof fetch;
+    const res = await postToPlatform({
+      ...base,
+      fetchFn: fetchAndAbort,
+      ...retry(5),
+      deadline: () => (calls++ === 0 ? new AbortController().signal : later.signal),
+    });
+    expect(res.status).toBe(503);
     expect(seen).toHaveLength(1);
   });
 });

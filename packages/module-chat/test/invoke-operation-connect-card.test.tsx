@@ -17,7 +17,6 @@ function breakout(operationId: string, offer: Record<string, string>): string {
     toolCallId: "call_1",
     toolName: "invoke_operation",
     args,
-    argsText: JSON.stringify(args),
     result: { output: { ok: true }, connectOffers: [offer] },
     status: { type: "complete" },
   } as unknown as ToolPartProps;
@@ -47,9 +46,24 @@ describe("InvokeOperationBreakout connect card", () => {
       toolCallId: "call_1",
       toolName: "invoke_operation",
       args: { operation_id: "initiateIntegrationConnect" },
-      argsText: "",
       result: { connectOffers: [{ connect_url: "https://app/c?t=1" }] },
       status: { type: "complete" },
+    } as unknown as ToolPartProps;
+    expect(renderConnectCard(<InvokeOperationBreakout {...props} />)).toBe("");
+  });
+
+  it("draws nothing while the kickoff's input is still streaming", () => {
+    const args = {
+      operation_id: "initiateIntegrationConnect",
+      path_params: { packageId: "@appstrate/gm" },
+    };
+    const props = {
+      type: "tool-call",
+      toolCallId: "call_1",
+      toolName: "invoke_operation",
+      args,
+      inputStreaming: true,
+      status: { type: "running" },
     } as unknown as ToolPartProps;
     expect(renderConnectCard(<InvokeOperationBreakout {...props} />)).toBe("");
   });

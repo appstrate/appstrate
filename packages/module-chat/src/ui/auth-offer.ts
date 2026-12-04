@@ -15,12 +15,9 @@
 
 import type { IntegrationConnectCompletion } from "@appstrate/core/connect-handshake";
 import { readConnectOffers } from "../connect-offer.ts";
-import {
-  parseResume,
-  rawResumeOf,
-  type AppstrateResumeMetadata,
-} from "@appstrate/core/chat-turn-metadata";
+import type { AppstrateResumeMetadata } from "@appstrate/core/chat-turn-metadata";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
+import { parseResume, rawResumeOf } from "./resume-metadata.ts";
 import { sourceMessage } from "./turn-error-state.ts";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 

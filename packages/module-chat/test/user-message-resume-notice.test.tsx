@@ -73,9 +73,4 @@ describe("the resume turn of a completed connection", () => {
     expect(html).toContain("notes");
     expect(html).not.toContain(INSTRUCTION);
   });
-
-  it("is a plain bubble when the text merely looks like a resume, with no metadata", () => {
-    const html = render("\u2063appstrate:integration-connected\u2063{}\u2063hello");
-    expect(html).not.toContain("connect.resumed");
-  });
 });

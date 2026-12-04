@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { integrationCallRecordSchema, toolsObservedSchema } from "../src/sidecar-types.ts";
+import { integrationCallRecordSchema } from "../src/sidecar-types.ts";
 
 const record = {
   call_id: "01900000-0000-7000-8000-000000000000",
@@ -18,39 +18,5 @@ describe("integrationCallRecordSchema", () => {
   it("accepts a record and refuses a field it does not know", () => {
     expect(integrationCallRecordSchema.safeParse(record).success).toBe(true);
     expect(integrationCallRecordSchema.safeParse({ ...record, extra: 1 }).success).toBe(false);
-  });
-
-  it("ties `credential_revision` to a 2xx and `required_scopes` to a 403 through a connection", () => {
-    const revision = "0123456789abcdef";
-    expect(
-      integrationCallRecordSchema.safeParse({ ...record, credential_revision: revision }).success,
-    ).toBe(true);
-    expect(
-      integrationCallRecordSchema.safeParse({
-        ...record,
-        outcome: "500",
-        credential_revision: revision,
-      }).success,
-    ).toBe(false);
-    expect(
-      integrationCallRecordSchema.safeParse({
-        ...record,
-        outcome: "403",
-        required_scopes: ["read"],
-      }).success,
-    ).toBe(true);
-    expect(
-      integrationCallRecordSchema.safeParse({ ...record, required_scopes: ["read"] }).success,
-    ).toBe(false);
-  });
-});
-
-describe("toolsObservedSchema", () => {
-  it("sends `tools` and `truncated` together or not at all", () => {
-    expect(toolsObservedSchema.safeParse({ unavailable: [] }).success).toBe(true);
-    expect(
-      toolsObservedSchema.safeParse({ tools: [], truncated: false, unavailable: [] }).success,
-    ).toBe(true);
-    expect(toolsObservedSchema.safeParse({ tools: [], unavailable: [] }).success).toBe(false);
   });
 });

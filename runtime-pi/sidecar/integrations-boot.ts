@@ -211,8 +211,6 @@ interface BundleFetchOptions {
    * Defaults to the system resolver.
    */
   resolveHostFn?: HostResolver;
-  /** Override for tests: pause before a tools-observed retry (default: exponential backoff). */
-  retryDelayMs?: (attempt: number) => number;
 }
 
 interface BootIntegrationsResult {

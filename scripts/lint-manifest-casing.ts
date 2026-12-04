@@ -271,8 +271,10 @@ const EXCLUDED_SCOPES: readonly ExcludedScope[] = [
   // day `icon_url` stops being spelled `iconUrl` in a response schema, the
   // regenerated client stops producing the hit and `deadExclusions` reports
   // this line. Delete it then — do not edit the generated file.
-  // `displayName` is the model-provider registry name of `ModelConfig.accepts[]` (4e).
-  { path: "apps/web/src/api/schema.d.ts", keys: ["iconUrl", "displayName"], reason: WIRE_DTO },
+  // `iconUrl` maps from the canonical `icon_url`. `displayName` is the model-provider registry name
+  // of `ModelConfig.accepts[]`, a 4e camelCase wire name that maps from nothing.
+  { path: "apps/web/src/api/schema.d.ts", keys: ["iconUrl"], reason: WIRE_DTO },
+  { path: "apps/web/src/api/schema.d.ts", keys: ["displayName"], reason: MODULE_DESCRIPTOR },
   { path: "apps/web/src/components/package-detail/", keys: ["displayName"], reason: WIRE_DTO },
   {
     path: "apps/web/src/pages/unified-package-detail.tsx",

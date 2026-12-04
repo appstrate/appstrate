@@ -881,6 +881,7 @@ constraint integration_oauth_clients integration_oauth_clients_space_id_spaces_i
 constraint integration_oauth_clients ioc_auth_method_values CHECK (((token_endpoint_auth_method IS NULL) OR (token_endpoint_auth_method = ANY (ARRAY['client_secret_post'::text, 'client_secret_basic'::text, 'none'::text]))))
 constraint integration_oauth_clients ioc_issuer_is_auto CHECK (((issuer IS NULL) OR (auto_provisioned AND (issuer <> ''::text))))
 constraint integration_oauth_clients ioc_public_iff_no_secret CHECK (((system_client_ref IS NOT NULL) OR ((token_endpoint_auth_method = 'none'::text) AND (client_secret_encrypted = ''::text)) OR ((token_endpoint_auth_method IS DISTINCT FROM 'none'::text) AND (client_secret_encrypted <> ''::text))))
+constraint integration_oauth_clients ioc_refresh_error_dated CHECK (((last_refresh_error IS NULL) = (last_refresh_error_at IS NULL)))
 constraint integration_oauth_clients ioc_system_xor_own CHECK ((((system_client_ref IS NULL) AND (client_id IS NOT NULL) AND (client_id <> ''::text)) OR ((system_client_ref IS NOT NULL) AND (client_id IS NULL) AND (client_secret_encrypted = ''::text) AND (token_endpoint_auth_method IS NULL) AND (redirect_uri IS NULL) AND (NOT auto_provisioned))))
 constraint integration_org_defaults integration_org_defaults_connection_ids_cardinality CHECK (((cardinality(connection_ids) >= 1) AND (cardinality(connection_ids) <= 20)))
 constraint integration_org_defaults integration_org_defaults_integration_package_id_packages_id_fk FOREIGN KEY (integration_package_id) REFERENCES packages(id) ON DELETE CASCADE

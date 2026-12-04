@@ -968,33 +968,37 @@ export const DISPATCHED_FAILURE_CODES = [
 ] as const;
 
 /**
- * One upstream call on the wire of `POST /internal/integration-calls` (snake_case). `.strict()`:
+ * One upstream call on the wire of `POST /internal/integration-calls` (snake_case). strict:
  * the platform refuses a field it does not know, so the sidecar builds its records from this type.
  */
 export const integrationCallRecordSchema = z
-  .object({
-    // Minted by the sidecar: with the run, the key a retried batch is deduplicated on.
+  .strictObject({
+    /** Minted by the sidecar: with the run, the key a retried batch is deduplicated on. */
     call_id: z.uuid(),
     /** When the upstream call started (RFC 3339). */
     called_at: z.iso.datetime({ offset: true }),
     integration_id: z.string().min(1).max(214),
     /** NULL for an integration that binds no connection (unauthenticated, AFPS §7.2). */
     connection_id: z.uuid().nullable(),
-    // An HTTP method token (RFC 9110 §9.1).
+    /** An HTTP method token (RFC 9110 §9.1). */
     method: z
       .string()
       .max(MAX_INTEGRATION_CALL_TEXT)
       .regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/),
-    // Never a credential value (`{{field}}` in its place). NULL: an operation of a local MCP
-    // server, whose upstream requests the sidecar does not see.
+    /**
+     * Never a credential value (`{{field}}` in its place). NULL: an operation of a local MCP
+     * server, whose upstream requests the sidecar does not see.
+     */
     host: z
       .string()
       .min(1)
       .max(MAX_INTEGRATION_CALL_TEXT)
       .regex(/^[^\s\p{Cc}]+$/u)
       .nullable(),
-    // The upstream's HTTP status, or the sidecar's failure code after dispatch. Any three-digit
-    // status an upstream answers (some answer outside 1xx-5xx, e.g. 999).
+    /**
+     * The upstream's HTTP status, or the sidecar's failure code after dispatch. Any three-digit
+     * status an upstream answers (some answer outside 1xx-5xx, e.g. 999).
+     */
     outcome: z.union([z.string().regex(/^[0-9]{3}$/), z.enum(DISPATCHED_FAILURE_CODES)]),
     duration_ms: z.int().min(0).max(2_147_483_647),
     /** Set only on a record that ends the connection's rejection streak. */
@@ -1002,7 +1006,6 @@ export const integrationCallRecordSchema = z
     /** Set only on a 403 `insufficient_scope` through a connection: the scopes the challenge named. */
     required_scopes: z.array(scopeTokenSchema).min(1).max(MAX_REQUIRED_SCOPES).optional(),
   })
-  .strict()
   .refine(
     (call) =>
       call.credential_revision === undefined ||
@@ -1024,11 +1027,9 @@ export const integrationCallRecordSchema = z
 export type IntegrationCallRecord = z.infer<typeof integrationCallRecordSchema>;
 
 /** Body of `POST /internal/integration-calls`. */
-export const integrationCallsBodySchema = z
-  .object({
-    calls: z.array(integrationCallRecordSchema).min(1).max(INTEGRATION_CALLS_MAX_PER_BATCH),
-  })
-  .strict();
+export const integrationCallsBodySchema = z.strictObject({
+  calls: z.array(integrationCallRecordSchema).min(1).max(INTEGRATION_CALLS_MAX_PER_BATCH),
+});
 
 /** Body of `POST /internal/integration-credentials/:scope/:name/tools-observed`. */
 export const toolsObservedSchema = z

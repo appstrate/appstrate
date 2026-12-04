@@ -697,25 +697,21 @@ export function capObservedTools<T>(
 const TOOLS_OBSERVED_TIMEOUT_MS = 10_000;
 /** The route is idempotent, so a failed attempt is retried. */
 const TOOLS_OBSERVED_RETRIES = 2;
-const TOOLS_OBSERVED_BACKOFF = { baseMs: 500, capMs: 2_000 } as const;
+const TOOLS_OBSERVED_BACKOFF = { baseMs: 500, capMs: 2_000, jitterRatio: 0.5 } as const;
+/** One attempt, so a hung one leaves budget for the retries. */
+const TOOLS_OBSERVED_ATTEMPT_TIMEOUT_MS = 3_000;
 
 /**
  * What a run's remote upstream listed, reported so the platform can snapshot it. The whole report
- * shares one deadline, retries and pauses included; a transport error, a 5xx or a 429 is retried
- * after a short pause within it, any other answer is final.
+ * shares one deadline, retries and pauses included; a transport error or a 5xx is retried after
+ * a short jittered pause within it, any other answer (a 429 included) is final.
  */
 export function postIntegrationToolsObserved(
   integrationId: string,
   connectionId: string | undefined,
   /** Omitted `tools`: the report only carries `unavailable` and records no snapshot. */
   observed: ToolsObservedBody,
-  opts: {
-    platformApiUrl: string;
-    runToken: string;
-    fetchFn?: typeof fetch;
-    /** Retry pauses; tests inject zero. */
-    retryDelayMs?: (attempt: number) => number;
-  },
+  opts: { platformApiUrl: string; runToken: string; fetchFn?: typeof fetch },
 ): Promise<Response> {
   const deadline = AbortSignal.timeout(TOOLS_OBSERVED_TIMEOUT_MS);
   return postToPlatform({
@@ -724,9 +720,8 @@ export function postIntegrationToolsObserved(
     ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
     path: `/internal/integration-credentials/${integrationId}/tools-observed${credentialsQuery(connectionId)}`,
     body: JSON.stringify(observed),
-    retries: TOOLS_OBSERVED_RETRIES,
-    backoff: TOOLS_OBSERVED_BACKOFF,
-    ...(opts.retryDelayMs ? { retryDelayMs: opts.retryDelayMs } : {}),
+    retry: { count: TOOLS_OBSERVED_RETRIES, backoff: TOOLS_OBSERVED_BACKOFF },
+    attemptTimeoutMs: TOOLS_OBSERVED_ATTEMPT_TIMEOUT_MS,
     deadline: () => deadline,
   });
 }

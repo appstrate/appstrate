@@ -71,6 +71,7 @@ describe("Notifications feed API (per-recipient)", () => {
         integration_name: "Ada's integration",
         label: "work",
         cause: "refresh_token_revoked",
+        connection_id: crypto.randomUUID(),
       },
     });
   }

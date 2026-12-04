@@ -90,7 +90,6 @@ import { ORG_PATH_MIDDLEWARE } from "../../src/middleware/org-path-context.ts";
 import meRouter from "../../src/routes/me.ts";
 import profileRouter from "../../src/routes/profile.ts";
 import invitationsRouter from "../../src/routes/invitations.ts";
-import { createIconsRouter } from "../../src/routes/icons.ts";
 import { createOAuthClientMetadataRouter } from "../../src/routes/oauth-client-metadata.ts";
 import welcomeRouter from "../../src/routes/welcome.ts";
 
@@ -330,7 +329,6 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
   app.route(LLM_PROXY_MOUNT, createLlmProxyRouter());
   app.route("/invite", invitationsRouter);
   app.route("/oauth", createOAuthClientMetadataRouter());
-  app.route("/icons", createIconsRouter());
   app.route("/api", welcomeRouter);
   app.route("/internal", createInternalRouter());
   app.route(RUN_LLM_PROXY_MOUNT, createRunLlmProxyRouter());

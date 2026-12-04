@@ -13,6 +13,7 @@ import {
   getOrgName,
 } from "../services/invitations.ts";
 import { joinOrganizationWithInvitation } from "../services/invitation-accept.ts";
+import { getClientIpFromRequest } from "../lib/client-ip.ts";
 import { getSessionForwardingCookies } from "../lib/auth-cookies.ts";
 
 const router = new Hono();
@@ -82,7 +83,12 @@ router.post("/:token/accept", async (c) => {
     });
   }
 
-  return c.json(await joinOrganizationWithInvitation(invitation, session.user.id, c.req.raw));
+  return c.json(
+    await joinOrganizationWithInvitation(invitation, session.user.id, {
+      ip: getClientIpFromRequest(c.req.raw),
+      userAgent: c.req.header("user-agent") ?? null,
+    }),
+  );
 });
 
 export default router;

@@ -11,7 +11,8 @@
  */
 
 import { getErrorMessage } from "@appstrate/core/errors";
-import { isMcpProtocolError, McpError, type CallToolResult } from "@appstrate/mcp-transport";
+import { isMcpProtocolError, type CallToolResult } from "@appstrate/mcp-transport";
+import { McpError } from "@modelcontextprotocol/sdk/types.js";
 import type { BlobStore } from "./blob-store.ts";
 import { scrubSecretMaterial } from "./redact.ts";
 import { logger } from "./logger.ts";

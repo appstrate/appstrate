@@ -1,9 +1,11 @@
 -- 0066 — rename the `display_name` key of an `integration_tools_review` notice's payload to
--- `integration_name`, the key the three other integration notices use (#2562 O9). The payload is
+-- `integration_name`, the key the three other integration notices use. The payload is
 -- returned verbatim by `GET /api/notifications`; the web reads only the new spelling, so an
 -- unrenamed notice shows the integration's package id instead of its name.
 -- Display only: run AFTER the release, no start-up guard. Idempotent: it rewrites only the rows
--- still holding `display_name`, and `integration_name` wins nothing it did not already set.
+-- still holding `display_name`. A row holding both keys ends with `integration_name` set to the
+-- `display_name` value (the right operand of `||` wins) and `display_name` removed; a row holding
+-- only `integration_name` does not match.
 -- Cost: one sequential scan of `notifications` (no index on the payload).
 -- Rows: UNMEASURED — rehearse on a restored dump first (README requirement 4).
 

@@ -2,8 +2,8 @@
 
 /**
  * The invitations waiting for an account carry the tokens that join an organization, and
- * answering one is a person's click on the dashboard: the listing and the decline answer that
- * session alone. Every other credential of the same person is refused — the chat's loopback
+ * answering one is a person's click on the dashboard: the listing, the accept by id and the decline
+ * answer that session alone. Every other credential of the same person is refused — the chat's loopback
  * bearer, a third-party OAuth client's token, and the session or a minted MCP instance token
  * re-entering through `invoke_operation`'s in-process dispatch — and neither is in the MCP catalog.
  */
@@ -144,6 +144,20 @@ describe("the pending invitations of an account, through every door", () => {
     },
   );
 
+  it.each(Object.keys(CREDENTIALS))(
+    "refuses an accept by %s with dashboard_session_required, the invitation still pending",
+    async (credential) => {
+      const headers = await CREDENTIALS[credential as keyof typeof CREDENTIALS](ctx);
+      const res = await app.request(`/api/me/invitations/${invitation.id}/accept`, {
+        method: "POST",
+        headers,
+      });
+      expect(res.status, await res.clone().text()).toBe(403);
+      expect(((await res.json()) as { code: string }).code).toBe("dashboard_session_required");
+      expect(await statusOfInvitation()).toBe("pending");
+    },
+  );
+
   it("lets the dashboard's own session decline", async () => {
     const res = await app.request(`/api/me/invitations/${invitation.id}/decline`, {
       method: "POST",
@@ -159,9 +173,10 @@ describe("the pending invitations of an account, through every door", () => {
     expect(((await res.json()) as { data: unknown[] }).data).toHaveLength(1);
   });
 
-  it("keeps the listing and the decline out of the MCP catalog, not the organizations of the account", () => {
+  it("keeps the listing, the accept and the decline out of the MCP catalog, not the organizations of the account", () => {
     const operations = getCatalog().operations;
     expect(operations.has("listMyInvitations")).toBe(false);
+    expect(operations.has("acceptMyInvitation")).toBe(false);
     expect(operations.has("declineMyInvitation")).toBe(false);
     expect(operations.has("listMyOrgs")).toBe(true);
   });

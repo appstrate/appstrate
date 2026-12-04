@@ -31,25 +31,39 @@ export function callPartSpaceOf(part: {
 
 /**
  * What a call is, computed from its tool name and arguments. A connect is one only once its input
- * is complete: while it streams, `argsText` lacks its closing delimiters and names a cut package id.
+ * has streamed in (`inputStreaming` false): until then its package id may be cut.
  */
 export function callKindOf(part: {
   toolName: string;
   args?: unknown;
-  argsText?: string;
+  inputStreaming?: boolean | undefined;
 }): ToolCallKind | undefined {
   const kind = toolCallKindOf(part.toolName, part.args);
-  return kind?.kind === "connect" && !isCompleteJson(part.argsText) ? undefined : kind;
+  return kind?.kind === "connect" && part.inputStreaming ? undefined : kind;
 }
 
-function isCompleteJson(text: string | undefined): boolean {
-  if (text === undefined) return true;
-  try {
-    JSON.parse(text);
-    return true;
-  } catch {
-    return false;
+/** The ids of the tool calls behind `message` whose input is still streaming (AI SDK `input-streaming`). */
+function streamingInputsOf(message: ThreadMessage): Set<string> {
+  const ids = new Set<string>();
+  for (const source of getExternalStoreMessages<UIMessage>(message)) {
+    for (const part of source.parts) {
+      if (isToolUIPart(part) && part.state === "input-streaming") ids.add(part.toolCallId);
+    }
   }
+  return ids;
+}
+
+/** The current message's calls whose input is still streaming: a new set only when one changes. */
+export function useStreamingInputs(): ReadonlySet<string> {
+  const [select] = React.useState(() => {
+    let last: ReadonlySet<string> = new Set();
+    return (s: { message: ThreadMessage }) => {
+      const next = streamingInputsOf(s.message);
+      if (next.size !== last.size || [...next].some((id) => !last.has(id))) last = next;
+      return last;
+    };
+  });
+  return useAuiState(select);
 }
 
 /** The stored parts' `resultProviderMetadata` of the tool calls behind `message`, by call id. */

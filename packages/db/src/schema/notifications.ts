@@ -92,7 +92,10 @@ export interface NotificationPayloads {
     integration_name: string;
     label: string;
     cause: CredentialDeathCause;
-    /** The dead connection. */
+    /**
+     * The dead connection. Always written (`createConnectionNotice` requires it); optional here
+     * because rows written before it was stamped lack it.
+     */
     connection_id?: string;
   };
   /** A remote integration's catalog changed in a way the space has not reviewed yet. */

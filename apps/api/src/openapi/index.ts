@@ -37,7 +37,6 @@ import { organizationsPaths } from "./paths/organizations.ts";
 import { profilePaths } from "./paths/profile.ts";
 import { mePaths } from "./paths/me.ts";
 import { invitationsPaths } from "./paths/invitations.ts";
-import { iconsPaths } from "./paths/icons.ts";
 import { oauthClientMetadataPaths } from "./paths/oauth-client-metadata.ts";
 import { internalPaths } from "./paths/internal.ts";
 import { welcomePaths } from "./paths/welcome.ts";
@@ -75,7 +74,6 @@ const corePaths = {
   ...profilePaths,
   ...mePaths,
   ...invitationsPaths,
-  ...iconsPaths,
   ...oauthClientMetadataPaths,
   ...internalPaths,
   ...welcomePaths,

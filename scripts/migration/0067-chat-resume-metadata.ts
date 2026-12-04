@@ -10,13 +10,15 @@
  *
  * The message the chat appended once a connection landed started with U+2063 +
  * `appstrate:integration-connected` + U+2063, then the integration as JSON, a U+2063 and the
- * instruction. A user text part starting with the sentinel is cut down to its instruction, and the
- * decoded integration (`packageId`, `name`, `icon`, each kept only when a non-empty string) is written
- * to the message's `metadata.appstrate.resume` (an existing one is kept). Not a boot guard: without it
- * an old resume turn is shown as a plain user message. Only `chat_messages.content` is written, per
- * page of 100 rows in its own transaction; idempotent and resumable, a re-run finishes an interrupted
- * one. Dry run by default; exits 1 when rows remain after `--apply`. Targets `DATABASE_URL` or
- * `PGLITE_DATA_DIR`, exits 2 with neither.
+ * instruction. A user text part starting with the sentinel is cut down to its instruction, and
+ * the decoded integration (`packageId`, `name`, `icon`, each kept only when a non-empty string)
+ * is written to the message's `metadata.appstrate`, which holds `{ resume }` and nothing else (an
+ * existing `resume` is kept). Not a boot guard: without it an old resume turn is shown as a plain
+ * user message. Rows: UNMEASURED — rehearse on a restored dump and record them in the README's
+ * Log. Only `chat_messages.content` is written, per page of 100 rows in its own transaction
+ * rather than one (display only, run while the platform is live); idempotent and resumable, a
+ * re-run finishes an interrupted one. Dry run by default; exits 1 when rows remain after
+ * `--apply`. Targets `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with neither.
  */
 
 import { parseArgs } from "node:util";
@@ -71,10 +73,9 @@ export function rewriteChatContent(content: ChatMessageContent): ChatMessageCont
     if (!decoded) return part;
     changed = true;
     const root = isObject(metadata) ? metadata : {};
-    const appstrate = isObject(root.appstrate) ? root.appstrate : {};
-    if (appstrate.resume === undefined) {
-      metadata = { ...root, appstrate: { ...appstrate, resume: decoded.resume } };
-    }
+    const existing = isObject(root.appstrate) ? root.appstrate.resume : undefined;
+    // `metadata.appstrate` is exactly `{ resume }`: the chat message schema refuses any other key.
+    metadata = { ...root, appstrate: { resume: existing ?? decoded.resume } };
     return { ...part, text: decoded.instruction };
   });
   if (!changed) return content;

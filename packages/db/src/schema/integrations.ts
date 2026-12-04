@@ -379,9 +379,9 @@ export const integrationOauthClients = pgTable(
     // Server an auto-provisioned client is registered at and bound to (AFPS §7.3, RFC 9700 §4.4).
     issuer: text("issuer"),
     /**
-     * The last refresh failure attributed to this client (an `oauth_request_misconfigured` cause
-     * with its RFC 6749 `error` code), cleared by the next successful refresh through it. NULL
-     * when the last refresh worked or none ran.
+     * The RFC 6749 §5.2 `error` of the last refresh the token endpoint refused because of this
+     * client or its request (`oauth_client_rejected` / `oauth_request_misconfigured`), cleared by
+     * the next successful refresh. NULL when the last refresh worked or none ran.
      */
     lastRefreshError: text("last_refresh_error"),
     lastRefreshErrorAt: timestamp("last_refresh_error_at", { withTimezone: true }),
@@ -406,6 +406,11 @@ export const integrationOauthClients = pgTable(
         sql`coalesce(${table.issuer}, '')`,
       )
       .where(sql`${table.autoProvisioned}`),
+    // The refresh error and its date are written and cleared together.
+    check(
+      "ioc_refresh_error_dated",
+      sql`(${table.lastRefreshError} IS NULL) = (${table.lastRefreshErrorAt} IS NULL)`,
+    ),
     // Values are the three methods `@appstrate/connect` implements.
     check(
       "ioc_auth_method_values",

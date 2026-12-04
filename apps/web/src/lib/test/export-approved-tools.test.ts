@@ -31,4 +31,26 @@ describe("warnApprovedTools", () => {
     expect(warning).not.toHaveBeenCalled();
     warning.mockRestore();
   });
+
+  it("shows the raw header when it does not parse", () => {
+    const warning = spyOn(toast, "warning").mockImplementation(() => 1);
+    expect(() => warnApprovedTools("not a list")).not.toThrow();
+    expect(warning).toHaveBeenCalledTimes(1);
+    expect(String(warning.mock.calls[0]![0])).toContain("not a list");
+    warning.mockRestore();
+  });
+
+  it("ignores inner lists that are not pairs", () => {
+    const warning = spyOn(toast, "warning").mockImplementation(() => 1);
+    warnApprovedTools('("a" "b" "c"), ("@acme/crm" "x"), ("solo")');
+    const message = String(warning.mock.calls[0]![0]);
+    expect(message).toContain("@acme/crm:x");
+    expect(message).not.toContain("solo");
+    expect(message).not.toContain("a:b");
+    warning.mockRestore();
+    const silent = spyOn(toast, "warning").mockImplementation(() => 1);
+    warnApprovedTools('("solo")');
+    expect(silent).not.toHaveBeenCalled();
+    silent.mockRestore();
+  });
 });

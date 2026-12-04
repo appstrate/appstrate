@@ -9,12 +9,12 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatMessages, chatSessions, type ChatMessageContent } from "@appstrate/db/schema";
-import { parseResume, rawResumeOf } from "@appstrate/core/chat-turn-metadata";
 import {
   pendingChatResumeMetadata,
   rewriteChatContent,
   runChatResumeMetadata,
 } from "../migration/0067-chat-resume-metadata.ts";
+import { appstrateResumeSchema } from "@appstrate/core/chat-turn-metadata";
 import { truncateAll } from "../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../apps/api/test/helpers/auth.ts";
 
@@ -23,7 +23,11 @@ const MARKER = `${SEP}appstrate:integration-connected${SEP}`;
 
 const rewrite = (content: Record<string, unknown>) =>
   rewriteChatContent(content as unknown as ChatMessageContent);
-const read = (message: unknown) => parseResume(rawResumeOf(message));
+/** The resume a stored user message carries, as the chat reads it. */
+const read = (message: ChatMessageContent) =>
+  appstrateResumeSchema.parse(
+    (message.metadata as { appstrate?: { resume?: unknown } } | undefined)?.appstrate?.resume,
+  );
 
 describe("rewriteChatContent (0067)", () => {
   it("turns the sentinel into resume metadata and keeps the instruction as the text", () => {
@@ -31,14 +35,14 @@ describe("rewriteChatContent (0067)", () => {
     const content = rewrite({
       role: "user",
       parts: [{ type: "text", text }],
-      metadata: { other: 1, appstrate: { keep: true } },
+      metadata: { other: 1 },
     });
     expect((content.parts[0] as { text: string }).text).toBe("Continue.");
-    expect(content.metadata).toMatchObject({ other: 1, appstrate: { keep: true } });
-    expect((content.metadata as { appstrate: { resume: unknown } }).appstrate.resume).toEqual({
-      packageId: "@appstrate/gmail",
-      name: "Gmail",
-      icon: "logos:google-gmail",
+    expect(content.metadata).toEqual({
+      other: 1,
+      appstrate: {
+        resume: { packageId: "@appstrate/gmail", name: "Gmail", icon: "logos:google-gmail" },
+      },
     });
   });
 

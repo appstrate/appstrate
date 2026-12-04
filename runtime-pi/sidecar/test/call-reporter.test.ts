@@ -181,7 +181,7 @@ describe("createCallReporter", () => {
     _setLogSinkForTesting((_level, line) => logs.push(line));
     const answers: Array<() => Response> = [
       () => new Response(null, { status: 403 }),
-      ...Array.from({ length: 3 }, () => () => {
+      ...Array.from({ length: 2 }, () => () => {
         throw new Error("connection refused");
       }),
     ];
@@ -191,15 +191,14 @@ describe("createCallReporter", () => {
       runToken: "t",
       fetchFn,
       flushIntervalMs: 60_000,
-      retryDelayMs: () => 0,
     });
     reporter.report(record());
     await reporter.drain();
     reporter.report(record());
     await reporter.drain();
     await reporter.drain();
-    // A 4xx is final; a transport failure is attempted three times (two retries).
-    expect(posts).toHaveLength(4);
+    // A 4xx is final; a transport failure is attempted twice (one retry).
+    expect(posts).toHaveLength(3);
     expect(logs.join("\n")).toContain("integration call report refused, records dropped");
     expect(logs.join("\n")).toContain("integration call report failed, records dropped");
   });
@@ -207,8 +206,9 @@ describe("createCallReporter", () => {
   it("tells every record of a batch that did not answer 2xx, and none of a delivered one", async () => {
     const answers: Array<() => Response> = [
       () => new Response(null, { status: 204 }),
-      ...[429, 503, 500].flatMap((status) =>
-        Array.from({ length: 3 }, () => () => new Response(null, { status })),
+      () => new Response(null, { status: 429 }),
+      ...[503, 500].flatMap((status) =>
+        Array.from({ length: 2 }, () => () => new Response(null, { status })),
       ),
     ];
     const { fetchFn } = platform(() => answers.shift()!());
@@ -217,7 +217,6 @@ describe("createCallReporter", () => {
       runToken: "t",
       fetchFn,
       flushIntervalMs: 60_000,
-      retryDelayMs: () => 0,
     });
     const undelivered: string[] = [];
     for (const outcome of ["201", "429", "503", "500"]) {
@@ -241,7 +240,6 @@ describe("createCallReporter — retry and drain deadline", () => {
       runToken: "t",
       fetchFn,
       flushIntervalMs: 60_000,
-      retryDelayMs: () => 0,
     });
     const undelivered: string[] = [];
     reporter.report(record(), () => undelivered.push("lost"));
@@ -263,7 +261,6 @@ describe("createCallReporter — retry and drain deadline", () => {
       runToken: "t",
       fetchFn: hangingFetch,
       flushIntervalMs: 60_000,
-      retryDelayMs: () => 0,
       maxBatch: 1,
       drainDeadlineMs: 80,
     });
@@ -310,7 +307,6 @@ describe("createCallReporter — retry and drain deadline", () => {
       runToken: "t",
       fetchFn: hangingFetch,
       flushIntervalMs: 60_000,
-      retryDelayMs: () => 0,
       maxBatch: 1,
       drainDeadlineMs: 600,
     });

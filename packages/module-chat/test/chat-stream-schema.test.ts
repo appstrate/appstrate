@@ -170,23 +170,43 @@ describe("chatStreamSchema user message metadata", () => {
     messages: [{ id: "msg_1", role: "user", parts: [{ type: "text", text: "go" }], metadata }],
   });
 
-  it("accepts a resume, and the empty custom bag every send carries", () => {
+  it("accepts a resume, and a message with no appstrate metadata", () => {
     expect(
       chatStreamSchema.safeParse(
-        withMetadata({ appstrate: { resume: { packageId: "@a/b", name: "B" } } }),
+        withMetadata({
+          appstrate: { resume: { packageId: "@a/b", name: "B", icon: "logos:gmail" } },
+        }),
       ).success,
     ).toBe(true);
-    expect(chatStreamSchema.safeParse(withMetadata({ custom: {} })).success).toBe(true);
+    expect(chatStreamSchema.safeParse(withMetadata({})).success).toBe(true);
   });
 
-  it("refuses anything else under a user message's appstrate metadata", () => {
-    for (const appstrate of [
-      { turn: { stepCount: 1, maxSteps: 2, maxStepsReached: false } },
-      { resume: { packageId: "@a/b", extra: 1 } },
-      { resume: { packageId: "" }, other: true },
-      "resume",
-    ]) {
-      expect(chatStreamSchema.safeParse(withMetadata({ appstrate })).success).toBe(false);
-    }
+  const refused = (appstrate: unknown) =>
+    chatStreamSchema.safeParse(withMetadata({ appstrate })).success;
+
+  it("refuses a turn stamp under a user message's appstrate metadata", () => {
+    expect(refused({ turn: { stepCount: 1, maxSteps: 2, maxStepsReached: false } })).toBe(false);
+  });
+
+  it("refuses a resume carrying an unknown field", () => {
+    expect(refused({ resume: { packageId: "@a/b", extra: 1 } })).toBe(false);
+  });
+
+  it("refuses a resume with an empty package id", () => {
+    expect(refused({ resume: { packageId: "" } })).toBe(false);
+  });
+
+  it("refuses an unknown field beside the resume", () => {
+    expect(refused({ resume: { packageId: "@a/b" }, other: true })).toBe(false);
+  });
+
+  it("refuses an appstrate value that is no object", () => {
+    expect(refused("resume")).toBe(false);
+  });
+
+  it("refuses a resume name or icon past its bound, and an icon no surface can draw", () => {
+    expect(refused({ resume: { name: "n".repeat(201) } })).toBe(false);
+    expect(refused({ resume: { icon: `https://a.test/${"i".repeat(2048)}` } })).toBe(false);
+    expect(refused({ resume: { icon: "not an icon" } })).toBe(false);
   });
 });

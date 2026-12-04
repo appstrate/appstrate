@@ -579,23 +579,25 @@ export function createModelProviderCredentialsRouter() {
     }
     const data = await readJsonBody(c, updateSchema);
     try {
-      const wasSuspended = await updateModelProviderCredential(caller, id, {
+      const result = await updateModelProviderCredential(caller, id, {
         label: data.label,
         apiKey: data.api_key,
         suspended: data.suspended,
       });
-      const suspensionChanged = data.suspended !== undefined && data.suspended !== wasSuspended;
-      await recordAuditFromContext(c, {
-        action: "model_provider_credential.updated",
-        resourceType: "model_provider_credential",
-        resourceId: id,
-        ...(suspensionChanged ? { before: { suspended: wasSuspended } } : {}),
-        after: {
-          ...(data.label !== undefined ? { label: data.label } : {}),
-          ...(data.api_key !== undefined ? { rotated: true } : {}),
-          ...(suspensionChanged ? { suspended: data.suspended } : {}),
-        },
-      });
+      if (result.changed) {
+        const { suspendedFrom } = result;
+        await recordAuditFromContext(c, {
+          action: "model_provider_credential.updated",
+          resourceType: "model_provider_credential",
+          resourceId: id,
+          ...(suspendedFrom !== null ? { before: { suspended: suspendedFrom } } : {}),
+          after: {
+            ...(data.label !== undefined ? { label: data.label } : {}),
+            ...(data.api_key !== undefined ? { rotated: true } : {}),
+            ...(suspendedFrom !== null ? { suspended: data.suspended } : {}),
+          },
+        });
+      }
       // Return the bare updated resource (non-secret
       // `ModelProviderCredentialInfo` projection, same as GET/list). The api
       // key is NEVER echoed back.

@@ -636,14 +636,26 @@ interface UpdateModelProviderCredentialPatch {
   suspended?: boolean;
 }
 
+/** What an update actually changed: `suspendedFrom` is the flag it flipped (`null`: it did not). */
+interface UpdateModelProviderCredentialResult {
+  changed: boolean;
+  suspendedFrom: boolean | null;
+}
+
+const NOTHING_CHANGED: UpdateModelProviderCredentialResult = {
+  changed: false,
+  suspendedFrom: null,
+};
+
 export async function updateModelProviderCredential(
   caller: ModelCredentialCaller,
   id: string,
   patch: UpdateModelProviderCredentialPatch,
-): Promise<boolean> {
+): Promise<UpdateModelProviderCredentialResult> {
   const { suspended: wasSuspended } = await assertCredentialEditable(caller, id, "edit");
   const orgId = caller.orgId;
   const updates: Record<string, unknown> = {};
+  const suspensionFields = ["suspended", "suspendedAt", "suspendedBy"] as const;
   if (patch.label !== undefined) updates.label = patch.label;
   if (patch.suspended !== undefined && patch.suspended !== wasSuspended) {
     // Who and when are written with the flag, and cleared once resumed.
@@ -664,7 +676,7 @@ export async function updateModelProviderCredential(
         }),
       )
       .limit(1);
-    if (!row) return wasSuspended;
+    if (!row) return NOTHING_CHANGED;
     // Read from the registry, not the blob: rotation must repair a blob that no longer opens.
     const authMode = getModelProvider(row.providerId)?.authMode;
     if (authMode !== "api_key") {
@@ -681,23 +693,42 @@ export async function updateModelProviderCredential(
     updates.needsReconnectionAt = null;
   }
 
-  if (Object.keys(updates).length === 0) return wasSuspended;
+  if (Object.keys(updates).length === 0) return NOTHING_CHANGED;
   updates.updatedAt = new Date();
 
-  await db
-    .update(modelProviderCredentials)
-    .set(updates)
-    .where(
-      scopedWhere(modelProviderCredentials, {
-        orgId,
-        extra: [eq(modelProviderCredentials.id, id)],
-      }),
-    );
+  const where = (...extra: SQL[]) =>
+    scopedWhere(modelProviderCredentials, {
+      orgId,
+      extra: [eq(modelProviderCredentials.id, id), ...extra],
+    });
+  const suspending = updates.suspended !== undefined;
+  // The suspension is a compare-and-set on the flag read above: of two concurrent writers of
+  // the same value only one changes it, and only that one reports the change.
+  let suspensionChanged = false;
+  let written = false;
+  if (suspending) {
+    const rows = await db
+      .update(modelProviderCredentials)
+      .set(updates)
+      .where(where(eq(modelProviderCredentials.suspended, wasSuspended)))
+      .returning({ id: modelProviderCredentials.id });
+    suspensionChanged = rows.length > 0;
+    written = suspensionChanged;
+    if (!suspensionChanged) {
+      for (const field of suspensionFields) delete updates[field];
+    }
+  }
+  if (!suspensionChanged && Object.keys(updates).some((k) => k !== "updatedAt")) {
+    await db.update(modelProviderCredentials).set(updates).where(where());
+    written = true;
+  }
   // Models backed by this credential may have a cached resolution carrying the old
   // key/baseUrl, or one made before it was suspended or resumed: drop it so the change
   // takes effect immediately.
   clearResolvedModelCache();
-  return wasSuspended;
+  return written
+    ? { changed: true, suspendedFrom: suspensionChanged ? wasSuspended : null }
+    : NOTHING_CHANGED;
 }
 
 /** A connection of the org as the access rules read it: its type, owner and configuration. */
@@ -1311,11 +1342,31 @@ export async function listOrgModelProviderCredentials(
   const connections = rows
     .map(({ credential, ...rest }) => ({ ...credential, ...rest }))
     .sort(compareServingOrder);
+  // Each blob is read once: the rank and the row both depend on whether it decrypts.
+  const storedOf = new Map(
+    connections.map(
+      (r) =>
+        [
+          r.id,
+          decryptForDisplay(() => decryptCredentials<CredentialsBlob>(r.credentialsEncrypted), {
+            credentialId: r.id,
+          }),
+        ] as const,
+    ),
+  );
   // Position among the serving connections of its side (organization or one member), in try order.
+  // A connection of the other side of its configuration, a suspended one and a dead one (flagged,
+  // or a blob that will not decrypt) serve nothing.
   const taken = new Map<string, number>();
   const servingRankOf = new Map(
     connections
-      .filter((r) => !r.suspended && !r.needsReconnection)
+      .filter(
+        (r) =>
+          !r.suspended &&
+          !r.needsReconnection &&
+          storedOf.get(r.id) !== null &&
+          connectionFitsSide(r.providedBy, r.ownerUserId),
+      )
       .map((r) => {
         const side = `${r.configId}:${r.ownerUserId ?? ""}`;
         const rank = (taken.get(side) ?? 0) + 1;
@@ -1400,10 +1451,7 @@ export async function listOrgModelProviderCredentials(
     },
     mapRow: (r): ModelProviderCredentialInfo => {
       const cfg = getModelProvider(r.providerId);
-      const stored = decryptForDisplay(
-        () => decryptCredentials<CredentialsBlob>(r.credentialsEncrypted),
-        { credentialId: r.id },
-      );
+      const stored = storedOf.get(r.id);
       // Under a missing key the row shows as it is: the 503 is for the actions that need it.
       const blob = stored === KEY_UNAVAILABLE ? undefined : stored;
       const isOauth = blob?.kind === "oauth";
@@ -1499,9 +1547,9 @@ export async function loadInferenceCredentials(
 
   // 2) Unified credentials table (api-key + OAuth).
   const loaded = await loadCredentialRow(id, orgId);
-  // A blob that will not decrypt is as dead as a missing row for inference —
-  // the raw load keeps such a credential alive for the metadata callers, this
-  // path does not (a key missing from the keyring has already thrown the 503).
+  // A blob that will not decrypt is as dead as a missing row for inference: loading it has
+  // already flagged the credential for reconnection (a key missing from the keyring has
+  // already thrown the 503).
   if (!loaded || !loaded.blob) return null;
   if (loaded.needsReconnection) return null;
 

@@ -109,8 +109,7 @@ const reached = (paths: readonly Path[]) => paths.some((path) => path.length ===
 
 /** The optional offer fields of a wire payload (`expiresAt` / `packageId`: casing carve-out 4b). */
 function pickOfferFields(obj: Record<string, unknown>): Omit<ConnectOffer, "connect_url"> {
-  const parsed = connectOfferFieldsSchema.safeParse(obj);
-  return parsed.success ? parsed.data : {};
+  return connectOfferFieldsSchema.parse(obj);
 }
 
 /** A tool result's `connectOffers`, each dated `at`; anything else is passed on as it is. */
@@ -254,17 +253,6 @@ export function connectPackageIdOf(args: unknown): string | undefined {
   return typeof id === "string" && scopedNameRegex.test(id) ? id : undefined;
 }
 
-/** {@link splitConnectPayload}, each offer without an integration of its own stamped with `packageId`. */
-function stampingPackage(packageId: string): OfferScope {
-  return (payload) => {
-    const split = splitConnectPayload(payload);
-    return {
-      redacted: split.redacted,
-      offers: split.offers.map((offer) => (offer.packageId ? offer : { ...offer, packageId })),
-    };
-  };
-}
-
 /** `describe`: an item (the payload carries its `kind`) is what members and servers wrote, so none is offered; any other payload is a refusal. */
 const describeScope: OfferScope = (payload) =>
   typeof payload === "object" && payload !== null && "kind" in payload
@@ -306,8 +294,7 @@ export function offerScopeOf(
   if (toolName === "invoke_operation") {
     const operationId = (call.arguments as { operation_id?: unknown } | undefined)?.operation_id;
     if (!isConnectOperation(operationId)) return UNOFFERED;
-    const packageId = connectPackageIdOf(call.arguments);
-    return packageId ? stampingPackage(packageId) : splitConnectPayload;
+    return splitConnectPayload;
   }
   return OFFER_SOURCES[toolName] ?? UNOFFERED;
 }

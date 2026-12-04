@@ -8,6 +8,7 @@
 
 import type { MiddlewareHandler } from "hono";
 import type { ApiCallFailureCode } from "@appstrate/afps-runtime/resolvers";
+import { DISPATCHED_FAILURE_CODES } from "@appstrate/core/sidecar-types";
 import type { AppEnv } from "../types/index.ts";
 import { ApiError } from "./errors.ts";
 
@@ -103,6 +104,9 @@ const PROXY_PROBLEMS = {
     failure: "did not answer in time",
   },
 } as const satisfies Record<string, ProxyProblem> & Record<ApiCallFailureCode, ProxyProblem>;
+
+// The sidecar reports these as call outcomes: each must stay a code the proxy itself produces.
+DISPATCHED_FAILURE_CODES satisfies readonly ApiCallFailureCode[];
 
 export type ProxyProblemCode = keyof typeof PROXY_PROBLEMS;
 

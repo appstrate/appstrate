@@ -10,11 +10,23 @@ import i18n from "../i18n";
  */
 export const APPROVED_TOOLS_HEADER = "Appstrate-Space-Approved-Tools";
 
-/** Warns that the importing space must approve the tools this export relies on; silent without any. */
+/**
+ * Warns that the importing space must approve the tools this export relies on; silent without
+ * any. A header that does not parse is shown as received, and inner lists that are not
+ * `(integrationId tool)` pairs are ignored.
+ */
 export function warnApprovedTools(header: string | null | undefined): void {
-  const tools = parseStringListOfLists(header ?? "");
-  if (tools.length > 0) {
-    const list = tools.map(([integrationId, tool]) => `${integrationId}:${tool}`).join(", ");
+  const raw = header ?? "";
+  let list: string;
+  try {
+    list = parseStringListOfLists(raw)
+      .filter((pair) => pair.length === 2)
+      .map(([integrationId, tool]) => `${integrationId}:${tool}`)
+      .join(", ");
+  } catch {
+    list = raw;
+  }
+  if (list.length > 0) {
     toast.warning(i18n.t("common:export.approvedTools", { tools: list }));
   }
 }

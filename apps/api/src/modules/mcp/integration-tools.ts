@@ -468,13 +468,16 @@ function integrationSubject(
   id: string,
 ): PresentationSubject {
   const identity = identities.find((entry) => entry.integration_package_id === id);
-  const icons = manifestIcons(identity?.icon);
+  const icon = identity?.icon;
+  const icons = manifestIcons(icon);
+  const parsed = parseIcon(icon);
   return {
     kind: "integration",
     id,
     ...(identity && { display_name: identity.display_name }),
     ...(icons ? { icons } : {}),
-    ...(identity?.icon && parseIcon(identity.icon) ? { icon: identity.icon } : {}),
+    // Only a token a surface draws from its own bundle; an image URL travels as `icons`.
+    ...(parsed && parsed.kind !== "url" ? { icon } : {}),
   };
 }
 

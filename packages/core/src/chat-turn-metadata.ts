@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { z } from "zod";
+import { parseIcon } from "./appearance.ts";
 import { toolPresentationSchema } from "./mcp-presentation.ts";
 import type { ModelErrorCategory, ModelErrorReason } from "./model-error.ts";
 
@@ -251,26 +252,19 @@ export interface AppstrateTurnSummary {
 export const appstrateResumeSchema = z.strictObject({
   /** Absent when the card that resumed could not tell which integration it was for. */
   packageId: z.string().min(1).optional(),
-  name: z.string().optional(),
-  /** Iconify id (e.g. `logos:google-gmail`) or an image URL. */
-  icon: z.string().optional(),
+  name: z.string().max(200).optional(),
+  /**
+   * The `parseIcon` grammar: `lucide:` name, Iconify id (e.g. `logos:google-gmail`), `emoji:` or
+   * an image URL.
+   */
+  icon: z
+    .string()
+    .max(2048)
+    .refine((value) => parseIcon(value) !== null, { error: "Not an icon" })
+    .optional(),
 });
 
 export type AppstrateResumeMetadata = z.infer<typeof appstrateResumeSchema>;
-
-/** A raw `appstrate.resume` value as the resume it is; `null` when it is none. */
-export function parseResume(raw: unknown): AppstrateResumeMetadata | null {
-  const parsed = appstrateResumeSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
-}
-
-/** The raw `metadata.appstrate.resume` value (reference-stable, for state selectors). */
-export function rawResumeOf(message: unknown): unknown {
-  if (!isRecord(message) || message.role !== "user") return undefined;
-  const metadata = isRecord(message.metadata) ? message.metadata : null;
-  const appstrate = metadata && isRecord(metadata.appstrate) ? metadata.appstrate : null;
-  return appstrate?.resume;
-}
 
 export interface ChatMessageMetadata {
   appstrate?: {

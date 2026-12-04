@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it } from "bun:test";
 import type { SkillEntry } from "@appstrate/core/skill-uri";
 import {
   createMcpHttpClient,
-  ErrorCode,
   MCP_ERROR_CODE,
   McpSurfaceError,
   parseMcpPost,
@@ -319,7 +318,7 @@ describe("serveDualEraPost — modern wire", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list", params: {} }),
     });
     const { error } = await rpc(await endpoint(request));
-    expect(error.code).toBe(ErrorCode.InvalidParams);
+    expect(error.code).toBe(MCP_ERROR_CODE.InvalidParams);
   });
 
   it("refuses an Mcp-Method header that disagrees with the body with -32020", async () => {
@@ -337,16 +336,16 @@ describe("serveDualEraPost — modern wire", () => {
   it("answers an unknown method with HTTP 404 and -32601, an unknown tool with -32602", async () => {
     const unknownMethod = await endpoint(modernRequest("skills/nope"));
     expect(unknownMethod.status).toBe(404);
-    expect((await rpc(unknownMethod)).error.code).toBe(ErrorCode.MethodNotFound);
+    expect((await rpc(unknownMethod)).error.code).toBe(MCP_ERROR_CODE.MethodNotFound);
     const unknownTool = await callModern("tools/call", { name: "nope" }, { name: "nope" });
     expect(unknownTool.error).toMatchObject({
-      code: ErrorCode.InvalidParams,
+      code: MCP_ERROR_CODE.InvalidParams,
       message: "Unknown tool: nope",
     });
   });
 
   it("refuses skills/get without a uri with -32602", async () => {
-    expect((await callModern("skills/get")).error.code).toBe(ErrorCode.InvalidParams);
+    expect((await callModern("skills/get")).error.code).toBe(MCP_ERROR_CODE.InvalidParams);
   });
 
   it("answers an unknown resource with -32602 carrying the data on modern, -32002 on legacy", async () => {
@@ -354,7 +353,7 @@ describe("serveDualEraPost — modern wire", () => {
     const modern = await callModern("resources/read", { uri }, { name: uri });
     // The code is re-encoded and the message names none: no stale `MCP error -32002:` prefix.
     expect(modern.error).toEqual({
-      code: ErrorCode.InvalidParams,
+      code: MCP_ERROR_CODE.InvalidParams,
       message: "Resource not found",
       data: { uri },
     });

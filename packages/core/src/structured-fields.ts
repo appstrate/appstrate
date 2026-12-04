@@ -8,6 +8,8 @@
  */
 
 const encoder = new TextEncoder();
+// `ignoreBOM` keeps a leading U+FEFF in the output instead of dropping it, so it round-trips.
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
 function serializeString(value: string): string {
@@ -53,7 +55,7 @@ function parseString(cur: Cursor): string {
   const bytes: number[] = [];
   const flush = () => {
     if (bytes.length > 0) {
-      out += new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
+      out += decoder.decode(new Uint8Array(bytes));
       bytes.length = 0;
     }
   };
@@ -91,7 +93,7 @@ function parseString(cur: Cursor): string {
 export function parseStringListOfLists(value: string): string[][] {
   const cur = new Cursor(value);
   const lists: string[][] = [];
-  cur.skip(" \t");
+  cur.skip(" ");
   if (cur.pos === value.length) return lists;
   for (;;) {
     if (cur.peek() !== "(") cur.fail("a member must be an inner list");

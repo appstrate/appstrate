@@ -175,7 +175,8 @@ export async function createConnectionNotice<
     orgId: string;
     spaceId: string;
     recipient: Actor;
-    payload: NotificationPayloads[K];
+    /** `connection_id` is required here: the unique indexes and the settle functions match on it. */
+    payload: NotificationPayloads[K] & { connection_id: string };
   },
 ): Promise<void> {
   await db

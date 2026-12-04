@@ -61,6 +61,8 @@ import { deriveToolPhase, httpStatusOf, unwrapToolResult } from "./tool-result.t
 /** A tool part's props: the part, and what its stored part says (`useStoredResults`). */
 export type ToolPartProps = ToolCallMessagePartProps<Record<string, unknown>, unknown> & {
   stored?: StoredResult | undefined;
+  /** The call's input is still streaming in (`useStreamingInputs`). */
+  inputStreaming?: boolean | undefined;
 };
 
 /**
@@ -219,7 +221,7 @@ export function InvokeOperationBreakout(props: ToolPartProps) {
         spaceId={callPartSpaceOf(props)}
         authUrl={offer?.authUrl}
         state={offer?.state}
-        packageId={offer?.packageId ?? call.packageId}
+        packageId={call.packageId}
         toolCallId={props.toolCallId}
         expiresAt={offer?.expiresAt}
         offeredAt={offer?.offeredAt}
@@ -287,7 +289,7 @@ function CreatedPackageLink({
 /** The link to the package an import created, in view under its group's line. */
 export function ImportPackageBreakout(props: ToolPartProps) {
   const created =
-    callKindOf(props)?.kind === "package_imported" && deriveToolPhase(props) === "success"
+    deriveToolPhase(props) === "success"
       ? packageCreatedByImport(unwrapToolResult(props.result))
       : null;
   return created ? (

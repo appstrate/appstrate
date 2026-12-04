@@ -8,8 +8,7 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { parseIcon } from "@appstrate/core/appearance";
 import { escapeHtml } from "@appstrate/core/html";
-import { lucideIconSvg } from "../../lib/lucide-icons.ts";
-import { getPublicAppOrigin } from "../../lib/public-url.ts";
+import { lucideIconBody } from "../../lib/lucide-icons.ts";
 import type { PresentationIcon } from "@appstrate/core/mcp-presentation";
 import type { McpToolName } from "./tools.ts";
 
@@ -41,10 +40,8 @@ function svgDataUri(shape: string, stroke: string): string {
   return `data:image/svg+xml;base64,${btoa(svg)}`;
 }
 
-/** The icons of a platform tool, by name; `undefined` for a name no platform tool has. */
-export function toolIcons(name: string): Tool["icons"] {
-  if (!Object.hasOwn(SHAPES, name)) return undefined;
-  const shape = SHAPES[name as McpToolName];
+/** A Lucide shape as one inline SVG icon per theme. */
+function themedIcons(shape: string): PresentationIcon[] {
   return [
     {
       src: svgDataUri(shape, "#18181b"),
@@ -56,11 +53,19 @@ export function toolIcons(name: string): Tool["icons"] {
   ];
 }
 
+/** The icons of a platform tool, by name; `undefined` for a name no platform tool has. */
+export function toolIcons(name: string): Tool["icons"] {
+  return Object.hasOwn(SHAPES, name) ? themedIcons(SHAPES[name as McpToolName]) : undefined;
+}
+
+/** Iconify's SVG endpoint: `{base}/{prefix}/{name}.svg`. */
+const ICONIFY_SVG_BASE = "https://api.iconify.design";
+
 /**
  * A manifest `icon` (`parseIcon`'s grammar) as MCP icons a client draws from `src` alone: an image
- * `https:` URL or `data:image/` URI as it is, a Lucide icon as its SVG file on this instance's own
- * origin, an emoji as an inline SVG. `undefined` for a value no surface can draw without a
- * third-party host: an `http:` URL, a Lucide name the set lacks, any other Iconify id.
+ * `https:` URL or `data:image/` URI as it is, a Lucide icon as inline SVGs (one per theme), an
+ * emoji as an inline SVG, any other Iconify id as its file on Iconify. `undefined` for a value no
+ * client may load: an `http:` URL, a Lucide name the set lacks.
  */
 export function manifestIcons(value: unknown): PresentationIcon[] | undefined {
   const icon = parseIcon(value);
@@ -72,16 +77,14 @@ export function manifestIcons(value: unknown): PresentationIcon[] | undefined {
       const mime = /^data:(image\/[a-z0-9.+-]+)[;,]/i.exec(icon.src)?.[1];
       return [{ src: icon.src, ...(mime ? { mimeType: mime.toLowerCase() } : {}) }];
     }
-    case "lucide":
-      if (lucideIconSvg(icon.name) === undefined) return undefined;
-      return [
-        {
-          src: new URL(`/icons/lucide/${icon.name}.svg`, getPublicAppOrigin()).href,
-          mimeType: "image/svg+xml",
-        },
-      ];
-    case "iconify":
-      return undefined;
+    case "lucide": {
+      const body = lucideIconBody(icon.name);
+      return body === undefined ? undefined : themedIcons(body);
+    }
+    case "iconify": {
+      const [prefix, name] = icon.id.split(":");
+      return [{ src: `${ICONIFY_SVG_BASE}/${prefix}/${name}.svg`, mimeType: "image/svg+xml" }];
+    }
     case "emoji": {
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><text x="12" y="12" font-size="18" text-anchor="middle" dominant-baseline="central">${escapeHtml(icon.emoji)}</text></svg>`;
       return [

@@ -173,8 +173,8 @@ const invitationIdParam = {
 
 const invitationForbidden = {
   description:
-    "Not the dashboard's session (`dashboard_session_required`), an unverified address " +
-    "(`email_not_verified`), or an invitation sent to another address (`email_mismatch`)",
+    "Not the dashboard's session (`dashboard_session_required`) or an unverified address " +
+    "(`email_not_verified`)",
   content: {
     "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
   },
@@ -375,7 +375,12 @@ export const mePaths = {
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": invitationForbidden,
-        "404": { $ref: "#/components/responses/NotFound" },
+        "404": {
+          description: "Unknown invitation, or one addressed to another account",
+          content: {
+            "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
+          },
+        },
         "410": {
           description: "Invitation already accepted, cancelled, declined, or expired",
           content: {
@@ -407,24 +412,24 @@ export const mePaths = {
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": {
           description:
-            "Not the dashboard's session (`dashboard_session_required`), an unverified address " +
-            "(`email_not_verified`), or an invitation sent to another address (`email_mismatch`)",
+            "Not the dashboard's session (`dashboard_session_required`) or an unverified address " +
+            "(`email_not_verified`)",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
               example: {
                 type: "about:blank",
-                title: "Email mismatch",
+                title: "Email not verified",
                 status: 403,
-                detail: "This invitation is for newuser@example.com",
-                code: "email_mismatch",
+                detail: "Verify this account's email address to answer the invitations sent to it",
+                code: "email_not_verified",
                 request_id: "req_stu901",
               },
             },
           },
         },
         "404": {
-          description: "Invitation not found",
+          description: "Unknown invitation, or one addressed to another account",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

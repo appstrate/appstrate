@@ -4,7 +4,7 @@
  * The run's call journal on the sidecar side: every upstream call the sidecar dispatches for an
  * integration is queued here and POSTed in batches to `/internal/integration-calls` with the run
  * token; the platform derives org, space, actor and owner from the run. Best-effort: a POST that
- * fails in transport or answers 5xx or 429 is retried with backoff (`postToPlatform`; each record
+ * fails in transport or answers 5xx is retried once after a short backoff (`postToPlatform`; each record
  * carries its `call_id`, so a batch the platform already took is stored once), then logged and its
  * records dropped, never thrown into the call path. A drain ends by a deadline
  * ({@link CALL_JOURNAL_DRAIN_DEADLINE_MS}), whatever the platform does.
@@ -35,8 +35,8 @@ const DEFAULT_FLUSH_INTERVAL_MS = 2_000;
 const QUEUED_BATCHES = 5;
 /** One POST attempt; the deadline of a drain already running when the attempt starts bounds it too. */
 const POST_TIMEOUT_MS = 3_000;
-const POST_RETRIES = 2;
-const POST_BACKOFF = { baseMs: 200, capMs: 1_000 } as const;
+const POST_RETRIES = 1;
+const POST_BACKOFF = { baseMs: 200, capMs: 1_000, jitterRatio: 0.5 } as const;
 
 export function createCallReporter(opts: {
   platformApiUrl: string;
@@ -44,8 +44,6 @@ export function createCallReporter(opts: {
   fetchFn?: typeof fetch;
   flushIntervalMs?: number;
   maxBatch?: number;
-  /** Retry pauses; tests inject zero. */
-  retryDelayMs?: (retry: number) => number;
   /** Overrides {@link CALL_JOURNAL_DRAIN_DEADLINE_MS}; tests only, to avoid waiting it out. */
   drainDeadlineMs?: number;
 }): CallReporter {
@@ -77,9 +75,7 @@ export function createCallReporter(opts: {
         ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
         path: "/internal/integration-calls",
         body: JSON.stringify({ calls }),
-        retries: POST_RETRIES,
-        backoff: POST_BACKOFF,
-        ...(opts.retryDelayMs ? { retryDelayMs: opts.retryDelayMs } : {}),
+        retry: { count: POST_RETRIES, backoff: POST_BACKOFF },
         attemptTimeoutMs: POST_TIMEOUT_MS,
         deadline: () => drainDeadline,
       });

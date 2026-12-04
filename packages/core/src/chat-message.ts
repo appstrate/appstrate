@@ -21,6 +21,9 @@ export const agentPromptDataSchema = clientAgentPromptDataSchema.extend({
 /** Ceiling on the turn's last (persisted) message; attachments ride as references. */
 export const CHAT_MESSAGE_MAX_BYTES = 256 * 1024;
 
+/** The `metadata.appstrate` a user message may carry. */
+const userAppstrateMetadataSchema = z.strictObject({ resume: appstrateResumeSchema });
+
 const messageShape = z.looseObject({
   id: z.string().optional(),
   role: z.enum(["user", "assistant"]),
@@ -37,7 +40,7 @@ function validateMessage(
   if (
     message.role === "user" &&
     metadata?.appstrate !== undefined &&
-    !z.strictObject({ resume: appstrateResumeSchema }).safeParse(metadata.appstrate).success
+    !userAppstrateMetadataSchema.safeParse(metadata.appstrate).success
   )
     issue(["metadata", "appstrate"], "Invalid appstrate metadata on a user message.");
   let launches = 0;

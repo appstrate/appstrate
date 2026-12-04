@@ -58,7 +58,6 @@ import { ORG_PATH_MIDDLEWARE } from "./middleware/org-path-context.ts";
 import meRouter from "./routes/me.ts";
 import profileRouter from "./routes/profile.ts";
 import invitationsRouter from "./routes/invitations.ts";
-import { createIconsRouter } from "./routes/icons.ts";
 import { createOAuthClientMetadataRouter } from "./routes/oauth-client-metadata.ts";
 import welcomeRouter from "./routes/welcome.ts";
 import { swaggerUI } from "@hono/swagger-ui";
@@ -411,9 +410,6 @@ app.route("/invite", invitationsRouter);
 
 // Public OAuth Client ID Metadata Documents, fetched by integration authorization servers.
 app.route("/oauth", createOAuthClientMetadataRouter());
-
-// Public icon files served from the platform's own origin (Lucide set embedded in the image).
-app.route("/icons", createIconsRouter());
 
 // Welcome route (authenticated, cookie-based — org context not required)
 app.route("/api", welcomeRouter);

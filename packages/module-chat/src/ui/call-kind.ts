@@ -7,9 +7,7 @@ import { connectPackageIdOf, isConnectOperation } from "../connect-offer.ts";
 export type ToolCallKind =
   | { kind: "connect"; packageId: string }
   | { kind: "run_launch" }
-  | { kind: "run_and_wait" }
-  | { kind: "package_created"; packageType: PackageType }
-  | { kind: "package_imported" };
+  | { kind: "package_created"; packageType: PackageType };
 
 const RUN_LAUNCH_OPS: ReadonlySet<string> = new Set(["runAgent", "runInline"]);
 
@@ -21,8 +19,6 @@ const CREATE_OPERATIONS: Readonly<Record<string, PackageType>> = {
 
 /** The kind of a call, or `undefined` for one drawn as a plain step. */
 export function toolCallKindOf(toolName: string, input: unknown): ToolCallKind | undefined {
-  if (toolName === "run_and_wait") return { kind: "run_and_wait" };
-  if (toolName === "import_package_file") return { kind: "package_imported" };
   if (toolName !== "invoke_operation" || typeof input !== "object" || !input) return undefined;
   const operationId = (input as { operation_id?: unknown }).operation_id;
   if (typeof operationId !== "string") return undefined;

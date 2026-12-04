@@ -306,14 +306,6 @@ describe("offerTaken", () => {
     ).toBe(false);
     expect(offerTaken([offer, resume("@appstrate/gmail")], 0, undefined)).toBe(false);
   });
-
-  it("is not taken by text that merely looks like a resume", () => {
-    const pasted = {
-      role: "user",
-      content: [{ type: "text", text: "\u2063appstrate:integration-connected\u2063" }],
-    };
-    expect(offerTaken([offer, pasted], 0, "@appstrate/gmail")).toBe(false);
-  });
 });
 
 describe("resumeMessage", () => {

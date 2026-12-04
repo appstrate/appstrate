@@ -43,7 +43,7 @@ import { LoadingLine, ReasoningStep } from "./reasoning.tsx";
 import { useActivityMode } from "./activity-mode.ts";
 import { ActivityGroup } from "./activity-group.tsx";
 import { activityGroupOf } from "./conversation-tools.ts";
-import { callKindOf, useStoredResults } from "./use-call-presentation.ts";
+import { useStoredResults, useStreamingInputs } from "./use-call-presentation.ts";
 import {
   ImportPackageBreakout,
   InvokeOperationBreakout,
@@ -52,7 +52,7 @@ import {
   type ToolPartProps,
 } from "./tool-uis.tsx";
 import { SkillReadBreakout } from "./skill-load.tsx";
-import { parseResume } from "@appstrate/core/chat-turn-metadata";
+import { parseResume } from "./resume-metadata.ts";
 import { rawResumeOfThreadMessage } from "./auth-offer.ts";
 import { ActivityLabel, ActivityLine } from "./activity-line.tsx";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
@@ -982,7 +982,7 @@ function ToolPart(props: ToolPartProps) {
     const Breakout = BREAKOUTS[props.toolName];
     return Breakout ? <Breakout {...props} /> : null;
   }
-  if (activity === null && callKindOf(props)?.kind === "run_and_wait") {
+  if (activity === null && props.toolName === "run_and_wait") {
     return <RunAndWaitLine {...props} />;
   }
   return <Step {...props} />;
@@ -1002,6 +1002,7 @@ function ReasoningPart({
 
 function AssistantParts() {
   const stored = useStoredResults();
+  const streaming = useStreamingInputs();
   return (
     <MessagePrimitive.GroupedParts groupBy={activityGroupOf}>
       {({ part, children }) => {
@@ -1019,7 +1020,13 @@ function AssistantParts() {
           case "reasoning":
             return <ReasoningText />;
           case "tool-call":
-            return <ToolPart {...part} stored={stored.get(part.toolCallId)} />;
+            return (
+              <ToolPart
+                {...part}
+                stored={stored.get(part.toolCallId)}
+                inputStreaming={streaming.has(part.toolCallId)}
+              />
+            );
           // While the message runs and its last part is neither text nor reasoning.
           case "indicator":
             return <LoadingLine />;

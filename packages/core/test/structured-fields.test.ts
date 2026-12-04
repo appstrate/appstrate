@@ -35,6 +35,16 @@ describe("structured field list of inner lists", () => {
     expect(parseStringListOfLists(serializeStringListOfLists(lists))).toEqual(lists);
   });
 
+  it("round-trips a leading U+FEFF", () => {
+    const lists = [["a", "\uFEFFx"], ["\uFEFF"]];
+    expect(parseStringListOfLists(serializeStringListOfLists(lists))).toEqual(lists);
+  });
+
+  it("refuses a leading tab before the first member", () => {
+    expect(() => parseStringListOfLists('\t("a")')).toThrow();
+    expect(parseStringListOfLists(' ("a")')).toEqual([["a"]]);
+  });
+
   it("accepts the optional whitespace around the commas, and an empty value", () => {
     expect(parseStringListOfLists(' ("a" "b") ,\t("c") ')).toEqual([["a", "b"], ["c"]]);
     expect(parseStringListOfLists("")).toEqual([]);

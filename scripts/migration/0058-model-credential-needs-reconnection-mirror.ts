@@ -12,9 +12,8 @@
  * whose blob carried the flag before the column existed still reads false: the sweep would claim
  * it and its job would end on a 410. This copies that blob flag into the column.
  *
- * Run after drizzle `0114` has applied and BEFORE the app starts: the platform refuses to boot
- * until it has run (the `0058` entry of `PENDING_DATA_SCRIPTS`,
- * `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). Dry run by default: lists the rows to
+ * Run after drizzle `0114` has applied and BEFORE the app starts, before upgrading past the floor
+ * `v1.0.0-beta.74`; nothing checks it at boot. Dry run by default: lists the rows to
  * flag, writes nothing. With `--apply`, `needs_reconnection = true` on exactly those rows, in one
  * transaction; it exits 1 unless none is left after. A blob that cannot be decrypted is listed and
  * left alone. Idempotent. Counts UNMEASURED: rehearse on a restored dump

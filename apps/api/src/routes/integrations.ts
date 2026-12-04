@@ -984,15 +984,10 @@ export function toolPolicyHandlers(targetOf: (c: Context<AppEnv>) => Promise<Too
       await audit(c, target, "integration.tool.approved", approved);
       return c.body(null, 204);
     },
+    /** Withdraws every approved definition of the tool, or the one `:fingerprint` names. */
     async revoke(c: Context<AppEnv>) {
       const target = await targetOf(c);
-      const revoked = await revokeToolApproval(target, toolNameParam(c));
-      await audit(c, target, "integration.tool.approval_revoked", revoked);
-      return c.body(null, 204);
-    },
-    async revokeDefinition(c: Context<AppEnv>) {
-      const target = await targetOf(c);
-      const fingerprint = toolFingerprintSchema.safeParse(c.req.param("fingerprint")!);
+      const fingerprint = toolFingerprintSchema.optional().safeParse(c.req.param("fingerprint"));
       if (!fingerprint.success)
         throw invalidRequest("fingerprint is not a fingerprint", "fingerprint");
       const revoked = await revokeToolApproval(target, toolNameParam(c), fingerprint.data);
@@ -1370,7 +1365,7 @@ export function createIntegrationsRouter() {
   router.delete(
     `${toolPolicyPath}/approvals/:toolName/:fingerprint`,
     ...toolPolicyWrite,
-    toolPolicy.revokeDefinition,
+    toolPolicy.revoke,
   );
   router.post(`${toolPolicyPath}/blocks`, ...toolPolicyWrite, toolPolicy.block);
   router.delete(`${toolPolicyPath}/blocks/:toolName`, ...toolPolicyWrite, toolPolicy.unblock);
