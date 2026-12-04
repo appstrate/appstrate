@@ -43,7 +43,7 @@ for (const width of [1440, 390]) {
       return new Sidebar(page).switcherButton.locator('[class*="@container"]').first();
     };
     const colourNote = settings.getByText(
-      "La couleur s’affiche derrière une icône ou un emoji, pas sous une image.",
+      "La couleur s’affiche sous les zones transparentes de l’image. Choisissez « Transparent » pour un logo détouré.",
       { exact: true },
     );
 
@@ -66,7 +66,7 @@ for (const width of [1440, 390]) {
     });
     await expect.poll(async () => (await stored()).icon).toMatch(/^data:image\/webp;base64,/);
     const image = (await stored()).icon!;
-    // An image covers the tile: the picker says the colour is not drawn under it.
+    // With an image, the picker says the colour shows through its transparent parts.
     await expect(colourNote).toBeVisible();
     let tile = await shellTile();
     // The avatar mounts its <img> only once the image has loaded, so its presence is the load.

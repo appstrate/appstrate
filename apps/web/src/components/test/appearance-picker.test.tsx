@@ -120,8 +120,8 @@ describe("AppearancePicker", () => {
     expect(picker(["emoji"])).toContain("Choisir un emoji");
   });
 
-  it("says the colour is not drawn under an image, and only then", () => {
-    const note = "pas sous une image";
+  it("says the colour shows through an image's transparent parts, and only for an image", () => {
+    const note = "sous les zones transparentes de l’image";
     expect(picker(["image"], { icon: "data:image/webp;base64,AAAA", color: "amber" })).toContain(
       note,
     );
@@ -130,7 +130,7 @@ describe("AppearancePicker", () => {
     expect(picker(["image"])).not.toContain(note);
   });
 
-  it("offers the nine colours and the automatic one", () => {
+  it("offers the ten colours and the automatic one", () => {
     const html = picker(["lucide"]);
     // Each radio is followed by the hidden input that carries its value.
     const values = [
@@ -139,6 +139,7 @@ describe("AppearancePicker", () => {
     expect(values).toEqual([
       "auto",
       "neutral",
+      "transparent",
       "blue",
       "emerald",
       "violet",

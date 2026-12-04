@@ -408,7 +408,7 @@ export function OrgSwitcher() {
         {/* The organization's tile, the space's as a badge on its corner, a pending
             invitation's dot on the opposite one. */}
         <span className="relative mr-1 shrink-0">
-          <OrgSpaceTile ring="ring-sidebar" />
+          <OrgSpaceTile surface="sidebar" />
           {invitationCount > 0 && (
             <span className="ring-sidebar bg-destructive pointer-events-none absolute -top-1 -right-1 size-2 rounded-full ring-2" />
           )}
@@ -598,11 +598,27 @@ export function OrgSwitcher() {
 }
 
 /**
- * The organization's tile with the space's as a badge on its corner, ringed in `ring` (the
+ * The surface an `OrgSpaceTile` sits on: the badge is ringed in it and laid on it, so a
+ * `transparent` space tile shows that surface, never the organization's tile under the corner.
+ * Every string is spelled out whole so Tailwind sees it.
+ */
+const BADGE_SURFACE_CLASSES = {
+  sidebar: "bg-sidebar ring-sidebar",
+  canvas: "bg-canvas ring-canvas",
+} as const;
+
+/**
+ * The organization's tile with the space's as a badge on its corner, on `surface` (the
  * background it sits on). The switcher's trigger and the shell's sidebar opener draw it alike.
  * « Tous les espaces » is no space: no badge, the name beside it says it.
  */
-export function OrgSpaceTile({ ring, className }: { ring: string; className?: string }) {
+export function OrgSpaceTile({
+  surface,
+  className,
+}: {
+  surface: keyof typeof BADGE_SURFACE_CLASSES;
+  className?: string;
+}) {
   const { currentOrg, loading } = useOrg();
   const { currentSpace } = useContextNames();
   const viewer = useViewer();
@@ -612,10 +628,14 @@ export function OrgSpaceTile({ ring, className }: { ring: string; className?: st
     <span className={cn("relative shrink-0", className)} aria-hidden="true">
       <IdentityTile {...orgTile(currentOrg)} className="size-8 rounded-lg" />
       {currentSpace && (
-        <IdentityTile
-          {...spaceTile(currentSpace, viewer)}
-          className={cn("absolute -right-1 -bottom-1 size-4 rounded-[5px] ring-2", ring)}
-        />
+        <span
+          className={cn(
+            "absolute -right-1 -bottom-1 size-4 rounded-[5px] ring-2",
+            BADGE_SURFACE_CLASSES[surface],
+          )}
+        >
+          <IdentityTile {...spaceTile(currentSpace, viewer)} className="size-full rounded-[5px]" />
+        </span>
       )}
     </span>
   );
