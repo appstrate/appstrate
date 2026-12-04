@@ -31,6 +31,7 @@ import {
   seedApiKey,
   seedOrgOffer,
   seedPackage,
+  seedPackageShare,
   seedPublishedVersion,
   seedSchedule,
   seedSpace,
@@ -104,6 +105,9 @@ const offer = (headers: Headers, packageId: string, mode = "on_by_default") =>
 const withdraw = (headers: Headers, packageId: string) =>
   app.request(`/api/packages/${packageId}/org-offer`, { method: "DELETE", headers });
 
+const scheduleOf = async (id: string) =>
+  (await db.select().from(schedules).where(eq(schedules.id, id)))[0]!;
+
 const offerRows = (packageId: string) =>
   db.select().from(orgPackageOffers).where(eq(orgPackageOffers.packageId, packageId));
 
@@ -151,7 +155,7 @@ async function libraryPlacement(p: Principal, packageId: string, type: string, s
       string,
       {
         id: string;
-        org_offer: "available" | "on_by_default" | null;
+        org_offer: "on_for_admins" | "on_by_default" | null;
         org_offerable: boolean;
         placements: { space_id: string; via: string; state: string; shared_by: null }[];
       }[]
@@ -286,9 +290,9 @@ describe("the offer mode", () => {
     const headers = admin.headers(teamId);
     for (const body of [
       {},
-      { mode: "available" },
+      { mode: "on_by_default" },
       { org_offer: "everywhere" },
-      { org_offer: "available", extra: true },
+      { org_offer: "on_by_default", extra: true },
     ]) {
       const res = await offerRaw(headers, AGENT, body);
       expect(res.status, JSON.stringify(body)).toBe(400);
@@ -301,17 +305,23 @@ describe("the offer mode", () => {
     expect(await offerRows(AGENT)).toHaveLength(0);
   });
 
-  it("records an `available` offer and answers it", async () => {
-    // The `on_by_default` answer shape is pinned by the first test.
+  it("refuses the retired `available` mode", async () => {
     const res = await offer(admin.headers(teamId), AGENT, "available");
+    expect(res.status).toBe(400);
+    expect(await offerRows(AGENT)).toHaveLength(0);
+  });
+
+  it("records an `on_for_admins` offer and answers it", async () => {
+    // The `on_by_default` answer shape is pinned by the first test.
+    const res = await offer(admin.headers(teamId), AGENT, "on_for_admins");
     expect(res.status, await res.clone().text()).toBe(201);
     expect(await res.json()).toEqual({
       object: "package_org_offer",
       packageId: AGENT,
-      org_offer: "available",
+      org_offer: "on_for_admins",
       warnings: [],
     });
-    expect((await offerRows(AGENT))[0]?.mode).toBe("available");
+    expect((await offerRows(AGENT))[0]?.mode).toBe("on_for_admins");
   });
 
   it("audits a mode change with its previous mode and leaves a repeat in the same mode silent", async () => {
@@ -320,61 +330,195 @@ describe("the offer mode", () => {
     await offer(headers, AGENT, "on_by_default");
     expect(await auditsOf("package.offer_mode_changed")).toHaveLength(0);
 
-    expect((await offer(headers, AGENT, "available")).status).toBe(200);
+    expect((await offer(headers, AGENT, "on_for_admins")).status).toBe(200);
     expect(await offerRows(AGENT)).toHaveLength(1);
-    expect((await offerRows(AGENT))[0]?.mode).toBe("available");
+    expect((await offerRows(AGENT))[0]?.mode).toBe("on_for_admins");
     const changed = await auditsOf("package.offer_mode_changed");
     expect(changed).toHaveLength(1);
     expect(changed[0]?.before).toEqual({ mode: "on_by_default" });
-    expect(changed[0]?.after).toEqual({ orgId: ctx.orgId, mode: "available" });
+    expect(changed[0]?.after).toEqual({ orgId: ctx.orgId, mode: "on_for_admins" });
     expect(await auditsOf("package.offered_to_org")).toHaveLength(1);
 
-    await offer(headers, AGENT, "available");
+    await offer(headers, AGENT, "on_for_admins");
     expect(await auditsOf("package.offer_mode_changed")).toHaveLength(1);
   });
 
-  it("places an available offer in every space without activating it", async () => {
-    expect((await offer(admin.headers(teamId), AGENT, "available")).status).toBe(201);
+  it("an on_for_admins offer is placed and active in an admin's personal space, and nowhere else", async () => {
+    expect((await offer(admin.headers(teamId), AGENT, "on_for_admins")).status).toBe(201);
 
-    const personal = await libraryPlacement(member, AGENT, "agent", member.personalSpaceId);
-    expect(personal?.org_offer).toBe("available");
-    expect(personal?.placements).toEqual([
-      { space_id: member.personalSpaceId, via: "organization", state: "none", shared_by: null },
+    const own = await libraryPlacement(admin, AGENT, "agent", admin.personalSpaceId);
+    expect(own?.org_offer).toBe("on_for_admins");
+    expect(own?.placements).toEqual([
+      { space_id: admin.personalSpaceId, via: "organization", state: "active", shared_by: null },
     ]);
-    expect(await isPackageReadableInSpace(member.personalSpaceId, AGENT)).toBe(true);
     expect(
-      await isPackageActiveHere({ orgId: ctx.orgId, spaceId: member.personalSpaceId }, AGENT),
-    ).toBe(false);
+      await isPackageActiveHere({ orgId: ctx.orgId, spaceId: admin.personalSpaceId }, AGENT),
+    ).toBe(true);
+
+    // A member's personal space and another team space are not reached.
     const otherTeam = (await seedSpace({ orgId: ctx.orgId, name: "Other team" })).id;
-    expect(await isPackageReadableInSpace(otherTeam, AGENT)).toBe(true);
-    expect(await isPackageActiveHere({ orgId: ctx.orgId, spaceId: otherTeam }, AGENT)).toBe(false);
+    for (const spaceId of [member.personalSpaceId, otherTeam]) {
+      expect(await isPackageReadableInSpace(spaceId, AGENT)).toBe(false);
+      expect(await isPackageActiveHere({ orgId: ctx.orgId, spaceId }, AGENT)).toBe(false);
+    }
+    // Not placed there and unreadable to the member: the id is not confirmed to exist.
+    expect((await activate(member, member.personalSpaceId)).status).toBe(404);
   });
 
-  it("lets the personal-space owner switch an available offer on, which records an offer row", async () => {
-    await offer(admin.headers(teamId), AGENT, "available");
-    const res = await activate(member, member.personalSpaceId);
-    expect(res.status, await res.clone().text()).toBe(201);
-    expect(await rowIn(member.personalSpaceId, AGENT)).toMatchObject({
+  it("an admin switches an on_for_admins package off in their own space, and the row is an offer row", async () => {
+    await offer(admin.headers(teamId), AGENT, "on_for_admins");
+    const off = await app.request(`/api/spaces/${admin.personalSpaceId}/packages/${AGENT}`, {
+      method: "DELETE",
+      headers: admin.headers(),
+    });
+    expect(off.status, await off.clone().text()).toBe(204);
+    expect(await rowIn(admin.personalSpaceId, AGENT)).toMatchObject({
+      enabled: false,
+      placedByOffer: true,
+    });
+    const back = await activate(admin, admin.personalSpaceId);
+    expect(back.status, await back.clone().text()).toBe(201);
+    expect(await rowIn(admin.personalSpaceId, AGENT)).toMatchObject({
       enabled: true,
       placedByOffer: true,
     });
-    expect(
-      await isPackageActiveHere({ orgId: ctx.orgId, spaceId: member.personalSpaceId }, AGENT),
-    ).toBe(true);
-    const library = await libraryPlacement(member, AGENT, "agent", member.personalSpaceId);
-    expect(library?.placements).toMatchObject([{ via: "organization", state: "active" }]);
   });
 
-  it("keeps an on_by_default offer active without a row, and turns it off when switched to available", async () => {
-    await offer(admin.headers(teamId), AGENT, "on_by_default");
+  it("narrowing on_by_default to on_for_admins takes the package away from the spaces no longer reached", async () => {
+    const headers = admin.headers(teamId);
+    await offer(headers, AGENT, "on_by_default");
+    // A decision about the offer in a member's space, and a schedule under the offer alone.
+    expect((await activate(member, member.personalSpaceId)).status).toBe(200);
+    const ofMember = await seedSchedule({
+      orgId: ctx.orgId,
+      spaceId: member.personalSpaceId,
+      packageId: AGENT,
+      userId: member.userId,
+    });
+    const ofAdmin = await seedSchedule({
+      orgId: ctx.orgId,
+      spaceId: admin.personalSpaceId,
+      packageId: AGENT,
+      userId: admin.userId,
+    });
+    // A real share is no offer row: it stays.
+    const shared = (await seedSpace({ orgId: ctx.orgId, name: "Shared with" })).id;
+    await seedPackageShare(shared, AGENT);
+
+    expect((await offer(headers, AGENT, "on_for_admins")).status).toBe(200);
+
+    expect(await rowIn(member.personalSpaceId, AGENT)).toBeUndefined();
+    expect(await isPackageReadableInSpace(member.personalSpaceId, AGENT)).toBe(false);
+    expect(await scheduleOf(ofMember.id)).toMatchObject({
+      enabled: false,
+      disabledReason: "package_removed",
+    });
+    expect(await scheduleOf(ofAdmin.id)).toMatchObject({ enabled: true, disabledReason: null });
+    expect(await rowIn(shared, AGENT)).toBeDefined();
+    expect(
+      await isPackageActiveHere({ orgId: ctx.orgId, spaceId: admin.personalSpaceId }, AGENT),
+    ).toBe(true);
+    const [changed] = await auditsOf("package.offer_mode_changed");
+    expect(changed?.after).toMatchObject({ disabledScheduleIds: [ofMember.id] });
+  });
+
+  it("widening on_for_admins to on_by_default removes nothing", async () => {
+    const headers = admin.headers(teamId);
+    await offer(headers, AGENT, "on_for_admins");
+    const schedule = await seedSchedule({
+      orgId: ctx.orgId,
+      spaceId: admin.personalSpaceId,
+      packageId: AGENT,
+      userId: admin.userId,
+    });
+    expect((await offer(headers, AGENT, "on_by_default")).status).toBe(200);
+    expect(await scheduleOf(schedule.id)).toMatchObject({ enabled: true });
     expect(
       await isPackageActiveHere({ orgId: ctx.orgId, spaceId: member.personalSpaceId }, AGENT),
     ).toBe(true);
-    await offer(admin.headers(teamId), AGENT, "available");
-    expect(
-      await isPackageActiveHere({ orgId: ctx.orgId, spaceId: member.personalSpaceId }, AGENT),
-    ).toBe(false);
-    expect(await isPackageReadableInSpace(member.personalSpaceId, AGENT)).toBe(true);
+  });
+
+  it("withdrawing an on_for_admins offer empties the admins' personal spaces", async () => {
+    const headers = admin.headers(teamId);
+    await offer(headers, AGENT, "on_for_admins");
+    const schedule = await seedSchedule({
+      orgId: ctx.orgId,
+      spaceId: admin.personalSpaceId,
+      packageId: AGENT,
+      userId: admin.userId,
+    });
+    expect((await withdraw(headers, AGENT)).status).toBe(204);
+    expect(await isPackageReadableInSpace(admin.personalSpaceId, AGENT)).toBe(false);
+    expect(await scheduleOf(schedule.id)).toMatchObject({
+      enabled: false,
+      disabledReason: "package_removed",
+    });
+  });
+
+  describe("when the owner of a personal space changes role", () => {
+    const setRole = (userId: string, role: string) =>
+      app.request(`/api/orgs/${ctx.orgId}/members/${userId}`, {
+        method: "PUT",
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ role }),
+      });
+
+    it("a demotion takes the on_for_admins packages out of their personal space", async () => {
+      await offer(admin.headers(teamId), AGENT, "on_for_admins");
+      // A decision about the offer, and a schedule armed under it.
+      await app.request(`/api/spaces/${admin.personalSpaceId}/packages/${AGENT}`, {
+        method: "DELETE",
+        headers: admin.headers(),
+      });
+      expect((await activate(admin, admin.personalSpaceId)).status).toBe(201);
+      const schedule = await seedSchedule({
+        orgId: ctx.orgId,
+        spaceId: admin.personalSpaceId,
+        packageId: AGENT,
+        userId: admin.userId,
+      });
+
+      const res = await setRole(admin.userId, "member");
+      expect(res.status, await res.clone().text()).toBe(200);
+
+      expect(await rowIn(admin.personalSpaceId, AGENT)).toBeUndefined();
+      expect(await isPackageReadableInSpace(admin.personalSpaceId, AGENT)).toBe(false);
+      expect(
+        await isPackageActiveHere({ orgId: ctx.orgId, spaceId: admin.personalSpaceId }, AGENT),
+      ).toBe(false);
+      expect(await scheduleOf(schedule.id)).toMatchObject({
+        enabled: false,
+        disabledReason: "package_removed",
+      });
+      // The offer itself stands for the remaining administrators.
+      expect((await offerRows(AGENT))[0]?.mode).toBe("on_for_admins");
+    });
+
+    it("a demotion leaves an on_by_default package where it is", async () => {
+      await offer(admin.headers(teamId), AGENT, "on_by_default");
+      const schedule = await seedSchedule({
+        orgId: ctx.orgId,
+        spaceId: admin.personalSpaceId,
+        packageId: AGENT,
+        userId: admin.userId,
+      });
+      expect((await setRole(admin.userId, "member")).status).toBe(200);
+      expect(await scheduleOf(schedule.id)).toMatchObject({ enabled: true });
+      expect(
+        await isPackageActiveHere({ orgId: ctx.orgId, spaceId: admin.personalSpaceId }, AGENT),
+      ).toBe(true);
+    });
+
+    it("a promotion reaches the new admin's personal space at once", async () => {
+      await offer(admin.headers(teamId), AGENT, "on_for_admins");
+      expect(
+        await isPackageActiveHere({ orgId: ctx.orgId, spaceId: member.personalSpaceId }, AGENT),
+      ).toBe(false);
+      expect((await setRole(member.userId, "admin")).status).toBe(200);
+      expect(
+        await isPackageActiveHere({ orgId: ctx.orgId, spaceId: member.personalSpaceId }, AGENT),
+      ).toBe(true);
+    });
   });
 });
 
@@ -746,7 +890,7 @@ describe("offering an agent names the integrations it leaves behind", () => {
       });
       await seedPublishedVersion(id, "1.0.0");
     }
-    await seedOrgOffer(ctx.orgId, OFFERED, "available");
+    await seedOrgOffer(ctx.orgId, OFFERED, "on_by_default");
     await seedPackage({
       id: DEPS_AGENT,
       orgId: ctx.orgId,
@@ -804,7 +948,7 @@ describe("offering an agent names the integrations it leaves behind", () => {
   });
 
   it("still names them when the mode of an existing offer changes", async () => {
-    expect((await offer(admin.headers(teamId), DEPS_AGENT, "available")).status).toBe(201);
+    expect((await offer(admin.headers(teamId), DEPS_AGENT, "on_for_admins")).status).toBe(201);
     const res = await offer(admin.headers(teamId), DEPS_AGENT, "on_by_default");
     expect(res.status, await res.clone().text()).toBe(200);
     expect(((await res.json()) as Warnings).warnings).toEqual([

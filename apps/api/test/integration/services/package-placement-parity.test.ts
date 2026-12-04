@@ -41,9 +41,13 @@ import { packages, spacePackages } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { grepFiles, REPO_ROOT } from "../../helpers/source-grep.ts";
-import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { seedOrgOffer, seedPackage, seedPackageShare, seedSpace } from "../../helpers/seed.ts";
-import { placementReadFilter, placementRowJoin } from "../../../src/services/package-placement.ts";
+import {
+  placedSpaceIds,
+  placementReadFilter,
+  placementRowJoin,
+} from "../../../src/services/package-placement.ts";
 import { isPackageReadableInSpace, placementGrantsRead } from "../../../src/lib/package-access.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 
@@ -64,7 +68,7 @@ const ROWS = [
 ] as const;
 const OFFERS = [
   { label: "offered on by default", mode: "on_by_default" },
-  { label: "offered as available", mode: "available" },
+  { label: "offered to the admins", mode: "on_for_admins" },
   { label: "not offered", mode: null },
 ] as const;
 
@@ -126,7 +130,9 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
             // compared against the RULE and not merely against each other —
             // four statements agreeing on the same wrong answer is the failure
             // a parity test between them cannot see.
-            const expected = system || (here && !system) || row || mode !== null;
+            // The space under test is a team space: only `on_by_default` reaches it.
+            const offered = mode === "on_by_default";
+            const expected = system || (here && !system) || row || offered;
 
             const fromSql = await sqlSaysPlaced(ctx.defaultSpaceId, id);
             const fromQuery = await isPackageReadableInSpace(ctx.defaultSpaceId, id);
@@ -136,8 +142,8 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
               system ||
               placementGrantsRead(
                 { homeSpaceId },
-                // `loadPlacementSpaces`: a row's space, or every space of an offering org.
-                row || mode !== null ? [ctx.defaultSpaceId] : [],
+                // `placedSpaceIds`: a row's space, or every space an offer reaches.
+                row || offered ? [ctx.defaultSpaceId] : [],
                 new Set([ctx.defaultSpaceId]),
               );
             const fromDoor = await doorSaysPlaced(ctx.defaultSpaceId, id);
@@ -153,6 +159,43 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
       }
     }
   }
+
+  it("an `on_for_admins` offer places the package in an admin's personal space and in no other", async () => {
+    const id = "@placement/for-admins";
+    await seedPackage({
+      id,
+      orgId: ctx.orgId,
+      type: "agent",
+      homeSpaceId: elsewhere,
+      draftManifest: { name: id, version: "0.1.0", type: "agent" },
+    });
+    await seedOrgOffer(ctx.orgId, id, "on_for_admins");
+    const personal = (ownerUserId: string) =>
+      seedSpace({ orgId: ctx.orgId, name: "Personal", ownerUserId, visibility: "private" });
+    const ofAdmin = (await personal(ctx.user.id)).id;
+    const ofMember = (await personal((await memberContext(ctx, "member")).user.id)).id;
+
+    const placed = await placedSpaceIds(ctx.orgId, id);
+    for (const [spaceId, expected] of [
+      [ofAdmin, true],
+      [ofMember, false],
+      [ctx.defaultSpaceId, false],
+    ] as const) {
+      expect({
+        spaceId,
+        fromSql: await sqlSaysPlaced(spaceId, id),
+        fromQuery: await isPackageReadableInSpace(spaceId, id),
+        fromMemory: placementGrantsRead({ homeSpaceId: elsewhere }, placed, new Set([spaceId])),
+        fromDoor: await doorSaysPlaced(spaceId, id),
+      }).toEqual({
+        spaceId,
+        fromSql: expected,
+        fromQuery: expected,
+        fromMemory: expected,
+        fromDoor: expected,
+      });
+    }
+  });
 
   it("does NOT count a row held by ANOTHER space, in any of the four", async () => {
     // The space narrowing of `placementRowJoin`, asked as a cell. The table

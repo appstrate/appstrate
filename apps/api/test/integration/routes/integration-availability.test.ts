@@ -64,7 +64,7 @@ interface Availability {
   via: string;
   state: string;
   shared_by: { user_id: string; name: string } | null;
-  org_offer: "available" | "on_by_default" | null;
+  org_offer: "on_for_admins" | "on_by_default" | null;
   org_offerable: boolean;
   active_by_default: boolean;
 }
@@ -83,7 +83,7 @@ async function read(as: TestContext, id: string) {
     packages: {
       integration: {
         id: string;
-        org_offer: "available" | "on_by_default" | null;
+        org_offer: "on_for_admins" | "on_by_default" | null;
         org_offerable: boolean;
         active_by_default: boolean;
         placements: {

@@ -108,23 +108,28 @@ const CELLS: Array<[string, Pkg, Row, PlacementVia | null]> = [
   ],
   ["homed elsewhere, share row, offered", local({ orgOffer: "on_by_default" }), SHARE, "shared"],
   ["homed elsewhere, offer row, offer withdrawn", local(), OFFER_ROW, "shared"],
-  // An `available` offer places exactly as an `on_by_default` one does.
+  // An `on_for_admins` offer that reaches the space places exactly as an `on_by_default` one does.
   [
-    "homed elsewhere, available, no row",
-    local({ orgOffer: "available" }),
+    "homed elsewhere, offered to admins, no row",
+    local({ orgOffer: "on_for_admins" }),
     undefined,
     "organization",
   ],
   [
-    "homed elsewhere, available, offer row",
-    local({ orgOffer: "available" }),
+    "homed elsewhere, offered to admins, offer row",
+    local({ orgOffer: "on_for_admins" }),
     OFFER_ROW,
     "organization",
   ],
-  ["homed elsewhere, available, share row", local({ orgOffer: "available" }), SHARE, "shared"],
   [
-    "unlisted system integration, available, no row",
-    system({ type: "integration", orgOffer: "available" }),
+    "homed elsewhere, offered to admins, share row",
+    local({ orgOffer: "on_for_admins" }),
+    SHARE,
+    "shared",
+  ],
+  [
+    "unlisted system integration, offered to admins, no row",
+    system({ type: "integration", orgOffer: "on_for_admins" }),
     undefined,
     "organization",
   ],
@@ -162,11 +167,11 @@ describe("isActiveByDefault", () => {
     expect(isActiveByDefault(local({ orgOffer: "on_by_default" }))).toBe(false);
   });
 
-  it("activates without a row only for an on_by_default offer", () => {
+  it("activates without a row under any offer that reaches the space", () => {
     expect(isActiveWithoutRow(local({ orgOffer: "on_by_default" }))).toBe(true);
-    expect(isActiveWithoutRow(local({ orgOffer: "available" }))).toBe(false);
+    expect(isActiveWithoutRow(local({ orgOffer: "on_for_admins" }))).toBe(true);
     expect(isActiveWithoutRow(local({ orgOffer: null }))).toBe(false);
-    expect(isActiveWithoutRow(system({ orgOffer: "available" }))).toBe(true);
+    expect(isActiveWithoutRow(system({ orgOffer: "on_for_admins" }))).toBe(true);
   });
 
   it("is what isActiveWithoutRow reads once the offer is set aside", () => {
