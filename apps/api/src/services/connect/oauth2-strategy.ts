@@ -382,6 +382,9 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
           ? { codeChallengeMethodsSupported: auth.code_challenge_methods_supported }
           : {}),
       ...(auth.authorization_params ? { authorizationParams: auth.authorization_params } : {}),
+      ...(oauthMeta?.new_connection_params
+        ? { newConnectionParams: oauthMeta.new_connection_params }
+        : {}),
       redirectUri: effectiveRedirectUri,
       orgId: ctx.scope.orgId,
       spaceId: ctx.scope.spaceId,

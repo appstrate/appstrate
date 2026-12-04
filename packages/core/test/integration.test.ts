@@ -15,6 +15,7 @@ import {
   integrationManifestSchema,
   type IntegrationManifest,
   API_CALL_TOOL_NAME,
+  getAppstrateOAuthMeta,
   getConnectToolNames,
   getDeclaredToolNames,
   getApiCallConfigs,
@@ -204,6 +205,18 @@ describe("integrationManifestSchema — oauth2 discovery + manual", () => {
     const valid = integrationManifestSchema.safeParse(manifest);
     expect(valid.success).toBe(true);
     expect(valid.data?.auths?.oauth?._meta).toEqual(auth._meta);
+  });
+
+  it("reads new_connection_params as a map of strings", () => {
+    const manifest = baseManifest();
+    const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
+    auth._meta = { "dev.appstrate/oauth": { new_connection_params: { prompt: "select_account" } } };
+    expect(integrationManifestSchema.safeParse(manifest).success).toBe(true);
+    expect(getAppstrateOAuthMeta(auth)?.new_connection_params).toEqual({
+      prompt: "select_account",
+    });
+    auth._meta = { "dev.appstrate/oauth": { new_connection_params: { prompt: ["consent"] } } };
+    expect(integrationManifestSchema.safeParse(manifest).success).toBe(false);
   });
 
   it("accepts oauth2 with issuer only (discovery-first)", () => {

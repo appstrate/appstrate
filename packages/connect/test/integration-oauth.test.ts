@@ -156,8 +156,13 @@ describe("initiateIntegrationOAuth", () => {
     expect(url.searchParams.get("access_type")).toBe("offline");
   });
 
-  describe("prompt merging", () => {
-    const promptWith = async (authorizationParams: Record<string, unknown> | undefined) => {
+  describe("new-connection params", () => {
+    const PICKER = { prompt: "select_account" };
+    const urlWith = async (input: {
+      authorizationParams?: Record<string, unknown>;
+      newConnectionParams?: Record<string, string>;
+      connectionId?: string;
+    }) => {
       const result = await initiateIntegrationOAuth(store, {
         packageId: "@official/google-drive",
         authKey: "primary",
@@ -165,57 +170,76 @@ describe("initiateIntegrationOAuth", () => {
         tokenEndpoint: "https://oauth2.googleapis.com/token",
         clientId: "c",
         clientRef: "client-ref",
-        ...(authorizationParams ? { authorizationParams } : {}),
+        ...input,
         redirectUri: "http://localhost:3000/cb",
         orgId: "o",
         spaceId: "a",
         actor: { type: "user", id: "u" },
       });
-      return new URL(result.authUrl).searchParams.getAll("prompt");
+      return new URL(result.authUrl).searchParams;
     };
+    const promptWith = async (input: Parameters<typeof urlWith>[0]) =>
+      (await urlWith(input)).getAll("prompt");
 
-    it("asks for no account on a reconnect: the connection already names it", async () => {
-      const result = await initiateIntegrationOAuth(store, {
-        packageId: "@official/google-drive",
-        authKey: "primary",
-        authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
-        tokenEndpoint: "https://oauth2.googleapis.com/token",
-        clientId: "c",
-        clientRef: "client-ref",
+    it("sends no prompt of its own: a provider that declares nothing receives none", async () => {
+      // Not every authorization server ignores an unknown `prompt`; some refuse the request.
+      expect(await promptWith({})).toEqual([]);
+      expect(await promptWith({ authorizationParams: { access_type: "offline" } })).toEqual([]);
+    });
+
+    it("sends the declared params on a new connection", async () => {
+      expect(await promptWith({ newConnectionParams: PICKER })).toEqual(["select_account"]);
+      const url = await urlWith({ newConnectionParams: { login_hint_mode: "ask" } });
+      expect(url.get("login_hint_mode")).toBe("ask");
+    });
+
+    it("sends none of them on a reconnect: the connection already names its account", async () => {
+      const url = await urlWith({
         authorizationParams: { access_type: "offline", prompt: "consent" },
+        newConnectionParams: { ...PICKER, login_hint_mode: "ask" },
         connectionId: "11111111-1111-4111-8111-111111111111",
-        redirectUri: "http://localhost:3000/cb",
-        orgId: "o",
-        spaceId: "a",
-        actor: { type: "user", id: "u" },
       });
-      expect(new URL(result.authUrl).searchParams.getAll("prompt")).toEqual(["consent"]);
+      expect(url.getAll("prompt")).toEqual(["consent"]);
+      expect(url.has("login_hint_mode")).toBe(false);
     });
 
-    it("sends the account picker alone when the manifest declares no prompt", async () => {
-      expect(await promptWith(undefined)).toEqual(["select_account"]);
-      expect(await promptWith({ access_type: "offline" })).toEqual(["select_account"]);
-    });
-
-    it("unions the manifest's prompt with the account picker, manifest values first", async () => {
+    it("unions its prompt with authorization_params', the always-sent values first", async () => {
       // Google gates refresh-token re-issuance on `consent`: it must survive the merge.
-      expect(await promptWith({ access_type: "offline", prompt: "consent" })).toEqual([
-        "consent select_account",
-      ]);
-      expect(await promptWith({ prompt: "login consent" })).toEqual([
-        "login consent select_account",
-      ]);
+      expect(
+        await promptWith({
+          authorizationParams: { access_type: "offline", prompt: "consent" },
+          newConnectionParams: PICKER,
+        }),
+      ).toEqual(["consent select_account"]);
+      expect(
+        await promptWith({
+          authorizationParams: { prompt: "login consent" },
+          newConnectionParams: PICKER,
+        }),
+      ).toEqual(["login consent select_account"]);
     });
 
-    it("does not repeat a value the manifest already declares", async () => {
-      expect(await promptWith({ prompt: "select_account" })).toEqual(["select_account"]);
-      expect(await promptWith({ prompt: "select_account consent" })).toEqual([
-        "select_account consent",
-      ]);
+    it("does not repeat a prompt value both declare", async () => {
+      expect(
+        await promptWith({
+          authorizationParams: { prompt: "select_account consent" },
+          newConnectionParams: PICKER,
+        }),
+      ).toEqual(["select_account consent"]);
     });
 
-    it("sends a manifest's prompt=none as written (OIDC forbids combining it)", async () => {
-      expect(await promptWith({ prompt: "none" })).toEqual(["none"]);
+    it("sends authorization_params' prompt=none as written (OIDC forbids combining it)", async () => {
+      expect(
+        await promptWith({ authorizationParams: { prompt: "none" }, newConnectionParams: PICKER }),
+      ).toEqual(["none"]);
+    });
+
+    it("never replaces a parameter the platform sets", async () => {
+      const url = await urlWith({
+        newConnectionParams: { client_id: "other", redirect_uri: "https://evil.example/cb" },
+      });
+      expect(url.get("client_id")).toBe("c");
+      expect(url.get("redirect_uri")).toBe("http://localhost:3000/cb");
     });
   });
 
