@@ -1243,7 +1243,7 @@ export const mePaths = {
                         active: {
                           type: "boolean",
                           description:
-                            "Whether the integration is active in this space. False: the caller holds a connection usable here, but a run binds nothing of the integration until it is activated (or offered to the organization) here; `version` and `default_tools` are then absent.",
+                            "Whether the integration is active in this space. False: the caller holds a connection usable here, but a run binds nothing of the integration until it is activated here (or an offer to the organization reaches this space); `version` and `default_tools` are then absent.",
                         },
                         via: {
                           type: ["string", "null"],

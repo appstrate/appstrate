@@ -145,7 +145,7 @@ function placedWithoutRow(
 
 /**
  * What a personal space may have switched on: what it creates (the home), what
- * the organization offers (either mode) and what the deployment runs by
+ * an offer of the organization reaches there and what the deployment runs by
  * default. Nothing is placed there by a share. Switching off is always allowed,
  * so this guards only the writes that turn a package on.
  */
@@ -156,11 +156,11 @@ export function mayLandInPersonalSpace(
   return pkg.homeSpaceId === spaceId || pkg.orgOffer !== null || isActiveByDefault(pkg);
 }
 
-/** 409 `personal_space_takes_offers_only`: the package is not offered to the organization. */
+/** 409 `personal_space_takes_offers_only`: no offer of the organization reaches this personal space. */
 function personalSpaceTakesOffersOnly(packageId: string) {
   return conflict(
     "personal_space_takes_offers_only",
-    `'${packageId}' is not offered to the organization: a personal space only runs what it creates, what the organization offers, and the deployment's defaults. An organization owner or admin can offer it (PUT /api/packages/{scope}/{name}/org-offer).`,
+    `'${packageId}' is not offered to this personal space: it only runs what it creates, what the organization offers to it, and the deployment's defaults. An organization owner or admin can offer it (PUT /api/packages/{scope}/{name}/org-offer), to everyone or to the admins only.`,
   );
 }
 

@@ -13,7 +13,8 @@
  * `PGLITE_DATA_DIR`, exits 2 with neither (`lib/database-target.ts`).
  *
  * In one transaction: (a) an enabled integration a personal space holds outside the organization's
- * offer is kept by an `available` offer, and every row an offer keeps there becomes a decision
+ * offer is kept by an `on_by_default` offer (the mode drizzle `0127` turned the `available` offers
+ * this script wrote before it into), and every row an offer keeps there becomes a decision
  * about that offer (`placed_by_offer`), so it goes when the offer does; (b) every other such row is deleted as
  * `withdrawPlacement` deletes, its schedules disabled first; (c) `package_shared` notifications are
  * deleted and `notifications_type_valid` validated. System packages are left alone. Rules,
@@ -77,7 +78,7 @@ export async function runPersonalSpaceAudience(options: {
       for (const row of wanted) {
         const created = toRows<{ package_id: string }>(
           await tx.execute(sql`INSERT INTO org_package_offers (org_id, package_id, mode, offered_by)
-            VALUES (${row.org_id}, ${row.package_id}, 'available', NULL)
+            VALUES (${row.org_id}, ${row.package_id}, 'on_by_default', NULL)
             ON CONFLICT DO NOTHING
             RETURNING package_id`),
         );
@@ -85,9 +86,9 @@ export async function runPersonalSpaceAudience(options: {
         await tx.execute(sql`INSERT INTO audit_events
             (org_id, actor_type, action, resource_type, resource_id, after)
           VALUES (${row.org_id}, 'system', 'package.offered_to_org', 'package', ${row.package_id},
-            jsonb_build_object('orgId', ${row.org_id}::text, 'mode', 'available',
+            jsonb_build_object('orgId', ${row.org_id}::text, 'mode', 'on_by_default',
               'reason', 'personal_space_audience'))`);
-        out(`  offered ${row.package_id} to ${row.org_id}: available`);
+        out(`  offered ${row.package_id} to ${row.org_id}: on_by_default`);
         result.offers.push({ orgId: row.org_id, packageId: row.package_id });
       }
 

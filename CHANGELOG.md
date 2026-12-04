@@ -8,17 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Operators
 
-Upgrading applies drizzle `0126`. **Upgrade floor: `v1.0.0-beta.74`**, with its data scripts run. The boot guards of scripts `0058`, `0059` and `0060` are removed (beta.74 already refused to start until they had run).
+Upgrading applies drizzle `0126` and `0127`. **Upgrade floor: `v1.0.0-beta.74`**, with its data scripts run. The boot guards of scripts `0058`, `0059` and `0060` are removed (beta.74 already refused to start until they had run).
 
 1. Drain the runs, stop the platform, take a `pg_dump` and verify it.
 2. Start the platform: the migrations apply at boot.
 3. After the release, while the platform runs, run the three scripts that fix display and scope-set deletion, none a boot guard: `0068-settle-connection-request-recipients.ts --apply`, `0066-integration-tools-review-notice-name.sql` (`psql -f`), then `0067-chat-resume-metadata.ts --apply`. Until `0068` has run, a recipient already covered by a connection before the upgrade shows as pending and the scope set of their request cannot be deleted. Until `0067` has run, an old chat conversation shows the resume sentinel as text instead of its resume notice.
 
 - Drizzle `0126` rewrites the `client_id` of every row adopting a platform OAuth client from `''` to `NULL`, then re-states `ioc_system_xor_own`. It adds a shape CHECK on `space_packages.oauth_client_defaults` (an object of strings), `last_refresh_error` and `last_refresh_error_at` on `integration_oauth_clients`, `fulfilled_at` on `connection_request_recipients`, one unread `credential_needs_reconnection` notice per recipient and connection, `suspended_at` and `suspended_by` on `model_provider_credentials`, and `runs.model_connection_label`.
+- Drizzle `0127` turns every `available` offer of a package to its organization into `on_by_default`, then re-states `org_package_offers_mode_known` with the two remaining modes. **A package offered as available becomes active in every space of its organization that holds no row of its own**: before upgrading, list them with `SELECT org_id, package_id FROM org_package_offers WHERE mode = 'available'` and withdraw the offers that should not be active everywhere.
 - The `dompurify` root override is replaced by a dated accepted advisory: `monaco-editor` loads its own vendored copy and never sets `SAFE_FOR_TEMPLATES`.
 
 ### Upgrade and client changes
 
+- **BREAKING**: the offer of a package to its organization names an audience, and the `available` mode is removed (#2569). `PUT /api/packages/{scope}/{name}/org-offer` takes `on_for_admins` (active in the personal space of each organization owner and admin, so they can try a package before offering it to everyone) or `on_by_default` (active in every space); `available` is a `400`, and `org_offer` never reads it. An offer always activates the spaces it reaches, so a library `state` of `none` no longer comes with `via: organization`. Narrowing an offer to the admins, or demoting an owner or admin while a package is offered to the admins, takes the package away from the spaces no longer reached and disables its schedules there (`package_removed`), as a withdrawal does. The dashboard asks one question, « Qui peut utiliser ce package », with three answers: the chosen spaces, the administrators, the whole organization.
 - **BREAKING**: an OAuth client that adopts a platform client carries `client_id: null`; its display fingerprint (`sys_…`) moves to the new `client_id_fingerprint`, in the client DTOs and the client lists (`GET …/auths/{authKey}/clients`).
 - **BREAKING**: `oauth_client_not_registered` answers `409` (it answered `403`).
 - **BREAKING**: an `invalid_scope` or `unsupported_grant_type` answer of a token endpoint is the new credential-failure cause `oauth_request_misconfigured` (it was `oauth_client_rejected`, which now means `invalid_client` / `unauthorized_client` only). An OAuth client shows the code of the last refresh it made fail as `last_refresh_error` / `last_refresh_error_at`, cleared by the next successful refresh.
