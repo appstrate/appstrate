@@ -142,6 +142,12 @@ export async function listOffersReachingSpace(
   return new Map(rows.map((row) => [row.packageId, row.mode]));
 }
 
+/** Drizzle filter over `spaces`: does an offer in `mode` to the space's organization reach it? */
+export function offerModeReachesSql(mode: OrgOfferMode | null): SQL {
+  if (mode === null) return sql`false`;
+  return mode === "on_for_admins" ? adminPersonalSpaceSql(spaces)! : sql`true`;
+}
+
 /** The spaces of `orgId` an offer in `mode` reaches: none without an offer. */
 export async function spacesReachedBy(
   orgId: string,
@@ -152,12 +158,7 @@ export async function spacesReachedBy(
   const rows = await executor
     .select({ id: spaces.id })
     .from(spaces)
-    .where(
-      and(
-        eq(spaces.orgId, orgId),
-        mode === "on_for_admins" ? adminPersonalSpaceSql(spaces) : undefined,
-      ),
-    );
+    .where(and(eq(spaces.orgId, orgId), offerModeReachesSql(mode)));
   return rows.map((row) => row.id);
 }
 

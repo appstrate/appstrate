@@ -7,14 +7,17 @@
  * and admins (`on_for_admins`). A row always wins, `enabled = false` being the sticky opt-out.
  * Presence of the `org_package_offers` row is the offer.
  *
- * When the reach shrinks (the offer is withdrawn or narrowed, an owner or admin is demoted), the
- * spaces it leaves lose the package: {@link retractOfferFromSpaces}.
+ * When the reach shrinks (the offer is withdrawn or narrowed, an owner or admin is demoted or
+ * leaves), the spaces outside it lose the package: {@link retractOfferFromSpaces}. Reach through
+ * the admin role is serialized by the organization row lock, which role writers and exits take
+ * first; the offer writers and the activation doors take it after the `packages` row, never the
+ * reverse.
  *
  * Authority is the route's (`assertPackageOfferAccess`), re-asked here against
  * the home locked by {@link loadPlaceablePackage}, exactly as `placePackage` does.
  */
 
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne, not, notExists, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import type { OrgOfferMode } from "@appstrate/db/schema";
 import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
@@ -25,14 +28,14 @@ import { isActiveByDefault, isActiveEverywhereByDefault } from "./package-activa
 import {
   disableArmedSchedules,
   listOrgOffers,
+  offerModeReachesSql,
   offerReachRank,
-  spacesReachedBy,
   withdrawPlacement,
 } from "./package-placement.ts";
 import { selectorlessAgentManifest } from "./agent-version-resolver.ts";
 import { usedIntegrations } from "./integration-connection-resolver.ts";
 import type { PackageType } from "@appstrate/core/validation";
-import type { Tx } from "../lib/db-helpers.ts";
+import { lockOrganizationRow, type Tx } from "../lib/db-helpers.ts";
 
 /** The locked package, after the home rule is re-asked against it. */
 async function loadOfferablePackage(
@@ -51,12 +54,13 @@ async function loadOfferablePackage(
 }
 
 /**
- * Take the offer away from `spaceIds`, spaces it reached and no longer does. Each loses the
- * package unless it placed it itself: a row that only decided about the offer is deleted through
- * `withdrawPlacement`, and a space holding no row has its armed schedules of the package disabled
- * (`package_removed`). A row only decided about the offer when it is `placed_by_offer`, or when
- * it is a system package's row in a personal space: such a row is never `placed_by_offer` (a
- * system package needs no placement), yet a personal space takes it from an offer alone. The home is left alone: still placed, now merely
+ * Take the offer away from the spaces matching `lost` (a filter over `spaces`, org boundary
+ * included), spaces it no longer reaches. Each loses the package unless it placed it itself: a
+ * space holding no row has its armed schedules of the package disabled (`package_removed`), and a
+ * row that only decided about the offer is deleted through `withdrawPlacement`. A row only decided
+ * about the offer when it is `placed_by_offer`, or when it is a system package's row in a personal
+ * space: such a row is never `placed_by_offer` (a system package needs no placement), yet a
+ * personal space takes it from an offer alone. The home is left alone: still placed, now merely
  * inactive, its schedules fail visibly like any deactivated package's. Runs after the offer row
  * (or the role that made the space reachable) has changed, in the same transaction.
  *
@@ -65,10 +69,35 @@ async function loadOfferablePackage(
 async function retractOfferFromSpaces(
   tx: Tx,
   pkg: { id: string; homeSpaceId: string | null },
-  spaceIds: readonly string[],
+  lost: SQL | undefined,
 ): Promise<string[]> {
-  const lost = spaceIds.filter((spaceId) => spaceId !== pkg.homeSpaceId);
-  if (lost.length === 0) return [];
+  const leaving = and(lost, pkg.homeSpaceId === null ? undefined : ne(spaces.id, pkg.homeSpaceId));
+  // First the spaces with no row, before the deletes below add to them.
+  const disabled = await disableArmedSchedules(
+    tx,
+    and(
+      eq(schedules.packageId, pkg.id),
+      inArray(
+        schedules.spaceId,
+        tx
+          .select({ id: spaces.id })
+          .from(spaces)
+          .where(
+            and(
+              leaving,
+              notExists(
+                tx
+                  .select({ one: sql`1` })
+                  .from(spacePackages)
+                  .where(
+                    and(eq(spacePackages.packageId, pkg.id), eq(spacePackages.spaceId, spaces.id)),
+                  ),
+              ),
+            ),
+          ),
+      ),
+    ),
+  );
   const rows = await tx
     .select({
       spaceId: spacePackages.spaceId,
@@ -77,31 +106,25 @@ async function retractOfferFromSpaces(
     })
     .from(spacePackages)
     .innerJoin(spaces, eq(spaces.id, spacePackages.spaceId))
-    .where(and(eq(spacePackages.packageId, pkg.id), inArray(spacePackages.spaceId, lost)));
-  const disabled: string[] = [];
+    .where(and(eq(spacePackages.packageId, pkg.id), leaving));
   for (const row of rows) {
     const standsOnOffer =
       row.placedByOffer || (pkg.homeSpaceId === null && row.ownerUserId !== null);
     if (!standsOnOffer) continue;
     disabled.push(...(await withdrawPlacement(tx, pkg.id, row.spaceId)).disabledScheduleIds);
   }
-  const withRow = new Set(rows.map((row) => row.spaceId));
-  const noRow = lost.filter((spaceId) => !withRow.has(spaceId));
-  if (noRow.length > 0) {
-    disabled.push(
-      ...(await disableArmedSchedules(
-        tx,
-        and(eq(schedules.packageId, pkg.id), inArray(schedules.spaceId, noRow)),
-      )),
-    );
-  }
   return disabled;
+}
+
+/** Filter over `spaces`: the spaces of `orgId` an offer in `mode` does not reach (all of them without an offer). */
+function spacesNotReachedBy(orgId: string, mode: OrgOfferMode | null) {
+  return and(eq(spaces.orgId, orgId), not(offerModeReachesSql(mode)));
 }
 
 /**
  * Offer `packageId` to the organization in `mode`. Idempotent: a repeat in the
  * same mode leaves the offer as it is; a different mode rewrites it (`previousMode` is
- * the mode it had), and the spaces the new mode no longer reaches lose the package
+ * the mode it had), and the spaces the new mode does not reach lose the package
  * ({@link retractOfferFromSpaces}). A package homed in a space needs a
  * published version (`409 package_has_no_version`): outside its home it runs
  * its latest published version. A system package has no home and no such rule.
@@ -136,14 +159,14 @@ export async function offerPackageToOrg(params: {
         .update(orgPackageOffers)
         .set({ mode })
         .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.packageId, packageId)));
-      const stillReached = new Set(await spacesReachedBy(orgId, mode, tx));
-      const left = (await spacesReachedBy(orgId, pkg.orgOffer, tx)).filter(
-        (spaceId) => !stillReached.has(spaceId),
-      );
+      // The new reach may rest on org roles: read it behind the lock role writers hold.
+      await lockOrganizationRow(tx, orgId);
       return {
         created: false,
         previousMode: pkg.orgOffer,
-        disabledScheduleIds: await retractOfferFromSpaces(tx, pkg, left),
+        // Every space outside the new reach, not only those the old one reached a moment ago:
+        // a space that left it earlier without being cleaned is cleaned here.
+        disabledScheduleIds: await retractOfferFromSpaces(tx, pkg, spacesNotReachedBy(orgId, mode)),
       };
     }
     if (pkg.homeSpaceId !== null) await assertHasPublishedVersion(pkg.id, tx);
@@ -199,7 +222,7 @@ export async function offerClosureWarnings(
 
 /**
  * Withdraw the offer. Idempotent (`removed: false` when there was none). In the
- * same transaction, every space the offer reached loses the package
+ * same transaction, every space of the organization loses what stood on the offer
  * ({@link retractOfferFromSpaces}), and none at all when the deployment's
  * default alone still activates it in every space.
  *
@@ -221,15 +244,19 @@ export async function withdrawOrgOffer(params: {
     if (isActiveEverywhereByDefault(pkg)) {
       return { removed: true, disabledScheduleIds: [] };
     }
-    const left = await spacesReachedBy(orgId, pkg.orgOffer, tx);
-    return { removed: true, disabledScheduleIds: await retractOfferFromSpaces(tx, pkg, left) };
+    return {
+      removed: true,
+      disabledScheduleIds: await retractOfferFromSpaces(tx, pkg, spacesNotReachedBy(orgId, null)),
+    };
   });
 }
 
 /**
- * An owner or admin of `orgId` stops being one: their personal space leaves the reach of every
- * `on_for_admins` offer, and loses those packages ({@link retractOfferFromSpaces}). Runs in the
- * role change's transaction, after the role is written.
+ * An owner or admin of `orgId` stops being one (demoted, or gone from the organization): their
+ * personal space leaves the reach of every `on_for_admins` offer, and loses those packages
+ * ({@link retractOfferFromSpaces}). Runs in the role change's or the exit's transaction, after the
+ * membership row is written, under the organization row lock: an activation reached through the
+ * admin role re-reads that reach behind the same lock (`loadPlaceablePackage`).
  *
  * @returns the disabled schedule ids, whose jobs the caller removes once committed.
  */
@@ -238,12 +265,7 @@ export async function retractAdminOffersFromPersonalSpace(
   orgId: string,
   userId: string,
 ): Promise<string[]> {
-  const [personal] = await tx
-    .select({ id: spaces.id })
-    .from(spaces)
-    .where(and(eq(spaces.orgId, orgId), eq(spaces.ownerUserId, userId)))
-    .limit(1);
-  if (!personal) return [];
+  const personal = and(eq(spaces.orgId, orgId), eq(spaces.ownerUserId, userId));
   const offered = await tx
     .select({ id: packages.id, homeSpaceId: packages.homeSpaceId })
     .from(orgPackageOffers)
@@ -251,7 +273,7 @@ export async function retractAdminOffersFromPersonalSpace(
     .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.mode, "on_for_admins")));
   const disabled: string[] = [];
   for (const pkg of offered) {
-    disabled.push(...(await retractOfferFromSpaces(tx, pkg, [personal.id])));
+    disabled.push(...(await retractOfferFromSpaces(tx, pkg, personal)));
   }
   return disabled;
 }

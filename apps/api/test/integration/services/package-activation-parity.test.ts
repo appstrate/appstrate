@@ -32,6 +32,7 @@ import {
   offerReaching,
   placementReadFilter,
   placementRowJoin,
+  spacesReachedBy,
 } from "../../../src/services/package-placement.ts";
 import {
   initSystemIntegrations,
@@ -124,8 +125,13 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
           for (const space of SPACES) {
             it(`${type} / ${source} / ${offerLabel} / ${label} / ${space}`, async () => {
               const spaceId = await spaceOf(space);
+              // The admin reach as production reads it, checked against what this test knows.
+              const adminPersonal = (await spacesReachedBy(ctx.orgId, "on_for_admins")).includes(
+                spaceId,
+              );
+              expect(adminPersonal).toBe(space === "an admin's personal space");
               // The offer as it reaches the space asked about, which is what the callers hold.
-              const reaching = offerReaching(offer, space === "an admin's personal space");
+              const reaching = offerReaching(offer, adminPersonal);
               const id = `@parity/${type}-${source}`;
               await seedPackage({
                 id,
@@ -149,8 +155,12 @@ describe("the SQL mirror and the in-memory twin answer the same, cell for cell",
               // `placementReadFilter` places the package.
               const homeSpaceId = source === "system" ? null : elsewhere;
               const pkg = { id, type, source, homeSpaceId, orgOffer: reaching };
-              const via = placementVia(pkg, spaceId, row && { placedByOffer: false });
-              expect(via !== null).toBe(await sqlSaysPlaced(spaceId, id));
+              // Both kinds of row: a placement of the space's own, and one left by the offer.
+              const placed = await sqlSaysPlaced(spaceId, id);
+              for (const placedByOffer of [false, true]) {
+                const via = placementVia(pkg, spaceId, row && { placedByOffer });
+                expect(via !== null).toBe(placed);
+              }
 
               // And the rule itself: the row wins, and the default or an offer
               // reaching the space only decide where the space has said nothing.

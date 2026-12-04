@@ -594,7 +594,7 @@ router.put("/:orgId/members/:userId", requirePermission("members", "change-role"
 
   // Promoting to owner/admin drops the member's explicit space grants; the audit
   // is the only record of what a later demotion will NOT restore.
-  const { previousRole, revoked, unsharedShares, personalSpaceRoleCleared } =
+  const { previousRole, revoked, unsharedShares, personalSpaceRoleCleared, disabledScheduleIds } =
     await updateMemberRole(orgId, targetUserId, data.role, memberActor(c));
   await recordAuditFromContext(c, {
     action: "org.member_role_updated",
@@ -608,7 +608,11 @@ router.put("/:orgId/members/:userId", requirePermission("members", "change-role"
         customRoleId: row.customRoleId,
       })),
     },
-    after: { role: data.role, personalSpaceRoleCleared },
+    after: {
+      role: data.role,
+      personalSpaceRoleCleared,
+      ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
+    },
     orgIdOverride: orgId,
   });
   await recordSharesRemoved(c, orgId, unsharedShares, "access_lost");

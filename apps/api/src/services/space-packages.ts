@@ -35,7 +35,7 @@ import {
   orgOrSystemFilter,
   notEphemeralFilter,
 } from "../lib/package-helpers.ts";
-import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
+import { lockOrganizationRow, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { asRecord } from "@appstrate/core/safe-json";
 import {
   isRuntimeBoundIntegration,
@@ -104,7 +104,8 @@ async function currentPlacement(tx: Tx, packageId: string, spaceId: string) {
  * it. `lock: "update"` is for the one writer of the organization's offer, which
  * serializes against every row writer (they all hold `FOR SHARE`). The offer is
  * read AFTER the lock, in a statement of its own, so it is current. Lock order:
- * `packages`, then the `space_packages` row.
+ * `packages`, then the organization row (only for a reach through the admin role),
+ * then the `space_packages` row.
  *
  * `orgOffer` answers for the scope asked: under a `SpaceScope`, the offer as it
  * reaches that space (`null` when it does not); under an `OrgScope`, the offer itself.
@@ -128,10 +129,19 @@ export async function loadPlaceablePackage(
     .limit(1)
     .for(lock);
   if (!pkg) throw notFound(`Package '${packageId}' not found in this organization`);
-  const offers =
-    "spaceId" in scope
-      ? await listOffersReachingSpace(scope.spaceId, [packageId], tx)
-      : await listOrgOffers(scope.orgId, [packageId], tx);
+  if (!("spaceId" in scope)) {
+    const offers = await listOrgOffers(scope.orgId, [packageId], tx);
+    return { ...pkg, orgOffer: offers.get(packageId) ?? null };
+  }
+  let offers = await listOffersReachingSpace(scope.spaceId, [packageId], tx);
+  // Reached through the space owner's admin role only: a role writer or an exit retracts under
+  // the organization row lock, so re-read the reach behind it (else a demotion's retraction can
+  // miss the row this door writes). Not at home: the reach decides no row there, and a home move
+  // holds other locks by now.
+  if (offers.get(packageId) === "on_for_admins" && pkg.homeSpaceId !== scope.spaceId) {
+    await lockOrganizationRow(tx, scope.orgId);
+    offers = await listOffersReachingSpace(scope.spaceId, [packageId], tx);
+  }
   return { ...pkg, orgOffer: offers.get(packageId) ?? null };
 }
 
