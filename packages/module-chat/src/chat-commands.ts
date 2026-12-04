@@ -21,7 +21,6 @@ import type {
 
 export async function readChatCommands(
   openCaller: (signal: AbortSignal) => Promise<AppstrateMcpClient>,
-  spaces: readonly string[],
   opts: {
     /** `skills:read`: without it the skills half is empty, whatever the server would list. */
     readsSkills: boolean;
@@ -35,7 +34,7 @@ export async function readChatCommands(
       const unavailable: CatalogueSource[] = [];
       const [skills, agents] = await Promise.all([
         opts.readsSkills
-          ? readSkillsOver(client, signal, spaces, {
+          ? readSkillsOver(client, signal, {
               catalogue: true,
               drafts: opts.drafts,
               read: [],

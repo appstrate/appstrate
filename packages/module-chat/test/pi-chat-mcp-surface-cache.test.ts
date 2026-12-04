@@ -57,8 +57,8 @@ function register(factories: Array<(pi: ExtensionAPI) => void>): RegisteredTool[
 /**
  * A platform MCP stub whose answer depends on the caller, like the real one:
  * the `x-surface` header names the tool it advertises. `failConnect` makes
- * every `server/discover` a 500 from then on, so each connect also sends the
- * client's fallback `initialize`, which this modern-only stub refuses;
+ * every `server/discover` a 500 from then on, which fails the connect as itself:
+ * the platform client is pinned modern and never falls back to `initialize`;
  * `connectGate`, while set, holds every `server/discover` until it resolves.
  */
 function mcpStub(
@@ -397,12 +397,7 @@ describe("platform MCP surface cache", () => {
       await expect(search!.execute("call_1", {})).rejects.toThrow();
       // Not memoized: the next call tries again.
       await expect(search!.execute("call_2", {})).rejects.toThrow();
-      expect(stub.methods).toEqual([
-        "server/discover",
-        "initialize",
-        "server/discover",
-        "initialize",
-      ]);
+      expect(stub.methods).toEqual(["server/discover", "server/discover"]);
     } finally {
       await turn.close();
     }
@@ -410,7 +405,7 @@ describe("platform MCP surface cache", () => {
     // The next turn re-handshakes eagerly — here, failing the turn as it always did.
     stub.reset();
     await expect(buildTurn(stub, "alpha", key)).rejects.toThrow();
-    expect(stub.methods).toEqual(["server/discover", "initialize"]);
+    expect(stub.methods).toEqual(["server/discover"]);
 
     stub.state.failConnect = false;
     const healed = await buildTurn(stub, "alpha", key);

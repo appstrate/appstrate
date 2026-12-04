@@ -486,23 +486,16 @@ export type ChatSkillsClient = Pick<AppstrateMcpClient, "listSkills" | "readReso
 export type ChatCallerClient = ChatSkillsClient & SpaceDetailsClient;
 
 /**
- * The entries of a `skills/list` that sit in one of `spaces`, one per package: the one in the
- * first of `spaces` that lists it (the turn's spaces, in the order `GET /api/spaces` uses).
+ * The entries of a `skills/list` by package. The server lists one per package, the copy of the
+ * first space that serves it, among the spaces the turn's bearer reaches.
  */
-function entriesByPackage(
-  entries: readonly ListedSkillEntry[],
-  spaces: readonly string[],
-): Map<string, ListedSkillEntry> {
-  const byPackage = new Map<string, { entry: ListedSkillEntry; rank: number }>();
+function entriesByPackage(entries: readonly ListedSkillEntry[]): Map<string, ListedSkillEntry> {
+  const byPackage = new Map<string, ListedSkillEntry>();
   for (const entry of entries) {
-    const spaceId = parseSkillUri(entry.uri)?.spaceId;
-    const rank = spaceId === undefined ? -1 : spaces.indexOf(spaceId);
     const pkg = parseSkillUriPackage(entry.uri);
-    if (rank === -1 || !pkg) continue;
-    const kept = byPackage.get(pkg.packageId);
-    if (!kept || rank < kept.rank) byPackage.set(pkg.packageId, { entry, rank });
+    if (pkg) byPackage.set(pkg.packageId, entry);
   }
-  return new Map([...byPackage].map(([packageId, { entry }]) => [packageId, entry]));
+  return byPackage;
 }
 
 /** The injected skills' contents and the catalogue of a turn. */
@@ -521,7 +514,6 @@ interface ChatSkillsRead {
  */
 async function readPreamble(
   openCaller: (signal: AbortSignal) => Promise<ChatCallerClient>,
-  spaces: readonly string[],
   opts: SkillsReadOptions,
   details: readonly DetailSpace[],
 ): Promise<ChatSkillsRead & { details: SpaceDetail[] }> {
@@ -532,7 +524,7 @@ async function readPreamble(
     openCaller,
     async (client, signal) => {
       const [skills, read] = await Promise.all([
-        readsSkills ? readSkillsOver(client, signal, spaces, opts) : noSkills,
+        readsSkills ? readSkillsOver(client, signal, opts) : noSkills,
         readSpaceDetails(client, signal, details),
       ]);
       return { ...skills, details: read };
@@ -562,13 +554,12 @@ interface SkillsReadOptions {
 export async function readSkillsOver(
   client: ChatSkillsClient,
   signal: AbortSignal,
-  spaces: readonly string[],
   opts: SkillsReadOptions,
 ): Promise<ChatSkillsRead> {
   const failed = { published: false, draft: false };
   const list = (meta?: Record<string, unknown>) =>
     client.listSkills(meta ? { meta, signal } : { signal }).then(
-      ({ skills }) => entriesByPackage(skills, spaces),
+      ({ skills }) => entriesByPackage(skills),
       (err: unknown) => {
         logger.warn("skills/list failed — its skills left out of the turn", {
           definition: meta ? "draft" : "published",
@@ -760,7 +751,6 @@ export async function buildCallerContextBlock(
   const detailSpaces = readable.slice(0, MAX_DETAIL_SPACES);
   const turnSkills = await readPreamble(
     args.openCaller,
-    args.spaces.map((space) => space.id),
     {
       catalogue: capabilities.readsSkills && skills.skillDiscovery,
       drafts: args.drafts,
