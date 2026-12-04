@@ -75,7 +75,6 @@ export function connectClaimsFor(input: {
   connectionId?: string;
   delegated?: boolean;
   scopes?: readonly string[];
-  forceAccountSelect?: boolean;
   clientRef?: string;
 }): ConnectSessionInput {
   return {
@@ -89,7 +88,6 @@ export function connectClaimsFor(input: {
     ...(input.connectionId ? { connection_id: input.connectionId } : {}),
     ...(input.delegated ? { delegated: true as const } : {}),
     ...(input.scopes ? { scopes: [...input.scopes] } : {}),
-    ...(input.forceAccountSelect ? { force_account_select: true } : {}),
     ...(input.clientRef ? { client_ref: input.clientRef } : {}),
   };
 }

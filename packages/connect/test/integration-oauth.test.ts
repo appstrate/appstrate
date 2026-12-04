@@ -123,7 +123,7 @@ describe("initiateIntegrationOAuth", () => {
     const result = await initiateIntegrationOAuth(store, {
       packageId: "@org/x",
       authKey: "a",
-      authorizationEndpoint: "https://idp.example.com/authorize?prompt=consent",
+      authorizationEndpoint: "https://idp.example.com/authorize?audience=api",
       tokenEndpoint: "https://idp.example.com/token",
       clientId: "c",
       clientRef: "client-ref",
@@ -132,9 +132,9 @@ describe("initiateIntegrationOAuth", () => {
       spaceId: "a",
       actor: { type: "user", id: "u" },
     });
-    expect(result.authUrl).toContain("prompt=consent&client_id=");
+    expect(result.authUrl).toContain("audience=api&client_id=");
     const url = new URL(result.authUrl);
-    expect(url.searchParams.get("prompt")).toBe("consent");
+    expect(url.searchParams.get("audience")).toBe("api");
     expect(url.searchParams.get("client_id")).toBe("c");
   });
 
@@ -154,7 +154,6 @@ describe("initiateIntegrationOAuth", () => {
     });
     const url = new URL(result.authUrl);
     expect(url.searchParams.get("access_type")).toBe("offline");
-    expect(url.searchParams.get("prompt")).toBe("consent");
   });
 
   describe("prompt merging", () => {
@@ -167,7 +166,6 @@ describe("initiateIntegrationOAuth", () => {
         clientId: "c",
         clientRef: "client-ref",
         ...(authorizationParams ? { authorizationParams } : {}),
-        forceAccountSelect: true,
         redirectUri: "http://localhost:3000/cb",
         orgId: "o",
         spaceId: "a",
@@ -175,6 +173,24 @@ describe("initiateIntegrationOAuth", () => {
       });
       return new URL(result.authUrl).searchParams.getAll("prompt");
     };
+
+    it("asks for no account on a reconnect: the connection already names it", async () => {
+      const result = await initiateIntegrationOAuth(store, {
+        packageId: "@official/google-drive",
+        authKey: "primary",
+        authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+        tokenEndpoint: "https://oauth2.googleapis.com/token",
+        clientId: "c",
+        clientRef: "client-ref",
+        authorizationParams: { access_type: "offline", prompt: "consent" },
+        connectionId: "11111111-1111-4111-8111-111111111111",
+        redirectUri: "http://localhost:3000/cb",
+        orgId: "o",
+        spaceId: "a",
+        actor: { type: "user", id: "u" },
+      });
+      expect(new URL(result.authUrl).searchParams.getAll("prompt")).toEqual(["consent"]);
+    });
 
     it("sends the account picker alone when the manifest declares no prompt", async () => {
       expect(await promptWith(undefined)).toEqual(["select_account"]);

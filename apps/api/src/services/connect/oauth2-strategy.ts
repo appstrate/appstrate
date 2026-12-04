@@ -386,7 +386,6 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
       orgId: ctx.scope.orgId,
       spaceId: ctx.scope.spaceId,
       actor: ctx.actor,
-      forceAccountSelect: opts.forceAccountSelect ?? false,
       ...(ctx.target ? { connectionId: ctx.target.id } : {}),
       ...(ctx.delegated ? { delegated: true } : {}),
       // A per-server redirect URI (a server chosen per connection, or any metadata-document

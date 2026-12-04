@@ -111,17 +111,12 @@ interface InitiateIntegrationOAuthInput {
   spaceId: string;
   actor: Actor;
   /**
-   * When true, append `prompt=select_account` to the authorize URL so the
-   * IdP shows the account picker instead of silently reusing the currently
-   * signed-in session. Set by the UI when the user explicitly asks to add
-   * a NEW connection — without it, the IdP would silently authorise the
-   * already signed-in account.
-   */
-  forceAccountSelect?: boolean;
-  /**
    * Reconnect / upgrade-scopes target. Threaded into the OAuth state so
    * the callback updates the named row instead of inserting a duplicate.
-   * Absent on fresh connects.
+   * Absent on fresh connects — which is also what asks the IdP for its
+   * account picker (`prompt=select_account`): a new connection must not
+   * silently take whichever account the browser is signed in to, while a
+   * reconnect already names its account.
    */
   connectionId?: string;
   /** Carried to the callback: see {@link OAuthStateRecord}. */
@@ -283,7 +278,7 @@ export async function initiateIntegrationOAuth(
     // Some IdPs require this on the authorize URL too (not just on the
     // token request); harmless when accepted-but-ignored.
     ...(input.resource ? { resource: input.resource } : {}),
-    ...(input.forceAccountSelect ? { prompt: "select_account" } : {}),
+    ...(input.connectionId ? {} : { prompt: "select_account" }),
   });
   // Set last: a manifest's authorization_params (e.g. Google's access_type=offline) win over
   // the platform's own. `prompt` is the one list-valued parameter both sides set, so it is
