@@ -9,13 +9,9 @@
  * lists instead of refusing.
  */
 
-import { and, asc, count, desc, eq, exists, isNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import {
-  connectionRequestRecipients,
-  connectionRequests,
-  integrationScopeSets,
-} from "@appstrate/db/schema";
+import { connectionRequests, integrationScopeSets } from "@appstrate/db/schema";
 import {
   partitionScopesByAuthCatalog,
   type IntegrationManifest,
@@ -25,7 +21,7 @@ import { isUniqueViolation, isUuid } from "../lib/db-helpers.ts";
 import { toISORequired } from "../lib/date-helpers.ts";
 import type { OrgScope } from "../lib/scope.ts";
 import { loadManifestOrThrow } from "./integration-connections.ts";
-import { renotifyScopeSetRequests } from "./connection-requests.ts";
+import { pendingRecipientExists, renotifyScopeSetRequests } from "./connection-requests.ts";
 import { deleteConnectionRequestNotices } from "./state/notifications.ts";
 
 const SCOPE_SETS_PER_AUTH_MAX = 50;
@@ -259,29 +255,13 @@ export async function deleteScopeSet(
     const open = await tx
       .select({ id: connectionRequests.id, spaceId: connectionRequests.spaceId })
       .from(connectionRequests)
-      .where(
-        and(
-          eq(connectionRequests.scopeSetId, scopeSetId),
-          exists(
-            tx
-              .select({ one: sql`1` })
-              .from(connectionRequestRecipients)
-              .where(
-                and(
-                  eq(connectionRequestRecipients.requestId, connectionRequests.id),
-                  isNull(connectionRequestRecipients.declinedAt),
-                  isNull(connectionRequestRecipients.fulfilledAt),
-                ),
-              ),
-          ),
-        ),
-      )
+      .where(and(eq(connectionRequests.scopeSetId, scopeSetId), pendingRecipientExists()))
       .orderBy(desc(connectionRequests.createdAt), desc(connectionRequests.id));
     if (open.length > 0) {
       throw conflict(
         "scope_set_in_use",
         `Scope set '${row.name}' is used by ${open.length} open connection request(s): cancel them before deleting it`,
-        { requests: open.map((r) => ({ id: r.id, spaceId: r.spaceId })) },
+        { requests: open },
       );
     }
     await tx.delete(integrationScopeSets).where(rowFilter(scope, packageId, scopeSetId));

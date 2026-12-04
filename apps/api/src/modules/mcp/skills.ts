@@ -15,12 +15,8 @@
  * not-found.
  */
 
-import type { ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
-import {
-  MCP_ERROR_CODE,
-  McpSurfaceError,
-  type AppstrateSkillProvider,
-} from "@appstrate/mcp-transport";
+import { ErrorCode, McpError, type ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
+import type { AppstrateSkillProvider } from "@appstrate/mcp-transport";
 import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
 import type { SkillDefinitionSelector } from "../../services/skill-read.ts";
 import {
@@ -29,13 +25,14 @@ import {
   type ServedSkills,
   type ServedSkillsContext,
 } from "../../services/served-skills.ts";
+import { RESOURCE_NOT_FOUND_ERROR_CODE } from "./tools.ts";
 
 /** The definition a `skills/list` request names in its `_meta`; `published` when absent. */
 function listedDefinition(meta: Record<string, unknown> | undefined): SkillDefinitionSelector {
   const definition = meta?.[SKILL_DEFINITION_META_KEY] ?? "published";
   if (definition !== "published" && definition !== "draft") {
-    throw new McpSurfaceError(
-      MCP_ERROR_CODE.InvalidParams,
+    throw new McpError(
+      ErrorCode.InvalidParams,
       `\`${SKILL_DEFINITION_META_KEY}\` must be "published" or "draft"`,
     );
   }
@@ -63,7 +60,7 @@ async function explained<T>(read: () => Promise<T>): Promise<T> {
     return await read();
   } catch (err) {
     if (isInjectedDraftChanged(err)) {
-      throw new McpSurfaceError(MCP_ERROR_CODE.InvalidRequest, err.message, { code: err.code });
+      throw new McpError(ErrorCode.InvalidRequest, err.message, { code: err.code });
     }
     throw err;
   }
@@ -77,9 +74,7 @@ export function buildSkillServer(ctx: ServedSkillsContext): SkillServer {
     get: async (uri) => {
       const found = await explained(() => served.entry(uri));
       if (!found) {
-        throw new McpSurfaceError(MCP_ERROR_CODE.InvalidParams, `No skill readable at ${uri}`, {
-          uri,
-        });
+        throw new McpError(ErrorCode.InvalidParams, `No skill readable at ${uri}`, { uri });
       }
       return found;
     },
@@ -88,7 +83,7 @@ export function buildSkillServer(ctx: ServedSkillsContext): SkillServer {
   const read = async (uri: string): Promise<ReadResourceResult> => {
     const bytes = await explained(() => served.file(uri));
     if (!bytes) {
-      throw new McpSurfaceError(MCP_ERROR_CODE.ResourceNotFound, "Resource not found", { uri });
+      throw new McpError(RESOURCE_NOT_FOUND_ERROR_CODE, "Resource not found", { uri });
     }
     const text = exactText(bytes);
     const mimeType = uri.endsWith(".md") ? "text/markdown" : "text/plain";

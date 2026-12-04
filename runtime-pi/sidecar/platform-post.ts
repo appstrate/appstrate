@@ -29,64 +29,52 @@ export interface PlatformPostOptions {
   retry?: { count: number; backoff: BackoffOptions };
   /** Bound of one attempt. */
   attemptTimeoutMs?: number;
-  /** Overall deadline, read per attempt and per pause; once aborted, no further attempt is made. */
+  /** Overall deadline, read at the start of each attempt; once aborted, no further attempt is made. */
   deadline?: () => AbortSignal | undefined;
-}
-
-/** Resolves after `ms`, or as soon as `signal` aborts. */
-function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  if (ms <= 0 || signal?.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, ms);
-    function done() {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", done);
-      resolve();
-    }
-    signal?.addEventListener("abort", done, { once: true });
-  });
 }
 
 /** Resolves with the final response whatever its status; rejects with the last transport error. */
 export async function postToPlatform(opts: PlatformPostOptions): Promise<Response> {
   const fetchFn = opts.fetchFn ?? fetch;
-  const retries = opts.retry?.count ?? 0;
+  const retry = opts.retry ?? { count: 0, backoff: { baseMs: 0, capMs: 0 } };
   const url = platformUrl(opts.platformApiUrl, opts.path);
   const headers: Record<string, string> = { Authorization: `Bearer ${opts.runToken}` };
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
 
   for (let attempt = 0; ; attempt++) {
+    // Held for the whole attempt: its owner may clear it meanwhile, an aborted one still counts.
     const deadline = opts.deadline?.();
     const signals = [
-      ...(opts.attemptTimeoutMs !== undefined ? [AbortSignal.timeout(opts.attemptTimeoutMs)] : []),
-      ...(deadline ? [deadline] : []),
-    ];
-    const signal = signals.length > 0 ? AbortSignal.any(signals) : undefined;
-    let failure: { res: Response } | { err: unknown };
+      opts.attemptTimeoutMs !== undefined ? AbortSignal.timeout(opts.attemptTimeoutMs) : undefined,
+      deadline,
+    ].filter((s): s is AbortSignal => s !== undefined);
+    let res: Response | undefined;
+    let error: unknown;
     try {
-      const res = await fetchFn(url, {
+      res = await fetchFn(url, {
         method: "POST",
         headers,
         ...(opts.body !== undefined ? { body: opts.body } : {}),
-        ...(signal ? { signal } : {}),
+        ...(signals.length > 0 ? { signal: AbortSignal.any(signals) } : {}),
       });
       if (res.status < 500) return res;
-      failure = { res };
     } catch (err) {
-      failure = { err };
+      error = err;
     }
     const settle = (): Response => {
-      if ("res" in failure) return failure.res;
-      throw failure.err;
+      if (res) return res;
+      throw error;
     };
-    // This attempt's deadline counts even if its owner has cleared it since.
-    const ended = () => deadline?.aborted === true || opts.deadline?.()?.aborted === true;
-    if (!opts.retry || attempt >= retries || ended()) return settle();
-    if ("res" in failure) await failure.res.body?.cancel().catch(() => {});
-    await pause(
-      computeBackoffDelayMs(attempt + 1, opts.retry.backoff),
-      deadline ?? opts.deadline?.(),
-    );
-    if (ended()) return settle();
+    if (attempt >= retry.count || deadline?.aborted) return settle();
+    await res?.body?.cancel().catch(() => {});
+    const pause = AbortSignal.any([
+      AbortSignal.timeout(computeBackoffDelayMs(attempt + 1, retry.backoff)),
+      ...(deadline ? [deadline] : []),
+    ]);
+    // An already-aborted signal fires no event.
+    if (!pause.aborted) {
+      await new Promise((resolve) => pause.addEventListener("abort", resolve, { once: true }));
+    }
+    if (deadline?.aborted) return settle();
   }
 }

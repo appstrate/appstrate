@@ -207,15 +207,7 @@ import type {
  * row that adopted a system client, `client_id` and `clientSecret` are that client's, read from the
  * registry, and `client_id` is a deployment secret: it never leaves through this shape.
  */
-export interface IntegrationOAuthClientWithSecret extends Omit<
-  IntegrationOAuthClient,
-  "client_id" | "client_id_fingerprint" | "last_refresh_error" | "last_refresh_error_at"
-> {
-  /** The client's real id; `null` on an adopted client the deployment no longer provides. */
-  client_id: string | null;
-  /** The last refresh failure blamed on this client, until a refresh through it succeeds. */
-  lastRefreshError: string | null;
-  lastRefreshErrorAt: string | null;
+export interface IntegrationOAuthClientWithSecret extends IntegrationOAuthClient {
   /** Row PK — the connection's `client_ref` when this client mints it. */
   id: string;
   clientSecret: string;
@@ -991,8 +983,9 @@ function projectClientWithSecret(row: IntegrationOAuthClientRow): IntegrationOAu
     integration_package_id: row.integrationId,
     auth_key: row.authKey,
     client_id: row.clientId,
-    lastRefreshError: row.lastRefreshError,
-    lastRefreshErrorAt: row.lastRefreshErrorAt?.toISOString() ?? null,
+    client_id_fingerprint: null,
+    last_refresh_error: row.lastRefreshError,
+    last_refresh_error_at: row.lastRefreshErrorAt?.toISOString() ?? null,
     clientSecret: secret,
     // From the column, never from the decrypt: an unreadable secret is not an absent one, and
     // `assertConnectClientUsable` stops the row rather than send it as public.
@@ -1028,8 +1021,9 @@ function projectAdoptedClient(
     integration_package_id: row.integrationId,
     auth_key: row.authKey,
     client_id: system?.clientId ?? null,
-    lastRefreshError: row.lastRefreshError,
-    lastRefreshErrorAt: row.lastRefreshErrorAt?.toISOString() ?? null,
+    client_id_fingerprint: system ? fingerprintSystemClientId(system.clientId) : null,
+    last_refresh_error: row.lastRefreshError,
+    last_refresh_error_at: row.lastRefreshErrorAt?.toISOString() ?? null,
     clientSecret: system?.clientSecret ?? "",
     has_client_secret: system?.clientSecret !== undefined,
     // The entry's declaration, `null` when it defers to the manifest; never inferred.
@@ -1047,8 +1041,8 @@ function projectAdoptedClient(
 }
 
 /**
- * Project a `…WithSecret` record into the public wire shape: drops the secret, and shows an
- * adopted system client's `client_id` as its fingerprint.
+ * Project a `…WithSecret` record into the public wire shape: drops the secret, and an adopted
+ * system client's `client_id` (its fingerprint stands for it).
  */
 export function toPublicClient(client: IntegrationOAuthClientWithSecret): IntegrationOAuthClient {
   const {
@@ -1058,28 +1052,14 @@ export function toPublicClient(client: IntegrationOAuthClientWithSecret): Integr
     issuer: _issuer,
     secretKeyUnavailable: _secretKeyUnavailable,
     systemClientUnavailable: _systemClientUnavailable,
-    lastRefreshError,
-    lastRefreshErrorAt,
     ...rest
   } = client;
-  return {
-    ...rest,
-    client_id: publicClientId(client),
-    client_id_fingerprint: publicClientFingerprint(client),
-    last_refresh_error: lastRefreshError,
-    last_refresh_error_at: lastRefreshErrorAt,
-  };
+  return { ...rest, client_id: publicClientId(client) };
 }
 
 /** The `client_id` a response may carry: an adopted platform client's is a deployment secret, so `null`. */
 function publicClientId(client: IntegrationOAuthClientWithSecret): string | null {
   return client.system_client_ref === null ? client.client_id : null;
-}
-
-/** An adopted platform client's display fingerprint; `null` for an own client or an unavailable one. */
-function publicClientFingerprint(client: IntegrationOAuthClientWithSecret): string | null {
-  if (client.system_client_ref === null || client.client_id === null) return null;
-  return fingerprintSystemClientId(client.client_id);
 }
 
 /** A client row's tier: a space, or its org (stored as `space_id IS NULL`). */
@@ -1929,7 +1909,6 @@ export async function resolveIntegrationClientById(
   }
   // An own client always carries its id (`ioc_system_xor_own`).
   if (row.clientId === null) return null;
-  const rowClientId = row.clientId;
   const bound = (client: ResolvedOAuthClient | null): ResolvedOAuthClient | null =>
     client && row.issuer !== null ? { ...client, issuer: row.issuer } : client;
 
@@ -1937,7 +1916,7 @@ export async function resolveIntegrationClientById(
   const method = row.tokenEndpointAuthMethod ?? manifestAuthMethod;
   // A public client stores no ciphertext (`ioc_public_iff_no_secret` makes emptiness "none").
   if (method === "none") {
-    return bound(resolved(rowClientId, "", "none"));
+    return bound(resolved(row.clientId, "", "none"));
   }
 
   const stored = decryptStoredCredential(
@@ -1948,46 +1927,32 @@ export async function resolveIntegrationClientById(
   const clientSecret = stored.client_secret ?? "";
   // An empty secret is not normalised to "none" (which would send `client_secret=`): the refresh
   // refuses the pair through `assertClientAuthCoherent` before anything reaches the wire.
-  return bound(resolved(rowClientId, clientSecret, method));
+  return bound(resolved(row.clientId, clientSecret, method));
 }
 
 /**
  * Remember on the OAuth client row the refresh failure blamed on it (a refused client or request),
- * so an administrator sees it beyond the log. Only the RFC 6749 §5.2 `error` code is kept: the
- * provider's free text stays in the log, since space members read the client list. A document or
- * unknown ref names no row: skipped.
+ * so an administrator sees it beyond the log; `null` clears it after a successful refresh. Only the
+ * RFC 6749 §5.2 `error` code is kept: the provider's free text stays in the log, since space
+ * members read the client list. A document or unknown ref names no row: skipped.
  */
 export async function recordClientRefreshError(
   orgId: string,
   clientRef: string | null,
-  oauthError: string,
+  oauthError: string | null,
 ): Promise<void> {
   if (clientRef === null || !isUuid(clientRef)) return;
   await db
     .update(integrationOauthClients)
     .set({
       lastRefreshError: oauthError,
-      lastRefreshErrorAt: new Date(),
+      lastRefreshErrorAt: oauthError === null ? null : new Date(),
     })
-    .where(
-      and(eq(integrationOauthClients.id, clientRef), eq(integrationOauthClients.orgId, orgId)),
-    );
-}
-
-/** A refresh through the client succeeded: its recorded failure is stale. */
-export async function clearClientRefreshError(
-  orgId: string,
-  clientRef: string | null,
-): Promise<void> {
-  if (clientRef === null || !isUuid(clientRef)) return;
-  await db
-    .update(integrationOauthClients)
-    .set({ lastRefreshError: null, lastRefreshErrorAt: null })
     .where(
       and(
         eq(integrationOauthClients.id, clientRef),
         eq(integrationOauthClients.orgId, orgId),
-        isNotNull(integrationOauthClients.lastRefreshError),
+        oauthError === null ? isNotNull(integrationOauthClients.lastRefreshError) : undefined,
       ),
     );
 }
@@ -2157,9 +2122,9 @@ function describeClient(
     system_client_ref: client.system_client_ref,
     available: !client.systemClientUnavailable,
     client_id: publicClientId(client),
-    client_id_fingerprint: publicClientFingerprint(client),
-    last_refresh_error: client.lastRefreshError,
-    last_refresh_error_at: client.lastRefreshErrorAt,
+    client_id_fingerprint: client.client_id_fingerprint,
+    last_refresh_error: client.last_refresh_error,
+    last_refresh_error_at: client.last_refresh_error_at,
     auto_provisioned: client.autoProvisioned,
     has_client_secret: client.has_client_secret,
     token_endpoint_auth_method: client.token_endpoint_auth_method,

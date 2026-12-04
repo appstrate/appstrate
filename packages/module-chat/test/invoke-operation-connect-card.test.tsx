@@ -6,6 +6,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { parsePartialJsonObject } from "assistant-stream/utils";
 
 import { renderConnectCard } from "./connect-card-render.tsx";
 import { InvokeOperationBreakout, type ToolPartProps } from "../src/ui/tool-uis.tsx";
@@ -40,29 +41,30 @@ describe("InvokeOperationBreakout connect card", () => {
     expect(html).toContain("connect.start");
   });
 
-  it("draws nothing for a connect kickoff naming no integration", () => {
-    const props = {
-      type: "tool-call",
-      toolCallId: "call_1",
-      toolName: "invoke_operation",
-      args: { operation_id: "initiateIntegrationConnect" },
-      result: { connectOffers: [{ connect_url: "https://app/c?t=1" }] },
-      status: { type: "complete" },
-    } as unknown as ToolPartProps;
-    expect(renderConnectCard(<InvokeOperationBreakout {...props} />)).toBe("");
-  });
+  it.each([undefined, { packageId: "not a package id" }])(
+    "draws nothing for a connect kickoff naming no integration (%j)",
+    (path_params) => {
+      const props = {
+        type: "tool-call",
+        toolCallId: "call_1",
+        toolName: "invoke_operation",
+        args: { operation_id: "initiateIntegrationConnect", path_params },
+        result: { connectOffers: [{ connect_url: "https://app/c?t=1" }] },
+        status: { type: "complete" },
+      } as unknown as ToolPartProps;
+      expect(renderConnectCard(<InvokeOperationBreakout {...props} />)).toBe("");
+    },
+  );
 
   it("draws nothing while the kickoff's input is still streaming", () => {
-    const args = {
-      operation_id: "initiateIntegrationConnect",
-      path_params: { packageId: "@appstrate/gm" },
-    };
     const props = {
       type: "tool-call",
       toolCallId: "call_1",
       toolName: "invoke_operation",
-      args,
-      inputStreaming: true,
+      // What assistant-ui's converter hands over for an `input-streaming` part.
+      args: parsePartialJsonObject(
+        '{"operation_id":"initiateIntegrationConnect","path_params":{"packageId":"@appstrate/gm',
+      ),
       status: { type: "running" },
     } as unknown as ToolPartProps;
     expect(renderConnectCard(<InvokeOperationBreakout {...props} />)).toBe("");

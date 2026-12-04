@@ -20,15 +20,9 @@
  * client, logger).
  */
 
+import { z } from "zod";
 import { normalizeHttpUrl } from "@appstrate/core/url";
-import {
-  connectOfferFieldsSchema,
-  connectOfferSchema,
-  type ConnectOffer,
-} from "@appstrate/core/chat-contract";
 import { scopedNameRegex } from "@appstrate/core/validation";
-
-export type { ConnectOffer };
 
 /**
  * Placeholder that replaces a connect/authorize URL in the MODEL-visible tool
@@ -64,6 +58,28 @@ const CONNECT_URL_KEYS = new Set(["connect_url", "auth_url"]);
 
 /** Depth bound for the redaction walk — MCP payloads are shallow. */
 const MAX_REDACT_DEPTH = 16;
+
+/**
+ * The optional fields of a connect offer, read off a wire payload and off a stored
+ * `connectOffers` (`expiresAt` / `packageId`: casing carve-out 4b). A malformed one is dropped
+ * alone, never the offer.
+ */
+const offerFieldsSchema = z.object({
+  /** The headless OAuth2 start pairs its link with a correlation `state`. */
+  state: z.string().optional().catch(undefined),
+  /** RFC 3339. */
+  expiresAt: z.string().optional().catch(undefined),
+  /** Integration the link connects (`@scope/name`). */
+  packageId: z.string().optional().catch(undefined),
+  /** RFC 3339, when the chat offered the link (server clock). */
+  offeredAt: z.string().optional().catch(undefined),
+});
+
+/** A connect link the chat offers as a card. */
+export type ConnectOffer = z.infer<typeof offerFieldsSchema> & {
+  /** Absolute http(s) URL, validated at capture time. */
+  connect_url: string;
+};
 
 interface SplitResult {
   /** Redacted value; the ORIGINAL reference when nothing changed (prompt-cache friendly). */
@@ -106,11 +122,6 @@ function under(untrusted: Untrusted, key: string): Untrusted {
 }
 
 const reached = (paths: readonly Path[]) => paths.some((path) => path.length === 0);
-
-/** The optional offer fields of a wire payload (`expiresAt` / `packageId`: casing carve-out 4b). */
-function pickOfferFields(obj: Record<string, unknown>): Omit<ConnectOffer, "connect_url"> {
-  return connectOfferFieldsSchema.parse(obj);
-}
 
 /** A tool result's `connectOffers`, each dated `at`; anything else is passed on as it is. */
 export function datedConnectOffers(offers: unknown, at: Date): unknown {
@@ -166,7 +177,7 @@ function splitValue(
       // offered. Persist the same normalized href the browser will navigate.
       const connectUrl = normalizeHttpUrl(v);
       if (connectUrl && sink && !reached(child.unoffered)) {
-        sink.push({ connect_url: connectUrl, ...pickOfferFields(obj) });
+        sink.push({ connect_url: connectUrl, ...offerFieldsSchema.parse(obj) });
       }
       continue;
     }
@@ -293,8 +304,7 @@ export function offerScopeOf(
   if (call.relayed) return RELAYED;
   if (toolName === "invoke_operation") {
     const operationId = (call.arguments as { operation_id?: unknown } | undefined)?.operation_id;
-    if (!isConnectOperation(operationId)) return UNOFFERED;
-    return splitConnectPayload;
+    return isConnectOperation(operationId) ? splitConnectPayload : UNOFFERED;
   }
   return OFFER_SOURCES[toolName] ?? UNOFFERED;
 }
@@ -338,7 +348,7 @@ export function readConnectOffers(result: unknown): ConnectOffer[] {
 function asConnectOffers(value: unknown): ConnectOffer[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
-    const parsed = connectOfferSchema.safeParse(item);
-    return parsed.success ? [parsed.data] : [];
+    const connectUrl = normalizeHttpUrl((item as { connect_url?: unknown } | null)?.connect_url);
+    return connectUrl ? [{ connect_url: connectUrl, ...offerFieldsSchema.parse(item) }] : [];
   });
 }

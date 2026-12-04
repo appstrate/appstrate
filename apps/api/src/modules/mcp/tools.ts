@@ -31,10 +31,9 @@
  */
 
 import { DEFAULT_REQUEST_TIMEOUT_MSEC } from "@modelcontextprotocol/sdk/shared/protocol.js";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
-  MCP_ERROR_CODE,
-  McpSurfaceError,
   notifyDetached,
   RESOURCE_BLOB_MAX_BYTES,
   RESOURCE_OVERSIZED_NOTE,
@@ -2380,11 +2379,11 @@ async function readSkillResource(ctx: McpToolContext, uri: string): Promise<Read
   try {
     return await ctx.skills.read(uri);
   } catch (err) {
-    if (!(err instanceof McpSurfaceError)) throw err;
+    if (!(err instanceof McpError)) throw err;
     throw new ToolRefusal({
-      code: err.code === MCP_ERROR_CODE.ResourceNotFound ? "not_found" : "invalid_argument",
+      code: err.code === RESOURCE_NOT_FOUND_ERROR_CODE ? "not_found" : "invalid_argument",
       error:
-        err.code === MCP_ERROR_CODE.ResourceNotFound ? `Skill file not found: ${uri}` : err.message,
+        err.code === RESOURCE_NOT_FOUND_ERROR_CODE ? `Skill file not found: ${uri}` : err.message,
       arguments: ["uri"],
     });
   }
@@ -2534,6 +2533,9 @@ function buildFileResourceReader(ctx: McpToolContext): {
   };
 }
 
+/** JSON-RPC code for an unknown resource (MCP 2025-11-25, resources "Error Handling"). */
+export const RESOURCE_NOT_FOUND_ERROR_CODE = -32002;
+
 /**
  * `resources/read` for `appfile://` URIs: a refusal is a JSON-RPC error here, as
  * the resource protocol has no tool-result channel. A file that does not
@@ -2547,8 +2549,8 @@ export function buildFileResourceProvider(ctx: McpToolContext): AppstrateResourc
       reader.read(uri).catch((err: unknown) => {
         if (!(err instanceof ToolRefusal)) throw err;
         const { code, error } = err.refusal;
-        throw new McpSurfaceError(
-          code === "not_found" ? MCP_ERROR_CODE.ResourceNotFound : MCP_ERROR_CODE.InvalidParams,
+        throw new McpError(
+          code === "not_found" ? RESOURCE_NOT_FOUND_ERROR_CODE : ErrorCode.InvalidParams,
           error,
           { uri },
         );

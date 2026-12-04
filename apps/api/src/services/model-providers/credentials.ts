@@ -20,7 +20,7 @@
 
 import type { Context } from "hono";
 import { z } from "zod";
-import { eq, gt, isNull, sql, type SQL } from "drizzle-orm";
+import { eq, gt, isNull, ne, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   modelConfigs,
@@ -345,24 +345,14 @@ export async function loadCredentialMetadata(
   return (await selectCredential(id, expectedOrgId))?.metadata ?? null;
 }
 
-/** Plus the blob: `null` when unreadable (the row is flipped to dead), the 503 when its key is missing. */
+/** Plus the blob: `null` when unreadable, the 503 when its key is missing. */
 export async function loadCredentialRow(
   id: string,
   expectedOrgId?: string,
 ): Promise<(CredentialMetadata & { blob: CredentialsBlob | null }) | null> {
   const loaded = await selectCredential(id, expectedOrgId);
   if (!loaded) return null;
-  const blob = decryptBlob(loaded.credentialsEncrypted, id);
-  if (blob === null) {
-    await markCredentialNeedsReconnection(
-      loaded.metadata.orgId,
-      id,
-      "credentials_undecryptable",
-      eq(modelProviderCredentials.credentialsEncrypted, loaded.credentialsEncrypted),
-    );
-    return { ...loaded.metadata, needsReconnection: true, blob };
-  }
-  return { ...loaded.metadata, blob };
+  return { ...loaded.metadata, blob: decryptBlob(loaded.credentialsEncrypted, id) };
 }
 
 // ─── Create ────────────────────────────────────────────────────────────────
@@ -636,33 +626,16 @@ interface UpdateModelProviderCredentialPatch {
   suspended?: boolean;
 }
 
-/** What an update actually changed: `suspendedFrom` is the flag it flipped (`null`: it did not). */
-interface UpdateModelProviderCredentialResult {
-  changed: boolean;
-  suspendedFrom: boolean | null;
-}
-
-const NOTHING_CHANGED: UpdateModelProviderCredentialResult = {
-  changed: false,
-  suspendedFrom: null,
-};
-
+/** Resolves to whether THIS call flipped `suspended` (a resent value, or a lost race, did not). */
 export async function updateModelProviderCredential(
   caller: ModelCredentialCaller,
   id: string,
   patch: UpdateModelProviderCredentialPatch,
-): Promise<UpdateModelProviderCredentialResult> {
-  const { suspended: wasSuspended } = await assertCredentialEditable(caller, id, "edit");
+): Promise<boolean> {
+  await assertCredentialEditable(caller, id, "edit");
   const orgId = caller.orgId;
   const updates: Record<string, unknown> = {};
-  const suspensionFields = ["suspended", "suspendedAt", "suspendedBy"] as const;
   if (patch.label !== undefined) updates.label = patch.label;
-  if (patch.suspended !== undefined && patch.suspended !== wasSuspended) {
-    // Who and when are written with the flag, and cleared once resumed.
-    updates.suspended = patch.suspended;
-    updates.suspendedAt = patch.suspended ? new Date() : null;
-    updates.suspendedBy = patch.suspended ? caller.userId : null;
-  }
 
   if (patch.apiKey !== undefined) {
     // Rotate the api key — load the row to verify it's an api_key credential, then re-encrypt.
@@ -676,7 +649,7 @@ export async function updateModelProviderCredential(
         }),
       )
       .limit(1);
-    if (!row) return NOTHING_CHANGED;
+    if (!row) throw notFound("Model provider credential not found");
     // Read from the registry, not the blob: rotation must repair a blob that no longer opens.
     const authMode = getModelProvider(row.providerId)?.authMode;
     if (authMode !== "api_key") {
@@ -693,7 +666,9 @@ export async function updateModelProviderCredential(
     updates.needsReconnectionAt = null;
   }
 
-  if (Object.keys(updates).length === 0) return NOTHING_CHANGED;
+  const { suspended } = patch;
+  const hasOtherUpdates = Object.keys(updates).length > 0;
+  if (suspended === undefined && !hasOtherUpdates) return false;
   updates.updatedAt = new Date();
 
   const where = (...extra: SQL[]) =>
@@ -701,34 +676,31 @@ export async function updateModelProviderCredential(
       orgId,
       extra: [eq(modelProviderCredentials.id, id), ...extra],
     });
-  const suspending = updates.suspended !== undefined;
-  // The suspension is a compare-and-set on the flag read above: of two concurrent writers of
-  // the same value only one changes it, and only that one reports the change.
-  let suspensionChanged = false;
-  let written = false;
-  if (suspending) {
+  let flipped = false;
+  if (suspended !== undefined) {
+    // Compare-and-set: of two concurrent writers of the same value only one flips the flag. Who
+    // and when are written with it, and cleared once resumed.
     const rows = await db
       .update(modelProviderCredentials)
-      .set(updates)
-      .where(where(eq(modelProviderCredentials.suspended, wasSuspended)))
+      .set({
+        ...updates,
+        suspended,
+        suspendedAt: suspended ? new Date() : null,
+        suspendedBy: suspended ? caller.userId : null,
+      })
+      .where(where(ne(modelProviderCredentials.suspended, suspended)))
       .returning({ id: modelProviderCredentials.id });
-    suspensionChanged = rows.length > 0;
-    written = suspensionChanged;
-    if (!suspensionChanged) {
-      for (const field of suspensionFields) delete updates[field];
-    }
+    flipped = rows.length > 0;
   }
-  if (!suspensionChanged && Object.keys(updates).some((k) => k !== "updatedAt")) {
+  if (!flipped) {
+    if (!hasOtherUpdates) return false;
     await db.update(modelProviderCredentials).set(updates).where(where());
-    written = true;
   }
   // Models backed by this credential may have a cached resolution carrying the old
   // key/baseUrl, or one made before it was suspended or resumed: drop it so the change
   // takes effect immediately.
   clearResolvedModelCache();
-  return written
-    ? { changed: true, suspendedFrom: suspensionChanged ? wasSuspended : null }
-    : NOTHING_CHANGED;
+  return flipped;
 }
 
 /** A connection of the org as the access rules read it: its type, owner and configuration. */
@@ -900,12 +872,11 @@ export async function assertCredentialEditable(
   caller: ModelCredentialCaller,
   id: string,
   action: "edit" | "delete",
-): Promise<CredentialBinding> {
+): Promise<void> {
   const row = await loadCredentialBinding(caller.orgId, id);
   if (!row || !mayManageCredential(caller, row.ownerUserId, action)) {
     throw notFound("Model provider credential not found");
   }
-  return row;
 }
 
 // ─── Label derivation ──────────────────────────────────────────────────────
@@ -1342,38 +1313,8 @@ export async function listOrgModelProviderCredentials(
   const connections = rows
     .map(({ credential, ...rest }) => ({ ...credential, ...rest }))
     .sort(compareServingOrder);
-  // Each blob is read once: the rank and the row both depend on whether it decrypts.
-  const storedOf = new Map(
-    connections.map(
-      (r) =>
-        [
-          r.id,
-          decryptForDisplay(() => decryptCredentials<CredentialsBlob>(r.credentialsEncrypted), {
-            credentialId: r.id,
-          }),
-        ] as const,
-    ),
-  );
-  // Position among the serving connections of its side (organization or one member), in try order.
-  // A connection of the other side of its configuration, a suspended one and a dead one (flagged,
-  // or a blob that will not decrypt) serve nothing.
+  // Serving connections counted so far per side (organization or one member) of a configuration.
   const taken = new Map<string, number>();
-  const servingRankOf = new Map(
-    connections
-      .filter(
-        (r) =>
-          !r.suspended &&
-          !r.needsReconnection &&
-          storedOf.get(r.id) !== null &&
-          connectionFitsSide(r.providedBy, r.ownerUserId),
-      )
-      .map((r) => {
-        const side = `${r.configId}:${r.ownerUserId ?? ""}`;
-        const rank = (taken.get(side) ?? 0) + 1;
-        taken.set(side, rank);
-        return [r.id, rank] as const;
-      }),
-  );
   // The serving order's own rule, a personal connection paying for its owner.
   const servedBy = (r: (typeof connections)[number]) =>
     models
@@ -1451,13 +1392,23 @@ export async function listOrgModelProviderCredentials(
     },
     mapRow: (r): ModelProviderCredentialInfo => {
       const cfg = getModelProvider(r.providerId);
-      const stored = storedOf.get(r.id);
+      const stored = decryptForDisplay(
+        () => decryptCredentials<CredentialsBlob>(r.credentialsEncrypted),
+        { credentialId: r.id },
+      );
       // Under a missing key the row shows as it is: the 503 is for the actions that need it.
       const blob = stored === KEY_UNAVAILABLE ? undefined : stored;
       const isOauth = blob?.kind === "oauth";
-      // Not flipped yet (the first load records it): shown dead all the same.
+      // Flagged or undecryptable: the model list badges the same cases and points here.
       const undecryptable = blob === null && !r.needsReconnection;
+      const needsReconnection = r.needsReconnection || blob === null;
       const facts = customCredentialFacts(r.ownerUserId, r.providerId);
+      // Its place in try order (rows come sorted). A suspended or dead connection, or one on the
+      // other side of its configuration, serves nothing.
+      const side = `${r.configId}:${r.ownerUserId ?? ""}`;
+      const serves =
+        !r.suspended && !needsReconnection && connectionFitsSide(r.providedBy, r.ownerUserId);
+      if (serves) taken.set(side, (taken.get(side) ?? 0) + 1);
       return {
         id: r.id,
         label: r.label,
@@ -1471,7 +1422,8 @@ export async function listOrgModelProviderCredentials(
           isOauth && (r.ownerUserId === null || r.ownerUserId === caller.userId)
             ? (blob.email ?? null)
             : null,
-        needs_reconnection: r.needsReconnection || undecryptable,
+        needs_reconnection: needsReconnection,
+        // An undecryptable blob is dead without a recorded cause: derived, not stored.
         needs_reconnection_cause: undecryptable
           ? "credentials_undecryptable"
           : r.needsReconnectionCause,
@@ -1481,7 +1433,7 @@ export async function listOrgModelProviderCredentials(
         owner_name: r.ownerName ?? null,
         allowed_actions: credentialActions(caller, facts, r.providedBy),
         config_id: r.configId,
-        serving_rank: servingRankOf.get(r.id) ?? null,
+        serving_rank: serves ? (taken.get(side) ?? null) : null,
         suspended: r.suspended,
         suspended_at: r.suspendedAt?.toISOString() ?? null,
         suspended_by: r.suspendedBy,
@@ -1547,9 +1499,9 @@ export async function loadInferenceCredentials(
 
   // 2) Unified credentials table (api-key + OAuth).
   const loaded = await loadCredentialRow(id, orgId);
-  // A blob that will not decrypt is as dead as a missing row for inference: loading it has
-  // already flagged the credential for reconnection (a key missing from the keyring has
-  // already thrown the 503).
+  // A blob that will not decrypt is as dead as a missing row for inference —
+  // the raw load keeps such a credential alive for the metadata callers, this
+  // path does not (a key missing from the keyring has already thrown the 503).
   if (!loaded || !loaded.blob) return null;
   if (loaded.needsReconnection) return null;
 

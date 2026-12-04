@@ -72,12 +72,10 @@ async function loadCredentialState(
   // ever bypassed by a refactor, the data layer refuses to surface a
   // credential outside the caller's org.
   const loaded = await loadCredentialRow(credentialId, expectedOrgId);
-  if (!loaded) {
+  // An unreadable blob (`blob: null`) is indistinguishable here from a missing
+  // credential — same 404; a missing key has already thrown the 503.
+  if (!loaded || !loaded.blob) {
     throw notFound(`OAuth model provider credential not found: ${credentialId}`);
-  }
-  // The load flipped the row.
-  if (!loaded.blob) {
-    throw needsReconnection(credentialId, "credentials_undecryptable");
   }
   if (loaded.config.authMode !== "oauth2") {
     throw notFound(

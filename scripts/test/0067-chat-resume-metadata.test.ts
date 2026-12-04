@@ -55,6 +55,15 @@ describe("rewriteChatContent (0067)", () => {
     expect(rewrite(plain)).toBe(plain as unknown as ChatMessageContent);
   });
 
+  it("drops a field the resume schema refuses, and only that field", () => {
+    const meta = { packageId: "@a/b", name: "x".repeat(201), icon: "not an icon", extra: 1 };
+    const content = rewrite({
+      role: "user",
+      parts: [{ type: "text", text: `${MARKER}${JSON.stringify(meta)}${SEP}Go.` }],
+    });
+    expect(read(content)).toEqual({ packageId: "@a/b" });
+  });
+
   it("keeps an existing resume", () => {
     const content = rewrite({
       role: "user",
@@ -101,10 +110,7 @@ describe("0067 — chat messages rewritten", () => {
       (await db.select().from(chatMessages).where(eq(chatMessages.seq, resume!.seq)))[0]!.content;
     const before = JSON.stringify(await stored());
 
-    expect(await pendingChatResumeMetadata()).toEqual({
-      scanned: 2,
-      rewritten: 1,
-    });
+    expect(await pendingChatResumeMetadata()).toEqual({ scanned: 2, rewritten: 1 });
     await run(false);
     expect(JSON.stringify(await stored())).toBe(before);
 

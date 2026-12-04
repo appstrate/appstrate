@@ -268,10 +268,7 @@ export async function approveTools(
   });
 }
 
-/**
- * Withdraws the approvals of the tool set at the target's level, every definition or only the one
- * `fingerprint` names; answers the rows withdrawn.
- */
+/** Withdraws the tool's approvals set at the target's level, all or the one `fingerprint` names; answers the rows withdrawn. */
 export async function revokeToolApproval(
   target: Pick<ToolPolicyTarget, "level" | "packageId">,
   toolName: string,

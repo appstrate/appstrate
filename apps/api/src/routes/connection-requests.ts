@@ -90,13 +90,10 @@ export function createConnectionRequestsRouter() {
 
   router.get("/received", connect, async (c) => {
     parseStrictQuery(c, receivedQuerySchema);
-    const { limit, offset } = parseListPagination(c, { defaultLimit: 200, maxLimit: 200 });
+    const page = parseListPagination(c, { defaultLimit: 200, maxLimit: 200 });
     const userId = recipientId(c);
     if (userId === null) return c.json(listResponse([]));
-    const { data, hasMore } = await listReceivedConnectionRequests(getSpaceScope(c), userId, {
-      limit,
-      offset,
-    });
+    const { data, hasMore } = await listReceivedConnectionRequests(getSpaceScope(c), userId, page);
     return c.json(listResponse(data, { hasMore }));
   });
 

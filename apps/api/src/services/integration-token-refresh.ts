@@ -39,7 +39,6 @@ import {
   recordIntegrationRefreshFailure,
   recordUnrefreshableRejection,
   recordClientRefreshError,
-  clearClientRefreshError,
   resolveIntegrationClientById,
 } from "./integration-connections.ts";
 import { checkEgressUrl } from "../lib/egress-host-guard.ts";
@@ -248,7 +247,7 @@ async function doRefresh(
       : new RefreshVerdictError("retry", "connection_changed");
   }
 
-  await clearClientRefreshError(orgId, clientRef);
+  await recordClientRefreshError(orgId, clientRef, null);
   return { fields: newCreds, expiresAt, credentialRevision: written.credentialRevision };
 }
 

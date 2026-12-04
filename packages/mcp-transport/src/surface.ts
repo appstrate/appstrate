@@ -10,27 +10,29 @@
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type { JsonSchemaType, JsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
 import type { SkillEntry } from "@appstrate/core/skill-uri";
-import { MCP_ERROR_CODE, McpSurfaceError } from "./errors.ts";
-import type {
-  WireCallToolResult as CallToolResult,
-  WireGetPromptResult as GetPromptResult,
-  WirePrompt as Prompt,
-  WireProgressNotification,
-  WireReadResourceResult as ReadResourceResult,
-  WireResource as Resource,
-  WireTool as Tool,
-} from "./wire-types.ts";
+import {
+  McpError,
+  ErrorCode,
+  type CallToolResult,
+  type GetPromptResult,
+  type Prompt,
+  type ReadResourceResult,
+  type Resource,
+  type ServerNotification,
+  type Tool,
+} from "@modelcontextprotocol/sdk/types.js";
 
 /**
- * What a handler may read from the request it serves. Each binding maps its SDK's
- * per-request context onto it.
+ * What a handler may read from the request it serves. Structural: the v1 SDK's
+ * per-request context carries these members and passes straight through; another
+ * SDK's context is mapped onto it.
  */
 export interface AppstrateRequestExtra {
   /** Aborted when the client cancels the request or disconnects. */
   signal: AbortSignal;
   /** The request's `_meta` (`progressToken`, and the client's own keys). */
   _meta?: { progressToken?: string | number; [key: string]: unknown };
-  sendNotification: (notification: WireProgressNotification) => Promise<void>;
+  sendNotification: (notification: ServerNotification) => Promise<void>;
 }
 
 /**
@@ -39,7 +41,7 @@ export interface AppstrateRequestExtra {
  * if it needs strict checking) and the request's {@link AppstrateRequestExtra}
  * so handlers that care about cancellation or progress can opt in.
  *
- * Thrown errors become JSON-RPC `InternalError` responses (a {@link McpSurfaceError} keeps its code); tool-level
+ * Thrown errors become JSON-RPC `InternalError` responses; tool-level
  * errors that the model should still see should be returned as
  * `{ content: [...], isError: true }` instead of being thrown.
  */
@@ -101,9 +103,9 @@ function validateDescriptor(descriptor: Tool): void {
  *   sees ephemeral `resource_link` blocks here per spec, so blob caches
  *   typically return `[]` and rely on `resource_link` from tool results.
  * - `read(uri, extra)` is called for `resources/read`. Return one or
- *   more `contents` blocks — never silently empty. Throw a `McpSurfaceError`
+ *   more `contents` blocks — never silently empty. Throw an `McpError`
  *   with `-32002` for an unknown resource (MCP 2025-11-25; the 2026-07-28
- *   codec sends it as -32602) and `MCP_ERROR_CODE.InvalidParams` (-32602) for a
+ *   codec sends it as -32602) and `ErrorCode.InvalidParams` (-32602) for a
  *   malformed URI.
  */
 export interface AppstrateResourceProvider {
@@ -119,8 +121,8 @@ export interface AppstrateResourceProvider {
  * `prompts/list` and `prompts/get`.
  *
  * - `list(extra)` returns the prompts the caller may use right now.
- * - `get(name, args, extra)` renders one. Throw an `McpSurfaceError` with
- *   `MCP_ERROR_CODE.InvalidParams` (-32602) for a name `list` would not return
+ * - `get(name, args, extra)` renders one. Throw an `McpError` with
+ *   `ErrorCode.InvalidParams` (-32602) for a name `list` would not return
  *   (MCP 2025-11-25, "Invalid prompt name").
  */
 export interface AppstratePromptProvider {
@@ -143,7 +145,7 @@ const SKILLS_EXTENSION_ID = "io.modelcontextprotocol/skills";
  *
  * - `list(extra)` returns the skills the caller may read.
  * - `get(uri, extra)` returns the entry whose `SKILL.md` is `uri`, listed or
- *   not. Throw an `McpSurfaceError` with `MCP_ERROR_CODE.InvalidParams` (-32602) for a URI
+ *   not. Throw an `McpError` with `ErrorCode.InvalidParams` (-32602) for a URI
  *   that names no skill the caller may read.
  */
 export interface AppstrateSkillProvider {
@@ -180,8 +182,8 @@ function assertToolOutput(descriptor: Tool, result: CallToolResult): void {
   const schema = descriptor.outputSchema;
   if (!schema || result.isError) return;
   if (!result.structuredContent) {
-    throw new McpSurfaceError(
-      MCP_ERROR_CODE.InternalError,
+    throw new McpError(
+      ErrorCode.InternalError,
       `Tool ${descriptor.name} declares an outputSchema but returned no structuredContent`,
     );
   }
@@ -192,8 +194,8 @@ function assertToolOutput(descriptor: Tool, result: CallToolResult): void {
   }
   const verdict = validate(result.structuredContent);
   if (!verdict.valid) {
-    throw new McpSurfaceError(
-      MCP_ERROR_CODE.InternalError,
+    throw new McpError(
+      ErrorCode.InternalError,
       `Tool ${descriptor.name} returned structuredContent outside its outputSchema: ${verdict.errorMessage}`,
     );
   }
@@ -292,7 +294,7 @@ export function createMcpSurface(
         // `Unknown tool: invalid_tool_name`. The method (`tools/call`)
         // itself exists; it is the `name` parameter that is invalid, so
         // MethodNotFound (-32601) would mislabel it.
-        throw new McpSurfaceError(MCP_ERROR_CODE.InvalidParams, `Unknown tool: ${name}`);
+        throw new McpError(ErrorCode.InvalidParams, `Unknown tool: ${name}`);
       }
       const result = await reg.handler(args ?? {}, extra);
       assertToolOutput(reg.descriptor, result);
@@ -316,7 +318,7 @@ export function createMcpSurface(
     methods["skills/list"] = async (_params, extra) => ({ skills: await skills.list(extra) });
     methods["skills/get"] = async ({ uri }, extra) => {
       if (typeof uri !== "string" || uri === "") {
-        throw new McpSurfaceError(MCP_ERROR_CODE.InvalidParams, "skills/get requires a `uri`");
+        throw new McpError(ErrorCode.InvalidParams, "skills/get requires a `uri`");
       }
       return { skill: await skills.get(uri, extra) };
     };

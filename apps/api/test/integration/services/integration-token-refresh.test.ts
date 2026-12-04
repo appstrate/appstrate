@@ -661,23 +661,21 @@ describe("integration refresh-failure escalation", () => {
       expect(row.refreshFailureCount).toBe(max - 1);
       expect(row.needsReconnection).toBe(false);
       // The refusal stays on the client row for administrators, until a refresh succeeds.
-      const [client] = await db
-        .select({
-          error: integrationOauthClients.lastRefreshError,
-          at: integrationOauthClients.lastRefreshErrorAt,
-        })
-        .from(integrationOauthClients)
-        .where(eq(integrationOauthClients.id, clientId));
-      expect(client!.error).toBe(error);
-      expect(client!.at).not.toBeNull();
+      const clientRow = async () =>
+        (
+          await db
+            .select({
+              error: integrationOauthClients.lastRefreshError,
+              at: integrationOauthClients.lastRefreshErrorAt,
+            })
+            .from(integrationOauthClients)
+            .where(eq(integrationOauthClients.id, clientId))
+        )[0];
+      expect(await clientRow()).toEqual({ error, at: expect.any(Date) });
 
       token.setResponse({ access_token: "ok", expires_in: 3600 });
       expect((await refresh(connId)).status).toBe("refreshed");
-      const [cleared] = await db
-        .select({ error: integrationOauthClients.lastRefreshError })
-        .from(integrationOauthClients)
-        .where(eq(integrationOauthClients.id, clientId));
-      expect(cleared!.error).toBeNull();
+      expect(await clientRow()).toEqual({ error: null, at: null });
     },
   );
 

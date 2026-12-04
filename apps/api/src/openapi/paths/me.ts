@@ -167,18 +167,15 @@ const invitationIdParam = {
   name: "id",
   in: "path",
   required: true,
-  description: "Invitation id (UUID), as `GET /api/me/invitations` lists it.",
   schema: { type: "string", format: "uuid" },
 } as const;
 
-const invitationForbidden = {
-  description:
-    "Not the dashboard's session (`dashboard_session_required`) or an unverified address " +
-    "(`email_not_verified`)",
+const problem = (description: string) => ({
+  description,
   content: {
     "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
   },
-} as const;
+});
 
 export const mePaths = {
   "/api/me/orgs": {
@@ -269,10 +266,10 @@ export const mePaths = {
       description:
         "The pending, unexpired organization invitations addressed to the caller's email, newest " +
         "first. Only a **verified** email lists any: without the invitation link, verification is " +
-        "the proof that the caller reads the invited mailbox. Each item is addressed by its `id`: " +
-        "`POST /api/me/invitations/{id}/accept` joins and `POST /api/me/invitations/{id}/decline` " +
-        "turns one down; the secret token is never listed, it lives only in the e-mailed link. " +
-        "A dashboard session only (any other credential: `403 dashboard_session_required`). **Does NOT require " +
+        "the proof that the caller reads the invited mailbox. Each item carries the `id` that " +
+        "`POST /api/me/invitations/{id}/accept` and `…/decline` take, never its token. It answers a " +
+        "dashboard session only (any other credential: `403 dashboard_session_required`). " +
+        "**Does NOT require " +
         "`X-Org-Id`**: the list belongs to the account and crosses organizations.",
       responses: {
         "200": {
@@ -291,12 +288,7 @@ export const mePaths = {
                       type: "object",
                       required: ["id", "expiresAt", "org", "role", "inviter_name"],
                       properties: {
-                        id: {
-                          type: "string",
-                          format: "uuid",
-                          description:
-                            "The invitation's id, as the accept and decline routes take it.",
-                        },
+                        id: { type: "string", format: "uuid" },
                         expiresAt: { type: "string", format: "date-time" },
                         org: {
                           type: "object",
@@ -347,16 +339,13 @@ export const mePaths = {
       tags: ["Invitations"],
       summary: "Accept a pending invitation addressed to the caller",
       description:
-        "Joins the organization of one of the invitations `GET /api/me/invitations` lists, by its " +
-        "`id`: the same join as the e-mailed link's `POST /invite/{token}/accept`, with the listing's " +
-        "rule instead of the link's proof: a dashboard session only (any other credential: `403 " +
-        "dashboard_session_required`), whose account holds the invited address, verified. **Does NOT " +
-        "require `X-Org-Id`**.",
+        "The join of `POST /invite/{token}/accept` for an invitation `GET /api/me/invitations` " +
+        "lists, under the listing's rule: a dashboard session whose account holds the invited " +
+        "address, verified. **Does NOT require `X-Org-Id`**.",
       parameters: [invitationIdParam],
       responses: {
         "200": {
-          description:
-            "Invitation accepted: the joined organization (same shape as the items in GET /api/orgs) plus `created`. A caller who was already a member keeps their role.",
+          description: "The joined organization, as `POST /invite/{token}/accept` answers it.",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/json": {
@@ -374,19 +363,11 @@ export const mePaths = {
           },
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": invitationForbidden,
-        "404": {
-          description: "Unknown invitation, or one addressed to another account",
-          content: {
-            "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
-          },
-        },
-        "410": {
-          description: "Invitation already accepted, cancelled, declined, or expired",
-          content: {
-            "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
-          },
-        },
+        "403": problem(
+          "Not the dashboard's session (`dashboard_session_required`) or an unverified address (`email_not_verified`)",
+        ),
+        "404": problem("Unknown invitation, or one addressed to another account"),
+        "410": problem("Invitation already accepted, cancelled, declined, or expired"),
       },
     },
   },

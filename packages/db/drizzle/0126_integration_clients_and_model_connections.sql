@@ -9,8 +9,8 @@
 -- `notifications`: one unread `credential_needs_reconnection` notice per (recipient, connection). A
 -- notice without `connection_id` (every one written before this release) has a NULL key and never
 -- conflicts, so the index builds on existing rows.
--- `model_provider_credentials.suspended_at` / `suspended_by`: a row already suspended gets its
--- `updated_at` as the date, before the CHECK validates (§2 again); `suspended_by` stays NULL.
+-- `model_provider_credentials.suspended_at` / `suspended_by`: a row already suspended keeps both
+-- NULL (not recorded); the CHECK only forbids a date on a row that is not suspended.
 -- `runs.model_connection_label`: the connection's label at launch. No backfill: NULL = not recorded.
 --
 -- LOCK AND COST. One transaction. The CHECKs scan `integration_oauth_clients`, `space_packages` and
@@ -31,5 +31,4 @@ ALTER TABLE "model_provider_credentials" ADD COLUMN "suspended_by" text;--> stat
 ALTER TABLE "runs" ADD COLUMN "model_connection_label" text;--> statement-breakpoint
 ALTER TABLE "model_provider_credentials" ADD CONSTRAINT "model_provider_credentials_suspended_by_user_id_fk" FOREIGN KEY ("suspended_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "idx_model_provider_credentials_suspended_by" ON "model_provider_credentials" USING btree ("suspended_by");--> statement-breakpoint
-UPDATE "model_provider_credentials" SET "suspended_at" = "updated_at" WHERE "suspended";--> statement-breakpoint
-ALTER TABLE "model_provider_credentials" ADD CONSTRAINT "model_provider_credentials_suspended_record" CHECK (suspended = (suspended_at IS NOT NULL));
+ALTER TABLE "model_provider_credentials" ADD CONSTRAINT "model_provider_credentials_suspended_record" CHECK (suspended OR suspended_at IS NULL);

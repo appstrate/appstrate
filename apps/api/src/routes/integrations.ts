@@ -529,12 +529,7 @@ function toOAuthClientUpdateInput(body: z.infer<typeof oauthClientUpdateSchema>)
 }
 
 /** The audited view of a client: never the secret, only whether one is stored. */
-function auditedClient(
-  client: Pick<
-    IntegrationOAuthClient,
-    "system_client_ref" | "token_endpoint_auth_method" | "redirect_uri" | "has_client_secret"
-  > & { client_id: string | null },
-) {
+function auditedClient(client: IntegrationOAuthClient) {
   return {
     // An adopted platform client's `client_id` is a deployment secret: its id stands for it.
     clientId: client.system_client_ref === null ? client.client_id : null,

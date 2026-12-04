@@ -302,7 +302,7 @@ describe("Model Provider Keys API", () => {
       });
     });
 
-    it("shows an unreadable blob as dead before anything loaded it, with no date yet", async () => {
+    it("derives credentials_undecryptable, with no date, for an unreadable blob", async () => {
       const broken = await seedOrgModelProviderOAuth({ orgId: ctx.orgId, label: "Broken" });
       await corruptCredentialBlob(broken.id);
 
@@ -320,6 +320,17 @@ describe("Model Provider Keys API", () => {
   });
 
   describe("serving_rank", () => {
+    const ranks = async () => {
+      const res = await app.request("/api/model-provider-credentials", {
+        headers: authHeaders(ctx),
+      });
+      const { data } = (await res.json()) as {
+        data: { id: string; serving_rank: number | null }[];
+      };
+      return new Map(data.map((c) => [c.id, c.serving_rank]));
+    };
+    const rankOf = async (id: string) => (await ranks()).get(id);
+
     it("ranks the connections that serve, in order, and gives none to a suspended one", async () => {
       // The dates are made distinct so the order is the creation order.
       const seed = (n: number) =>
@@ -331,16 +342,7 @@ describe("Model Provider Keys API", () => {
       const first = await seed(1);
       const second = await seed(2);
       const third = await seed(3);
-      const list = async () => {
-        const res = await app.request("/api/model-provider-credentials", {
-          headers: authHeaders(ctx),
-        });
-        const { data } = (await res.json()) as {
-          data: { id: string; serving_rank: number | null }[];
-        };
-        return new Map(data.map((c) => [c.id, c.serving_rank]));
-      };
-      expect(await list()).toEqual(
+      expect(await ranks()).toEqual(
         new Map([
           [first.id, 1],
           [second.id, 2],
@@ -353,7 +355,7 @@ describe("Model Provider Keys API", () => {
         body: JSON.stringify({ suspended: true }),
       });
       expect(res.status).toBe(200);
-      expect(await list()).toEqual(
+      expect(await ranks()).toEqual(
         new Map([
           [first.id, null],
           [second.id, 1],
@@ -362,52 +364,40 @@ describe("Model Provider Keys API", () => {
       );
     });
 
-    describe("serving_rank, by side and readability", () => {
-      const rankOf = async (id: string) => {
-        const res = await app.request("/api/model-provider-credentials", {
-          headers: authHeaders(ctx),
-        });
-        const { data } = (await res.json()) as {
-          data: { id: string; serving_rank: number | null }[];
-        };
-        return data.find((c) => c.id === id)?.serving_rank;
-      };
-
-      it("ranks a member's own connection of a members configuration among their own", async () => {
-        const member = await memberContext(ctx, "member");
-        const configId = await seedModelConfigFor(ctx.orgId, "openai", null, "members");
-        const own = await seedOrgModelProviderKey({
-          orgId: ctx.orgId,
-          providerId: "openai",
-          configId,
-          ownerUserId: member.user.id,
-        });
-        expect(await rankOf(own.id)).toBe(1);
+    it("ranks a member's own connection of a members configuration among their own", async () => {
+      const member = await memberContext(ctx, "member");
+      const configId = await seedModelConfigFor(ctx.orgId, "openai", null, "members");
+      const own = await seedOrgModelProviderKey({
+        orgId: ctx.orgId,
+        providerId: "openai",
+        configId,
+        ownerUserId: member.user.id,
       });
+      expect(await rankOf(own.id)).toBe(1);
+    });
 
-      it("gives no rank to a connection left on the other side of its configuration", async () => {
-        const member = await memberContext(ctx, "member");
-        const orgConfig = await seedModelConfigFor(ctx.orgId, "openai", null, "organization");
-        const leftover = await seedOrgModelProviderKey({
-          orgId: ctx.orgId,
-          providerId: "openai",
-          configId: orgConfig,
-          ownerUserId: member.user.id,
-        });
-        const orgOwn = await seedOrgModelProviderKey({
-          orgId: ctx.orgId,
-          providerId: "openai",
-          configId: orgConfig,
-        });
-        expect(await rankOf(leftover.id)).toBeNull();
-        expect(await rankOf(orgOwn.id)).toBe(1);
+    it("gives no rank to a connection left on the other side of its configuration", async () => {
+      const member = await memberContext(ctx, "member");
+      const orgConfig = await seedModelConfigFor(ctx.orgId, "openai", null, "organization");
+      const leftover = await seedOrgModelProviderKey({
+        orgId: ctx.orgId,
+        providerId: "openai",
+        configId: orgConfig,
+        ownerUserId: member.user.id,
       });
+      const orgOwn = await seedOrgModelProviderKey({
+        orgId: ctx.orgId,
+        providerId: "openai",
+        configId: orgConfig,
+      });
+      expect(await rankOf(leftover.id)).toBeNull();
+      expect(await rankOf(orgOwn.id)).toBe(1);
+    });
 
-      it("gives no rank to a blob that will not decrypt, shown dead", async () => {
-        const key = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
-        await corruptCredentialBlob(key.id);
-        expect(await rankOf(key.id)).toBeNull();
-      });
+    it("gives no rank to a blob that will not decrypt, shown dead", async () => {
+      const key = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
+      await corruptCredentialBlob(key.id);
+      expect(await rankOf(key.id)).toBeNull();
     });
   });
 

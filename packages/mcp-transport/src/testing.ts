@@ -237,11 +237,9 @@ export function modernMcpHandler(opts: ModernServerOptions = {}): McpHandler {
             return rpcError(400, message.id, HEADER_MISMATCH, `Mcp-Param-${header} does not match`);
           }
         }
-        return result({
-          ...(await tool.handler(args, {
-            signal: request.signal,
-          } as unknown as AppstrateRequestExtra)),
-        });
+        return result(
+          await tool.handler(args, { signal: request.signal } as unknown as AppstrateRequestExtra),
+        );
       }
       default:
         return rpcError(404, message.id, -32601, "Method not found");

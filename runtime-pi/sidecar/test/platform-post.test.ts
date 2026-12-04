@@ -142,23 +142,4 @@ describe("postToPlatform", () => {
     expect(res.status).toBe(503);
     expect(seen).toHaveLength(1);
   });
-
-  it("honours a different deadline signal handed out after the attempt started", async () => {
-    const { seen, fetchFn } = scripted([503]);
-    const later = new AbortController();
-    let calls = 0;
-    const fetchAndAbort = (async (...args: Parameters<typeof fetch>) => {
-      const res = await fetchFn(...args);
-      later.abort();
-      return res;
-    }) as typeof fetch;
-    const res = await postToPlatform({
-      ...base,
-      fetchFn: fetchAndAbort,
-      ...retry(5),
-      deadline: () => (calls++ === 0 ? new AbortController().signal : later.signal),
-    });
-    expect(res.status).toBe(503);
-    expect(seen).toHaveLength(1);
-  });
 });

@@ -357,14 +357,9 @@ describe("clientDisplayName", () => {
     expect(
       clientDisplayName({ ...adopted, client_id: null, client_id_fingerprint: "sys_9f2c" }),
     ).toBe("gmail-platform");
-    expect(
-      clientDisplayName({
-        ...adopted,
-        client_id: null,
-        client_id_fingerprint: null,
-        available: false,
-      }),
-    ).toBe("gmail-platform");
+    expect(clientDisplayName({ ...adopted, client_id: null, available: false })).toBe(
+      "gmail-platform",
+    );
   });
 });
 

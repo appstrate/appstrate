@@ -1004,7 +1004,7 @@
         },
         "model_provider_credentials_suspended_record": {
           "name": "model_provider_credentials_suspended_record",
-          "value": "suspended = (suspended_at IS NOT NULL)"
+          "value": "suspended OR suspended_at IS NULL"
         },
         "model_provider_credentials_needs_reconnection_record": {
           "name": "model_provider_credentials_needs_reconnection_record",

@@ -37,10 +37,7 @@ let team: string;
 const lines: string[] = [];
 const run = (apply: boolean) =>
   runPersonalSpaceAudience({ apply, out: (line) => lines.push(line) });
-/**
- * What the script fixes: an organization package's row in a personal space outside its home that
- * no offer keeps, plus the notifications of the retired kind.
- */
+/** The rows the script fixes, plus the notifications of the retired kind. */
 const pending = async () => {
   const [row] = toRows<{ pending: number }>(
     await db.execute(sql`

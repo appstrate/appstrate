@@ -13,18 +13,13 @@ const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
 function serializeString(value: string): string {
-  if (PRINTABLE_ASCII.test(value)) {
-    return `"${value.replace(/[\\"]/g, "\\$&")}"`;
-  }
-  let out = '%"';
-  for (const char of value) {
-    const code = char.codePointAt(0)!;
-    const plain = code >= 0x20 && code <= 0x7e && char !== "%" && char !== '"';
-    out += plain
-      ? char
-      : [...encoder.encode(char)].map((b) => `%${b.toString(16).padStart(2, "0")}`).join("");
-  }
-  return `${out}"`;
+  if (PRINTABLE_ASCII.test(value)) return `"${value.replace(/[\\"]/g, "\\$&")}"`;
+  const bytes = [...encoder.encode(value)].map((b) =>
+    b >= 0x20 && b <= 0x7e && b !== 0x25 && b !== 0x22
+      ? String.fromCharCode(b)
+      : `%${b.toString(16).padStart(2, "0")}`,
+  );
+  return `%"${bytes.join("")}"`;
 }
 
 /** Serializes inner lists of strings as one List; an empty list of lists is `""`. */
@@ -32,89 +27,24 @@ export function serializeStringListOfLists(lists: readonly (readonly string[])[]
   return lists.map((items) => `(${items.map(serializeString).join(" ")})`).join(", ");
 }
 
-class Cursor {
-  pos = 0;
-  constructor(readonly input: string) {}
-  fail(reason: string): never {
-    throw new Error(`Invalid structured field list at ${this.pos}: ${reason}`);
-  }
-  peek(): string | undefined {
-    return this.input[this.pos];
-  }
-  skip(chars: string): void {
-    while (this.pos < this.input.length && chars.includes(this.input[this.pos]!)) this.pos++;
-  }
-}
+const STRING = String.raw`"(?:[\x20\x21\x23-\x5b\x5d-\x7e]|\\["\\])*"`;
+const DISPLAY_STRING = String.raw`%"(?:[\x20\x21\x23\x24\x26-\x7e]|%[0-9a-f]{2})*"`;
+const ITEM = `(?:${STRING}|${DISPLAY_STRING})`;
+const INNER_LIST = String.raw`\( *(?:${ITEM}(?: +${ITEM})*)? *\)`;
+const LIST = new RegExp(String.raw`^ *(?:${INNER_LIST}(?:[ \t]*,[ \t]*${INNER_LIST})*[ \t]*)?$`);
 
-function parseString(cur: Cursor): string {
-  const display = cur.peek() === "%";
-  if (display) cur.pos++;
-  if (cur.peek() !== '"') cur.fail("a string must start with a double quote");
-  cur.pos++;
-  let out = "";
-  const bytes: number[] = [];
-  const flush = () => {
-    if (bytes.length > 0) {
-      out += decoder.decode(new Uint8Array(bytes));
-      bytes.length = 0;
-    }
-  };
-  for (;;) {
-    const char = cur.peek();
-    if (char === undefined) cur.fail("unterminated string");
-    cur.pos++;
-    const code = char.charCodeAt(0);
-    if (code < 0x20 || code > 0x7e) cur.fail("a string holds printable ASCII only");
-    if (display && char === "%") {
-      const hex = cur.input.slice(cur.pos, cur.pos + 2);
-      if (!/^[0-9a-f]{2}$/.test(hex)) cur.fail("a percent-encoding is two lowercase hex digits");
-      bytes.push(parseInt(hex, 16));
-      cur.pos += 2;
-      continue;
-    }
-    try {
-      flush();
-    } catch {
-      cur.fail("a display string must be valid UTF-8");
-    }
-    if (char === '"') return out;
-    if (!display && char === "\\") {
-      const escaped = cur.peek();
-      if (escaped !== '"' && escaped !== "\\") cur.fail("only a quote or a backslash is escaped");
-      cur.pos++;
-      out += escaped;
-    } else {
-      out += char;
-    }
-  }
+function parseString(item: string): string {
+  if (item[0] === '"') return item.slice(1, -1).replace(/\\(.)/g, "$1");
+  const bytes = [...item.slice(2, -1).matchAll(/%(..)|./g)].map((m) =>
+    m[1] ? parseInt(m[1], 16) : m[0].charCodeAt(0),
+  );
+  return decoder.decode(new Uint8Array(bytes));
 }
 
 /** Parses what {@link serializeStringListOfLists} writes; throws on anything else. */
 export function parseStringListOfLists(value: string): string[][] {
-  const cur = new Cursor(value);
-  const lists: string[][] = [];
-  cur.skip(" ");
-  if (cur.pos === value.length) return lists;
-  for (;;) {
-    if (cur.peek() !== "(") cur.fail("a member must be an inner list");
-    cur.pos++;
-    const items: string[] = [];
-    for (;;) {
-      cur.skip(" ");
-      if (cur.peek() === ")") {
-        cur.pos++;
-        break;
-      }
-      items.push(parseString(cur));
-      const next = cur.peek();
-      if (next !== " " && next !== ")") cur.fail("items are separated by spaces");
-    }
-    lists.push(items);
-    cur.skip(" \t");
-    if (cur.pos === value.length) return lists;
-    if (cur.peek() !== ",") cur.fail("members are separated by commas");
-    cur.pos++;
-    cur.skip(" \t");
-    if (cur.pos === value.length) cur.fail("a trailing comma");
-  }
+  if (!LIST.test(value)) throw new Error("Invalid structured field list");
+  return [...value.matchAll(new RegExp(INNER_LIST, "g"))].map((inner) =>
+    [...inner[0].matchAll(new RegExp(ITEM, "g"))].map((item) => parseString(item[0])),
+  );
 }

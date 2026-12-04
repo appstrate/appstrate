@@ -8,17 +8,12 @@
  *   set -a && . ./.env && set +a && \
  *     bun scripts/migration/0067-chat-resume-metadata.ts [--apply]
  *
- * The message the chat appended once a connection landed started with U+2063 +
- * `appstrate:integration-connected` + U+2063, then the integration as JSON, a U+2063 and the
- * instruction. A user text part starting with the sentinel is cut down to its instruction, and
- * the decoded integration (`packageId`, `name`, `icon`, each kept only when a non-empty string)
- * is written to the message's `metadata.appstrate`, which holds `{ resume }` and nothing else (an
- * existing `resume` is kept). Not a boot guard: without it an old resume turn is shown as a plain
- * user message. Rows: UNMEASURED — rehearse on a restored dump and record them in the README's
- * Log. Only `chat_messages.content` is written, per page of 100 rows in its own transaction
- * rather than one (display only, run while the platform is live); idempotent and resumable, a
- * re-run finishes an interrupted one. Dry run by default; exits 1 when rows remain after
- * `--apply`. Targets `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with neither.
+ * A user text part starting with the retired sentinel is cut down to its instruction, and the
+ * integration it carried as JSON becomes `metadata.appstrate.resume`: each of `packageId`, `name`
+ * and `icon` is kept only when its schema field accepts it (one refused value would make the thread
+ * refuse new turns), and an existing `resume` is kept. Display only, not a boot guard. The run has
+ * the shape of `0061`: dry run by default, `--apply` commits per page of 100 rows, idempotent and
+ * resumable, exits 1 when rows remain. Rows: UNMEASURED. Detail: `README.md`.
  */
 
 import { parseArgs } from "node:util";
@@ -26,6 +21,7 @@ import { and, eq, gt, sql } from "drizzle-orm";
 import type { Db } from "@appstrate/db/client";
 import { chatMessages, type ChatMessageContent } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { appstrateResumeSchema } from "@appstrate/core/chat-turn-metadata";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 
 /** The retired sentinel and its field separator (both U+2063). */
@@ -36,9 +32,6 @@ type Json = Record<string, unknown>;
 
 const isObject = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
-const nonEmpty = (value: unknown): string | undefined =>
-  typeof value === "string" && value !== "" ? value : undefined;
 
 /** `text` as the resume it carried and its instruction; `null` when it is no resume text. */
 function decodeResumeText(text: string): { resume: Json; instruction: string } | null {
@@ -52,8 +45,8 @@ function decodeResumeText(text: string): { resume: Json; instruction: string } |
     const meta: unknown = JSON.parse(json);
     if (isObject(meta)) {
       for (const key of ["packageId", "name", "icon"] as const) {
-        const value = nonEmpty(meta[key]);
-        if (value !== undefined) resume[key] = value;
+        const parsed = appstrateResumeSchema.shape[key].safeParse(meta[key]);
+        if (parsed.success && parsed.data !== undefined) resume[key] = parsed.data;
       }
     }
   } catch {
@@ -78,12 +71,7 @@ export function rewriteChatContent(content: ChatMessageContent): ChatMessageCont
     metadata = { ...root, appstrate: { resume: existing ?? decoded.resume } };
     return { ...part, text: decoded.instruction };
   });
-  if (!changed) return content;
-  return {
-    ...content,
-    parts,
-    ...(metadata === undefined ? {} : { metadata }),
-  } as ChatMessageContent;
+  return changed ? ({ ...content, parts, metadata } as ChatMessageContent) : content;
 }
 
 const CANDIDATE = sql`${chatMessages.content}::text LIKE '%integration-connected%'`;
@@ -119,20 +107,16 @@ async function scanPage(
   return { size: rows.length, last: rows[rows.length - 1]?.seq };
 }
 
-/** Read-only scan of every candidate page; writes nothing. */
-async function scanChatResumeMetadata(database: Pick<Db, "select">): Promise<Counts> {
+/** Read-only scan of every candidate page. */
+export async function pendingChatResumeMetadata(): Promise<Counts> {
+  const { db } = await import("@appstrate/db/client");
   const counts: Counts = { scanned: 0, rewritten: 0 };
   let after: number | undefined;
   for (;;) {
-    const { size, last } = await scanPage(database, after, counts);
+    const { size, last } = await scanPage(db, after, counts);
     if (size < PAGE_SIZE) return counts;
     after = last;
   }
-}
-
-export async function pendingChatResumeMetadata(): Promise<Counts> {
-  const { db } = await import("@appstrate/db/client");
-  return scanChatResumeMetadata(db);
 }
 
 const describe = (c: Counts) =>
@@ -167,7 +151,7 @@ export async function runChatResumeMetadata(options: {
     after = last;
   }
   out(describe(done));
-  const left = await scanChatResumeMetadata(db);
+  const left = await pendingChatResumeMetadata();
   out(`left: ${left.rewritten}`);
   if (left.rewritten !== 0) throw new Error("resume sentinels are left after --apply");
   out("0067: APPLIED — committed.");

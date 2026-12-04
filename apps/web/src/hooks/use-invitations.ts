@@ -41,15 +41,16 @@ export function usePendingInvitationCount(): number {
   return usePendingInvitations().data?.length ?? 0;
 }
 
-/** The organization joined by `POST /api/me/invitations/{id}/accept`. */
-type JoinedOrganization =
-  paths["/api/me/invitations/{id}/accept"]["post"]["responses"]["200"]["content"]["application/json"];
-
 /**
- * After an accept: the joined organization is in the org list when this resolves with its id
- * (`useAutoSelect` picks from that list).
+ * Join the organization of an invitation, by its listed `id` or by the e-mailed link's `token`:
+ * it is in the org list when this resolves with its id (`useAutoSelect` picks from that list).
+ * Throws the refusal.
  */
-async function afterJoin(queryClient: QueryClient, data: JoinedOrganization | undefined) {
+async function joinOrganization(queryClient: QueryClient, by: { id: string } | { token: string }) {
+  const { data } =
+    "id" in by
+      ? await client.POST("/api/me/invitations/{id}/accept", { params: { path: by } })
+      : await client.POST("/invite/{token}/accept", { params: { path: by } });
   await queryClient.invalidateQueries({ queryKey: orgKeys.all });
   // An existing member keeps their role, whatever the invitation offered.
   if (data && !data.created) {
@@ -63,20 +64,6 @@ async function afterJoin(queryClient: QueryClient, data: JoinedOrganization | un
   return data?.id;
 }
 
-/** Join through the e-mailed link's token. Throws the refusal. */
-async function joinOrganizationByToken(queryClient: QueryClient, token: string) {
-  const { data } = await client.POST("/invite/{token}/accept", { params: { path: { token } } });
-  return afterJoin(queryClient, data);
-}
-
-/** Join through a listed invitation, by its id. Throws the refusal. */
-async function joinOrganizationById(queryClient: QueryClient, id: string) {
-  const { data } = await client.POST("/api/me/invitations/{id}/accept", {
-    params: { path: { id } },
-  });
-  return afterJoin(queryClient, data);
-}
-
 /**
  * A join asked from a list of invitations. A refusal is toasted like any failed
  * mutation and usually means the invitation is gone, or was accepted from
@@ -88,7 +75,7 @@ export function invitationJoinMutation(
   onJoined: (orgId: string) => void,
 ) {
   return {
-    mutationFn: (id: string) => joinOrganizationById(queryClient, id),
+    mutationFn: (id: string) => joinOrganization(queryClient, { id }),
     onSuccess: (orgId: string | undefined) => {
       if (orgId) onJoined(orgId);
     },
@@ -98,7 +85,7 @@ export function invitationJoinMutation(
 }
 
 /**
- * A decline asked from a list of invitations (by id): the invitation leaves the list for good, and its
+ * A decline asked from a list of invitations: the invitation leaves the list for good, and its
  * inviter sees it declined. A refusal is toasted like any failed mutation (the invitation was
  * accepted, cancelled or declined elsewhere); the invitations are read again after every
  * outcome, the decline staying in flight until they are.
@@ -106,9 +93,7 @@ export function invitationJoinMutation(
 export function invitationDeclineMutation(queryClient: QueryClient) {
   return {
     mutationFn: async (id: string) => {
-      await client.POST("/api/me/invitations/{id}/decline", {
-        params: { path: { id } },
-      });
+      await client.POST("/api/me/invitations/{id}/decline", { params: { path: { id } } });
     },
     onSettled: () => invalidatePaths(queryClient, [PENDING_INVITATIONS_PATH]),
   };
@@ -150,7 +135,7 @@ export function useAcceptInvitation() {
   const open = useOpenJoinedOrganization();
   return useCallback(
     async (token: string) => {
-      const orgId = await joinOrganizationByToken(queryClient, token);
+      const orgId = await joinOrganization(queryClient, { token });
       if (orgId) open(orgId);
     },
     [queryClient, open],

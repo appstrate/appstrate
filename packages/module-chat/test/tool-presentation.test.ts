@@ -412,12 +412,12 @@ describe("the run line holding the turn's status region", () => {
 describe("subjectIconSrc", () => {
   const subject = { kind: "integration", id: "@acme/gmail" } as const;
 
-  it("draws the manifest token when there is one, so a Lucide icon is never fetched", () => {
+  it("prefers the manifest token over the image the server inlined for it", () => {
     expect(
       subjectIconSrc({
         ...subject,
         icon: "lucide:mail",
-        icons: [{ src: "https://app.example/icons/lucide/mail.svg" }],
+        icons: [{ src: "data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E" }],
       }),
     ).toBe("lucide:mail");
   });

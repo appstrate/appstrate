@@ -10,8 +10,8 @@
  * The handler's own `legacy: "stateless"` leg builds its transport without a
  * JSON-response mode, so it would answer every 2025 request over SSE; the v1
  * leg answers JSON unless the request carries a progress token, and opens an
- * SSE body with a comment so Bun sends its headers at once. Exit condition
- * (the SDK's own leg answering JSON, or 2025 clients accepting SSE): #2563.
+ * SSE body with a comment so Bun sends its headers at once. The SDK's leg can
+ * replace it once it offers a JSON answer (#2563).
  *
  * Lives beside its one consumer, so `@appstrate/mcp-transport` (shipped in the
  * runtime image) never depends on the v2 server.
@@ -26,11 +26,12 @@ import {
   type ServerCapabilities,
   type ServerContext,
 } from "@modelcontextprotocol/server";
-import type { Implementation } from "@modelcontextprotocol/sdk/types.js";
+import type { Implementation, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
 import {
   createMcpServer,
   createMcpSurface,
-  McpSurfaceError,
+  McpError,
+  methodEntries,
   serveAuthenticatedStatelessPost,
   type AppstrateRequestExtra,
   type AppstrateToolDefinition,
@@ -45,24 +46,20 @@ function requestExtra(ctx: ServerContext): AppstrateRequestExtra {
   return {
     signal: ctx.mcpReq.signal,
     _meta: ctx.mcpReq._meta,
-    sendNotification: (notification) => ctx.mcpReq.notify(notification),
+    sendNotification: (notification: ServerNotification) => ctx.mcpReq.notify(notification),
   };
 }
 
-/** The surface's error as the v2 SDK's, with the code and data it carries. */
+/**
+ * The providers throw the v1 `McpError`, whose message starts with its code. The modern wire
+ * re-encodes some codes (`-32002` goes out as `-32602`), so that prefix would name a code the
+ * client never receives: the error is rethrown with its own message, code and data.
+ */
 function modernWireError(err: unknown): unknown {
-  return err instanceof McpSurfaceError ? new ProtocolError(err.code, err.message, err.data) : err;
-}
-
-/** Runs one surface handler for a v2 request, its errors translated for the v2 wire. */
-function serve<P, R>(
-  handler: (params: P, extra: AppstrateRequestExtra) => Promise<R>,
-  params: P,
-  ctx: ServerContext,
-): Promise<R> {
-  return handler(params, requestExtra(ctx)).catch((err: unknown) => {
-    throw modernWireError(err);
-  });
+  if (!(err instanceof McpError)) return err;
+  const prefix = `MCP error ${err.code}: `;
+  const message = err.message.startsWith(prefix) ? err.message.slice(prefix.length) : err.message;
+  return new ProtocolError(err.code, message, err.data);
 }
 
 /** Params of the `skills/*` extension methods, which the SDK has no schema for. */
@@ -82,61 +79,37 @@ function createModernServer(
     capabilities: surface.capabilities as ServerCapabilities,
     instructions: surface.instructions,
   });
-  const { methods } = surface;
 
-  // Each method is registered by its own typed call; the surface returns SDK-neutral wire shapes,
-  // which are the shapes the v2 SDK declares for the same methods.
-  const toolsList = methods["tools/list"];
-  if (toolsList) {
-    server.setRequestHandler("tools/list", (request, ctx) => serve(toolsList, request.params, ctx));
-  }
-  const toolsCall = methods["tools/call"];
-  if (toolsCall) {
-    server.setRequestHandler("tools/call", (request, ctx) => serve(toolsCall, request.params, ctx));
-  }
-  const resourcesList = methods["resources/list"];
-  if (resourcesList) {
-    server.setRequestHandler("resources/list", (request, ctx) =>
-      serve(resourcesList, request.params, ctx),
-    );
-  }
-  const resourcesRead = methods["resources/read"];
-  if (resourcesRead) {
-    server.setRequestHandler("resources/read", (request, ctx) =>
-      serve(resourcesRead, request.params, ctx),
-    );
-  }
-  const promptsList = methods["prompts/list"];
-  if (promptsList) {
-    server.setRequestHandler("prompts/list", (request, ctx) =>
-      serve(promptsList, request.params, ctx),
-    );
-  }
-  const promptsGet = methods["prompts/get"];
-  if (promptsGet) {
-    server.setRequestHandler("prompts/get", (request, ctx) =>
-      serve(promptsGet, request.params, ctx),
-    );
-  }
-  // Not the SDK's `SkillsExtension` (`/ext/skills`): it attaches to the high-level `McpServer`
-  // and serves skill files through a resource template of its own, where both eras here read
-  // the surface's providers. The SDK adds cache fields to spec results only; `skills/*`
-  // require them too.
-  const skillsList = methods["skills/list"];
-  if (skillsList) {
-    server.setRequestHandler(
-      "skills/list",
-      { params: SKILLS_PARAMS["skills/list"] },
-      async (params, ctx) => ({ ...(await serve(skillsList, params, ctx)), ...SKILLS_CACHE }),
-    );
-  }
-  const skillsGet = methods["skills/get"];
-  if (skillsGet) {
-    server.setRequestHandler(
-      "skills/get",
-      { params: SKILLS_PARAMS["skills/get"] },
-      async (params, ctx) => ({ ...(await serve(skillsGet, params, ctx)), ...SKILLS_CACHE }),
-    );
+  // The surface's handlers return v1 shapes and throw v1 errors. Their results are the same wire
+  // shapes the v2 SDK declares, so one cast stands for every method here; the SDK has already
+  // parsed the params against the shape each handler declares.
+  const register = server.setRequestHandler.bind(server) as unknown as (
+    method: string,
+    ...rest: unknown[]
+  ) => void;
+  for (const [method, handler] of methodEntries(surface)) {
+    const serve = (params: unknown, ctx: ServerContext) =>
+      handler(params, requestExtra(ctx)).catch((err: unknown) => {
+        throw modernWireError(err);
+      });
+    if (method === "skills/list" || method === "skills/get") {
+      // Not the SDK's `SkillsExtension` (`/ext/skills`): it attaches to the high-level `McpServer`
+      // and serves skill files through a resource template of its own, where both eras here read
+      // the surface's providers. The SDK adds cache fields to spec results only; `skills/*`
+      // require them too.
+      register(
+        method,
+        { params: SKILLS_PARAMS[method] },
+        async (params: unknown, ctx: ServerContext) => ({
+          ...(await serve(params, ctx)),
+          ...SKILLS_CACHE,
+        }),
+      );
+    } else {
+      register(method, (request: { params?: unknown }, ctx: ServerContext) =>
+        serve(request.params, ctx),
+      );
+    }
   }
 
   return server;

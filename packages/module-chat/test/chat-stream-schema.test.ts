@@ -181,32 +181,16 @@ describe("chatStreamSchema user message metadata", () => {
     expect(chatStreamSchema.safeParse(withMetadata({})).success).toBe(true);
   });
 
-  const refused = (appstrate: unknown) =>
-    chatStreamSchema.safeParse(withMetadata({ appstrate })).success;
-
-  it("refuses a turn stamp under a user message's appstrate metadata", () => {
-    expect(refused({ turn: { stepCount: 1, maxSteps: 2, maxStepsReached: false } })).toBe(false);
-  });
-
-  it("refuses a resume carrying an unknown field", () => {
-    expect(refused({ resume: { packageId: "@a/b", extra: 1 } })).toBe(false);
-  });
-
-  it("refuses a resume with an empty package id", () => {
-    expect(refused({ resume: { packageId: "" } })).toBe(false);
-  });
-
-  it("refuses an unknown field beside the resume", () => {
-    expect(refused({ resume: { packageId: "@a/b" }, other: true })).toBe(false);
-  });
-
-  it("refuses an appstrate value that is no object", () => {
-    expect(refused("resume")).toBe(false);
-  });
-
-  it("refuses a resume name or icon past its bound, and an icon no surface can draw", () => {
-    expect(refused({ resume: { name: "n".repeat(201) } })).toBe(false);
-    expect(refused({ resume: { icon: `https://a.test/${"i".repeat(2048)}` } })).toBe(false);
-    expect(refused({ resume: { icon: "not an icon" } })).toBe(false);
+  it.each([
+    ["a turn stamp", { turn: { stepCount: 1, maxSteps: 2, maxStepsReached: false } }],
+    ["a resume carrying an unknown field", { resume: { packageId: "@a/b", extra: 1 } }],
+    ["a resume with an empty package id", { resume: { packageId: "" } }],
+    ["an unknown field beside the resume", { resume: { packageId: "@a/b" }, other: true }],
+    ["a value that is no object", "resume"],
+    ["a resume name past its bound", { resume: { name: "n".repeat(201) } }],
+    ["a resume icon past its bound", { resume: { icon: `https://a.test/${"i".repeat(2048)}` } }],
+    ["a resume icon no surface can draw", { resume: { icon: "not an icon" } }],
+  ])("refuses %s as a user message's appstrate metadata", (_, appstrate) => {
+    expect(chatStreamSchema.safeParse(withMetadata({ appstrate })).success).toBe(false);
   });
 });

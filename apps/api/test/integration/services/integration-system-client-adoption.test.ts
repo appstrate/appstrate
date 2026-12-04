@@ -358,13 +358,6 @@ describe("platform OAuth client adoption", () => {
       const created = await res.text();
       expect(res.status).toBe(201);
       const listing = JSON.stringify(await list("space"));
-      // The wire names the adopted client by a fingerprint of its own field, never by `client_id`.
-      expect(await list("space")).toEqual([
-        expect.objectContaining({
-          client_id: null,
-          client_id_fingerprint: expect.stringMatching(/^sys_[0-9a-f]{16}$/),
-        }),
-      ]);
       const orgRes = await adoptAt("org", SYS);
       const orgCreated = await orgRes.text();
       const audits = JSON.stringify(

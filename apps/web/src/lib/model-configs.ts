@@ -76,17 +76,14 @@ function inService(
 export function servingPlaces(
   connections: readonly Pick<ModelProviderCredentialInfo, "id" | "owner_id" | "serving_rank">[],
 ): Map<string, number> {
-  const byOwner = new Map<string | null, { id: string; rank: number }[]>();
-  for (const connection of connections) {
-    if (connection.serving_rank === null) continue;
-    byOwner.set(connection.owner_id, [
-      ...(byOwner.get(connection.owner_id) ?? []),
-      { id: connection.id, rank: connection.serving_rank },
-    ]);
+  const byOwner = new Map<string | null, [string, number][]>();
+  for (const { id, owner_id, serving_rank } of connections) {
+    if (serving_rank === null) continue;
+    byOwner.set(owner_id, [...(byOwner.get(owner_id) ?? []), [id, serving_rank]]);
   }
   const places = new Map<string, number>();
   for (const served of byOwner.values()) {
-    if (served.length > 1) for (const { id, rank } of served) places.set(id, rank);
+    if (served.length > 1) for (const [id, rank] of served) places.set(id, rank);
   }
   return places;
 }

@@ -552,7 +552,7 @@ describe("model resolution — a suspended connection", () => {
   const setSuspended = async (id: string, suspended: boolean) => {
     await db
       .update(modelProviderCredentials)
-      .set({ suspended, suspendedAt: suspended ? new Date() : null })
+      .set({ suspended })
       .where(eq(modelProviderCredentials.id, id));
     clearResolvedModelCache();
   };

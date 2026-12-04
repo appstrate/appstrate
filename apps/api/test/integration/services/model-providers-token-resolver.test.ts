@@ -40,7 +40,6 @@ import {
 import { ApiError } from "../../../src/lib/errors.ts";
 import { getEnv } from "@appstrate/env";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
-import { corruptCredentialBlob } from "../../helpers/seed.ts";
 
 // `createOAuthCredential` files the credential under its provider's configuration,
 // which reads the registry: register the synthetic providers this file seeds against.
@@ -465,29 +464,6 @@ describe("OAuth model providers — token-resolver hardening", () => {
         extensions: { cause: "connection_flagged" },
       });
       expect(fetchCalled).toBe(false);
-    });
-
-    it("on an undecryptable blob: flips the row (credentials_undecryptable, dated) and answers 410", async () => {
-      const id = await seedOAuthCredential({
-        orgId,
-        userId,
-        providerId: "test-oauth",
-        refreshToken: "rt",
-      });
-      await corruptCredentialBlob(id);
-
-      expect(await refusal(() => resolveOAuthTokenForSidecar(id))).toMatchObject({
-        code: NEEDS_RECONNECTION,
-        status: 410,
-        extensions: { cause: "credentials_undecryptable" },
-      });
-      const death = await readDeath(id);
-      expect(death).toMatchObject({ needsReconnection: true, cause: "credentials_undecryptable" });
-      expect(death.at).toBeInstanceOf(Date);
-
-      // A second load finds it flagged: same answer, the date is not rewritten.
-      expect(await refusal(() => resolveOAuthTokenForSidecar(id))).toMatchObject({ status: 410 });
-      expect((await readDeath(id)).at).toEqual(death.at);
     });
 
     it("on unknown credential: throws notFound (404, not a 5xx crash)", async () => {

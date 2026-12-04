@@ -8,18 +8,18 @@ import { listedOrgPermissions } from "../lib/permissions.ts";
 import { getOrgById, getOrgMember, provisionMember } from "./organizations.ts";
 import { applySpaceAssignments } from "./space-assignments.ts";
 import { recordAudit } from "./audit.ts";
+import { getClientIpFromRequest } from "../lib/client-ip.ts";
 import { markInvitationAccepted, type Invitation } from "./invitations.ts";
 
 /**
  * Binds `userId` to the organization of a usable invitation, once the caller has proved they own
  * its address: the link's accept route by the session's e-mail, `POST /api/me/invitations/:id/accept`
- * by the verified account e-mail. `origin` (the caller's address and user agent) goes to the audit
- * row. Returns the joined org, as `GET /api/orgs` lists it.
+ * by the verified account e-mail. Returns the joined org, as `GET /api/orgs` lists it.
  */
 export async function joinOrganizationWithInvitation(
   invitation: Invitation,
   userId: string,
-  origin: { ip: string | null; userAgent: string | null },
+  request: Request,
 ) {
   const org = await getOrgById(invitation.orgId);
   if (!org) {
@@ -73,8 +73,8 @@ export async function joinOrganizationWithInvitation(
       role: claimed.invitation.role,
       spaceAssignments: auditSpaceAssignments(claimed.assignments),
     },
-    ip: origin.ip,
-    userAgent: origin.userAgent,
+    ip: getClientIpFromRequest(request),
+    userAgent: request.headers.get("user-agent"),
   });
 
   return {

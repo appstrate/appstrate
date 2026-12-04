@@ -113,8 +113,6 @@ authority; `bun run verify:no-migration-dml` enforces it.
 1. **Idempotent** — every `WHERE` is exactly the condition it removes, so a
    second run matches zero rows.
 2. **One transaction** — `BEGIN` / `COMMIT`, so a failure leaves nothing half-done.
-   Exception: a display-only script run while the platform is live (`0067`) commits per
-   page, so that it holds no lock for long; it is idempotent and a re-run resumes it.
 3. **Fenced** — `SET LOCAL lock_timeout` and `statement_timeout`.
 4. **Rehearsed** — `pg_dump` production → throwaway `postgres:16-alpine` →
    apply → verify. Record the row counts in the header. When the script repairs
@@ -1712,7 +1710,7 @@ Rollback: restore the `pg_dump`; merged models are deleted.
 | 0063 | not yet             | `auths.<key>.default_scopes` renamed to `required_scopes` in the draft and the published manifests of every organization integration (#2499) — **run BEFORE the app starts** (boot guard); dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                                                                                                            | the dry run lists the rows per store; a second `--apply` rewrites none. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | 0064 | not yet             | connections pinned to a `SYSTEM_INTEGRATIONS` client id flagged `needs_reconnection` (cause `unrefreshable`): a platform client is used through the row that adopts it, so that id names no client any more (#2505) — **run after drizzle `0122` and BEFORE the app starts**: the release refuses to boot while one is unflagged; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                              | each connection printed with its integration and the platform client id, in one transaction rolled back on a dry run; a second `--apply` writes nothing. Count them on a replica before the release and record the number here                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 0065 | not yet             | every OAuth client default made explicit: flagged space clients and the old oldest-client fallbacks become choices in `space_packages.oauth_client_defaults` (a space where the integration is not placed gets none, counted), an org tier with manual clients and none flagged flags its oldest, space flags are cleared — **run after drizzle `0125` and BEFORE the app starts**: the release refuses to boot while one is pending; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                          | every choice, org flag and unwritten choice printed, in one transaction rolled back on a dry run; a second `--apply` writes nothing. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| 0066 | not yet             | the `display_name` key of an `integration_tools_review` notice's payload renamed `integration_name`, the key the other integration notices use (#2562) — **display only, not a boot guard**: run AFTER the release; until it has run, such a notice shows the integration's package id; `.sql`, idempotent                                                                                                                                                                                                                                                                                                                                                                                   | count before and after printed; a second run rewrites none                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| 0066 | not yet             | the `display_name` key of an `integration_tools_review` notice's payload renamed `integration_name`, the key the other integration notices use (#2562) — **display only, not a boot guard**: run AFTER the release; until it has run, such a notice shows the integration's package id; `.sql`, idempotent                                                                                                                                                                                                                                                                                                                                                                                   | prints the count renamed; a second run renames none                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | 0067 | not yet             | stored chat messages brought to the typed resume (#2562): the resume sentinel of a user message becomes `metadata.appstrate.resume` — **display only, not a boot guard**: until it has run, an old conversation shows the sentinel text instead of its resume notice; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                                                                                                                                                                                                                          | dry run prints the counts; `--apply` commits per page and exits 1 unless none is left; a second run finds nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | 0068 | not yet             | `connection_request_recipients.fulfilled_at` stored for the recipients a connection already covered before the column existed, through `settleRecipients` (`apps/api/src/services/connection-requests.ts`) for every organization with connection requests — **display and scope-set deletion only, not a boot guard**: run AFTER the release, the platform may keep running; until it has run, covered recipients read `pending` and their scope set cannot be deleted; `.ts`, dry run by default, `--apply` to write                                                                                                                                                                       | dry run prints the organizations and the recipients without `fulfilled_at`; `--apply` prints how many were settled and how many remain (not covered); a second run settles none. Counts unmeasured: rehearse on a restored dump                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
@@ -1820,55 +1818,34 @@ release cannot express (it only knows a flag on a space's own row), so there is 
 
 ## Detail — Tool-review notices name their integration like the others (script `0066`)
 
-**Display only; not a boot guard.** The payload of an `integration_tools_review` notice carried the
-integration's display name as `display_name`, the other integration notices as `integration_name`;
-the release writes and reads `integration_name` only. Not running `0066` has one effect: such a
-notice, already in a bell, shows the integration's package id instead of its name.
-
-`0066` rewrites `notifications.payload` for `type = 'integration_tools_review'` rows still holding
-`display_name`, in one transaction (`lock_timeout` 3s), with a count before and after. Idempotent: a
-second run finds no row. One sequential scan of `notifications` (no index on the payload); rehearse
-on a restored dump to measure it. Run after the release:
+The payload of an `integration_tools_review` notice named its integration `display_name`; the
+release writes and reads `integration_name` only. One transaction (`lock_timeout` 3s), one
+sequential scan of `notifications`:
 `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/migration/0066-integration-tools-review-notice-name.sql`.
 
 Rollback: none needed; the previous release reads `display_name` and would show the package id.
 
 ## Detail — Chat resume turns brought to the typed resume (script `0067`)
 
-**Display only; not a boot guard.** A connect card resumed the conversation with a user message
-whose text started with a sentinel (`U+2063appstrate:integration-connected…`) followed by JSON; the
-resume is now `metadata.appstrate.resume` (`appstrateResumeSchema`, `@appstrate/core/chat-turn-metadata`)
-and the text is the instruction alone. The reader keeps no compatibility read: until `0067` has run,
-an old conversation shows the sentinel text instead of its resume notice. Nothing is refused, the
-app may keep running.
+A connect card resumed the conversation with a user message whose text started with a sentinel
+(`U+2063appstrate:integration-connected…`) followed by JSON; the resume is now
+`metadata.appstrate.resume` (`appstrateResumeSchema`, `@appstrate/core/chat-turn-metadata`) and the
+text is the instruction alone. The reader keeps no compatibility read.
 
-`0067` rewrites `chat_messages.content` only. Dry run by default (counts printed, nothing
-written); `--apply` commits per page of 100 rows, each page selected `FOR UPDATE` and committed in
-its own short transaction, so the app can keep running and an interrupted run is re-run to
-resume; the final verification counts what is left and the script exits 1 unless none is. An
-unreadable sentinel yields an empty `resume`, and a `resume` already present is kept. Idempotent.
+`0067` rewrites `chat_messages.content` only, with the run shape of `0061`: each page of 100 rows
+is selected `FOR UPDATE` and committed in its own transaction, so an interrupted run is re-run to
+resume. An unreadable sentinel yields an empty `resume`, and a `resume` already present is kept.
 `set -a && . ./.env && set +a && bun scripts/migration/0067-chat-resume-metadata.ts [--apply]`.
-The write is `metadata.appstrate = { resume }` and nothing else, the only shape the chat message
-schema accepts. This is the exception to requirement 2 above: pages commit one by one while the
-platform is live. Rows: UNMEASURED; rehearse on a restored dump.
+Rows: UNMEASURED; rehearse on a restored dump.
 
 Rollback: restore the `pg_dump`; the previous release reads only the old shapes.
 
 ## Detail — Connection request recipients settled (script `0068`)
 
-**Not a boot guard.** A recipient's answer is stored: `connection_request_recipients.fulfilled_at`
-is set once one of their connections covers the request. Recipients covered before the column
-existed hold NULL, so until `0068` has run they read `pending` and the scope set of their request
-cannot be deleted. Nothing is refused and the platform may keep running.
-
-`0068` calls `settleRecipients({ orgId })` (`apps/api/src/services/connection-requests.ts`) for each
-organization that has connection requests. That function writes `fulfilled_at` (and reads the
-notice) only on recipients whose connection covers the request, one transaction per recipient, so a
-recipient still uncovered stays NULL and a second run settles none. Dry run by default: prints the
-organizations and the recipients without `fulfilled_at` (declined ones counted apart) and writes
-nothing; `--apply` prints how many were settled and how many remain. Run after the release:
-`set -a && . ./.env && set +a && bun scripts/migration/0068-settle-connection-request-recipients.ts [--apply]`;
-under PGlite, the database named (`lib/database-target.ts`). Rehearse on a restored dump and record
-the counts in the Log.
+`connection_request_recipients.fulfilled_at` is set once one of the recipient's connections covers
+the request; recipients covered before the column existed hold NULL. `0068` calls
+`settleRecipients({ orgId })` for each organization that has connection requests, which writes
+`fulfilled_at` (and reads the notice) only on covered recipients, one transaction per recipient.
+`set -a && . ./.env && set +a && bun scripts/migration/0068-settle-connection-request-recipients.ts [--apply]`.
 
 Rollback: none needed; `fulfilled_at` is derivable again by a re-run.

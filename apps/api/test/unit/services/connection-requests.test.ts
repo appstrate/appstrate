@@ -45,7 +45,7 @@ const manifest = {
 } as unknown as IntegrationManifest;
 
 const covering = (
-  connections: { id: string; scopesGranted: string[]; needsReconnection?: boolean }[],
+  connections: { scopesGranted: string[]; needsReconnection?: boolean }[],
   m: IntegrationManifest | null = manifest,
 ) =>
   coversRequest({
@@ -82,25 +82,16 @@ describe("missingScopesOfRequest", () => {
 });
 
 describe("coversRequest", () => {
-  const full = { id: "full", scopesGranted: ["read", "write"] };
+  const full = { scopesGranted: ["read", "write"] };
 
   it("is covered when one of several connections holds the scopes", () => {
     expect(
-      covering([
-        { id: "partial", scopesGranted: ["read"] },
-        { id: "stale", scopesGranted: ["read", "write"], needsReconnection: true },
-        full,
-      ]),
+      covering([{ scopesGranted: ["read"] }, { ...full, needsReconnection: true }, full]),
     ).toBe(true);
   });
 
   it("is not covered when every connection holds less", () => {
-    expect(
-      covering([
-        { id: "a", scopesGranted: ["read"] },
-        { id: "b", scopesGranted: ["write"] },
-      ]),
-    ).toBe(false);
+    expect(covering([{ scopesGranted: ["read"] }, { scopesGranted: ["write"] }])).toBe(false);
     expect(covering([])).toBe(false);
   });
 
@@ -115,19 +106,13 @@ describe("coversRequest", () => {
 
 describe("recipientStatus", () => {
   const at = new Date();
+  const status = (fulfilledAt: Date | null, declinedAt: Date | null, canConnect: boolean) =>
+    recipientStatus({ fulfilledAt, declinedAt, canConnect });
 
   it("reads the stored answer: fulfilled over declined over unavailable over pending", () => {
-    expect(recipientStatus({ fulfilledAt: null, declinedAt: null, canConnect: true })).toBe(
-      "pending",
-    );
-    expect(recipientStatus({ fulfilledAt: null, declinedAt: null, canConnect: false })).toBe(
-      "unavailable",
-    );
-    expect(recipientStatus({ fulfilledAt: null, declinedAt: at, canConnect: false })).toBe(
-      "declined",
-    );
-    expect(recipientStatus({ fulfilledAt: at, declinedAt: at, canConnect: false })).toBe(
-      "fulfilled",
-    );
+    expect(status(null, null, true)).toBe("pending");
+    expect(status(null, null, false)).toBe("unavailable");
+    expect(status(null, at, false)).toBe("declined");
+    expect(status(at, at, false)).toBe("fulfilled");
   });
 });

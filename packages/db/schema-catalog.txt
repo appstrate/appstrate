@@ -944,7 +944,7 @@ constraint model_provider_credentials model_provider_credentials_org_id_organiza
 constraint model_provider_credentials model_provider_credentials_owner_user_id_user_id_fk FOREIGN KEY (owner_user_id) REFERENCES "user"(id) ON DELETE CASCADE
 constraint model_provider_credentials model_provider_credentials_pkey PRIMARY KEY (id)
 constraint model_provider_credentials model_provider_credentials_suspended_by_user_id_fk FOREIGN KEY (suspended_by) REFERENCES "user"(id) ON DELETE SET NULL
-constraint model_provider_credentials model_provider_credentials_suspended_record CHECK ((suspended = (suspended_at IS NOT NULL)))
+constraint model_provider_credentials model_provider_credentials_suspended_record CHECK ((suspended OR (suspended_at IS NULL)))
 constraint model_provider_pairings model_provider_pairings_config_id_org_id_fk FOREIGN KEY (config_id, org_id) REFERENCES model_configs(id, org_id) ON DELETE CASCADE
 constraint model_provider_pairings model_provider_pairings_credential_id_fk FOREIGN KEY (credential_id) REFERENCES model_provider_credentials(id) ON DELETE SET NULL
 constraint model_provider_pairings model_provider_pairings_failed_consumed CHECK (((failed_at IS NULL) OR (consumed_at IS NOT NULL)))

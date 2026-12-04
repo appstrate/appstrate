@@ -7,7 +7,7 @@
  * {@link recipientStatus} reads it.
  */
 
-import { and, desc, eq, exists, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   connectionRequestRecipients,
@@ -133,8 +133,23 @@ interface ViewFilter {
   scopeSetId?: string;
   /** Only the requests this user still has to answer (neither declined nor fulfilled), and only their own recipient row. */
   pendingForUserId?: string;
-  /** Only the requests with a recipient who has neither declined nor fulfilled. */
-  hasPendingRecipient?: boolean;
+}
+
+/** The request has a recipient (this user, when named) who has neither declined nor fulfilled. */
+export function pendingRecipientExists(userId?: string): SQL {
+  return exists(
+    db
+      .select({ one: sql`1` })
+      .from(connectionRequestRecipients)
+      .where(
+        and(
+          eq(connectionRequestRecipients.requestId, connectionRequests.id),
+          userId === undefined ? undefined : eq(connectionRequestRecipients.userId, userId),
+          isNull(connectionRequestRecipients.declinedAt),
+          isNull(connectionRequestRecipients.fulfilledAt),
+        ),
+      ),
+  );
 }
 
 async function manifestOrNull(scope: SpaceScope, packageId: string) {
@@ -175,23 +190,9 @@ async function loadViews(
         filter.scopeSetId === undefined
           ? undefined
           : eq(connectionRequests.scopeSetId, filter.scopeSetId),
-        filter.pendingForUserId === undefined && !filter.hasPendingRecipient
+        filter.pendingForUserId === undefined
           ? undefined
-          : exists(
-              db
-                .select({ one: sql`1` })
-                .from(connectionRequestRecipients)
-                .where(
-                  and(
-                    eq(connectionRequestRecipients.requestId, connectionRequests.id),
-                    filter.pendingForUserId === undefined
-                      ? undefined
-                      : eq(connectionRequestRecipients.userId, filter.pendingForUserId),
-                    isNull(connectionRequestRecipients.declinedAt),
-                    isNull(connectionRequestRecipients.fulfilledAt),
-                  ),
-                ),
-            ),
+          : pendingRecipientExists(filter.pendingForUserId),
       ),
     )
     .orderBy(desc(connectionRequests.createdAt), desc(connectionRequests.id))
@@ -449,7 +450,7 @@ export async function renotifyScopeSetRequests(orgId: string, scopeSetId: string
     for (let offset = 0; ; offset += RENOTIFY_PAGE) {
       const { views, hasMore } = await loadViews(
         scope,
-        { scopeSetId, hasPendingRecipient: true },
+        { scopeSetId },
         { limit: RENOTIFY_PAGE, offset },
       );
       for (const view of views) await notifyPendingRecipients(scope, view);
@@ -508,77 +509,59 @@ export async function settleRecipients(filter: SettleFilter): Promise<void> {
         filter.reevaluate ? undefined : isNull(connectionRequestRecipients.fulfilledAt),
       ),
     );
-  if (rows.length === 0) return;
 
-  const connectionsBySpace = new Map<
-    string,
-    Map<
-      string,
-      Pick<typeof integrationConnections.$inferSelect, "scopesGranted" | "needsReconnection">[]
-    >
-  >();
   for (const [spaceId, spaceRows] of Map.groupBy(rows, (r) => r.spaceId)) {
     const userIds = [...new Set(spaceRows.map((r) => r.userId))];
     const packageIds = [...new Set(spaceRows.map((r) => r.packageId))];
-    const found = await db
-      .select({
-        userId: integrationConnections.userId,
-        integrationId: integrationConnections.integrationId,
-        authKey: integrationConnections.authKey,
-        scopesGranted: integrationConnections.scopesGranted,
-        needsReconnection: integrationConnections.needsReconnection,
-      })
-      .from(integrationConnections)
-      .where(
-        and(
-          inArray(integrationConnections.integrationId, packageIds),
-          usableByAnyUserInSpace(spaceId, userIds),
-          inArray(integrationConnections.userId, userIds),
-        ),
-      );
-    connectionsBySpace.set(
-      spaceId,
-      Map.groupBy(found, (c) => `${c.userId}|${c.integrationId}|${c.authKey}`),
-    );
-  }
-
-  const manifests = new Map<string, IntegrationManifest | null>();
-  for (const row of rows) {
-    const manifestKey = `${row.spaceId}|${row.packageId}`;
-    if (!manifests.has(manifestKey)) {
-      manifests.set(
-        manifestKey,
-        await manifestOrNull({ orgId, spaceId: row.spaceId }, row.packageId),
-      );
-    }
-    const covered = coversRequest({
-      manifest: manifests.get(manifestKey) ?? null,
-      authKey: row.authKey,
-      setScopes: row.setScopes,
-      connections:
-        connectionsBySpace.get(row.spaceId)?.get(`${row.userId}|${row.packageId}|${row.authKey}`) ??
-        [],
-    });
-    const target = and(
-      eq(connectionRequestRecipients.requestId, row.requestId),
-      eq(connectionRequestRecipients.userId, row.userId),
-    );
-    if (covered && row.fulfilledAt === null) {
-      await db.transaction(async (tx) => {
-        const written = await tx
-          .update(connectionRequestRecipients)
-          .set({ fulfilledAt: new Date() })
-          .where(and(target, isNull(connectionRequestRecipients.fulfilledAt)))
-          .returning({ userId: connectionRequestRecipients.userId });
-        if (written.length > 0) {
-          await readConnectionRequestNotice(tx, orgId, row.requestId, row.userId);
-        }
-      });
-    } else if (!covered && row.fulfilledAt !== null && filter.reevaluate) {
+    const connections = Map.groupBy(
       await db
-        .update(connectionRequestRecipients)
-        .set({ fulfilledAt: null })
-        .where(and(target, isNotNull(connectionRequestRecipients.fulfilledAt)));
+        .select({
+          userId: integrationConnections.userId,
+          integrationId: integrationConnections.integrationId,
+          authKey: integrationConnections.authKey,
+          scopesGranted: integrationConnections.scopesGranted,
+          needsReconnection: integrationConnections.needsReconnection,
+        })
+        .from(integrationConnections)
+        .where(
+          and(
+            inArray(integrationConnections.integrationId, packageIds),
+            usableByAnyUserInSpace(spaceId, userIds),
+            inArray(integrationConnections.userId, userIds),
+          ),
+        ),
+      (c) => `${c.userId}|${c.integrationId}|${c.authKey}`,
+    );
+    const manifests = new Map(
+      await Promise.all(
+        packageIds.map(async (id) => [id, await manifestOrNull({ orgId, spaceId }, id)] as const),
+      ),
+    );
+    for (const row of spaceRows) {
+      const covered = coversRequest({
+        manifest: manifests.get(row.packageId) ?? null,
+        authKey: row.authKey,
+        setScopes: row.setScopes,
+        connections: connections.get(`${row.userId}|${row.packageId}|${row.authKey}`) ?? [],
+      });
+      const target = and(
+        eq(connectionRequestRecipients.requestId, row.requestId),
+        eq(connectionRequestRecipients.userId, row.userId),
+      );
+      if (covered && row.fulfilledAt === null) {
+        await db.transaction(async (tx) => {
+          const written = await tx
+            .update(connectionRequestRecipients)
+            .set({ fulfilledAt: new Date() })
+            .where(and(target, isNull(connectionRequestRecipients.fulfilledAt)))
+            .returning({ userId: connectionRequestRecipients.userId });
+          if (written.length > 0) {
+            await readConnectionRequestNotice(tx, orgId, row.requestId, row.userId);
+          }
+        });
+      } else if (!covered && row.fulfilledAt !== null) {
+        await db.update(connectionRequestRecipients).set({ fulfilledAt: null }).where(target);
+      }
     }
   }
 }

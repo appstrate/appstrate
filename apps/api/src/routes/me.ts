@@ -194,12 +194,7 @@ router.get("/invitations", requireDashboardSession, async (c) => {
 router.post("/invitations/:id/accept", requireDashboardSession, async (c) => {
   const user = c.get("user");
   const invitation = await getInvitationForInvitee(c.req.param("id")!, user.id);
-  return c.json(
-    await joinOrganizationWithInvitation(invitation, user.id, {
-      ip: getClientIpFromRequest(c.req.raw),
-      userAgent: c.req.header("user-agent") ?? null,
-    }),
-  );
+  return c.json(await joinOrganizationWithInvitation(invitation, user.id, c.req.raw));
 });
 
 /**

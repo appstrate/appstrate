@@ -22,7 +22,7 @@ import type { AppstrateMcpClient, ListedSkillEntry } from "@appstrate/mcp-transp
 import type { PrincipalKind, ReachableSpaceGrant } from "@appstrate/core/module";
 import type { InjectedSkills } from "@appstrate/core/chat-contract";
 import { platformToolName } from "@appstrate/core/integration";
-import { quoteMemberText } from "@appstrate/core/mcp-spaces";
+import { flattenName } from "@appstrate/core/mcp-spaces";
 import { logger } from "./logger.ts";
 import { withCallerClient } from "./platform-mcp.ts";
 import {
@@ -275,14 +275,12 @@ interface CatalogueSkill {
   bytes: number | null;
 }
 
-/** Longest skill description kept in the listing. */
-const SKILL_DESCRIPTION_MAX_CHARS = 300;
-
 /** `` - `@scope/name` (v1.2.0) `skill://…/SKILL.md` — desc ``, minus the parts that say nothing. */
 function skillLine(skill: CatalogueSkill, described: boolean): string {
+  // Member-written: one quoted, flattened, bounded string.
   const description =
     described && skill.description.trim()
-      ? quoteMemberText(skill.description, SKILL_DESCRIPTION_MAX_CHARS)
+      ? JSON.stringify(flattenName(skill.description, 300))
       : "";
   const head =
     `- \`${skill.packageId}\`` +

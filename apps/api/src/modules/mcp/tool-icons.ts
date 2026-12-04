@@ -6,9 +6,9 @@
  */
 
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import lucide from "@iconify-json/lucide/icons.json";
 import { parseIcon } from "@appstrate/core/appearance";
 import { escapeHtml } from "@appstrate/core/html";
-import { lucideIconBody } from "../../lib/lucide-icons.ts";
 import type { PresentationIcon } from "@appstrate/core/mcp-presentation";
 import type { McpToolName } from "./tools.ts";
 
@@ -58,6 +58,14 @@ export function toolIcons(name: string): Tool["icons"] {
   return Object.hasOwn(SHAPES, name) ? themedIcons(SHAPES[name as McpToolName]) : undefined;
 }
 
+/** The shapes of a Lucide icon or alias, from the embedded Iconify JSON of the set. */
+function lucideShape(name: string): string | undefined {
+  const icons: Readonly<Record<string, { body: string }>> = lucide.icons;
+  const aliases: Readonly<Record<string, { parent: string }>> = lucide.aliases;
+  if (Object.hasOwn(icons, name)) return icons[name]!.body;
+  return Object.hasOwn(aliases, name) ? icons[aliases[name]!.parent]?.body : undefined;
+}
+
 /** Iconify's SVG endpoint: `{base}/{prefix}/{name}.svg`. */
 const ICONIFY_SVG_BASE = "https://api.iconify.design";
 
@@ -78,8 +86,8 @@ export function manifestIcons(value: unknown): PresentationIcon[] | undefined {
       return [{ src: icon.src, ...(mime ? { mimeType: mime.toLowerCase() } : {}) }];
     }
     case "lucide": {
-      const body = lucideIconBody(icon.name);
-      return body === undefined ? undefined : themedIcons(body);
+      const shape = lucideShape(icon.name);
+      return shape === undefined ? undefined : themedIcons(shape);
     }
     case "iconify": {
       const [prefix, name] = icon.id.split(":");

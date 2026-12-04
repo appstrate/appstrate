@@ -66,15 +66,6 @@ export function flattenName(value: string, max = NAME_MAX_CHARS): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-/**
- * Text a member wrote (a description, a connection label) as one JSON string literal: flattened
- * and bounded like a name, then quoted, so it reads as a value the prompt's data rule covers and
- * never as a line of the prompt.
- */
-export function quoteMemberText(value: string, max = NAME_MAX_CHARS): string {
-  return JSON.stringify(flattenName(value, max));
-}
-
 /** A space an organization-wide MCP connection may act in. */
 export interface NamedSpace {
   id: string;

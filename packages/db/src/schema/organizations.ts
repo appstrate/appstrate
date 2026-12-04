@@ -270,10 +270,7 @@ export const orgProxies = pgTable(
   ],
 );
 
-/**
- * Which side's connections serve a model configuration (`model_configs.provided_by`), distinct
- * from a connection's `owner_type` (`docs/CASING_CONVENTIONS.md`).
- */
+/** Which side's connections serve a model configuration (`model_configs.provided_by`). */
 export const MODEL_CONFIG_PROVIDED_BY = ["organization", "members"] as const;
 export type ModelConfigProvidedBy = (typeof MODEL_CONFIG_PROVIDED_BY)[number];
 
@@ -407,10 +404,8 @@ export const modelProviderCredentials = pgTable(
      * configuration does, until it is resumed. Its secret stays stored and refreshed.
      */
     suspended: boolean("suspended").notNull().default(false),
-    // The flag mirrors `suspended_at` the way `needs_reconnection` mirrors `needs_reconnection_at`;
-    // the CHECK `model_provider_credentials_suspended_record` keeps them in step. Written with it,
-    // cleared on resume. `suspendedBy` is NULL for a delegate suspender, once that user is deleted,
-    // or when not recorded (rows suspended before the column existed).
+    // Set only while `suspended`, cleared on resume; NULL when not recorded (a row suspended before
+    // the columns existed). `suspendedBy` is also NULL for a delegate or a deleted user.
     suspendedAt: timestamp("suspended_at", { withTimezone: true }),
     suspendedBy: text("suspended_by").references(() => user.id, { onDelete: "set null" }),
     // NOTE — there is deliberately no `last_refresh_failure_at` here. There was
@@ -456,10 +451,7 @@ export const modelProviderCredentials = pgTable(
       "model_provider_credentials_needs_reconnection_cause_valid",
       sql`needs_reconnection_cause IS NULL OR needs_reconnection_cause IN (${sql.raw(CREDENTIAL_DEATH_CAUSES.map((v) => `'${v}'`).join(", "))})`,
     ),
-    check(
-      "model_provider_credentials_suspended_record",
-      sql`suspended = (suspended_at IS NOT NULL)`,
-    ),
+    check("model_provider_credentials_suspended_record", sql`suspended OR suspended_at IS NULL`),
     check(
       "model_provider_credentials_needs_reconnection_record",
       sql`needs_reconnection OR (needs_reconnection_cause IS NULL AND needs_reconnection_at IS NULL)`,

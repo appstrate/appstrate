@@ -15,10 +15,9 @@
  * version for its input contract.
  */
 
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import {
   AGENT_PROMPT_META_KEY,
-  MCP_ERROR_CODE,
-  McpSurfaceError,
   type AgentPromptIntegration,
   type AgentPromptMeta,
   type AppstratePromptProvider,
@@ -136,19 +135,15 @@ async function resolveAgent(
       `/api/packages/agents/${encodePackageIdPath(agent.packageId)}?version=latest`,
     );
   } catch (err) {
-    throw new McpSurfaceError(
-      MCP_ERROR_CODE.InternalError,
-      `Could not read agent "${agent.packageId}".`,
-      {
-        cause: String(err),
-      },
-    );
+    throw new McpError(ErrorCode.InternalError, `Could not read agent "${agent.packageId}".`, {
+      cause: String(err),
+    });
   }
   // A 5xx says nothing about the agent: an internal error the client may retry, never the
   // invalid-params answer that means "not an agent you can launch".
   if (response.status >= 500) {
-    throw new McpSurfaceError(
-      MCP_ERROR_CODE.InternalError,
+    throw new McpError(
+      ErrorCode.InternalError,
       `Could not read agent "${agent.packageId}" (HTTP ${response.status}).`,
     );
   }
@@ -201,8 +196,7 @@ export function buildAgentPromptProvider(ctx: AgentPromptContext): AppstrateProm
       const agent = (await nameAgents(ctx)).find((candidate) => candidate.name === name);
       const view = agent ? await resolveAgent(ctx, agent) : null;
       // One answer for unknown and unlaunchable names: the error never confirms an agent exists.
-      if (!view)
-        throw new McpSurfaceError(MCP_ERROR_CODE.InvalidParams, `Invalid prompt name: ${name}`);
+      if (!view) throw new McpError(ErrorCode.InvalidParams, `Invalid prompt name: ${name}`);
       return {
         description: agentPromptDescription(view),
         messages: [

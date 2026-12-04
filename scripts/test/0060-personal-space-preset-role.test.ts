@@ -13,7 +13,6 @@ import { createTestContext, type TestContext } from "../../apps/api/test/helpers
 const lines: string[] = [];
 const run = (apply: boolean) =>
   runPersonalSpacePresetRole({ apply, out: (line) => lines.push(line) });
-/** Organizations still holding the retired key: exactly what the script moves. */
 const pending = async () => {
   const [row] = toRows<{ pending: number }>(
     await db.execute(

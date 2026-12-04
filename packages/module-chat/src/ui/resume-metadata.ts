@@ -5,6 +5,7 @@ import {
   type AppstrateResumeMetadata,
 } from "@appstrate/core/chat-turn-metadata";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
+import { sourceMessage } from "./turn-error-state.ts";
 
 /** A raw `appstrate.resume` value as the resume it is; `null` when it is none. */
 export function parseResume(raw: unknown): AppstrateResumeMetadata | null {
@@ -12,9 +13,13 @@ export function parseResume(raw: unknown): AppstrateResumeMetadata | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** The raw `metadata.appstrate.resume` value of a user message (reference-stable, for state selectors). */
+/**
+ * The raw `metadata.appstrate.resume` of a user message, read off the AI SDK message behind a
+ * thread message (assistant-ui keeps only its own metadata shape). Reference-stable, for state
+ * selectors.
+ */
 export function rawResumeOf(message: unknown): unknown {
-  const record = asRecordOrNull(message);
+  const record = asRecordOrNull(sourceMessage(message));
   if (record?.role !== "user") return undefined;
   return asRecordOrNull(asRecordOrNull(record.metadata)?.appstrate)?.resume;
 }

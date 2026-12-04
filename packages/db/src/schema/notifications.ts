@@ -88,26 +88,23 @@ export interface NotificationPayloads {
    */
   credential_needs_reconnection: {
     packageId: string;
-    /** The integration's display name, stamped at write time. */
+    /** The integration's display name stamped at write time. */
     integration_name: string;
     label: string;
     cause: CredentialDeathCause;
-    /**
-     * The dead connection. Always written (`createConnectionNotice` requires it); optional here
-     * because rows written before it was stamped lack it.
-     */
+    /** The dead connection; absent on rows written before it was stamped. */
     connection_id?: string;
   };
   /** A remote integration's catalog changed in a way the space has not reviewed yet. */
   integration_tools_review: {
     packageId: string;
-    /** The integration's display name, stamped at write time. */
+    /** The integration's display name stamped at write time. */
     integration_name: string;
   };
   /** A server asked one of the recipient's connections for scopes it does not hold (step-up). */
   connection_scopes_requested: {
     packageId: string;
-    /** The integration's display name, stamped at write time. */
+    /** The integration's display name stamped at write time. */
     integration_name: string;
     connection_id: string;
     label: string;
@@ -115,7 +112,7 @@ export interface NotificationPayloads {
   /** A space governor asked the recipient to connect an integration with a scope set. */
   connection_requested: {
     packageId: string;
-    /** The integration's display name, stamped at write time. */
+    /** The integration's display name stamped at write time. */
     integration_name: string;
     request_id: string;
     auth_key: string;

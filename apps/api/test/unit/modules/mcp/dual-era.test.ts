@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it } from "bun:test";
 import type { SkillEntry } from "@appstrate/core/skill-uri";
 import {
   createMcpHttpClient,
-  MCP_ERROR_CODE,
-  McpSurfaceError,
+  ErrorCode,
+  McpError,
   parseMcpPost,
   type AppstratePromptProvider,
   type AppstrateRequestExtra,
@@ -40,7 +40,7 @@ const resources: AppstrateResourceProvider = {
   list: () => [{ uri: ENTRY.uri, name: "refunds", mimeType: "text/markdown" }],
   read: (uri) => {
     if (uri !== ENTRY.uri) {
-      throw new McpSurfaceError(MCP_ERROR_CODE.ResourceNotFound, "Resource not found", { uri });
+      throw new McpError(-32002, "Resource not found", { uri });
     }
     return { contents: [{ uri, mimeType: "text/markdown", text: "# Refunds" }] };
   },
@@ -50,7 +50,7 @@ const skills: AppstrateSkillProvider = {
   list: () => [ENTRY],
   get: (uri) => {
     if (uri === ENTRY.uri) return ENTRY;
-    throw new McpSurfaceError(MCP_ERROR_CODE.InvalidParams, `Unknown skill: ${uri}`);
+    throw new McpError(ErrorCode.InvalidParams, `Unknown skill: ${uri}`);
   },
 };
 
@@ -58,7 +58,7 @@ const prompts: AppstratePromptProvider = {
   list: () => [{ name: "greet", arguments: [{ name: "who", required: true }] }],
   get: (name, args) => {
     if (name !== "greet")
-      throw new McpSurfaceError(MCP_ERROR_CODE.InvalidParams, `Invalid prompt name: ${name}`);
+      throw new McpError(ErrorCode.InvalidParams, `Invalid prompt name: ${name}`);
     return { messages: [{ role: "user", content: { type: "text", text: `Hello ${args.who}` } }] };
   },
 };
@@ -318,7 +318,7 @@ describe("serveDualEraPost — modern wire", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list", params: {} }),
     });
     const { error } = await rpc(await endpoint(request));
-    expect(error.code).toBe(MCP_ERROR_CODE.InvalidParams);
+    expect(error.code).toBe(ErrorCode.InvalidParams);
   });
 
   it("refuses an Mcp-Method header that disagrees with the body with -32020", async () => {
@@ -336,16 +336,16 @@ describe("serveDualEraPost — modern wire", () => {
   it("answers an unknown method with HTTP 404 and -32601, an unknown tool with -32602", async () => {
     const unknownMethod = await endpoint(modernRequest("skills/nope"));
     expect(unknownMethod.status).toBe(404);
-    expect((await rpc(unknownMethod)).error.code).toBe(MCP_ERROR_CODE.MethodNotFound);
+    expect((await rpc(unknownMethod)).error.code).toBe(ErrorCode.MethodNotFound);
     const unknownTool = await callModern("tools/call", { name: "nope" }, { name: "nope" });
     expect(unknownTool.error).toMatchObject({
-      code: MCP_ERROR_CODE.InvalidParams,
+      code: ErrorCode.InvalidParams,
       message: "Unknown tool: nope",
     });
   });
 
   it("refuses skills/get without a uri with -32602", async () => {
-    expect((await callModern("skills/get")).error.code).toBe(MCP_ERROR_CODE.InvalidParams);
+    expect((await callModern("skills/get")).error.code).toBe(ErrorCode.InvalidParams);
   });
 
   it("answers an unknown resource with -32602 carrying the data on modern, -32002 on legacy", async () => {
@@ -353,7 +353,7 @@ describe("serveDualEraPost — modern wire", () => {
     const modern = await callModern("resources/read", { uri }, { name: uri });
     // The code is re-encoded and the message names none: no stale `MCP error -32002:` prefix.
     expect(modern.error).toEqual({
-      code: MCP_ERROR_CODE.InvalidParams,
+      code: ErrorCode.InvalidParams,
       message: "Resource not found",
       data: { uri },
     });

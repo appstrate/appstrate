@@ -579,23 +579,23 @@ export function createModelProviderCredentialsRouter() {
     }
     const data = await readJsonBody(c, updateSchema);
     try {
-      const result = await updateModelProviderCredential(caller, id, {
+      const flipped = await updateModelProviderCredential(caller, id, {
         label: data.label,
         apiKey: data.api_key,
         suspended: data.suspended,
       });
-      if (result.changed) {
-        const { suspendedFrom } = result;
+      const after = {
+        ...(data.label !== undefined ? { label: data.label } : {}),
+        ...(data.api_key !== undefined ? { rotated: true } : {}),
+        ...(flipped ? { suspended: data.suspended } : {}),
+      };
+      if (Object.keys(after).length > 0) {
         await recordAuditFromContext(c, {
           action: "model_provider_credential.updated",
           resourceType: "model_provider_credential",
           resourceId: id,
-          ...(suspendedFrom !== null ? { before: { suspended: suspendedFrom } } : {}),
-          after: {
-            ...(data.label !== undefined ? { label: data.label } : {}),
-            ...(data.api_key !== undefined ? { rotated: true } : {}),
-            ...(suspendedFrom !== null ? { suspended: data.suspended } : {}),
-          },
+          ...(flipped ? { before: { suspended: !data.suspended } } : {}),
+          after,
         });
       }
       // Return the bare updated resource (non-secret

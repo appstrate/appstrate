@@ -18,7 +18,6 @@ import { readConnectOffers } from "../connect-offer.ts";
 import type { AppstrateResumeMetadata } from "@appstrate/core/chat-turn-metadata";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { parseResume, rawResumeOf } from "./resume-metadata.ts";
-import { sourceMessage } from "./turn-error-state.ts";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 
 export interface AuthOffer {
@@ -87,14 +86,6 @@ export function resumeMessage(resume: AppstrateResumeMetadata, instruction: stri
 }
 
 /**
- * The raw resume a thread message carries, read off the AI SDK message behind it (assistant-ui
- * keeps only its own metadata shape). Reference-stable, for state selectors.
- */
-export function rawResumeOfThreadMessage(message: unknown): unknown {
-  return rawResumeOf(sourceMessage(message));
-}
-
-/**
  * Whether the offer drawn in the message at `index` was taken: a resume turn for its package
  * follows it. Read from the thread, where the resume is persisted, so a reload agrees — and not
  * from the integration's readiness, which a connection made before the offer satisfies too: an
@@ -108,7 +99,7 @@ export function offerTaken(
   if (!packageId) return false;
   return messages
     .slice(index + 1)
-    .some((message) => parseResume(rawResumeOfThreadMessage(message))?.packageId === packageId);
+    .some((message) => parseResume(rawResumeOf(message))?.packageId === packageId);
 }
 
 /** A row of `GET /api/integrations/{packageId}/connections`, as far as an offer reads it. */

@@ -34,6 +34,10 @@ import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 import { ENTER_SPACE_PARAM } from "@appstrate/core/chat-contract";
 
+/** Operation ids whose result launches a run we can follow. */
+const RUN_LAUNCH_OPS = ["runAgent", "runInline"] as const;
+type RunLaunchOp = (typeof RUN_LAUNCH_OPS)[number];
+
 export function isTerminalStatus(status: string | null | undefined): status is RunStatus {
   return typeof status === "string" && TERMINAL_RUN_STATUSES.has(status as RunStatus);
 }
@@ -113,6 +117,11 @@ export function runOutcomeText(
 ): string {
   if (!isTerminalStatus(status)) return t(status === "running" ? "run.running" : "run.starting");
   return runFailureMessage(status, error) ?? t(runStatusLineKey(status));
+}
+
+/** Is this op-id one whose result we can mine for a launched run id? */
+export function isRunLaunchOp(opId: string | undefined): opId is RunLaunchOp {
+  return !!opId && (RUN_LAUNCH_OPS as readonly string[]).includes(opId);
 }
 
 /**

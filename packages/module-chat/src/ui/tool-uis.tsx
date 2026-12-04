@@ -19,6 +19,7 @@
 
 import * as React from "react";
 import { useAuiState, type ToolCallMessagePartProps } from "@assistant-ui/react";
+import { getPartialJsonObjectMeta } from "assistant-stream/utils";
 import { ArrowUpRightIcon } from "lucide-react";
 import { formatDuration } from "@appstrate/core/format";
 import { useChatHost } from "./runtime-context.ts";
@@ -40,6 +41,7 @@ import {
   extractRunId,
   extractRunPackageId,
   extractRunStatus,
+  isRunLaunchOp,
 } from "./run-events.ts";
 import {
   extractAuthOffers,
@@ -52,17 +54,16 @@ import {
   packagePageHref,
   type CreatedPackage,
 } from "./package-created.ts";
+import { connectPackageIdOf, isConnectOperation } from "../connect-offer.ts";
 import { showCall } from "./tool-presentation.ts";
 import { isCallInProgress } from "./turn-status.ts";
-import { callKindOf, callPartSpaceOf, type StoredResult } from "./use-call-presentation.ts";
+import { callPartSpaceOf, type StoredResult } from "./use-call-presentation.ts";
 import { SubjectGlyph, SubjectStack } from "./subject-glyph.tsx";
 import { deriveToolPhase, httpStatusOf, unwrapToolResult } from "./tool-result.ts";
 
 /** A tool part's props: the part, and what its stored part says (`useStoredResults`). */
 export type ToolPartProps = ToolCallMessagePartProps<Record<string, unknown>, unknown> & {
   stored?: StoredResult | undefined;
-  /** The call's input is still streaming in (`useStreamingInputs`). */
-  inputStreaming?: boolean | undefined;
 };
 
 /**
@@ -206,12 +207,16 @@ export function ToolStep(props: ToolPartProps) {
  */
 export function InvokeOperationBreakout(props: ToolPartProps) {
   const { result } = props;
-  const call = callKindOf(props);
+  const opId = (props.args as { operation_id?: string } | undefined)?.operation_id ?? "";
   const phase = deriveToolPhase(props);
 
   // Mounted once the kickoff's complete input names its integration (before the result carries the url).
   // A kickoff that settles without an offer (a failure included) leaves no card.
-  if (call?.kind === "connect") {
+  if (isConnectOperation(opId)) {
+    // assistant-ui marks the args of a call whose input is still streaming as partial JSON.
+    const streaming = getPartialJsonObjectMeta(props.args)?.state === "partial";
+    const packageId = streaming ? undefined : connectPackageIdOf(props.args);
+    if (!packageId) return null;
     // One connect card: each connect route mints a single link.
     const offer = extractAuthOffers(result)[0];
     if (!offer && (phase === "success" || phase === "error")) return null;
@@ -221,7 +226,7 @@ export function InvokeOperationBreakout(props: ToolPartProps) {
         spaceId={callPartSpaceOf(props)}
         authUrl={offer?.authUrl}
         state={offer?.state}
-        packageId={call.packageId}
+        packageId={packageId}
         toolCallId={props.toolCallId}
         expiresAt={offer?.expiresAt}
         offeredAt={offer?.offeredAt}
@@ -231,15 +236,13 @@ export function InvokeOperationBreakout(props: ToolPartProps) {
 
   // Run launch (runAgent / runInline): the run's progress, from the launch to its terminal
   // status. A launch refused started no run: its step says so, and no run's line stands for it.
-  if (call?.kind === "run_launch") {
+  if (isRunLaunchOp(opId)) {
     if (phase === "error" && !extractRunId(result)) return null;
     return <RunLaunchLine {...props} anchorsCall={false} />;
   }
 
   const created =
-    call?.kind === "package_created" && phase === "success"
-      ? packageCreatedByOperation(call.packageType, unwrapToolResult(result))
-      : null;
+    phase === "success" ? packageCreatedByOperation(opId, unwrapToolResult(result)) : null;
   return created ? (
     <CreatedPackageLink
       created={created}

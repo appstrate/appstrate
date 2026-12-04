@@ -378,10 +378,7 @@ export const orgIntegrationsPaths = {
         TOOL_POLICY_WRITE_NOTE,
       parameters: [...packageParams, toolNameParam, toolFingerprintParam],
       responses: {
-        "204": {
-          description: "The definition is no longer approved by the organization",
-          headers: STD_RESPONSE_HEADERS,
-        },
+        "204": { description: "Definition no longer approved", headers: STD_RESPONSE_HEADERS },
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": orgToolPolicyWrite403,
         "404": { $ref: "#/components/responses/NotFound" },

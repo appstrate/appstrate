@@ -96,12 +96,7 @@ function clientRow(
 }
 
 const ADOPTED = { system_client_ref: "sys_a", client_id: null, client_id_fingerprint: "sys_9f2c" };
-const UNAVAILABLE = {
-  system_client_ref: "sys_a",
-  client_id: null,
-  client_id_fingerprint: null,
-  available: false,
-};
+const UNAVAILABLE = { system_client_ref: "sys_a", client_id: null, available: false };
 
 describe("an OAuth client's level", () => {
   it("names the tier, and an auto-provisioned client apart at any tier", () => {

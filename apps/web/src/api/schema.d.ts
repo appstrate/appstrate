@@ -2573,7 +2573,7 @@ export interface paths {
         };
         /**
          * List the pending invitations addressed to the caller
-         * @description The pending, unexpired organization invitations addressed to the caller's email, newest first. Only a **verified** email lists any: without the invitation link, verification is the proof that the caller reads the invited mailbox. Each item is addressed by its `id`: `POST /api/me/invitations/{id}/accept` joins and `POST /api/me/invitations/{id}/decline` turns one down; the secret token is never listed, it lives only in the e-mailed link. A dashboard session only (any other credential: `403 dashboard_session_required`). **Does NOT require `X-Org-Id`**: the list belongs to the account and crosses organizations.
+         * @description The pending, unexpired organization invitations addressed to the caller's email, newest first. Only a **verified** email lists any: without the invitation link, verification is the proof that the caller reads the invited mailbox. Each item carries the `id` that `POST /api/me/invitations/{id}/accept` and `…/decline` take, never its token. It answers a dashboard session only (any other credential: `403 dashboard_session_required`). **Does NOT require `X-Org-Id`**: the list belongs to the account and crosses organizations.
          */
         get: operations["listMyInvitations"];
         put?: never;
@@ -2595,7 +2595,7 @@ export interface paths {
         put?: never;
         /**
          * Accept a pending invitation addressed to the caller
-         * @description Joins the organization of one of the invitations `GET /api/me/invitations` lists, by its `id`: the same join as the e-mailed link's `POST /invite/{token}/accept`, with the listing's rule instead of the link's proof: a dashboard session only (any other credential: `403 dashboard_session_required`), whose account holds the invited address, verified. **Does NOT require `X-Org-Id`**.
+         * @description The join of `POST /invite/{token}/accept` for an invitation `GET /api/me/invitations` lists, under the listing's rule: a dashboard session whose account holds the invited address, verified. **Does NOT require `X-Org-Id`**.
          */
         post: operations["acceptMyInvitation"];
         delete?: never;
@@ -15686,9 +15686,9 @@ export interface operations {
                             available: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
-                            /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) of its client_id; `null` for a client with its own credentials, or when it is not `available`. */
+                            /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
                             client_id_fingerprint: string | null;
-                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client (a refused client or request; the provider's text stays in the server log), cleared by the next refresh through it that succeeds. `null` when none. */
+                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
                             last_refresh_error: string | null;
                             /** Format: date-time */
                             last_refresh_error_at: string | null;
@@ -16135,9 +16135,9 @@ export interface operations {
                             available: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
-                            /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) of its client_id; `null` for a client with its own credentials, or when it is not `available`. */
+                            /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
                             client_id_fingerprint: string | null;
-                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client (a refused client or request; the provider's text stays in the server log), cleared by the next refresh through it that succeeds. `null` when none. */
+                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
                             last_refresh_error: string | null;
                             /** Format: date-time */
                             last_refresh_error_at: string | null;
@@ -17739,7 +17739,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The definition is no longer approved */
+            /** @description Definition no longer approved */
             204: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -20185,10 +20185,7 @@ export interface operations {
                         /** @enum {string} */
                         object: "list";
                         data: {
-                            /**
-                             * Format: uuid
-                             * @description The invitation's id, as the accept and decline routes take it.
-                             */
+                            /** Format: uuid */
                             id: string;
                             /** Format: date-time */
                             expiresAt: string;
@@ -20219,14 +20216,13 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Invitation id (UUID), as `GET /api/me/invitations` lists it. */
                 id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Invitation accepted: the joined organization (same shape as the items in GET /api/orgs) plus `created`. A caller who was already a member keeps their role. */
+            /** @description The joined organization, as `POST /invite/{token}/accept` answers it. */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -20274,7 +20270,6 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Invitation id (UUID), as `GET /api/me/invitations` lists it. */
                 id: string;
             };
             cookie?: never;
@@ -22959,9 +22954,9 @@ export interface operations {
                             available: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
-                            /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) of its client_id; `null` for a client with its own credentials, or when it is not `available`. */
+                            /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
                             client_id_fingerprint: string | null;
-                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client (a refused client or request; the provider's text stays in the server log), cleared by the next refresh through it that succeeds. `null` when none. */
+                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
                             last_refresh_error: string | null;
                             /** Format: date-time */
                             last_refresh_error_at: string | null;
@@ -23057,9 +23052,9 @@ export interface operations {
                             available: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
-                            /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint (truncated SHA-256) of its client_id; `null` for a client with its own credentials, or when it is not `available`. */
+                            /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
                             client_id_fingerprint: string | null;
-                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client (a refused client or request; the provider's text stays in the server log), cleared by the next refresh through it that succeeds. `null` when none. */
+                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
                             last_refresh_error: string | null;
                             /** Format: date-time */
                             last_refresh_error_at: string | null;
@@ -23712,7 +23707,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The definition is no longer approved by the organization */
+            /** @description Definition no longer approved */
             204: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
