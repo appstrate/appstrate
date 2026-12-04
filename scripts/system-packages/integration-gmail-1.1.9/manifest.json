@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/gmail",
-  "version": "1.1.8",
+  "version": "1.1.9",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Gmail (API)",
@@ -112,7 +112,10 @@
       },
       "_meta": {
         "dev.appstrate/oauth": {
-          "scope_separator": " "
+          "scope_separator": " ",
+          "new_connection_params": {
+            "prompt": "select_account"
+          }
         },
         "dev.appstrate/auth": {
           "required": true

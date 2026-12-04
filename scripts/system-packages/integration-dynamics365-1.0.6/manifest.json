@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/dynamics365",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Microsoft Dynamics 365 (API)",
@@ -79,7 +79,10 @@
       },
       "_meta": {
         "dev.appstrate/oauth": {
-          "scope_separator": " "
+          "scope_separator": " ",
+          "new_connection_params": {
+            "prompt": "select_account"
+          }
         },
         "dev.appstrate/auth": {
           "required": true

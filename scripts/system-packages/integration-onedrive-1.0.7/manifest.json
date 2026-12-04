@@ -1,6 +1,6 @@
 {
   "name": "@appstrate/onedrive",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "OneDrive (API)",
@@ -85,7 +85,10 @@
       },
       "_meta": {
         "dev.appstrate/oauth": {
-          "scope_separator": " "
+          "scope_separator": " ",
+          "new_connection_params": {
+            "prompt": "select_account"
+          }
         },
         "dev.appstrate/auth": {
           "required": true
