@@ -35,7 +35,7 @@
     "cmdk": "^1.1.1",
     "next-themes": "^0.4.6",
     "sonner": "^2.0.8",
-    "tailwind-merge": "^3.7.1"
+    "tailwind-merge": "^3.7.2"
   },
   "peerDependencies": {
     "@appstrate/core": "workspace:*",
@@ -53,9 +53,9 @@
     "@rjsf/core": "^6.11.1",
     "@rjsf/utils": "^6.11.1",
     "@rjsf/validator-ajv8": "^6.11.1",
-    "@types/react": "^19.3.2",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "lucide-react": "^1.80.0",
+    "lucide-react": "^1.85.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
