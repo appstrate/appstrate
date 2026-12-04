@@ -3,27 +3,24 @@
 /** Script `0060` against the test database: the preset default role moves from `org_settings` to its column. */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import { eq } from "drizzle-orm";
-import { db } from "@appstrate/db/client";
+import { eq, sql } from "drizzle-orm";
+import { db, toRows } from "@appstrate/db/client";
 import { organizations } from "@appstrate/db/schema";
 import { runPersonalSpacePresetRole } from "../migration/0060-personal-space-preset-role.ts";
-import {
-  assertNoPendingDataScripts,
-  PENDING_DATA_SCRIPTS,
-} from "../../apps/api/src/lib/boot-guards/pending-data-scripts.ts";
 import { truncateAll } from "../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../apps/api/test/helpers/auth.ts";
 
-const ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.after === "0118")!;
 const lines: string[] = [];
 const run = (apply: boolean) =>
   runPersonalSpacePresetRole({ apply, out: (line) => lines.push(line) });
+/** Organizations still holding the retired key: exactly what the script moves. */
 const pending = async () => {
-  const err = await assertNoPendingDataScripts(null, [ENTRY]).then(
-    () => null,
-    (e: Error) => e,
+  const [row] = toRows<{ pending: number }>(
+    await db.execute(
+      sql`SELECT count(*)::int AS pending FROM organizations WHERE org_settings ? 'personal_space_role'`,
+    ),
   );
-  return err === null ? 0 : Number(/: (\d+) pending/.exec(err.message)![1]);
+  return row!.pending;
 };
 const rowOf = async (ctx: TestContext) =>
   (await db.select().from(organizations).where(eq(organizations.id, ctx.orgId)))[0]!;

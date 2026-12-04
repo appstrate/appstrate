@@ -13,15 +13,28 @@ import { modelProviderCredentials } from "@appstrate/db/schema";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext } from "../../helpers/auth.ts";
 import { corruptCredentialBlob, seedOrgModelProviderOAuth } from "../../helpers/seed.ts";
-import { PENDING_DATA_SCRIPTS } from "../../../src/lib/boot-guards/pending-data-scripts.ts";
 import { runModelCredentialNeedsReconnectionMirror } from "../../../../../scripts/migration/0058-model-credential-needs-reconnection-mirror.ts";
 
 const run = (apply: boolean, lines: string[] = []) =>
   runModelCredentialNeedsReconnectionMirror({ apply, out: (line) => lines.push(line) });
 
-/** The boot guard's own count of what the script has left to do. */
-const pending = () =>
-  PENDING_DATA_SCRIPTS.find((entry) => entry.script.includes("/0058-"))!.pending(db);
+/** Unflagged credentials whose blob still says flagged: exactly what the script mirrors. */
+const pending = async () => {
+  const rows = await db
+    .select({ blob: modelProviderCredentials.credentialsEncrypted })
+    .from(modelProviderCredentials)
+    .where(eq(modelProviderCredentials.needsReconnection, false));
+  let count = 0;
+  for (const { blob } of rows) {
+    try {
+      if (decryptCredentials<{ needsReconnection?: boolean }>(blob).needsReconnection === true)
+        count++;
+    } catch {
+      // Unreadable: the script lists it and leaves it alone.
+    }
+  }
+  return count;
+};
 
 const columnOf = async (id: string) =>
   (

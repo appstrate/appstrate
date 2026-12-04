@@ -1291,6 +1291,8 @@ Rollback: `0100` is one-way at boot — an older build inserts `space_packages` 
 
 ## Detail — Personal spaces take the org offer only (script `0059`, drizzle `0117`)
 
+**Boot refusal removed (#2562).** The release after v1.0.0-beta.74 no longer checks for `0059`: it requires that the script has run (upgrade floor, #1787). A database below v1.0.0-beta.72 upgrades to a release between beta.72 and beta.74 first, runs `0059` there, then upgrades. Drizzle `0126` validates `notifications_type_valid` and stops the batch with that remedy if `package_shared` rows remain.
+
 **Not a runbook.** A personal space runs what its owner creates, what the organization offers
 (`org_package_offers`, either mode) and what the deployment runs by default; a share no longer
 places anything there, and the notification kind `package_shared` is gone. Drizzle `0117`
@@ -1607,6 +1609,8 @@ Rollback: not possible without restoring the backup, and not needed: the deleted
 
 ## Detail — Model credentials' `needs_reconnection` column mirrored from the blob (script `0058`, drizzle `0114`)
 
+**Boot refusal removed (#2562).** The release after v1.0.0-beta.74 no longer checks for `0058`: it requires that the script has run (upgrade floor, #1787). A database below v1.0.0-beta.72 upgrades to a release between beta.72 and beta.74 first, runs `0058` there, then upgrades.
+
 **Required before the release that makes the column the only authority (drizzle `0118`, #2437) starts: it refuses to boot while a row is pending (the `0058` entry of `PENDING_DATA_SCRIPTS`).** `0114` added `model_provider_credentials.needs_reconnection` defaulting to `false`, as a mirror of `blob.needsReconnection`. From #2437 on, the column is the only authority and the blob's flag is no longer read, so a model credential flagged dead before `0114` would read as alive and be used again until `0058` copies the flag into the column.
 
 `0058` copies the blob's flag into the column. Dry run by default: it lists the unflagged rows whose blob says flagged (`id`, provider) with `unflagged rows scanned`, `blob flagged, column not` and `unreadable`, and writes nothing. `--apply` sets `needs_reconnection = true` on exactly those rows in one transaction and exits 1 unless none is left. A blob that cannot be decrypted is listed and left alone. Idempotent: a second run finds nothing. Nothing else is touched, and the rows' tokens stay as they are.
@@ -1616,6 +1620,8 @@ Rollback: not possible without restoring the backup, and not needed: the deleted
 Rollback: restore the backup, or set the column back to `false` on the listed ids; not needed, the rows are dead either way.
 
 ## Detail — Personal-space default preset role moved to its column (script `0060`, drizzle `0118`)
+
+**Boot refusal removed (#2562).** The release after v1.0.0-beta.74 no longer checks for `0060`: it requires that the script has run (upgrade floor, #1787). A database below v1.0.0-beta.72 upgrades to a release between beta.72 and beta.74 first, runs `0060` there, then upgrades.
 
 **Run after drizzle `0118` has applied (the column does not exist before), before the platform serves: the release refuses to boot while a row is pending (the `0060` entry of `PENDING_DATA_SCRIPTS`). Sequence: migrate, boot refused by the guard, run the script, restart.** The default role of members in their personal space was the `org_settings` key `personal_space_role` when a preset; `0118` adds the typed column `organizations.personal_space_preset_role` and the platform reads nothing else, so until `0060` has run a preset default below `admin` is ignored.
 

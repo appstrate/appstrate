@@ -8,6 +8,12 @@
 -- `scripts/migration/0059-personal-space-audience.ts` has not run yet, `package_shared` rows still
 -- sit in `notifications` and must not abort the batch. `0059` ends by validating
 -- `notifications_type_valid`, which is then this constraint.
+--
+-- LOCK AND COST. Drizzle runs this file in ONE transaction. The new tables are empty, and
+-- `requested_scopes` has a constant default (catalog-only). On `notifications`, the CHECK swap takes
+-- ACCESS EXCLUSIVE until the batch commits but scans nothing (`NOT VALID`); each of the two partial
+-- unique indexes takes SHARE and reads the whole table once, so their cost scales with the
+-- notification count (one row per notice, no retention).
 CREATE TABLE "integration_tool_approvals" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"space_id" text,

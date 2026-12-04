@@ -13,10 +13,6 @@ import {
   spacePackages,
 } from "@appstrate/db/schema";
 import { runPersonalSpaceAudience } from "../migration/0059-personal-space-audience.ts";
-import {
-  assertNoPendingDataScripts,
-  PENDING_DATA_SCRIPTS,
-} from "../../apps/api/src/lib/boot-guards/pending-data-scripts.ts";
 import { truncateAll } from "../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../apps/api/test/helpers/auth.ts";
 import {
@@ -33,7 +29,6 @@ const OFFERED = "@mig0059/offered";
 const INT_ON = "@mig0059/int-on";
 const INT_OFF = "@mig0059/int-off";
 const SYSTEM = "@mig0059/system";
-const ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.after === "0117")!;
 
 let ctx: TestContext;
 let home: string;
@@ -42,12 +37,26 @@ let team: string;
 const lines: string[] = [];
 const run = (apply: boolean) =>
   runPersonalSpaceAudience({ apply, out: (line) => lines.push(line) });
+/**
+ * What the script fixes: an organization package's row in a personal space outside its home that
+ * no offer keeps, plus the notifications of the retired kind.
+ */
 const pending = async () => {
-  const err = await assertNoPendingDataScripts(null, [ENTRY]).then(
-    () => null,
-    (e: Error) => e,
+  const [row] = toRows<{ pending: number }>(
+    await db.execute(sql`
+      SELECT (
+        SELECT count(*) FROM space_packages sp
+          JOIN spaces s ON s.id = sp.space_id AND s.owner_user_id IS NOT NULL
+          JOIN packages p ON p.id = sp.package_id
+          WHERE p.org_id IS NOT NULL
+            AND p.org_id = s.org_id
+            AND sp.space_id IS DISTINCT FROM p.home_space_id
+            AND (sp.placed_by_offer = false OR NOT EXISTS (SELECT 1 FROM org_package_offers o
+              WHERE o.org_id = s.org_id AND o.package_id = p.id))
+      )::int + (SELECT count(*) FROM notifications WHERE type = 'package_shared')::int AS pending
+    `),
   );
-  return err === null ? 0 : Number(/: (\d+) pending/.exec(err.message)![1]);
+  return row!.pending;
 };
 const rowsOf = async (spaceId: string) =>
   (await db.select().from(spacePackages).where(eq(spacePackages.spaceId, spaceId)))
