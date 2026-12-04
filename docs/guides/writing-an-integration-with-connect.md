@@ -233,6 +233,8 @@ a fully-manual configuration MUST be supported.
 }
 ```
 
+A new connection always sends `prompt=select_account`, so the provider asks which account to use; a reconnect of an existing connection does not. A `prompt` you declare in `authorization_params` is sent with it (`consent select_account`), except `none`, which is sent as written. Every other `authorization_params` key replaces the platform's value.
+
 Token refresh is automatic (proactive near expiry + on a mid-run `401`). Nothing else
 to wire. Field names map verbatim to RFC 8414 / OIDC Discovery so a value from a
 provider's `.well-known/openid-configuration` can be copy-pasted.

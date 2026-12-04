@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Upgrade and client changes
+
+- **BREAKING**: `force_account_select` is removed from `POST /api/integrations/{packageId}/auths/{authKey}/connect/oauth2` and `POST …/connect/session`; a body still carrying it is answered `400`. The server decides: a connect without `connection_id` is a new connection and always asks the provider for its account picker (`prompt=select_account`), a reconnect or scope upgrade does not. Drop the field from the calls that send it (#2559).
+- A manifest's `authorization_params.prompt` no longer replaces the account picker: the two are sent together (`consent select_account`, manifest values first). Every Google integration declares `prompt: consent`, so adding a second Google account now shows the account chooser. A manifest declaring `prompt: none` is sent as written.
+
+### Dashboard
+
+- A first connection to an OAuth integration asks which account to use instead of taking the one the browser is signed in to. An address that is both a work and a personal Microsoft account could connect as the personal one, and the integration then read an empty mailbox (#2559).
+
 ## [1.0.0-beta.74] - 2026-12-04
 
 ### Operators
