@@ -282,7 +282,7 @@ settings).
   space of an organization URL), each skill under its own space's permissions:
   `skills:read` in that space (a delegated credential is held to its scopes),
   or, on the chat's own connection, a skill the current turn injected. No
-  pagination. A skill installed in several of the spaces reached is listed
+  pagination. A skill active in several of the spaces reached is listed
   once, as the copy of the first of those spaces in which you may read it (the
   spaces are taken in listing order); the `skill://` URI of that skill in the
   other spaces is not listed but still answers `skills/get` and
@@ -336,10 +336,13 @@ MCP server, so with MCP skills on, every skill is listed once from the plugin's
 files and once from the server. Both are the same published bytes. To keep one
 copy and keep the server's tools and the `run-<agent>` commands, add a Claude
 Code `deny` permission rule on the server's skills, in `/permissions`:
-`Skill(mcp__<server>__*)` hides every skill of the server named `<server>`, and
-`Skill(<server>:<skill>)` hides one. `<server>` is the name Claude Code shows
-for the server in `/mcp` (a server shipped by a plugin has a longer name than
-one added by hand). Alternatively, drop the plugin and add the server by hand
+`Skill(mcp__<server>__*)` hides every skill of the server `<server>`, and
+`Skill(<server>:<skill>)` hides one. `<server>` is the prefix of the skill's
+command, the part before `:` in the `/` menu: for the Appstrate plugin's server
+it is `plugin_appstrate_appstrate` (`Skill(mcp__plugin_appstrate_appstrate__*)`,
+`Skill(plugin_appstrate_appstrate:<skill>)`), and for a server added by hand it
+is the name given to `claude mcp add`. Alternatively, drop the plugin and add
+the server by hand
 with `claude mcp add` (native skills only, no synced files). An administrator
 can turn MCP skills off for the organization with the `disableDirectMcpSkills`
 managed setting. The sync stays: it also feeds the targets MCP skills do not

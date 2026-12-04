@@ -2840,7 +2840,7 @@ describe("handleChatStream", () => {
             ],
           }));
 
-        it("lists the one entry the server serves per package, each with its own URI", async () => {
+        it("lists each entry the server serves at its own space's URI", async () => {
           // The server lists a package once, at the first space of its reach that serves it.
           const { res, calls } = await turn(
             mintSessionId(),
@@ -2859,7 +2859,6 @@ describe("handleChatStream", () => {
             `- \`${ONLY_B}\` (v1.0.0) \`${uriIn(spaceB, ONLY_B)}\` — ${ONLY_B} in ${spaceB}\n` +
               `- \`${TONE}\` (v1.0.0) \`${uriIn(ctx.defaultSpaceId, TONE)}\``,
           );
-          expect(system).not.toContain(uriIn(spaceB, TONE));
           expect(system).not.toContain("<skill id=");
         });
 

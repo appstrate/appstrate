@@ -112,8 +112,14 @@ export function fakePlatformMcp(
         const draft = meta?.[SKILL_DEFINITION_META_KEY] === "draft";
         if (opts.failedSkillList === (draft ? "draft" : "published"))
           throw new RpcError(-32603, "listing failed");
-        const reach = (await chatLoopbackStrategy.authenticate({ headers: req.headers } as never))
-          ?.spaceIds;
+        const reach = (
+          await chatLoopbackStrategy.authenticate({
+            headers: req.headers,
+            method: req.method,
+            path: new URL(req.url).pathname,
+            request: req,
+          })
+        )?.spaceIds;
         return {
           skills: servedSkills((draft ? opts.drafts : opts.skills) ?? [], reach).map((skill) =>
             entryOf(skill, draft),

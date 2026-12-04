@@ -86,7 +86,7 @@ export function forgetProtocolEras(): void {
 const ERA_PROBE_TIMEOUT_MS = 10_000;
 
 /** The revision a `modern` connect pins. */
-const MODERN_PROTOCOL_VERSION = "2026-07-28";
+export const MODERN_PROTOCOL_VERSION = "2026-07-28";
 
 export interface McpProtocol {
   /** `modern`: 2026-07-28 and later, stateless. `legacy`: the 2025 `initialize` handshake. */

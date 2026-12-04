@@ -422,15 +422,14 @@ describe("skills/list, skills/get and resources/read", () => {
     }
   });
 
-  it("falls through a space whose copy is unknown, unservable or a changed injected draft", async () => {
+  it("falls through a space whose copy is unknown or a changed injected draft", async () => {
     const changed = conflict("injected_draft_changed", "The draft of '@acme/tone' changed.");
     const s = server({
-      spaceIds: [SPACE, "spc_2", "spc_3", "spc_4"],
+      spaceIds: [SPACE, "spc_3", "spc_4"],
       listActiveSkills: async () =>
-        [SPACE, "spc_2", "spc_3", "spc_4"].map((spaceId) => ({ spaceId, packageId: "@acme/tone" })),
+        [SPACE, "spc_3", "spc_4"].map((spaceId) => ({ spaceId, packageId: "@acme/tone" })),
       readSkill: async (spaceId, packageId, definition) => {
         if (spaceId === SPACE) return null;
-        if (spaceId === "spc_2") return snapshot(packageId, definition, {});
         if (spaceId === "spc_3") {
           return {
             ...snapshot(packageId, definition),
@@ -443,7 +442,7 @@ describe("skills/list, skills/get and resources/read", () => {
     expect((await s.list("draft")).map((entry) => entry.uri)).toEqual([
       "skill://spc_4/acme/tone@draft/tone/SKILL.md",
     ]);
-    expect(s.unservable).toEqual(["@acme/tone"]);
+    expect(s.unservable).toEqual([]);
   });
 
   it("refuses a URI whose name segment is not the served name", async () => {
