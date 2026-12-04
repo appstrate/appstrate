@@ -359,11 +359,18 @@ describeRequiresDocker("waitForExit", () => {
       const id = await createRawContainer(["sleep", "60"]);
       await startContainer(id);
 
-      const exit = waitForExit(id);
+      // Settle the rejection into a value right away: the poll may see
+      // "removing"/"dead" and reject while removeContainer is still in flight.
+      // (Bun's `expect(pending).rejects` blocks until the promise settles, so
+      // it cannot be attached before the removal.)
+      const exit = waitForExit(id).then(
+        () => null,
+        (err: unknown) => err,
+      );
       await removeContainer(id);
       untrackContainer(id);
 
-      await expect(exit).rejects.toThrow(DockerContainerDisappearedError);
+      expect(await exit).toBeInstanceOf(DockerContainerDisappearedError);
     },
     TIMEOUT,
   );

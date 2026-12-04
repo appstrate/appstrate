@@ -377,6 +377,116 @@ describe("createMcpHttpClient — inconclusive probes and the era cache", () => 
       await client.close();
     }
   });
+
+  it("era: modern connects with server/discover alone", async () => {
+    const { fetch, seen } = recorded(modernMcpHandler({ tools: [echo] }));
+    const client = await createMcpHttpClient(freshUrl(), { fetch, era: "modern" });
+    try {
+      expect(client.getProtocol()).toEqual({ era: "modern", version: MODERN_PROTOCOL_VERSION });
+      expect(methods(seen)).toEqual(["server/discover"]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("era: modern fails on a 5xx probe as that 5xx, never sends initialize", async () => {
+    const { fetch, seen } = recorded(async () => new Response("down", { status: 503 }));
+    const caught = await createMcpHttpClient(freshUrl(), { fetch, era: "modern" }).catch(
+      (err: unknown) => err,
+    );
+    expect(httpStatusOf(caught)).toBe(503);
+    expect((caught as Error).message).not.toContain("inconclusive");
+    expect(methods(seen)).toEqual(["server/discover"]);
+  });
+
+  it("era: modern fails on a 401 probe as an auth refusal, never sends initialize", async () => {
+    const { fetch, seen } = recorded(
+      async () => new Response("no", { status: 401, headers: { "WWW-Authenticate": "Bearer" } }),
+    );
+    const caught = await createMcpHttpClient(freshUrl(), { fetch, era: "modern" }).catch(
+      (err: unknown) => err,
+    );
+    expect(httpStatusOf(caught)).toBe(401);
+    expect(methods(seen)).toEqual(["server/discover"]);
+  });
+
+  it("era: modern rethrows a fault of the injected fetch as itself, never sends initialize", async () => {
+    const fault = new Error("injected fetch fault");
+    const posted: (string | undefined)[] = [];
+    const fetch = handlerFetch(async (request) => {
+      if (request.method === "POST") {
+        posted.push((JSON.parse(await request.text()) as { method?: string }).method);
+      }
+      throw fault;
+    });
+    const caught = await createMcpHttpClient(freshUrl(), { fetch, era: "modern" }).catch(
+      (err: unknown) => err,
+    );
+    expect(caught).toBe(fault);
+    expect(posted).toEqual(["server/discover"]);
+  });
+
+  it("era: modern retries a 5xx probe like any transient connect failure", async () => {
+    let failing = true;
+    const modern = modernMcpHandler({ tools: [echo] });
+    const { fetch, seen } = recorded((request) =>
+      failing ? Promise.resolve(new Response("down", { status: 503 })) : modern(request),
+    );
+    const client = await createMcpHttpClient(freshUrl(), {
+      fetch,
+      era: "modern",
+      retry: {
+        deadlineMs: 5_000,
+        baseMs: 1,
+        capMs: 2,
+        onRetry: () => {
+          failing = false;
+        },
+      },
+    });
+    try {
+      expect(client.getProtocol()?.era).toBe("modern");
+      expect(methods(seen)).toEqual(["server/discover", "server/discover"]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("era: modern fails on a legacy-only server, never sends initialize nor remembers it", async () => {
+    const url = freshUrl();
+    const { fetch, seen } = recorded(legacyMcpHandler({ tools: [echo] }));
+    const caught = await createMcpHttpClient(url, { fetch, era: "modern" }).catch(
+      (err: unknown) => err,
+    );
+    expect(caught).toBeInstanceOf(SdkError);
+    expect((caught as SdkError).code).toBe(SdkErrorCode.EraNegotiationFailed);
+    expect(methods(seen)).toEqual(["server/discover"]);
+    // No verdict was written: the next negotiated connect still probes.
+    seen.length = 0;
+    await (await createMcpHttpClient(url, { fetch })).close();
+    expect(methods(seen).slice(0, 2)).toEqual(["server/discover", "initialize"]);
+  });
+
+  it("era: modern ignores a remembered legacy verdict and leaves it in place", async () => {
+    const url = freshUrl();
+    let handler: McpHandler = legacyMcpHandler({ tools: [echo] });
+    const { fetch, seen } = recorded((request) => handler(request));
+    await (await createMcpHttpClient(url, { fetch })).close();
+    // The server now answers both eras: only the pinned connect sees it modern.
+    handler = modernMcpHandler({ tools: [echo], legacy: legacyMcpHandler({ tools: [echo] }) });
+    seen.length = 0;
+    const client = await createMcpHttpClient(url, { fetch, era: "modern" });
+    try {
+      expect(client.getProtocol()?.era).toBe("modern");
+      expect(methods(seen)).toEqual(["server/discover"]);
+    } finally {
+      await client.close();
+    }
+    seen.length = 0;
+    await (await createMcpHttpClient(url, { fetch })).close();
+    expect(methods(seen)[0]).toBe("initialize");
+    expect(methods(seen)).not.toContain("server/discover");
+  });
 });
 
 describe("createMcpHttpClient — legacy server shapes", () => {

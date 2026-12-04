@@ -386,7 +386,6 @@ export function createChatRouter(deps: ChatPlatformDeps) {
         spaces,
         restricted: spaceId !== undefined,
       }),
-      spaces.map((space) => space.id),
       {
         readsSkills: permissions.has("skills:read"),
         drafts: turnUsesDrafts(permissions),

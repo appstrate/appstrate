@@ -308,17 +308,14 @@ type BuildPlatformMcpToolsOptions = {
   /** Turn deadline + step counter — bounds run_and_wait and feeds the budget note. */
   turnBudget: PiTurnBudget;
   /**
-   * Transport for every platform hop the tool layer makes. Production passes the
-   * platform's in-process dispatch, so the MCP connect (the client negotiates the era like any
-   * other; the platform endpoint answers 2026-07-28: `server/discover`, then `tools/list`)
-   * AND each `run_and_wait`'s launch
-   * POST + poll loop re-enter the Hono app directly instead of opening real
-   * loopback TCP connections to this same process. `run_and_wait` is the heavier
-   * half by far — a turn's connect is `server/discover` plus, on an uncached surface,
-   * `tools/list` (an inconclusive probe adds the legacy `initialize` handshake), a single run is one
-   * launch plus a poll per ~55 s of wait. Auth and RBAC still run on every hop —
-   * `dispatch` goes through the full pipeline — so this trades sockets for
-   * latency, not safety.
+   * Transport for every platform hop the tool layer makes. Production passes the platform's
+   * in-process dispatch, so the MCP connect (pinned to 2026-07-28: `server/discover`, then
+   * `tools/list`) AND each `run_and_wait`'s launch POST + poll loop re-enter the Hono app
+   * directly instead of opening real loopback TCP connections to this same process.
+   * `run_and_wait` is the heavier half by far — a turn's connect is `server/discover` plus, on
+   * an uncached surface, `tools/list`, a single run is one launch plus a poll per ~55 s of
+   * wait. Auth and RBAC still run on every hop — `dispatch` goes through the full pipeline —
+   * so this trades sockets for latency, not safety.
    *
    * Omitted (tests, and any caller without a dispatcher) → global `fetch`.
    */
@@ -363,7 +360,11 @@ export function withTurnBudgetNote(result: PiToolResult, budget: PiTurnBudget): 
   };
 }
 
-/** A connected client of the platform MCP server at `opts.url`, authenticated by `opts.headers`. */
+/**
+ * A connected client of the platform MCP server at `opts.url`, authenticated by `opts.headers`.
+ * Pinned modern: the endpoint speaks 2026-07-28, so a failed probe surfaces as itself, never
+ * hidden by a legacy fallback.
+ */
 export function connectPlatformMcp(opts: {
   url: string;
   headers: Record<string, string>;
@@ -373,6 +374,7 @@ export function connectPlatformMcp(opts: {
 }): Promise<AppstrateMcpClient> {
   return createMcpHttpClient(opts.url, {
     clientInfo: { name: "appstrate-chat-pi", version: "1.0" },
+    era: "modern",
     extraHeaders: opts.headers,
     ...(opts.signal ? { signal: opts.signal } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
