@@ -4,6 +4,7 @@ import type { ComponentProps } from "react";
 import { describe, it, expect } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { installFakeStorage } from "../../test/fake-storage.ts";
+import type { LibraryPackageItem } from "../../hooks/use-library.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
@@ -27,15 +28,49 @@ const AVAILABILITY = {
   active_by_default: false,
 } as const;
 
+/** The package's organization library entry, which the card's audience row reads. */
+function libraryEntry(overrides: Partial<LibraryPackageItem> = {}): LibraryPackageItem {
+  return {
+    id: "@acme/rapprochement",
+    type: "skill",
+    source: "local",
+    name: "Rapprochement",
+    description: "",
+    home_space_id: "spc_a",
+    home_writable: false,
+    home_deletable: false,
+    home_shareable: false,
+    org_offer: null,
+    org_offerable: false,
+    active_by_default: false,
+    activation: [],
+    placements: [{ space_id: "spc_a", via: "home", state: "inactive", shared_by: null }],
+    ...overrides,
+  };
+}
+
 function render(
   props: Partial<ComponentProps<typeof PackageOverview>> = {},
-  { overview = false }: { overview?: boolean } = {},
+  {
+    overview = false,
+    entry = libraryEntry(),
+  }: { overview?: boolean; entry?: LibraryPackageItem } = {},
 ) {
+  const queryClient = memberSpaceClient([
+    testSpace("spc_a", ["skills:read", "spaces:read"], "Studio"),
+    testSpace("spc_b", ["skills:read", "spaces:read"], "Coffre"),
+  ]);
+  queryClient.setQueryData(
+    ["get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } }],
+    {
+      spaces: [],
+      packages: { agent: [], skill: [entry], integration: [] },
+    },
+  );
   return renderInSpace(
     <PackageOverview
       packageId="@acme/rapprochement"
       type="skill"
-      name="Rapprochement"
       availability={AVAILABILITY}
       content="Vérifiez les pièces sources."
       historical={false}
@@ -46,10 +81,7 @@ function render(
     />,
     {
       overview,
-      queryClient: memberSpaceClient([
-        testSpace("spc_a", ["skills:read", "spaces:read"], "Studio"),
-        testSpace("spc_b", ["skills:read", "spaces:read"], "Coffre"),
-      ]),
+      queryClient,
       initialEntries: ["/skills/@acme/rapprochement"],
     },
   );
@@ -108,7 +140,7 @@ describe("package overview", () => {
       expect(render({ availability: undefined })).not.toContain(t("packages.availability.title"));
     });
     it("says a package the deployment activates everywhere takes no offer", () => {
-      const html = render({ availability: { ...AVAILABILITY, active_by_default: true } });
+      const html = render({}, { entry: libraryEntry({ active_by_default: true }) });
       expect(html).toContain(t("catalogue.orgOffer.defaultActive"));
       expect(html).not.toContain(t("audience.label"));
     });
@@ -120,7 +152,7 @@ describe("package overview", () => {
     });
     it("draws the offer row only when the offer stands or the reader may change it", () => {
       expect(render()).not.toContain(t("audience.label"));
-      const html = render({ availability: { ...AVAILABILITY, org_offerable: true } });
+      const html = render({}, { entry: libraryEntry({ org_offerable: true }) });
       expect(html).toContain(t("audience.label"));
     });
   });

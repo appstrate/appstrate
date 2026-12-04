@@ -291,7 +291,8 @@ export function usePackageActivation(
       ? { id: subject.id, name: subject.name }
       : null;
   return {
-    mayActivate: !!gate?.allowed,
+    /** Off here, and the reader may switch it on. */
+    mayActivate: !activeHere && !!gate?.allowed,
     /**
      * Set when this activation asks « Qui peut utiliser » first (`audienceAsked`): the package
      * the dialog names (`usePackageActivationFlow` opens it).
@@ -346,14 +347,17 @@ export async function setOrgOffer(packageId: string, mode: OrgOfferMode | null) 
   return data?.warnings ?? [];
 }
 
-/** The offer changes where the package runs in every space without a row of its own: both libraries and every package cache refresh. */
-export function useSetOrgOffer({ errorHandledByCaller }: { errorHandledByCaller?: true } = {}) {
+/**
+ * The offer changes where the package runs in every space without a row of its own: both libraries
+ * and every package cache refresh. Its one caller, « Qui peut utiliser », shows a refusal itself.
+ */
+export function useSetOrgOffer() {
   const invalidate = useInvalidatePackageActivation();
   return useMutation({
     mutationFn: ({ packageId, mode }: { packageId: string; mode: OrgOfferMode | null }) =>
       setOrgOffer(packageId, mode),
     onSettled: invalidate,
-    meta: errorHandledByCaller ? { errorHandledByCaller } : undefined,
+    meta: { errorHandledByCaller: true },
   });
 }
 

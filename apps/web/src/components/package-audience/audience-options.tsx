@@ -7,37 +7,10 @@
 
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { Building2, LayoutGrid, ShieldCheck, type LucideIcon } from "lucide-react";
 import { FieldLegend, FieldSet } from "@appstrate/ui/components/field";
 import { RadioGroup } from "@appstrate/ui/components/radio-group";
 import { ChoiceTile } from "../app-ui/choice-tile";
-import type { OfferChoice } from "../../lib/org-offer-change";
-
-const OPTIONS = [
-  {
-    value: "none",
-    icon: LayoutGrid,
-    label: "audience.none.label",
-    description: "audience.none.description",
-  },
-  {
-    value: "on_for_admins",
-    icon: ShieldCheck,
-    label: "audience.admins.label",
-    description: "audience.admins.description",
-  },
-  {
-    value: "on_by_default",
-    icon: Building2,
-    label: "audience.organization.label",
-    description: "audience.organization.description",
-  },
-] as const satisfies readonly {
-  value: OfferChoice;
-  icon: LucideIcon;
-  label: string;
-  description: string;
-}[];
+import { AUDIENCE, OFFER_CHOICES, type OfferChoice } from "../../lib/org-offer-change";
 
 export function AudienceOptions({
   value,
@@ -57,7 +30,7 @@ export function AudienceOptions({
     <FieldSet className="@container gap-3" disabled={disabled}>
       {/* The dialog's title already says it: the legend stays for assistive technology only. */}
       <FieldLegend variant="label" className="sr-only">
-        {t("audience.legend")}
+        {t("audience.label")}
       </FieldLegend>
       <RadioGroup
         value={value}
@@ -65,7 +38,8 @@ export function AudienceOptions({
         onValueChange={(next) => onValueChange(next as OfferChoice)}
         className="grid-cols-1 gap-2 @2xl:grid-cols-3"
       >
-        {OPTIONS.map(({ value: choice, icon, label, description }) => {
+        {OFFER_CHOICES.map((choice) => {
+          const { icon, label, description } = AUDIENCE[choice];
           const reason = unavailable?.[choice];
           return (
             <ChoiceTile

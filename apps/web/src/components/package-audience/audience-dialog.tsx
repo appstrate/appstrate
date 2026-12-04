@@ -8,12 +8,12 @@
  * space will run once the chosen audience is saved; a tick changes one space through the verb
  * `spaceVerb` picks (activate, place for its members, switch off, take away).
  *
- * Saving confirms the removals first, then writes the audience, then each ticked space, one call
- * at a time. It is not atomic: a refusal stays in the dialog with what succeeded already saved,
- * and saving again sends only what is left, since the list is derived from fresh data. A package
- * with no published version is refused outside its home: publishing replays the save. Narrowing
- * warns before the write; an agent whose integrations reach fewer spaces is followed by « Offrir
- * aussi ».
+ * « Retirer » asks its confirmation at once and marks the placement for removal. Saving writes the
+ * audience, then each changed space, one call at a time. It is not atomic: a refusal stays in the
+ * dialog with what succeeded already saved, and saving again refetches the library and sends only
+ * what is left. A package with no published version is refused outside its home: publishing
+ * replays the save. Narrowing warns before the write; an agent whose integrations reach fewer
+ * spaces is followed by « Offrir aussi ».
  */
 
 import { useState } from "react";
@@ -24,10 +24,10 @@ import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { ApiError } from "../../api/errors";
+import { ConfirmModal } from "../confirm-modal";
 import { FormModal } from "../form-modal";
 import { TextSkeleton } from "../loading-skeletons";
 import { OrgOfferClosureDialog } from "../org-offer-closure-dialog";
-import { RemoveFromSpaceConfirm, type RemovalTarget } from "../remove-from-space-confirm";
 import {
   libraryRow,
   useCatalogueLibrary,
@@ -54,6 +54,7 @@ import { isSpaceEnterable } from "../../lib/space-lists";
 import {
   audienceSpaceChanges,
   audienceSpaceRows,
+  offerOnly,
   type AudienceSpace,
 } from "../../lib/audience-spaces";
 import { initialAudience, offerChangeNarrows, type OfferChoice } from "../../lib/org-offer-change";
@@ -67,7 +68,7 @@ export const SHARE_PARAM = "share";
 
 export interface PackageAudienceDialogProps {
   item: { id: string; name: string };
-  /** Set when « Activer » opened it: the working space is ticked, and `onActivated` runs once it runs the package. */
+  /** Set when « Activer » opened it: the working space is ticked, and `onActivated` runs once a save leaves it running the package. */
   activation?: { spaceId: string; onActivated?: () => void };
   /**
    * Asked before a ticked space is switched on: `true` when the caller took that activation over
@@ -91,8 +92,10 @@ export function PackageAudienceDialog({
   const library = useCatalogueLibrary();
   const listing = useSpaces();
   const hereSpaceId = useHereSpaceId();
+  // Listed first and marked « ici »: the space an activation opened the dialog for, else the working one.
+  const workingSpaceId = activation?.spaceId ?? hereSpaceId;
   const { switchSpace } = useSpaceSwitcher();
-  const setOffer = useSetOrgOffer({ errorHandledByCaller: true });
+  const setOffer = useSetOrgOffer();
   const setActive = useSetPackageActive({ errorHandledByCaller: true });
   const share = useSharePackage();
   const removal = useRemovePackageFromSpace({ errorHandledByCaller: true });
@@ -113,16 +116,15 @@ export function PackageAudienceDialog({
   const [overrides, setOverrides] = useState<Record<string, boolean>>(() =>
     activation ? { [activation.spaceId]: true } : {},
   );
-  /** The placements left off that the reader marked « Retirer ». */
+  /** The placements left off that the reader marked « Retirer », once confirmed. */
   const [removals, setRemovals] = useState<ReadonlySet<string>>(() => new Set());
+  /** The space whose « Retirer » awaits its confirmation. */
+  const [confirming, setConfirming] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [needsVersion, setNeedsVersion] = useState(false);
-  /** The removal awaiting its confirmation, and the answer the save waits on. */
-  const [asking, setAsking] = useState<{
-    removal: RemovalTarget;
-    answer: (confirmed: boolean) => void;
-  } | null>(null);
+  /** A save failed part-way: the cache may still hold what it changed, so the next one refetches. */
+  const [retrying, setRetrying] = useState(false);
   const [closure, setClosure] = useState<{ mode: OrgOfferMode; warnings: OfferWarning[] } | null>(
     null,
   );
@@ -142,6 +144,8 @@ export function PackageAudienceDialog({
       return {
         id: space.id,
         name: listed ? spaceLabel(listed, t) : space.name,
+        icon: listed?.icon ?? null,
+        color: listed?.color ?? null,
         personal: !!listed && isOwnPersonalSpace(listed),
         member: !!listed && isSpaceEnterable(listed),
       };
@@ -149,67 +153,27 @@ export function PackageAudienceDialog({
     const current: OfferChoice = row?.org_offer ?? "none";
     const working = activation && spaces.find((space) => space.id === activation.spaceId);
     // The working space takes the package only through an offer: « Les espaces choisis » cannot serve it.
-    const offerOnly = !!working?.personal && row?.home_space_id !== working.id;
-    const chosen = choice ?? initialAudience(current, activation && { offerOnly });
+    const workingOfferOnly = !!row && !!working && offerOnly(row, working);
+    const chosen =
+      choice ?? initialAudience(current, activation && { offerOnly: workingOfferOnly });
     const rows = row
-      ? audienceSpaceRows(
-          row,
-          spaces,
-          chosen,
-          overrides,
-          removals,
-          activation?.spaceId ?? hereSpaceId,
-        )
+      ? audienceSpaceRows(row, spaces, chosen, overrides, removals, workingSpaceId)
       : [];
-    return { row, current, chosen, offerOnly, rows, changes: audienceSpaceChanges(rows) };
+    return { row, current, chosen, workingOfferOnly, rows, changes: audienceSpaceChanges(rows) };
   };
-  const { row, current, chosen, offerOnly, rows, changes } = planOf(library.data);
+  const { row, current, chosen, workingOfferOnly, rows, changes } = planOf(library.data);
   const audienceChanged = chosen !== current;
+  const confirmingLabel = rows.find((entry) => entry.id === confirming)?.name ?? "";
   // A package the deployment activates everywhere takes no offer: only its spaces are edited.
   const audienceShown = !(row?.active_by_default && !row.org_offer);
   const loading = library.isLoading || listing.isLoading;
 
-  const confirmRemoval = (target: RemovalTarget) =>
-    new Promise<boolean>((resolve) =>
-      setAsking({
-        removal: target,
-        answer: (confirmed) => {
-          setAsking(null);
-          resolve(confirmed);
-        },
-      }),
-    );
-
-  const submit = async (data: LibraryResponse | undefined) => {
-    const plan = planOf(data);
+  const submit = async (plan: ReturnType<typeof planOf>) => {
     const pkg = plan.row;
     if (!pkg) return;
     setError(null);
     setNeedsVersion(false);
-    const spaceName = (spaceId: string) =>
-      plan.rows.find((entry) => entry.id === spaceId)?.name ?? spaceId;
-    // A removal takes the space's settings and schedules: each is confirmed before anything is written.
-    for (const change of plan.changes) {
-      if (change.verb !== "remove") continue;
-      const confirmed = await confirmRemoval({
-        packageId: pkg.id,
-        name,
-        target: change.spaceId,
-        targetLabel: spaceName(change.spaceId),
-      });
-      if (!confirmed) return;
-    }
     setPending(true);
-    const working = plan.rows.find((entry) => entry.id === activation?.spaceId);
-    // Already running there (a retry after a partial save): `onActivated` has run.
-    let notified = pkg.placements.some(
-      (placement) => placement.space_id === working?.id && placement.state === "active",
-    );
-    const notifyActivated = () => {
-      if (notified || !working?.active) return;
-      notified = true;
-      activation?.onActivated?.();
-    };
     try {
       const changed = plan.chosen !== plan.current;
       const warnings = changed
@@ -218,7 +182,6 @@ export function PackageAudienceDialog({
             mode: plan.chosen === "none" ? null : plan.chosen,
           })
         : [];
-      if (!plan.changes.some((change) => change.spaceId === working?.id)) notifyActivated();
       for (const { spaceId, verb } of plan.changes) {
         if (verb === "activate" && beforeActivate && (await beforeActivate(spaceId))) {
           setOverrides((prev) => {
@@ -238,12 +201,15 @@ export function PackageAudienceDialog({
         } else {
           await removal.removeAsync({ packageId: pkg.id, target: spaceId });
         }
-        if (spaceId === working?.id) notifyActivated();
+      }
+      if (plan.rows.find((entry) => entry.id === activation?.spaceId)?.active) {
+        activation?.onActivated?.();
       }
       if (changed && plan.chosen !== "none" && warnings.length > 0) {
         setClosure({ mode: plan.chosen, warnings });
       } else onClose();
     } catch (err) {
+      setRetrying(true);
       // Outside its home a package runs its latest published version: none yet is a step to offer.
       if (err instanceof ApiError && err.code === "package_has_no_version") setNeedsVersion(true);
       else setError(err);
@@ -252,13 +218,16 @@ export function PackageAudienceDialog({
     }
   };
 
+  /** Saves from the library as cached, or refetched first after a failed save (`retrying`). */
+  const save = async (refetch: boolean) =>
+    submit(planOf(refetch ? (await library.refetch()).data : library.data));
+
   /** Publish the draft, then replay the save; the server never publishes on its own (freezing a working copy is the author's call). */
   const publishAndRetry = async () => {
     try {
       const created = await publish.mutateAsync({});
       toast.success(t("audience.published", { version: created.version }));
-      const { data } = await library.refetch();
-      await submit(data);
+      await save(true);
     } catch (err) {
       setError(err);
     }
@@ -288,7 +257,7 @@ export function PackageAudienceDialog({
         className="sm:max-w-3xl"
         onSubmit={(event) => {
           event.preventDefault();
-          void submit(library.data);
+          void save(retrying);
         }}
         error={error ? errorMessage(error) : null}
         isPending={pending || publish.isPending}
@@ -314,7 +283,9 @@ export function PackageAudienceDialog({
                   setChoice(next);
                 }}
                 disabled={pending || !row.org_offerable}
-                unavailable={offerOnly ? { none: t("audience.none.unavailable") } : undefined}
+                unavailable={
+                  workingOfferOnly ? { none: t("audience.none.unavailable") } : undefined
+                }
               />
             )}
             {offerChangeNarrows(current, chosen) && (
@@ -329,7 +300,7 @@ export function PackageAudienceDialog({
             <AudienceSpaceList
               packageName={name}
               rows={rows}
-              hereSpaceId={activation?.spaceId ?? hereSpaceId}
+              hereSpaceId={workingSpaceId}
               disabled={pending}
               hint={declared.length > 0 ? missingIn : undefined}
               onToggle={(spaceId, active) => {
@@ -338,12 +309,8 @@ export function PackageAudienceDialog({
               }}
               onMarkRemoval={(spaceId, marked) => {
                 setError(null);
-                setRemovals((prev) => {
-                  const next = new Set(prev);
-                  if (marked) next.add(spaceId);
-                  else next.delete(spaceId);
-                  return next;
-                });
+                if (marked) setConfirming(spaceId);
+                else setRemovals((prev) => new Set([...prev].filter((id) => id !== spaceId)));
               }}
             />
             {needsVersion && (
@@ -383,10 +350,17 @@ export function PackageAudienceDialog({
           </>
         )}
       </FormModal>
-      <RemoveFromSpaceConfirm
-        removal={asking?.removal ?? null}
-        onClose={() => asking?.answer(false)}
-        onConfirm={() => asking?.answer(true)}
+      {/* A removal takes the space's settings and schedules: confirmed before it is marked. */}
+      <ConfirmModal
+        open={confirming !== null}
+        onClose={() => setConfirming(null)}
+        title={t("catalogue.revokeTitle", { space: confirmingLabel })}
+        description={t("catalogue.revokeConfirm", { name, space: confirmingLabel })}
+        confirmLabel={t("catalogue.revokeAction")}
+        onConfirm={() => {
+          if (confirming) setRemovals((prev) => new Set(prev).add(confirming));
+          setConfirming(null);
+        }}
       />
     </>
   );

@@ -12,6 +12,7 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { CheckboxField } from "../app-ui/checkbox-field";
+import { SpaceName } from "../space-name";
 import { ACTIVATION_REFUSAL_KEY } from "../../lib/catalogue-gates";
 import type { AudienceSpaceRow } from "../../lib/audience-spaces";
 
@@ -80,14 +81,13 @@ export function AudienceSpaceList({
               aria-label={t("catalogue.spaceSwitch", { package: packageName, space: row.name })}
               data-testid={`audience-space-${row.id}`}
               label={
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate">{row.name}</span>
+                <SpaceName space={row} size="md">
                   {row.id === hereSpaceId && (
                     <span className="bg-primary/15 text-primary rounded px-1 text-[10px] leading-4 font-medium">
                       {t("catalogue.here")}
                     </span>
                   )}
-                </span>
+                </SpaceName>
               }
               description={
                 <>

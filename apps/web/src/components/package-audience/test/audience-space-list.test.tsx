@@ -23,6 +23,8 @@ function space(id: string, overrides: Partial<AudienceSpaceRow> = {}): AudienceS
   return {
     id,
     name: id,
+    icon: null,
+    color: null,
     personal: false,
     member: true,
     projected: false,

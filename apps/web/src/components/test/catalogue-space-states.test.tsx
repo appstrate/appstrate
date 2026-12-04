@@ -16,7 +16,6 @@ import type { DataColumn } from "../data-table.tsx";
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { useCatalogueSpaceColumns } = await import("../catalogue-columns.tsx");
-const { CataloguePreview } = await import("../catalogue-preview.tsx");
 const { AudienceSpaceList } = await import("../package-audience/audience-space-list.tsx");
 const { audienceSpaceRows } = await import("../../lib/audience-spaces.ts");
 const { cataloguePlacement } = await import("../../lib/catalogue-placement.ts");
@@ -100,24 +99,19 @@ describe("a package's cell in each space", () => {
   });
 });
 
-describe("the sheet and its audience dialog", () => {
-  const sheet = render(
-    <CataloguePreview
-      item={PACKAGE}
-      type="skill"
-      icon={null}
-      spaces={SPACES}
-      placement={PLACEMENT}
-      integrations={[]}
-      agents={[]}
-    />,
-  );
+describe("the audience dialog", () => {
   const dialogSpaces = render(
     <AudienceSpaceList
       packageName="Notes"
       rows={audienceSpaceRows(
         PACKAGE,
-        SPACES.map((space) => ({ ...space, personal: false, member: true })),
+        SPACES.map((space) => ({
+          ...space,
+          icon: null,
+          color: null,
+          personal: false,
+          member: true,
+        })),
         "none",
         {},
         new Set(),
@@ -132,9 +126,5 @@ describe("the sheet and its audience dialog", () => {
     const inactive = settingsFr["catalogue.filter.inactive"];
     const by = settingsFr["catalogue.sheet.sharedBy"].replace("{{name}}", "Bob Martin");
     expect(dialogSpaces).toContain(`${inactive} · ${by}`);
-  });
-
-  it("no longer announces a pending offer", () => {
-    expect(sheet).not.toContain("a partagé cet élément");
   });
 });

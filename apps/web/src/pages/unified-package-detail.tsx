@@ -476,7 +476,6 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
                 <PackageOverview
                   packageId={packageId}
                   type={type}
-                  name={displayName}
                   availability={pkgDetail.availability}
                   catalogueVersion={catalogueVersion}
                   content={isHistoricalVersion ? versionDetail?.content : pkgDetail.content}

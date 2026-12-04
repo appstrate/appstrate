@@ -106,9 +106,11 @@ export function deedEntry(
 }
 
 /**
- * A package's placement deeds, the one way « Activer », « Désactiver » and « Retirer de » act
- * (`usePackageActivationInSpaces` + {@link deedInSpaces}): with a space selected, in it; in
- * « Tous les espaces », in the spaces the organization library lets the reader act in.
+ * A package's placement deeds, the one way « Désactiver » and « Retirer de » act, and « Activer »
+ * in « Tous les espaces » (`usePackageActivationInSpaces` + {@link deedInSpaces}): with a space
+ * selected, in it; in the mode, in the spaces the organization library lets the reader act in.
+ * With a space selected, « Activer » goes through `usePackageActivationFlow`, which may ask the
+ * package's audience first.
  * `activate` switches the package on at once; `deactivate` and `remove` hand their space to the
  * caller's confirmation (`onDeactivate`, `onRemove`), and are not offered without one. `pending`
  * while a switch is in flight; `setActive` performs one, for that confirmation.

@@ -5,7 +5,7 @@
 // Pure: the dialog renders through a portal.
 
 import type { LibraryPackageItem } from "../hooks/use-library";
-import { activationGate, catalogueDeeds, type ActivationRefusal } from "./catalogue-gates";
+import { activationGate, mayRemoveFromSpace, type ActivationRefusal } from "./catalogue-gates";
 import type { OfferChoice } from "./org-offer-change";
 
 type AudienceRow = Pick<
@@ -14,12 +14,15 @@ type AudienceRow = Pick<
 >;
 
 /**
- * A listed space: `personal` is the reader's own, the only personal space the library lists;
- * `member` the reader belongs to it (a share destination must be one).
+ * A listed space: `name` in the reader's words, `icon` and `color` its tile's; `personal` is the
+ * reader's own, the only personal space the library lists; `member` the reader belongs to it (a
+ * share destination must be one).
  */
 export interface AudienceSpace {
   id: string;
   name: string;
+  icon: string | null;
+  color: string | null;
   personal: boolean;
   member: boolean;
 }
@@ -41,7 +44,10 @@ export function offerReaches(mode: OfferChoice, personal: boolean): boolean {
 }
 
 /** A personal space runs a package homed elsewhere only through an offer. */
-function offerOnly(row: Pick<AudienceRow, "home_space_id">, space: AudienceSpace): boolean {
+export function offerOnly(
+  row: Pick<AudienceRow, "home_space_id">,
+  space: Pick<AudienceSpace, "id" | "personal">,
+): boolean {
   return space.personal && row.home_space_id !== space.id;
 }
 
@@ -81,11 +87,15 @@ function shareDestination(row: AudienceRow, space: AudienceSpace): boolean {
   );
 }
 
-/** Whether the reader may take the placement away: no offer reaching the space would keep it there. */
+/**
+ * Whether the reader may take the placement away: no offer reaching the space would keep it there,
+ * and it is a share the sharer may withdraw, or one the space may remove (`mayRemoveFromSpace`).
+ */
 function removable(row: AudienceRow, space: AudienceSpace, next: OfferChoice): boolean {
-  return (
-    !offerReaches(next, space.personal) && catalogueDeeds(row, null).revokeFrom.includes(space.id)
-  );
+  if (offerReaches(next, space.personal)) return false;
+  return row.home_shareable
+    ? placementOf(row, space.id)?.via === "shared"
+    : mayRemoveFromSpace(row, space.id);
 }
 
 /**
