@@ -127,15 +127,14 @@ export const spacePackages = pgTable(
 );
 
 /**
- * A package OFFERED to its organization: placed in every space of the org,
- * personal spaces included, wherever a space holds no row of its own. `mode`
- * says what that placement is: `on_by_default` is ACTIVE there, `available` is
- * placed but off until the space switches it on (a `space_packages` row always
- * wins, `enabled = false` being the sticky opt-out). Presence of the row =
- * offered.
+ * A package OFFERED to its organization: placed and ACTIVE in every space the offer reaches,
+ * wherever that space holds no row of its own (a `space_packages` row always wins,
+ * `enabled = false` being the sticky opt-out). `mode` names the spaces reached: `on_by_default`
+ * every space of the org, personal spaces included; `on_for_admins` the personal spaces of the
+ * org's owners and admins. Presence of the row = offered.
  * `offered_by` is the admin who offered it (`NULL` once they are gone).
  * Written only by `services/package-org-offers.ts`; read through
- * `offeredToSpaceOrgSql` (`services/package-placement.ts`).
+ * `offerReachesSpaceSql` (`services/package-placement.ts`).
  */
 export const orgPackageOffers = pgTable(
   "org_package_offers",
