@@ -23,13 +23,13 @@ import { describeKnownModel, lookupCatalogModel } from "../../src/services/model
 import { seedTestModelProviders } from "../helpers/model-providers.ts";
 
 /**
- * Together AI serves `thinkingmachines/Inkling` under another response cap than
- * the first Pi record of it (Pi 1.6.0: Together's is 131072, the other record
- * declares none). OpenCode Go no longer discriminates: since Pi 1.6.0 every id
- * it shares carries the same cap in both records.
+ * Together AI serves `deepseek-ai/DeepSeek-V4.1-Flash` under another response
+ * cap than the first Pi record of it (Pi 1.7.0: Together's is 384000, the other
+ * record's 262144). The first test asserts the two differ, so a Pi bump that
+ * levels them fails there instead of passing blind.
  */
 const PROVIDER = "together-ai";
-const SHARED_ID = "thinkingmachines/Inkling";
+const SHARED_ID = "deepseek-ai/DeepSeek-V4.1-Flash";
 /** Deliberately never registered — exercises the cross-provider fallback. */
 const UNKNOWN_PROVIDER = "test-describe-unregistered";
 

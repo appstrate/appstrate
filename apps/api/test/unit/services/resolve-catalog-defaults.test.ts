@@ -50,7 +50,7 @@ describe("resolveCatalogDefaults", () => {
   });
 
   it("carries no cost for a model the catalog leaves unpriced", () => {
-    const out = resolveCatalogDefaults("mistral", "labs-devstral-small-2512");
+    const out = resolveCatalogDefaults("zai", "glm-5.3-highspeed");
     expect(out.contextWindow).toBeGreaterThan(0);
     expect(out).not.toHaveProperty("cost");
   });
