@@ -2,6 +2,7 @@
 
 import {
   defaultConnectionScopes,
+  expandScopesGranted,
   getApiCallConfigs,
   readDefaultTools,
   requiredScopesForAgent,
@@ -223,18 +224,35 @@ export function toggleSource(selection: ScopeSelection, source: ScopeSource): Sc
 export const toggleTool = (selection: ScopeSelection, tool: ToolOption) =>
   toggleSource(selection, toolSource(tool));
 
-/** The scopes a chosen source needs that are no longer ticked. */
-export function missingScopes(selection: ScopeSelection, sourceId: string): string[] {
+/** What the ticked scopes grant: them and every scope they imply, as the server judges coverage. */
+export function coveredScopes(
+  selection: ScopeSelection,
+  target: Pick<ScopeTarget, "manifest" | "authKey">,
+): ReadonlySet<string> {
+  return new Set(expandScopesGranted(tickedScopes(selection), target.manifest, target.authKey));
+}
+
+/** The scopes a chosen source needs that are no longer ticked, nor implied by a ticked one. */
+export function missingScopes(
+  selection: ScopeSelection,
+  covered: ReadonlySet<string>,
+  sourceId: string,
+): string[] {
   const source = selection.sources.find((s) => s.id === sourceId);
-  return source ? source.scopes.filter((s) => selection.dropped.includes(s)) : [];
+  return source
+    ? source.scopes.filter((s) => selection.dropped.includes(s) && !covered.has(s))
+    : [];
 }
 
 /** A tool the person did not choose that the ticked scopes make usable all the same. */
-export function isToolIncluded(selection: ScopeSelection, tool: ToolOption): boolean {
-  const ticked = tickedScopes(selection);
+export function isToolIncluded(
+  selection: ScopeSelection,
+  covered: ReadonlySet<string>,
+  tool: ToolOption,
+): boolean {
   return (
     !selection.sources.some((s) => s.id === toolSourceId(tool.name)) &&
-    tool.scopes.every((s) => ticked.includes(s))
+    tool.scopes.every((s) => covered.has(s))
   );
 }
 

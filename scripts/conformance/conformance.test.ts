@@ -70,6 +70,21 @@ describe("classify", () => {
     );
   });
 
+  it("maps a runtime-bound remote integration to integration-runtime, not mcp-remote", () => {
+    const remote = { kind: "remote", remote: { url: "https://platform.appstrate.invalid/mcp" } };
+    expect(
+      classify(
+        entry({
+          type: "integration",
+          manifest: { source: remote, _meta: { "dev.appstrate/platform": {} } },
+        }),
+      ),
+    ).toBe("integration-runtime");
+    expect(classify(entry({ type: "integration", manifest: { source: remote } }))).toBe(
+      "mcp-remote",
+    );
+  });
+
   it("maps source.kind none (and missing source) to integration-cred", () => {
     expect(classify(entry({ type: "integration", manifest: { source: { kind: "none" } } }))).toBe(
       "integration-cred",
