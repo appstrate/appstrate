@@ -443,7 +443,18 @@ export function runPiChat(input: PiChatInput): Response {
           SettingsManager,
         } = sdk;
 
-        const piModel = model;
+        // The session is rebuilt from the stored conversation, which holds no
+        // system message, so Pi diffs the prompt against an empty baseline. On a
+        // model that takes mid-conversation system messages, every turn after the
+        // first would then carry the WHOLE prompt as an "Updated system prompt
+        // section" message in the middle of the conversation (after the user's
+        // message on Anthropic), with no leading prompt, where the model may
+        // ignore it. Folding system messages into the leading prompt keeps the
+        // prompt in its place on every turn.
+        const piModel = {
+          ...model,
+          compat: { ...model.compat, supportsMidConvoSystemMessages: false },
+        };
         const sizing = derivePiCompactionSettings(piModel);
         contextMeasure = {
           sizing,
