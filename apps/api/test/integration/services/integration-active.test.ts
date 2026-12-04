@@ -101,8 +101,8 @@ describe("integration activation precedence", () => {
     expect(await isIntegrationActive(DCR_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
   });
 
-  it("an `available` offer places but does not activate", async () => {
-    await seedOrgOffer(ctx.orgId, SYSTEM_INTEGRATION, "available");
+  it("an `on_for_admins` offer does not reach a team space", async () => {
+    await seedOrgOffer(ctx.orgId, SYSTEM_INTEGRATION, "on_for_admins");
     expect(await isIntegrationActive(SYSTEM_INTEGRATION, ctx.defaultSpaceId)).toBe(false);
   });
 

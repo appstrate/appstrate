@@ -233,15 +233,8 @@ describe("0065 — OAuth client defaults become explicit", () => {
     expect((await choices()).get(`${spaceC}|solo`)).toBe(ids.unplaced!);
   });
 
-  it("an `available` offer places it without a row: the created row is off and offer-only", async () => {
-    await seedOrgOffer(ctx.orgId, INTEGRATION, "available");
-    await run(true);
-    expect(await placementOf(spaceC)).toMatchObject({ enabled: false, placedByOffer: true });
-    expect((await choices()).get(`${spaceC}|solo`)).toBe(ids.unplaced!);
-  });
-
   it("two auths of one integration in one space land on a single created row", async () => {
-    await seedOrgOffer(ctx.orgId, INTEGRATION, "available");
+    await seedOrgOffer(ctx.orgId, INTEGRATION, "on_by_default");
     const second = await seed({ spaceId: spaceC, authKey: "second", isDefault: true });
     const result = await run(true);
     // A (home) and C (offer): one row each.
@@ -257,10 +250,10 @@ describe("0065 — OAuth client defaults become explicit", () => {
     const client = await seed({ spaceId: personal, authKey: "solo", isDefault: true });
     const before = await run(false);
     expect(before.unplacedSpaceChoices.map((c) => c.spaceId)).toContain(personal);
-    await seedOrgOffer(ctx.orgId, INTEGRATION, "available");
+    await seedOrgOffer(ctx.orgId, INTEGRATION, "on_by_default");
     await run(true);
     expect(await placementOf(personal)).toMatchObject({
-      enabled: false,
+      enabled: true,
       placedByOffer: true,
       oauthClientDefaults: { solo: client },
     });

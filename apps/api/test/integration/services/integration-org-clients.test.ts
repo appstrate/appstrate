@@ -1024,10 +1024,8 @@ describe("org-level integration OAuth clients", () => {
     it("choosing in a space the organization offers it to creates the row with the offer's activation", async () => {
       const orgClient = await seedClient({ spaceId: null, clientId: "org-d", isDefault: true });
       const spaceC = { orgId: ctx.orgId, spaceId: (await seedSpace({ orgId: ctx.orgId })).id };
-      for (const [mode, enabled] of [
-        ["on_by_default", true],
-        ["available", false],
-      ] as const) {
+      // A team space: only `on_by_default` reaches it.
+      for (const [mode, enabled] of [["on_by_default", true]] as const) {
         await db.delete(orgPackageOffers).where(eq(orgPackageOffers.packageId, INTEGRATION));
         await db.delete(spacePackages).where(eq(spacePackages.packageId, INTEGRATION));
         await seedOrgOffer(ctx.orgId, INTEGRATION, mode);
