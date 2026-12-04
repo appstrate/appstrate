@@ -43,7 +43,7 @@ export function renderInSpace(
     }),
     spyOn(overviewStore, "getInitialState").mockReturnValue({
       ...overviewStore.getInitialState(),
-      chosen: overview ? { [rememberedSpaceKey(userId, orgId)]: true } : {},
+      chosen: { [rememberedSpaceKey(userId, orgId)]: overview },
     }),
   ];
   try {
