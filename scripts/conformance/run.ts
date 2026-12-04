@@ -15,13 +15,16 @@
  *                       (network, no credentials).
  *   - all             — every check including auth-liveness.
  *
+ * Runtime-bound integrations (`@appstrate/platform`) get no live probe on any tier:
+ * an info line only (see `runtimeBoundFinding`).
+ *
  * Static manifest validation (scope_catalog ↔ required_scopes, schema, drift)
  * is already enforced by `build:system-packages:check`; the harness does not
  * duplicate it.
  */
 
 import { join } from "node:path";
-import { loadClassified } from "./load.ts";
+import { loadClassified, runtimeBoundFinding } from "./load.ts";
 import { checkMcpLocalParity } from "./mcp-local-parity.ts";
 import { checkMcpRemoteParity } from "./remote-parity.ts";
 import { checkAuthLiveness } from "./auth-live.ts";
@@ -96,6 +99,9 @@ async function main(): Promise<void> {
       findings.push(...(await checkMcpLocalParity(entry)));
     } else if (klass === "mcp-remote" && runRemote) {
       findings.push(...(await checkMcpRemoteParity(entry, { snapshotDir: args.snapshotOut })));
+    } else if (klass === "integration-runtime") {
+      // Deterministic, every tier: no probe exists, so say so.
+      findings.push(runtimeBoundFinding(entry));
     } else if (klass === "integration-cred") {
       credIntegrations++;
       if (!AUTH_PROBES[entry.packageId] && declaredIdentityEndpoints(entry.manifest).length === 0) {

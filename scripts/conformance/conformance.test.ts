@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, afterEach } from "bun:test";
-import { classify } from "./load.ts";
+import { classify, runtimeBoundFinding } from "./load.ts";
 import { declaredTools, serverEntryPoint, diffTools } from "./mcp-local-parity.ts";
 import { diffToolSets } from "./tool-diff.ts";
 import { resolveToken, resolveAccessToken, credentialedCount, _resetCredsCache } from "./creds.ts";
@@ -68,6 +68,30 @@ describe("classify", () => {
     expect(classify(entry({ type: "integration", manifest: { source: { kind: "remote" } } }))).toBe(
       "mcp-remote",
     );
+  });
+
+  it("maps a runtime-bound remote integration to integration-runtime, not mcp-remote", () => {
+    const remote = { kind: "remote", remote: { url: "https://platform.appstrate.invalid/mcp" } };
+    expect(
+      classify(
+        entry({
+          type: "integration",
+          manifest: { source: remote, _meta: { "dev.appstrate/platform": {} } },
+        }),
+      ),
+    ).toBe("integration-runtime");
+    expect(classify(entry({ type: "integration", manifest: { source: remote } }))).toBe(
+      "mcp-remote",
+    );
+  });
+
+  it("reports a runtime-bound package as one info finding", () => {
+    const f = runtimeBoundFinding(entry({ type: "integration", packageId: "@appstrate/platform" }));
+    expect(f).toMatchObject({
+      packageId: "@appstrate/platform",
+      check: "mcp-runtime-bound",
+      severity: "info",
+    });
   });
 
   it("maps source.kind none (and missing source) to integration-cred", () => {
