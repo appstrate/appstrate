@@ -4,9 +4,15 @@
  * Driving Settings › Models: the « Ajouter une configuration » flow and the rows of the
  * configurations, shared by the specs that add configurations and models.
  *
- * The flow is three dialogs in a row: the service (and a gateway's API type and base URL), then
- * « Choisir les modèles de « … » », then « Connecter « … » », the organization's key. The
- * configuration is written by the first, the models by the second, the key by the third.
+ * The flow is one dialog whose title follows the step: the service (and a gateway's API type and
+ * base URL), then « Connecter « … » », the organization's connection, then « Choisir les modèles
+ * de « … » ». The configuration is written by the first, the connection by the second, the models
+ * by the third, whose listing asks with the key the second just saved (for a key connection only:
+ * a skipped connection, or a subscription still being paired, leaves the listing without a key).
+ * A locator by title is therefore hidden as soon as the next step's title replaces it. Only
+ * buttons advance: « Connecter plus tard » skips the connection; « Fermer » (the corner ✕ too)
+ * quits the flow, whereas outside it (a row's « Connecter », the standalone model list) the
+ * dismiss button reads « Annuler ».
  */
 
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -23,7 +29,7 @@ export const SAVE = "Enregistrer";
 
 /**
  * Open Settings › Models, then « Ajouter une configuration », pick the service (and, for a
- * gateway, answer its endpoint), and go on; resolves to « Choisir les modèles ».
+ * gateway, answer its endpoint), and go on; resolves to « Connecter « … » ».
  */
 export async function addConfiguration(
   page: Page,
@@ -31,8 +37,7 @@ export async function addConfiguration(
   endpoint?: { apiType: string; baseUrl: string },
 ): Promise<Locator> {
   await page.goto(MODELS_SETTINGS_PATH);
-  await page.getByRole("button", { name: "Actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: ADD_CONFIG }).click();
+  await page.getByRole("button", { name: ADD_CONFIG }).click();
   // Named, because the settings overlay around it is a `dialog` too.
   const dialog = page.getByRole("dialog", { name: ADD_CONFIG });
   await expect(dialog).toBeVisible();
@@ -48,7 +53,37 @@ export async function addConfiguration(
   }
   await dialog.getByRole("button", { name: NEXT, exact: true }).click();
   await expect(dialog).toBeHidden();
-  return modelChoiceDialog(page);
+  const connect = connectDialog(page);
+  await expect(connect).toBeVisible();
+  return connect;
+}
+
+/**
+ * The connect step of a new configuration, answered with an organization key (`mode` first when
+ * the configuration also takes a subscription); resolves to « Choisir les modèles ».
+ */
+export async function connectWithKey(page: Page, apiKey: string, mode?: RegExp): Promise<Locator> {
+  const connect = connectDialog(page);
+  if (mode) await pickConnectMode(connect, mode);
+  await connect.locator("#pk-apiKey").fill(apiKey);
+  await connect.getByRole("button", { name: SAVE, exact: true }).click();
+  await expect(connect).toBeHidden();
+  const list = modelChoiceDialog(page);
+  await expect(list).toBeVisible();
+  return list;
+}
+
+/**
+ * Skip the connect step of a new configuration (« Connecter plus tard »); resolves to
+ * « Choisir les modèles ».
+ */
+export async function skipConnect(page: Page): Promise<Locator> {
+  const connect = connectDialog(page);
+  await connect.getByRole("button", { name: "Connecter plus tard", exact: true }).click();
+  await expect(connect).toBeHidden();
+  const list = modelChoiceDialog(page);
+  await expect(list).toBeVisible();
+  return list;
 }
 
 /** « Choisir les modèles de « … » », whichever configuration it is for. */
@@ -56,9 +91,48 @@ export function modelChoiceDialog(page: Page): Locator {
   return page.getByRole("dialog", { name: /^Choisir les modèles de « / });
 }
 
-/** « Connecter « … » », the step that follows the models of a new configuration. */
+/** « Connecter « … » », the step that follows the service of a new configuration. */
 export function connectDialog(page: Page): Locator {
   return page.getByRole("dialog", { name: /^Connecter « / });
+}
+
+/**
+ * The tiles of « Comment vous connecter ? », matched on the tile title (the radio's accessible
+ * name; the rest is its description). The subscription way, hence the choice itself, exists only
+ * with `@appstrate/module-claude-code` in `MODULES`: every spec that picks a tile needs it.
+ */
+export const KEY_MODE = /^Clé API/;
+export const SUBSCRIPTION_MODE = /^Abonnement Claude Code/;
+
+/**
+ * « Comment vous connecter ? », the connect step of a configuration that accepts several ways
+ * (Anthropic: a key or a Claude Code subscription): pick one, by the start of its tile, and go on.
+ */
+export async function pickConnectMode(dialog: Locator, mode: RegExp): Promise<void> {
+  await dialog.getByRole("radio", { name: mode }).click();
+  await dialog.getByRole("button", { name: "Continuer", exact: true }).click();
+}
+
+/** The dialog's corner ✕, named « Fermer » like the footer dismiss. */
+export function cornerClose(dialog: Locator): Locator {
+  return dialog.locator('[data-slot="dialog-close"]');
+}
+
+/** The footer's « Fermer » (the connect and models steps of the add flow): not the corner ✕. */
+export function footerClose(dialog: Locator): Locator {
+  return dialog
+    .getByRole("button", { name: "Fermer", exact: true })
+    .and(dialog.locator(':not([data-slot="dialog-close"])'));
+}
+
+/** A row's « Connecter » button: its accessible name carries the configuration's label. */
+export function rowConnect(row: Locator, label: string): Locator {
+  return row.getByRole("button", { name: `Connecter « ${label} »`, exact: true });
+}
+
+/** The loaded body of a model list: its « Détecter les modèles » button, absent from the skeleton. */
+export async function expectListLoaded(dialog: Locator): Promise<void> {
+  await expect(dialog.getByRole("button", { name: "Détecter les modèles" })).toBeVisible();
 }
 
 /** The checkbox of one model in the list, matched on its id (a substring of its accessible name). */
@@ -152,7 +226,7 @@ export async function seedGateway(
   const baseUrl =
     options.baseUrl ?? `https://${label.toLowerCase().replace(/\W+/g, "-")}.internal.test/v1`;
   const config = await apiClient.post("/model-configs", {
-    provider_id: "openai-compatible",
+    providerId: "openai-compatible",
     base_url: baseUrl,
     label,
   });
@@ -187,11 +261,11 @@ export async function provideModelByMembers(
 ): Promise<string> {
   const listed = await apiClient.get("/model-configs");
   expect(listed.status()).toBe(200);
-  const configs = (await listed.json()).data as Array<{ id: string; provider_id: string }>;
-  const existing = configs.find((c) => c.provider_id === "anthropic");
+  const configs = (await listed.json()).data as Array<{ id: string; providerId: string }>;
+  const existing = configs.find((c) => c.providerId === "anthropic");
   if (!existing) {
     const created = await apiClient.post("/model-configs", {
-      provider_id: "anthropic",
+      providerId: "anthropic",
       provided_by: "members",
     });
     expect(created.status(), await created.text()).toBe(201);

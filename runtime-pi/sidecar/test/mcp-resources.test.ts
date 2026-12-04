@@ -642,14 +642,14 @@ describe("POST /mcp — resources/list + resources/read", () => {
     expect(readResult.contents[0]!.blob).toBeUndefined();
   });
 
-  it("rejects reads for unknown URIs with InvalidParams", async () => {
+  it("rejects reads for unknown URIs with ResourceNotFound (-32002)", async () => {
     const app = await makeResourcesApp();
     const res = await rpc(app, {
       method: "resources/read",
       params: { uri: "appstrate://tool-output/run-test/01HZX0Q3ABCDEFGHJKMNPQRSTV" },
     });
     expect(res.json.error).toBeDefined();
-    expect(res.json.error!.code).toBe(-32602);
+    expect(res.json.error!.code).toBe(-32002);
     expect(res.json.error!.message).toMatch(/Resource not found/);
   });
 
@@ -660,7 +660,7 @@ describe("POST /mcp — resources/list + resources/read", () => {
       params: { uri: "appstrate://tool-output/run-other/01HZX0Q3ABCDEFGHJKMNPQRSTV" },
     });
     expect(res.json.error).toBeDefined();
-    expect(res.json.error!.code).toBe(-32602);
+    expect(res.json.error!.code).toBe(-32002);
   });
 
   it("rejects reads for malformed URIs", async () => {
@@ -670,6 +670,6 @@ describe("POST /mcp — resources/list + resources/read", () => {
       params: { uri: "file:///etc/passwd" },
     });
     expect(res.json.error).toBeDefined();
-    expect(res.json.error!.code).toBe(-32602);
+    expect(res.json.error!.code).toBe(-32002);
   });
 });

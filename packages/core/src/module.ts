@@ -833,6 +833,10 @@ export interface ModelProviderDefinition {
    * that Pi provider's records served over {@link apiShape}; a definition
    * naming no Pi provider (a user-described gateway) offers nothing and takes
    * any model id.
+   *
+   * It is also the provider's family, the unit a model configuration groups: a configuration is
+   * stored under the family's own provider when one is registered. A family that is no
+   * registered provider may have a single member, or the platform refuses to boot.
    */
   catalogProviderId?: string;
 

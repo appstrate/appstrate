@@ -961,7 +961,8 @@ function describeIds(raw: unknown): { list?: string[] } | { refusal: Refusal } {
 /**
  * The answer of a `describe` given `ids`: one item per id, in order, each with its `id` and what
  * a lone describe of it returns (every describe answer is a `jsonResult`, so its
- * `structuredContent`), a refused one marked `isError: true`. A `usage` shared by every described
+ * `structuredContent`; a refused one carries the `kind` (`tool_refusal` or `route_refusal`) that
+ * `jsonResult` stamps on every refusal). A `usage` shared by every described
  * item (the integration tools': long, the same for every tool of one kind) is given once, at the
  * top. The call is an error only when no item could be described.
  */
@@ -973,9 +974,8 @@ function batchDescribeResult(
   const items: Record<string, unknown>[] = results.map((result, index) => ({
     id: ids[index],
     ...asRecord(result.structuredContent),
-    ...(result.isError ? { isError: true } : {}),
   }));
-  const described = items.filter((item) => item.isError !== true);
+  const described = items.filter((_, index) => !results[index]!.isError);
   const [first] = described;
   const usage =
     described.length > 1 &&
@@ -1052,7 +1052,7 @@ function buildDescribeTool(
           description:
             `Several items of the same \`kind\`, at most ${MAX_DESCRIBE_IDS}: the answer lists ` +
             "each under `items`, in this order, each with its `id`; an item that cannot be " +
-            "described carries `isError: true` and its refusal, and does not fail the others. " +
+            "described is its refusal, with `kind` `tool_refusal` or `route_refusal`, and does not fail the others. " +
             "A `usage` every described integration tool shares is given once, at the top.",
         },
       },
@@ -2588,8 +2588,8 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
   const descriptor: Tool = {
     name: "get_me",
     description:
-      "Return the caller's working context in the space of the call (each of `connectable_integrations`, `agents` and `skills` is an envelope `{ data, truncated, total }`): `user`, `org` (with the " +
-      "organization `role`), `space`, `connections`, `connectable_integrations`, `agents`, `skills` " +
+      "Return the caller's working context in the space of the call (each of `connectable_integrations`, `unauthenticated_integrations`, `agents` and `skills` is an envelope `{ data, truncated, total }`): `user`, `org` (with the " +
+      "organization `role`), `space`, `connections`, `connectable_integrations`, `unauthenticated_integrations`, `agents`, `skills` " +
       "and `recent_runs`" +
       (ctx.orgSpaces
         ? ", and `spaces`: your role in each space you reach, which, not the organization role, " +
@@ -2626,6 +2626,16 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       `connecting one makes it usable here. It is whole or withheld: more than ${DEFAULT_PACKAGE_HINT_LIMIT} and it is ` +
       "empty with `connectable_integrations.truncated` true and the count in " +
       "`connectable_integrations.total`; `search` finds them by keyword. " +
+      "`unauthenticated_integrations` names the integrations active in THIS space that declare no " +
+      "authentication: they bind no connection, so neither list above names them, and an agent " +
+      "uses one as it is (`integration_package_id`, `name`, `version`, `default_tools`; " +
+      "`published` false: it has no published version, so only a run of a draft reaches it). " +
+      "A remote one carries `tools`, read from its server's last stored listing without " +
+      "contacting it: `available` tools offered here, `pending_approval` tools waiting for " +
+      "someone who configures the space's integrations, `listed_at` null when its server was " +
+      "never listed; with no tool available, say which of the two it is rather than offering it, " +
+      "and `search` with `integration` reads its server now. " +
+      "Whole or withheld the same way. " +
       `\`agents\` and \`skills\` are listed whole, by id, or not at all: past ${DEFAULT_PACKAGE_HINT_LIMIT} entries a list is ` +
       "empty, with `truncated` true and `total` counting it, and `search` finds its entries by keyword.",
     annotations: {

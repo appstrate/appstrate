@@ -33,6 +33,7 @@ import {
   requireModelConfig,
 } from "../services/model-configs.ts";
 import { getModelProvider, listModelProviders } from "../services/model-providers/registry.ts";
+import { configProviderOf } from "../services/model-providers/credential-chain.ts";
 import { hasLiveModelSearch } from "../services/model-search.ts";
 import { listServedModels } from "../services/model-providers/model-listing.ts";
 import { describeServedModel } from "../services/model-providers/model-metadata.ts";
@@ -350,6 +351,7 @@ export function createModelProviderCredentialsRouter() {
     "defaultBaseUrl",
     "baseUrlOverridable",
     "authMode",
+    "configProviderId",
     "featured",
     "live_model_search",
     "models",
@@ -372,6 +374,7 @@ export function createModelProviderCredentialsRouter() {
       defaultBaseUrl: p.defaultBaseUrl,
       baseUrlOverridable: p.baseUrlOverridable,
       authMode: p.authMode,
+      configProviderId: configProviderOf(p.providerId),
       featured: p.featured ?? false,
       live_model_search: hasLiveModelSearch(p.providerId),
       models: includeModels ? serializeProviderModels(p) : [],
@@ -576,21 +579,25 @@ export function createModelProviderCredentialsRouter() {
     }
     const data = await readJsonBody(c, updateSchema);
     try {
-      await updateModelProviderCredential(caller, id, {
+      const flipped = await updateModelProviderCredential(caller, id, {
         label: data.label,
         apiKey: data.api_key,
         suspended: data.suspended,
       });
-      await recordAuditFromContext(c, {
-        action: "model_provider_credential.updated",
-        resourceType: "model_provider_credential",
-        resourceId: id,
-        after: {
-          ...(data.label !== undefined ? { label: data.label } : {}),
-          ...(data.api_key !== undefined ? { rotated: true } : {}),
-          ...(data.suspended !== undefined ? { suspended: data.suspended } : {}),
-        },
-      });
+      const after = {
+        ...(data.label !== undefined ? { label: data.label } : {}),
+        ...(data.api_key !== undefined ? { rotated: true } : {}),
+        ...(flipped ? { suspended: data.suspended } : {}),
+      };
+      if (Object.keys(after).length > 0) {
+        await recordAuditFromContext(c, {
+          action: "model_provider_credential.updated",
+          resourceType: "model_provider_credential",
+          resourceId: id,
+          ...(flipped ? { before: { suspended: !data.suspended } } : {}),
+          after,
+        });
+      }
       // Return the bare updated resource (non-secret
       // `ModelProviderCredentialInfo` projection, same as GET/list). The api
       // key is NEVER echoed back.

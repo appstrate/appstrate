@@ -24,6 +24,7 @@ import { invalidatePaths } from "../lib/query-keys";
 import { scopeHeader, spaceHeader } from "../lib/scoping-headers";
 import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
+import { clientListsLoading } from "../lib/integration-client-choice";
 
 // Spec-pinned: the generated response shape verbatim (a rename/removal of any non-`manifest`
 // field breaks compilation), narrowing only the freeform AFPS `manifest` to IntegrationManifestView.
@@ -41,6 +42,9 @@ type RawIntegrationDetail =
 export type IntegrationDetailWire = Omit<RawIntegrationDetail, "manifest"> & {
   manifest: IntegrationManifestView;
 };
+/** The client a connect uses by default at a tier; `inherited` when a space follows the org's. */
+export type IntegrationClientDefault =
+  paths["/api/integrations/{packageId}/auths/{authKey}/clients"]["get"]["responses"]["200"]["content"]["application/json"]["default"];
 /** One OAuth client offered for an integration auth: an org or space client, own credentials or an adopted platform client. Secrets never present. */
 export type IntegrationClient = NonNullable<
   paths["/api/integrations/{packageId}/auths/{authKey}/clients"]["get"]["responses"]["200"]["content"]["application/json"]["data"]
@@ -79,6 +83,8 @@ export function invalidateIntegrationQueries(qc: QueryClient): Promise<void> {
       return (
         path.startsWith("/api/integrations") ||
         path === "/api/me/connections" ||
+        // A request's state is derived from its recipients' connections.
+        path.startsWith("/api/connection-requests") ||
         // Lives under /api/agents but is driven entirely by connection state.
         path === "/api/agents/{scope}/{name}/connection-readiness"
       );
@@ -520,8 +526,10 @@ type CreateOAuthClientBody =
   paths["/api/integrations/{packageId}/auths/{authKey}/oauth-clients"]["post"]["requestBody"]["content"]["application/json"];
 type UpdateOAuthClientBody =
   paths["/api/integrations/{packageId}/oauth-clients/{clientId}"]["patch"]["requestBody"]["content"]["application/json"];
-type SetDefaultClientBody =
+type SetSpaceDefaultClientBody =
   paths["/api/integrations/{packageId}/auths/{authKey}/default-client"]["put"]["requestBody"]["content"]["application/json"];
+type SetOrgDefaultClientBody =
+  paths["/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client"]["put"]["requestBody"]["content"]["application/json"];
 
 /** Refreshes both lists (an org change re-badges the space list). No toast when the table already shows the effect. */
 function useClientMutationSuccess() {
@@ -531,13 +539,60 @@ function useClientMutationSuccess() {
   };
 }
 
-/** A tier's own clients plus the org client the space inherits and uses. New connections always use the default. */
+/** A tier's clients, the one new connections use, and the org default a space inherits. */
+export interface IntegrationClientList {
+  clients: IntegrationClient[];
+  default: IntegrationClientDefault;
+  org_default_ref: string | null;
+}
+
+function toClientList(envelope: {
+  data: IntegrationClient[];
+  default: IntegrationClientDefault;
+  org_default_ref: string | null;
+}): IntegrationClientList {
+  return {
+    clients: envelope.data,
+    default: envelope.default,
+    org_default_ref: envelope.org_default_ref,
+  };
+}
+
+/**
+ * The working space's client lists of several auths at once (the add action offers one per
+ * method), keyed by auth key; an auth whose list is not read, or not loaded yet, is absent.
+ * `loading` while one of them is on its way.
+ */
+export function useSpaceClientLists(
+  packageId: string,
+  authKeys: readonly string[],
+): { lists: Record<string, IntegrationClientList | undefined>; loading: boolean } {
+  const scope = useSpaceReadScope("integrations:read");
+  const results = useQueries({
+    queries: authKeys.map((authKey) =>
+      $api.queryOptions(
+        "get",
+        SPACE_CLIENTS,
+        { params: { path: { packageId, authKey }, header: scope.header } },
+        { enabled: scope.enabled, select: toClientList },
+      ),
+    ),
+  });
+  return {
+    lists: Object.fromEntries(authKeys.map((authKey, i) => [authKey, results[i]?.data])),
+    loading: clientListsLoading(scope.enabled, results),
+  };
+}
+
+/** The space's own clients plus the org's usable in it; on the org tier, the org's. New connections use `default`. */
 export function useIntegrationClients(
   tier: IntegrationClientTier,
   packageId: string | undefined,
   authKey: string | undefined,
+  /** Reads the list as this space does (a row's space); the working space when omitted. */
+  spaceId?: string,
 ) {
-  const spaceScope = useSpaceReadScope("integrations:read");
+  const spaceScope = useSpaceReadScope("integrations:read", spaceId);
   const orgScope = useOrgOnlyScope();
   const path = { packageId: packageId ?? "", authKey: authKey ?? "" };
   const ready = !!packageId && !!authKey;
@@ -549,7 +604,7 @@ export function useIntegrationClients(
     { params: { path, header: spaceScope.header } },
     {
       enabled: tier === "space" && spaceScope.enabled && ready,
-      select: (envelope): IntegrationClient[] => envelope.data,
+      select: toClientList,
     },
   );
   const org = $api.useQuery(
@@ -558,7 +613,7 @@ export function useIntegrationClients(
     { params: { path: orgPath, header: orgScope.header } },
     {
       enabled: tier === "org" && orgScope.enabled && ready,
-      select: (envelope): IntegrationClient[] => envelope.data,
+      select: toClientList,
     },
   );
   return tier === "space" ? space : org;
@@ -606,21 +661,30 @@ export function useUpdateIntegrationOAuthClient(tier: IntegrationClientTier) {
   });
 }
 
-/** Choose the tier's default OAuth client for new connections; existing ones keep the client that minted them. */
-export function useSetDefaultIntegrationClient(tier: IntegrationClientTier) {
+/** Choose the space's default OAuth client for new connections, or `null` to inherit the organization's; existing connections keep the client that minted them. */
+export function useSetSpaceDefaultIntegrationClient() {
   const onSuccess = useClientMutationSuccess();
   return useMutation({
-    mutationFn: async (vars: { params: AuthPath; body: SetDefaultClientBody }) => {
-      const { data } =
-        tier === "space"
-          ? await client.PUT("/api/integrations/{packageId}/auths/{authKey}/default-client", vars)
-          : await client.PUT(
-              "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client",
-              {
-                params: { path: orgAuthPath(vars.params.path) },
-                body: vars.body,
-              },
-            );
+    mutationFn: async (vars: { params: AuthPath; body: SetSpaceDefaultClientBody }) => {
+      const { data } = await client.PUT(
+        "/api/integrations/{packageId}/auths/{authKey}/default-client",
+        vars,
+      );
+      return data;
+    },
+    onSuccess,
+  });
+}
+
+/** Choose the organization's default OAuth client, which every space that chose none inherits. */
+export function useSetOrgDefaultIntegrationClient() {
+  const onSuccess = useClientMutationSuccess();
+  return useMutation({
+    mutationFn: async (vars: { params: AuthPath; body: SetOrgDefaultClientBody }) => {
+      const { data } = await client.PUT(
+        "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client",
+        { params: { path: orgAuthPath(vars.params.path) }, body: vars.body },
+      );
       return data;
     },
     onSuccess,

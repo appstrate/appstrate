@@ -160,10 +160,9 @@ async function setupSystemPinned(
       spaceId: ctx.defaultSpaceId,
       integrationId: packageId,
       authKey: "google",
-      clientId: "",
+      clientId: null,
       clientSecretEncrypted: "",
       systemClientRef: systemId,
-      isDefault: true,
     })
     .returning({ id: integrationOauthClients.id });
   await db.insert(integrationConnections).values({

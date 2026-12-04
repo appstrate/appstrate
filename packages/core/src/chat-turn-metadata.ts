@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { z } from "zod";
+import { parseIcon } from "./appearance.ts";
 import { toolPresentationSchema } from "./mcp-presentation.ts";
 import type { ModelErrorCategory, ModelErrorReason } from "./model-error.ts";
 
@@ -243,9 +244,32 @@ export interface AppstrateTurnSummary {
   tokensBefore: number;
 }
 
+/**
+ * The integration a user message resumes the conversation after (sent once a connect card's
+ * connection lands). The thread draws it as a discreet "connected" line; the text part carries the
+ * instruction the model reads.
+ */
+export const appstrateResumeSchema = z.strictObject({
+  /** Absent when the card that resumed could not tell which integration it was for. */
+  packageId: z.string().min(1).optional(),
+  name: z.string().max(200).optional(),
+  /**
+   * The `parseIcon` grammar: `lucide:` name, Iconify id (e.g. `logos:google-gmail`), `emoji:` or
+   * an image URL.
+   */
+  icon: z
+    .string()
+    .max(2048)
+    .refine((value) => parseIcon(value) !== null, { error: "Not an icon" })
+    .optional(),
+});
+
+export type AppstrateResumeMetadata = z.infer<typeof appstrateResumeSchema>;
+
 export interface ChatMessageMetadata {
   appstrate?: {
     turn?: AppstrateTurnMetadata;
+    resume?: AppstrateResumeMetadata;
   };
   [key: string]: unknown;
 }

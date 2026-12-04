@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
+import type { orgInvitations } from "@appstrate/db/schema";
 import { requirePermission } from "../middleware/require-permission.ts";
 import {
   auditSpaceAssignments,
@@ -263,6 +264,20 @@ async function personalSpaceView(orgId: string, mayChange: boolean, userIds?: re
   });
 }
 
+/** `OrgInvitationInfo`: the invitations list of `OrgDetail`, and the create and edit answers. */
+function invitationInfo(inv: typeof orgInvitations.$inferSelect) {
+  return {
+    id: inv.id,
+    email: inv.email,
+    role: inv.role,
+    space_assignments: inv.spaceAssignments,
+    token: inv.token,
+    status: inv.status,
+    expiresAt: inv.expiresAt.toISOString(),
+    createdAt: inv.createdAt.toISOString(),
+  };
+}
+
 // OrgDetail serializer — shared by GET /:orgId and PATCH /:orgId so the update
 // response is the exact same resource shape as the detail read.
 async function buildOrgDetail(c: Context<AppEnv>, orgId: string) {
@@ -311,15 +326,7 @@ async function buildOrgDetail(c: Context<AppEnv>, orgId: string) {
       spaces: memberSpaces.get(m.userId) ?? [],
       ...personalSpaceOf(m.userId, m.role),
     })),
-    invitations: invitations.map((inv) => ({
-      id: inv.id,
-      email: inv.email,
-      role: inv.role,
-      space_assignments: inv.spaceAssignments,
-      token: inv.token,
-      expiresAt: inv.expiresAt?.toISOString(),
-      createdAt: inv.createdAt?.toISOString(),
-    })),
+    invitations: invitations.map(invitationInfo),
   };
 }
 
@@ -457,18 +464,7 @@ router.post("/:orgId/members", requirePermission("members", "invite"), async (c)
     // Bare OrgInvitationInfo — same shape as the items in the invitations
     // list in GET /orgs/:orgId. The `token` is exposed because this endpoint
     // is admin-gated (it lets a no-SMTP admin copy the invite link).
-    return c.json(
-      {
-        id: invitation.id,
-        email: invitation.email,
-        role: invitation.role,
-        space_assignments: invitation.spaceAssignments,
-        token: invitation.token,
-        expiresAt: invitation.expiresAt?.toISOString(),
-        createdAt: invitation.createdAt?.toISOString(),
-      },
-      201,
-    );
+    return c.json(invitationInfo(invitation), 201);
   } catch (err) {
     if (err instanceof InvitationAlreadyPendingError) {
       throw new ApiError({
@@ -543,15 +539,7 @@ router.patch(
 
     // Bare updated resource — same serializer as the invitations list in
     // GET /orgs/:orgId.
-    return c.json({
-      id: updated.id,
-      email: updated.email,
-      role: updated.role,
-      space_assignments: updated.spaceAssignments,
-      token: updated.token,
-      expiresAt: updated.expiresAt?.toISOString(),
-      createdAt: updated.createdAt?.toISOString(),
-    });
+    return c.json(invitationInfo(updated));
   },
 );
 

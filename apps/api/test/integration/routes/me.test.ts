@@ -24,6 +24,7 @@ import {
 } from "../../helpers/auth.ts";
 import {
   seedApiKey,
+  seedInvitation,
   seedPackage,
   seedPublishedVersion,
   seedSpacePackage,
@@ -52,11 +53,16 @@ import {
   integrationOauthClients,
   integrationPins,
   organizations,
+  profiles,
+  user,
 } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import { encryptCredentials } from "@appstrate/connect";
 
 import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { recordToolSnapshot } from "../../../src/services/integration-tool-snapshots.ts";
+import { readToolSnapshots } from "../../../src/services/integration-tool-snapshot-reads.ts";
+import { integrationToolApprovals, integrationToolBlocks } from "@appstrate/db/schema";
 
 const app = getTestApp();
 
@@ -221,6 +227,163 @@ describe("Me API (/api/me)", () => {
 
     it("returns 401 without authentication", async () => {
       const res = await app.request("/api/me/orgs");
+      expect(res.status).toBe(401);
+    });
+  });
+
+  describe("GET /api/me/invitations", () => {
+    let ctx: TestContext;
+    beforeEach(async () => {
+      ctx = await createTestContext({ orgSlug: "inviting-org" });
+    });
+
+    async function list(headers: Record<string, string>) {
+      const res = await app.request("/api/me/invitations", { headers });
+      const body = (await res.json()) as {
+        data: Array<{
+          id: string;
+          expiresAt: string;
+          org: { id: string; name: string; icon: string | null; color: string | null };
+          role: string;
+          inviter_name: string | null;
+        }>;
+      };
+      return { status: res.status, data: body.data };
+    }
+
+    it("lists the pending invitation of a verified, org-less account, without X-Org-Id", async () => {
+      const invitee = await createTestUser({ emailVerified: true });
+      await db
+        .update(profiles)
+        .set({ displayName: "Inviter Display" })
+        .where(eq(profiles.id, ctx.user.id));
+      await db
+        .update(organizations)
+        .set({ name: "Inviting Org", icon: "emoji:🚀", color: "blue" })
+        .where(eq(organizations.id, ctx.orgId));
+      const inv = await seedInvitation({
+        orgId: ctx.orgId,
+        email: invitee.email,
+        invitedBy: ctx.user.id,
+        role: "admin",
+      });
+
+      const { status, data } = await list({ Cookie: invitee.cookie });
+
+      expect(status).toBe(200);
+      expect(data).toEqual([
+        {
+          id: inv.id,
+          expiresAt: expect.any(String),
+          org: { id: ctx.orgId, name: "Inviting Org", icon: "emoji:🚀", color: "blue" },
+          role: "admin",
+          inviter_name: "Inviter Display",
+        },
+      ]);
+    });
+
+    it("lists nothing while the address is unverified", async () => {
+      const invitee = await createTestUser({ emailVerified: false });
+      await seedInvitation({ orgId: ctx.orgId, email: invitee.email, invitedBy: ctx.user.id });
+
+      const { status, data } = await list({ Cookie: invitee.cookie });
+
+      expect(status).toBe(200);
+      expect(data).toEqual([]);
+    });
+
+    it("lists the usable invitation alone, beside expired, cancelled, accepted and someone else's", async () => {
+      const invitee = await createTestUser({ emailVerified: true });
+      const other = await createTestOrg(ctx.user.id, { slug: "other-inviting-org" });
+      const usable = await createTestOrg(ctx.user.id, { slug: "usable-inviting-org" });
+      await seedInvitation({
+        orgId: ctx.orgId,
+        email: invitee.email,
+        expiresAt: new Date(Date.now() - 1000),
+      });
+      await seedInvitation({ orgId: other.org.id, email: invitee.email, status: "cancelled" });
+      await seedInvitation({ orgId: other.org.id, email: invitee.email, status: "accepted" });
+      await seedInvitation({ orgId: ctx.orgId, email: "someone-else@test.com" });
+      const pending = await seedInvitation({ orgId: usable.org.id, email: invitee.email });
+
+      const { data } = await list({ Cookie: invitee.cookie });
+
+      expect(data.map((item) => item.id)).toEqual([pending.id]);
+    });
+
+    it("matches the address whatever its case", async () => {
+      const invitee = await createTestUser({ emailVerified: true, email: "mixed-case@test.com" });
+      await db.update(user).set({ email: "Mixed-Case@Test.com" }).where(eq(user.id, invitee.id));
+      const inv = await seedInvitation({ orgId: ctx.orgId, email: "mixed-case@test.com" });
+
+      const { data } = await list({ Cookie: invitee.cookie });
+
+      expect(data.map((item) => item.id)).toEqual([inv.id]);
+    });
+
+    it("lists the newest invitation first", async () => {
+      const invitee = await createTestUser({ emailVerified: true });
+      const other = await createTestOrg(ctx.user.id, { slug: "older-inviting-org" });
+      const older = await seedInvitation({
+        orgId: other.org.id,
+        email: invitee.email,
+        createdAt: new Date(Date.now() - 60_000),
+      });
+      const newer = await seedInvitation({ orgId: ctx.orgId, email: invitee.email });
+
+      const { data } = await list({ Cookie: invitee.cookie });
+
+      expect(data.map((item) => item.id)).toEqual([newer.id, older.id]);
+    });
+
+    it("names no inviter once that account is gone", async () => {
+      const invitee = await createTestUser({ emailVerified: true });
+      await seedInvitation({ orgId: ctx.orgId, email: invitee.email, invitedBy: null });
+
+      const { data } = await list({ Cookie: invitee.cookie });
+
+      expect(data[0]?.inviter_name).toBeNull();
+    });
+
+    it("addresses an invitation by id, never listing its token, and stops listing it once accepted", async () => {
+      const invitee = await createTestUser({ emailVerified: true });
+      await seedInvitation({ orgId: ctx.orgId, email: invitee.email, invitedBy: ctx.user.id });
+      const { data } = await list({ Cookie: invitee.cookie });
+
+      expect(data[0]).not.toHaveProperty("token");
+      const accept = await app.request(`/api/me/invitations/${data[0]!.id}/accept`, {
+        method: "POST",
+        headers: { Cookie: invitee.cookie },
+      });
+
+      expect(accept.status).toBe(200);
+      expect(((await accept.json()) as { id: string }).id).toBe(ctx.orgId);
+      expect((await list({ Cookie: invitee.cookie })).data).toEqual([]);
+    });
+
+    // Every other door: `modules/mcp/test/integration/pending-invitations-doors.test.ts`.
+    it("refuses an API key with dashboard_session_required", async () => {
+      await db.update(user).set({ emailVerified: true }).where(eq(user.id, ctx.user.id));
+      const elsewhere = await createTestContext({ orgSlug: "elsewhere-org" });
+      await seedInvitation({ orgId: elsewhere.orgId, email: ctx.user.email });
+      const apiKey = await seedApiKey({
+        createdBy: ctx.user.id,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        scopes: [],
+      });
+
+      const res = await app.request("/api/me/invitations", {
+        headers: { Authorization: `Bearer ${apiKey.rawKey}` },
+      });
+
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { code: string }).code).toBe("dashboard_session_required");
+      expect((await list({ Cookie: ctx.cookie })).data).toHaveLength(1);
+    });
+
+    it("returns 401 without authentication", async () => {
+      const res = await app.request("/api/me/invitations");
       expect(res.status).toBe(401);
     });
   });
@@ -1041,6 +1204,184 @@ describe("Me API (/api/me)", () => {
           truncated: true,
           total: 16,
         });
+      });
+    });
+
+    describe("unauthenticated_integrations", () => {
+      type Entry = {
+        integration_package_id: string;
+        name: string;
+        published: boolean;
+        version?: string;
+        default_tools?: string[] | "*";
+      };
+      const seedActive = async (id: string, draftManifest: Record<string, unknown>) => {
+        await seedPackage({
+          id,
+          orgId: ctx.orgId,
+          type: "integration",
+          source: "local",
+          draftManifest: { name: id, version: "0.1.0", type: "integration", ...draftManifest },
+        });
+        await seedSpacePackage(ctx.defaultSpaceId, id);
+      };
+      const read = async (headers: Record<string, string> = authHeaders(ctx)) => {
+        const res = await app.request("/api/me/context", { headers });
+        expect(res.status).toBe(200);
+        return (await res.json()) as {
+          connections: { integration_package_id: string }[];
+          connectable_integrations: { data: string[] };
+          unauthenticated_integrations: { data: Entry[]; truncated: boolean; total: number };
+        };
+      };
+
+      it("names the active integrations that declare no auths, which no other list holds", async () => {
+        // Draft only: the draft governs, and says so.
+        await seedActive("@ctx/open-draft", { display_name: "Open draft", default_tools: "*" });
+        // Published: the published manifest governs, whatever the draft became.
+        await seedActive("@ctx/open-pub", { auths: { k: { type: "api_key" } } });
+        await seedPublishedVersion("@ctx/open-pub", "1.2.0", {
+          manifest: {
+            ...localIntegrationManifest({ name: "@ctx/open-pub", version: "1.2.0", auths: {} }),
+            auths: undefined,
+            default_tools: ["search"],
+          } as never,
+        });
+        // Declares an auth: connectable, not unauthenticated.
+        await seedActive("@ctx/keyed", { auths: { k: { type: "api_key" } } });
+        // Runtime-bound: the platform wires it into runs, nobody picks it.
+        await seedActive("@ctx/bound", { _meta: { "dev.appstrate/platform": {} } });
+        // Declares no auths but is switched off here.
+        await seedPackage({
+          id: "@ctx/open-off",
+          orgId: ctx.orgId,
+          type: "integration",
+          source: "local",
+          draftManifest: { name: "@ctx/open-off", version: "0.1.0", type: "integration" },
+        });
+        await seedSpacePackage(ctx.defaultSpaceId, "@ctx/open-off", { enabled: false });
+
+        const body = await read();
+        expect(body.unauthenticated_integrations).toEqual({
+          data: [
+            {
+              integration_package_id: "@ctx/open-draft",
+              name: "Open draft",
+              published: false,
+              version: "0.1.0",
+              default_tools: "*",
+            },
+            {
+              integration_package_id: "@ctx/open-pub",
+              name: "@ctx/open-pub",
+              published: true,
+              version: "1.2.0",
+              default_tools: ["search"],
+            },
+          ],
+          truncated: false,
+          total: 2,
+        });
+        expect(body.connectable_integrations.data).toEqual(["@ctx/keyed"]);
+        expect(body.connections).toEqual([]);
+      });
+
+      it("needs integrations:read alone", async () => {
+        await seedActive("@ctx/open", {});
+        const keyWith = async (scopes: string[]) =>
+          (
+            await seedApiKey({
+              createdBy: ctx.user.id,
+              orgId: ctx.orgId,
+              spaceId: ctx.defaultSpaceId,
+              scopes,
+            })
+          ).rawKey;
+        const reader = await read({
+          Authorization: `Bearer ${await keyWith(["integrations:read"])}`,
+        });
+        expect(
+          reader.unauthenticated_integrations.data.map((e) => e.integration_package_id),
+        ).toEqual(["@ctx/open"]);
+        const blind = await read({
+          Authorization: `Bearer ${await keyWith(["integrations:connect"])}`,
+        });
+        expect(blind.unauthenticated_integrations).toEqual({
+          data: [],
+          truncated: false,
+          total: 0,
+        });
+      });
+
+      it("withholds the whole list past the cap, never a prefix", async () => {
+        for (let i = 0; i < 16; i++) {
+          await seedActive(`@ctx/n${String(i).padStart(2, "0")}`, {});
+        }
+        expect((await read()).unauthenticated_integrations).toEqual({
+          data: [],
+          truncated: true,
+          total: 16,
+        });
+      });
+
+      it("reads a remote one's tools from the stored listing, never from its server", async () => {
+        const id = "@ctx/remote";
+        // A closed port: reading it would fail, and the counts below would not exist.
+        await seedActive(id, {
+          source: {
+            kind: "remote",
+            remote: { url: "http://127.0.0.1:9/mcp", transport: "streamable-http" },
+          },
+        });
+        await seedActive("@ctx/local", { display_name: "Local" });
+        const toolsOf = async () => {
+          const { data } = (await read()).unauthenticated_integrations;
+          return Object.fromEntries(
+            data.map((entry) => [
+              entry.integration_package_id,
+              (entry as Entry & { tools?: unknown }).tools,
+            ]),
+          );
+        };
+        // Never listed, and not remote: nothing to count for either.
+        expect(await toolsOf()).toEqual({
+          "@ctx/local": undefined,
+          [id]: { available: 0, pending_approval: 0, listed_at: null },
+        });
+
+        await recordToolSnapshot({
+          orgId: ctx.orgId,
+          packageId: id,
+          connectionId: null,
+          tools: ["search", "write"].map((name) => ({
+            name,
+            inputSchema: { type: "object" as const },
+          })),
+          truncated: false,
+        });
+        const [snapshot] = await readToolSnapshots({ orgId: ctx.orgId, packageId: id });
+        expect((await toolsOf())[id]).toEqual({
+          available: 0,
+          pending_approval: 2,
+          listed_at: snapshot!.listedAt.toISOString(),
+        });
+
+        const search = snapshot!.tools.find((tool) => tool.name === "search")!;
+        await db.insert(integrationToolApprovals).values({
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          packageId: id,
+          toolName: "search",
+          fingerprint: search.fingerprint,
+          definition: search.definition!,
+        });
+        await db.insert(integrationToolBlocks).values({
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          packageId: id,
+          toolName: "write",
+        });
+        expect((await toolsOf())[id]).toMatchObject({ available: 1, pending_approval: 0 });
       });
     });
 

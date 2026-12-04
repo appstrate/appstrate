@@ -203,6 +203,23 @@ describe("skills/list and resources/read", () => {
     expect((await call(headers, "skills/get", { uri: teamUri() })).error?.code).toBe(-32602);
   });
 
+  it("lists a skill active in several spaces once, at the first space where it is readable", async () => {
+    await seedSpacePackage(teamB.id, TONE);
+    const toneInB = toneUri().replace(owner.defaultSpaceId, teamB.id);
+    expect((await listUris(ownerHeaders())).sort()).toEqual([toneUri(), teamUri()].sort());
+    const readsB = await guest({
+      [owner.defaultSpaceId]: ["mcp:read"],
+      [teamB.id]: ["mcp:read", "skills:read"],
+    });
+    expect((await listUris(readsB)).sort()).toEqual([toneInB, teamUri()].sort());
+    // The URI of a space whose copy is not listed still reads it there.
+    const read = await call(ownerHeaders(), "resources/read", { uri: toneInB });
+    expect((read.result?.contents as Array<{ uri: string }>)[0]!.uri).toBe(toneInB);
+    expect(
+      (await call(ownerHeaders(), "skills/get", { uri: toneInB })).result?.skill,
+    ).toMatchObject({ uri: toneInB });
+  });
+
   it("lists and reads nothing without skills:read", async () => {
     const headers = await guest({ [owner.defaultSpaceId]: ["mcp:read"] });
     expect(await listUris(headers)).toEqual([]);
@@ -826,7 +843,7 @@ describe("search across spaces", () => {
     expect(mixed.isError).toBe(false);
     expect(mixed.data.items).toEqual([
       expect.objectContaining({ id: toneUri(), kind: "skill" }),
-      expect.objectContaining({ id: teamUri(), isError: true, code: "space_mismatch" }),
+      expect.objectContaining({ id: teamUri(), kind: "tool_refusal", code: "space_mismatch" }),
     ]);
   });
 

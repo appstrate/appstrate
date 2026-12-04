@@ -135,6 +135,11 @@ export interface CoreResources {
   // Org-wide integration OAuth clients (+ the org-tier default), inherited by every
   // space; the org half of `integrations:configure`, session-only for the same reason.
   "org-integrations": "configure";
+  // Asking members of the space to connect an integration, and following the answers. Never
+  // API-key-grantable, and creating or cancelling a request takes the dashboard session
+  // (`requireDashboardSession`, outside the MCP catalog): a request notifies people, so it stays a
+  // human's act. A recipient answers with `integrations:connect`.
+  "connection-requests": "read" | "write";
 }
 
 /** Core resource names. */
@@ -325,6 +330,7 @@ export const CORE_RESOURCE_ACTIONS = {
     "share",
   ],
   "org-integrations": ["configure"],
+  "connection-requests": ["read", "write"],
 } as const satisfies { readonly [R in CoreResource]: readonly CoreResources[R][] };
 
 /** Read by the module loader at boot to refuse a module re-declaring a core resource name. */
@@ -366,6 +372,7 @@ export const CORE_RESOURCE_LEVELS = {
   "api-keys": "space",
   "credential-proxy": "space",
   integrations: "space",
+  "connection-requests": "space",
 } as const satisfies Record<CoreResource, PermissionLevel>;
 
 /** Core permission strings granted by org roles. */

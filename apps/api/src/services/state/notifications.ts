@@ -128,18 +128,25 @@ export async function createAgentMessageNotifications(
 }
 
 /**
- * Writes one `integration_tools_review` notice per recipient in `spaceId`; the partial unique
- * index (one unread notice per space, recipient and integration) absorbs the rest. Who to ask, and
- * whether to, is `services/integration-tool-review.ts`'s judgement.
+ * Writes one notice of `type` per recipient in `spaceId`; the partial unique index (one unread
+ * notice per space, recipient and subject) absorbs a repeat. Who to ask, and whether to, is the
+ * caller's judgement (`services/integration-tool-review.ts`, `services/connection-requests.ts`).
+ * `executor` lets the caller write them in the transaction that holds the subject.
  */
-export async function insertToolReviewNotifications(params: {
-  orgId: string;
-  spaceId: string;
-  recipientUserIds: readonly string[];
-  payload: NotificationPayloads["integration_tools_review"];
-}): Promise<void> {
+export async function insertUserNotifications<
+  K extends "integration_tools_review" | "connection_requested",
+>(
+  type: K,
+  params: {
+    orgId: string;
+    spaceId: string;
+    recipientUserIds: readonly string[];
+    payload: NotificationPayloads[K];
+  },
+  executor: DbOrTx = db,
+): Promise<void> {
   if (params.recipientUserIds.length === 0) return;
-  await db
+  await executor
     .insert(notifications)
     .values(
       params.recipientUserIds.map((userId) => ({
@@ -147,7 +154,7 @@ export async function insertToolReviewNotifications(params: {
         spaceId: params.spaceId,
         recipientType: "user" as const,
         recipientId: userId,
-        type: "integration_tools_review" as const,
+        type,
         payload: toPgSafe(params.payload),
       })),
     )
@@ -157,8 +164,8 @@ export async function insertToolReviewNotifications(params: {
 /**
  * Tell a connection's owner about it: `credential_needs_reconnection` (it died; one announcement per
  * flip, no `runId`; model-provider credentials write no row here, who receives it is undecided
- * #1310) or `connection_scopes_requested` (a server asked for scopes it does not hold; its partial
- * unique index holds it to one unread notice per (recipient, connection), the rest is absorbed).
+ * #1310) or `connection_scopes_requested` (a server asked for scopes it does not hold). A partial unique
+ * index holds each to one unread notice per (recipient, connection); a repeat is absorbed.
  */
 export async function createConnectionNotice<
   K extends "credential_needs_reconnection" | "connection_scopes_requested",
@@ -168,7 +175,8 @@ export async function createConnectionNotice<
     orgId: string;
     spaceId: string;
     recipient: Actor;
-    payload: NotificationPayloads[K];
+    /** `connection_id` is required here: the unique indexes and the settle functions match on it. */
+    payload: NotificationPayloads[K] & { connection_id: string };
   },
 ): Promise<void> {
   await db
@@ -202,6 +210,68 @@ export async function settleScopeRequestNotices(
         eq(notifications.type, "connection_scopes_requested"),
         isNull(notifications.readAt),
         sql`${notifications.payload}->>'connection_id' = ${connectionId}`,
+      ),
+    );
+}
+
+/** Read the unread `credential_needs_reconnection` notice of a connection once it is reconnected. */
+export async function settleReconnectionNotices(
+  executor: DbOrTx,
+  orgId: string,
+  connectionId: string,
+): Promise<void> {
+  await executor
+    .update(notifications)
+    .set({ readAt: new Date() })
+    .where(
+      and(
+        eq(notifications.orgId, orgId),
+        eq(notifications.type, "credential_needs_reconnection"),
+        isNull(notifications.readAt),
+        sql`${notifications.payload}->>'connection_id' = ${connectionId}`,
+      ),
+    );
+}
+
+/** The notices of the requests whose payload `key` is `value`, optionally one recipient's only. */
+function connectionRequestNotices(
+  orgId: string,
+  match: { key: "request_id" | "scope_set_id"; value: string },
+  userId?: string,
+): SQL {
+  return and(
+    eq(notifications.orgId, orgId),
+    eq(notifications.type, "connection_requested"),
+    sql`${notifications.payload}->>${match.key} = ${match.value}`,
+    userId === undefined
+      ? undefined
+      : and(eq(notifications.recipientType, "user"), eq(notifications.recipientId, userId)),
+  )!;
+}
+
+/** Remove every notice of the requests whose payload `key` is `value` (a cancelled request, a deleted scope set), read or not. */
+export async function deleteConnectionRequestNotices(
+  executor: DbOrTx,
+  orgId: string,
+  match: { key: "request_id" | "scope_set_id"; value: string },
+): Promise<void> {
+  await executor.delete(notifications).where(connectionRequestNotices(orgId, match));
+}
+
+/** The recipient answered (declined, or connected what it asks): their notice of the request stops asking. */
+export async function readConnectionRequestNotice(
+  executor: DbOrTx,
+  orgId: string,
+  requestId: string,
+  userId: string,
+): Promise<void> {
+  await executor
+    .update(notifications)
+    .set({ readAt: new Date() })
+    .where(
+      and(
+        connectionRequestNotices(orgId, { key: "request_id", value: requestId }, userId),
+        isNull(notifications.readAt),
       ),
     );
 }

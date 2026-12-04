@@ -53,28 +53,40 @@ const DEFAULT_CLIENT_INFO: Implementation = {
 };
 
 /**
- * Origins found legacy: their next connect skips the probe. A legacy verdict cannot expire on its
- * own (an upgraded dual-era server still answers `initialize`), hence the TTL.
+ * Endpoints found legacy: their next connect skips the probe. Keyed by endpoint, not origin: one
+ * host can serve both eras on different paths. A legacy verdict cannot expire on its own (an
+ * upgraded dual-era server still answers `initialize`), hence the TTL.
  */
-const legacyOrigins = createCache<true>({
-  name: "mcp-transport.legacy-origins",
+const legacyEndpoints = createCache<true>({
+  name: "mcp-transport.legacy-endpoints",
   ttlMs: 15 * 60_000,
 });
 
-const isRememberedLegacy = (origin: string) => legacyOrigins.peek(origin) === true;
+/** The endpoint an era verdict belongs to: origin and path; query and fragment do not pick a server. */
+const eraKey = (url: URL) => `${url.origin}${url.pathname}`;
 
-function forgetLegacy(origin: string): void {
+const isRememberedLegacy = (url: URL) => legacyEndpoints.peek(eraKey(url)) === true;
+
+const rememberLegacy = (url: URL) => legacyEndpoints.set(eraKey(url), true);
+
+function forgetLegacy(url: URL): void {
   // `invalidate` broadcasts: not on every modern connect.
-  if (isRememberedLegacy(origin)) legacyOrigins.invalidate(origin);
+  if (isRememberedLegacy(url)) legacyEndpoints.invalidate(eraKey(url));
 }
 
-/** Forget every era verdict: each origin's next connect probes. For tests (`./testing`). */
+/** Forget every era verdict: each endpoint's next connect probes. For tests (`./testing`). */
 export function forgetProtocolEras(): void {
-  legacyOrigins.clear();
+  legacyEndpoints.clear();
 }
 
-/** Bound on the era probe, which the SDK would otherwise let run its 60 s default. */
+/**
+ * Bound on `server/discover`, which the SDK would otherwise let run its 60 s default. It also
+ * bounds a `modern` connect, whose probe is its handshake and carries no signal.
+ */
 const ERA_PROBE_TIMEOUT_MS = 10_000;
+
+/** The revision a `modern` connect pins. */
+export const MODERN_PROTOCOL_VERSION = "2026-07-28";
 
 export interface McpProtocol {
   /** `modern`: 2026-07-28 and later, stateless. `legacy`: the 2025 `initialize` handshake. */
@@ -91,10 +103,14 @@ export interface AppstrateMcpClientOptions {
 
 export interface McpHttpClientOptions extends AppstrateMcpClientOptions {
   /**
-   * `auto` (default): negotiate the era. `legacy`: the `initialize` handshake, no probe, for a
-   * first-party server legacy by construction (the sidecar's `/mcp`, the platform MCP module).
+   * `auto` (default): negotiate the era. `modern`: `server/discover` at 2026-07-28 and nothing
+   * else, for a first-party server modern by construction (the platform's own `/api/mcp`): a failed
+   * probe fails the connect with its own error, never falls back to `initialize`. `legacy`: the
+   * `initialize` handshake, no probe, for a first-party server legacy by construction (the
+   * sidecar's `/mcp`, the platform's run-tools server). Only `auto` reads or writes the remembered
+   * legacy verdicts.
    */
-  era?: "auto" | "legacy";
+  era?: "auto" | "modern" | "legacy";
   /** Told of a tool excluded from `tools/list` for an invalid `x-mcp-header` (SEP-2243). */
   onWarning?: (message: string, data: Record<string, unknown>) => void;
   bearerToken?: string;
@@ -208,19 +224,21 @@ export async function createMcpHttpClient(
 }
 
 /**
- * One connect, era included. An origin remembered legacy connects with `initialize`; only a 4xx
- * that refuses the request itself (the server stopped speaking it) drops the verdict and probes
- * again. An auth refusal, an outage or a retryable 408/429 keeps the verdict and surfaces its own
- * error: none says anything of the era, and a re-probe would only wait it out twice.
+ * One connect, era included. A pinned era connects in it alone. An endpoint remembered legacy
+ * connects with `initialize`; only a 4xx that refuses the request itself (the server stopped
+ * speaking it) drops the verdict and probes again. An auth refusal, an outage or a retryable
+ * 408/429 keeps the verdict and surfaces its own error: none says anything of the era, and a
+ * re-probe would only wait it out twice.
  */
 async function connectOnce(
   targetUrl: URL,
   headers: Record<string, string>,
   options: McpHttpClientOptions,
 ): Promise<AppstrateMcpClient> {
-  if (options.era === "legacy") return connectAttempt(targetUrl, headers, options, "legacy");
-  const origin = targetUrl.origin;
-  if (isRememberedLegacy(origin)) {
+  if (options.era === "legacy" || options.era === "modern") {
+    return connectAttempt(targetUrl, headers, options, options.era);
+  }
+  if (isRememberedLegacy(targetUrl)) {
     try {
       return await connectAttempt(targetUrl, headers, options, "legacy");
     } catch (err) {
@@ -228,7 +246,7 @@ async function connectOnce(
       const refused =
         status !== undefined && status >= 400 && status < 500 && !RETRYABLE_4XX.has(status);
       if (options.signal?.aborted || !refused || isAuthRefusal(err)) throw err;
-      forgetLegacy(origin);
+      forgetLegacy(targetUrl);
     }
   }
   return probeThenFallback(targetUrl, headers, options);
@@ -251,7 +269,7 @@ async function probeThenFallback(
     if (!(err instanceof ProbeInconclusive) || options.signal?.aborted) throw err;
     try {
       const connected = await connectAttempt(targetUrl, headers, options, "legacy");
-      legacyOrigins.set(targetUrl.origin, true);
+      rememberLegacy(targetUrl);
       return connected;
     } catch (fallback) {
       if (options.signal?.aborted) throw fallback;
@@ -293,7 +311,7 @@ async function connectAttempt(
   targetUrl: URL,
   headers: Record<string, string>,
   options: McpHttpClientOptions,
-  era: "auto" | "legacy",
+  era: "auto" | "modern" | "legacy",
 ): Promise<AppstrateMcpClient> {
   // The SDK wraps a fault of the probe's request in an `SdkError`; the fault the injected fetch
   // threw (a credential proxy's refusal) is handed back as itself. The methods sent tell a failed
@@ -321,7 +339,8 @@ async function connectAttempt(
   });
   const client = new DualEraClient(options.clientInfo ?? DEFAULT_CLIENT_INFO, {
     versionNegotiation: {
-      mode: "auto",
+      // Pin mode never falls back: a probe that is not modern evidence fails the connect.
+      mode: era === "modern" ? { pin: MODERN_PROTOCOL_VERSION } : "auto",
       probe: { timeoutMs: Math.min(ERA_PROBE_TIMEOUT_MS, options.defaultTimeoutMs ?? Infinity) },
     },
   });
@@ -335,11 +354,11 @@ async function connectAttempt(
     if (era === "auto" && !pastProbe && isInconclusiveProbe(err)) throw new ProbeInconclusive(err);
     throw err;
   }
-  // Only a probe sets the verdict: never renewed on the cached path (a busy origin would never
+  // Only a probe sets the verdict: never renewed on the cached path (a busy endpoint would never
   // be re-probed), never set by a caller's pin.
   if (era === "auto") {
-    if (client.getProtocolEra() === "legacy") legacyOrigins.set(targetUrl.origin, true);
-    else forgetLegacy(targetUrl.origin);
+    if (client.getProtocolEra() === "legacy") rememberLegacy(targetUrl);
+    else forgetLegacy(targetUrl);
   }
   return buildClient(
     dualEraSession(client, options.onWarning),

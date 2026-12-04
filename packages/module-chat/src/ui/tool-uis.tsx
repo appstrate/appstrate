@@ -19,6 +19,7 @@
 
 import * as React from "react";
 import { useAuiState, type ToolCallMessagePartProps } from "@assistant-ui/react";
+import { getPartialJsonObjectMeta } from "assistant-stream/utils";
 import { ArrowUpRightIcon } from "lucide-react";
 import { formatDuration } from "@appstrate/core/format";
 import { useChatHost } from "./runtime-context.ts";
@@ -53,7 +54,7 @@ import {
   packagePageHref,
   type CreatedPackage,
 } from "./package-created.ts";
-import { isConnectOperation } from "../connect-offer.ts";
+import { connectPackageIdOf, isConnectOperation } from "../connect-offer.ts";
 import { showCall } from "./tool-presentation.ts";
 import { isCallInProgress } from "./turn-status.ts";
 import { callPartSpaceOf, type StoredResult } from "./use-call-presentation.ts";
@@ -109,9 +110,6 @@ function RunLaunchLine({
     />
   );
 }
-
-/** `invoke_operation`'s arguments, as its lines read them. */
-type InvokeOperationArgs = { operation_id?: string; path_params?: { packageId?: string } };
 
 /** A call as its thread line reads it: the assistant-ui part, and what its stored part says. */
 type LineCall = Parameters<typeof deriveToolPhase>[0] & {
@@ -209,14 +207,16 @@ export function ToolStep(props: ToolPartProps) {
  */
 export function InvokeOperationBreakout(props: ToolPartProps) {
   const { result } = props;
-  const args = props.args as InvokeOperationArgs | undefined;
-  const opId = args?.operation_id ?? "";
+  const opId = (props.args as { operation_id?: string } | undefined)?.operation_id ?? "";
   const phase = deriveToolPhase(props);
 
-  // Mounted from the kickoff's first frame (before the result carries the connect url), so the
-  // connect card does not appear mid-stream. A kickoff that settles without an offer (a failure
-  // included: its step's cross says so, the panel says why) leaves no card.
+  // Mounted once the kickoff's complete input names its integration (before the result carries the url).
+  // A kickoff that settles without an offer (a failure included) leaves no card.
   if (isConnectOperation(opId)) {
+    // assistant-ui marks the args of a call whose input is still streaming as partial JSON.
+    const streaming = getPartialJsonObjectMeta(props.args)?.state === "partial";
+    const packageId = streaming ? undefined : connectPackageIdOf(props.args);
+    if (!packageId) return null;
     // One connect card: each connect route mints a single link.
     const offer = extractAuthOffers(result)[0];
     if (!offer && (phase === "success" || phase === "error")) return null;
@@ -226,9 +226,7 @@ export function InvokeOperationBreakout(props: ToolPartProps) {
         spaceId={callPartSpaceOf(props)}
         authUrl={offer?.authUrl}
         state={offer?.state}
-        // The connect routes return no `packageId`; the call's own path
-        // param is the integration this connect card connects.
-        packageId={args?.path_params?.packageId}
+        packageId={packageId}
         toolCallId={props.toolCallId}
         expiresAt={offer?.expiresAt}
         offeredAt={offer?.offeredAt}

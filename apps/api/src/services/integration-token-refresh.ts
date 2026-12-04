@@ -38,6 +38,7 @@ import {
   markIntegrationConnectionNeedsReconnection,
   recordIntegrationRefreshFailure,
   recordUnrefreshableRejection,
+  recordClientRefreshError,
   resolveIntegrationClientById,
 } from "./integration-connections.ts";
 import { checkEgressUrl } from "../lib/egress-host-guard.ts";
@@ -140,7 +141,7 @@ async function refreshUnderLock(
     },
     doRefresh: () =>
       doRefresh(
-        { connectionId, clientRef: connection.clientRef },
+        { connectionId, orgId: connection.orgId, clientRef: connection.clientRef },
         packageIdForLog,
         authKeyForLog,
         freshCiphertext,
@@ -151,7 +152,11 @@ async function refreshUnderLock(
 }
 
 async function doRefresh(
-  { connectionId, clientRef }: { connectionId: string; clientRef: string | null },
+  {
+    connectionId,
+    orgId,
+    clientRef,
+  }: { connectionId: string; orgId: string; clientRef: string | null },
   packageId: string,
   authKey: string,
   credentialsEncrypted: string,
@@ -191,7 +196,7 @@ async function doRefresh(
       });
     }
     if (!(err instanceof RefreshError)) throw err;
-    throw await exchangeFailureVerdict(err, { packageId, authKey, connectionId });
+    throw await exchangeFailureVerdict(err, { packageId, authKey, connectionId, orgId, clientRef });
   }
 
   // `parseTokenResponse` may return `undefined` for refreshToken on flows
@@ -242,19 +247,26 @@ async function doRefresh(
       : new RefreshVerdictError("retry", "connection_changed");
   }
 
+  await recordClientRefreshError(orgId, clientRef, null);
   return { fields: newCreds, expiresAt, credentialRevision: written.credentialRevision };
 }
 
 async function exchangeFailureVerdict(
   err: RefreshError,
-  log: { packageId: string; authKey: string; connectionId: string },
+  log: {
+    packageId: string;
+    authKey: string;
+    connectionId: string;
+    orgId: string;
+    clientRef: string | null;
+  },
 ): Promise<RefreshVerdictError> {
   switch (err.kind) {
     case "revoked":
       await markIntegrationConnectionNeedsReconnection(log.connectionId, "refresh_token_revoked");
       return new RefreshVerdictError("dead", "refresh_token_revoked", { cause: err });
     case "client_rejected":
-    case "misconfigured":
+    case "misconfigured": {
       // A manifest or client defect (RFC 6749 §5.2): a reconnect cannot fix it, so never counted.
       logger.error(
         "Integration refresh refused — the token endpoint rejected the OAuth client or request",
@@ -264,7 +276,15 @@ async function exchangeFailureVerdict(
           error: err.message,
         },
       );
-      return new RefreshVerdictError("retry", "oauth_client_rejected", { cause: err });
+      if (err.oauthError !== undefined) {
+        await recordClientRefreshError(log.orgId, log.clientRef, err.oauthError);
+      }
+      return new RefreshVerdictError(
+        "retry",
+        err.kind === "client_rejected" ? "oauth_client_rejected" : "oauth_request_misconfigured",
+        { cause: err },
+      );
+    }
     case "transient": {
       const env = getEnv();
       const counted = await recordIntegrationRefreshFailure(
@@ -414,7 +434,7 @@ function expiresWithinLeadWindow(expiresAt: Date | null): boolean {
 
 /**
  * Build the OAuth2 {@link IntegrationRefreshContext} for an integration
- * auth from the connection's pinned client (system, org or space). Returns
+ * auth from the connection's pinned client (org or space row, or metadata document). Returns
  * `null` (the auth is not refreshable) for: non-oauth2 auths, auths without a
  * `tokenUrl`, a pinned client that no longer resolves, and an unreadable client secret
  * (a missing key throws the 503).
@@ -440,8 +460,9 @@ export async function buildIntegrationOAuthRefreshContext(
   if (authDef.type !== "oauth2") return null;
   const { clientRef, oauthResource } = connection;
 
-  // Resolve the SAME client that minted the connection by its pinned id (system
-  // env or space/org custom row), with the cross-scope escalation guard.
+  // Resolve the SAME client that minted the connection by its pinned id (a space/org
+  // row, adopted platform client included, or a metadata document), with the cross-scope
+  // escalation guard.
   // Null → since-removed / remapped / cross-scope id: skip (needs_reconnection).
   const client =
     clientRef === null

@@ -213,7 +213,7 @@ export const APPEARANCE_PROPERTIES = {
   },
   color: {
     type: ["string", "null"],
-    description: `The colour, a palette key: ${APPEARANCE_COLORS.map((c) => `\`${c}\``).join(", ")}. \`null\` means derived from the resource id (a stable hue, never \`neutral\`); \`neutral\` is an explicit choice. An agent's is \`_meta["dev.appstrate/ui"].color\`, \`null\` when that is not a palette key.`,
+    description: `The colour, a palette key: ${APPEARANCE_COLORS.map((c) => `\`${c}\``).join(", ")}. \`null\` means derived from the resource id (a stable hue, never \`neutral\` nor \`transparent\`); \`neutral\` and \`transparent\` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is \`_meta["dev.appstrate/ui"].color\`, \`null\` when that is not a palette key.`,
   },
 } as const;
 
@@ -1061,7 +1061,16 @@ export const schemas = {
   },
   OrgInvitationInfo: {
     type: "object",
-    required: ["id", "email", "role", "space_assignments", "token", "expiresAt", "createdAt"],
+    required: [
+      "id",
+      "email",
+      "role",
+      "space_assignments",
+      "token",
+      "status",
+      "expiresAt",
+      "createdAt",
+    ],
     properties: {
       id: { type: "string" },
       email: { type: "string" },
@@ -1072,6 +1081,12 @@ export const schemas = {
         description: "Space memberships applied when the invitation is accepted.",
       },
       token: { type: "string" },
+      status: {
+        type: "string",
+        enum: ["pending", "declined"],
+        description:
+          "`declined`: the invitee turned it down (`POST /api/me/invitations/{id}/decline`). Listed until the date it would have expired, or until the same address is invited again; its token joins nothing, and it is not edited.",
+      },
       expiresAt: { type: "string", format: "date-time" },
       createdAt: { type: "string", format: "date-time" },
     },
@@ -1877,7 +1892,7 @@ export const schemas = {
       model_connection_label: {
         type: ["string", "null"],
         description:
-          "Name of the model connection the run was launched on (`modelCredentialId`). `null` for a built-in or aliased model, and once that connection is deleted. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended.",
+          "Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended.",
       },
       runner_name: {
         type: ["string", "null"],
@@ -2334,7 +2349,10 @@ export const schemas = {
       "owner_name",
       "allowed_actions",
       "config_id",
+      "serving_rank",
       "suspended",
+      "suspended_at",
+      "suspended_by",
       "serves_model_ids",
       "created_by",
       "createdAt",
@@ -2363,12 +2381,6 @@ export const schemas = {
       oauth_email: { type: ["string", "null"] },
       needs_reconnection: { type: "boolean" },
       ...NEEDS_RECONNECTION_RECORD_PROPERTIES,
-      needs_reconnection_cause: {
-        ...NEEDS_RECONNECTION_RECORD_PROPERTIES.needs_reconnection_cause,
-        description:
-          NEEDS_RECONNECTION_RECORD_PROPERTIES.needs_reconnection_cause.description +
-          " A credential whose stored secret cannot be decrypted reads `credentials_undecryptable`, derived rather than stored, with `needs_reconnection_at` `null`.",
-      },
       owner_type: {
         type: "string",
         enum: [...MODEL_CREDENTIAL_OWNERS],
@@ -2400,6 +2412,22 @@ export const schemas = {
         description:
           "Set aside by whoever may `edit` it (`PATCH` with `suspended`): it serves no call and the next connection of its configuration does, until it is resumed. Its secret stays stored and refreshed, and `test` still reaches it. Always `false` on a built-in credential.",
       },
+      serving_rank: {
+        type: ["integer", "null"],
+        minimum: 1,
+        description:
+          "Position among the connections of its side (the organization's, or one member's own) that serve now, in the order they are tried: `1` serves first. Subscriptions come before API keys, then the oldest, then the lowest id. `null` on a suspended or dead connection, which serves nothing, and on a built-in credential.",
+      },
+      suspended_at: {
+        type: ["string", "null"],
+        format: "date-time",
+        description: "When it was set aside; `null` unless `suspended`.",
+      },
+      suspended_by: {
+        type: ["string", "null"],
+        description:
+          "The user who set it aside; `null` unless `suspended`, when a delegate (an API key or an end user) did it, and once that user is deleted.",
+      },
       serves_model_ids: {
         type: "array",
         items: { type: "string" },
@@ -2415,7 +2443,7 @@ export const schemas = {
     type: "object",
     required: [
       "id",
-      "provider_id",
+      "providerId",
       "provider_name",
       "label",
       "base_url",
@@ -2432,7 +2460,7 @@ export const schemas = {
     ],
     properties: {
       id: { type: "string", format: "uuid" },
-      provider_id: {
+      providerId: {
         type: "string",
         description:
           "The family's representative provider (`anthropic` serves Anthropic keys and Claude Code subscriptions), or the gateway provider.",
@@ -2454,11 +2482,11 @@ export const schemas = {
         description: "The providers whose connections fit this configuration, API keys first.",
         items: {
           type: "object",
-          required: ["provider_id", "display_name", "auth_mode"],
+          required: ["providerId", "displayName", "authMode"],
           properties: {
-            provider_id: { type: "string" },
-            display_name: { type: "string" },
-            auth_mode: { type: "string", enum: ["api_key", "oauth2"] },
+            providerId: { type: "string" },
+            displayName: { type: "string" },
+            authMode: { type: "string", enum: ["api_key", "oauth2"] },
           },
         },
       },
@@ -3004,6 +3032,105 @@ export const schemas = {
       },
       createdAt: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  IntegrationScopeSet: {
+    type: "object",
+    required: [
+      "id",
+      "auth_key",
+      "name",
+      "description",
+      "scopes",
+      "unknown_scopes",
+      "createdAt",
+      "updatedAt",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      auth_key: { type: "string" },
+      name: { type: "string", minLength: 1, maxLength: 80 },
+      description: { type: ["string", "null"], maxLength: 300 },
+      scopes: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "The scopes the set suggests at connect time, in the order written. A suggestion, never a ceiling.",
+      },
+      unknown_scopes: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "The subset of `scopes` the auth's current `scope_catalog` no longer lists, computed at read time. Such a set stays readable; a write must name catalog scopes only.",
+      },
+      createdAt: { type: "string", format: "date-time" },
+      updatedAt: { type: "string", format: "date-time" },
+    },
+  },
+  ConnectionRequestCandidate: {
+    type: "object",
+    description: "A member a connection request can be addressed to.",
+    required: ["userId", "name", "email"],
+    properties: {
+      userId: { type: "string" },
+      name: { type: "string" },
+      email: { type: "string" },
+    },
+  },
+  ConnectionRequest: {
+    type: "object",
+    description:
+      "A governor's request that members connect an integration auth with a scope set. It references the set: editing the set changes what the request expects, deleting it deletes the request. A recipient's `status` is derived when read from their own connections reachable in the space.",
+    required: [
+      "id",
+      "integration_package_id",
+      "auth_key",
+      "scope_set",
+      "message",
+      "created_by_name",
+      "createdAt",
+      "recipients",
+    ],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      integration_package_id: { type: "string", description: "The integration (`@scope/name`)." },
+      auth_key: { type: "string" },
+      scope_set: {
+        type: "object",
+        required: ["id", "name"],
+        properties: { id: { type: "string", format: "uuid" }, name: { type: "string" } },
+      },
+      message: { type: ["string", "null"], maxLength: 500 },
+      created_by_name: {
+        type: ["string", "null"],
+        description: "Null once the requester's account is gone.",
+      },
+      createdAt: { type: "string", format: "date-time" },
+      recipients: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["userId", "name", "email", "status", "declined_at", "fulfilled_at"],
+          properties: {
+            userId: { type: "string" },
+            name: { type: "string" },
+            email: { type: "string" },
+            status: {
+              type: "string",
+              enum: ["pending", "fulfilled", "declined", "unavailable"],
+              description:
+                "`fulfilled` once `fulfilled_at` is stored, i.e. once one of their healthy connections of this integration auth, reachable in the space, covered the auth's `required_scopes` and the set's scopes the catalog still lists (even after a decline; a scope set edit judges it again); else `declined` once the recipient declined; else `unavailable` when they can no longer connect in the space (they no longer hold `integrations:connect` there); else `pending`.",
+            },
+            declined_at: { type: ["string", "null"], format: "date-time" },
+            fulfilled_at: {
+              type: ["string", "null"],
+              format: "date-time",
+              description:
+                "When a connection of the recipient covered the request; null until then.",
+            },
+          },
+        },
+      },
     },
   },
   OrgProxy: {

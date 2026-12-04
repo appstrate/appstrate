@@ -85,6 +85,7 @@ const FORM_ICONS: Record<IconForm, LucideIcon> = {
 
 const COLOR_NAME_KEYS: Record<AppearanceColor, string> = {
   neutral: "appearance.colorName.neutral",
+  transparent: "appearance.colorName.transparent",
   blue: "appearance.colorName.blue",
   emerald: "appearance.colorName.emerald",
   violet: "appearance.colorName.violet",
@@ -154,7 +155,13 @@ function Swatch({ color, children }: { color: AppearanceColor; children?: ReactN
         SWATCH_RING,
       )}
     >
-      {children ?? <span className="size-3 rounded-full bg-current" />}
+      {children ??
+        (color === "transparent" ? (
+          // No colour: a checkerboard, the editor convention for an empty background.
+          <span className="size-full rounded-full bg-[repeating-conic-gradient(color-mix(in_oklab,var(--color-muted-foreground)_35%,transparent)_0_25%,transparent_0_50%)] bg-[length:8px_8px]" />
+        ) : (
+          <span className="size-3 rounded-full bg-current" />
+        ))}
     </span>
   );
 }

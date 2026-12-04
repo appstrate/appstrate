@@ -90,7 +90,45 @@ With SMTP on, the instance also mails account notices: a password change or rese
 
 These sign-in and account emails are written in the language of the account's profile, and in French for an address that has no account yet (a magic-link sign-up). When the mail server refuses one, the request still answers as if it had been sent, and the platform logs the warning `auth: auth e-mail not sent` with the template name, addresses masked. Look for it when you test.
 
-The Compose files shipped since 1.0.0-beta.65 forward the SMTP and the Google and GitHub sign-in variables. The tier templates of earlier releases do not, so with an older file check that they are listed under `appstrate.environment` (see [Docker Compose](/self-hosting/docker-compose#compose-forwards-only-what-it-lists)).
+The Compose files shipped with Appstrate forward the SMTP and the Google, GitHub and Microsoft sign-in variables. A file copied from an earlier release may not, so check that the ones you set are listed under `appstrate.environment` (see [Docker Compose](/self-hosting/docker-compose#compose-forwards-only-what-it-lists)).
+
+## Sign in with Microsoft Entra ID
+
+Set `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` to add a "Continue with Microsoft" button for work and school accounts. Google and GitHub sign-in follow the same pattern, with their own variable pairs.
+
+1. In the Entra admin center, open **App registrations**, then **New registration**. For **Supported account types**, choose "Accounts in any organizational directory" (multitenant), "Accounts in any organizational directory and personal Microsoft accounts" (to also admit personal accounts) or "Accounts in this organizational directory only" (single tenant).
+2. Add a **Web** redirect URI: `{APP_URL}/api/auth/callback/microsoft`. Entra requires `https`, except for the exact host `localhost`: a local `http://<name>.localhost` address is accepted at registration but refused at sign-in (`AADSTS500117`).
+3. Under **Certificates & secrets**, create a client secret.
+4. Under **Token configuration**, choose **Add optional claim**, token type **ID**, and add `email` and `xms_edov`.
+5. Set the variables, and `MICROSOFT_TENANT_ID` when needed:
+
+```bash
+MICROSOFT_CLIENT_ID=<application (client) ID>
+MICROSOFT_CLIENT_SECRET=<client secret value>
+# optional: organizations (default), common, consumers or a tenant GUID
+MICROSOFT_TENANT_ID=organizations
+```
+
+`MICROSOFT_TENANT_ID` decides who may sign in, and must match the supported account types of the app registration:
+
+| Value                     | Who may sign in                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| `organizations` (default) | Work and school accounts of any tenant                                                 |
+| `common`                  | Work and school accounts, and personal Microsoft accounts (Outlook.com, Hotmail, Live) |
+| `consumers`               | Personal Microsoft accounts only                                                       |
+| a tenant GUID             | That tenant's members only (required for a single-tenant app registration)             |
+
+The sign-in always shows Microsoft's account picker, so a user signed in to several Microsoft accounts chooses which one to use.
+
+Appstrate checks the tenant itself: the token's issuer must name the account's own tenant, and `MICROSOFT_TENANT_ID` must admit that tenant. Guest users of a tenant are always refused: an account is accepted only when a member signs in to their own tenant. A personal account is a member of Microsoft's consumer tenant.
+
+`xms_edov` is required. An Entra administrator can set any email address on a user, so an address alone proves nothing. Appstrate accepts a Microsoft identity only when Entra asserts, through `xms_edov`, that the tenant verified the domain of that address. For a personal account the claim means less: Microsoft verified that the user controlled the address, and no organization vouches for its domain. Under `common` or `consumers`, `AUTH_ALLOWED_SIGNUP_DOMAINS` and the linking to an existing account with the same address rest on that verification. Without the claim, or when it is false, the sign-in is refused with `email_not_found`, and linking a Microsoft account from the preferences page is refused too. Each refusal is logged as `auth: Microsoft sign-in refused`, with the tenant id and the reason: if every member of a tenant is refused at once, check that the app registration still emits `xms_edov`.
+
+Never set `removeUnverifiedEmailClaim` to `false` on the app registration (`authenticationBehaviors` in Microsoft Graph). Its default removes the `email` claim when Entra cannot verify the domain, and it is the first line of defense against forged addresses.
+
+An instance that serves a single organization is simpler to run with its tenant GUID in `MICROSOFT_TENANT_ID`: only that tenant's administrator can then set the addresses its members sign in with.
+
+A tenant that restricts user consent needs an administrator to grant consent once before its members can sign in.
 
 ## Choose your modules
 

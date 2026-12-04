@@ -2,12 +2,8 @@
 
 /** Test doubles for the run's call journal (`call-reporter.ts`). */
 
-import type {
-  CallJournal,
-  CallReporter,
-  DispatchedCall,
-  IntegrationCallRecord,
-} from "../../call-reporter.ts";
+import type { IntegrationCallRecord } from "@appstrate/core/sidecar-types";
+import type { CallJournal, CallReporter, DispatchedCall } from "../../call-reporter.ts";
 
 /** A journal that keeps nothing, for a test about something else. */
 export const noJournal: CallJournal = () => {};

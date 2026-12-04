@@ -15,7 +15,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test"
 import { eq } from "drizzle-orm";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { seedOAuthClient, seedPackage, seedSpace } from "../../helpers/seed.ts";
 import { integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
 import {
   persistCredentialBundle,
@@ -203,7 +203,6 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
         clientId,
         clientSecretEncrypted: "",
         tokenEndpointAuthMethod: "none",
-        isDefault: true,
         autoProvisioned: true,
         ...(bound
           ? { issuer: as.base, redirectUri: integrationCallbackUrlFor(as.base) }
@@ -247,7 +246,7 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
       expect(
         await resolveIntegrationClientById(clients[0]!.id, scope, REMOTE, AUTH_KEY, "none"),
       ).toEqual({
-        clientId: clients[0]!.clientId,
+        clientId: clients[0]!.clientId!,
         clientSecret: "",
         tokenEndpointAuthMethod: "none",
         issuer: as.base,
@@ -320,17 +319,14 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
     await seedLegacySpaceClient(spaceB.spaceId);
     expect(await usableIds(spaceB.spaceId)).toEqual([conn]);
 
-    await db
-      .update(integrationOauthClients)
-      .set({ isDefault: false })
-      .where(eq(integrationOauthClients.spaceId, spaceB.spaceId));
-    await db.insert(integrationOauthClients).values({
+    // A manual client the space chose as its default.
+    await seedOAuthClient({
       orgId: ctx.orgId,
       spaceId: spaceB.spaceId,
       integrationId: REMOTE,
       authKey: AUTH_KEY,
       clientId: "manual",
-      clientSecretEncrypted: "",
+      clientSecret: null,
       tokenEndpointAuthMethod: "none",
       isDefault: true,
     });
@@ -402,7 +398,7 @@ describe("auto-provisioned OAuth clients at the org tier", () => {
       issuer: as.base,
       redirectUri: integrationCallbackUrlFor(as.base),
     });
-    expect(as.refreshedBy).toEqual([client!.clientId]);
+    expect(as.refreshedBy).toEqual([client!.clientId!]);
   });
 
   it("a legacy row (issuer NULL, shared callback) refreshes its connection and serves no new flow", async () => {

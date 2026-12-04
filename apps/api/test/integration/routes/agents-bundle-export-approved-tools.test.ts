@@ -5,6 +5,7 @@
  * the organization approved, which stays approved in any of its spaces).
  */
 import { describe, it, expect, beforeEach } from "bun:test";
+import { parseStringListOfLists } from "@appstrate/core/structured-fields";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -90,11 +91,11 @@ describe("bundle export: space-approved tools header", () => {
       ]);
       const res = await exportBundle(c.selected);
       expect(res.status, await res.clone().text()).toBe(200);
-      expect(res.headers.get(HEADER)).toBe(encodeURIComponent(`${INTEG}:write_file`));
+      expect(res.headers.get(HEADER)).toBe(`("${INTEG}" "write_file")`);
     });
   }
 
-  it("percent-encodes each element, so a tool name with a comma or a non-ASCII character survives", async () => {
+  it("writes an RFC 9651 list of inner lists, so a tool name with a comma or a non-ASCII character survives", async () => {
     const odd = "écrire,fichier";
     await insertToolApprovals(policyTarget(ctx, INTEG), [
       { toolName: "write_file", fingerprint: toolFingerprint("write_file") },
@@ -102,11 +103,11 @@ describe("bundle export: space-approved tools header", () => {
     ]);
     const res = await exportBundle(["write_file", odd]);
     expect(res.status, await res.clone().text()).toBe(200);
-    const elements = res.headers.get(HEADER)!.split(",");
-    expect(elements.map((e) => decodeURIComponent(e)).sort()).toEqual(
+    const lists = parseStringListOfLists(res.headers.get(HEADER)!);
+    expect(lists.map(([id, name]) => `${id}:${name}`).sort()).toEqual(
       [`${INTEG}:write_file`, `${INTEG}:${odd}`].sort(),
     );
-    expect(elements).toHaveLength(2);
+    expect(lists).toHaveLength(2);
   });
 
   it("does not name a tool the organization approved: it stays approved in any space of the organization", async () => {
@@ -124,7 +125,7 @@ describe("bundle export: space-approved tools header", () => {
     ]);
     const res = await exportBundle(["read_file", "write_file", "delete_file"]);
     expect(res.status, await res.clone().text()).toBe(200);
-    expect(res.headers.get(HEADER)).toBe(encodeURIComponent(`${INTEG}:delete_file`));
+    expect(res.headers.get(HEADER)).toBe(`("${INTEG}" "delete_file")`);
   });
 
   it("sets no header when nothing selected depends on an approval", async () => {

@@ -203,11 +203,28 @@ describe("manifestIcons", () => {
     expect(manifestIcons("data:text/html;base64,AAAA")).toBeUndefined();
   });
 
-  it("points an Iconify id, Lucide's included, at its SVG file", () => {
+  it("draws a Lucide icon as two inline SVG data URIs, one per theme", () => {
+    const icons = manifestIcons("lucide:bot") ?? [];
+    expect(icons.map((icon) => icon.theme)).toEqual(["light", "dark"]);
+    for (const icon of icons) {
+      expect(icon.mimeType).toBe("image/svg+xml");
+      expect(icon.src.startsWith("data:image/svg+xml;base64,")).toBe(true);
+    }
+    const [light, dark] = icons.map((icon) =>
+      atob(icon.src.slice("data:image/svg+xml;base64,".length)),
+    );
+    expect(light).toContain('stroke="#18181b"');
+    expect(dark).toContain('stroke="#fafafa"');
+  });
+
+  it("names no icon for a Lucide name the set lacks", () => {
+    expect(manifestIcons("lucide:no-such-icon-anywhere")).toBeUndefined();
+  });
+
+  it("points an Iconify id of another set at Iconify's SVG file", () => {
     expect(manifestIcons("logos:slack-icon")).toEqual([
       { src: "https://api.iconify.design/logos/slack-icon.svg", mimeType: "image/svg+xml" },
     ]);
-    expect(manifestIcons("lucide:bot")?.[0]?.src).toBe("https://api.iconify.design/lucide/bot.svg");
   });
 
   it("draws an emoji as an inline SVG, and a value nothing can draw as none", () => {

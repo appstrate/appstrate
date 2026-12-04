@@ -257,7 +257,9 @@ jobs:
           BEFORE: ${{ steps.before.outputs.commit }}
         run: |
           set -euo pipefail
-          scripts_at() { git show "$1:$GUARD" 2>/dev/null | grep -oE 'scripts/migration/[A-Za-z0-9._-]+' | sort -u || true; }
+          # Read the entries' `script:` lines (the guard imports the database layer, so it cannot
+          # run at two commits from a sparse checkout); anchored, so a path in a comment is no entry.
+          scripts_at() { git show "$1:$GUARD" 2>/dev/null | grep -oE '^[[:space:]]+script: "scripts/migration/[A-Za-z0-9._-]+' | sed 's/.*"//' | sort -u || true; }
           if [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             echo "Previous commit unknown: no comparison"
             exit 0

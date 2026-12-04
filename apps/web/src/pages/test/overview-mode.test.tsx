@@ -193,7 +193,7 @@ describe("a list page in the mode", () => {
 
   it("offers the creation a space grants, the list asking every space", () => {
     const { html, asked } = renderIn(true, <SchedulesListPage />, "/schedules");
-    expect(html).toContain("data-page-actions-trigger");
+    expect(html).toContain('data-page-action="create"');
     expect(asked("schedules")).toEqual([["schedules", "org_1", "across-spaces"]]);
   });
 
@@ -203,7 +203,7 @@ describe("a list page in the mode", () => {
       permissions: s.permissions.filter((p) => p !== "schedules:write"),
     }));
     const { html } = renderIn(true, <SchedulesListPage />, "/schedules", () => {}, readers);
-    expect(html).not.toContain("data-page-actions-trigger");
+    expect(html).not.toContain('data-page-action="create"');
   });
 
   it("says the schedules are empty across the spaces, offering the creation", () => {
@@ -573,7 +573,7 @@ describe("the dashboard in the mode", () => {
 
   it("offers the assistant, and an agent's run on its card where a space grants it", () => {
     const { html } = renderIn(true, <DashboardPage />, "/", seed);
-    expect(html).toContain("data-page-actions-trigger");
+    expect(html).toContain('data-page-action="ask-ai"');
     // One card for the agent of two spaces; only spc_a grants `agents:run`: named.
     expect(html.match(/aria-label="Lancer dans Studio"/g)).toHaveLength(1);
     // Out of the mode, a working space that reads runs offers the assistant and the agent's run.
@@ -606,7 +606,7 @@ describe("the dashboard in the mode", () => {
       },
       [space("spc_a", [...SPACES[0]!.permissions, "runs:read"]), SPACES[1]!],
     ).html;
-    expect(here).toContain("data-page-actions-trigger");
+    expect(here).toContain('data-page-action="ask-ai"');
     expect(here).toContain('aria-label="Lancer"');
   });
 
@@ -617,7 +617,7 @@ describe("the dashboard in the mode", () => {
 
   it("offers the assistant while the space listing has not answered, as once it has", () => {
     // No org, so no listing: whether the mode is on is not known yet, and nothing waits on it.
-    expect(render(<DashboardPage />)).toContain("data-page-actions-trigger");
+    expect(render(<DashboardPage />)).toContain('data-page-action="ask-ai"');
   });
 });
 

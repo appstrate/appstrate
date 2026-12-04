@@ -20,7 +20,7 @@
 
 import type { Context } from "hono";
 import { z } from "zod";
-import { eq, gt, isNull, sql, type SQL } from "drizzle-orm";
+import { eq, gt, isNull, ne, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   modelConfigs,
@@ -626,16 +626,16 @@ interface UpdateModelProviderCredentialPatch {
   suspended?: boolean;
 }
 
+/** Resolves to whether THIS call flipped `suspended` (a resent value, or a lost race, did not). */
 export async function updateModelProviderCredential(
   caller: ModelCredentialCaller,
   id: string,
   patch: UpdateModelProviderCredentialPatch,
-): Promise<void> {
+): Promise<boolean> {
   await assertCredentialEditable(caller, id, "edit");
   const orgId = caller.orgId;
   const updates: Record<string, unknown> = {};
   if (patch.label !== undefined) updates.label = patch.label;
-  if (patch.suspended !== undefined) updates.suspended = patch.suspended;
 
   if (patch.apiKey !== undefined) {
     // Rotate the api key — load the row to verify it's an api_key credential, then re-encrypt.
@@ -649,7 +649,7 @@ export async function updateModelProviderCredential(
         }),
       )
       .limit(1);
-    if (!row) return;
+    if (!row) throw notFound("Model provider credential not found");
     // Read from the registry, not the blob: rotation must repair a blob that no longer opens.
     const authMode = getModelProvider(row.providerId)?.authMode;
     if (authMode !== "api_key") {
@@ -666,22 +666,41 @@ export async function updateModelProviderCredential(
     updates.needsReconnectionAt = null;
   }
 
-  if (Object.keys(updates).length === 0) return;
+  const { suspended } = patch;
+  const hasOtherUpdates = Object.keys(updates).length > 0;
+  if (suspended === undefined && !hasOtherUpdates) return false;
   updates.updatedAt = new Date();
 
-  await db
-    .update(modelProviderCredentials)
-    .set(updates)
-    .where(
-      scopedWhere(modelProviderCredentials, {
-        orgId,
-        extra: [eq(modelProviderCredentials.id, id)],
-      }),
-    );
+  const where = (...extra: SQL[]) =>
+    scopedWhere(modelProviderCredentials, {
+      orgId,
+      extra: [eq(modelProviderCredentials.id, id), ...extra],
+    });
+  let flipped = false;
+  if (suspended !== undefined) {
+    // Compare-and-set: of two concurrent writers of the same value only one flips the flag. Who
+    // and when are written with it, and cleared once resumed.
+    const rows = await db
+      .update(modelProviderCredentials)
+      .set({
+        ...updates,
+        suspended,
+        suspendedAt: suspended ? new Date() : null,
+        suspendedBy: suspended ? caller.userId : null,
+      })
+      .where(where(ne(modelProviderCredentials.suspended, suspended)))
+      .returning({ id: modelProviderCredentials.id });
+    flipped = rows.length > 0;
+  }
+  if (!flipped) {
+    if (!hasOtherUpdates) return false;
+    await db.update(modelProviderCredentials).set(updates).where(where());
+  }
   // Models backed by this credential may have a cached resolution carrying the old
   // key/baseUrl, or one made before it was suspended or resumed: drop it so the change
   // takes effect immediately.
   clearResolvedModelCache();
+  return flipped;
 }
 
 /** A connection of the org as the access rules read it: its type, owner and configuration. */
@@ -1294,6 +1313,8 @@ export async function listOrgModelProviderCredentials(
   const connections = rows
     .map(({ credential, ...rest }) => ({ ...credential, ...rest }))
     .sort(compareServingOrder);
+  // Serving connections counted so far per side (organization or one member) of a configuration.
+  const taken = new Map<string, number>();
   // The serving order's own rule, a personal connection paying for its owner.
   const servedBy = (r: (typeof connections)[number]) =>
     models
@@ -1359,7 +1380,10 @@ export async function listOrgModelProviderCredentials(
           "organization",
         ),
         config_id: null,
+        serving_rank: null,
         suspended: false,
+        suspended_at: null,
+        suspended_by: null,
         serves_model_ids: [],
         created_by: null,
         createdAt: now,
@@ -1379,6 +1403,12 @@ export async function listOrgModelProviderCredentials(
       const undecryptable = blob === null && !r.needsReconnection;
       const needsReconnection = r.needsReconnection || blob === null;
       const facts = customCredentialFacts(r.ownerUserId, r.providerId);
+      // Its place in try order (rows come sorted). A suspended or dead connection, or one on the
+      // other side of its configuration, serves nothing.
+      const side = `${r.configId}:${r.ownerUserId ?? ""}`;
+      const serves =
+        !r.suspended && !needsReconnection && connectionFitsSide(r.providedBy, r.ownerUserId);
+      if (serves) taken.set(side, (taken.get(side) ?? 0) + 1);
       return {
         id: r.id,
         label: r.label,
@@ -1403,7 +1433,10 @@ export async function listOrgModelProviderCredentials(
         owner_name: r.ownerName ?? null,
         allowed_actions: credentialActions(caller, facts, r.providedBy),
         config_id: r.configId,
+        serving_rank: serves ? (taken.get(side) ?? null) : null,
         suspended: r.suspended,
+        suspended_at: r.suspendedAt?.toISOString() ?? null,
+        suspended_by: r.suspendedBy,
         serves_model_ids: servedBy(r),
         created_by: r.createdBy,
         createdAt: toISORequired(r.createdAt),

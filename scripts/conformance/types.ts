@@ -18,9 +18,11 @@ export type Severity = "fail" | "warn" | "info";
  *   - `integration-local`  → `type: "integration"`, `source.kind: "local"`, bundled server spawned over stdio (deterministic).
  *   - `mcp-remote`        → `type: "integration"`, `source.kind: "remote"` (3rd-party MCP).
  *   - `integration-cred`  → `type: "integration"`, `source.kind: "none"` (credential-only proxy).
+ *   - `integration-runtime` → bound to the runtime (`isRuntimeBoundIntegration`): placeholder URL, no live probe.
  *   - `other`             → agents, skills, etc. — no live surface, static only.
  */
-export type PackageClass = "integration-local" | "mcp-remote" | "integration-cred" | "other";
+export type PackageClass =
+  "integration-local" | "mcp-remote" | "integration-cred" | "integration-runtime" | "other";
 
 /** A single conformance result for one package + check. */
 export interface Finding {

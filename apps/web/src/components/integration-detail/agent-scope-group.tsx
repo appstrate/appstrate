@@ -40,10 +40,13 @@ interface AgentRow {
  */
 export function AgentScopeGroup({
   selection,
+  covered,
   onChange,
   ...target
 }: ScopeTarget & {
   selection: ScopeSelection;
+  /** `coveredScopes(selection, target)`, computed once by the caller. */
+  covered: ReadonlySet<string>;
   onChange: (update: (prev: ScopeSelection) => ScopeSelection) => void;
 }) {
   const orgId = useCurrentOrgId();
@@ -74,7 +77,7 @@ export function AgentScopeGroup({
       needs: scopes && labels(scopes),
       error: details[index]?.error ?? undefined,
       checked: selection.sources.some((s) => s.id === a.agent_package_id),
-      missing: labels(missingScopes(selection, a.agent_package_id)),
+      missing: labels(missingScopes(selection, covered, a.agent_package_id)),
     };
   });
 

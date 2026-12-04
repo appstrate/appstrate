@@ -86,6 +86,8 @@ interface AuthSpec {
   resource?: string;
   codeChallengeMethodsSupported?: string[];
   scopeSeparator?: string;
+  /** `_meta["dev.appstrate/oauth"].new_connection_params` — authorize params of a new connection only. */
+  newConnectionParams?: Record<string, string>;
   identityClaims?: Record<string, string>;
   // credentials schema (api_key/basic/custom)
   credentialFields?: string[];
@@ -119,6 +121,7 @@ function buildAuth(spec: AuthSpec): Record<string, unknown> {
     const oauthMeta: Record<string, unknown> = {
       ...(spec.scopeSeparator ? { scope_separator: spec.scopeSeparator } : {}),
       ...(spec.refreshTokenIssuance ? { refresh_token_issuance: spec.refreshTokenIssuance } : {}),
+      ...(spec.newConnectionParams ? { new_connection_params: spec.newConnectionParams } : {}),
     };
     if (Object.keys(oauthMeta).length > 0) {
       auth._meta = { "dev.appstrate/oauth": oauthMeta };
@@ -139,6 +142,26 @@ function buildAuth(spec: AuthSpec): Record<string, unknown> {
     spec.delivery ??
     httpHeaderDelivery({ name: "Authorization", prefix: "Bearer ", field: "api_key" });
   return auth;
+}
+
+/** The `read`/`write`/`admin` scope catalog of the Gmail-like integration scope-set tests use. */
+export const GMAIL_SCOPE_CATALOG = [
+  { value: "read", label: "Read" },
+  { value: "write", label: "Write" },
+  { value: "admin", label: "Admin" },
+];
+
+/** A Google-like oauth2 auth requiring `read`, choosing from `scopeCatalog` (none: no closed set). */
+export function googleOAuthAuth(scopeCatalog?: typeof GMAIL_SCOPE_CATALOG): AuthSpec {
+  return {
+    type: "oauth2",
+    authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+    tokenEndpoint: "https://oauth2.googleapis.com/token",
+    requiredScopes: ["read"],
+    scopeCatalog,
+    authorizedUris: ["https://www.googleapis.com/**"],
+    delivery: httpHeaderDelivery({ name: "Authorization", prefix: "Bearer ", field: "x" }),
+  };
 }
 
 /** The inline `source.server` of a local integration, in builder terms. */

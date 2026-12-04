@@ -34,9 +34,17 @@ const agent = (id: string, over: Partial<NonNullable<SpaceDetail["agents"]>[numb
 
 /** A space as read, its totals those of its lists unless `over` says `get_me` capped one. */
 const detail = (space: DetailSpace, over: Partial<SpaceDetail> = {}): SpaceDetail => {
-  const read = { space, integrations: [], connectable: [], agents: [], ...over };
+  const read = {
+    space,
+    integrations: [],
+    connectable: [],
+    unauthenticated: [],
+    agents: [],
+    ...over,
+  };
   return {
     connectableTotal: read.connectable.length,
+    unauthenticatedTotal: read.unauthenticated.length,
     agentsTotal: read.agents?.length ?? 0,
     ...read,
   };
@@ -83,7 +91,7 @@ describe("formatSpaceDetails", () => {
       "",
       "Agents:",
       "- `@acme/brief` (brief) — in Ventes (draft only: launch it with version=draft)",
-      "- `@acme/digest` (digest) — in Perso, Ventes. Daily digest.",
+      '- `@acme/digest` (digest) — in Perso, Ventes. "Daily digest."',
       "- `@acme/post` (post) — in Ventes (refused until `@appstrate/slack` is switched on)",
       "- `@acme/sync` (sync) — in Ventes (refused until `@appstrate/gmail`, `@appstrate/slack` are switched on)",
     ]);
@@ -132,7 +140,59 @@ describe("formatSpaceDetails", () => {
     expect(text).toContain("Your role does not read the integrations of Ventes.");
     expect(text).not.toContain("- none");
     // An empty list is said, never left for the model to guess.
-    expect(formatSpaceDetails([detail(PERSO)], 0).text).toContain("- none connected or to connect");
+    expect(formatSpaceDetails([detail(PERSO)], 0).text).toContain(
+      "- none connected, to connect or usable without a connection",
+    );
+  });
+
+  it("says what a connectionless integration offers, from its server's last listing", () => {
+    const open = (id: string, standing: "pending" | "unread" | "empty") => ({
+      id,
+      name: id,
+      standing,
+    });
+    const { text } = formatSpaceDetails(
+      [
+        detail(PERSO, {
+          unauthenticated: [open("@a/p", "pending"), open("@a/u", "unread"), open("@a/e", "empty")],
+        }),
+      ],
+      0,
+    );
+    expect(text).toContain(
+      "- `@a/p` — needs no connection, no tool offered until someone who configures integrations approves the ones its server lists in Perso",
+    );
+    expect(text).toContain(
+      "- `@a/u` — needs no connection, its server never listed (`search` with `integration` reads it) in Perso",
+    );
+    expect(text).toContain("- `@a/e` — needs no connection, its server lists no tool in Perso");
+    expect(text).not.toContain("usable in Perso");
+  });
+
+  it("names the integrations that bind no connection, which no connection could list", () => {
+    const open = (published: boolean) => ({
+      id: "@acme/docs",
+      name: "Docs",
+      standing: published ? ("usable" as const) : ("draft" as const),
+    });
+    const { text, shown } = formatSpaceDetails(
+      [
+        detail(PERSO, { unauthenticated: [open(true)] }),
+        detail(VENTES, { unauthenticated: [open(false)] }),
+      ],
+      0,
+    );
+    expect(shown).toEqual(["spc_p", "spc_v"]);
+    expect(text).toContain(
+      "- `@acme/docs` (Docs) — needs no connection, usable in Perso; needs no connection, draft only (no tool to call outside a run) in Ventes",
+    );
+    // A capped list is counted, never cut.
+    expect(
+      formatSpaceDetails([detail(PERSO, { unauthenticated: [], unauthenticatedTotal: 20 })], 0)
+        .text,
+    ).toContain(
+      "Integrations that need no connection are only counted where they outnumber what `get_me` lists: Perso (20); `search` with the space's `space_id` finds them, and an integration listed above may also need none there.",
+    );
   });
 
   it("is the same text whatever order the spaces came in, sorted by name", () => {
@@ -268,6 +328,11 @@ describe("readSpaceDetails", () => {
           },
         ],
         connectable_integrations: { data: ["@appstrate/slack"], truncated: false, total: 1 },
+        unauthenticated_integrations: {
+          data: [{ integration_package_id: "@acme/docs", name: "Docs", published: true }],
+          truncated: false,
+          total: 1,
+        },
         agents: {
           data: [fullAgent("@acme/a", "A")],
           truncated: false,
@@ -304,6 +369,8 @@ describe("readSpaceDetails", () => {
         ],
         connectable: ["@appstrate/slack"],
         connectableTotal: 1,
+        unauthenticated: [{ id: "@acme/docs", name: "Docs", standing: "usable" }],
+        unauthenticatedTotal: 1,
         agents: [agent("@acme/a", { name: "A" })],
         agentsTotal: 1,
       },

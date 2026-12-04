@@ -9,6 +9,7 @@ import { useOrg } from "../hooks/use-org";
 import { useTheme } from "../stores/theme-store";
 import { useAppConfig } from "../hooks/use-app-config";
 import { NavUser } from "./nav-user";
+import { SkeletonLine } from "./skeleton-line";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 
 type StepKey = "create" | "plan" | "model" | "members" | "complete";
@@ -78,7 +79,8 @@ export function useOnboardingGuard() {
 
 interface OnboardingLayoutProps {
   step: StepKey;
-  title: string;
+  /** Omitted while the step is still reading what it will show: a skeleton stands for the heading. */
+  title?: string;
   subtitle?: string;
   children: React.ReactNode;
   onNext?: () => void;
@@ -86,6 +88,8 @@ interface OnboardingLayoutProps {
   nextDisabled?: boolean;
   nextPending?: boolean;
   nextLabel?: string;
+  /** False where the step moves on from its own content (a list of invitations): no Back/Next row. */
+  nav?: boolean;
 }
 
 export function OnboardingLayout({
@@ -98,6 +102,7 @@ export function OnboardingLayout({
   nextDisabled = false,
   nextPending = false,
   nextLabel,
+  nav = true,
 }: OnboardingLayoutProps) {
   const { t } = useTranslation(["settings", "common"]);
   const { resolvedTheme } = useTheme();
@@ -150,30 +155,41 @@ export function OnboardingLayout({
         </div>
 
         <div className="mb-6">
-          <h1 className="text-xl font-bold">{title}</h1>
-          {subtitle && <p className="text-muted-foreground mt-1 text-sm">{subtitle}</p>}
+          {title ? (
+            <>
+              <h1 className="text-xl font-bold">{title}</h1>
+              {subtitle && <p className="text-muted-foreground mt-1 text-sm">{subtitle}</p>}
+            </>
+          ) : (
+            <>
+              <SkeletonLine className="w-56 text-xl font-bold" />
+              <SkeletonLine className="mt-1 w-72 text-sm" />
+            </>
+          )}
         </div>
 
         <div className="mb-6 max-h-[40dvh] overflow-y-auto">{children}</div>
 
-        <div className="border-border flex items-center gap-2 border-t pt-4">
-          {onBack ? (
-            <Button variant="ghost" size="sm" onClick={onBack}>
-              <ArrowLeft className="mr-1" />
-              {t("btn.back")}
-            </Button>
-          ) : (
-            <div />
-          )}
-          <div className="ml-auto flex items-center gap-2">
-            {onNext && (
-              <Button onClick={onNext} disabled={nextDisabled || nextPending}>
-                {nextPending ? t("onboarding.saving") : nextLabel || t("onboarding.next")}
-                {!nextPending && <ArrowRight className="ml-1" />}
+        {nav && (
+          <div className="border-border flex items-center gap-2 border-t pt-4">
+            {onBack ? (
+              <Button variant="ghost" size="sm" onClick={onBack}>
+                <ArrowLeft className="mr-1" />
+                {t("btn.back")}
               </Button>
+            ) : (
+              <div />
             )}
+            <div className="ml-auto flex items-center gap-2">
+              {onNext && (
+                <Button onClick={onNext} disabled={nextDisabled || nextPending}>
+                  {nextPending ? t("onboarding.saving") : nextLabel || t("onboarding.next")}
+                  {!nextPending && <ArrowRight className="ml-1" />}
+                </Button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

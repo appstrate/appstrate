@@ -58,7 +58,6 @@ describeRequiresPostgres("a write naming a space locks the space before its rows
         authKey: AUTH,
         clientId: "byo-app",
         clientSecretEncrypted: "x",
-        isDefault: true,
       })
       .returning({ id: integrationOauthClients.id });
     const [row] = await db

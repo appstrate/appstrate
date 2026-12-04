@@ -214,7 +214,8 @@ model has no connection of its own.
 1. a built-in model: the platform key (`billed_to: system`);
 2. an organization model: the first live connection of its configuration, in the order
    `rankCandidates` gives (`services/model-providers/credential-chain.ts`): a
-   subscription before an API key, then the oldest. A configuration is provided by
+   subscription before an API key, then the oldest, then the lowest id (`compareServingOrder`,
+   `apps/api/src/services/model-providers/credential-chain.ts`). A configuration is provided by
    exactly one side (`model_configs.provided_by`), and only that side's connections
    are candidates (`connectionFitsSide`): the organization's for `organization`, the
    payer's own for `members`; a connection of the other side serves nothing. A

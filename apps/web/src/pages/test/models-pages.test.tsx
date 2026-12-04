@@ -59,21 +59,21 @@ const ANTHROPIC = {
 const SERVED = modelConfigFixture();
 const UNSERVED = modelConfigFixture({
   id: "cfg_2",
-  provider_id: "mistral",
+  providerId: "mistral",
   provider_name: "Mistral",
   label: "Mistral",
   org_connection: "none",
-  accepts: [{ provider_id: "anthropic", display_name: "Anthropic", auth_mode: "api_key" }],
+  accepts: [{ providerId: "anthropic", displayName: "Anthropic", authMode: "api_key" }],
 });
 const BY_MEMBERS = modelConfigFixture({
   id: "cfg_3",
-  provider_id: "openai",
+  providerId: "openai",
   provider_name: "OpenAI",
   label: "OpenAI",
   provided_by: "members",
   org_connection: "none",
   personal_connection_count: 3,
-  accepts: [{ provider_id: "anthropic", display_name: "Anthropic", auth_mode: "api_key" }],
+  accepts: [{ providerId: "anthropic", displayName: "Anthropic", authMode: "api_key" }],
 });
 const SONNET = model({ id: "mdl_sonnet", label: "Claude Sonnet", is_default: true });
 const SYSTEM = model({
@@ -173,11 +173,12 @@ describe("Settings › Models, for a member who may only read models", () => {
     expect(credentialFlags.filter((enabled) => enabled !== false)).toEqual([]);
   });
 
-  it("reads the default model as text, with no picker and no Actions menu", () => {
+  it("reads the default model as text, with no picker and no page deed", () => {
     expect(html).toContain(settingsFr["modelConfigs.default.label"]);
     expect(html).toContain(SONNET.label);
     expect(html).not.toContain('role="combobox"');
     expect(html).not.toContain("data-page-actions-trigger");
+    expect(html).not.toContain('data-page-action="add-model-config"');
   });
 
   it("lists every configuration with its state, and the instance's models last", () => {
@@ -208,9 +209,9 @@ describe("Settings › Models, for an administrator", () => {
     expect(credentialFlags.every((enabled) => enabled === true)).toBe(true);
   });
 
-  it("chooses the default in a picker, and adds a configuration from the Actions menu", () => {
+  it("chooses the default in a picker, and adds a configuration from the page's button", () => {
     expect(html).toContain('role="combobox"');
-    expect(html).toContain("data-page-actions-trigger");
+    expect(html).toContain('data-page-action="add-model-config"');
   });
 
   it("says under the default picker when the default is no longer served, and not when it is", () => {
@@ -463,10 +464,13 @@ describe("A configuration row, open", () => {
         connections={{ org, personal }}
         orgConnectionCount={org.length}
         can={{ writeModels: true, deleteModels: true }}
-        choices={connectChoices(config, [ANTHROPIC], { org: true, personal: false }, [])}
         open
         onOpenChange={noop}
-        onConnect={noop}
+        onConnect={
+          connectChoices(config, [ANTHROPIC], { org: true, personal: false }, []).length > 0
+            ? noop
+            : undefined
+        }
         onChooseModels={noop}
         onOpenModel={noop}
         onRename={async () => {}}
@@ -501,7 +505,11 @@ describe("A configuration row, open", () => {
   });
 
   it("numbers the connections in service in the order they are tried, and says the rule", () => {
-    const html = renderRow([orgSub, orgKey, { ...readOnly, suspended: true }]);
+    const html = renderRow([
+      { ...orgSub, serving_rank: 1 },
+      { ...orgKey, serving_rank: 2 },
+      { ...readOnly, suspended: true, serving_rank: null },
+    ]);
     expect(html).toContain(settingsFr["modelConfigs.connections.order"]);
     expect(html).toContain('title="Essayée en position 1"');
     expect(html).toContain('title="Essayée en position 2"');

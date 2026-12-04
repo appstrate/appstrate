@@ -1802,7 +1802,6 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
         packageId: INTEGRATION,
         authKey: "primary",
         scopes: ["send", "labels"],
-        forceAccountSelect: true,
       },
     ]);
   });

@@ -1,56 +1,55 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Guard test for the AsyncLocalStorage-based social override.
+ * Guard test for the request-scoped social override.
  *
- * Two concurrent "requests" each run inside their own async context (via
- * `AsyncLocalStorage.run`, which is how Bun/Node wraps HTTP handlers) and
- * each set a different per-space override. The test asserts that reads inside
- * one context never see the other's override, even when the two contexts
- * interleave their awaits.
- *
- * This is the regression guard for the concern raised during PR review:
- * `enterWith` + BA's lazy getters could, in theory, leak credentials across
- * requests if contexts were reused. The test proves the isolation holds as
- * long as each request has a distinct async root.
+ * The OIDC module's `before` hook sets the tenant's creds from a callee, after
+ * `await`s, and Better Auth then runs the endpoint in its own continuation. An
+ * `AsyncLocalStorage.enterWith` made there is invisible to that continuation,
+ * which is why the override is a mutable scope installed per request by
+ * `runWithSocialOverrideScope`. These tests pin both halves: the creds reach
+ * the caller's continuation, and two concurrent requests never see each
+ * other's.
  */
 
 import { describe, it, expect } from "bun:test";
-import { AsyncLocalStorage } from "node:async_hooks";
-import { enterSocialOverride, getSocialOverride } from "@appstrate/db/auth";
+import {
+  enterSocialOverride,
+  getSocialOverride,
+  runWithSocialOverrideScope,
+} from "@appstrate/db/auth";
 
-describe("social override isolation", () => {
-  it("per-request enterWith does not leak between concurrent async contexts", async () => {
-    const requestRoot = new AsyncLocalStorage<string>();
+/** What the plugin's hook does: resolve after an await, then set the override. */
+async function hookSetting(clientId: string): Promise<void> {
+  await new Promise((r) => setTimeout(r, 1));
+  enterSocialOverride({ google: { clientId, clientSecret: `${clientId}-secret` } });
+}
 
-    async function simulateRequest(
-      tag: string,
-      creds: { clientId: string; clientSecret: string },
-    ): Promise<{ tag: string; seen: string | undefined }> {
-      return requestRoot.run(tag, async () => {
-        enterSocialOverride({ google: creds });
-        // Interleave with another microtask boundary to exercise the worst
-        // case — without proper per-request scoping, one request's override
-        // would bleed into the other here.
-        await Promise.resolve();
-        await new Promise((r) => setTimeout(r, 5));
-        const seen = getSocialOverride()?.google?.clientId;
-        return { tag, seen };
-      });
-    }
+/** What Better Auth does: await the hook, then run the endpoint in its own continuation. */
+async function simulateRequest(clientId: string): Promise<string | undefined> {
+  return runWithSocialOverrideScope(async () => {
+    await hookSetting(clientId);
+    await new Promise((r) => setTimeout(r, 5));
+    return getSocialOverride()?.google?.clientId;
+  });
+}
 
-    const [a, b] = await Promise.all([
-      simulateRequest("A", { clientId: "app-a.client", clientSecret: "secret-a" }),
-      simulateRequest("B", { clientId: "app-b.client", clientSecret: "secret-b" }),
-    ]);
-
-    expect(a.seen).toBe("app-a.client");
-    expect(b.seen).toBe("app-b.client");
+describe("social override scope", () => {
+  it("makes creds set by a hook after an await visible to the rest of the request", async () => {
+    expect(await simulateRequest("app-a.client")).toBe("app-a.client");
   });
 
-  it("getSocialOverride returns undefined outside any request context", () => {
-    // Fresh top-level call — no BA `before` hook has run, so no store is set.
-    // If a prior test leaked state globally, this assertion would fail.
+  it("does not leak between concurrent requests", async () => {
+    const [a, b] = await Promise.all([
+      simulateRequest("app-a.client"),
+      simulateRequest("app-b.client"),
+    ]);
+    expect(a).toBe("app-a.client");
+    expect(b).toBe("app-b.client");
+  });
+
+  it("refuses to set creds outside a request scope", () => {
+    expect(() => enterSocialOverride({ google: { clientId: "x", clientSecret: "y" } })).toThrow();
     expect(getSocialOverride()).toBeUndefined();
   });
 });

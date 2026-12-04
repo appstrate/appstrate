@@ -27,6 +27,8 @@ const presentationSubjectSchema = z.object({
   display_name: z.string().min(1).optional(),
   /** An integration's logo, one image per theme at most. */
   icons: z.array(presentationIconSchema).min(1).optional(),
+  /** Its manifest `icon` token (e.g. `lucide:mail`), for a client that draws tokens itself. */
+  icon: z.string().min(1).optional(),
 });
 
 /** The entity a call acted on, or one a search listed. */

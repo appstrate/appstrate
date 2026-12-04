@@ -15,6 +15,8 @@
  *                       (network, no credentials).
  *   - all             — every check including auth-liveness.
  *
+ * Runtime-bound integrations (`@appstrate/platform`) get no live probe on any tier (summary line).
+ *
  * Static manifest validation (scope_catalog ↔ required_scopes, schema, drift)
  * is already enforced by `build:system-packages:check`; the harness does not
  * duplicate it.
@@ -91,11 +93,14 @@ async function main(): Promise<void> {
   // declared identity endpoint (the OAuth server may still be checked). Named
   // in the summary so the gap is visible rather than silent.
   const unprobed: string[] = [];
+  const runtimeBound: string[] = [];
   for (const { entry, klass } of selected) {
     if (klass === "integration-local") {
       findings.push(...(await checkMcpLocalParity(entry)));
     } else if (klass === "mcp-remote" && runRemote) {
       findings.push(...(await checkMcpRemoteParity(entry, { snapshotDir: args.snapshotOut })));
+    } else if (klass === "integration-runtime") {
+      runtimeBound.push(entry.packageId);
     } else if (klass === "integration-cred") {
       credIntegrations++;
       if (!AUTH_PROBES[entry.packageId] && declaredIdentityEndpoints(entry.manifest).length === 0) {
@@ -143,6 +148,11 @@ async function main(): Promise<void> {
   if (runAuthLive) {
     console.log(
       `[conformance] auth-liveness: ${Object.keys(AUTH_PROBES).length} probes defined, ${credIntegrations} credential-only integrations`,
+    );
+  }
+  if (runtimeBound.length > 0) {
+    console.log(
+      `[conformance] runtime-bound, no live probe (tools served by the runtime): ${runtimeBound.sort().join(", ")}`,
     );
   }
   if (runRemote && unprobed.length > 0) {

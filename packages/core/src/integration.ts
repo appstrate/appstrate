@@ -93,6 +93,12 @@ const authMetaSchema = z.object({ required: z.boolean().optional() });
 const oauthMetaSchema = z.object({
   scope_separator: z.string().optional(),
   refresh_token_issuance: z.string().optional(),
+  /**
+   * Authorize-URL query params sent only when the flow creates a connection, never on a
+   * reconnect: e.g. `{ "prompt": "select_account" }` for a provider that then asks which account.
+   * Opt-in per provider: some authorization servers refuse a `prompt` they do not know.
+   */
+  new_connection_params: z.record(z.string(), z.string()).optional(),
 });
 const connectMetaSchema = z.object({
   tool: z.string().optional(),

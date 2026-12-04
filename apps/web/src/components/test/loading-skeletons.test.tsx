@@ -54,10 +54,11 @@ describe("loading skeletons", () => {
     expect(render(<ListPageSkeleton />)).toContain("data-page-header");
   });
 
-  it("draws the action placeholder only for a page that has actions", () => {
-    const placeholder = "h-8 w-24 shrink-0";
-    expect(render(<ListPageSkeleton />)).toContain(placeholder);
-    expect(render(<ListPageSkeleton actions={false} />)).not.toContain(placeholder);
+  it("draws one placeholder per header deed, none for a page without", () => {
+    const placeholder = "h-8 w-28 max-sm:w-8";
+    expect(count(render(<ListPageSkeleton />), placeholder)).toBe(1);
+    expect(count(render(<ListPageSkeleton deeds={2} />), placeholder)).toBe(2);
+    expect(render(<ListPageSkeleton deeds={0} />)).not.toContain(placeholder);
   });
 
   it("waits as cards for a collection its reader sees as cards, as a table otherwise", () => {
@@ -81,7 +82,7 @@ describe("loading skeletons", () => {
   });
 
   it("waits as file tiles for the gallery shown as cards", () => {
-    expect(render(<ListPageSkeleton list="documents" views actions={false} />)).toContain(
+    expect(render(<ListPageSkeleton list="documents" views deeds={0} />)).toContain(
       "aspect-square",
     );
   });

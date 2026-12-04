@@ -67,11 +67,7 @@ import {
   OrgSignupConfigurationError,
   resolveOrCreateOrgMembership,
 } from "./services/orgmember-mapping.ts";
-import {
-  issuePendingClientCookie,
-  clearPendingClientCookie,
-  headersWithAuthoritativePendingClient,
-} from "./services/pending-client-cookie.ts";
+import { headersWithAuthoritativePendingClient } from "./services/pending-client-cookie.ts";
 import {
   issueLoginNoticeCookie,
   readAndClearLoginNoticeCookie,
@@ -92,7 +88,7 @@ import {
   upsertSocialProvider,
   deleteSocialProvider,
   resolveSocialProviderForClient,
-  SOCIAL_PROVIDER_IDS,
+  socialProviderIdSchema,
   type SocialProviderId,
 } from "./services/social.ts";
 import { isBlockedHost, resolveAndCheckHost } from "@appstrate/core/ssrf";
@@ -110,7 +106,7 @@ import {
   resolveOrCreateEndUser,
   loadSpaceById,
 } from "./services/enduser-mapping.ts";
-import { getEnv } from "@appstrate/env";
+import { envSocialProviders, getEnv, type SocialProviderFlags } from "@appstrate/env";
 import { renderLoginPage } from "./pages/login.ts";
 import { renderRegisterPage } from "./pages/register.ts";
 import { renderMagicLinkPage } from "./pages/magic-link.ts";
@@ -228,8 +224,6 @@ export const smtpConfigTestSchema = z
   })
   .strict();
 
-const socialProviderIdSchema = z.enum(SOCIAL_PROVIDER_IDS);
-
 export const socialProviderUpsertSchema = z
   .object({
     client_id: z.string().min(1).max(512),
@@ -257,7 +251,7 @@ interface PageContext {
   client: OAuthClientRecord;
   branding: Awaited<ReturnType<typeof resolveBrandingForClient>>;
   csrfToken: string;
-  features: { smtp: boolean; socialGoogle: boolean; socialGithub: boolean };
+  features: { smtp: boolean };
   smtp: ResolvedSmtpConfig | null;
   /**
    * Per-client social-provider availability, passed verbatim to
@@ -265,9 +259,10 @@ interface PageContext {
    * clients, reflects `space_social_providers` rows — buttons appear
    * only when the tenant has configured creds for that provider. For
    * `level=org` / `level=instance`, reflects env presence — those flows
-   * authenticate against the platform's own shared OAuth App.
+   * authenticate against the platform's own shared OAuth App. Microsoft is
+   * platform-level only (env pair): `level=space` clients never get it.
    */
-  socialProviders: { google: boolean; github: boolean };
+  socialProviders: SocialProviderFlags;
 }
 
 /**
@@ -335,8 +330,7 @@ async function loadPageContext(
   // disabled for this flow; a space-level client does NOT fall through to the
   // instance transport.
   let smtp: Awaited<ReturnType<typeof resolveSmtpForClient>>;
-  let socialGoogle: boolean;
-  let socialGithub: boolean;
+  let socialProviders: PageContext["socialProviders"];
   try {
     smtp = await resolveSmtpForClient(record);
     // Space clients read their own provider rows; org/instance ones the platform's env pair.
@@ -345,12 +339,9 @@ async function loadPageContext(
         resolveSocialProviderForClient(record, "google"),
         resolveSocialProviderForClient(record, "github"),
       ]);
-      socialGoogle = !!g;
-      socialGithub = !!gh;
+      socialProviders = { google: !!g, github: !!gh, microsoft: false };
     } else {
-      const env = getEnv();
-      socialGoogle = !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
-      socialGithub = !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
+      socialProviders = envSocialProviders(getEnv());
     }
   } catch (err) {
     // A browser page, not a JSON client: the 503 of a key missing from the keyring as a page.
@@ -373,9 +364,9 @@ async function loadPageContext(
       client: record,
       branding: await resolveBrandingForClient(record),
       csrfToken: issueCsrfToken(c),
-      features: { smtp: !!smtp, socialGoogle, socialGithub },
+      features: { smtp: !!smtp },
       smtp,
-      socialProviders: { google: socialGoogle, github: socialGithub },
+      socialProviders,
     },
   };
 }
@@ -450,10 +441,12 @@ function mapLoginErrorCode(code: string): string {
   switch (code) {
     case "signup_disabled":
       return "L'inscription n'est pas ouverte sur cet espace. Contactez un administrateur pour être ajouté à l'organisation.";
+    case "social_provider_not_configured":
+      return "Ce fournisseur de connexion n'est pas configuré pour cet espace. Utilisez une autre méthode de connexion.";
     case "new_user_signup_disabled":
       return "Aucun compte n'existe pour cette adresse email. Créez un compte ou utilisez un autre fournisseur de connexion.";
     case "email_not_found":
-      return "Le fournisseur n'a pas retourné d'adresse email. Veuillez réessayer avec un autre compte.";
+      return "Le fournisseur n'a pas fourni d'adresse email vérifiée. Veuillez réessayer avec un autre compte.";
     case "account_already_linked_to_different_user":
       return "Ce compte est déjà lié à un autre utilisateur.";
     case "unable_to_link_account":
@@ -1005,10 +998,6 @@ export function createOidcRouter() {
       // `exp`/`sig` and mints a fresh link.
       return c.redirect(`/api/auth/oauth2/authorize${url.search}`, 302);
     }
-    // Pin the pending client_id in a signed cookie so the BA `beforeSignup`
-    // hook can enforce the signup policy on social / magic-link flows that
-    // bypass our own POST handlers. See `services/pending-client-cookie.ts`.
-    issuePendingClientCookie(c, ctx.client.clientId);
     // Better Auth appends `?error=<code>` to `errorCallbackURL` when the
     // social callback fails — including when our `beforeSignup` guard throws
     // `signup_disabled` for a closed org-level client. Surface a friendly
@@ -1200,7 +1189,6 @@ export function createOidcRouter() {
       // branded interstitial as post-signup — clicking the link resumes
       // the OAuth flow.
       if (authResponse.status === 403 && bodyText.includes("EMAIL_NOT_VERIFIED")) {
-        clearPendingClientCookie(c);
         const sentPage = renderVerifyEmailSentPage({
           queryString: url.search,
           branding: ctx.branding,
@@ -1328,9 +1316,6 @@ export function createOidcRouter() {
       firstParty: ctx.client.isFirstParty,
       email,
     });
-    // Clear the pending-client cookie — the signup policy guard has done
-    // its job (or was never needed for this login of an existing member).
-    clearPendingClientCookie(c);
     return c.redirect(`/api/auth/oauth2/authorize${url.search}`, 302);
   });
 
@@ -1358,9 +1343,6 @@ export function createOidcRouter() {
         403,
       );
     }
-    // Same pending-client cookie as GET /api/oauth/login — covers the social
-    // sign-in buttons surfaced on the register page.
-    issuePendingClientCookie(c, ctx.client.clientId);
     // OIDC `login_hint` pins the email (invitation flow) — pre-fill + lock it.
     const loginHint = url.searchParams.get("login_hint")?.toLowerCase().trim() || undefined;
     const body = renderRegisterPage({
@@ -1566,7 +1548,6 @@ export function createOidcRouter() {
       isInstanceSmtpEnabled()
     ) {
       logger.info("oidc: registration pending email verification (instance SMTP)", { email });
-      clearPendingClientCookie(c);
       const sentPage = renderVerifyEmailSentPage({
         queryString: url.search,
         branding: ctx.branding,
@@ -1624,7 +1605,6 @@ export function createOidcRouter() {
     }
 
     logger.info("oidc: registration success", { email });
-    clearPendingClientCookie(c);
     // With SMTP enabled, BA's `requireEmailVerification: true` means
     // `signUpEmail` does NOT create a session — there are no cookies to
     // forward and the subsequent `/authorize` redirect would land on the
@@ -1671,11 +1651,6 @@ export function createOidcRouter() {
     });
     if (page instanceof Response) return page;
     const { url, ctx } = page;
-    // The pending cookie pins the client_id so the BA `beforeSignup` guard
-    // (`oidcBeforeSignupGuard`) applies the org-level signup policy at
-    // verify time: creation is allowed for instance/space clients and for
-    // org-level clients with `allowSignup: true`, and blocked otherwise.
-    issuePendingClientCookie(c, ctx.client.clientId);
     const body = renderMagicLinkPage({
       queryString: url.search,
       branding: ctx.branding,

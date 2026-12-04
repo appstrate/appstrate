@@ -1,19 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { TFunction } from "i18next";
-import {
-  FlaskConical,
-  KeyRound,
-  Link2,
-  Pause,
-  Pencil,
-  Play,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
+import { FlaskConical, KeyRound, Pause, Pencil, Play, RefreshCw, Trash2 } from "lucide-react";
 import type { ModelProviderCredentialInfo } from "../../hooks/use-model-provider-credentials";
 import type { MenuAction } from "../../lib/menu-action";
-import type { ConnectChoice } from "../../lib/model-configs";
 
 export interface ConnectionDeeds {
   onRename: (credential: ModelProviderCredentialInfo, label: string) => Promise<void>;
@@ -84,26 +74,6 @@ export function connectionActions(
       hidden: !allowed.has("delete"),
     },
   ];
-}
-
-/** One option per way to connect, named by its kind of secret. */
-export function connectOptions(
-  t: TFunction,
-  choices: readonly ConnectChoice[],
-  onPick: (choice: ConnectChoice) => void,
-): MenuAction[] {
-  return choices.map((choice) => ({
-    id: `${choice.owner}:${choice.provider.providerId}`,
-    icon: choice.provider.authMode === "oauth2" ? Link2 : KeyRound,
-    label:
-      choice.provider.authMode === "oauth2"
-        ? t("modelConfigs.connect.subscription", {
-            ns: "settings",
-            name: choice.provider.displayName,
-          })
-        : t("modelConfigs.connect.apiKey", { ns: "settings" }),
-    onSelect: () => onPick(choice),
-  }));
 }
 
 /** One option per dead connection, named by its label. */

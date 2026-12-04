@@ -765,11 +765,19 @@ export const envSchema = z
         message: "RUN_TOKEN_SECRET: each comma-separated key must be at least 16 chars",
       }),
 
-    // Social auth (optional — enables Google/GitHub sign-in when both are set)
+    // Social auth (optional — enables Google/GitHub/Microsoft sign-in when both are set)
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),
     GITHUB_CLIENT_ID: z.string().optional(),
     GITHUB_CLIENT_SECRET: z.string().optional(),
+    MICROSOFT_CLIENT_ID: z.string().optional(),
+    MICROSOFT_CLIENT_SECRET: z.string().optional(),
+    // Audience of the Microsoft sign-in, chosen by the operator: `organizations`
+    // (any work or school account), `common` (those plus personal Microsoft
+    // accounts), `consumers` (personal accounts only) or one tenant's GUID.
+    MICROSOFT_TENANT_ID: z
+      .union([z.enum(["organizations", "common", "consumers"]), z.guid()])
+      .default("organizations"),
 
     // Legal URLs (optional — displayed in footer when set)
     LEGAL_TERMS_URL: z.string().optional(),
@@ -1056,6 +1064,18 @@ export const envSchema = z
 // ─── Getter ──────────────────────────────────────────────────
 
 export type Env = z.infer<typeof envSchema>;
+
+/** Which social sign-in providers are on, keyed by Better Auth provider id. */
+export type SocialProviderFlags = Record<"google" | "github" | "microsoft", boolean>;
+
+/** The instance-level social sign-in providers: each is on when both halves of its env pair are set. */
+export function envSocialProviders(env: Env): SocialProviderFlags {
+  return {
+    google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+    github: !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
+    microsoft: !!(env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET),
+  };
+}
 
 // `createEnvGetter` coalesces `""` → `undefined` across the entire
 // process.env snapshot before validating, so `.default(...)` fires

@@ -276,7 +276,7 @@ export type ModelConfigProvidedBy = (typeof MODEL_CONFIG_PROVIDED_BY)[number];
 
 /**
  * A model configuration: what the organization offers of one catalog family
- * (`familyOf`, `catalogProviderId ?? providerId`), or of one endpoint of a gateway
+ * (`catalogFamilyOf`, `catalogProviderId ?? providerId`), or of one endpoint of a gateway
  * provider (`baseUrlOverridable`). Its connections (`model_provider_credentials.config_id`)
  * hold the secrets, its models (`org_models.config_id`) the ids it offers.
  *
@@ -404,6 +404,10 @@ export const modelProviderCredentials = pgTable(
      * configuration does, until it is resumed. Its secret stays stored and refreshed.
      */
     suspended: boolean("suspended").notNull().default(false),
+    // Set only while `suspended`, cleared on resume; NULL when not recorded (a row suspended before
+    // the columns existed). `suspendedBy` is also NULL for a delegate or a deleted user.
+    suspendedAt: timestamp("suspended_at", { withTimezone: true }),
+    suspendedBy: text("suspended_by").references(() => user.id, { onDelete: "set null" }),
     // NOTE — there is deliberately no `last_refresh_failure_at` here. There was
     // one, written beside `refresh_failure_count` on every transient refresh
     // failure and read by nothing: no route, no DTO, no OpenAPI field, no
@@ -434,6 +438,8 @@ export const modelProviderCredentials = pgTable(
     // Postgres indexes only the REFERENCED side of a foreign key; without
     // this, deleting one user seq-scans this table under the deletion's lock.
     index("idx_model_provider_credentials_created_by").on(t.createdBy),
+    // Referencing-side index for the `user` SET NULL action of `suspended_by`.
+    index("idx_model_provider_credentials_suspended_by").on(t.suspendedBy),
     index("idx_model_provider_credentials_config_id").on(t.configId),
     // Tenant integrity; a NULL `config_id` passes (MATCH SIMPLE).
     foreignKey({
@@ -445,6 +451,7 @@ export const modelProviderCredentials = pgTable(
       "model_provider_credentials_needs_reconnection_cause_valid",
       sql`needs_reconnection_cause IS NULL OR needs_reconnection_cause IN (${sql.raw(CREDENTIAL_DEATH_CAUSES.map((v) => `'${v}'`).join(", "))})`,
     ),
+    check("model_provider_credentials_suspended_record", sql`suspended OR suspended_at IS NULL`),
     check(
       "model_provider_credentials_needs_reconnection_record",
       sql`needs_reconnection OR (needs_reconnection_cause IS NULL AND needs_reconnection_at IS NULL)`,

@@ -91,6 +91,18 @@ export const spacePackages = pgTable(
     // because the gate is per-(space, integration) and spacePackages
     // already keys on those (when type=integration).
     blockUserConnections: boolean("block_user_connections").notNull().default(false),
+    // The space's choice of default OAuth client per auth of an integration
+    // package: auth key → `integration_oauth_clients.id` (its own client or its
+    // org's). An absent key means the space inherits the org default. No
+    // foreign key (jsonb): deleting a client clears the entries naming it in
+    // the same transaction. Where the integration is placed without a row,
+    // recording a choice creates the row with its default activation, which
+    // then holds like any other per-space setting (model, proxy). Withdrawing the
+    // placement deletes the row and its choices: the space then inherits.
+    oauthClientDefaults: jsonb("oauth_client_defaults")
+      .$type<Record<string, string>>()
+      .notNull()
+      .default({}),
     enabled: boolean("enabled").notNull(),
     sharedBy: text("shared_by").references(() => user.id, { onDelete: "set null" }),
     // A row outside the package's home that exists only because the package is
@@ -106,6 +118,11 @@ export const spacePackages = pgTable(
     index("idx_space_packages_package_id").on(table.packageId),
     // Referencing-side index for the `user` SET NULL action.
     index("idx_space_packages_shared_by").on(table.sharedBy),
+    // A map auth key → client id: an object whose values are all strings.
+    check(
+      "space_packages_oauth_client_defaults_shape",
+      sql`jsonb_typeof(${table.oauthClientDefaults}) = 'object' AND NOT jsonb_path_exists(${table.oauthClientDefaults}, '$.* ? (@.type() <> "string")')`,
+    ),
   ],
 );
 

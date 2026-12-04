@@ -143,28 +143,23 @@ export function parseIcon(value: unknown): AppearanceIcon | null {
   return { kind: "iconify", id: value };
 }
 
-/** The palette: `neutral`, then the eight hues a derived colour is drawn from. */
-export const APPEARANCE_COLORS = [
-  "neutral",
-  "blue",
-  "emerald",
-  "violet",
-  "amber",
-  "rose",
-  "cyan",
-  "pink",
-  "orange",
-] as const;
+/** The eight hues, the only colours a derived colour is drawn from. */
+const HUES = ["blue", "emerald", "violet", "amber", "rose", "cyan", "pink", "orange"] as const;
+
+/**
+ * The palette: `neutral`, `transparent` (no tile colour: the icon, emoji or
+ * image drawn on whatever lies under it), then the eight hues. The first two
+ * are only ever chosen, never derived.
+ */
+export const APPEARANCE_COLORS = ["neutral", "transparent", ...HUES] as const;
 
 export type AppearanceColor = (typeof APPEARANCE_COLORS)[number];
-
-const HUES = APPEARANCE_COLORS.filter((color) => color !== "neutral");
 
 export function isAppearanceColor(value: unknown): value is AppearanceColor {
   return (APPEARANCE_COLORS as readonly unknown[]).includes(value);
 }
 
-/** A hue picked by a stable hash of `seed` (an entity id) — never `neutral`. */
+/** A hue picked by a stable hash of `seed` (an entity id) — never `neutral` nor `transparent`. */
 export function derivedColor(seed: string): AppearanceColor {
   let hash = 0;
   for (let i = 0; i < seed.length; i++) {
@@ -175,7 +170,8 @@ export function derivedColor(seed: string): AppearanceColor {
 
 /**
  * The colour to draw. A stored `null` (or anything unreadable) means "derived
- * from the entity id", so `seed` is that id; `neutral` is an explicit choice.
+ * from the entity id", so `seed` is that id; `neutral` and `transparent` are
+ * explicit choices.
  */
 export function resolveColor(color: unknown, seed: string): AppearanceColor {
   return isAppearanceColor(color) ? color : derivedColor(seed);

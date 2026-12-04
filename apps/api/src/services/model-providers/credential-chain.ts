@@ -5,20 +5,16 @@ import type { ModelConfigProvidedBy } from "@appstrate/db/schema";
 import type { AppEnv } from "../../types/index.ts";
 import { isUserPrincipal } from "../../lib/principal.ts";
 import { lookupCatalogModel, piProviderOf, restrictsToOffer } from "../model-catalog.ts";
-import { getModelProvider, isOAuthModelProvider } from "./registry.ts";
-
-/** The catalog family a provider's models belong to (a wrapper serves its catalog provider's ids). */
-function familyOf(providerId: string): string {
-  return getModelProvider(providerId)?.catalogProviderId ?? providerId;
-}
+import { catalogFamilyOf, getModelProvider, isOAuthModelProvider } from "./registry.ts";
 
 /**
  * The provider a configuration of `providerId`'s family is stored under: the family's own
  * registered provider when there is one (`claude-code` → `anthropic`), else `providerId`
- * itself (`codex`, whose family `openai-codex` is no registered provider).
+ * itself (`codex`, whose family `openai-codex` is no registered provider), the family's single
+ * member (the registry refuses a second).
  */
 export function configProviderOf(providerId: string): string {
-  const family = familyOf(providerId);
+  const family = catalogFamilyOf(providerId);
   return getModelProvider(family) ? family : providerId;
 }
 
@@ -36,7 +32,7 @@ export function connectionFitsConfig(
   configProviderId: string,
 ): boolean {
   if (!getModelProvider(connectionProviderId)) return false;
-  if (familyOf(connectionProviderId) !== familyOf(configProviderId)) return false;
+  if (catalogFamilyOf(connectionProviderId) !== catalogFamilyOf(configProviderId)) return false;
   return !isGatewayProvider(configProviderId) || connectionProviderId === configProviderId;
 }
 
@@ -108,13 +104,20 @@ export function candidateServes(
   );
 }
 
-/** The serving order: subscription (oauth2) before API key, then oldest. */
+/**
+ * The serving order: subscription (oauth2) before API key, then oldest, then lowest id (a
+ * deterministic order when `created_at` ties).
+ */
 export function compareServingOrder(
-  a: Pick<ConnectionCandidate, "providerId" | "createdAt">,
-  b: Pick<ConnectionCandidate, "providerId" | "createdAt">,
+  a: Pick<ConnectionCandidate, "id" | "providerId" | "createdAt">,
+  b: Pick<ConnectionCandidate, "id" | "providerId" | "createdAt">,
 ): number {
   const rank = (c: typeof a): number => (isOAuthModelProvider(c.providerId) ? 0 : 1);
-  return rank(a) - rank(b) || a.createdAt.getTime() - b.createdAt.getTime();
+  return (
+    rank(a) - rank(b) ||
+    a.createdAt.getTime() - b.createdAt.getTime() ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  );
 }
 
 /**
@@ -122,7 +125,7 @@ export function compareServingOrder(
  * {@link compareServingOrder}. Pure: no read. `connections` are the configuration's.
  */
 export function rankCandidates<
-  T extends Pick<ConnectionCandidate, "providerId" | "ownerUserId" | "createdAt">,
+  T extends Pick<ConnectionCandidate, "id" | "providerId" | "ownerUserId" | "createdAt">,
 >(connections: readonly T[], query: CandidateQuery): T[] {
   return connections.filter((c) => candidateServes(c, query)).sort(compareServingOrder);
 }

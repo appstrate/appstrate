@@ -16,7 +16,7 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 const { actInSpace } = await import("../use-space-action.tsx");
 const { withdrawOnPage } = await import("../use-overview-mode.ts");
 const { spaceStore } = await import("../../stores/space-store.ts");
-const { overviewStore } = await import("../../stores/overview-store.ts");
+const { overviewChosen, overviewStore } = await import("../../stores/overview-store.ts");
 
 describe("actInSpace", () => {
   beforeEach(() => spaceStore.getState().setId("spc_working"));
@@ -52,7 +52,7 @@ describe("actInSpace", () => {
 
 describe("the overview rules", () => {
   const KEY = "usr_1:org_1";
-  const chosen = () => !!overviewStore.getState().chosen[KEY];
+  const chosen = () => overviewChosen(overviewStore.getState().chosen, KEY);
 
   beforeEach(() => overviewStore.getState().set(KEY, true));
 
@@ -87,5 +87,14 @@ describe("the overview rules", () => {
   it("drops the mode on reaching a page of one space", () => {
     withdrawOnPage(KEY, "/integrations/new/mcp");
     expect(chosen()).toBe(false);
+  });
+
+  // The default: an organization the reader never narrowed in opens on the mode, and leaving it
+  // for a page of one space is remembered like an explicit choice.
+  it("drops the default mode too, and remembers it", () => {
+    const fresh = "usr_1:org_fresh";
+    expect(overviewChosen(overviewStore.getState().chosen, fresh)).toBe(true);
+    withdrawOnPage(fresh, "/integrations/new/mcp");
+    expect(overviewStore.getState().chosen[fresh]).toBe(false);
   });
 });

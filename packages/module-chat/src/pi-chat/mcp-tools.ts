@@ -308,19 +308,16 @@ type BuildPlatformMcpToolsOptions = {
   /** Turn deadline + step counter — bounds run_and_wait and feeds the budget note. */
   turnBudget: PiTurnBudget;
   /**
-   * Transport for every platform hop the tool layer makes. Production passes the
-   * platform's in-process dispatch, so the MCP handshake (`initialize` / `tools/list`,
-   * no era probe: the platform's server is legacy by construction)
-   * AND each `run_and_wait`'s launch
-   * POST + poll loop re-enter the Hono app directly instead of opening real
-   * loopback TCP connections to this same process. `run_and_wait` is the heavier
-   * half by far — the handshake is at most two hops per turn, a single run is one
-   * launch plus a poll per ~55 s of wait. Auth and RBAC still run on every hop —
-   * `dispatch` goes through the full pipeline — so this trades sockets for
-   * latency, not safety.
+   * Transport for every platform hop the tool layer makes. Production passes the platform's
+   * in-process dispatch, so the MCP connect (pinned to 2026-07-28: `server/discover`, then
+   * `tools/list`) AND each `run_and_wait`'s launch POST + poll loop re-enter the Hono app
+   * directly instead of opening real loopback TCP connections to this same process.
+   * `run_and_wait` is the heavier half by far — a turn's connect is `server/discover` plus, on
+   * an uncached surface, `tools/list`, a single run is one launch plus a poll per ~55 s of
+   * wait. Auth and RBAC still run on every hop — `dispatch` goes through the full pipeline —
+   * so this trades sockets for latency, not safety.
    *
-   * Omitted (tests, and any caller without a dispatcher) → global `fetch`, i.e.
-   * the previous behaviour.
+   * Omitted (tests, and any caller without a dispatcher) → global `fetch`.
    */
   fetch?: typeof fetch;
   surfaceKey?: string;
@@ -364,28 +361,24 @@ export function withTurnBudgetNote(result: PiToolResult, budget: PiTurnBudget): 
 }
 
 /**
- * The stateless MCP server answers these one way: `notifications/initialized` → 202 (its
- * transport's reply to any request-free POST; no `oninitialized`), SSE `GET` → 405.
+ * A connected client of the platform MCP server at `opts.url`, authenticated by `opts.headers`.
+ * Pinned modern: the endpoint speaks 2026-07-28, so a failed probe surfaces as itself, never
+ * hidden by a legacy fallback.
  */
-function answerStatelessHopsLocally(next: typeof fetch): typeof fetch {
-  return (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const method = init?.method?.toUpperCase();
-    if (method === "GET") {
-      return new Response(null, { status: 405, headers: { Allow: "POST" } });
-    }
-    const body = init?.body;
-    if (
-      method === "POST" &&
-      typeof body === "string" &&
-      body.includes('"notifications/initialized"')
-    ) {
-      const msg = JSON.parse(body) as { id?: unknown; method?: unknown };
-      if (msg.method === "notifications/initialized" && msg.id === undefined) {
-        return new Response(null, { status: 202 });
-      }
-    }
-    return next(input, init);
-  }) as typeof fetch;
+export function connectPlatformMcp(opts: {
+  url: string;
+  headers: Record<string, string>;
+  /** Cancels the connect: its `server/discover` re-enters this process and can wedge. */
+  signal?: AbortSignal;
+  fetch?: typeof fetch;
+}): Promise<AppstrateMcpClient> {
+  return createMcpHttpClient(opts.url, {
+    clientInfo: { name: "appstrate-chat-pi", version: "1.0" },
+    era: "modern",
+    extraHeaders: opts.headers,
+    ...(opts.signal ? { signal: opts.signal } : {}),
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
+  });
 }
 
 /**
@@ -397,24 +390,6 @@ function answerStatelessHopsLocally(next: typeof fetch): typeof fetch {
  * `tools/call`; a failed lazy connect fails that call and evicts the entry unless
  * the turn was stopped, so the next turn handshakes eagerly and fails loudly.
  */
-/** A connected client of the platform MCP server at `opts.url`, authenticated by `opts.headers`. */
-export function connectPlatformMcp(opts: {
-  url: string;
-  headers: Record<string, string>;
-  /** Cancels the connect: `initialize` re-enters this process and can wedge. */
-  signal?: AbortSignal;
-  fetch?: typeof fetch;
-}): Promise<AppstrateMcpClient> {
-  return createMcpHttpClient(opts.url, {
-    clientInfo: { name: "appstrate-chat-pi", version: "1.0" },
-    // The platform's MCP module is on the v1 SDK, legacy by construction: no era probe.
-    era: "legacy",
-    extraHeaders: opts.headers,
-    ...(opts.signal ? { signal: opts.signal } : {}),
-    fetch: answerStatelessHopsLocally(opts.fetch ?? fetch),
-  });
-}
-
 export async function buildPlatformMcpTools(
   opts: BuildPlatformMcpToolsOptions,
 ): Promise<PlatformMcpTools> {

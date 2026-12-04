@@ -233,6 +233,8 @@ a fully-manual configuration MUST be supported.
 }
 ```
 
+To have the provider ask which account to use, declare the parameter that does it under `_meta["dev.appstrate/oauth"].new_connection_params` of the auth, for example `{ "prompt": "select_account" }` (OpenID Connect; Google and Microsoft honour it). These parameters are sent on a new connection only, never on a reconnect of an existing one, and never replace a parameter the platform sets. The platform sends no `prompt` of its own: some authorization servers refuse a value they do not know. A `prompt` also declared in `authorization_params` is sent with it (`consent select_account`), except `none`, which is sent as written.
+
 Token refresh is automatic (proactive near expiry + on a mid-run `401`). Nothing else
 to wire. Field names map verbatim to RFC 8414 / OIDC Discovery so a value from a
 provider's `.well-known/openid-configuration` can be copy-pasted.

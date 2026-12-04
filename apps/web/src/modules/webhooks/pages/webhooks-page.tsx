@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Webhook } from "lucide-react";
 import { useWebhooks } from "../hooks/use-webhooks";
-import { EmptyState, EmptyStateAction } from "@/components/page-states";
+import { EmptyState } from "@/components/page-states";
 import { DataTable } from "@/components/data-table";
 import { SettingsPageActions } from "@/components/settings/settings-page-actions";
 import type { MenuAction } from "@/lib/menu-action";
@@ -36,7 +36,7 @@ export function WebhooksPage() {
 
   return (
     <div>
-      <SettingsPageActions actions={[create]} />
+      <SettingsPageActions primary={create} />
 
       <DataTable
         tableId="webhooks"
@@ -48,11 +48,7 @@ export function WebhooksPage() {
         rowLabel={(wh) => wh.url}
         isLoading={isLoading}
         failure={error}
-        empty={
-          <EmptyState message={t("settings:webhooks.empty")} icon={Webhook} compact>
-            <EmptyStateAction action={create} />
-          </EmptyState>
-        }
+        empty={<EmptyState message={t("settings:webhooks.empty")} icon={Webhook} compact />}
       />
 
       {creating && !create.hidden && (

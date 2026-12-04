@@ -8,10 +8,11 @@
 
 import { expect, type APIResponse, type Locator, type Page } from "@playwright/test";
 import type { ApiClient } from "./api-client.ts";
+import { SUBSCRIPTION_MODE, cornerClose, pickConnectMode, rowConnect } from "./models.ts";
 
 /**
  * A personal subscription is added from Preferences › « Mes clés de modèles », on the row of the
- * configuration it joins (« Connecter », then the subscription in its menu).
+ * configuration it joins (« Connecter », then the subscription among its ways to connect).
  */
 export const SETTINGS_PATH = "/preferences/models";
 export const STORAGE_KEY = "appstrate:web:pendingPairings";
@@ -20,7 +21,6 @@ export const SUCCESS_TOAST = "Abonnement connecté avec succès";
 const CREDENTIAL_LABEL = "E2E pairing";
 
 const PROVIDER_ID = "claude-code";
-const PROVIDER_LABEL = /Claude Code/;
 /** Any provider but the pairing's: the redeem route refuses the mismatch. */
 const OTHER_PROVIDER_ID = "codex";
 
@@ -47,36 +47,52 @@ export function credentialDialog(page: Page): Locator {
 }
 
 /**
- * Opens the pairing modal from the configuration's row (its connect menu, the subscription) and
+ * Opens the pairing modal from the configuration's row (« Connecter », then the subscription) and
  * returns the command it shows: a fresh mint, or the pending pairing it resumes.
  */
 export async function openPairingModal(page: Page): Promise<DisplayedPairing> {
-  await anthropicRow(page).getByRole("button", { name: "Autres façons de connecter" }).click();
-  await page.getByRole("menuitem", { name: PROVIDER_LABEL }).click();
-
+  await rowConnect(anthropicRow(page), CONFIG_LABEL).click();
   const dialog = credentialDialog(page);
+  await pickConnectMode(dialog, SUBSCRIPTION_MODE);
 
-  const code = dialog.locator("code");
-  await expect(code).toContainText("npx @appstrate/connect-helper", { timeout: 15_000 });
-  const command = (await code.innerText()).trim();
-  const token = command.match(/appp_[\w.-]+/)?.[0];
-  expect(token, `bearer token parsed from "${command}"`).toBeTruthy();
-
-  return { token: token as string, command };
+  return readPairing(dialog);
 }
 
 /**
- * Closes the modal while busy, then confirms the guard. The busy modal has no footer, so its
- * corner ✕ is the way out; the guard is an alert dialog, which has no ✕ of its own, so the
- * « Fermer » it shows is its confirm button.
+ * The helper's command a pairing view shows. The view holds other inline code (the `node -v`
+ * check): the command is picked by its text.
  */
+export function pairingCommand(dialog: Locator | Page): Locator {
+  return dialog.locator("code", { hasText: "npx @appstrate/connect-helper" });
+}
+
+/** Waits for the pairing's command (minted on open) and reads its bearer token off it. */
+export async function readPairing(dialog: Locator): Promise<DisplayedPairing> {
+  const code = pairingCommand(dialog);
+  await expect(code).toBeVisible({ timeout: 15_000 });
+  const command = (await code.innerText()).trim();
+  const token = command.match(/appp_[\w.-]+/)?.[0];
+  expect(token, `bearer token parsed from "${command}"`).toBeTruthy();
+  return { token: token as string, command };
+}
+
+/** The guard shown when a pairing in flight is closed: an alert dialog, no ✕ of its own. */
+export function pairingGuard(page: Page): Locator {
+  return page.getByRole("alertdialog", { name: CONFIRM_DIALOG });
+}
+
+/** Confirm the guard (its « Fermer » is its confirm button) and wait for the dialog to be gone. */
+export async function confirmPairingGuard(page: Page, dialog: Locator): Promise<void> {
+  const guard = pairingGuard(page);
+  await expect(guard).toBeVisible();
+  await guard.getByRole("button", { name: "Fermer", exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
+/** Closes the modal through its corner ✕ while a pairing is in flight, then confirms the guard. */
 export async function closePairingModal(page: Page): Promise<void> {
-  await credentialDialog(page).getByRole("button", { name: "Fermer", exact: true }).click();
-  await page
-    .getByRole("alertdialog", { name: CONFIRM_DIALOG })
-    .getByRole("button", { name: "Fermer", exact: true })
-    .click();
-  await expect(credentialDialog(page)).toBeHidden();
+  await cornerClose(credentialDialog(page)).click();
+  await confirmPairingGuard(page, credentialDialog(page));
 }
 
 function postRedeem(

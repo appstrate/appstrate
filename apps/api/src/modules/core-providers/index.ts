@@ -106,7 +106,7 @@ const groq: ModelProviderDefinition = {
   baseUrlOverridable: false,
   authMode: "api_key",
   // Groq serves several models under namespaced ids (`openai/gpt-oss-120b`).
-  featuredModels: ["qwen/qwen3.8-27b", "qwen/qwen3.6-27b", "openai/gpt-oss-safeguard-20b"],
+  featuredModels: ["qwen/qwen3.8-27b", "openai/gpt-oss-safeguard-20b"],
 };
 
 const mistral: ModelProviderDefinition = {
@@ -237,8 +237,8 @@ const opencodeGo: ModelProviderDefinition = {
     "glm-5.3",
     "deepseek-v4-pro",
     "deepseek-v4.1-flash",
-    "mimo-v2.5",
-    "mimo-v2.5-pro",
+    "mimo-v2.6-flash",
+    "mimo-v2.6-pro",
   ],
 };
 

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Which provider a credential is for. The overridable entries collapse into one
- * "custom endpoint" row (the "API type" question picks among them), so the
- * shown value is not always the `providerId` the form holds.
+ * Which service a configuration is for. A service is one row whatever the number of ways to
+ * connect it (`buildProviderPickerRows`): a service connectable by subscription carries a hint
+ * (« Abonnement », or « Clé API ou abonnement »), and the connect step asks which.
+ * The overridable entries collapse into one "custom endpoint" row (the "API type" question picks
+ * among them), so the shown value is not always the `providerId` the form holds.
  */
 
 import { useTranslation } from "react-i18next";
@@ -46,12 +48,13 @@ export function ProviderPicker({
   type Row = (typeof rows)[number];
   const rowValue = (row: Row) =>
     row.kind === "customEndpoint" ? CUSTOM_ENDPOINT_ID : row.entry.providerId;
-  const rowLabel = (row: Row) => {
+  /** The hint stays out of the trigger (`items`): it helps to choose, not to remember what was. */
+  const rowLabel = (row: Row, withHint: boolean) => {
     if (row.kind === "customEndpoint") {
       return (
         <span className="flex items-center gap-2">
           <Server className="size-4" />
-          {t("models.form.customEndpoint")}
+          <span>{t("models.form.customEndpoint")}</span>
         </span>
       );
     }
@@ -59,10 +62,14 @@ export function ProviderPicker({
     return (
       <span className="flex items-center gap-2">
         {Icon && <Icon className="size-4" />}
-        {row.entry.displayName}
-        {row.entry.authMode === "oauth2" && (
-          <span className="text-muted-foreground ml-1 text-[0.7rem] uppercase">
-            {t("credentials.oauth.badgeOauth")}
+        <span>{row.entry.displayName}</span>
+        {withHint && row.modes.includes("oauth2") && (
+          <span className="text-muted-foreground ml-1 text-xs">
+            {t(
+              row.modes.includes("api_key")
+                ? "models.form.connectModes.both"
+                : "models.form.connectModes.subscription",
+            )}
           </span>
         )}
       </span>
@@ -70,7 +77,7 @@ export function ProviderPicker({
   };
   const renderRow = (row: Row) => (
     <SelectItem key={rowValue(row)} value={rowValue(row)}>
-      {rowLabel(row)}
+      {rowLabel(row, true)}
     </SelectItem>
   );
 
@@ -85,7 +92,7 @@ export function ProviderPicker({
   return (
     <Select
       value={overridable ? CUSTOM_ENDPOINT_ID : providerId}
-      items={Object.fromEntries(rows.map((row) => [rowValue(row), rowLabel(row)]))}
+      items={Object.fromEntries(rows.map((row) => [rowValue(row), rowLabel(row, false)]))}
       onValueChange={(picked) => onChange(pickedProviderId(picked, registry))}
     >
       <SelectTrigger id={id}>

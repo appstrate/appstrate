@@ -10,9 +10,14 @@
  * skill the chat turn injected is readable at the definition injected, any
  * other needs `skills:read` there (under the credential's ceiling).
  *
- * The published list holds the published definition of each active skill, in
- * each space reached, that the caller may read and the server can serve whole;
- * the draft list holds the drafts the caller may read, at their `@draft` URIs.
+ * The published list holds the published definition of each active skill that
+ * the caller may read and the server can serve whole; the draft list holds the
+ * drafts the caller may read, at their `@draft` URIs. A package active in
+ * several spaces is listed once, at the URI of the first space, in listing
+ * order, where it is served: every space serves the same definition of it (its
+ * one `latest` version, its one draft) outside the space of a chat turn's
+ * injected skill, so one name per package. The URI of any other space it is
+ * active in still reads it there.
  * A draft's entry carries, in its `_meta`, the `lock_version` of the draft its
  * files were read from (`dev.appstrate/lock_version`). Whatever is listed is
  * readable; a skill over the limits of `./served-skill.ts` is absent, refused
@@ -66,13 +71,18 @@ const LIST_CONCURRENCY = 8;
 export interface ServedSkillsContext {
   /** The spaces reached, in listing order. */
   spaceIds: readonly string[];
-  /** The active skills of `spaceIds` (every space reached when omitted): other spaces' archives are never read. */
+  /**
+   * The active skills of `spaceIds` (every space reached when omitted), one per
+   * space it is active in, by space in listing order: other spaces' archives
+   * are never read.
+   */
   listActiveSkills: (
     definition: SkillDefinitionSelector,
     spaceIds?: readonly string[],
   ) => Promise<
     {
       spaceId: string;
+      packageId: string;
       read: () => Promise<SkillRead | null>;
     }[]
   >;
@@ -114,7 +124,11 @@ export function isInjectedDraftChanged(err: unknown): err is ApiError {
 }
 
 export interface ServedSkills {
-  /** The entries of `definition` the caller may read, in `spaceIds` (every space reached when omitted). */
+  /**
+   * The entries of `definition` the caller may read, in `spaceIds` (every space
+   * reached when omitted): one per package, the copy of the first of its spaces
+   * that serves it, in the order `listActiveSkills` first names the package.
+   */
   list: (
     definition: SkillDefinitionSelector,
     spaceIds?: readonly string[],
@@ -216,14 +230,18 @@ export function buildServedSkills(ctx: ServedSkillsContext): ServedSkills {
     spaceIds?: readonly string[],
   ): Promise<SkillEntry[]> => {
     const listed = await ctx.listActiveSkills(definition, spaceIds);
-    const entries = await mapWithConcurrency(listed, LIST_CONCURRENCY, async (skill) => {
-      try {
-        const served = await load(skill.spaceId, definition, skill.read);
-        return served ? servedEntry(served) : null;
-      } catch (err) {
-        if (isInjectedDraftChanged(err)) return null;
-        throw err;
+    const byPackage = [...Map.groupBy(listed, (copy) => copy.packageId).values()];
+    // A package's spaces are read in turn, until one serves it.
+    const entries = await mapWithConcurrency(byPackage, LIST_CONCURRENCY, async (copies) => {
+      for (const copy of copies) {
+        try {
+          const served = await load(copy.spaceId, definition, copy.read);
+          if (served) return servedEntry(served);
+        } catch (err) {
+          if (!isInjectedDraftChanged(err)) throw err;
+        }
       }
+      return null;
     });
     return entries.filter((entry): entry is SkillEntry => entry !== null);
   };
@@ -264,6 +282,7 @@ export function servedSkillsContext(
       return [...placements].flatMap(([spaceId, rows]) =>
         rows.map((row) => ({
           spaceId,
+          packageId: row.id,
           read: () => resolveSkillRead(c, bySpace.get(spaceId)!, row, definition),
         })),
       );

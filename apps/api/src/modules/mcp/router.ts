@@ -4,6 +4,8 @@
  * `/api/mcp/o/:org` — the platform's inbound MCP server, exposed ONCE PER
  * ORGANIZATION (Streamable HTTP, stateless), and `/api/mcp/o/:org/s/:space`,
  * the same server pinned to one space. `:org` is the organization id (uuid).
+ * Both protocol eras are served from one surface: MCP 2026-07-28 and the 2025
+ * `initialize` handshake, each request answered in the era it speaks.
  *
  * There is no bare `/api/mcp` endpoint: a token is RFC 8707 audience-bound to
  * ONE canonical resource URI — the org's (`${APP_URL}/api/mcp/o/<orgId>`) or a
@@ -55,12 +57,11 @@ import { createResourceServerChallenge } from "@better-auth/oauth-provider";
 import { createInsufficientScopeError } from "better-auth/oauth2";
 import { APIError } from "better-auth/api";
 import {
-  createMcpServer,
   parseMcpPost,
-  serveAuthenticatedStatelessPost,
   type AppstrateResourceProvider,
   type McpPost,
 } from "@appstrate/mcp-transport";
+import { isRequestRejection, serveDualEraPost } from "./dual-era.ts";
 import { CHAT_LOOPBACK_AUTH_METHOD, OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
 import { RUN_AND_WAIT_RESUME_INSTRUCTION } from "@appstrate/core/run-and-wait-client";
 import { requireModulePermission } from "@appstrate/core/permissions";
@@ -165,8 +166,8 @@ function isCanonicalOrgId(org: string | undefined): org is string {
 const MCP_RATE_LIMIT_PER_MIN = 120;
 
 /**
- * Server `instructions` injected into the client's system prompt at
- * `initialize`. Carries the cross-cutting context the tool descriptions and
+ * Server `instructions` injected into the client's system prompt, returned by
+ * `initialize` and `server/discover`. Carries the cross-cutting context the tool descriptions and
  * per-operation OpenAPI schemas can't (purpose, entity model, the `@` scope
  * rule, async-run + SSE-not-callable behaviour), plus a GENERATED operation
  * index (`buildOperationIndex()`) so a client can pick an operationId directly
@@ -200,8 +201,8 @@ export function buildServerInstructions(
   // prompt, so it is sent to get_me only for a space that section does not name; an external
   // client learns all of it from get_me.
   const grounding = rendersCards
-    ? `Your context says who you act for, your role and what the spaces this conversation works in hold; for a space that section does not name, get_me lists its connected integrations (prefer those when ${agentUse} an agent) and its agents.`
-    : `Start by calling get_me to learn who you are acting for, your role in this organization, and which integrations are already connected (prefer those when ${agentUse} an agent).`;
+    ? `Your context says who you act for, your role and what the spaces this conversation works in hold; for a space that section does not name, get_me lists its connected integrations and those that need no connection (prefer those when ${agentUse} an agent) and its agents.`
+    : `Start by calling get_me to learn who you are acting for, your role in this organization, and which integrations are already connected or need no connection (prefer those when ${agentUse} an agent).`;
   // Both halves of the connect bullet below end the same way: the connect offer
   // is already in the tool result, and only its DELIVERY differs by client. The
   // chat renders the offer as a card itself, so the model must not restate it;
@@ -278,7 +279,7 @@ export function buildServerInstructions(
     : "<the auth key the caller named>";
   const connectOnRequest = kicksOffConnect
     ? `
-- Connecting an integration on request — when the caller asks to connect one, or to add one more connection (another account) to one already connected, CALL \`invoke_operation\` with \`operation_id: "initiateIntegrationConnect"\` and \`path_params: { packageId: "<id>", authKey: "${requestedAuthKey}" }\`. For one more connection, add \`body: { force_account_select: true }\`: the provider then asks which account, instead of reusing the one already signed in. ${connectDelivery}`
+- Connecting an integration on request — when the caller asks to connect one, or to add one more connection (another account) to one already connected, CALL \`invoke_operation\` with \`operation_id: "initiateIntegrationConnect"\` and \`path_params: { packageId: "<id>", authKey: "${requestedAuthKey}" }\`. The same call serves both: where the integration declares it, a new connection has the provider ask which account instead of reusing the one already signed in. ${connectDelivery}`
     : "";
   const pins = granted("upsertMyIntegrationPin");
   // No link for it: an upgrade in place widens every agent using the connection. A launch
@@ -332,7 +333,7 @@ ${heavyListBullet}${concurrencyBullet}${
         }
 `
       : ""
-  }- Integration preference — when a task needs an integration, prefer in order: (1) one the caller has already connected (listed by get_me — connecting it was an explicit choice), then (2) one that is activated for this space but not yet connected, then (3) one that is neither. Never activate or connect an integration the caller did not ask for: surface that it would be needed and let them decide.${integrationListing}${connectOnRequest}${connectBullets}
+  }- Integration preference — when a task needs an integration, prefer in order: (1) one the caller has already connected (listed by get_me — connecting it was an explicit choice) or one active here that needs no connection (get_me's \`unauthenticated_integrations\`), then (2) one that is activated for this space but not yet connected, then (3) one that is neither. Never activate or connect an integration the caller did not ask for: surface that it would be needed and let them decide.${integrationListing}${connectOnRequest}${connectBullets}
 
 ${OPERATION_INDEX_HEADING}
 ${orgSpaces ? buildOrgWideOperationIndex(orgSpaces.reachable, ceiling) : buildOperationIndex(permissions, ceiling)}`;
@@ -586,7 +587,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       return next();
     }
     // Org-wide: enter the space the call names; a request naming none
-    // (initialize, tools/list) enters any reachable one to pass the guard.
+    // (initialize, server/discover, tools/list) enters any reachable one to pass the guard.
     const ceiling = c.get("scopeCeiling");
     const actor = getActor(c);
     const proxied = proxyAcceptsCredential(c);
@@ -645,6 +646,11 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     app.use(path, requireModulePermission("mcp", "read"));
   }
 
+  // A client's malformed request stays at debug; anything else on the 2026 leg is a fault.
+  const reportModernLeg = (err: Error, answeredStatus: number | undefined) =>
+    isRequestRejection(answeredStatus)
+      ? logger.debug("mcp.modern_request_rejected", { error: err.message, status: answeredStatus })
+      : logger.warn("mcp.modern_leg_fault", { error: err.message, status: answeredStatus });
   const serveMcp = async (c: Context<McpEnv>) => {
     // Org guard. By here the global pipeline has resolved the caller's org into
     // `c.get("orgId")`: for a Bearer caller it was pinned from the token's MCP
@@ -820,32 +826,31 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       spaces: orgSpaces?.reachable ?? [{ id: scope.spaceId, name: c.get("space")!.name, surface }],
       namesSpace: orgSpaces !== undefined,
     });
-    const server = createMcpServer(
-      tools,
-      { name: "appstrate", version: MCP_SERVER_VERSION },
-      {
-        instructions: buildServerInstructions(
-          permissions,
-          ceiling,
-          surface,
-          rendersCards,
-          orgSpaces,
-        ),
-        resources,
-        skills: skills.provider,
-        prompts,
-      },
-    );
     // `/api/mcp/o/:org` requires platform auth (Bearer/API key, or a SameSite
-    // session cookie), so a cross-site page cannot drive it. `null` post: the
-    // SDK reads the bytes itself and answers its own parse error. Any audit
-    // insert the tool layer triggered is already tracked (see `observe` above)
-    // and flushed at shutdown, not here.
-    return serveAuthenticatedStatelessPost(
-      server,
-      c.req.raw,
-      await c.req.arrayBuffer(),
-      c.get("mcpPost") ?? null,
+    // session cookie), so a cross-site page cannot drive it. Any audit insert
+    // the tool layer triggered is already tracked (see `observe` above) and
+    // flushed at shutdown, not here.
+    return serveDualEraPost(
+      {
+        tools,
+        serverInfo: { name: "appstrate", version: MCP_SERVER_VERSION },
+        options: {
+          instructions: buildServerInstructions(
+            permissions,
+            ceiling,
+            surface,
+            rendersCards,
+            orgSpaces,
+          ),
+          resources,
+          skills: skills.provider,
+          prompts,
+        },
+        request: c.req.raw,
+        body: await c.req.arrayBuffer(),
+        post: c.get("mcpPost") ?? null,
+      },
+      reportModernLeg,
     );
   };
   app.post(MCP_PATH, serveMcp);

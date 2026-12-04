@@ -2,6 +2,7 @@
 
 import { packageSourceValues } from "@appstrate/db/schema";
 import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
+import { ASSIGNABLE_ORG_ROLES } from "@appstrate/shared-types";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
 import { APPEARANCE_PROPERTIES, INACTIVE_REQUIRED_INTEGRATIONS } from "../schemas.ts";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
@@ -162,6 +163,20 @@ const meConnectionEntrySchema = {
  * The other routes in this namespace run inside org (or space) context.
  */
 
+const invitationIdParam = {
+  name: "id",
+  in: "path",
+  required: true,
+  schema: { type: "string", format: "uuid" },
+} as const;
+
+const problem = (description: string) => ({
+  description,
+  content: {
+    "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
+  },
+});
+
 export const mePaths = {
   "/api/me/orgs": {
     get: {
@@ -239,6 +254,193 @@ export const mePaths = {
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+      },
+    },
+  },
+  "/api/me/invitations": {
+    get: {
+      operationId: "listMyInvitations",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Invitations"],
+      summary: "List the pending invitations addressed to the caller",
+      description:
+        "The pending, unexpired organization invitations addressed to the caller's email, newest " +
+        "first. Only a **verified** email lists any: without the invitation link, verification is " +
+        "the proof that the caller reads the invited mailbox. Each item carries the `id` that " +
+        "`POST /api/me/invitations/{id}/accept` and `…/decline` take, never its token. It answers a " +
+        "dashboard session only (any other credential: `403 dashboard_session_required`). " +
+        "**Does NOT require " +
+        "`X-Org-Id`**: the list belongs to the account and crosses organizations.",
+      responses: {
+        "200": {
+          description: "Pending invitations",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["object", "data", "hasMore"],
+                properties: {
+                  object: { type: "string", enum: ["list"] },
+                  data: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      required: ["id", "expiresAt", "org", "role", "inviter_name"],
+                      properties: {
+                        id: { type: "string", format: "uuid" },
+                        expiresAt: { type: "string", format: "date-time" },
+                        org: {
+                          type: "object",
+                          description: "The inviting organization, as a client draws it.",
+                          required: ["id", "name", "icon", "color"],
+                          properties: {
+                            id: { type: "string" },
+                            name: { type: "string" },
+                            ...APPEARANCE_PROPERTIES,
+                          },
+                        },
+                        role: { type: "string", enum: [...ASSIGNABLE_ORG_ROLES] },
+                        inviter_name: {
+                          type: ["string", "null"],
+                          description: "Null once the inviter's account no longer exists.",
+                        },
+                      },
+                    },
+                  },
+                  hasMore: { type: "boolean" },
+                },
+              },
+              example: {
+                object: "list",
+                hasMore: false,
+                data: [
+                  {
+                    id: "3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+                    expiresAt: "2026-12-18T10:00:00Z",
+                    org: { id: "org_abc123", name: "Acme Corp", icon: null, color: null },
+                    role: "member",
+                    inviter_name: "Alice Martin",
+                  },
+                ],
+              },
+            },
+          },
+        },
+        "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+      },
+    },
+  },
+  "/api/me/invitations/{id}/accept": {
+    post: {
+      operationId: "acceptMyInvitation",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Invitations"],
+      summary: "Accept a pending invitation addressed to the caller",
+      description:
+        "The join of `POST /invite/{token}/accept` for an invitation `GET /api/me/invitations` " +
+        "lists, under the listing's rule: a dashboard session whose account holds the invited " +
+        "address, verified. **Does NOT require `X-Org-Id`**.",
+      parameters: [invitationIdParam],
+      responses: {
+        "200": {
+          description: "The joined organization, as `POST /invite/{token}/accept` answers it.",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/json": {
+              schema: {
+                allOf: [
+                  { $ref: "#/components/schemas/Organization" },
+                  {
+                    type: "object",
+                    required: ["created"],
+                    properties: { created: { type: "boolean" } },
+                  },
+                ],
+              },
+            },
+          },
+        },
+        "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": problem(
+          "Not the dashboard's session (`dashboard_session_required`) or an unverified address (`email_not_verified`)",
+        ),
+        "404": problem("Unknown invitation, or one addressed to another account"),
+        "410": problem("Invitation already accepted, cancelled, declined, or expired"),
+      },
+    },
+  },
+  "/api/me/invitations/{id}/decline": {
+    post: {
+      operationId: "declineMyInvitation",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Invitations"],
+      summary: "Decline a pending invitation addressed to the caller",
+      description:
+        "Turns down one of the invitations `GET /api/me/invitations` lists, by its `id`. The " +
+        "invitation becomes `declined`, a terminal state: its link no longer joins " +
+        "(`410 invitation_declined`) and its inviter sees it declined in the organization's " +
+        "invitations, from where the address can be invited again. Same rule as the listing: a " +
+        "dashboard session only (any other credential: `403 dashboard_session_required`), whose " +
+        "account holds the invited address, verified. **Does NOT require `X-Org-Id`**.",
+      parameters: [invitationIdParam],
+      responses: {
+        "204": {
+          description: "Declined",
+          headers: STD_RESPONSE_HEADERS,
+        },
+        "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": {
+          description:
+            "Not the dashboard's session (`dashboard_session_required`) or an unverified address " +
+            "(`email_not_verified`)",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+              example: {
+                type: "about:blank",
+                title: "Email not verified",
+                status: 403,
+                detail: "Verify this account's email address to answer the invitations sent to it",
+                code: "email_not_verified",
+                request_id: "req_stu901",
+              },
+            },
+          },
+        },
+        "404": {
+          description: "Unknown invitation, or one addressed to another account",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+              example: {
+                type: "about:blank",
+                title: "Not Found",
+                status: 404,
+                detail: "Invitation not found",
+                code: "invitation_not_found",
+                request_id: "req_mno345",
+              },
+            },
+          },
+        },
+        "410": {
+          description: "Invitation already accepted, cancelled, declined, or expired",
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+              example: {
+                type: "about:blank",
+                title: "Gone",
+                status: 410,
+                detail: "Invitation already accepted",
+                code: "invitation_accepted",
+                request_id: "req_pqr678",
+              },
+            },
+          },
+        },
       },
     },
   },
@@ -879,6 +1081,7 @@ export const mePaths = {
                   space: [
                     "connections",
                     "connectable_integrations",
+                    "unauthenticated_integrations",
                     "recent_runs",
                     "agents",
                     "skills",
@@ -936,6 +1139,68 @@ export const mePaths = {
                       "`needs_reconnection`. Empty unless the caller holds `integrations:read` and " +
                       "`integrations:connect`; one whose member connections the space blocks is " +
                       "listed only under `integrations:configure`.",
+                  ),
+                  unauthenticated_integrations: cappedList(
+                    {
+                      type: "object",
+                      required: ["integration_package_id", "name", "published"],
+                      properties: {
+                        integration_package_id: { type: "string" },
+                        name: { type: "string" },
+                        published: {
+                          type: "boolean",
+                          description:
+                            "False: the integration has no published version, so only a run of a " +
+                            "draft reaches it and none of its tools is called outside a run.",
+                        },
+                        version: {
+                          type: "string",
+                          description:
+                            "The version of the manifest that governs it: the published one, the " +
+                            "draft's while none is published.",
+                        },
+                        default_tools: {
+                          description:
+                            "AFPS §4.4 `default_tools`: what an agent inherits without a `tools` selection.",
+                          oneOf: [
+                            { type: "array", items: { type: "string" } },
+                            { type: "string", enum: ["*"] },
+                          ],
+                        },
+                        tools: {
+                          type: "object",
+                          description:
+                            "A remote integration only: its tools as the space's approvals and " +
+                            "blocks judge the last stored listing of its server. Read from what " +
+                            "is stored: its server is not contacted, so one that stopped " +
+                            "answering since still shows its last counts.",
+                          required: ["available", "pending_approval", "listed_at"],
+                          properties: {
+                            available: {
+                              type: "integer",
+                              description: "Tools offered in this space.",
+                            },
+                            pending_approval: {
+                              type: "integer",
+                              description:
+                                "Tools its server lists that are not offered until someone who " +
+                                "configures the space's integrations approves them.",
+                            },
+                            listed_at: {
+                              type: ["string", "null"],
+                              format: "date-time",
+                              description:
+                                "When its server was last listed; null when it never was, the " +
+                                "counts then covering the declared tools alone.",
+                            },
+                          },
+                        },
+                      },
+                    },
+                    "The integrations active in the current space that declare no authentication " +
+                      "(AFPS §7.2), sorted by id, the runtime-bound ones left out. They bind no " +
+                      "connection, so `connections` and `connectable_integrations` never name " +
+                      "them. Empty unless the caller holds `integrations:read`.",
                   ),
                   recent_runs: {
                     type: "array",
@@ -1182,6 +1447,18 @@ export const mePaths = {
                 ],
                 connectable_integrations: {
                   data: ["@appstrate/slack"],
+                  truncated: false,
+                  total: 1,
+                },
+                unauthenticated_integrations: {
+                  data: [
+                    {
+                      integration_package_id: "@acme/public-docs",
+                      name: "Public docs",
+                      published: true,
+                      version: "1.0.0",
+                    },
+                  ],
                   truncated: false,
                   total: 1,
                 },

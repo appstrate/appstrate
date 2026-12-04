@@ -251,8 +251,9 @@ describe("MCP server instructions — named operations follow their grant", () =
     expect(bullet(INVOKER)).toBeUndefined();
     const taught = bullet([...INVOKER, "integrations:connect"]);
     expect(taught).toContain('operation_id: "initiateIntegrationConnect"');
-    // One more account of a connected integration: without it the provider reuses the session.
-    expect(taught).toContain("body: { force_account_select: true }");
+    // One more account of a connected integration is the same call: the manifest asks for the picker.
+    expect(taught).toContain("a new connection has the provider ask which account");
+    expect(taught).not.toContain("force_account_select");
     expect(taught).toContain("manifest.auths of the integration row from GET /api/integrations");
     // No listing to read the key from: the bullet names none.
     expect(bullet(["mcp:read", "mcp:invoke", "integrations:connect"])).not.toContain(

@@ -418,12 +418,12 @@ describe("hosted connect portal — oauth2 dispatch without a client (issues #12
     await seedIntegration(ctx.orgId, oauthManifest("@myorg/gsuite"));
   });
 
-  it("renders a permanent 403, not a generic 502 — and not the operator detail", async () => {
+  it("renders a permanent 409, not a generic 502 — and not the operator detail", async () => {
     const token = await mintSession(ctx, "@myorg/gsuite", "google");
     const res = await startConnect(token);
     // Status parity with `POST …/connect/oauth2` on the same space, and wording
     // that says "permanent": no "try again", which is what a 502 would invite.
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(409);
     expect(res.headers.get("content-type")).toContain("text/html");
     const html = await res.text();
     expect(html).toContain("Ask an administrator");
@@ -437,17 +437,17 @@ describe("hosted connect portal — oauth2 dispatch without a client (issues #12
     expect(html).not.toContain("Administrator must register OAuth client credentials");
   });
 
-  it("keeps the link reusable: a second click is the same 403, not 'already used'", async () => {
+  it("keeps the link reusable: a second click is the same 409, not 'already used'", async () => {
     const token = await mintSession(ctx, "@myorg/gsuite", "google");
-    expect((await startConnect(token)).status).toBe(403);
+    expect((await startConnect(token)).status).toBe(409);
     const again = await startConnect(token);
-    expect(again.status).toBe(403);
+    expect(again.status).toBe(409);
     expect(await again.text()).not.toContain("already been used");
   });
 
   it("lets the same link succeed once an administrator registers a client", async () => {
     const token = await mintSession(ctx, "@myorg/gsuite", "google");
-    expect((await startConnect(token)).status).toBe(403);
+    expect((await startConnect(token)).status).toBe(409);
 
     const registered = await app.request(
       "/api/integrations/@myorg/gsuite/auths/google/oauth-clients",
@@ -560,7 +560,7 @@ describe("hosted connect portal — error completions are addressed (issue #1346
   // error naming Gmail.
   it("names the package on the OAuth-begin refusal", async () => {
     const res = await startConnect(await mintSession(ctx, "@myorg/gsuite", "google"));
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(409);
     expect(completionDetail(await res.text())).toMatchObject({
       ok: false,
       packageId: "@myorg/gsuite",

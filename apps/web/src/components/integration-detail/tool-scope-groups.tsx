@@ -27,12 +27,15 @@ export function ToolScopeGroups({
   formId,
   tools,
   selection,
+  covered,
   onToggle,
   scopeLabels,
 }: {
   formId: string;
   tools: ToolOption[];
   selection: ScopeSelection;
+  /** `coveredScopes(selection, target)`, computed once by the caller. */
+  covered: ReadonlySet<string>;
   onToggle: (tool: ToolOption) => void;
   scopeLabels: (scopes: string[]) => string[];
 }) {
@@ -49,12 +52,14 @@ export function ToolScopeGroups({
   const shown =
     needle || unfolded
       ? others
-      : others.filter((tool, index) => index < FOLD_AFTER || isToolIncluded(selection, tool));
+      : others.filter(
+          (tool, index) => index < FOLD_AFTER || isToolIncluded(selection, covered, tool),
+        );
   const hidden = others.length - shown.length;
 
   const row = (tool: ToolOption) => {
     const id = `${formId}-tool-${tool.name}`;
-    const missing = missingScopes(selection, toolSourceId(tool.name));
+    const missing = missingScopes(selection, covered, toolSourceId(tool.name));
     return (
       <CheckboxField
         key={tool.name}
@@ -62,7 +67,7 @@ export function ToolScopeGroups({
         label={
           <span className="flex flex-wrap items-center gap-1.5">
             <span className="font-mono text-xs">{tool.name}</span>
-            {isToolIncluded(selection, tool) && (
+            {isToolIncluded(selection, covered, tool) && (
               <Badge variant="secondary" data-testid={`${id}-included`}>
                 {t("integration.auth.scopeChoice.toolIncluded")}
               </Badge>

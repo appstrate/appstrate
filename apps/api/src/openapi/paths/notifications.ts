@@ -64,10 +64,13 @@ const notificationObject = {
       },
     }),
     notificationOf("integration_tools_review", {
-      required: ["packageId", "display_name"],
+      required: ["packageId", "integration_name"],
       properties: {
         packageId: { type: "string", description: "The remote integration whose tools to review." },
-        display_name: { type: "string" },
+        integration_name: {
+          type: "string",
+          description: "The integration's display name as stamped when the notice was written.",
+        },
       },
     }),
     notificationOf("connection_scopes_requested", {
@@ -84,6 +87,37 @@ const notificationObject = {
             "The recipient's connection a server asked for scopes it does not hold (`insufficient_scope`); the scopes are its `requested_scopes`. One unread notice per connection.",
         },
         label: { type: "string" },
+      },
+    }),
+    notificationOf("connection_requested", {
+      required: [
+        "packageId",
+        "integration_name",
+        "request_id",
+        "auth_key",
+        "scope_set_id",
+        "scope_set_name",
+        "requested_by_name",
+      ],
+      properties: {
+        packageId: { type: "string" },
+        integration_name: {
+          type: "string",
+          description: "The integration's display name when the notice was written.",
+        },
+        request_id: {
+          type: "string",
+          format: "uuid",
+          description:
+            "The connection request (`GET /api/connection-requests/received`). One unread notice per recipient and request.",
+        },
+        auth_key: { type: "string" },
+        scope_set_id: { type: "string", format: "uuid" },
+        scope_set_name: {
+          type: "string",
+          description: "The scope set's name when the notice was written.",
+        },
+        requested_by_name: { type: "string" },
       },
     }),
     notificationOf("agent_message", {
@@ -112,6 +146,11 @@ const notificationObject = {
           description: "The integration's display name as stamped when the notice was written.",
         },
         label: { type: "string", description: "The connection's label." },
+        connection_id: {
+          type: "string",
+          description:
+            "The dead connection; the notice is read when it is reconnected. Absent from notices written before it was recorded.",
+        },
         cause: {
           type: "string",
           enum: [...CREDENTIAL_DEATH_CAUSES],

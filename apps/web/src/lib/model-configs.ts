@@ -70,22 +70,20 @@ function inService(
 
 /**
  * The place of each connection in service among its owner's, from 1: the one that serves, then
- * the ones tried when it stops. `connections` are one side's, in the server's order (the order
- * they are tried). An owner with a single connection in service gets no place: nothing to order.
+ * the ones tried when it stops: the server's `serving_rank`. An owner with a single connection in
+ * service gets no place: nothing to order.
  */
 export function servingPlaces(
-  connections: readonly Pick<
-    ModelProviderCredentialInfo,
-    "id" | "owner_id" | "needs_reconnection" | "suspended"
-  >[],
+  connections: readonly Pick<ModelProviderCredentialInfo, "id" | "owner_id" | "serving_rank">[],
 ): Map<string, number> {
-  const byOwner = new Map<string | null, string[]>();
-  for (const connection of connections.filter(inService)) {
-    byOwner.set(connection.owner_id, [...(byOwner.get(connection.owner_id) ?? []), connection.id]);
+  const byOwner = new Map<string | null, [string, number][]>();
+  for (const { id, owner_id, serving_rank } of connections) {
+    if (serving_rank === null) continue;
+    byOwner.set(owner_id, [...(byOwner.get(owner_id) ?? []), [id, serving_rank]]);
   }
   const places = new Map<string, number>();
-  for (const ids of byOwner.values()) {
-    if (ids.length > 1) ids.forEach((id, index) => places.set(id, index + 1));
+  for (const served of byOwner.values()) {
+    if (served.length > 1) for (const [id, rank] of served) places.set(id, rank);
   }
   return places;
 }
@@ -150,16 +148,30 @@ export function repairableConnections<
   );
 }
 
+/** A connection just made: a key can list the endpoint's models, a subscription never does. */
+export interface MadeConnection {
+  id: string;
+  authMode: "api_key" | "oauth2";
+}
+
 /** A way to connect a configuration: who owns the connection, and which kind of secret. */
 export interface ConnectChoice {
   owner: "org" | "user";
   provider: ProviderRegistryEntry;
 }
 
+/** The ways a connect step is opened with: never none. */
+export type ConnectChoices = readonly [ConnectChoice, ...ConnectChoice[]];
+
+export function hasChoices(choices: readonly ConnectChoice[]): choices is ConnectChoices {
+  return choices.length > 0;
+}
+
 /**
- * The connect menu of a configuration, on its providing side only: the organization's
- * (`can.org`), or the caller's own while they have none in it (`can.personal`, `own`); one entry
- * per kind of secret it accepts, in the server's order.
+ * The ways to connect a configuration that its connect step offers, on its providing side only:
+ * the organization's (`can.org`), or the caller's own while they have none in it (`can.personal`,
+ * `own`); one per kind of secret it accepts, in the server's order. Several are asked, never
+ * picked for the caller (`ConnectSteps`, through `ConnectMethodBody`).
  */
 export function connectChoices(
   config: Pick<ModelConfigInfo, "id" | "accepts" | "provided_by">,
@@ -168,7 +180,7 @@ export function connectChoices(
   own: readonly Pick<ModelProviderCredentialInfo, "config_id">[],
 ): ConnectChoice[] {
   const providers = config.accepts.flatMap((accepted) => {
-    const provider = registry.find((p) => p.providerId === accepted.provider_id);
+    const provider = registry.find((p) => p.providerId === accepted.providerId);
     return provider ? [provider] : [];
   });
   const owner: ConnectChoice["owner"] | null =
@@ -194,7 +206,7 @@ export function createConfigBody(input: {
 }): CreateConfigBody {
   const label = input.label.trim();
   return {
-    provider_id: input.provider.providerId,
+    providerId: input.provider.providerId,
     ...(label ? { label } : {}),
     ...(input.provider.baseUrlOverridable ? { base_url: input.baseUrl.trim() } : {}),
     provided_by: input.providedBy,

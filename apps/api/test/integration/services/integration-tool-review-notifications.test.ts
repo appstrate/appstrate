@@ -88,7 +88,7 @@ describe("tool review notifications", () => {
       ].sort(),
     );
     const [row] = await db.select().from(notifications).limit(1);
-    expect(row?.payload).toEqual({ packageId: ID, display_name: "Files" });
+    expect(row?.payload).toEqual({ packageId: ID, integration_name: "Files" });
   });
 
   it("does not stack a second notice while the first is unread, and asks again once read", async () => {

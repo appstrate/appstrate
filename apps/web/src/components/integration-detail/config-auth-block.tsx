@@ -11,12 +11,13 @@ import {
   type IntegrationAuthStatus,
   type IntegrationManifestAuth,
 } from "../../hooks/use-integrations";
+import { defaultClient } from "../../lib/integration-clients";
 import { ClientsTable } from "./clients-table";
 
 /** The redirect URI an admin registers at the provider, once per auth. */
 function AuthTechnicalSettings({ packageId, authKey }: { packageId: string; authKey: string }) {
   const { t } = useTranslation("settings");
-  const { data: clients, isLoading: clientsLoading } = useIntegrationClients(
+  const { data: list, isLoading: clientsLoading } = useIntegrationClients(
     "space",
     packageId,
     authKey,
@@ -24,8 +25,7 @@ function AuthTechnicalSettings({ packageId, authKey }: { packageId: string; auth
   const { data: detail } = useIntegrationDetail(packageId);
   // What connect will ACTUALLY send: `OAuth2Strategy.begin` prefers the default client's own
   // `redirect_uri` over the platform callback (`clientRedirectUri ?? redirectUri`).
-  const redirectUri =
-    clients?.find((c) => c.is_default)?.redirect_uri || detail?.platform_redirect_uri;
+  const redirectUri = defaultClient(list)?.redirect_uri || detail?.platform_redirect_uri;
   if (!clientsLoading && !redirectUri) return null;
   return (
     <section className="mt-8">

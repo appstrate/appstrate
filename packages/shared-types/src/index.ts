@@ -228,8 +228,8 @@ export type EnrichedRun = RunWireDto & {
   api_key_name: string | null;
   schedule_name: string | null;
   /**
-   * Name of the model connection the run was launched on (`modelCredentialId`); `null` for a
-   * built-in or aliased model, an unserved one, and once that connection is deleted.
+   * Name of the model connection the run was launched on (`modelCredentialId`), as it read at
+   * launch; `null` for a built-in or aliased model, and an unserved one.
    */
   model_connection_label: string | null;
   /** Connections resolved for this run, for the "connexions utilisées" panel. Null when the agent declares no integrations. */
@@ -274,6 +274,7 @@ export type EnrichedRun = RunWireDto & {
 export interface AppConfigFeatures {
   googleAuth: boolean;
   githubAuth: boolean;
+  microsoftAuth: boolean;
   smtp: boolean;
   /** AUTH_DISABLE_SIGNUP — webapp hides "Create account" links and copy. */
   signupDisabled: boolean;
@@ -533,6 +534,8 @@ export interface OrgInvitation {
   /** Space memberships applied when the invitation is accepted (RBAC spec §5). */
   space_assignments: SpaceAssignment[];
   token: string;
+  /** `declined`: the invitee turned it down; listed until it would have expired. */
+  status: "pending" | "declined";
   expiresAt: string;
   createdAt: string;
 }
@@ -1231,6 +1234,16 @@ export interface ModelProviderCredentialInfo {
    */
   suspended: boolean;
   /**
+   * Position among the connections of its side (the organization's, or one member's own) that
+   * serve now, in the order they are tried: 1 serves first. `null` for a suspended or dead
+   * connection and for a built-in credential.
+   */
+  serving_rank: number | null;
+  /** When it was set aside; `null` unless `suspended`. */
+  suspended_at: string | null;
+  /** The user who set it aside; `null` unless `suspended`, for a delegate, and once that user is deleted. */
+  suspended_by: string | null;
+  /**
    * The models of its configuration this connection can serve (`servesModel`: a
    * subscription serves only its catalog's ids); `[]` for a built-in credential, a suspended
    * connection, and one of the side its configuration's `provided_by` does not name.
@@ -1254,7 +1267,7 @@ export type { ModelConfigProvidedBy };
 export interface ModelConfigInfo {
   id: string;
   /** The family's representative provider (`anthropic` serves Anthropic keys and Claude Code subscriptions). */
-  provider_id: string;
+  providerId: string;
   provider_name: string | null;
   label: string;
   /** The endpoint of a gateway configuration; `null` for a catalog provider (its default endpoint). */
@@ -1266,7 +1279,7 @@ export interface ModelConfigInfo {
    */
   provided_by: ModelConfigProvidedBy;
   /** The providers whose connections fit this configuration, API keys first. */
-  accepts: { provider_id: string; display_name: string; auth_mode: "api_key" | "oauth2" }[];
+  accepts: { providerId: string; displayName: string; authMode: "api_key" | "oauth2" }[];
   /** `active`: a live organization connection; `needs_reconnection`: only dead ones; `none`. */
   org_connection: ModelConfigConnectionState;
   /**
@@ -1316,6 +1329,11 @@ export interface ProviderRegistryEntry {
   defaultBaseUrl: string;
   baseUrlOverridable: boolean;
   authMode: "api_key" | "oauth2";
+  /**
+   * The provider a configuration of this entry's family is stored under: the entry itself, or the
+   * family's own provider for a connection that joins it (`claude-code` → `anthropic`).
+   */
+  configProviderId: string;
   /** Surface in the picker's "Featured" group. Module-supplied metadata. */
   featured: boolean;
   /** Models are searched live on the provider and any id is accepted, not only `models`. */

@@ -26,7 +26,7 @@ import {
   orgOnlyHeaders,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedOrgOffer, seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { seedOrgOffer, seedPackage, seedSpace, spaceClientChoice } from "../../helpers/seed.ts";
 import { expectProblem } from "../../helpers/assertions.ts";
 import { auditEvents, integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
 import type { IntegrationManifest } from "@appstrate/core/integration";
@@ -113,7 +113,6 @@ interface Descriptor {
   client_ref: string;
   source: string;
   client_id: string;
-  is_default: boolean;
   system_client_ref: string | null;
   available: boolean;
 }
@@ -159,12 +158,19 @@ describe("platform OAuth client adoption", () => {
     return ((await res.json()) as { id: string }).id;
   }
 
-  async function list(tier: "org" | "space"): Promise<Descriptor[]> {
+  async function listEnvelope(tier: "org" | "space") {
     const res = await app.request(`${tier === "org" ? ORG() : SPACE()}/auths/google/clients`, {
       headers: tier === "org" ? orgOnlyHeaders(ctx) : authHeaders(ctx),
     });
     expect(res.status).toBe(200);
-    return ((await res.json()) as { data: Descriptor[] }).data;
+    return (await res.json()) as {
+      data: Descriptor[];
+      default: { client_ref: string; inherited: boolean } | null;
+    };
+  }
+
+  async function list(tier: "org" | "space"): Promise<Descriptor[]> {
+    return (await listEnvelope(tier)).data;
   }
 
   const connectStart = () =>
@@ -198,21 +204,25 @@ describe("platform OAuth client adoption", () => {
           integrationId: GMAIL,
           authKey: "google",
           systemClientRef: SYS,
-          clientId: "",
+          clientId: null,
           clientSecretEncrypted: "",
-          isDefault: true,
+          // An org row carries the org default flag; a space's default is its own choice row.
+          isDefault: tier === "org",
         });
+        if (tier === "space") {
+          expect(await spaceClientChoice(ctx.defaultSpaceId, GMAIL, "google")).toBe(body.id);
+        }
 
-        const listed = await list("space");
-        expect(listed).toEqual([
+        const listed = await listEnvelope("space");
+        expect(listed.data).toEqual([
           expect.objectContaining({
             client_ref: body.id,
             source: tier,
             system_client_ref: SYS,
             available: true,
-            is_default: true,
           }),
         ]);
+        expect(listed.default).toEqual({ client_ref: body.id, inherited: tier === "org" });
 
         // Connectable with the PLATFORM credentials.
         const start = await connectStart();
@@ -241,10 +251,16 @@ describe("platform OAuth client adoption", () => {
     );
 
     it("a second adoption in the same tier is not the default", async () => {
-      const first = await adopt("space", SYS);
-      const second = await adopt("space", SYS_2);
+      const first = await adopt("org", SYS);
+      const second = await adopt("org", SYS_2);
       expect((await rowOf(first))!.isDefault).toBe(true);
       expect((await rowOf(second))!.isDefault).toBe(false);
+    });
+
+    it("a second adoption in a space does not replace the space's choice", async () => {
+      const first = await adopt("space", SYS);
+      await adopt("space", SYS_2);
+      expect(await spaceClientChoice(ctx.defaultSpaceId, GMAIL, "google")).toBe(first);
     });
   });
 
@@ -327,7 +343,7 @@ describe("platform OAuth client adoption", () => {
         spaceId: null,
         orgId: ctx.orgId,
         systemClientRef: SYS,
-        clientId: "",
+        clientId: null,
         isDefault: true,
       });
       expect(await list("org")).toEqual([
@@ -398,7 +414,7 @@ describe("platform OAuth client adoption", () => {
           integrationId: GMAIL,
           authKey: "google",
           systemClientRef: ref,
-          clientId: "",
+          clientId: null,
           clientSecretEncrypted: "",
           isDefault: true,
         })
@@ -450,7 +466,12 @@ describe("platform OAuth client adoption", () => {
       __resetSystemIntegrationsForTest();
 
       expect(await list("space")).toEqual([
-        expect.objectContaining({ client_ref: id, available: false, client_id: "" }),
+        expect.objectContaining({
+          client_ref: id,
+          available: false,
+          client_id: null,
+          client_id_fingerprint: null,
+        }),
       ]);
 
       await expectProblem(await connectStart(), 409, { code: "system_client_unavailable" });

@@ -164,3 +164,33 @@ describe("chatStreamSchema body fields", () => {
     ).toBe(false);
   });
 });
+
+describe("chatStreamSchema user message metadata", () => {
+  const withMetadata = (metadata: unknown) => ({
+    messages: [{ id: "msg_1", role: "user", parts: [{ type: "text", text: "go" }], metadata }],
+  });
+
+  it("accepts a resume, and a message with no appstrate metadata", () => {
+    expect(
+      chatStreamSchema.safeParse(
+        withMetadata({
+          appstrate: { resume: { packageId: "@a/b", name: "B", icon: "logos:gmail" } },
+        }),
+      ).success,
+    ).toBe(true);
+    expect(chatStreamSchema.safeParse(withMetadata({})).success).toBe(true);
+  });
+
+  it.each([
+    ["a turn stamp", { turn: { stepCount: 1, maxSteps: 2, maxStepsReached: false } }],
+    ["a resume carrying an unknown field", { resume: { packageId: "@a/b", extra: 1 } }],
+    ["a resume with an empty package id", { resume: { packageId: "" } }],
+    ["an unknown field beside the resume", { resume: { packageId: "@a/b" }, other: true }],
+    ["a value that is no object", "resume"],
+    ["a resume name past its bound", { resume: { name: "n".repeat(201) } }],
+    ["a resume icon past its bound", { resume: { icon: `https://a.test/${"i".repeat(2048)}` } }],
+    ["a resume icon no surface can draw", { resume: { icon: "not an icon" } }],
+  ])("refuses %s as a user message's appstrate metadata", (_, appstrate) => {
+    expect(chatStreamSchema.safeParse(withMetadata({ appstrate })).success).toBe(false);
+  });
+});

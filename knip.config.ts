@@ -510,7 +510,7 @@ const config: KnipConfig = {
     "packages/mcp-transport": {
       includeEntryExports: true,
       entry: [
-        // Sole `exports` target, imported as `@appstrate/mcp-transport`.
+        // Its `exports` targets: `@appstrate/mcp-transport` and its `/testing` subpath.
         ...manifestEntries("packages/mcp-transport"),
         // Spawned as a subprocess by the transport tests.
         "test/fixtures/echo-server.ts",

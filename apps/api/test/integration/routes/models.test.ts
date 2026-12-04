@@ -1990,7 +1990,7 @@ describe("Models API", () => {
         method: "POST",
         headers: authHeaders(ctx, { "Content-Type": "application/json" }),
         body: JSON.stringify({
-          provider_id: "openai-compatible",
+          providerId: "openai-compatible",
           base_url: "http://localhost:11434/v1",
         }),
       });

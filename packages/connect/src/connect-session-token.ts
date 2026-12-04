@@ -57,8 +57,8 @@ export interface ConnectSessionClaims {
   delegated?: true;
   /** OAuth scopes the caller forwards (agent-inferred required scopes). */
   scopes?: string[];
-  /** Force the provider's account picker on the OAuth screen (oauth2 only). */
-  force_account_select?: boolean;
+  /** OAuth client the minter chose for this connect (checked at the mint); oauth2 only. */
+  client_ref?: string;
   /** Single-use replay-guard id (consumed server-side, e.g. via Redis). */
   jti: string;
   /**

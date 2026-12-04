@@ -5,6 +5,7 @@ import { formatDateField } from "./format-date";
 import { packageDetailPath, runDetailPath } from "./package-paths";
 import { integrationSettingsHref } from "./settings-section-href";
 import { linkedSpacePath } from "./across-spaces";
+import { connectRequestParams } from "./connect-request-params";
 import type { paths } from "../api/client";
 
 /** One notification as returned by `GET /api/notifications`. */
@@ -68,6 +69,26 @@ export function notificationRow(
       targetLabel: "notifications.grantScopes",
     };
   }
+  if (notification.type === "connection_requested") {
+    // The integration's Connexions tab holds the connect dialog: it opens on the requested set.
+    const asked = notification.payload;
+    const href = asked
+      ? `${packageDetailPath("integration", asked.packageId)}?${connectRequestParams("", asked.auth_key, asked.request_id).toString()}#connections`
+      : null;
+    return {
+      title: t("notifications.connectionRequested", {
+        name: asked?.requested_by_name ?? "",
+        integration: asked?.integration_name ?? "",
+      }),
+      status: null,
+      message: asked
+        ? t("notifications.connectionRequestedSet", { name: asked.scope_set_name })
+        : null,
+      meta: date,
+      target: href && canReach(href) ? href : null,
+      targetLabel: "notifications.connectIntegration",
+    };
+  }
   if (notification.type === "integration_tools_review") {
     // The tools wait in the integration's Outils section, where they are settled.
     const review = notification.payload;
@@ -76,7 +97,7 @@ export function notificationRow(
       : null;
     return {
       title: t("notifications.integrationToolsReview", {
-        name: review?.display_name ?? review?.packageId ?? "",
+        name: review?.integration_name ?? review?.packageId ?? "",
       }),
       status: null,
       message: null,

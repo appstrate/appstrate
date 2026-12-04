@@ -125,7 +125,6 @@ describe("org-scope connections across spaces", () => {
       authKey: AUTH,
       clientId: "byo-app",
       clientSecretEncrypted: "x",
-      isDefault: true,
     });
   }
 

@@ -2,6 +2,7 @@
 
 import {
   defaultConnectionScopes,
+  expandScopesGranted,
   getApiCallConfigs,
   readDefaultTools,
   requiredScopesForAgent,
@@ -98,15 +99,17 @@ export function toolOptions(target: Omit<ScopeTarget, "packageId">): ToolOption[
     .filter((tool) => tool.scopes.length > 0);
 }
 
-/** What ticks scopes in the dialog besides the person: a chosen tool or agent. */
+/** What ticks scopes in the dialog besides the person: a chosen tool, agent or permission set. */
 export interface ScopeSource {
-  /** Unique in the dialog: {@link toolSourceId} for a tool, the package id for an agent. */
+  /** Unique in the dialog: {@link toolSourceId} for a tool, {@link scopeSetSourceId} for a set, the package id for an agent. */
   id: string;
   label: string;
   scopes: string[];
 }
 
 export const toolSourceId = (toolName: string) => `tool:${toolName}`;
+
+export const scopeSetSourceId = (scopeSetId: string) => `set:${scopeSetId}`;
 
 const toolSource = (tool: ToolOption): ScopeSource => ({
   id: toolSourceId(tool.name),
@@ -140,6 +143,39 @@ export function initialSelection(target: Omit<ScopeTarget, "packageId">): ScopeS
       .filter((s) => defaults.includes(s) && !held.has(s)),
     dropped: [],
     sources,
+  };
+}
+
+/** The selectable scopes a permission set holds, as a source; its unknown or baseline scopes cannot be ticked. */
+export function scopeSetSource(
+  choice: ScopeChoice,
+  set: { id: string; name: string; scopes: readonly string[] },
+): ScopeSource {
+  return {
+    id: scopeSetSourceId(set.id),
+    label: set.name,
+    scopes: choice.selectable.filter((e) => set.scopes.includes(e.value)).map((e) => e.value),
+  };
+}
+
+/** The default connection with the requested permission set chosen, as a request opens the dialog; without the set (lost, or not offered any more) the plain default. */
+export function initialSelectionForRequest(
+  target: Omit<ScopeTarget, "packageId">,
+  set: { id: string; name: string; scopes: readonly string[] } | undefined,
+): ScopeSelection {
+  const base = initialSelection(target);
+  return set ? toggleSource(base, scopeSetSource(target.choice, set)) : base;
+}
+
+/** A selection of exactly these scopes, by hand: what the permission set editor opens on. */
+export function selectionFromScopes(
+  choice: ScopeChoice,
+  scopes: readonly string[],
+): ScopeSelection {
+  return {
+    manual: choice.selectable.filter((e) => scopes.includes(e.value)).map((e) => e.value),
+    dropped: [],
+    sources: [],
   };
 }
 
@@ -188,18 +224,35 @@ export function toggleSource(selection: ScopeSelection, source: ScopeSource): Sc
 export const toggleTool = (selection: ScopeSelection, tool: ToolOption) =>
   toggleSource(selection, toolSource(tool));
 
-/** The scopes a chosen source needs that are no longer ticked. */
-export function missingScopes(selection: ScopeSelection, sourceId: string): string[] {
+/** What the ticked scopes grant: them and every scope they imply, as the server judges coverage. */
+export function coveredScopes(
+  selection: ScopeSelection,
+  target: Pick<ScopeTarget, "manifest" | "authKey">,
+): ReadonlySet<string> {
+  return new Set(expandScopesGranted(tickedScopes(selection), target.manifest, target.authKey));
+}
+
+/** The scopes a chosen source needs that are no longer ticked, nor implied by a ticked one. */
+export function missingScopes(
+  selection: ScopeSelection,
+  covered: ReadonlySet<string>,
+  sourceId: string,
+): string[] {
   const source = selection.sources.find((s) => s.id === sourceId);
-  return source ? source.scopes.filter((s) => selection.dropped.includes(s)) : [];
+  return source
+    ? source.scopes.filter((s) => selection.dropped.includes(s) && !covered.has(s))
+    : [];
 }
 
 /** A tool the person did not choose that the ticked scopes make usable all the same. */
-export function isToolIncluded(selection: ScopeSelection, tool: ToolOption): boolean {
-  const ticked = tickedScopes(selection);
+export function isToolIncluded(
+  selection: ScopeSelection,
+  covered: ReadonlySet<string>,
+  tool: ToolOption,
+): boolean {
   return (
     !selection.sources.some((s) => s.id === toolSourceId(tool.name)) &&
-    tool.scopes.every((s) => ticked.includes(s))
+    tool.scopes.every((s) => covered.has(s))
   );
 }
 
@@ -210,8 +263,7 @@ export function isToolIncluded(selection: ScopeSelection, tool: ToolOption): boo
 export function connectPopupInput(
   target: { packageId: string; authKey: string; choice: ScopeChoice | null },
   ticked: readonly string[],
-  forceAccountSelect: boolean,
-): { packageId: string; authKey: string; scopes?: string[]; forceAccountSelect?: true } {
+): { packageId: string; authKey: string; scopes?: string[] } {
   const scopes = target.choice?.selectable
     .filter((e) => ticked.includes(e.value))
     .map((e) => e.value);
@@ -219,6 +271,5 @@ export function connectPopupInput(
     packageId: target.packageId,
     authKey: target.authKey,
     ...(scopes ? { scopes } : {}),
-    ...(forceAccountSelect ? { forceAccountSelect: true as const } : {}),
   };
 }

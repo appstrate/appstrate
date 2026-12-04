@@ -62,6 +62,13 @@ describe("model-providers runtime registry", () => {
       expect(() => registerModelProvider(def)).toThrow(/already registered/);
     });
 
+    it("refuses a second member of a family no registered provider stands for", () => {
+      registerModelProvider(fakeDef("sub-a", { catalogProviderId: "shared" }));
+      expect(() =>
+        registerModelProvider(fakeDef("sub-b", { catalogProviderId: "shared" })),
+      ).toThrow(/share the catalog family/);
+    });
+
     it("throws when a different definition reuses an existing providerId", () => {
       registerModelProvider(fakeDef("openai", { displayName: "First" }));
       expect(() => registerModelProvider(fakeDef("openai", { displayName: "Second" }))).toThrow(
@@ -74,6 +81,33 @@ describe("model-providers runtime registry", () => {
     it("registers an array of definitions in insertion order", () => {
       registerModelProviders([fakeDef("a"), fakeDef("b"), fakeDef("c")]);
       expect(listModelProviders().map((p) => p.providerId)).toEqual(["a", "b", "c"]);
+    });
+
+    it("refuses two providers sharing a family no registered provider stands for", () => {
+      expect(() =>
+        registerModelProviders([
+          fakeDef("sub-a", { catalogProviderId: "shared" }),
+          fakeDef("sub-b", { catalogProviderId: "shared" }),
+        ]),
+      ).toThrow(/share the catalog family "shared"/);
+      // A refused batch registers nothing, not even its valid entries.
+      expect(listModelProviders()).toEqual([]);
+    });
+
+    it("refuses a duplicate inside one batch", () => {
+      expect(() => registerModelProviders([fakeDef("a"), fakeDef("a")])).toThrow(
+        /already registered/,
+      );
+      expect(listModelProviders()).toEqual([]);
+    });
+
+    it("accepts a family's members registered before the family's own provider", () => {
+      registerModelProviders([
+        fakeDef("sub-a", { catalogProviderId: "shared" }),
+        fakeDef("sub-b", { catalogProviderId: "shared" }),
+        fakeDef("shared"),
+      ]);
+      expect(listModelProviders()).toHaveLength(3);
     });
 
     it("fails fast on a duplicate within the same batch", () => {

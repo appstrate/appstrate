@@ -9,9 +9,7 @@ import {
   offerTaken,
   isStartedRunResult,
   resumeInstruction,
-  encodeResume,
-  parseResume,
-  INTEGRATION_RESUME_MARKER,
+  resumeMessage,
 } from "../src/ui/auth-offer.ts";
 import { runAndWaitSteps } from "@appstrate/core/run-and-wait-client";
 import { toPiToolResult } from "../src/pi-chat/mcp-tools.ts";
@@ -84,22 +82,6 @@ describe("extractAuthOffers", () => {
     expect(extractAuthOffers({ connectOffers: [{ connect_url: "javascript:alert(1)" }] })).toEqual(
       [],
     );
-  });
-
-  it("encodes/parses a resume message round-trip (meta + human text)", () => {
-    const meta = { packageId: "@appstrate/gmail", name: "Gmail", icon: "logos:google-gmail" };
-    const text = encodeResume(meta, "L'intégration Gmail est connectée. Continue.");
-    expect(text.startsWith(INTEGRATION_RESUME_MARKER)).toBe(true);
-    expect(text).toContain("Continue.");
-    expect(parseResume(text)).toEqual(meta);
-  });
-
-  it("parseResume returns null for a normal user message", () => {
-    expect(parseResume("récupère mes 3 derniers mails")).toBeNull();
-  });
-
-  it("parseResume tolerates a marker without a meta payload", () => {
-    expect(parseResume(`${INTEGRATION_RESUME_MARKER}bare notice`)).toEqual({ packageId: "" });
   });
 
   it("returns nothing for nullish, plain-text and offer-less results", () => {
@@ -302,7 +284,8 @@ describe("connectedSince", () => {
 describe("offerTaken", () => {
   const resume = (packageId: string) => ({
     role: "user",
-    content: [{ type: "text", text: encodeResume({ packageId }, "connected") }],
+    content: [{ type: "text", text: "connected" }],
+    metadata: { appstrate: { resume: { packageId } } },
   });
   const offer = { role: "assistant", content: [] };
 
@@ -322,5 +305,15 @@ describe("offerTaken", () => {
       offerTaken([offer, resume("@appstrate/slack"), plain, echoed], 0, "@appstrate/gmail"),
     ).toBe(false);
     expect(offerTaken([offer, resume("@appstrate/gmail")], 0, undefined)).toBe(false);
+  });
+});
+
+describe("resumeMessage", () => {
+  it("carries the instruction as text and the resume as typed metadata", () => {
+    const message = resumeMessage({ packageId: "@appstrate/gmail", name: "Gmail" }, "Continue.");
+    expect(message.content).toEqual([{ type: "text", text: "Continue." }]);
+    expect(message.metadata).toEqual({
+      custom: { appstrate: { resume: { packageId: "@appstrate/gmail", name: "Gmail" } } },
+    });
   });
 });

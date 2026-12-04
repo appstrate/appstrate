@@ -24,6 +24,21 @@ browser) and **browser OAuth** (CIMD / DCR, zero manual client registration).
 > design: least privilege per org, the same way Notion and Slack issue one OAuth
 > grant per workspace.
 
+## Protocol revisions
+
+The endpoint answers two MCP revisions at the same URL: 2026-07-28 (stateless,
+`server/discover`) and the 2025 `initialize` handshake. Routing keys on the
+stateless-era `_meta` envelope or a 2026-era `MCP-Protocol-Version` header: a
+request with neither is a 2025 request, even if it names a 2025 version in that
+header. A request that carries the `_meta` envelope but names a version the
+endpoint does not serve is refused (`-32022`), as is one with the 2026 header
+but no envelope (`-32602`): a malformed or unsupported 2026-era request is
+refused, not downgraded to 2025. On 2026-07-28, the results that carry cache
+attributes (`server/discover`, the lists, `skills/get`, `resources/read`) carry
+`ttlMs: 0` and `cacheScope: "private"`: the catalog is per caller and nothing announces a
+change, so a client must not reuse or share it. The 2025 results carry no cache
+attributes.
+
 ---
 
 ## Path A — API key (no browser)
@@ -121,8 +136,10 @@ What happens under the hood:
 > a space by its id: `granted_in` in results, and the bracketed ids in the
 > operation index (`createAgent [spc_…]`). Names appear in prose only, such as
 > `Available in: …` on a tool. A `resources/read` of an `appfile://` link needs
-> no argument: the file's own space is used. A file you cannot reach is the
-> JSON-RPC error `-32002` (resource not found), a malformed URI `-32602`.
+> no argument: the file's own space is used. A file you cannot reach is, on
+> the 2025 revision, the JSON-RPC error `-32002` (resource not found) and, on
+> 2026-07-28, `-32602` with `data.uri`, as each revision specifies; a malformed
+> URI is `-32602`.
 >
 > A refused tool call is a tool result with `isError: true` whose text is JSON
 > `{ code, error, … }`, not a JSON-RPC error. `missing_argument`,
@@ -248,15 +265,28 @@ is still a `run_and_wait` call, which your client may ask you to approve.
 ## Skills
 
 The server declares the MCP Skills extension (`io.modelcontextprotocol/skills`,
-SEP-2640) in `capabilities.extensions` of its `initialize` result, together with
-the `resources` capability. Results carry no cache attributes.
+SEP-2640) in `capabilities.extensions` of its `server/discover` result (2026-07-28)
+or its `initialize` result (2025), together with the `resources` capability.
+Claude Code (v2.1.331+, public beta) loads a server's skills natively only from
+a server that speaks 2026-07-28 and declares the extension: a connected
+Appstrate server offers its skills as `/<server-name>:<skill>`, with no plugin
+and no sync. Whether they load depends on Claude Code (surface, plan,
+administrator settings); its [MCP documentation](https://code.claude.com/docs/en/mcp)
+has the current conditions. When signed in on a Team or Enterprise plan, MCP
+skills are off until an administrator turns them on (for servers other than
+claude.ai connectors, by setting `disableDirectMcpSkills` to `false` in managed
+settings).
 
 - **`skills/list`** returns the published definition of every skill you may
   read in the spaces the connection reaches (the space of a space URL, every
   space of an organization URL), each skill under its own space's permissions:
   `skills:read` in that space (a delegated credential is held to its scopes),
   or, on the chat's own connection, a skill the current turn injected. No
-  pagination. With the request `_meta` `{"dev.appstrate/definition": "draft"}`,
+  pagination. A skill active in several of the spaces reached is listed
+  once, as the copy of the first of those spaces in which you may read it (the
+  spaces are taken in listing order); the `skill://` URI of that skill in the
+  other spaces is not listed but still answers `skills/get` and
+  `resources/read`. With the request `_meta` `{"dev.appstrate/definition": "draft"}`,
   it returns the drafts you may read instead, at their `@draft` URIs, each
   entry carrying `_meta["dev.appstrate/lock_version"]`: the package
   `lock_version` its files were read at.
@@ -283,8 +313,9 @@ the `resources` capability. Results carry no cache attributes.
   by `skills/get` and `resources/read`, and logged (`mcp.skill_unservable`).
   Within that total, a file of any size is served.
 - **Errors.** `skills/get` answers `-32602` for a URI that names no skill you
-  may read; `resources/read` answers `-32002` for a `skill://` URI that names no
-  file you may read.
+  may read; `resources/read` answers, for a `skill://` URI that names no file you
+  may read, `-32002` on the 2025 revision and `-32602` (with `data.uri`) on
+  2026-07-28, as each revision specifies.
 - **A skill the chat turn injected.** Outside `skills:read`, the chat turn's
   own bearer reads a skill its prompt injected, at the definition injected (a
   draft only at the `lock_version` injected, else `-32600` with
@@ -298,6 +329,25 @@ the `resources` capability. Results carry no cache attributes.
   `?definition=draft`, the drafts you may read, at their `@draft` URIs) and
   `GET /api/packages/skills/served/archive?uri=` (a ZIP of every file
   `resources/read` serves for the skill whose `SKILL.md` is at `uri`).
+
+**Each skill appears twice in Claude Code.** The Claude Code plugin syncs the
+skills to disk (`appstrate code sync`, `/appstrate:<skill>`) and also ships this
+MCP server, so with MCP skills on, every skill is listed once from the plugin's
+files and once from the server. Both are the same published bytes. To keep one
+copy and keep the server's tools and the `run-<agent>` commands, add a Claude
+Code `deny` permission rule on the server's skills, in `/permissions`:
+`Skill(mcp__<server>__*)` hides every skill of the server `<server>`, and
+`Skill(<server>:<skill>)` hides one. `<server>` is the prefix of the skill's
+command, the part before `:` in the `/` menu: for the Appstrate plugin's server
+it is `plugin_appstrate_appstrate` (`Skill(mcp__plugin_appstrate_appstrate__*)`,
+`Skill(plugin_appstrate_appstrate:<skill>)`), and for a server added by hand it
+is the name given to `claude mcp add`. Alternatively, drop the plugin and add
+the server by hand
+with `claude mcp add` (native skills only, no synced files). An administrator
+can turn MCP skills off for the organization with the `disableDirectMcpSkills`
+managed setting. The sync stays: it also feeds the targets MCP skills do not
+reach (`appstrate code sync --target codex` and `--target claude-user`) and the
+setups where Claude Code does not load MCP skills.
 
 ## The tool surface
 
@@ -315,9 +365,9 @@ guards require today. The package `:write` permissions are `agents:write`,
 
 | Tool                       | Permission                                                                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | -------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_me`                   | `mcp:read`                                                                | Caller identity, org role, and already-connected integrations. **Call this first** — it grounds everything below. The dashboard chat, whose prompt already states the caller, calls it for a space's connections and agents.                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `get_me`                   | `mcp:read`                                                                | Caller identity, org role, already-connected integrations and the active ones that need no connection (`unauthenticated_integrations`). **Call this first** — it grounds everything below. The dashboard chat, whose prompt already states the caller, calls it for a space's connections and agents.                                                                                                                                                                                                                                                                                                                                   |
 | `search`                   | `mcp:read`                                                                | Keyword search over every kind you may act on: `operation`, `integration_tool`, `agent`, `skill` (a kind is declared only where its listing is granted). One section per kind, each `{ total, items }`, every item carrying the `id` `describe` takes. The `integration_tool` kind needs the grants of `call_integration_tool` (see below). A kind a search names and may not read in the space is refused; one it does not name is left out. `tag` filters operations and `integration` filters integration tools: alone, each narrows an omitted `kinds` to its kind, and beside `kinds` that exclude it they are `invalid_argument`. |
-| `describe`                 | `mcp:read`                                                                | Definition of one item, by `kind` and `id`, or of up to 10 items of one kind, by `ids` (`{ kind, usage?, items }`, a refused item marked `isError` without failing the others): an operation's input schema, an integration tool's schemas and usage, an agent's launch contract at the definition a launch with `version` omitted runs, a skill's frontmatter and files, in the space the call enters.                                                                                                                                                                                                                                 |
+| `describe`                 | `mcp:read`                                                                | Definition of one item, by `kind` and `id`, or of up to 10 items of one kind, by `ids` (`{ kind, usage?, items }`, a refused item is its refusal, recognised by its `kind`, `tool_refusal` or `route_refusal`, without failing the others): an operation's input schema, an integration tool's schemas and usage, an agent's launch contract at the definition a launch with `version` omitted runs, a skill's frontmatter and files, in the space the call enters.                                                                                                                                                                     |
 | `read`                     | `mcp:read`                                                                | Read one `appfile://` file (its own ACL decides on the row) or one `skill://` skill file, the bytes `resources/read` serves.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `validate_package_file`    | `mcp:invoke` plus `import_package_file`'s grants, or an inline run's      | Check an `.afps`/ZIP archive before importing it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `get_runtime_capabilities` | `run_and_wait` with `kind:"inline"` (`agents:write` on top of its grants) | The local MCP server runtimes and manifest templates package authoring works from.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -443,6 +493,11 @@ role. Runs keep their connections there:
   REST listing's `truncated_catalogs` gives the number of tools read in that space
   (`listed_tools`). For an integration with truncated catalogs in several spaces,
   the MCP note includes the count if they agree. Otherwise it says the count varies by space.
+  When an integration the query relates to offers fewer tools than its server holds, or
+  none, the section says why, each with a `note`: `unreachable` (its server did not
+  answer the listing, `listing_failure` when the cause is known), `pending_approval`
+  (its server lists `tools` tools the space has yet to approve) or `unpublished` (it
+  has no published version).
   `not_ready`, apart from the tools and present when not empty, lists the
   integrations active in the space you have no usable connection of and that
   offer a tool outside a run (an `api_call` tool, or a remote server's: an
@@ -729,12 +784,15 @@ result's `content`; the schema is `toolPresentationSchema` in
     arguments; `subject`, the integration;
   - `search`: `count`, the sum of its sections' `total`, what each kind matched
     before `limit` (an agent or an integration tool once, an operation you may
-    invoke once, a skill once per space it is listed in); `items`, the distinct
-    agents, skills and integrations its shown items name, at most 8;
+    invoke once, a skill once per space where you may read it, unlike
+    `skills/list`); `items`, the distinct agents, skills and integrations its
+    shown items name, at most 8;
   - `caller` (`get_me`): `subject`, the caller it answered for.
 
-  A `subject` is `{ kind, id, display_name?, icons? }`, `kind` one of `agent`,
+  A `subject` is `{ kind, id, display_name?, icons?, icon? }`, `kind` one of `agent`,
   `skill`, `integration`, `user`. An integration's `icons` are MCP `Icon`s
   (`{ src, mimeType?, sizes?, theme? }`) a client draws from `src` alone: its
-  manifest image URL or data URI as it is, an Iconify id as its SVG on
-  `api.iconify.design`, an emoji as an inline SVG.
+  manifest image URL or data URI as it is, a Lucide icon as two inline SVGs (one
+  per theme), another Iconify id as its SVG on `api.iconify.design`, an emoji as
+  an inline SVG. `icon` is the manifest token itself (`lucide:`, an Iconify id or
+  `emoji:`, never a URL), for a client that draws tokens.

@@ -20,6 +20,7 @@ import { platformMcpUrl } from "../src/platform-mcp.ts";
 import { buildPlatformMcpTools, type TurnSpaces } from "../src/pi-chat/mcp-tools.ts";
 import { buildStructuredPiTurn, type PiHistoryModel } from "../src/pi-chat/structured-session.ts";
 import { streamedMessage, toolCallEvents } from "./pi-turn.ts";
+import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
 
 /** Nothing listens here: a hop that escapes the injected fetch throws. */
 const ORIGIN = "http://127.0.0.1:1";
@@ -85,128 +86,111 @@ function transcript(searchKinds?: string[]) {
       headers: { "content-type": "application/json", ...extra },
     });
 
+  const mcp = modernMcpFake((method, params) => {
+    if (method === "server/discover") {
+      return discoverResult({ capabilities: { tools: {}, resources: {} } });
+    }
+    if (method === "tools/list") {
+      const spaceId = {
+        type: "string",
+        enum: SPACES.map((space) => space.id),
+      };
+      return {
+        tools: [
+          {
+            name: "run_and_wait",
+            description: "Launch a run.",
+            inputSchema: {
+              type: "object",
+              properties: { kind: { type: "string" }, space_id: spaceId },
+              required: ["space_id"],
+            },
+          },
+          {
+            name: "read",
+            inputSchema: {
+              type: "object",
+              properties: { uri: { type: "string" }, space_id: spaceId },
+              required: ["space_id"],
+            },
+          },
+          {
+            name: "search",
+            inputSchema: {
+              type: "object",
+              properties: {
+                query: { type: "string" },
+                ...(searchKinds
+                  ? { kinds: { type: "array", items: { type: "string", enum: searchKinds } } }
+                  : {}),
+                space_id: spaceId,
+              },
+            },
+          },
+          {
+            name: "invoke_operation",
+            inputSchema: {
+              type: "object",
+              properties: { operation_id: { type: "string" }, space_id: spaceId },
+              required: ["space_id"],
+            },
+          },
+        ],
+      };
+    }
+    if (method === "tools/call") {
+      events.push("tools/call");
+      toolCalls.push(params);
+      if (answers.remote) return answers.remote;
+      if (answers.launchProblem && (params as { name?: string }).name === "invoke_operation") {
+        return {
+          content: [
+            { type: "text", text: JSON.stringify({ status: 409, body: answers.launchProblem }) },
+          ],
+          isError: true,
+          _meta: { [ACTIVE_SPACES_META_KEY]: answers.invokedSpaces },
+        };
+      }
+      if (REFUSED.test(JSON.stringify(params))) {
+        return {
+          content: [{ type: "text", text: JSON.stringify(PLATFORM_REFUSAL) }],
+          isError: true,
+        };
+      }
+      const uri = (params as { arguments?: { uri?: string } }).arguments?.uri;
+      if (uri?.startsWith("skill://")) {
+        return {
+          content: [
+            { type: "resource", resource: { uri, mimeType: "text/markdown", text: "# Tone" } },
+          ],
+        };
+      }
+      if ((params as { name?: string }).name === "search") {
+        const found = {
+          operations: { total: 0, items: [] },
+          ...(answers.searched !== undefined ? { searched_spaces: answers.searched } : {}),
+        };
+        return {
+          content: [{ type: "text", text: JSON.stringify(found) }],
+          structuredContent: found,
+        };
+      }
+      return { content: [{ type: "text", text: "{}" }] };
+    }
+    if (method === "resources/read") {
+      events.push("resources/read");
+      if (REFUSED.test(JSON.stringify(params))) {
+        throw new RpcError(-32602, "not found", { uri: (params as { uri?: string }).uri });
+      }
+      return { contents: [{ uri: "x", mimeType: "text/plain", text: "body" }] };
+    }
+    return undefined;
+  });
+
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init);
     const url = new URL(req.url);
-    if (url.pathname.startsWith("/api/mcp/")) {
-      if (req.method !== "POST") return new Response(null, { status: 405 });
-      const msg = (await req.json()) as { id?: unknown; method?: string; params?: unknown };
-      if (msg.id === undefined) return new Response(null, { status: 202 });
-      const reply = (result: unknown, extra?: Record<string, string>) =>
-        json({ jsonrpc: "2.0", id: msg.id, result }, extra);
-      if (msg.method === "initialize") {
-        return reply(
-          {
-            protocolVersion: "2025-06-18",
-            capabilities: { tools: {}, resources: {} },
-            serverInfo: { name: "stub", version: "1" },
-          },
-          { "mcp-session-id": "sess_org" },
-        );
-      }
-      if (msg.method === "tools/list") {
-        const spaceId = {
-          type: "string",
-          enum: SPACES.map((space) => space.id),
-        };
-        return reply({
-          tools: [
-            {
-              name: "run_and_wait",
-              description: "Launch a run.",
-              inputSchema: {
-                type: "object",
-                properties: { kind: { type: "string" }, space_id: spaceId },
-                required: ["space_id"],
-              },
-            },
-            {
-              name: "read",
-              inputSchema: {
-                type: "object",
-                properties: { uri: { type: "string" }, space_id: spaceId },
-                required: ["space_id"],
-              },
-            },
-            {
-              name: "search",
-              inputSchema: {
-                type: "object",
-                properties: {
-                  query: { type: "string" },
-                  ...(searchKinds
-                    ? { kinds: { type: "array", items: { type: "string", enum: searchKinds } } }
-                    : {}),
-                  space_id: spaceId,
-                },
-              },
-            },
-            {
-              name: "invoke_operation",
-              inputSchema: {
-                type: "object",
-                properties: { operation_id: { type: "string" }, space_id: spaceId },
-                required: ["space_id"],
-              },
-            },
-          ],
-        });
-      }
-      if (msg.method === "tools/call") {
-        events.push("tools/call");
-        toolCalls.push(msg.params);
-        if (answers.remote) return reply(answers.remote);
-        if (
-          answers.launchProblem &&
-          (msg.params as { name?: string }).name === "invoke_operation"
-        ) {
-          return reply({
-            content: [
-              { type: "text", text: JSON.stringify({ status: 409, body: answers.launchProblem }) },
-            ],
-            isError: true,
-            _meta: { [ACTIVE_SPACES_META_KEY]: answers.invokedSpaces },
-          });
-        }
-        if (REFUSED.test(JSON.stringify(msg.params))) {
-          return reply({
-            content: [{ type: "text", text: JSON.stringify(PLATFORM_REFUSAL) }],
-            isError: true,
-          });
-        }
-        const uri = (msg.params as { arguments?: { uri?: string } }).arguments?.uri;
-        if (uri?.startsWith("skill://")) {
-          return reply({
-            content: [
-              { type: "resource", resource: { uri, mimeType: "text/markdown", text: "# Tone" } },
-            ],
-          });
-        }
-        if ((msg.params as { name?: string }).name === "search") {
-          const found = {
-            operations: { total: 0, items: [] },
-            ...(answers.searched !== undefined ? { searched_spaces: answers.searched } : {}),
-          };
-          return reply({
-            content: [{ type: "text", text: JSON.stringify(found) }],
-            structuredContent: found,
-          });
-        }
-        return reply({ content: [{ type: "text", text: "{}" }] });
-      }
-      if (msg.method === "resources/read") {
-        events.push("resources/read");
-        if (REFUSED.test(JSON.stringify(msg.params))) {
-          return json({
-            jsonrpc: "2.0",
-            id: msg.id,
-            error: { code: -32002, message: "not found" },
-          });
-        }
-        return reply({ contents: [{ uri: "x", mimeType: "text/plain", text: "body" }] });
-      }
-      return reply({});
-    }
+    if (url.pathname.startsWith("/api/mcp/")) return mcp(req);
     if (req.method === "POST" && url.pathname.endsWith("/run")) {
       events.push("launch");
       const body = await req.text();

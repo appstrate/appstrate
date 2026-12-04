@@ -12,18 +12,18 @@ import type { Hono } from "hono";
 import type { AppstrateModule, AuthResolution } from "@appstrate/core/module";
 import type { AppEnv } from "../../../src/types/index.ts";
 import { eq } from "drizzle-orm";
-import { integrationConnections, integrationOauthClients, packages } from "@appstrate/db/schema";
+import { integrationConnections, packages } from "@appstrate/db/schema";
 import type {
   IntegrationAuthStatus,
   IntegrationConnection,
   MeConnectionSourceGroup,
 } from "@appstrate/shared-types";
-import { encryptCredentialEnvelope, encryptCredentials } from "@appstrate/connect";
+import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
-import { seedApiKey, seedPackage, seedSpacePackage } from "../../helpers/seed.ts";
+import { seedApiKey, seedOAuthClient, seedPackage, seedSpacePackage } from "../../helpers/seed.ts";
 import {
   httpHeaderDelivery,
   localIntegrationManifest,
@@ -55,6 +55,7 @@ const manifest = localIntegrationManifest({
       authorizationEndpoint: "https://accounts.example.com/authorize",
       tokenEndpoint: "https://accounts.example.com/token",
       requiredScopes: ["openid"],
+      newConnectionParams: { prompt: "select_account" },
       authorizedUris: ["https://api.example.com/**"],
       delivery: httpHeaderDelivery({
         name: "Authorization",
@@ -71,20 +72,14 @@ let orgAdoptionId = "";
 
 /** Adopt the platform client at the org tier: what connection rows through it pin as `client_ref`. */
 async function seedOrgAdoption(): Promise<string> {
-  const [row] = await db
-    .insert(integrationOauthClients)
-    .values({
-      orgId: ctx.orgId,
-      spaceId: null,
-      integrationId: INTEGRATION,
-      authKey: "google",
-      clientId: "",
-      clientSecretEncrypted: "",
-      systemClientRef: SYSTEM_ID,
-      isDefault: true,
-    })
-    .returning({ id: integrationOauthClients.id });
-  orgAdoptionId = row!.id;
+  orgAdoptionId = await seedOAuthClient({
+    orgId: ctx.orgId,
+    spaceId: null,
+    integrationId: INTEGRATION,
+    authKey: "google",
+    systemClientRef: SYSTEM_ID,
+    isDefault: true,
+  });
   return orgAdoptionId;
 }
 
@@ -432,20 +427,15 @@ describe("an org-scoped row reconnects through an org client", () => {
     }
   }
 
-  async function seedSpaceDefaultClient(): Promise<string> {
-    const [row] = await db
-      .insert(integrationOauthClients)
-      .values({
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        integrationId: INTEGRATION,
-        authKey: "google",
-        clientId: "space-client",
-        clientSecretEncrypted: encryptCredentials({ client_secret: "s" }),
-        isDefault: true,
-      })
-      .returning({ id: integrationOauthClients.id });
-    return row!.id;
+  function seedSpaceDefaultClient(): Promise<string> {
+    return seedOAuthClient({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      integrationId: INTEGRATION,
+      authKey: "google",
+      clientId: "space-client",
+      isDefault: true,
+    });
   }
 
   /** Begin the reconnect from the origin space and persist what its callback would. */
@@ -489,12 +479,13 @@ describe("an org-scoped row reconnects through an org client", () => {
     const orgRow = await seedRow("google", null);
     const spaceRow = await seedRow("google", ctx.defaultSpaceId);
     // An old machine registration from before the auth became classic is not selectable.
-    await db.insert(integrationOauthClients).values({
+    await seedOAuthClient({
       orgId: ctx.orgId,
+      spaceId: null,
       integrationId: INTEGRATION,
       authKey: "google",
       clientId: "former-dcr",
-      clientSecretEncrypted: "",
+      clientSecret: null,
       tokenEndpointAuthMethod: "none",
       issuer: "https://accounts.example.com",
       autoProvisioned: true,
@@ -502,12 +493,12 @@ describe("an org-scoped row reconnects through an org client", () => {
     await expectListedRenewals();
     await seedSpaceDefaultClient();
     await expectListedRenewals(spaceRow.id);
-    await db.insert(integrationOauthClients).values({
+    await seedOAuthClient({
       orgId: ctx.orgId,
+      spaceId: null,
       integrationId: INTEGRATION,
       authKey: "google",
       clientId: "org-client",
-      clientSecretEncrypted: encryptCredentials({ client_secret: "s" }),
     });
     await expectListedRenewals(orgRow.id, spaceRow.id);
   });
@@ -580,5 +571,29 @@ describe("a chat bearer creates a connection as wide as its conversation", () =>
 
   it("a limited conversation writes a connection of its space", async () => {
     expect((await create(true)).spaceId).toBe(ctx.defaultSpaceId);
+  });
+});
+
+describe("a manifest's new-connection params follow the connection, not the caller (#2559)", () => {
+  const promptOf = async (body: Record<string, unknown>) => {
+    const res = await post("google/connect/oauth2", authHeaders(ctx), body);
+    expect(res.status).toBe(200);
+    const { auth_url } = (await res.json()) as { auth_url: string };
+    return new URL(auth_url).searchParams.get("prompt");
+  };
+
+  it("sends the declared account picker on a new connection and not on a reconnect", async () => {
+    const clientRef = await seedOrgAdoption();
+    expect(await promptOf({})).toBe("select_account");
+    const row = await seedRow("google", null, clientRef);
+    expect(await promptOf({ connection_id: row.id })).toBeNull();
+  });
+
+  it("refuses the retired force_account_select at both kickoff doors", async () => {
+    await seedOrgAdoption();
+    for (const door of ["google/connect/oauth2", "google/connect/session"]) {
+      const res = await post(door, authHeaders(ctx), { force_account_select: true });
+      expect(res.status).toBe(400);
+    }
   });
 });

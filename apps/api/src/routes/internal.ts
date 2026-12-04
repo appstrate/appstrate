@@ -14,10 +14,9 @@ import {
 import { getErrorMessage } from "@appstrate/core/errors";
 import { asRecord } from "@appstrate/core/safe-json";
 import { readJsonBody } from "@appstrate/core/request-body";
-import type { ApiCallFailureCode } from "@appstrate/afps-runtime/resolvers";
 import { parseBearer } from "@appstrate/core/bearer";
 import { zipArtifact } from "@appstrate/core/zip";
-import { getLocalServer, scopeTokenSchema } from "@appstrate/core/integration";
+import { getLocalServer } from "@appstrate/core/integration";
 import { downloadVersionZipForExecution } from "../services/package-storage.ts";
 import { readPackageSnapshot } from "../services/package-files.ts";
 import {
@@ -33,14 +32,13 @@ import { insertConnectionCalls } from "../services/credential-proxy/call-journal
 import { serveRunMcp } from "../services/run-tools-mcp.ts";
 import { RUN_ROUTE_RATE_PER_MIN, rateLimitByBearer } from "../middleware/rate-limit.ts";
 import { recordRunDegradedIntegration, recordRunUnavailableTools } from "../services/state/runs.ts";
-import { MAX_REQUIRED_SCOPES } from "@appstrate/core/www-authenticate";
 import { recordToolSnapshot } from "../services/integration-tool-snapshots.ts";
 import {
   OBSERVED_TOOLS_MAX_BYTES,
-  OBSERVED_TOOLS_MAX_COUNT,
-  UNAVAILABLE_TOOL_REASONS,
-  observedToolNameSchema,
+  credentialRevisionSchema,
+  integrationCallsBodySchema,
   observedToolSchema,
+  toolsObservedSchema,
 } from "@appstrate/core/sidecar-types";
 import { bodyLimit } from "../middleware/body-limit.ts";
 import {
@@ -238,101 +236,8 @@ const EMPTY_CREDENTIALS_WIRE = {
  */
 const TOOLS_OBSERVED_MAX_BODY_BYTES = OBSERVED_TOOLS_MAX_BYTES + 256 * 1024;
 
-export const toolsObservedSchema = z
-  .strictObject({
-    /**
-     * The descriptors as the server returned them, each judged on its own: a malformed one is
-     * dropped (the listing counts as truncated) and never refuses the report, which also carries the
-     * run's unavailable tools. The platform fingerprints the rest itself. Absent for a local
-     * integration, whose server's catalog is no listing of a remote one: only `unavailable` counts.
-     */
-    tools: z.array(z.unknown()).max(OBSERVED_TOOLS_MAX_COUNT).optional(),
-    /** Whether the listing was cut short; meaningful only with `tools`. */
-    truncated: z.boolean().optional(),
-    unavailable: z
-      .array(
-        z.strictObject({ name: observedToolNameSchema, reason: z.enum(UNAVAILABLE_TOOL_REASONS) }),
-      )
-      .max(OBSERVED_TOOLS_MAX_COUNT),
-  })
-  .refine((body) => (body.tools === undefined) === (body.truncated === undefined), {
-    message: "`truncated` qualifies `tools`: send both or neither",
-    path: ["truncated"],
-  });
-/** A credential's revision as a credentials payload carries it (`credential_revision`). */
-const credentialRevisionSchema = z.string().regex(/^[0-9a-f]{16}$/);
-
 /** The `auth_method` of a call a platform run's sidecar journals: its run token. */
 const RUN_SIDECAR_AUTH_METHOD = "run_token";
-
-/** The failure codes after dispatch a sidecar reports as an outcome: the platform proxy's own. */
-const DISPATCHED_FAILURE_CODES = [
-  "unauthorized_target",
-  "blocked_target",
-  "upstream_unresolvable",
-  "upstream_unreachable",
-  "upstream_timeout",
-] as const satisfies readonly ApiCallFailureCode[];
-
-/** Most records one `POST /internal/integration-calls` takes. */
-const MAX_INTEGRATION_CALLS_PER_BATCH = 100;
-
-/**
- * Hard bound on a record's text fields. `recordConnectionCalls` truncates to the columns' own caps:
- * a long value is stored cut, never a reason to refuse the batch.
- */
-const MAX_INTEGRATION_CALL_TEXT = 2048;
-
-const integrationCallRecordSchema = z
-  .object({
-    // Minted by the sidecar: with the run, the key a retried batch is deduplicated on.
-    call_id: z.uuid(),
-    called_at: z.iso.datetime({ offset: true }),
-    integration_id: z.string().min(1).max(214),
-    connection_id: z.uuid().nullable(),
-    // An HTTP method token (RFC 9110 §9.1).
-    method: z
-      .string()
-      .max(MAX_INTEGRATION_CALL_TEXT)
-      .regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/),
-    // NULL: an operation of a local MCP server, whose upstream requests the sidecar does not see.
-    host: z
-      .string()
-      .min(1)
-      .max(MAX_INTEGRATION_CALL_TEXT)
-      .regex(/^[^\s\p{Cc}]+$/u)
-      .nullable(),
-    // Any three-digit status an upstream answers (some answer outside 1xx-5xx, e.g. 999).
-    outcome: z.union([z.string().regex(/^[0-9]{3}$/), z.enum(DISPATCHED_FAILURE_CODES)]),
-    duration_ms: z.int().min(0).max(2_147_483_647),
-    credential_revision: credentialRevisionSchema.optional(),
-    required_scopes: z.array(scopeTokenSchema).min(1).max(MAX_REQUIRED_SCOPES).optional(),
-  })
-  .strict()
-  .refine(
-    (call) =>
-      call.credential_revision === undefined ||
-      (call.connection_id !== null && /^2[0-9]{2}$/.test(call.outcome)),
-    {
-      message: "`credential_revision` ends a streak: only on a 2xx outcome through a connection.",
-      path: ["credential_revision"],
-    },
-  )
-  .refine(
-    (call) =>
-      call.required_scopes === undefined || (call.connection_id !== null && call.outcome === "403"),
-    {
-      message:
-        "`required_scopes` names a step-up demand: only on a 403 outcome through a connection.",
-      path: ["required_scopes"],
-    },
-  );
-
-export const integrationCallsBodySchema = z
-  .object({
-    calls: z.array(integrationCallRecordSchema).min(1).max(MAX_INTEGRATION_CALLS_PER_BATCH),
-  })
-  .strict();
 
 export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
   const router = new Hono<AppEnv>();

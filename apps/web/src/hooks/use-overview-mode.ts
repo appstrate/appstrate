@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { authStore } from "../stores/auth-store";
 import { orgStore } from "../stores/org-store";
-import { overviewStore } from "../stores/overview-store";
+import { overviewChosen, overviewStore } from "../stores/overview-store";
 import { rememberedSpaceKey } from "../stores/space-store";
 import { routeOf } from "../lib/route-match";
 import {
@@ -28,9 +28,10 @@ function useChoiceKey(): string | null {
 }
 
 /**
- * « Tous les espaces »: a mode laid over the working space, on while the reader chose it AND it is
- * offered; `known` once the space listing answered; `chosen` is the reader's choice alone, for what
- * shows before the listing says whether the mode is offered. A surface passes `on` to its data hooks as
+ * « Tous les espaces »: a mode laid over the working space, on while it is offered AND the reader
+ * has not narrowed to a space in this organization (an organization opens on it); `known` once the
+ * space listing answered; `chosen` is the reader's choice alone (on until withdrawn), for what shows
+ * before the listing says whether the mode is offered. A surface passes `on` to its data hooks as
  * `spanning`; a data hook never reads it itself. A row's detail page acts in the one space it was
  * opened in, and reads it to name that space, list across spaces, or ask where to act.
  */
@@ -38,7 +39,7 @@ export function useOverviewMode() {
   const userId = useStore(authStore, (s) => s.user?.id);
   const orgId = useStore(orgStore, (s) => s.id);
   const key = useChoiceKey();
-  const chosen = useStore(overviewStore, (s) => !!key && !!s.chosen[key]);
+  const chosen = useStore(overviewStore, (s) => !!key && overviewChosen(s.chosen, key));
   const { data: spaces, isError } = useSpaces();
 
   const choose = useCallback(
@@ -76,7 +77,8 @@ export function useAdmittingSpaces(list: SpaceList, surface: ListSurface = "stud
 }
 
 function withdraw(key: string): void {
-  if (overviewStore.getState().chosen[key]) overviewStore.getState().set(key, false);
+  if (overviewChosen(overviewStore.getState().chosen, key))
+    overviewStore.getState().set(key, false);
 }
 
 /** The page rule of {@link useOverviewRules}: rendering `pathname` withdraws the choice kept at `key` unless the page holds the mode. Exported for its test. */

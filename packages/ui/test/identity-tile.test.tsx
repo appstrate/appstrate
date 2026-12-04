@@ -38,6 +38,13 @@ describe("IdentityTile", () => {
     expect(html).not.toContain("bg-identity-");
   });
 
+  it("draws transparent on no tile colour", () => {
+    const html = render({ seed: SEED, label: "A", color: "transparent" });
+    expect(html).toContain("bg-transparent text-foreground");
+    expect(html).not.toContain("bg-identity-");
+    expect(html).not.toContain("bg-muted");
+  });
+
   it("draws a Lucide icon instead of the initials", () => {
     // `DynamicIcon` loads the SVG after mount, so the static markup holds the tile alone.
     const html = render({ seed: SEED, label: "Mail Bot", icon: "lucide:mail", color: "blue" });

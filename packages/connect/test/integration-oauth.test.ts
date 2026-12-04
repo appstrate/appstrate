@@ -123,7 +123,7 @@ describe("initiateIntegrationOAuth", () => {
     const result = await initiateIntegrationOAuth(store, {
       packageId: "@org/x",
       authKey: "a",
-      authorizationEndpoint: "https://idp.example.com/authorize?prompt=consent",
+      authorizationEndpoint: "https://idp.example.com/authorize?audience=api",
       tokenEndpoint: "https://idp.example.com/token",
       clientId: "c",
       clientRef: "client-ref",
@@ -132,9 +132,9 @@ describe("initiateIntegrationOAuth", () => {
       spaceId: "a",
       actor: { type: "user", id: "u" },
     });
-    expect(result.authUrl).toContain("prompt=consent&client_id=");
+    expect(result.authUrl).toContain("audience=api&client_id=");
     const url = new URL(result.authUrl);
-    expect(url.searchParams.get("prompt")).toBe("consent");
+    expect(url.searchParams.get("audience")).toBe("api");
     expect(url.searchParams.get("client_id")).toBe("c");
   });
 
@@ -154,28 +154,93 @@ describe("initiateIntegrationOAuth", () => {
     });
     const url = new URL(result.authUrl);
     expect(url.searchParams.get("access_type")).toBe("offline");
-    expect(url.searchParams.get("prompt")).toBe("consent");
   });
 
-  it("lets authorizationParams override the dynamic forceAccountSelect prompt", async () => {
-    const result = await initiateIntegrationOAuth(store, {
-      packageId: "@official/google-drive",
-      authKey: "primary",
-      authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
-      tokenEndpoint: "https://oauth2.googleapis.com/token",
-      clientId: "c",
-      clientRef: "client-ref",
-      authorizationParams: { access_type: "offline", prompt: "consent" },
-      forceAccountSelect: true,
-      redirectUri: "http://localhost:3000/cb",
-      orgId: "o",
-      spaceId: "a",
-      actor: { type: "user", id: "u" },
+  describe("new-connection params", () => {
+    const PICKER = { prompt: "select_account" };
+    const urlWith = async (input: {
+      authorizationParams?: Record<string, unknown>;
+      newConnectionParams?: Record<string, string>;
+      connectionId?: string;
+    }) => {
+      const result = await initiateIntegrationOAuth(store, {
+        packageId: "@official/google-drive",
+        authKey: "primary",
+        authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+        tokenEndpoint: "https://oauth2.googleapis.com/token",
+        clientId: "c",
+        clientRef: "client-ref",
+        ...input,
+        redirectUri: "http://localhost:3000/cb",
+        orgId: "o",
+        spaceId: "a",
+        actor: { type: "user", id: "u" },
+      });
+      return new URL(result.authUrl).searchParams;
+    };
+    const promptWith = async (input: Parameters<typeof urlWith>[0]) =>
+      (await urlWith(input)).getAll("prompt");
+
+    it("sends no prompt of its own: a provider that declares nothing receives none", async () => {
+      // Not every authorization server ignores an unknown `prompt`; some refuse the request.
+      expect(await promptWith({})).toEqual([]);
+      expect(await promptWith({ authorizationParams: { access_type: "offline" } })).toEqual([]);
     });
-    // Manifest authorizationParams is merged last → its `prompt=consent` wins
-    // over forceAccountSelect's `prompt=select_account`, so Google still
-    // re-issues a refresh_token on re-consent.
-    expect(new URL(result.authUrl).searchParams.get("prompt")).toBe("consent");
+
+    it("sends the declared params on a new connection", async () => {
+      expect(await promptWith({ newConnectionParams: PICKER })).toEqual(["select_account"]);
+      const url = await urlWith({ newConnectionParams: { login_hint_mode: "ask" } });
+      expect(url.get("login_hint_mode")).toBe("ask");
+    });
+
+    it("sends none of them on a reconnect: the connection already names its account", async () => {
+      const url = await urlWith({
+        authorizationParams: { access_type: "offline", prompt: "consent" },
+        newConnectionParams: { ...PICKER, login_hint_mode: "ask" },
+        connectionId: "11111111-1111-4111-8111-111111111111",
+      });
+      expect(url.getAll("prompt")).toEqual(["consent"]);
+      expect(url.has("login_hint_mode")).toBe(false);
+    });
+
+    it("unions its prompt with authorization_params', the always-sent values first", async () => {
+      // Google gates refresh-token re-issuance on `consent`: it must survive the merge.
+      expect(
+        await promptWith({
+          authorizationParams: { access_type: "offline", prompt: "consent" },
+          newConnectionParams: PICKER,
+        }),
+      ).toEqual(["consent select_account"]);
+      expect(
+        await promptWith({
+          authorizationParams: { prompt: "login consent" },
+          newConnectionParams: PICKER,
+        }),
+      ).toEqual(["login consent select_account"]);
+    });
+
+    it("does not repeat a prompt value both declare", async () => {
+      expect(
+        await promptWith({
+          authorizationParams: { prompt: "select_account consent" },
+          newConnectionParams: PICKER,
+        }),
+      ).toEqual(["select_account consent"]);
+    });
+
+    it("sends authorization_params' prompt=none as written (OIDC forbids combining it)", async () => {
+      expect(
+        await promptWith({ authorizationParams: { prompt: "none" }, newConnectionParams: PICKER }),
+      ).toEqual(["none"]);
+    });
+
+    it("never replaces a parameter the platform sets", async () => {
+      const url = await urlWith({
+        newConnectionParams: { client_id: "other", redirect_uri: "https://evil.example/cb" },
+      });
+      expect(url.get("client_id")).toBe("c");
+      expect(url.get("redirect_uri")).toBe("http://localhost:3000/cb");
+    });
   });
 
   describe("authorizationParams encoding", () => {

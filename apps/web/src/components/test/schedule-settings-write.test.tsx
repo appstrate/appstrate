@@ -177,8 +177,11 @@ describe("ScheduleActionsMenu — who gets a menu", () => {
     expect(menuAs("usr_alice", ["schedules:delete"])).toBe("");
   });
 
-  it("keeps the menu for a caller holding schedules:write", () => {
-    expect(menuAs("usr_bob", ["schedules:write"])).toContain("data-page-actions-trigger");
+  it("offers enable/disable as the page's button to a caller holding schedules:write", () => {
+    const html = menuAs("usr_bob", ["schedules:write"]);
+    expect(html).toContain('data-page-action="toggle"');
+    // Nothing left for the menu: no trigger.
+    expect(html).not.toContain("data-page-actions-trigger");
   });
 });
 

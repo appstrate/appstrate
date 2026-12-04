@@ -4,48 +4,18 @@ import { Hono } from "hono";
 import { db } from "@appstrate/db/client";
 import { user } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
-import { ApiError, gone } from "../lib/errors.ts";
+import { ApiError } from "../lib/errors.ts";
 import {
+  assertInvitationExists,
+  assertInvitationUsable,
   getInvitationByToken,
-  markInvitationAccepted,
   getInviterName,
   getOrgName,
 } from "../services/invitations.ts";
-import { getOrgById, getOrgMember, provisionMember } from "../services/organizations.ts";
-import { applySpaceAssignments } from "../services/space-assignments.ts";
-import { recordAudit } from "../services/audit.ts";
-import { auditSpaceAssignments } from "../lib/space-role-assignment.ts";
-import { getClientIpFromRequest } from "../lib/client-ip.ts";
+import { joinOrganizationWithInvitation } from "../services/invitation-accept.ts";
 import { getSessionForwardingCookies } from "../lib/auth-cookies.ts";
-import type { AssignableOrgRole } from "@appstrate/shared-types";
-import { listedOrgPermissions } from "../lib/permissions.ts";
 
 const router = new Hono();
-
-function assertInvitationExists(
-  invitation: Awaited<ReturnType<typeof getInvitationByToken>>,
-): asserts invitation is NonNullable<typeof invitation> {
-  if (!invitation) {
-    throw new ApiError({
-      status: 404,
-      code: "invitation_not_found",
-      title: "Not Found",
-      detail: "Invitation not found",
-    });
-  }
-}
-
-function assertInvitationUsable(invitation: { status: string; expiresAt: Date }): void {
-  if (invitation.status === "accepted") {
-    throw gone("invitation_accepted", "Invitation already accepted");
-  }
-  if (invitation.status === "cancelled") {
-    throw gone("invitation_cancelled", "Invitation cancelled");
-  }
-  if (invitation.status === "expired" || invitation.expiresAt < new Date()) {
-    throw gone("invitation_expired", "Invitation expired");
-  }
-}
 
 // GET /invite/:token/info — public metadata for invitation
 router.get("/:token/info", async (c) => {
@@ -56,7 +26,7 @@ router.get("/:token/info", async (c) => {
 
   const [orgName, inviterName, [existingUser]] = await Promise.all([
     getOrgName(invitation.orgId),
-    invitation.invitedBy ? getInviterName(invitation.invitedBy) : Promise.resolve("A member"),
+    invitation.invitedBy ? getInviterName(invitation.invitedBy) : null,
     db.select({ id: user.id }).from(user).where(eq(user.email, invitation.email)).limit(1),
   ]);
 
@@ -65,7 +35,7 @@ router.get("/:token/info", async (c) => {
     org_name: orgName,
     role: invitation.role,
     space_assignments: invitation.spaceAssignments,
-    inviter_name: inviterName,
+    inviter_name: inviterName ?? "A member",
     expiresAt: invitation.expiresAt.toISOString(),
     is_new_user: !existingUser,
   });
@@ -112,97 +82,7 @@ router.post("/:token/accept", async (c) => {
     });
   }
 
-  const org = await getOrgById(invitation.orgId);
-  if (!org) {
-    throw new ApiError({
-      status: 404,
-      code: "org_not_found",
-      title: "Not Found",
-      detail: "Organization not found",
-    });
-  }
-
-  // Claim the single-use token and add the membership in ONE transaction so
-  // the two writes can never half-apply (user joined but invite still pending,
-  // or vice versa). The claim is conditional on `status = 'pending'`, so two
-  // concurrent accepts can't both succeed — the loser sees 0 rows claimed and
-  // is reported as already-accepted. `provisionMember` is idempotent (it
-  // swallows the unique violation and its personal-space upsert is a no-op on
-  // an existing one), so an existing membership keeps the claim valid.
-  const claimed = await db.transaction(async (tx) => {
-    const current = await markInvitationAccepted(invitation.id, tx);
-    if (!current) return null;
-    // The claim locks and returns the current grant, including edits committed
-    // since the initial token lookup. Never apply that earlier snapshot.
-    const invitedRole = current.role as AssignableOrgRole;
-    const { created } = await provisionMember(tx, current.orgId, session.user.id, invitedRole);
-    // An existing member keeps their role: the answer names that one.
-    const member = created ? null : await getOrgMember(current.orgId, session.user.id, tx);
-    if (!created && !member) throw new Error("Membership vanished while accepting an invitation");
-    const role = member?.role ?? invitedRole;
-    const assignments = await applySpaceAssignments(tx, {
-      orgId: current.orgId,
-      userId: session.user.id,
-      addedBy: current.invitedBy,
-      assignments: current.spaceAssignments,
-      onMissing: "skip",
-    });
-    return { invitation: current, assignments, role, created };
-  });
-
-  if (!claimed) {
-    // A concurrent accept consumed the token between our read and our claim.
-    throw gone("invitation_accepted", "Invitation already accepted");
-  }
-
-  // Acceptance attribution. The `org_invitations` row records only THAT it was
-  // accepted — its `accepted_by` / `accepted_at` columns were dropped in
-  // migration 0055 because nothing read them, on the stated grounds that "who
-  // accepted it and when is in the audit log". Nothing wrote that audit row,
-  // so the claim was false and dropping the columns lost the attribution
-  // outright; this is the write that makes it true. It joins the three
-  // sibling invitation mutations (`org.invitation_created` / `_cancelled` /
-  // `_role_updated` in `routes/organizations.ts`) under the same
-  // `resourceType`. Recorded only AFTER the claim is won, so a loser of the
-  // concurrent race never logs an acceptance it did not perform.
-  //
-  // `recordAudit`, not `recordAuditFromContext`: this route is mounted BEFORE
-  // the platform auth + org-context middleware (the invitee is not yet a
-  // member of the org they are joining), so the context carries neither
-  // `orgId` nor `user` — the wrapper would attribute this to `system` and then
-  // drop the row for want of an orgId. Both come from the values this handler
-  // already verified. The insert is best-effort inside `recordAudit`: the
-  // membership is committed either way.
-  await recordAudit({
-    orgId: invitation.orgId,
-    actorType: "user",
-    actorId: session.user.id,
-    action: "org.invitation_accepted",
-    resourceType: "invitation",
-    resourceId: invitation.id,
-    after: {
-      email: invitation.email,
-      role: claimed.invitation.role,
-      spaceAssignments: auditSpaceAssignments(claimed.assignments),
-    },
-    ip: getClientIpFromRequest(c.req.raw),
-    userAgent: c.req.header("user-agent") ?? null,
-  });
-
-  // Bare joined-org resource — same shape as the items in GET /api/orgs.
-  // The web accept page reads `id` to pin the org store.
-  return c.json({
-    id: org.id,
-    name: org.name,
-    slug: org.slug,
-    icon: org.icon,
-    color: org.color,
-    role: claimed.role,
-    permissions: listedOrgPermissions(claimed.role),
-    created: claimed.created,
-    createdAt: org.createdAt,
-    deleting_at: org.deletingAt,
-  });
+  return c.json(await joinOrganizationWithInvitation(invitation, session.user.id, c.req.raw));
 });
 
 export default router;

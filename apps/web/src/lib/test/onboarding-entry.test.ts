@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { createStepRedirect, orgLessEntry, waitingStepRedirect } from "../onboarding-entry.ts";
+import {
+  createStepRedirect,
+  createStepView,
+  orgLessEntry,
+  waitingStepRedirect,
+} from "../onboarding-entry.ts";
 
 describe("orgLessEntry", () => {
   it("sends a user who may create an organization to the creation form", () => {
@@ -54,5 +59,52 @@ describe("waitingStepRedirect", () => {
 
   it("sends an org-less platform admin to the creation form", () => {
     expect(waitingStepRedirect({ canCreateOrg: true, hasOrg: false })).toBe("/onboarding/create");
+  });
+});
+
+describe("createStepView", () => {
+  const arrival = {
+    loading: false,
+    hasOrg: false,
+    fromSwitcher: false,
+    canCreateOrg: true,
+    invitationsLoading: false,
+    invitationCount: 0,
+    createInstead: false,
+  };
+
+  it("draws the form for an account with no organization and no invitation", () => {
+    expect(createStepView(arrival)).toBe("form");
+  });
+
+  it("holds the form back until the organizations, then the invitations, are read", () => {
+    expect(createStepView({ ...arrival, loading: true })).toBe("skeleton");
+    expect(createStepView({ ...arrival, invitationsLoading: true })).toBe("skeleton");
+  });
+
+  it("draws the invitations before the form, until the account chooses to create", () => {
+    expect(createStepView({ ...arrival, invitationCount: 2 })).toBe("invitations");
+    expect(createStepView({ ...arrival, invitationCount: 2, createInstead: true })).toBe("form");
+  });
+
+  it("keeps the invitations drawn while a join adds the organization", () => {
+    // The join opens the app itself: moving on to the next step would race it.
+    expect(createStepView({ ...arrival, invitationCount: 1, hasOrg: true })).toBe("invitations");
+  });
+
+  it("moves an account that already has an organization on to the next step", () => {
+    expect(createStepView({ ...arrival, hasOrg: true })).toBe("next");
+    // Created its own organization from the invitations screen.
+    expect(
+      createStepView({ ...arrival, hasOrg: true, invitationCount: 1, createInstead: true }),
+    ).toBe("next");
+  });
+
+  it("gives the switcher the form whatever the account's invitations", () => {
+    const switcher = { ...arrival, fromSwitcher: true, hasOrg: true, invitationCount: 1 };
+    expect(createStepView(switcher)).toBe("form");
+    expect(createStepView({ ...switcher, loading: true })).toBe("form");
+    // A closed instance may turn the switcher away: nothing is drawn before that is known.
+    expect(createStepView({ ...switcher, loading: true, canCreateOrg: false })).toBe("skeleton");
   });
 });

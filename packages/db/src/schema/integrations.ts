@@ -301,11 +301,12 @@ export const integrationConnectionShares = pgTable(
 );
 
 /**
- * OAuth2 clients of integration auths: a space row overrides the org rows
- * (`space_id IS NULL`) every space inherits (space > org). A row either holds its
- * own credentials (BYO-app) or ADOPTS a client the deployment ships
- * (`system_client_ref`), in which case it holds none. At most one `is_default`
- * per tier and `(integration, auth)`. The service keeps a space row's `org_id`
+ * OAuth2 clients of integration auths: a space row serves its space, the org rows
+ * (`space_id IS NULL`) serve every space. A row either holds its own credentials
+ * (BYO-app) or ADOPTS a client the deployment ships (`system_client_ref`), in
+ * which case it holds none. `is_default` flags the ORG default only, at most one per
+ * `(org, integration, auth)`; a space's own choice lives in
+ * `space_packages.oauth_client_defaults`. The service keeps a space row's `org_id`
  * equal to its space's org.
  */
 export const integrationOauthClients = pgTable(
@@ -328,8 +329,8 @@ export const integrationOauthClients = pgTable(
      * until it is deleted or the entry comes back.
      */
     systemClientRef: text("system_client_ref"),
-    /** The client id registered at the provider; the empty string on an adopting row, which has none of its own. */
-    clientId: text("client_id").notNull(),
+    /** The client id registered at the provider; NULL on an adopting row, which has none of its own. */
+    clientId: text("client_id"),
     /**
      * v1 envelope ciphertext over `{ client_secret: "..." }`, or the empty
      * string for a public client.
@@ -377,14 +378,17 @@ export const integrationOauthClients = pgTable(
     autoProvisioned: boolean("auto_provisioned").notNull().default(false),
     // Server an auto-provisioned client is registered at and bound to (AFPS §7.3, RFC 9700 §4.4).
     issuer: text("issuer"),
+    /**
+     * The RFC 6749 §5.2 `error` of the last refresh refused because of this client or its request,
+     * cleared by the next successful refresh.
+     */
+    lastRefreshError: text("last_refresh_error"),
+    lastRefreshErrorAt: timestamp("last_refresh_error_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
-    // One default per tier: space rows here, org rows (NULL `space_id`) below.
-    uniqueIndex("idx_ioc_one_default")
-      .on(table.spaceId, table.integrationId, table.authKey)
-      .where(sql`${table.isDefault}`),
+    // One org default per (org, integration, auth); space rows are never flagged.
     uniqueIndex("idx_ioc_one_org_default")
       .on(table.orgId, table.integrationId, table.authKey)
       .where(sql`${table.isDefault} AND ${table.spaceId} IS NULL`),
@@ -401,6 +405,11 @@ export const integrationOauthClients = pgTable(
         sql`coalesce(${table.issuer}, '')`,
       )
       .where(sql`${table.autoProvisioned}`),
+    // The refresh error and its date are written and cleared together.
+    check(
+      "ioc_refresh_error_dated",
+      sql`(${table.lastRefreshError} IS NULL) = (${table.lastRefreshErrorAt} IS NULL)`,
+    ),
     // Values are the three methods `@appstrate/connect` implements.
     check(
       "ioc_auth_method_values",
@@ -423,7 +432,7 @@ export const integrationOauthClients = pgTable(
     // An adopting row carries nothing of its own; any other row carries a client id.
     check(
       "ioc_system_xor_own",
-      sql`(${table.systemClientRef} IS NULL AND ${table.clientId} <> '') OR (${table.systemClientRef} IS NOT NULL AND ${table.clientId} = '' AND ${table.clientSecretEncrypted} = '' AND ${table.tokenEndpointAuthMethod} IS NULL AND ${table.redirectUri} IS NULL AND NOT ${table.autoProvisioned})`,
+      sql`(${table.systemClientRef} IS NULL AND ${table.clientId} IS NOT NULL AND ${table.clientId} <> '') OR (${table.systemClientRef} IS NOT NULL AND ${table.clientId} IS NULL AND ${table.clientSecretEncrypted} = '' AND ${table.tokenEndpointAuthMethod} IS NULL AND ${table.redirectUri} IS NULL AND NOT ${table.autoProvisioned})`,
     ),
     // A tier adopts a given system client once.
     uniqueIndex("idx_ioc_one_adoption")
