@@ -279,7 +279,7 @@ export function buildServerInstructions(
     : "<the auth key the caller named>";
   const connectOnRequest = kicksOffConnect
     ? `
-- Connecting an integration on request — when the caller asks to connect one, or to add one more connection (another account) to one already connected, CALL \`invoke_operation\` with \`operation_id: "initiateIntegrationConnect"\` and \`path_params: { packageId: "<id>", authKey: "${requestedAuthKey}" }\`. The same call serves both: a new connection always has the provider ask which account, instead of reusing the one already signed in. ${connectDelivery}`
+- Connecting an integration on request — when the caller asks to connect one, or to add one more connection (another account) to one already connected, CALL \`invoke_operation\` with \`operation_id: "initiateIntegrationConnect"\` and \`path_params: { packageId: "<id>", authKey: "${requestedAuthKey}" }\`. The same call serves both: where the integration declares it, a new connection has the provider ask which account instead of reusing the one already signed in. ${connectDelivery}`
     : "";
   const pins = granted("upsertMyIntegrationPin");
   // No link for it: an upgrade in place widens every agent using the connection. A launch

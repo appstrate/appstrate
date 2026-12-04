@@ -55,6 +55,7 @@ const manifest = localIntegrationManifest({
       authorizationEndpoint: "https://accounts.example.com/authorize",
       tokenEndpoint: "https://accounts.example.com/token",
       requiredScopes: ["openid"],
+      newConnectionParams: { prompt: "select_account" },
       authorizedUris: ["https://api.example.com/**"],
       delivery: httpHeaderDelivery({
         name: "Authorization",
@@ -573,7 +574,7 @@ describe("a chat bearer creates a connection as wide as its conversation", () =>
   });
 });
 
-describe("the provider's account picker follows the connection, not the caller (#2559)", () => {
+describe("a manifest's new-connection params follow the connection, not the caller (#2559)", () => {
   const promptOf = async (body: Record<string, unknown>) => {
     const res = await post("google/connect/oauth2", authHeaders(ctx), body);
     expect(res.status).toBe(200);
@@ -581,7 +582,7 @@ describe("the provider's account picker follows the connection, not the caller (
     return new URL(auth_url).searchParams.get("prompt");
   };
 
-  it("asks for the account on a new connection and not on a reconnect", async () => {
+  it("sends the declared account picker on a new connection and not on a reconnect", async () => {
     const clientRef = await seedOrgAdoption();
     expect(await promptOf({})).toBe("select_account");
     const row = await seedRow("google", null, clientRef);
