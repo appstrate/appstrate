@@ -68,11 +68,12 @@ function ConnectionRow({
   const reconnectSpaceId = conn.reconnect_space_id;
   const canShare = conn.allowed_actions.includes("share");
   const canShareAllSpaces = conn.allowed_actions.includes("share_all_spaces");
-  // Shareable spaces and the ones it is already shared into, one entry each.
+  // Shareable spaces and the ones it is already shared into, one entry each. A space of the
+  // current organization's listing draws its tile; another organization's keeps its name.
   const shareTargets = [
     ...conn.shareable_spaces,
     ...conn.shared_spaces.filter((s) => !conn.shareable_spaces.some((c) => c.id === s.id)),
-  ];
+  ].map((target) => spaces?.find((s) => s.id === target.id) ?? target);
 
   const rows: { label: string; value: React.ReactNode }[] = [];
 

@@ -188,12 +188,16 @@ export function SharingCell({
   // Only the owner carries either list.
   const { data: orgSpaces } = useOrgSpaces(canShare ? orgId : null);
   const shareTargets = useMemo(() => {
-    const names = new Map((orgSpaces ?? []).map((s) => [s.id, s.name]));
+    // The listed space draws its tile; one the listing lacks keeps the row's name.
+    const listed = new Map((orgSpaces ?? []).map((s) => [s.id, s]));
     const shareable = connection.shareable_spaces ?? [];
     const sharedOnly = (connection.shared_space_ids ?? []).filter(
       (id) => !shareable.some((s) => s.id === id),
     );
-    return [...shareable, ...sharedOnly.map((id) => ({ id, name: names.get(id) ?? id }))];
+    return [
+      ...shareable.map((s) => listed.get(s.id) ?? s),
+      ...sharedOnly.map((id) => listed.get(id) ?? { id, name: id }),
+    ];
   }, [orgSpaces, connection.shareable_spaces, connection.shared_space_ids]);
   return (
     <div className="flex min-w-0 flex-col items-start gap-1.5">
