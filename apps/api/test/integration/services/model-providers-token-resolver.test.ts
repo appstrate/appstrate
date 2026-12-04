@@ -40,6 +40,7 @@ import {
 import { ApiError } from "../../../src/lib/errors.ts";
 import { getEnv } from "@appstrate/env";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
+import { corruptCredentialBlob } from "../../helpers/seed.ts";
 
 // `createOAuthCredential` files the credential under its provider's configuration,
 // which reads the registry: register the synthetic providers this file seeds against.
@@ -466,6 +467,29 @@ describe("OAuth model providers — token-resolver hardening", () => {
       expect(fetchCalled).toBe(false);
     });
 
+    it("on an undecryptable blob: flips the row (credentials_undecryptable, dated) and answers 410", async () => {
+      const id = await seedOAuthCredential({
+        orgId,
+        userId,
+        providerId: "test-oauth",
+        refreshToken: "rt",
+      });
+      await corruptCredentialBlob(id);
+
+      expect(await refusal(() => resolveOAuthTokenForSidecar(id))).toMatchObject({
+        code: NEEDS_RECONNECTION,
+        status: 410,
+        extensions: { cause: "credentials_undecryptable" },
+      });
+      const death = await readDeath(id);
+      expect(death).toMatchObject({ needsReconnection: true, cause: "credentials_undecryptable" });
+      expect(death.at).toBeInstanceOf(Date);
+
+      // A second load finds it flagged: same answer, the date is not rewritten.
+      expect(await refusal(() => resolveOAuthTokenForSidecar(id))).toMatchObject({ status: 410 });
+      expect((await readDeath(id)).at).toEqual(death.at);
+    });
+
     it("on unknown credential: throws notFound (404, not a 5xx crash)", async () => {
       let caught: unknown;
       try {
@@ -693,13 +717,13 @@ describe("OAuth model providers — token-resolver hardening", () => {
     // A reconnect cannot repair a client the token endpoint refuses: never counted, never flagged,
     // even on a token expired past the grace window with a streak one short of the threshold.
     it.each([
-      ["invalid_client", 401],
-      ["unauthorized_client", 401],
-      ["invalid_scope", 400],
-      ["unsupported_grant_type", 400],
+      ["invalid_client", 401, "oauth_client_rejected"],
+      ["unauthorized_client", 401, "oauth_client_rejected"],
+      ["invalid_scope", 400, "oauth_request_misconfigured"],
+      ["unsupported_grant_type", 400, "oauth_request_misconfigured"],
     ] as const)(
-      "a refused client or request (%s) answers 502 oauth_client_rejected without counting",
-      async (error, status) => {
+      "a refused client or request (%s) answers 502 %s without counting",
+      async (error, status, cause) => {
         const id = await seedOAuthCredential({
           orgId,
           userId,
@@ -721,7 +745,7 @@ describe("OAuth model providers — token-resolver hardening", () => {
 
         expect(await refusal(() => forceRefreshOAuthModelProviderToken(id))).toMatchObject({
           status: 502,
-          extensions: { cause: "oauth_client_rejected" },
+          extensions: { cause, oauth_error: error },
         });
         expect(await readFailureRow(id)).toEqual({
           refreshFailureCount: max - 1,

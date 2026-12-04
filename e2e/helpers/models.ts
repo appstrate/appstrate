@@ -226,7 +226,7 @@ export async function seedGateway(
   const baseUrl =
     options.baseUrl ?? `https://${label.toLowerCase().replace(/\W+/g, "-")}.internal.test/v1`;
   const config = await apiClient.post("/model-configs", {
-    provider_id: "openai-compatible",
+    providerId: "openai-compatible",
     base_url: baseUrl,
     label,
   });
@@ -261,11 +261,11 @@ export async function provideModelByMembers(
 ): Promise<string> {
   const listed = await apiClient.get("/model-configs");
   expect(listed.status()).toBe(200);
-  const configs = (await listed.json()).data as Array<{ id: string; provider_id: string }>;
-  const existing = configs.find((c) => c.provider_id === "anthropic");
+  const configs = (await listed.json()).data as Array<{ id: string; providerId: string }>;
+  const existing = configs.find((c) => c.providerId === "anthropic");
   if (!existing) {
     const created = await apiClient.post("/model-configs", {
-      provider_id: "anthropic",
+      providerId: "anthropic",
       provided_by: "members",
     });
     expect(created.status(), await created.text()).toBe(201);

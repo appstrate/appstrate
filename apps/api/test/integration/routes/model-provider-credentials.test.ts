@@ -115,14 +115,14 @@ describe("Model Provider Keys API", () => {
       // A way to connect a family (its catalog is another provider's) joins that provider's configuration.
       registerPublicListingProvider();
       const res = await app.request(
-        "/api/model-provider-credentials/registry?fields=config_provider_id",
+        "/api/model-provider-credentials/registry?fields=configProviderId",
         { headers: authHeaders(ctx) },
       );
       expect(res.status).toBe(200);
       const body = (await res.json()) as {
-        data: { providerId: string; config_provider_id: string }[];
+        data: { providerId: string; configProviderId: string }[];
       };
-      const byId = new Map(body.data.map((p) => [p.providerId, p.config_provider_id]));
+      const byId = new Map(body.data.map((p) => [p.providerId, p.configProviderId]));
       expect(byId.get("openai")).toBe("openai");
       expect(byId.get("opencode-go")).toBe("opencode-go");
       expect(byId.get(PUBLIC_LISTING_PROVIDER_ID)).toBe("opencode-go");
@@ -302,7 +302,7 @@ describe("Model Provider Keys API", () => {
       });
     });
 
-    it("derives credentials_undecryptable, with no date, for an unreadable blob", async () => {
+    it("shows an unreadable blob as dead before anything loaded it, with no date yet", async () => {
       const broken = await seedOrgModelProviderOAuth({ orgId: ctx.orgId, label: "Broken" });
       await corruptCredentialBlob(broken.id);
 
@@ -316,6 +316,43 @@ describe("Model Provider Keys API", () => {
         needs_reconnection_cause: "credentials_undecryptable",
         needs_reconnection_at: null,
       });
+    });
+  });
+
+  describe("serving_rank", () => {
+    it("ranks the connections that serve, in order, and gives none to a suspended one", async () => {
+      const first = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
+      const second = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
+      const third = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
+      const list = async () => {
+        const res = await app.request("/api/model-provider-credentials", {
+          headers: authHeaders(ctx),
+        });
+        const { data } = (await res.json()) as {
+          data: { id: string; serving_rank: number | null }[];
+        };
+        return new Map(data.map((c) => [c.id, c.serving_rank]));
+      };
+      expect(await list()).toEqual(
+        new Map([
+          [first.id, 1],
+          [second.id, 2],
+          [third.id, 3],
+        ]),
+      );
+      const res = await app.request(`/api/model-provider-credentials/${first.id}`, {
+        method: "PATCH",
+        headers: authHeaders(ctx, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ suspended: true }),
+      });
+      expect(res.status).toBe(200);
+      expect(await list()).toEqual(
+        new Map([
+          [first.id, null],
+          [second.id, 1],
+          [third.id, 2],
+        ]),
+      );
     });
   });
 
@@ -595,6 +632,7 @@ describe("Model Provider Keys API", () => {
       expect(await suspended.json()).toMatchObject({
         id: key.id,
         suspended: true,
+        suspended_by: ctx.user.id,
         serves_model_ids: [],
         needs_reconnection: false,
       });
@@ -604,7 +642,7 @@ describe("Model Provider Keys API", () => {
         org_connection: "suspended",
       });
       const [audit] = await db
-        .select({ after: auditEvents.after })
+        .select({ before: auditEvents.before, after: auditEvents.after })
         .from(auditEvents)
         .where(
           and(
@@ -612,11 +650,15 @@ describe("Model Provider Keys API", () => {
             eq(auditEvents.resourceId, key.id),
           ),
         );
-      expect(audit?.after).toEqual({ suspended: true });
+      expect(audit?.before).toEqual({ suspended: false, suspendedAt: null, suspendedBy: null });
+      expect(audit?.after).toMatchObject({ suspended: true, suspendedBy: ctx.user.id });
+      expect(typeof (audit?.after as { suspendedAt: unknown }).suspendedAt).toBe("string");
 
       const resumed = await patch(false);
       expect(await resumed.json()).toMatchObject({
         suspended: false,
+        suspended_at: null,
+        suspended_by: null,
         serves_model_ids: [model.id],
       });
       const [stored] = await db

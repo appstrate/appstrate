@@ -30,7 +30,7 @@ const entry = (
   family: { config: string; authMode: "api_key" | "oauth2" } = { config: id, authMode: "api_key" },
 ) => ({
   providerId: id,
-  config_provider_id: family.config,
+  configProviderId: family.config,
   authMode: family.authMode,
   featured,
   baseUrlOverridable: overridable,
@@ -109,7 +109,7 @@ describe("resolveProviderEntry", () => {
     iconUrl: string,
   ): ProviderRegistryEntry => ({
     providerId,
-    config_provider_id: providerId,
+    configProviderId: providerId,
     displayName: providerId,
     iconUrl,
     description: null,

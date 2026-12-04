@@ -52,7 +52,7 @@ import {
 } from "../lib/errors.ts";
 import { endpointUrlSchema } from "../lib/endpoint-url.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
-import { recordAuditFromContext } from "../services/audit.ts";
+import { auditDiff, recordAuditFromContext } from "../services/audit.ts";
 
 /** Read the credential list, the pickers and the probes: an org reader or a member with its own key. */
 const VIEW_CREDENTIALS = ["model-provider-credentials:read", "model-provider-credentials:connect"];
@@ -351,7 +351,7 @@ export function createModelProviderCredentialsRouter() {
     "defaultBaseUrl",
     "baseUrlOverridable",
     "authMode",
-    "config_provider_id",
+    "configProviderId",
     "featured",
     "live_model_search",
     "models",
@@ -374,7 +374,7 @@ export function createModelProviderCredentialsRouter() {
       defaultBaseUrl: p.defaultBaseUrl,
       baseUrlOverridable: p.baseUrlOverridable,
       authMode: p.authMode,
-      config_provider_id: configProviderOf(p.providerId),
+      configProviderId: configProviderOf(p.providerId),
       featured: p.featured ?? false,
       live_model_search: hasLiveModelSearch(p.providerId),
       models: includeModels ? serializeProviderModels(p) : [],
@@ -579,19 +579,22 @@ export function createModelProviderCredentialsRouter() {
     }
     const data = await readJsonBody(c, updateSchema);
     try {
-      await updateModelProviderCredential(caller, id, {
-        label: data.label,
-        apiKey: data.api_key,
-        suspended: data.suspended,
-      });
+      const suspension = auditDiff(
+        await updateModelProviderCredential(caller, id, {
+          label: data.label,
+          apiKey: data.api_key,
+          suspended: data.suspended,
+        }),
+      );
       await recordAuditFromContext(c, {
         action: "model_provider_credential.updated",
         resourceType: "model_provider_credential",
         resourceId: id,
+        ...(suspension ? { before: suspension.before } : {}),
         after: {
           ...(data.label !== undefined ? { label: data.label } : {}),
           ...(data.api_key !== undefined ? { rotated: true } : {}),
-          ...(data.suspended !== undefined ? { suspended: data.suspended } : {}),
+          ...suspension?.after,
         },
       });
       // Return the bare updated resource (non-secret

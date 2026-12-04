@@ -270,7 +270,11 @@ export const orgProxies = pgTable(
   ],
 );
 
-/** Which side's connections serve a model configuration (`model_configs.provided_by`). */
+/**
+ * Which side's connections serve a model configuration (`model_configs.provided_by`). A rule of the
+ * configuration (each member brings their own connection, or the organization's serves), distinct
+ * from a connection's `owner_type` (`org|user`), the fact of who owns it.
+ */
 export const MODEL_CONFIG_PROVIDED_BY = ["organization", "members"] as const;
 export type ModelConfigProvidedBy = (typeof MODEL_CONFIG_PROVIDED_BY)[number];
 
@@ -404,6 +408,10 @@ export const modelProviderCredentials = pgTable(
      * configuration does, until it is resumed. Its secret stays stored and refreshed.
      */
     suspended: boolean("suspended").notNull().default(false),
+    // The flag stays the authority; written with it, cleared on resume. `suspendedBy` is NULL for a
+    // delegate suspender and once that user is deleted.
+    suspendedAt: timestamp("suspended_at", { withTimezone: true }),
+    suspendedBy: text("suspended_by").references(() => user.id, { onDelete: "set null" }),
     // NOTE — there is deliberately no `last_refresh_failure_at` here. There was
     // one, written beside `refresh_failure_count` on every transient refresh
     // failure and read by nothing: no route, no DTO, no OpenAPI field, no
@@ -434,6 +442,8 @@ export const modelProviderCredentials = pgTable(
     // Postgres indexes only the REFERENCED side of a foreign key; without
     // this, deleting one user seq-scans this table under the deletion's lock.
     index("idx_model_provider_credentials_created_by").on(t.createdBy),
+    // Referencing-side index for the `user` SET NULL action of `suspended_by`.
+    index("idx_model_provider_credentials_suspended_by").on(t.suspendedBy),
     index("idx_model_provider_credentials_config_id").on(t.configId),
     // Tenant integrity; a NULL `config_id` passes (MATCH SIMPLE).
     foreignKey({
@@ -444,6 +454,10 @@ export const modelProviderCredentials = pgTable(
     check(
       "model_provider_credentials_needs_reconnection_cause_valid",
       sql`needs_reconnection_cause IS NULL OR needs_reconnection_cause IN (${sql.raw(CREDENTIAL_DEATH_CAUSES.map((v) => `'${v}'`).join(", "))})`,
+    ),
+    check(
+      "model_provider_credentials_suspended_record",
+      sql`suspended = (suspended_at IS NOT NULL)`,
     ),
     check(
       "model_provider_credentials_needs_reconnection_record",

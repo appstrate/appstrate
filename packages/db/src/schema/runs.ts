@@ -328,6 +328,12 @@ export const runs = pgTable(
       onDelete: "set null",
     }),
     /**
+     * The label of that connection as it read at launch, stamped with `model_credential_id` (and
+     * null with it, for an alias): a rename or a deletion later does not rewrite what served the
+     * run. NULL = not recorded, including every run launched before the column existed.
+     */
+    modelConnectionLabel: text("model_connection_label"),
+    /**
      * The member whose own credential pays this run's inference: set iff
      * `model_source = 'user'`, stamped at launch, the one fact every later
      * door compares against. No FK: it outlives the member and the credential.

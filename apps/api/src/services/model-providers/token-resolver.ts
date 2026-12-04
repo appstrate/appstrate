@@ -45,11 +45,17 @@ function needsReconnection(credentialId: string, cause: CredentialFailureCause):
 }
 
 /** 502: not refreshed now, the credential stays usable. `err.message` never holds the IdP body. */
-function notRefreshed(credentialId: string, cause: CredentialFailureCause, err: Error): ApiError {
+function notRefreshed(
+  credentialId: string,
+  cause: CredentialFailureCause,
+  err: Error,
+  /** The token endpoint's RFC 6749 §5.2 `error` code, when the failure rests on one. */
+  oauthError?: string,
+): ApiError {
   return badGateway(
     `OAuth credential ${credentialId} was not refreshed: ` +
       `${CREDENTIAL_FAILURE_SENTENCES[cause]} (${err.message})`,
-    { cause },
+    { cause, ...(oauthError !== undefined ? { oauth_error: oauthError } : {}) },
   );
 }
 
@@ -72,10 +78,12 @@ async function loadCredentialState(
   // ever bypassed by a refactor, the data layer refuses to surface a
   // credential outside the caller's org.
   const loaded = await loadCredentialRow(credentialId, expectedOrgId);
-  // An unreadable blob (`blob: null`) is indistinguishable here from a missing
-  // credential — same 404; a missing key has already thrown the 503.
-  if (!loaded || !loaded.blob) {
+  if (!loaded) {
     throw notFound(`OAuth model provider credential not found: ${credentialId}`);
+  }
+  // An unreadable blob was flipped by the load (a missing key has already thrown the 503).
+  if (!loaded.blob) {
+    throw needsReconnection(credentialId, "credentials_undecryptable");
   }
   if (loaded.config.authMode !== "oauth2") {
     throw notFound(
@@ -254,7 +262,12 @@ async function doRefresh(credentialId: string, expectedOrgId?: string): Promise<
           oauthError: err.oauthError,
           error: err.message,
         });
-        throw notRefreshed(credentialId, "oauth_client_rejected", err);
+        throw notRefreshed(
+          credentialId,
+          err.kind === "client_rejected" ? "oauth_client_rejected" : "oauth_request_misconfigured",
+          err,
+          err.oauthError,
+        );
       case "transient": {
         // The streak flags the credential only once its token expired past the grace window.
         const env = getEnv();

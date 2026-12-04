@@ -304,6 +304,8 @@ column model_provider_credentials.provider_id text not null
 column model_provider_credentials.refresh_checked_at timestamp with time zone
 column model_provider_credentials.refresh_failure_count integer not null default 0
 column model_provider_credentials.suspended boolean not null default false
+column model_provider_credentials.suspended_at timestamp with time zone
+column model_provider_credentials.suspended_by text
 column model_provider_credentials.updated_at timestamp with time zone not null default now()
 column model_provider_pairings.config_id uuid
 column model_provider_pairings.consumed_at timestamp with time zone
@@ -632,6 +634,7 @@ column runs.integrations_unbound jsonb
 column runs.last_event_sequence integer not null default 0
 column runs.last_heartbeat_at timestamp with time zone not null default now()
 column runs.metadata jsonb
+column runs.model_connection_label text
 column runs.model_cost jsonb
 column runs.model_credential_id uuid
 column runs.model_error_category text
@@ -941,6 +944,8 @@ constraint model_provider_credentials model_provider_credentials_needs_reconnect
 constraint model_provider_credentials model_provider_credentials_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint model_provider_credentials model_provider_credentials_owner_user_id_user_id_fk FOREIGN KEY (owner_user_id) REFERENCES "user"(id) ON DELETE CASCADE
 constraint model_provider_credentials model_provider_credentials_pkey PRIMARY KEY (id)
+constraint model_provider_credentials model_provider_credentials_suspended_by_user_id_fk FOREIGN KEY (suspended_by) REFERENCES "user"(id) ON DELETE SET NULL
+constraint model_provider_credentials model_provider_credentials_suspended_record CHECK ((suspended = (suspended_at IS NOT NULL)))
 constraint model_provider_pairings model_provider_pairings_config_id_org_id_fk FOREIGN KEY (config_id, org_id) REFERENCES model_configs(id, org_id) ON DELETE CASCADE
 constraint model_provider_pairings model_provider_pairings_credential_id_fk FOREIGN KEY (credential_id) REFERENCES model_provider_credentials(id) ON DELETE SET NULL
 constraint model_provider_pairings model_provider_pairings_failed_consumed CHECK (((failed_at IS NULL) OR (consumed_at IS NOT NULL)))
@@ -1220,6 +1225,7 @@ index CREATE INDEX idx_model_provider_credentials_created_by ON public.model_pro
 index CREATE INDEX idx_model_provider_credentials_expires_at_oauth ON public.model_provider_credentials USING btree (expires_at) WHERE (expires_at IS NOT NULL)
 index CREATE INDEX idx_model_provider_credentials_org_provider ON public.model_provider_credentials USING btree (org_id, provider_id)
 index CREATE INDEX idx_model_provider_credentials_owner ON public.model_provider_credentials USING btree (owner_user_id)
+index CREATE INDEX idx_model_provider_credentials_suspended_by ON public.model_provider_credentials USING btree (suspended_by)
 index CREATE INDEX idx_model_provider_pairings_config_id ON public.model_provider_pairings USING btree (config_id)
 index CREATE INDEX idx_model_provider_pairings_org_id ON public.model_provider_pairings USING btree (org_id)
 index CREATE INDEX idx_notifications_recipient ON public.notifications USING btree (org_id, recipient_type, recipient_id, space_id)

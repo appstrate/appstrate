@@ -15,7 +15,7 @@ type ProviderPickerRow<T> =
   | { kind: "customEndpoint"; featured: false };
 
 /**
- * One row per SERVICE, a configuration's provider (`config_provider_id` is its own id): an entry
+ * One row per SERVICE, a configuration's provider (`configProviderId` is its own id): an entry
  * that only connects another provider's family (`claude-code` → `anthropic`) is a mode of that
  * row, never a row of its own, since both make the same configuration. Pinned-endpoint services,
  * then one custom-endpoint row (in the "other" group) if any qualifies.
@@ -23,16 +23,16 @@ type ProviderPickerRow<T> =
 export function buildProviderPickerRows<
   T extends {
     providerId: string;
-    config_provider_id: string;
+    configProviderId: string;
     authMode: "api_key" | "oauth2";
     featured: boolean;
     baseUrlOverridable: boolean;
   },
 >(entries: readonly T[]): ProviderPickerRow<T>[] {
   const rows: ProviderPickerRow<T>[] = entries
-    .filter((e) => !e.baseUrlOverridable && e.config_provider_id === e.providerId)
+    .filter((e) => !e.baseUrlOverridable && e.configProviderId === e.providerId)
     .map((entry) => {
-      const family = entries.filter((e) => e.config_provider_id === entry.providerId);
+      const family = entries.filter((e) => e.configProviderId === entry.providerId);
       const modes = (["api_key", "oauth2"] as const).filter((mode) =>
         family.some((e) => e.authMode === mode),
       );

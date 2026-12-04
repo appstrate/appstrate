@@ -352,7 +352,7 @@ export async function createModelConfig(
   input: CreateModelConfigInput,
 ): Promise<string> {
   if (!getModelProvider(input.providerId)) {
-    throw invalidRequest(`Unknown provider_id: ${input.providerId}`, "provider_id");
+    throw invalidRequest(`Unknown providerId: ${input.providerId}`, "providerId");
   }
   const providerId = configProviderOf(input.providerId);
   checkBaseUrl(providerId, input.baseUrl);
@@ -539,9 +539,9 @@ function acceptedProviders(configProviderId: string): ModelConfigInfo["accepts"]
     .filter((def) => connectionFitsConfig(def.providerId, configProviderId))
     .sort((a, b) => Number(a.authMode === "oauth2") - Number(b.authMode === "oauth2"))
     .map((def) => ({
-      provider_id: def.providerId,
-      display_name: def.displayName,
-      auth_mode: def.authMode,
+      providerId: def.providerId,
+      displayName: def.displayName,
+      authMode: def.authMode,
     }));
 }
 
@@ -673,7 +673,7 @@ async function describeConfigs(
   return configs
     .map((config): ModelConfigInfo => ({
       id: config.id,
-      provider_id: config.providerId,
+      providerId: config.providerId,
       provider_name: getModelProvider(config.providerId)?.displayName ?? null,
       label: config.label,
       base_url: config.baseUrl,

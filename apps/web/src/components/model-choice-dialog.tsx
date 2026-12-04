@@ -221,7 +221,7 @@ export function ModelChoiceBody({
   const credentialsQuery = useModelProviderCredentials();
   const registry = registryQuery.data;
   const models = modelsQuery.data;
-  const provider = registry?.find((p) => p.providerId === config.provider_id);
+  const provider = registry?.find((p) => p.providerId === config.providerId);
   // The organization's key decides whether the key field shows: the body waits for the connections.
   const error = registryQuery.error ?? modelsQuery.error ?? credentialsQuery.error;
   const orgKey = connectionsOfConfig(credentialsQuery.data ?? [], config.id).org.find(
