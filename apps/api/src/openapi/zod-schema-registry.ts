@@ -39,7 +39,7 @@ import { createModelConfigSchema, updateModelConfigSchema } from "../routes/mode
 // --- API Key schemas (routes/api-keys.ts) ---
 import { createApiKeySchema } from "../routes/api-keys.ts";
 import { callRemoteToolSchema } from "../routes/credential-proxy.ts";
-import { integrationCallsBodySchema, toolsObservedSchema } from "../routes/internal.ts";
+import { integrationCallsBodySchema, toolsObservedSchema } from "@appstrate/core/sidecar-types";
 
 // --- Organization schemas (routes/organizations.ts) ---
 import {

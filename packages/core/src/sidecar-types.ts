@@ -11,7 +11,8 @@
 
 import { deliverySchema } from "@afps-spec/schema";
 import { z } from "zod";
-import type { IntegrationManifest } from "./integration.ts";
+import { scopeTokenSchema, type IntegrationManifest } from "./integration.ts";
+import { MAX_REQUIRED_SCOPES } from "./www-authenticate.ts";
 
 /**
  * Manifest `auths.{key}.delivery.http` block — the header-render config the
@@ -943,3 +944,111 @@ export interface IntegrationBootReport {
   /** Ordered per-phase breadcrumbs for the run-log boot trail. */
   breadcrumbs: IntegrationBootBreadcrumb[];
 }
+
+/** A credential's revision as a credentials payload carries it (`credential_revision`). */
+export const credentialRevisionSchema = z.string().regex(/^[0-9a-f]{16}$/);
+
+/** Most records one `POST /internal/integration-calls` takes. */
+export const INTEGRATION_CALLS_MAX_PER_BATCH = 100;
+
+/**
+ * Hard bound on a record's text fields. The platform truncates to the columns' own caps: a long
+ * value is stored cut, never a reason to refuse the batch.
+ */
+const MAX_INTEGRATION_CALL_TEXT = 2048;
+
+/** The failure codes after dispatch a sidecar reports as an outcome: the platform proxy's own. */
+export const DISPATCHED_FAILURE_CODES = [
+  "unauthorized_target",
+  "blocked_target",
+  "upstream_unresolvable",
+  "upstream_unreachable",
+  "upstream_timeout",
+] as const;
+
+/**
+ * One upstream call on the wire of `POST /internal/integration-calls` (snake_case). `.strict()`:
+ * the platform refuses a field it does not know, so the sidecar builds its records from this type.
+ */
+export const integrationCallRecordSchema = z
+  .object({
+    // Minted by the sidecar: with the run, the key a retried batch is deduplicated on.
+    call_id: z.uuid(),
+    /** When the upstream call started (RFC 3339). */
+    called_at: z.iso.datetime({ offset: true }),
+    integration_id: z.string().min(1).max(214),
+    /** NULL for an integration that binds no connection (unauthenticated, AFPS §7.2). */
+    connection_id: z.uuid().nullable(),
+    // An HTTP method token (RFC 9110 §9.1).
+    method: z
+      .string()
+      .max(MAX_INTEGRATION_CALL_TEXT)
+      .regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/),
+    // Never a credential value (`{{field}}` in its place). NULL: an operation of a local MCP
+    // server, whose upstream requests the sidecar does not see.
+    host: z
+      .string()
+      .min(1)
+      .max(MAX_INTEGRATION_CALL_TEXT)
+      .regex(/^[^\s\p{Cc}]+$/u)
+      .nullable(),
+    // The upstream's HTTP status, or the sidecar's failure code after dispatch. Any three-digit
+    // status an upstream answers (some answer outside 1xx-5xx, e.g. 999).
+    outcome: z.union([z.string().regex(/^[0-9]{3}$/), z.enum(DISPATCHED_FAILURE_CODES)]),
+    duration_ms: z.int().min(0).max(2_147_483_647),
+    /** Set only on a record that ends the connection's rejection streak. */
+    credential_revision: credentialRevisionSchema.optional(),
+    /** Set only on a 403 `insufficient_scope` through a connection: the scopes the challenge named. */
+    required_scopes: z.array(scopeTokenSchema).min(1).max(MAX_REQUIRED_SCOPES).optional(),
+  })
+  .strict()
+  .refine(
+    (call) =>
+      call.credential_revision === undefined ||
+      (call.connection_id !== null && /^2[0-9]{2}$/.test(call.outcome)),
+    {
+      message: "`credential_revision` ends a streak: only on a 2xx outcome through a connection.",
+      path: ["credential_revision"],
+    },
+  )
+  .refine(
+    (call) =>
+      call.required_scopes === undefined || (call.connection_id !== null && call.outcome === "403"),
+    {
+      message:
+        "`required_scopes` names a step-up demand: only on a 403 outcome through a connection.",
+      path: ["required_scopes"],
+    },
+  );
+export type IntegrationCallRecord = z.infer<typeof integrationCallRecordSchema>;
+
+/** Body of `POST /internal/integration-calls`. */
+export const integrationCallsBodySchema = z
+  .object({
+    calls: z.array(integrationCallRecordSchema).min(1).max(INTEGRATION_CALLS_MAX_PER_BATCH),
+  })
+  .strict();
+
+/** Body of `POST /internal/integration-credentials/:scope/:name/tools-observed`. */
+export const toolsObservedSchema = z
+  .strictObject({
+    /**
+     * The descriptors as the server returned them, each judged on its own: a malformed one is
+     * dropped (the listing counts as truncated) and never refuses the report, which also carries the
+     * run's unavailable tools. The platform fingerprints the rest itself. Absent for a local
+     * integration, whose server's catalog is no listing of a remote one: only `unavailable` counts.
+     */
+    tools: z.array(z.unknown()).max(OBSERVED_TOOLS_MAX_COUNT).optional(),
+    /** Whether the listing was cut short; meaningful only with `tools`. */
+    truncated: z.boolean().optional(),
+    unavailable: z
+      .array(
+        z.strictObject({ name: observedToolNameSchema, reason: z.enum(UNAVAILABLE_TOOL_REASONS) }),
+      )
+      .max(OBSERVED_TOOLS_MAX_COUNT),
+  })
+  .refine((body) => (body.tools === undefined) === (body.truncated === undefined), {
+    message: "`truncated` qualifies `tools`: send both or neither",
+    path: ["truncated"],
+  });
+export type ToolsObservedBody = z.infer<typeof toolsObservedSchema>;

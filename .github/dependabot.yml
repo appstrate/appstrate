@@ -29,9 +29,11 @@ updates:
       # The Pi SDK is a single-maintainer, pinned-exact supply-chain dependency
       # (docs/architecture/SUPPLY_CHAIN.md): every @earendil-works package in one
       # PR of its own, reviewed by a person and never merged with other bumps.
-      # Two pins sit outside any manifest Dependabot reads and are set by hand
-      # in the same PR: `PI_SDK_VERSION` (packages/runner-pi/src/provider-map.ts)
-      # and the optional peers of packages/afps-runtime/package.json.
+      # Three pins sit outside any manifest Dependabot reads and are set by hand
+      # in the same PR: `PI_SDK_VERSION` (packages/runner-pi/src/provider-map.ts),
+      # the optional peers of packages/afps-runtime/package.json, and the
+      # `overrides["@earendil-works/*"]` of the root package.json (some of those
+      # packages are declared in no manifest at all).
       pi-sdk:
         patterns:
           - "@earendil-works/*"
@@ -39,6 +41,12 @@ updates:
         patterns:
           - "better-auth"
           - "@better-auth/*"
+      # The MCP SDK packages move in lockstep: `@modelcontextprotocol/core` is
+      # shared by the others, so a bump that carries one without the rest leaves
+      # two copies of it in the tree. One PR of its own, never in the group below.
+      mcp-sdk:
+        patterns:
+          - "@modelcontextprotocol/*"
       production-dependencies:
         update-types:
           - "minor"
@@ -51,11 +59,13 @@ updates:
         #   bumping core/oauth-provider while leaving @better-auth/cimd behind
         #   (two copies of @better-auth/core broke the OAuth token tests).
         # - the Pi SDK: its own group above, never carried by this one.
+        # - the MCP SDK: its own group above (`@modelcontextprotocol/core` lockstep).
         exclude-patterns:
           - "stripe"
           - "better-auth"
           - "@better-auth/*"
           - "@earendil-works/*"
+          - "@modelcontextprotocol/*"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
