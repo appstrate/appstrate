@@ -75,15 +75,15 @@ async function retractOfferFromSpaces(
 }
 
 /**
- * Leaving the team axis (a narrowing or a withdrawal) keeps every team space as a placement of its
- * own, an offer row's `enabled` kept, as a connection's shares outlive `all_team_spaces`.
+ * Leaving the team axis keeps every team space as a placement of its own, as a connection's shares
+ * outlive `all_team_spaces`. Returns the spaces whose row it inserted or converted.
  */
 async function keepTeamSpaces(
   tx: Tx,
   orgId: string,
   pkg: { id: string; homeSpaceId: string | null },
   actor: string,
-) {
+): Promise<string[]> {
   const teamSpaces = await tx
     .select({ id: spaces.id })
     .from(spaces)
@@ -94,22 +94,20 @@ async function keepTeamSpaces(
         pkg.homeSpaceId === null ? undefined : ne(spaces.id, pkg.homeSpaceId),
       ),
     );
-  await upsertPlacements(
+  const kept = await upsertPlacements(
     tx,
     pkg.id,
     teamSpaces.map((space) => space.id),
     { sharedBy: actor, enabled: true },
   );
+  return kept.map((row) => row.spaceId);
 }
 
 function sameOffer(a: OrgOffer, b: OrgOffer): boolean {
   return a.personalSpaces === b.personalSpaces && a.allTeamSpaces === b.allTeamSpaces;
 }
 
-/**
- * Offer `packageId` with the reach `offer`, idempotently. A narrower reach retracts, except on the
- * team axis ({@link keepTeamSpaces}). A new offer of a homed package needs a published version.
- */
+/** Offer `packageId` with the reach `offer`, idempotently. A narrower reach retracts, except on the team axis. */
 export async function offerPackageToOrg(params: {
   orgId: string;
   packageId: string;
@@ -120,12 +118,13 @@ export async function offerPackageToOrg(params: {
   created: boolean;
   previous: OrgOffer | null;
   disabledScheduleIds: string[];
+  keptSpaceIds: string[];
 }> {
   const { orgId, packageId, offeredBy, offer, authorizeHome } = params;
   return db.transaction(async (tx) => {
     const pkg = await loadOfferablePackage(tx, orgId, packageId, authorizeHome);
     if (pkg.orgOffer !== null && sameOffer(pkg.orgOffer, offer)) {
-      return { created: false, previous: null, disabledScheduleIds: [] };
+      return { created: false, previous: null, disabledScheduleIds: [], keptSpaceIds: [] };
     }
     if (isActiveEverywhereByDefault(pkg)) {
       throw invalidRequest(
@@ -138,13 +137,15 @@ export async function offerPackageToOrg(params: {
         .set(offer)
         .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.packageId, packageId)));
       await lockOrganizationRow(tx, orgId);
-      if (pkg.orgOffer.allTeamSpaces && !offer.allTeamSpaces) {
-        await keepTeamSpaces(tx, orgId, pkg, offeredBy);
-      }
+      const keptSpaceIds =
+        pkg.orgOffer.allTeamSpaces && !offer.allTeamSpaces
+          ? await keepTeamSpaces(tx, orgId, pkg, offeredBy)
+          : [];
       return {
         created: false,
         previous: pkg.orgOffer,
         disabledScheduleIds: await retractOfferFromSpaces(tx, pkg, eq(spaces.orgId, orgId)),
+        keptSpaceIds,
       };
     }
     if (pkg.homeSpaceId !== null) await assertHasPublishedVersion(pkg.id, tx);
@@ -153,7 +154,12 @@ export async function offerPackageToOrg(params: {
       .values({ orgId, packageId, offeredBy, ...offer })
       .onConflictDoNothing()
       .returning({ packageId: orgPackageOffers.packageId });
-    return { created: inserted.length > 0, previous: null, disabledScheduleIds: [] };
+    return {
+      created: inserted.length > 0,
+      previous: null,
+      disabledScheduleIds: [],
+      keptSpaceIds: [],
+    };
   });
 }
 
@@ -196,17 +202,15 @@ export async function offerClosureWarnings(
 }
 
 /**
- * Withdraw the offer. Idempotent (`removed: false` when there was none). In the same transaction,
- * the team spaces are kept ({@link keepTeamSpaces}), the rest lose what stood on the offer.
- *
- * @returns the disabled schedule ids, whose jobs the caller removes once committed.
+ * Withdraw the offer, idempotently. The team spaces are kept, the rest lose what stood on the offer.
+ * The caller removes the disabled schedules' jobs once committed.
  */
 export async function withdrawOrgOffer(params: {
   orgId: string;
   packageId: string;
   withdrawnBy: string;
   authorizeHome: PlacementAuthority["authorizeHome"];
-}): Promise<{ removed: boolean; disabledScheduleIds: string[] }> {
+}): Promise<{ removed: boolean; disabledScheduleIds: string[]; keptSpaceIds: string[] }> {
   const { orgId, packageId, withdrawnBy, authorizeHome } = params;
   return db.transaction(async (tx) => {
     const pkg = await loadOfferablePackage(tx, orgId, packageId, authorizeHome);
@@ -214,15 +218,18 @@ export async function withdrawOrgOffer(params: {
       .delete(orgPackageOffers)
       .where(and(eq(orgPackageOffers.orgId, orgId), eq(orgPackageOffers.packageId, packageId)))
       .returning({ packageId: orgPackageOffers.packageId });
-    if (removed.length === 0) return { removed: false, disabledScheduleIds: [] };
+    if (removed.length === 0) return { removed: false, disabledScheduleIds: [], keptSpaceIds: [] };
     if (isActiveEverywhereByDefault(pkg)) {
-      return { removed: true, disabledScheduleIds: [] };
+      return { removed: true, disabledScheduleIds: [], keptSpaceIds: [] };
     }
     await lockOrganizationRow(tx, orgId);
-    if (pkg.orgOffer?.allTeamSpaces) await keepTeamSpaces(tx, orgId, pkg, withdrawnBy);
+    const keptSpaceIds = pkg.orgOffer?.allTeamSpaces
+      ? await keepTeamSpaces(tx, orgId, pkg, withdrawnBy)
+      : [];
     return {
       removed: true,
       disabledScheduleIds: await retractOfferFromSpaces(tx, pkg, eq(spaces.orgId, orgId)),
+      keptSpaceIds,
     };
   });
 }

@@ -2203,7 +2203,7 @@ export function createPackagesRouter() {
     const { pkg, authorizeHome } = await assertPackageOfferAccess(c, packageId);
     const body = await readJsonBody(c, packageOrgOfferSchema);
     const offer = { personalSpaces: body.personal_spaces, allTeamSpaces: body.all_team_spaces };
-    const { created, previous, disabledScheduleIds } = await offerPackageToOrg({
+    const { created, previous, disabledScheduleIds, keptSpaceIds } = await offerPackageToOrg({
       orgId,
       packageId,
       offeredBy: c.get("user").id,
@@ -2228,6 +2228,7 @@ export function createPackagesRouter() {
           orgId,
           ...offer,
           ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
+          keptSpaceIds,
         },
       });
     }
@@ -2246,7 +2247,7 @@ export function createPackagesRouter() {
     const packageId = getItemId(c);
     const orgId = c.get("orgId");
     const { authorizeHome } = await assertPackageOfferAccess(c, packageId);
-    const { removed, disabledScheduleIds } = await withdrawOrgOffer({
+    const { removed, disabledScheduleIds, keptSpaceIds } = await withdrawOrgOffer({
       orgId,
       packageId,
       withdrawnBy: c.get("user").id,
@@ -2261,6 +2262,7 @@ export function createPackagesRouter() {
         after: {
           orgId,
           ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
+          keptSpaceIds,
         },
       });
     }
