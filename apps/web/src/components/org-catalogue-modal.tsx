@@ -43,7 +43,7 @@ import {
 } from "../lib/catalogue-link";
 import { searchOf } from "../lib/url-search";
 import { useOrg } from "../hooks/use-org";
-import { useSpaces } from "../hooks/use-spaces";
+import { usePackageOwnerOf, useSpaces } from "../hooks/use-spaces";
 import { fetchAgentActivationDetail, fetchPackageIndex, useAgents } from "../hooks/use-packages";
 import { packageKeys } from "../lib/query-keys";
 import { missingIntegrations, type MissingDependency } from "../lib/activation-closure";
@@ -436,11 +436,12 @@ export function OrgCatalogueModal({
       }),
     onToggleAll: () => setSelected(allSelected ? new Set() : new Set(activatable)),
   });
-  const originColumn = useCatalogueOriginColumn(orgName, (item) => {
-    const home = placementById.get(item.id)?.homeSpaceId;
-    // `null` when the caller does not reach the home: the server withholds the id (RBAC spec §6.9).
-    return home ? spaceNameOf(home) : null;
-  });
+  const ownerOf = usePackageOwnerOf();
+  // `null` when the caller does not reach the home: the server withholds the id (RBAC spec §6.9).
+  const originColumn = useCatalogueOriginColumn(
+    orgName,
+    (item) => ownerOf(placementById.get(item.id)?.homeSpaceId) ?? null,
+  );
   // Every control that changes where a package runs lands here; the mutation reports success and failure.
   const setActive = (item: CardItem, targetSpaceId: string, next: boolean) =>
     activate.mutate({ spaceId: targetSpaceId, packageId: item.id, active: next });

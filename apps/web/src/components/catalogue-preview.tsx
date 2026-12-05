@@ -42,6 +42,8 @@ import { detailSpace, type CataloguePlacement } from "../lib/catalogue-placement
 import { CATALOGUE_TYPE_LABEL_KEY } from "../lib/catalogue-link";
 import { pinnedVersionState } from "../lib/catalogue-sheet";
 import { formatDateField } from "../lib/format-date";
+import { packageOwnerName } from "../lib/package-owner";
+import { useSpaces } from "../hooks/use-spaces";
 import { packageKeys } from "../lib/query-keys";
 import { SettingsGroup } from "./settings/setting-row";
 import { OrgOfferRow } from "./org-offer-row";
@@ -150,6 +152,7 @@ export function CataloguePreview({
   const { currentOrg } = useOrg();
   const orgId = useCurrentOrgId();
   const currentSpaceId = useHereSpaceId();
+  const { data: listedSpaces } = useSpaces();
   const from = detailSpace(placement, spaces, currentSpaceId);
   const {
     data: detail,
@@ -178,7 +181,8 @@ export function CataloguePreview({
   const agent = type === "agent" ? (detail as AgentDetail | undefined) : undefined;
   const other = type !== "agent" ? (detail as OrgPackageItemDetail | undefined) : undefined;
 
-  const home = spaces.find((space) => space.id === placement.homeSpaceId);
+  // The listing, not the library's spaces: naming the owner needs to know a personal space.
+  const home = listedSpaces?.find((space) => space.id === placement.homeSpaceId);
   const integrationName = (id: string) => integrations.find((row) => row.id === id)?.name || id;
   const activeNames = spaces
     .filter((space) => placement.activeIn.includes(space.id))
@@ -275,7 +279,7 @@ export function CataloguePreview({
               label={t("catalogue.homeSpace")}
               hint={t("catalogue.sheet.homeHint")}
             >
-              {home.name}
+              {packageOwnerName(home, t)}
             </PropertyRow>
           )}
           {updatedAt && (

@@ -86,7 +86,7 @@ describe("availabilityLabel", () => {
       const { key, params } = availabilityLabel({ ...base, via: "home", state: "active" }, type);
       return t(key, params);
     };
-    expect(label("agent")).toBe("Activé · espace d’origine");
-    expect(label("integration")).toBe("Activée · espace d’origine");
+    expect(label("agent")).toBe("Activé · chez son propriétaire");
+    expect(label("integration")).toBe("Activée · chez son propriétaire");
   });
 });

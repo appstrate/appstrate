@@ -131,7 +131,7 @@ describe("package overview", () => {
     it("says how the working space got the skill, in the masculine", () => {
       const html = render();
       expect(html).toContain(t("packages.availability.title"));
-      expect(html).toContain("Non activé · espace d’origine");
+      expect(html).toContain("Non activé · chez son propriétaire");
     });
     it("is hidden in « Tous les espaces », which has no working-space answer", () => {
       expect(render({}, { overview: true })).not.toContain(t("packages.availability.title"));

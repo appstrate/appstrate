@@ -66,32 +66,29 @@ export function useCatalogueSelectColumn({
 }
 
 /**
- * The one origin column of every package table: the provider, with the home space
- * (which governs the draft) under it. A column each would cost a whole track. A
- * system package has no home space.
+ * The one origin column of every package table: the provider, with the package's owner
+ * (« Appartient à l'équipe Studio », its home space, which governs the draft) under it. A column
+ * each would cost a whole track. A system package has no owner.
  */
 export function useCatalogueOriginColumn<
   T extends { source?: string | null; autoInstalled?: boolean } = CardItem,
->(orgName: string, homeNameOf?: (item: T) => string | null): DataColumn<T> {
+>(orgName: string, ownerOf?: (item: T) => string | null): DataColumn<T> {
   const { t } = useTranslation(["settings", "agents"]);
   return {
     id: "origin",
     header: t("catalogue.origin"),
     width: 128,
     cell: (item) => {
-      const home = item.source === "system" ? null : homeNameOf?.(item);
+      const owner = item.source === "system" ? null : ownerOf?.(item);
       return (
         // `items-start` sizes each child to its content, so a long name would never meet
         // the track's edge and `truncate` would not engage: cap them at the column.
         <span className="flex min-w-0 flex-col items-start [&>*]:max-w-full">
           <CellText>{item.source === "system" ? t("catalogue.sourceSystem") : orgName}</CellText>
           {item.autoInstalled && <MetaBadge label={t("agents:list.badgeAutoInstalled")} />}
-          {home && (
-            <span
-              className="text-muted-foreground/70 truncate text-[0.68rem]"
-              title={t("packages.homeSpace", { space: home })}
-            >
-              {home}
+          {owner && (
+            <span className="text-muted-foreground/70 truncate text-[0.68rem]" title={owner}>
+              {owner}
             </span>
           )}
         </span>

@@ -60,6 +60,7 @@ import {
 import { initialAudience, offerChangeNarrows, type OfferChoice } from "../../lib/org-offer-change";
 import type { OfferWarning } from "../../lib/org-offer-closure";
 import { AudienceHomeNote } from "./audience-home-note";
+import { homeOwnerKind } from "../../lib/package-owner";
 import { AudienceOptions } from "./audience-options";
 import { AudienceSpaceList } from "./audience-space-list";
 
@@ -102,6 +103,7 @@ export function PackageAudienceDialog({
   const loaded = libraryRow(library.data, item.id);
   const publish = useCreateVersion(loaded?.type ?? "agent", item.id);
   const home = useSpaceGrant(loaded?.home_space_id);
+  const homeListed = listing.data?.find((space) => space.id === loaded?.home_space_id);
   // An agent names, under each space it will run in, the integrations still off there.
   const from = loaded
     ? detailSpace(cataloguePlacement(loaded, hereSpaceId), library.data?.spaces ?? [], hereSpaceId)
@@ -340,9 +342,9 @@ export function PackageAudienceDialog({
                 </AlertDescription>
               </Alert>
             )}
-            {row.home_shareable && home && (
+            {row.home_shareable && homeListed && (
               <AudienceHomeNote
-                personal={home.personal}
+                owner={homeOwnerKind(homeListed)}
                 onMoveHome={onMoveHome}
                 onManageMembers={manageMembers}
               />

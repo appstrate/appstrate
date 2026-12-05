@@ -3,24 +3,25 @@
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
+import type { HomeOwnerKind } from "../../lib/package-owner";
 
 /**
- * Where co-editing happens, under the spaces of « Qui peut utiliser »: membership of the HOME
- * space. A personal home takes no other member (`personal_space_has_no_members`), so the gesture
- * there is to move the PACKAGE (`PUT …/home`).
+ * Who may edit, under the spaces of « Qui peut utiliser »: the owner's members allowed to edit
+ * packages. A personal home takes no other member (`personal_space_has_no_members`), so the
+ * gesture there is to transfer the PACKAGE (`PUT …/home`).
  */
 export function AudienceHomeNote({
-  personal,
+  owner,
   onMoveHome,
   onManageMembers,
 }: {
-  personal: boolean;
+  owner: HomeOwnerKind;
   onMoveHome?: () => void;
   /** Stands in the home space; absent when the caller cannot enter it. */
   onManageMembers?: () => void;
 }) {
   const { t } = useTranslation("settings");
-  if (personal) {
+  if (owner === "personal") {
     return (
       <div className="flex flex-col items-start gap-2 border-t pt-3" data-testid="home-personal">
         <p className="text-muted-foreground text-xs">{t("packages.homePersonal")}</p>
@@ -34,7 +35,9 @@ export function AudienceHomeNote({
   }
   return (
     <div className="flex flex-col items-start gap-1 border-t pt-3" data-testid="home-team">
-      <p className="text-muted-foreground text-xs">{t("packages.homeTeam")}</p>
+      <p className="text-muted-foreground text-xs">
+        {t(owner === "organization" ? "packages.homeOrg" : "packages.homeTeam")}
+      </p>
       {onManageMembers && (
         <Link
           to="/workspace-settings/members"

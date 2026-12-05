@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo } from "react";
 import { useOrg } from "./use-org.ts";
-import { useSpaceLabelOf, useSpaces } from "./use-spaces.ts";
+import { useSpaces } from "./use-spaces.ts";
 import type { SpaceGrant } from "../lib/package-permissions.ts";
 import { useCurrentSpaceId } from "./use-current-space.ts";
 import { grantsInRowSpace, isSpaceEnterable } from "../lib/space-lists.ts";
@@ -30,14 +30,6 @@ export function roleI18nKey(role: OrgRole): string {
  */
 export function useCanPreviewRole(): boolean {
   return hasFullOrgAccess(usePermissions().orgRole);
-}
-
-/**
- * Display name of a package's home space, or `null`. `home_space_id` is already `null` when the
- * caller does not reach the home (RBAC spec §6.9); write access is `home_writable` on the package read.
- */
-export function useHomeSpaceName(homeSpaceId: string | null | undefined): string | null {
-  return useSpaceLabelOf()(homeSpaceId) ?? null;
 }
 
 /**
