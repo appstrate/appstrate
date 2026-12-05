@@ -14,7 +14,7 @@ installFakeStorage({
   __APP_CONFIG__: { features: {}, trustedOrigins: [] },
 });
 
-const { homeNameBesideTiles, previousHomeSchedules, writableDestinations } =
+const { homeOwnerBesideTiles, previousHomeSchedules, writableDestinations } =
   await import("../package-home.ts");
 
 type Space = { id: string; name: string; permissions: string[] };
@@ -69,17 +69,19 @@ describe("writableDestinations", () => {
   });
 });
 
-describe("homeNameBesideTiles", () => {
-  const home = { homeSpaceId: "spc_b", homeSpaceName: "Studio" };
+describe("homeOwnerBesideTiles", () => {
+  const home = { homeSpaceId: "spc_b", homeOwner: "Appartient à l'équipe Studio" };
 
-  it("says the home only where no tile names it", () => {
-    expect(homeNameBesideTiles({ ...home, spaceIds: ["spc_b", "spc_a"] })).toBeNull();
-    expect(homeNameBesideTiles({ ...home, spaceIds: ["spc_a"] })).toBe("Studio");
-    expect(homeNameBesideTiles({ ...home, spaceIds: [] })).toBe("Studio");
+  it("says the owner only where no tile names the home", () => {
+    expect(homeOwnerBesideTiles({ ...home, spaceIds: ["spc_b", "spc_a"] })).toBeNull();
+    expect(homeOwnerBesideTiles({ ...home, spaceIds: ["spc_a"] })).toBe(
+      "Appartient à l'équipe Studio",
+    );
+    expect(homeOwnerBesideTiles({ ...home, spaceIds: [] })).toBe("Appartient à l'équipe Studio");
   });
 
   it("says nothing while the tiles are read, so the line does not jump", () => {
-    expect(homeNameBesideTiles({ ...home, spaceIds: undefined })).toBeNull();
+    expect(homeOwnerBesideTiles({ ...home, spaceIds: undefined })).toBeNull();
   });
 });
 

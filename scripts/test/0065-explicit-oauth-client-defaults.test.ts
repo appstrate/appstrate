@@ -5,7 +5,12 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { db, toRows } from "@appstrate/db/client";
-import { integrationOauthClients, spacePackages } from "@appstrate/db/schema";
+import {
+  integrationOauthClients,
+  organizationMembers,
+  spacePackages,
+  user as userTable,
+} from "@appstrate/db/schema";
 import {
   PENDING,
   runExplicitOAuthClientDefaults,
@@ -226,22 +231,15 @@ describe("0065 — OAuth client defaults become explicit", () => {
     expect((await choices()).get(`${A}|chosen`)).toBe(second);
   });
 
-  it("an offer places it without a row: the created row follows the offer's mode", async () => {
-    await seedOrgOffer(ctx.orgId, INTEGRATION, "on_by_default");
+  it("an offer places it without a row: the created row is on and offer-only", async () => {
+    await seedOrgOffer(ctx.orgId, INTEGRATION, { personalSpaces: "all", allTeamSpaces: true });
     await run(true);
     expect(await placementOf(spaceC)).toMatchObject({ enabled: true, placedByOffer: true });
     expect((await choices()).get(`${spaceC}|solo`)).toBe(ids.unplaced!);
   });
 
-  it("an `available` offer places it without a row: the created row is off and offer-only", async () => {
-    await seedOrgOffer(ctx.orgId, INTEGRATION, "available");
-    await run(true);
-    expect(await placementOf(spaceC)).toMatchObject({ enabled: false, placedByOffer: true });
-    expect((await choices()).get(`${spaceC}|solo`)).toBe(ids.unplaced!);
-  });
-
   it("two auths of one integration in one space land on a single created row", async () => {
-    await seedOrgOffer(ctx.orgId, INTEGRATION, "available");
+    await seedOrgOffer(ctx.orgId, INTEGRATION, { personalSpaces: "all", allTeamSpaces: true });
     const second = await seed({ spaceId: spaceC, authKey: "second", isDefault: true });
     const result = await run(true);
     // A (home) and C (offer): one row each.
@@ -257,12 +255,89 @@ describe("0065 — OAuth client defaults become explicit", () => {
     const client = await seed({ spaceId: personal, authKey: "solo", isDefault: true });
     const before = await run(false);
     expect(before.unplacedSpaceChoices.map((c) => c.spaceId)).toContain(personal);
-    await seedOrgOffer(ctx.orgId, INTEGRATION, "available");
+    await seedOrgOffer(ctx.orgId, INTEGRATION, { personalSpaces: "all", allTeamSpaces: true });
     await run(true);
     expect(await placementOf(personal)).toMatchObject({
-      enabled: false,
+      enabled: true,
       placedByOffer: true,
       oauthClientDefaults: { solo: client },
+    });
+  });
+
+  it("an offer to every team space alone reaches team spaces, never a personal one", async () => {
+    await seedOrgOffer(ctx.orgId, INTEGRATION, { personalSpaces: "none", allTeamSpaces: true });
+    const personal = (
+      await seedSpace({
+        orgId: ctx.orgId,
+        name: "O",
+        ownerUserId: ctx.user.id,
+        visibility: "private",
+      })
+    ).id;
+    const personalClient = await seed({ spaceId: personal, authKey: "solo", isDefault: true });
+    const result = await run(true);
+    expect(await placementOf(spaceC)).toMatchObject({
+      enabled: true,
+      placedByOffer: true,
+      oauthClientDefaults: { solo: ids.unplaced! },
+    });
+    expect(await placementOf(personal)).toBeUndefined();
+    expect(result.unplacedSpaceChoices).toContainEqual({
+      integrationId: INTEGRATION,
+      authKey: "solo",
+      clientId: personalClient,
+      spaceId: personal,
+    });
+  });
+
+  it("an offer to admins' personal spaces reaches only those, not a member's nor a team space", async () => {
+    await seedOrgOffer(ctx.orgId, INTEGRATION, { personalSpaces: "admins", allTeamSpaces: false });
+    // A plain member's personal space: not reached.
+    const member = crypto.randomUUID();
+    await db.insert(userTable).values({
+      id: member,
+      name: "Member",
+      email: `member-${member}@test.com`,
+      emailVerified: false,
+      realm: "platform",
+    });
+    await db
+      .insert(organizationMembers)
+      .values({ orgId: ctx.orgId, userId: member, role: "member" });
+    const memberPersonal = (
+      await seedSpace({ orgId: ctx.orgId, name: "M", ownerUserId: member, visibility: "private" })
+    ).id;
+    const memberClient = await seed({ spaceId: memberPersonal, authKey: "solo", isDefault: true });
+    // The owner's personal space: reached, so placed and active without a row.
+    const ownerPersonal = (
+      await seedSpace({
+        orgId: ctx.orgId,
+        name: "O",
+        ownerUserId: ctx.user.id,
+        visibility: "private",
+      })
+    ).id;
+    const ownerClient = await seed({ spaceId: ownerPersonal, authKey: "solo", isDefault: true });
+
+    const result = await run(true);
+    // Team space C and the member's personal space: no row, no choice, reported.
+    expect(await placementOf(spaceC)).toBeUndefined();
+    expect(await placementOf(memberPersonal)).toBeUndefined();
+    expect(result.unplacedSpaceChoices).toEqual(
+      expect.arrayContaining([
+        { integrationId: INTEGRATION, authKey: "solo", clientId: ids.unplaced!, spaceId: spaceC },
+        {
+          integrationId: INTEGRATION,
+          authKey: "solo",
+          clientId: memberClient,
+          spaceId: memberPersonal,
+        },
+      ]),
+    );
+    expect(await placementOf(ownerPersonal)).toMatchObject({
+      enabled: true,
+      placedByOffer: true,
+      oauthClientDefaults: { solo: ownerClient },
     });
   });
 

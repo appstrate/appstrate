@@ -11,13 +11,13 @@ Packages (agents, skills, integrations) belong to the **organization**, but they
 | **Share**      | Which other team spaces may use it?                                                     | `<type>:share` in the home space                                                                |
 | **Activation** | Does this space run it right now?                                                       | The recipient space, with `agents:configure` (agents), `skills:write` or `integrations:install` |
 
-Sharing is the audience of a team space; the organization offer (below) is the audience of the whole organization. A share lands switched on only where the sharer holds the activation permission in the target, and switched off otherwise. A space keeps the decision to run a package its members did not switch on themselves.
+Sharing places a package in chosen team spaces; the organization offer (below) reaches personal spaces (none, the organization's owners and admins, or everyone) and every team space, current and future. A share lands switched on only where the sharer holds the activation permission in the target, and switched off otherwise. A space keeps the decision to run a package its members did not switch on themselves.
 
-A **personal space** takes only what its owner creates, what the organization offers (in either mode) and what the platform activates by default. Anything else is refused with `409 personal_space_takes_offers_only`. Switching a package off is always allowed.
+A **personal space** takes only what its owner creates, what the organization offers to it and what the platform activates by default. Anything else is refused with `409 personal_space_takes_offers_only`. Switching a package off is always allowed.
 
 ## Home
 
-The space where you create a package becomes its **home**. Every organization package has one, and a package that belongs to no team lives in the default space.
+The space where you create a package becomes its **home**. Every organization package has one, and a package that belongs to no team lives in the default space. The dashboard words it as ownership: « Appartient à l'organisation » (default space), « Appartient à l'équipe X » or « Vous appartient », and « Changer de propriétaire… » moves it. The API fields stay `home_*`.
 
 - Only people who can write in the home space edit its draft, publish or restore versions, or delete it. Being in another space that uses it grants nothing.
 - Outside its home, a package runs its **latest published version**. The draft runs only for people who can write it.
@@ -53,12 +53,16 @@ curl -X POST https://your-instance/api/packages/@acme/support-triage/shares \
 
 ## Offer to the organization
 
-An organization owner or admin can offer a package to the organization from its catalog entry, in one of two modes: `PUT /api/packages/{scope}/{name}/org-offer` with the required body `{ "org_offer": "available" | "on_by_default" }`.
+An organization owner or admin can offer a package to the organization from « Qui peut utiliser », opened from its catalog entry or its own page. The dialog has two parts, which are the two fields of `PUT /api/packages/{scope}/{name}/org-offer` with the required body `{ "personal_spaces": "none" | "admins" | "all", "all_team_spaces": true | false }`. An offer places and activates the package in every space it reaches that holds no row of its own.
 
-- **`available`**: the package is placed in every space of the organization, personal ones included, and stays off until a space switches it on. It costs nothing until then.
-- **`on_by_default`**: the package is active in every space without a row of its own. A space can switch it off locally.
+- **« Dans les espaces personnels »** (`personal_spaces`): « Personne » (`none`), « Les administrateurs » (`admins`: the personal space of each organization owner and admin, so they can try a package before offering it to everyone) or « Tous les membres » (`all`).
+- **« Dans les espaces d'équipe »** (`all_team_spaces`): « Tous les espaces d'équipe » (`true`) places the package in every team space, current and future. Otherwise you choose team spaces one by one, which are [shares](#sharing), not part of the offer. Unticking « Tous les espaces d'équipe » keeps the team spaces it reached as chosen ones.
 
-`DELETE` on the same path withdraws the offer. The `PUT` response carries `org_offer` (`"available"`, `"on_by_default"` or `null`) and `warnings`. Offering an agent does not offer what it needs: `warnings` holds one `integration_not_offered` item per declared integration that is neither offered nor active by default, and the dashboard proposes to offer them too. An organization package requires a published version and sharing permission in its home space.
+A space can switch an offered package off locally. An offer that reaches nothing (`none` and `false`) is a `400`: withdraw it instead. With no offer, the package is active only in the team spaces it is shared with, and in no personal space other than its author's. The body is strict: a missing field, an unknown one or the retired `available` is a `400`.
+
+Narrowing either axis (« Tous les membres » to « Les administrateurs » or « Personne », or « Tous les espaces d'équipe » switched off), or withdrawing the offer, takes the package away from the spaces it no longer reaches, and disables its schedules there. Team spaces chosen one by one keep it. So does demoting an owner or admin, or one leaving the organization, while the package is offered to the administrators: it leaves their personal space.
+
+`DELETE` on the same path withdraws the offer. The `PUT` response carries `org_offer` (`{ "personal_spaces", "all_team_spaces" }` or `null`) and `warnings`, and so do the library entries and the availability. Offering an agent does not offer what it needs: `warnings` holds one `integration_not_offered` item per declared integration whose offer does not reach every space the agent's reaches, and that is not active by default, and the dashboard proposes to offer them too. An organization package requires a published version and sharing permission in its home space.
 
 Offering an integration lets each member use their own eligible connection. Giving colleagues access to an account takes a separate action on that connection. A member who already owns an organization-scoped connection can use it in their personal space as soon as the integration is active there.
 

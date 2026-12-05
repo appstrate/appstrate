@@ -284,8 +284,9 @@ describe("GET /api/model-configs", () => {
       orgId: null,
       source: "system",
     });
-    await seedOrgOffer(owner.orgId, offered.id, "available"); // never switched on
-    await seedOrgOffer(owner.orgId, onByDefault.id, "on_by_default");
+    // Offered to the admins only: it reaches their personal spaces, not this team space.
+    await seedOrgOffer(owner.orgId, offered.id, { personalSpaces: "admins", allTeamSpaces: false });
+    await seedOrgOffer(owner.orgId, onByDefault.id, { personalSpaces: "all", allTeamSpaces: true });
     const unplaced = await seedPackage({ orgId: owner.orgId, id: "@configs/unplaced" });
     for (const pkg of [offered, onByDefault, system, unplaced])
       await schedule(owner.orgId, owner.defaultSpaceId, pkg.id, owner.user.id);

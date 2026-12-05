@@ -4,9 +4,9 @@
  * One package, read inside the catalogue rather than on its own page (which would drop
  * the panel and claim the current space for a package that may not be in it).
  *
- * Answers what it is, where it is and what the reader may do there (graded by their
- * rights, `lib/catalogue-sheet.ts`), and what it needs. Skills are named, never linked:
- * one not shared to the reader's space would 404.
+ * Answers what it is, where it runs and what it needs; who can use it and the spaces it
+ * runs in are changed in « Qui peut utiliser » (`OrgOfferRow`). Skills are named, never
+ * linked: one not shared to the reader's space would 404.
  */
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import type { ReactNode } from "react";
@@ -29,15 +29,6 @@ import type { AgentDetail, OrgPackageItemDetail } from "@appstrate/shared-types"
 import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { Switch } from "@appstrate/ui/components/switch";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@appstrate/ui/components/table";
 import type { PackageType } from "@appstrate/core/validation";
 import type { LibraryPackageItem, LibrarySpace } from "../hooks/use-library";
 import { ApiError } from "../api/errors";
@@ -45,19 +36,14 @@ import { fetchPackageDetail, useVersionInfo } from "../hooks/use-packages";
 import { TextSkeleton } from "./loading-skeletons";
 import { useCurrentOrgId, useOrg } from "../hooks/use-org";
 import { useHereSpaceId } from "../hooks/use-overview-mode";
-import { missingIntegrations } from "../lib/activation-closure";
 import type { IntegrationSource } from "../lib/integration-collection";
 import { IntegrationSourceLabel } from "./integration-source-label";
 import { detailSpace, type CataloguePlacement } from "../lib/catalogue-placement";
-import { ACTIVATION_REFUSAL_KEY, type ActivationGate } from "../lib/catalogue-gates";
 import { CATALOGUE_TYPE_LABEL_KEY } from "../lib/catalogue-link";
-import {
-  pinnedVersionState,
-  sheetSpaceMode,
-  sheetSpaceRows,
-  type SheetSpaceRow,
-} from "../lib/catalogue-sheet";
+import { pinnedVersionState } from "../lib/catalogue-sheet";
 import { formatDateField } from "../lib/format-date";
+import { packageOwnerName } from "../lib/package-owner";
+import { useSpaces } from "../hooks/use-spaces";
 import { packageKeys } from "../lib/query-keys";
 import { SettingsGroup } from "./settings/setting-row";
 import { OrgOfferRow } from "./org-offer-row";
@@ -127,7 +113,6 @@ export function CataloguePreview({
   type,
   spaces,
   placement,
-  gateOf,
   integrations,
   agents,
   source,
@@ -135,17 +120,14 @@ export function CataloguePreview({
   icon,
   pinnedVersion,
   onUnpin,
-  busy,
-  onSetActive,
+  beforeActivate,
 }: {
   item: LibraryPackageItem;
   type: PackageType;
   spaces: LibrarySpace[];
   /** The row's placement, as the catalogue's own table reads it. */
   placement: CataloguePlacement;
-  /** The reader's verdict for switching it on (`next: true`) or off in a space. */
-  gateOf: (spaceId: string, next: boolean) => ActivationGate;
-  /** The library's integrations: what an agent's switch-on would still need. */
+  /** The library's integrations, named in an agent's dependencies. */
   integrations: LibraryPackageItem[];
   /** The library's agents: which dependents of this package the reader may be told about. */
   agents: LibraryPackageItem[];
@@ -163,14 +145,14 @@ export function CataloguePreview({
   pinnedVersion?: string;
   /** Reads the package as the reader would see it again (drops the pinned version). */
   onUnpin?: () => void;
-  busy: boolean;
-  /** Goes through the catalogue's own activation, which asks about integrations first. */
-  onSetActive: (spaceId: string, next: boolean) => void;
+  /** The catalogue's question before an agent is switched on in a space (missing integrations). */
+  beforeActivate?: (spaceId: string) => Promise<boolean>;
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
   const { currentOrg } = useOrg();
   const orgId = useCurrentOrgId();
   const currentSpaceId = useHereSpaceId();
+  const { data: listedSpaces } = useSpaces();
   const from = detailSpace(placement, spaces, currentSpaceId);
   const {
     data: detail,
@@ -199,17 +181,12 @@ export function CataloguePreview({
   const agent = type === "agent" ? (detail as AgentDetail | undefined) : undefined;
   const other = type !== "agent" ? (detail as OrgPackageItemDetail | undefined) : undefined;
 
-  const rows = sheetSpaceRows(placement, spaces, gateOf, currentSpaceId);
-  const mode = sheetSpaceMode(rows);
-  const home = spaces.find((space) => space.id === placement.homeSpaceId);
+  // The listing, not the library's spaces: naming the owner needs to know a personal space.
+  const home = listedSpaces?.find((space) => space.id === placement.homeSpaceId);
   const integrationName = (id: string) => integrations.find((row) => row.id === id)?.name || id;
-  /** What this space would still have to switch on for the agent to start. */
-  const missingIn = (spaceId: string): string[] =>
-    agent
-      ? missingIntegrations(agent.dependencies.integrations, integrations, spaceId, () => true).map(
-          (entry) => entry.name,
-        )
-      : [];
+  const activeNames = spaces
+    .filter((space) => placement.activeIn.includes(space.id))
+    .map((space) => space.name);
 
   const provenance =
     item.source === "system"
@@ -221,54 +198,6 @@ export function CataloguePreview({
   // A version carries its own description; the row's is the current one's.
   const description = (pinnedVersion ? detail?.description : undefined) || item.description;
 
-  // Active with no row of its own: the organization's offer runs it here.
-  const fromOrganization = item.placements.filter((entry) => entry.via === "organization");
-  const viaOrganization = new Set(fromOrganization.map((entry) => entry.space_id));
-  // Placed by an `available` offer and not yet switched on here.
-  const availableFromOrganization = new Set(
-    fromOrganization.filter((entry) => entry.state === "none").map((entry) => entry.space_id),
-  );
-  const stateLabel = (row: SheetSpaceRow) => {
-    const base =
-      row.state === "active"
-        ? viaOrganization.has(row.id)
-          ? t("catalogue.sheet.viaOrganization")
-          : t("catalogue.filter.active")
-        : availableFromOrganization.has(row.id)
-          ? t("catalogue.sheet.availableOrganization")
-          : row.state === "inactive"
-            ? [
-                t("catalogue.filter.inactive"),
-                row.sharedBy && t("catalogue.sheet.sharedBy", { name: row.sharedBy }),
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            : row.refusal === "notOffered"
-              ? t("catalogue.sheet.notOffered")
-              : t("catalogue.sheet.absent");
-    return row.home ? t("catalogue.sheet.atHome", { state: base }) : base;
-  };
-  const switchFor = (row: SheetSpaceRow) => (
-    <Switch
-      checked={row.state === "active"}
-      disabled={busy || !row.mayToggle}
-      aria-label={t("catalogue.spaceSwitch", { package: item.name || item.id, space: row.name })}
-      title={
-        row.refusal
-          ? t(ACTIVATION_REFUSAL_KEY[row.refusal], { ns: "common" })
-          : row.shared
-            ? t("catalogue.sheet.offerCredentials")
-            : undefined
-      }
-      onCheckedChange={(next) => onSetActive(row.id, next === true)}
-    />
-  );
-  const missingText = (spaceId: string) => {
-    const names = missingIn(spaceId);
-    return names.length > 0 ? t("catalogue.sheet.missing", { names: names.join(", ") }) : null;
-  };
-
-  const missingAnywhere = rows.some((row) => missingIn(row.id).length > 0);
   // Narrowed to the reader's OWN library: `getOrgItem` counts dependents org-wide
   // (`findDependentPackages`), which would name agents homed in spaces they cannot enter.
   const usedBy = (other?.agents ?? []).filter((entry) => agents.some((row) => row.id === entry.id));
@@ -350,7 +279,7 @@ export function CataloguePreview({
               label={t("catalogue.homeSpace")}
               hint={t("catalogue.sheet.homeHint")}
             >
-              {home.name}
+              {packageOwnerName(home, t)}
             </PropertyRow>
           )}
           {updatedAt && (
@@ -415,72 +344,12 @@ export function CataloguePreview({
       <ManifestOverview manifest={(agent ?? other)?.manifest} />
 
       <SettingsGroup title={t("orgSettings.inviteSpacesLabel")} className="mt-8 mb-0">
-        <OrgOfferRow item={item} className="mb-3" />
-        {mode === "readonly" && (
-          <p className="text-sm">
-            {placement.activeIn.length > 0
-              ? t("catalogue.sheet.activeIn", {
-                  spaces: rows
-                    .filter((row) => row.state === "active")
-                    .map((row) => row.name)
-                    .join(", "),
-                })
-              : t("catalogue.activeNowhere")}
-          </p>
-        )}
-        {mode === "single" && rows[0] && (
-          <div className="border-border flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm">
-            <div className="min-w-0">
-              <p>
-                <span className="font-medium">{rows[0].name}</span>
-                <span className="text-muted-foreground"> · {stateLabel(rows[0])}</span>
-              </p>
-              {missingText(rows[0].id) && (
-                <p className="text-muted-foreground mt-0.5 text-xs">{missingText(rows[0].id)}</p>
-              )}
-            </div>
-            {switchFor(rows[0])}
-          </div>
-        )}
-        {mode === "table" && (
-          <div className="overflow-hidden rounded-lg border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("source.space")}</TableHead>
-                  <TableHead>{t("providers.col.state")}</TableHead>
-                  {missingAnywhere && <TableHead>{t("catalogue.sheet.missingColumn")}</TableHead>}
-                  <TableHead className="w-px text-right whitespace-nowrap">
-                    {t("catalogue.filter.active")}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((row) => (
-                  <TableRow key={row.id}>
-                    <TableCell className="font-medium">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate">{row.name}</span>
-                        {row.id === currentSpaceId && (
-                          <span className="bg-primary/15 text-primary rounded px-1 text-[10px] leading-4 font-medium">
-                            {t("catalogue.here")}
-                          </span>
-                        )}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">{stateLabel(row)}</TableCell>
-                    {missingAnywhere && (
-                      <TableCell className="text-muted-foreground">
-                        {missingIn(row.id).join(", ") || "—"}
-                      </TableCell>
-                    )}
-                    <TableCell className="text-right">{switchFor(row)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        )}
+        <OrgOfferRow item={item} className="mb-3" beforeActivate={beforeActivate} />
+        <p className="text-sm">
+          {activeNames.length > 0
+            ? t("catalogue.sheet.activeIn", { spaces: activeNames.join(", ") })
+            : t("catalogue.activeNowhere")}
+        </p>
       </SettingsGroup>
     </div>
   );

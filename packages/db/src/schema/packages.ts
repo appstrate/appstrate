@@ -15,8 +15,8 @@ import {
   check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import { packageTypeEnum, packageSourceEnum, orgOfferModeValues } from "./enums.ts";
-import type { OrgOfferMode } from "./enums.ts";
+import { packageTypeEnum, packageSourceEnum, offerPersonalSpacesValues } from "./enums.ts";
+import type { OfferPersonalSpaces } from "./enums.ts";
 import { user } from "./auth.ts";
 import { organizations } from "./organizations.ts";
 import { spaces } from "./spaces.ts";
@@ -127,15 +127,17 @@ export const spacePackages = pgTable(
 );
 
 /**
- * A package OFFERED to its organization: placed in every space of the org,
- * personal spaces included, wherever a space holds no row of its own. `mode`
- * says what that placement is: `on_by_default` is ACTIVE there, `available` is
- * placed but off until the space switches it on (a `space_packages` row always
- * wins, `enabled = false` being the sticky opt-out). Presence of the row =
- * offered.
+ * A package OFFERED to its organization: placed and ACTIVE in every space the offer reaches,
+ * wherever that space holds no row of its own (a `space_packages` row always wins,
+ * `enabled = false` being the sticky opt-out). Two independent axes name the spaces reached:
+ * `personal_spaces` (`none`, `admins`: those whose owner is an org owner or admin, `all`) — the
+ * only way a personal space ever receives a package it does not own — and `all_team_spaces`
+ * (every team space, present and future; a team space can also be chosen one by one, but that is
+ * a placement, not part of the offer). Presence of the row = offered, so a row reaches at least
+ * one space.
  * `offered_by` is the admin who offered it (`NULL` once they are gone).
  * Written only by `services/package-org-offers.ts`; read through
- * `offeredToSpaceOrgSql` (`services/package-placement.ts`).
+ * `offerReachesSpaceSql` (`services/package-placement.ts`).
  */
 export const orgPackageOffers = pgTable(
   "org_package_offers",
@@ -146,16 +148,19 @@ export const orgPackageOffers = pgTable(
     packageId: text("package_id")
       .notNull()
       .references(() => packages.id, { onDelete: "cascade" }),
-    mode: text("mode").$type<OrgOfferMode>().notNull(),
+    personalSpaces: text("personal_spaces").$type<OfferPersonalSpaces>().notNull(),
+    allTeamSpaces: boolean("all_team_spaces").notNull(),
     offeredBy: text("offered_by").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.orgId, table.packageId] }),
     check(
-      "org_package_offers_mode_known",
-      sql`mode IN (${sql.raw(orgOfferModeValues.map((v) => `'${v}'`).join(", "))})`,
+      "org_package_offers_personal_spaces_known",
+      sql`personal_spaces IN (${sql.raw(offerPersonalSpacesValues.map((v) => `'${v}'`).join(", "))})`,
     ),
+    // An offer reaching nothing is no offer: withdrawing deletes the row.
+    check("org_package_offers_reaches_a_space", sql`personal_spaces <> 'none' OR all_team_spaces`),
     index("idx_org_package_offers_package_id").on(table.packageId),
     // Referencing-side index for the `user` SET NULL action.
     index("idx_org_package_offers_offered_by").on(table.offeredBy),

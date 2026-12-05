@@ -2,21 +2,13 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronsUpDown } from "lucide-react";
+import { ChevronsUpDown } from "lucide-react";
 import type { ConnectionScope } from "@appstrate/shared-types";
 import { Button } from "@appstrate/ui/components/button";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@appstrate/ui/components/command";
-import { cn } from "@appstrate/ui/cn";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
+import { TeamSpacesPicker, type TeamSpace } from "../team-spaces-picker";
 
 /**
  * The spaces a connection is shared into. Which controls show is decided by the caller from the
@@ -35,9 +27,9 @@ export function ConnectionShareEditor({
   lockHint,
   pending,
   onShare,
-  canShareAllSpaces,
-  shareAllSpaces,
-  onShareAllSpacesChange,
+  canShareAllTeamSpaces,
+  allTeamSpaces,
+  onShareAllTeamSpacesChange,
   onUnshare,
   spaceNameOf,
 }: {
@@ -47,8 +39,8 @@ export function ConnectionShareEditor({
   rowSpaceId: string | null;
   /** The space the request is made from: the target of a governor's withdrawal. */
   hereSpaceId: string | null;
-  /** Spaces offered in the picker, with their names. */
-  targets: { id: string; name: string }[];
+  /** Spaces offered in the picker: listed ones draw their tile. */
+  targets: readonly TeamSpace[];
   /** The owner's full set of shared spaces; empty for anyone else. */
   sharedSpaceIds: string[];
   /** Whether the connection is shared into `hereSpaceId`. */
@@ -59,9 +51,9 @@ export function ConnectionShareEditor({
   lockHint: string | null;
   pending: boolean;
   onShare: (spaceId: string) => void;
-  canShareAllSpaces: boolean;
-  shareAllSpaces: boolean;
-  onShareAllSpacesChange: (enabled: boolean) => void;
+  canShareAllTeamSpaces: boolean;
+  allTeamSpaces: boolean;
+  onShareAllTeamSpacesChange: (enabled: boolean) => void;
   onUnshare: (spaceId: string) => void;
   /** In « Tous les espaces », where « cet espace » is no space on screen: the spaces are named. */
   spaceNameOf?: (spaceId: string | null) => string | undefined;
@@ -125,63 +117,25 @@ export function ConnectionShareEditor({
           }
         >
           <span className="truncate">
-            {shareAllSpaces
-              ? t("integration.connection.share.all")
+            {allTeamSpaces
+              ? t("teamSpaces.all")
               : sharedSpaceIds.length === 0
                 ? t("integration.connection.share.none")
                 : t("integration.connection.share.count", { count: sharedSpaceIds.length })}
           </span>
           <ChevronsUpDown className="shrink-0 opacity-50" />
         </PopoverTrigger>
-        <PopoverContent className="w-80 p-0" align="start">
-          <div className="flex flex-col gap-2 p-3">
-            <p className="text-muted-foreground text-xs">
-              {t("integration.connection.share.help")}
-            </p>
-            {canShareAllSpaces && (
-              <>
-                <label className="flex items-center gap-2 text-sm">
-                  <Checkbox
-                    checked={shareAllSpaces}
-                    disabled={pending}
-                    onCheckedChange={(checked) => onShareAllSpacesChange(checked === true)}
-                    aria-describedby={`share-all-help-${connectionId}`}
-                    data-testid={`share-all-${connectionId}`}
-                  />
-                  {t("integration.connection.share.all")}
-                </label>
-                <p id={`share-all-help-${connectionId}`} className="text-muted-foreground text-xs">
-                  {t("integration.connection.share.allHelp")}
-                </p>
-              </>
-            )}
-          </div>
-          {!shareAllSpaces && (
-            // The search field draws only the line under it: the rule above parts it from the help.
-            <Command className="rounded-none border-t">
-              <CommandInput placeholder={t("integration.connection.share.search")} />
-              <CommandList>
-                <CommandEmpty>{t("viewAs.noSpace")}</CommandEmpty>
-                <CommandGroup>
-                  {targets.map((space) => {
-                    const selected = sharedSpaceIds.includes(space.id);
-                    return (
-                      <CommandItem
-                        key={space.id}
-                        value={`${space.name} ${space.id}`}
-                        disabled={pending}
-                        onSelect={() => (selected ? onUnshare(space.id) : onShare(space.id))}
-                        data-testid={`share-target-${connectionId}-${space.id}`}
-                      >
-                        <Check className={cn(selected ? "opacity-100" : "opacity-0")} />
-                        <span className="truncate">{space.name}</span>
-                      </CommandItem>
-                    );
-                  })}
-                </CommandGroup>
-              </CommandList>
-            </Command>
-          )}
+        <PopoverContent className="flex w-80 flex-col gap-3 p-3" align="start">
+          <p className="text-muted-foreground text-xs">{t("integration.connection.share.help")}</p>
+          <TeamSpacesPicker
+            rows={targets.map((space) => ({ space, checked: sharedSpaceIds.includes(space.id) }))}
+            onToggle={(spaceId, checked) => (checked ? onShare(spaceId) : onUnshare(spaceId))}
+            all={allTeamSpaces}
+            onAllChange={canShareAllTeamSpaces ? onShareAllTeamSpacesChange : undefined}
+            allSummary={t("integration.connection.share.allSummary")}
+            disabled={pending}
+            testId={`share-target-${connectionId}`}
+          />
         </PopoverContent>
       </Popover>
     );

@@ -137,7 +137,7 @@ import {
   oauthClientCreateSchema,
   oauthClientUpdateSchema,
   updateConnectionSchema,
-  connectionShareAllSpacesSchema,
+  connectionAllTeamSpacesSchema,
   connectSessionSchema,
   connectSubmitSchema,
   setDefaultClientSchema,
@@ -708,13 +708,13 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "PUT",
     path: "/api/integrations/{packageId}/connections/{connectionId}/shares",
-    jsonSchema: toJsonSchema(connectionShareAllSpacesSchema),
+    jsonSchema: toJsonSchema(connectionAllTeamSpacesSchema),
     description: "Share with current and future team spaces",
   },
   {
     method: "PUT",
     path: "/api/me/connections/{connectionId}/shares",
-    jsonSchema: toJsonSchema(connectionShareAllSpacesSchema),
+    jsonSchema: toJsonSchema(connectionAllTeamSpacesSchema),
     description: "Share an owned connection with current and future team spaces",
   },
   {

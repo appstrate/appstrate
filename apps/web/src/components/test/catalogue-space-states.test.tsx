@@ -3,7 +3,7 @@
 /**
  * What the catalogue says of a package in each space: a placed-but-off switch is told apart from
  * a package never placed there, a shared placement that is off says what switching it on consents
- * to, and the sheet names who shared it.
+ * to, and the audience dialog names who shared it.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -16,7 +16,9 @@ import type { DataColumn } from "../data-table.tsx";
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { useCatalogueSpaceColumns } = await import("../catalogue-columns.tsx");
-const { CataloguePreview } = await import("../catalogue-preview.tsx");
+const { AudienceSpaceList } = await import("../package-audience/audience-space-list.tsx");
+const { audienceSpaceRows } = await import("../../lib/audience-spaces.ts");
+const { NO_OFFER } = await import("../../lib/org-offer-change.ts");
 const { cataloguePlacement } = await import("../../lib/catalogue-placement.ts");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
@@ -98,29 +100,33 @@ describe("a package's cell in each space", () => {
   });
 });
 
-describe("the sheet", () => {
-  const sheet = render(
-    <CataloguePreview
-      item={PACKAGE}
-      type="skill"
-      icon={null}
-      spaces={SPACES}
-      placement={PLACEMENT}
-      gateOf={() => ALLOWED}
-      integrations={[]}
-      agents={[]}
-      busy={false}
-      onSetActive={() => {}}
+describe("the audience dialog", () => {
+  const dialogSpaces = render(
+    <AudienceSpaceList
+      rows={audienceSpaceRows(
+        PACKAGE,
+        SPACES.map((space) => ({
+          ...space,
+          icon: null,
+          color: null,
+          personal: false,
+          member: true,
+        })),
+        NO_OFFER,
+        {},
+        new Set(),
+      )}
+      hereSpaceId="spc_on"
+      onToggle={() => {}}
+      onMarkRemoval={() => {}}
+      all={false}
+      allSummary=""
     />,
   );
 
   it("reads a shared placement that is off like any inactive one, and names who shared it", () => {
     const inactive = settingsFr["catalogue.filter.inactive"];
     const by = settingsFr["catalogue.sheet.sharedBy"].replace("{{name}}", "Bob Martin");
-    expect(sheet).toContain(`${inactive} · ${by}`);
-  });
-
-  it("no longer announces a pending offer", () => {
-    expect(sheet).not.toContain("a partagé cet élément");
+    expect(dialogSpaces).toContain(`${inactive} · ${by}`);
   });
 });

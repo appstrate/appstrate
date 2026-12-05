@@ -34,16 +34,6 @@ describe("availabilityLabel", () => {
     });
   });
 
-  it("says an offer through the organization with no row of its own is available to switch on", () => {
-    expect(availabilityLabel({ ...base, via: "organization", state: "none" }, "agent")).toEqual({
-      key: "packages.availability.available",
-      params: {},
-    });
-    expect(
-      availabilityLabel({ ...base, via: "organization", state: "none" }, "integration").key,
-    ).toBe("packages.availability.available_integration");
-  });
-
   it("keeps the provenance of an inactive placement", () => {
     for (const via of ["home", "system", "organization"] as const) {
       expect(availabilityLabel({ ...base, via, state: "inactive" }, "agent")).toEqual({
@@ -96,7 +86,7 @@ describe("availabilityLabel", () => {
       const { key, params } = availabilityLabel({ ...base, via: "home", state: "active" }, type);
       return t(key, params);
     };
-    expect(label("agent")).toBe("Activé · espace d’origine");
-    expect(label("integration")).toBe("Activée · espace d’origine");
+    expect(label("agent")).toBe("Activé · chez son propriétaire");
+    expect(label("integration")).toBe("Activée · chez son propriétaire");
   });
 });

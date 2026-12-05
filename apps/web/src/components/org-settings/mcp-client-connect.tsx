@@ -7,6 +7,7 @@ import { Button } from "@appstrate/ui/components/button";
 import { OptionSelect } from "@/components/app-ui/option-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@appstrate/ui/components/tabs";
 import { CopyBlock } from "../copy-block";
+import { SpaceName } from "../space-name";
 import { buildMcpClientConfig } from "../../lib/mcp-client-config";
 import { spaceLabel } from "../../lib/space-label";
 import { toSlug } from "../../lib/strings";
@@ -70,7 +71,11 @@ export function McpClientConnect({ orgId, orgSlug }: McpClientConnectProps) {
           className="w-full sm:w-72"
           data-testid="mcp-scope-select"
           leading={[{ value: ALL_SPACES, label: t("orgSettings.mcpScopeAll") }]}
-          options={enterable.map((s) => ({ value: s.id, label: spaceLabel(s, t) }))}
+          options={enterable.map((s) => ({
+            value: s.id,
+            label: <SpaceName space={s} size="md" />,
+            textValue: spaceLabel(s, t),
+          }))}
         />
         <p className="text-muted-foreground mt-1 text-xs">
           {space ? t("orgSettings.mcpScopeSpaceHint") : t("orgSettings.mcpScopeAllHint")}

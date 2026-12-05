@@ -37,7 +37,6 @@ import {
   type ResolutionFieldError,
 } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
-import { ORG_ROLES_WITH_FULL_ACCESS, type OrgRole } from "@appstrate/core/permissions";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { getActor, actorFromIds, type Actor } from "../lib/actor.ts";
 import { callerOrgRole } from "../lib/view-as.ts";
@@ -71,7 +70,7 @@ import {
 } from "../lib/package-access.ts";
 import { listScheduleRuns } from "../services/state/runs.ts";
 import { requireRunsRead, runVisibilityFilter } from "../lib/run-visibility.ts";
-import { callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
+import { callerSpaceGrant, hasFullAccess, type SpaceGrant } from "../lib/permissions.ts";
 import { auditDiff, recordAuditFromContext } from "../services/audit.ts";
 import { respondScopedRunList } from "./runs.ts";
 import { listResponse } from "@appstrate/core/list-query";
@@ -320,10 +319,7 @@ function mayGovernScheduleActor(c: Context<AppEnv>, actor: Actor | null): boolea
       c.get("authMethod") === "api_key" || (c.get("permissions")?.has("api-keys:create") ?? false)
     );
   }
-  return (
-    isUserPrincipal(c) &&
-    (ORG_ROLES_WITH_FULL_ACCESS as readonly OrgRole[]).includes(callerOrgRole(c))
-  );
+  return isUserPrincipal(c) && hasFullAccess(callerOrgRole(c));
 }
 
 /** The refusal worded for the actor it is about. */

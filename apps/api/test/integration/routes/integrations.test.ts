@@ -212,7 +212,7 @@ describe("GET /api/integrations", () => {
     expect(gmail?.active).toBe(true);
   });
 
-  it("decorates `active: false` for an integration named in SYSTEM_INTEGRATIONS with no install row, `true` through an on_by_default offer", async () => {
+  it("decorates `active: false` for an integration named in SYSTEM_INTEGRATIONS with no install row, `true` through an offer reaching the space", async () => {
     // A SYSTEM_INTEGRATIONS entry only OFFERS an OAuth client an administrator may adopt: it
     // activates nothing.
     await seedIntegration(ctx.orgId, gmailManifest("@myorg/gmail"));
@@ -235,15 +235,15 @@ describe("GET /api/integrations", () => {
       return body.data.find((i) => i.id === "@myorg/gmail")?.active;
     };
     expect(await activeOf()).toBe(false);
-    await seedOrgOffer(ctx.orgId, "@myorg/gmail", "on_by_default");
+    await seedOrgOffer(ctx.orgId, "@myorg/gmail", { personalSpaces: "all", allTeamSpaces: true });
     expect(await activeOf()).toBe(true);
   });
 
   it("decorates `active: false` when a system integration is explicitly disabled", async () => {
-    // Sticky opt-out: a disabled install row wins over an `on_by_default` offer, and never
+    // Sticky opt-out: a disabled install row wins over an offer reaching every space, and never
     // silently re-activates.
     const pkg = await seedIntegration(ctx.orgId, gmailManifest("@myorg/gmail"));
-    await seedOrgOffer(ctx.orgId, "@myorg/gmail", "on_by_default");
+    await seedOrgOffer(ctx.orgId, "@myorg/gmail", { personalSpaces: "all", allTeamSpaces: true });
     initSystemIntegrations([
       {
         id: "@myorg/gmail",
@@ -704,7 +704,7 @@ describe("activation goes through the spaces doors, for an integration like anyt
       homeSpaceId: ctx.defaultSpaceId,
       draftManifest: gmailManifest("@myorg/homed"),
     });
-    await seedOrgOffer(ctx.orgId, "@myorg/homed", "on_by_default");
+    await seedOrgOffer(ctx.orgId, "@myorg/homed", { personalSpaces: "all", allTeamSpaces: true });
     expect(await placement("@myorg/homed")).toEqual([]);
     expect((await deactivate("@myorg/homed")).status).toBe(204);
     expect(await placement("@myorg/homed")).toEqual([{ enabled: false }]);

@@ -37,7 +37,8 @@ import { RemoveFromSpaceConfirm } from "../remove-from-space-confirm";
 import { isOwnedSource } from "./owned-source";
 import { usePackageFork } from "./use-package-fork";
 import { MoveHomeSpaceDialog } from "./move-home-space-dialog";
-import { SharePackageDialog, SHARE_PARAM } from "./share-package-dialog";
+import { PackageAudienceDialog, SHARE_PARAM } from "../package-audience/audience-dialog";
+import { usePackageActivationFlow } from "../package-audience/use-package-activation-flow";
 import { useCatalogueEntry } from "./catalogue-link";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
 import {
@@ -169,6 +170,16 @@ export function usePackageActions({
     onDeactivate: askConfirm,
     onRemove: setRemoving,
   });
+  // With a space selected, « Activer » is the page's other activation controls' own flow, which
+  // asks the audience first where it must; in « Tous les espaces » it is the placement deed.
+  const activation = usePackageActivationFlow(packageId, { enabled: !overview });
+  const activate: SpaceDeed = overview
+    ? placement.activate
+    : {
+        offered: activation.mayActivate,
+        onSelect: () => activation.activate(),
+        disabled: activation.pending,
+      };
 
   const useInAgentEntry = deedEntry(
     deedOfAction(
@@ -273,7 +284,7 @@ export function usePackageActions({
       icon: PackagePlus,
       label: t("detail.activate"),
       // An integration's is its header button (`IntegrationActivateButton`).
-      ...deedEntry(type === "integration" ? undefined : placement.activate),
+      ...deedEntry(type === "integration" ? undefined : activate),
     },
     {
       id: "deactivate",
@@ -337,12 +348,9 @@ export function usePackageActions({
         />
       )}
       {share.value === packageId && canShare && (
-        <SharePackageDialog
+        <PackageAudienceDialog
+          item={{ id: packageId, name: displayName }}
           onClose={share.close}
-          packageId={packageId}
-          type={type}
-          homeSpaceId={detail?.home_space_id}
-          canPublish={canWrite}
           onMoveHome={() => {
             share.close();
             setMovingHome(true);
@@ -350,6 +358,7 @@ export function usePackageActions({
         />
       )}
       {!isOwned && fork.modal}
+      {activation.dialog}
 
       <RemoveFromSpaceConfirm
         removal={

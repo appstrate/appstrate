@@ -87,7 +87,7 @@ describe("its owner's connections under a space allowlist", () => {
     const all = await app.request(`/api/me/connections/${id}/shares`, {
       method: "PUT",
       headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ share_all_spaces: true }),
+      body: JSON.stringify({ all_team_spaces: true }),
     });
     expect(all.status).toBe(403);
     expect(await sharedSpaces()).toEqual([owner.defaultSpaceId]);

@@ -38,7 +38,7 @@ import {
 import type { Permission } from "../../../src/lib/permissions.ts";
 import type { Actor } from "../../../src/lib/actor.ts";
 import {
-  setConnectionShareAllSpaces,
+  setConnectionAllTeamSpaces,
   shareConnection,
   unshareConnection,
 } from "../../../src/services/connection-shares.ts";
@@ -131,10 +131,21 @@ describe("connection shares", () => {
     testCaller(
       { kind: "person", binding: null, actor: person(ctx.user.id) },
       {
-        canShareAllSpaces: () => true,
+        canShareAllTeamSpaces: () => true,
         permissionsIn: async () => GOVERN,
       },
     );
+
+  it("refuses the retired wire name share_all_spaces", async () => {
+    const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
+    const app = await getTestApp();
+    const response = await app.request("/api/me/connections/" + id + "/shares", {
+      method: "PUT",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ share_all_spaces: true }),
+    });
+    expect(response.status).toBe(400);
+  });
 
   it("shares all team spaces until a withdrawal selects specific spaces", async () => {
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
@@ -143,7 +154,7 @@ describe("connection shares", () => {
     const response = await app.request("/api/me/connections/" + id + "/shares", {
       method: "PUT",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ share_all_spaces: true }),
+      body: JSON.stringify({ all_team_spaces: true }),
     });
     expect(response.status).toBe(204);
     expect((await sharesOf(id)).map((s) => s.spaceId).sort()).toEqual([here, other].sort());
@@ -158,9 +169,9 @@ describe("connection shares", () => {
       .select()
       .from(integrationConnections)
       .where(eq(integrationConnections.id, id));
-    expect(specific!.shareAllSpaces).toBe(false);
+    expect(specific!.allTeamSpaces).toBe(false);
     const before = await sharesOf(id);
-    await setConnectionShareAllSpaces({ ...input, enabled: false });
+    await setConnectionAllTeamSpaces({ ...input, enabled: false });
     const excludedFuture = await createSpace(ctx.orgId, { name: "Not auto-shared" });
     expect(await sharesOf(id)).toEqual(before);
     expect((await sharesOf(id)).some((s) => s.spaceId === excludedFuture.id)).toBe(false);
@@ -174,10 +185,10 @@ describe("connection shares", () => {
       .where(
         and(eq(organizationMembers.orgId, ctx.orgId), eq(organizationMembers.userId, memberId)),
       );
-    await setConnectionShareAllSpaces({
+    await setConnectionAllTeamSpaces({
       connectionId: id,
       integrationId: INTEGRATION,
-      caller: { ...owner(GOVERN), canShareAllSpaces: () => true },
+      caller: { ...owner(GOVERN), canShareAllTeamSpaces: () => true },
       enabled: true,
     });
     const { connection, removed } = await unshareConnection({
@@ -187,7 +198,7 @@ describe("connection shares", () => {
       spaceId: here,
     });
     expect(removed).toBe(true);
-    expect(connection.shareAllSpaces).toBe(false);
+    expect(connection.allTeamSpaces).toBe(false);
     expect((await sharesOf(id)).map((s) => s.spaceId)).toEqual([other]);
     const future = await createSpace(ctx.orgId, { name: "Unselected future" });
     expect((await sharesOf(id)).some((s) => s.spaceId === future.id)).toBe(false);
@@ -221,7 +232,7 @@ describe("connection shares", () => {
   it("a withdrawal with nothing to remove preserves all-space mode", async () => {
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
     const input = { connectionId: id, integrationId: INTEGRATION, caller: orgOwner() };
-    await setConnectionShareAllSpaces({ ...input, enabled: true });
+    await setConnectionAllTeamSpaces({ ...input, enabled: true });
     const personal = await seedSpace({
       orgId: ctx.orgId,
       ownerUserId: ctx.user.id,
@@ -232,18 +243,18 @@ describe("connection shares", () => {
     )[0]!;
     const result = await unshareConnection({ ...input, spaceId: personal.id });
     expect(result.removed).toBe(false);
-    expect(result.connection.shareAllSpaces).toBe(true);
+    expect(result.connection.allTeamSpaces).toBe(true);
     expect(result.connection.updatedAt).toEqual(before.updatedAt);
   });
 
   it("explicitly re-enabling all-space sharing restores individual withdrawals", async () => {
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
     const input = { connectionId: id, integrationId: INTEGRATION, caller: orgOwner() };
-    await setConnectionShareAllSpaces({ ...input, enabled: true });
+    await setConnectionAllTeamSpaces({ ...input, enabled: true });
     await unshareConnection({ ...input, spaceId: other });
-    await setConnectionShareAllSpaces({ ...input, enabled: false });
+    await setConnectionAllTeamSpaces({ ...input, enabled: false });
     expect((await sharesOf(id)).map((s) => s.spaceId)).toEqual([here]);
-    await setConnectionShareAllSpaces({ ...input, enabled: true });
+    await setConnectionAllTeamSpaces({ ...input, enabled: true });
     expect((await sharesOf(id)).map((s) => s.spaceId).sort()).toEqual([here, other].sort());
   });
 
@@ -254,7 +265,7 @@ describe("connection shares", () => {
       app.request(`/api/me/connections/${id}/shares`, {
         method: "PUT",
         headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-        body: JSON.stringify({ share_all_spaces: enabled }),
+        body: JSON.stringify({ all_team_spaces: enabled }),
       });
     for (const enabled of [true, false]) {
       expect((await put(enabled)).status).toBe(204);
@@ -295,7 +306,7 @@ describe("connection shares", () => {
         const response = await app.request(path, {
           method: "PUT",
           headers,
-          body: JSON.stringify({ share_all_spaces: true }),
+          body: JSON.stringify({ all_team_spaces: true }),
         });
         expect(response.status).toBe(403);
         expect(response.headers.get("X-View-As-Active")).toBe("1");
@@ -305,8 +316,10 @@ describe("connection shares", () => {
         expect(response.status).toBe(
           role === "guest" && path !== "/api/me/connections" ? 403 : 200,
         );
-        // The action, not the `share_all_spaces` field every owner row carries.
-        expect(await response.text()).not.toMatch(/"allowed_actions":\[[^\]]*"share_all_spaces"/);
+        // The action, not the `all_team_spaces` field every owner row carries.
+        expect(await response.text()).not.toMatch(
+          /"allowed_actions":\[[^\]]*"share_all_team_spaces"/,
+        );
       }
     }
     expect(await sharesOf(id)).toEqual([]);
@@ -314,11 +327,11 @@ describe("connection shares", () => {
       .select()
       .from(integrationConnections)
       .where(eq(integrationConnections.id, id));
-    expect(row!.shareAllSpaces).toBe(false);
+    expect(row!.allTeamSpaces).toBe(false);
     const response = await app.request(`/api/me/connections/${id}/shares`, {
       method: "PUT",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ share_all_spaces: true }),
+      body: JSON.stringify({ all_team_spaces: true }),
     });
     expect(response.status).toBe(204);
   });
@@ -350,10 +363,10 @@ describe("connection shares", () => {
       .parse(await response.json());
     const rows = body.data.flatMap((group) => group.connections);
     expect(rows.find((row) => row.connection_id === id)!.allowed_actions).not.toContain(
-      "share_all_spaces",
+      "share_all_team_spaces",
     );
     expect(rows.find((row) => row.connection_id === otherId)!.allowed_actions).toContain(
-      "share_all_spaces",
+      "share_all_team_spaces",
     );
   });
 
@@ -369,13 +382,13 @@ describe("connection shares", () => {
             actor: person(memberId),
             binding: { orgId: ctx.orgId, spaceIds: null },
           },
-          { canShareAllSpaces: () => true },
+          { canShareAllTeamSpaces: () => true },
         ),
         403,
       ],
     ] as const) {
       await expect(
-        setConnectionShareAllSpaces({
+        setConnectionAllTeamSpaces({
           connectionId: id,
           integrationId: INTEGRATION,
           caller,
@@ -385,7 +398,7 @@ describe("connection shares", () => {
     }
     const scoped = await seedConnection({ spaceId: here, userId: ctx.user.id });
     await expect(
-      setConnectionShareAllSpaces({
+      setConnectionAllTeamSpaces({
         connectionId: scoped,
         integrationId: INTEGRATION,
         caller: orgOwner(),
@@ -403,7 +416,7 @@ describe("connection shares", () => {
       visibility: "private",
     });
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
-    await setConnectionShareAllSpaces({
+    await setConnectionAllTeamSpaces({
       connectionId: id,
       integrationId: INTEGRATION,
       caller: orgOwner(),
@@ -425,10 +438,10 @@ describe("connection shares", () => {
         and(eq(organizationMembers.orgId, ctx.orgId), eq(organizationMembers.userId, memberId)),
       );
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: memberId });
-    await setConnectionShareAllSpaces({
+    await setConnectionAllTeamSpaces({
       connectionId: id,
       integrationId: INTEGRATION,
-      caller: { ...owner(GOVERN), canShareAllSpaces: () => true },
+      caller: { ...owner(GOVERN), canShareAllTeamSpaces: () => true },
       enabled: true,
     });
     await updateMemberRole(ctx.orgId, memberId, "member", {
@@ -439,7 +452,7 @@ describe("connection shares", () => {
       .select()
       .from(integrationConnections)
       .where(eq(integrationConnections.id, id));
-    expect(row!.shareAllSpaces).toBe(false);
+    expect(row!.allTeamSpaces).toBe(false);
     const future = await createSpace(ctx.orgId, { name: "After demotion" });
     expect((await sharesOf(id)).some((s) => s.spaceId === future.id)).toBe(false);
   });
@@ -452,10 +465,10 @@ describe("connection shares", () => {
         and(eq(organizationMembers.orgId, ctx.orgId), eq(organizationMembers.userId, memberId)),
       );
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: memberId });
-    await setConnectionShareAllSpaces({
+    await setConnectionAllTeamSpaces({
       connectionId: id,
       integrationId: INTEGRATION,
-      caller: { ...owner(GOVERN), canShareAllSpaces: () => true },
+      caller: { ...owner(GOVERN), canShareAllTeamSpaces: () => true },
       enabled: true,
     });
     await removeMember(ctx.orgId, memberId, { userId: ctx.user.id, firstPartySession: true });
@@ -465,7 +478,7 @@ describe("connection shares", () => {
       .select()
       .from(integrationConnections)
       .where(eq(integrationConnections.id, id));
-    expect(row!.shareAllSpaces).toBe(false);
+    expect(row!.allTeamSpaces).toBe(false);
     expect(await sharesOf(id)).toEqual([]);
   });
 
@@ -600,7 +613,7 @@ describe("connection shares", () => {
     });
     await db
       .update(integrationConnections)
-      .set({ shareAllSpaces: true })
+      .set({ allTeamSpaces: true })
       .where(eq(integrationConnections.id, id));
     await seedShare(id, other);
     await expect(
@@ -616,7 +629,7 @@ describe("connection shares", () => {
       .select()
       .from(integrationConnections)
       .where(eq(integrationConnections.id, id));
-    expect(row!.shareAllSpaces).toBe(true);
+    expect(row!.allTeamSpaces).toBe(true);
   });
 
   it("withdrawing a share that does not exist reports removed: false", async () => {

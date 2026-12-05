@@ -3,7 +3,7 @@
 import { MODEL_ERROR_CATEGORIES, MODEL_ERROR_REASONS } from "@appstrate/core/model-error";
 import {
   MODEL_CONFIG_PROVIDED_BY,
-  orgOfferModeValues,
+  offerPersonalSpacesValues,
   orgRoleEnum,
   packageSourceValues,
   packageTypeValues,
@@ -56,7 +56,7 @@ import {
   originSpaceIdSchema,
   sharedHereSchema,
   sharedSpaceIdsSchema,
-  shareAllSpacesSchema,
+  allTeamSpacesSchema,
   spaceIdSchema,
 } from "./paths/integrations.ts";
 
@@ -117,18 +117,37 @@ const TOKEN_USAGE_COUNTER_PROPERTIES = Object.fromEntries(
  * (one cell of the library map) and `PackageAvailability` (the same cell, read
  * for the current space). ONE definition, like `PACKAGE_HOME_PROPERTIES`.
  */
+/** The reach of an offer to the organization, on its two independent axes. */
+export const ORG_OFFER_PROPERTIES = {
+  personal_spaces: {
+    type: "string",
+    enum: [...offerPersonalSpacesValues],
+    description:
+      "The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. An offer is the only way a personal space receives a package it does not own.",
+  },
+  all_team_spaces: {
+    type: "boolean",
+    description:
+      "Whether the offer reaches every team space of the organization, present and future. A team space can also receive the package on its own, by a placement (`POST /api/packages/{scope}/{name}/shares`), which is no part of the offer and survives its narrowing or withdrawal.",
+  },
+} as const;
+
+/** An offer reaching nothing is no offer: never `none` with `false`. */
+const ORG_OFFER_REACH_NOTE =
+  "An offer always reaches some space: `personal_spaces: none` with `all_team_spaces: false` is no offer.";
+
 const PACKAGE_PLACEMENT_STATE_PROPERTIES = {
   via: {
     type: "string",
     enum: ["home", "shared", "system", "organization"],
     description:
-      "WHY the package is placed here: `system` (a built-in package, readable in every space), `home` (this space owns it and governs its draft), `shared` (a `space_packages` row places it here, outside its home), `organization` (offered to the organization, and this space holds no row of its own or only one that decides about the offer — switched off or configured there). A built-in integration activated solely by the organization offer also reports `organization`.",
+      "WHY the package is placed here: `system` (a built-in package, readable in every space), `home` (this space owns it and governs its draft), `shared` (a `space_packages` row places it here, outside its home), `organization` (an offer to the organization reaches this space, and it holds no row of its own or only one that decides about the offer — switched off or configured there). A built-in integration activated solely by the organization offer also reports `organization`.",
   },
   state: {
     type: "string",
     enum: ["active", "inactive", "none"],
     description:
-      "Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model, proxy and input settings are kept. `none`: no row here and the deployment's default is off — the package is not offered to the organization, or offered as `available` and not yet switched on here. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration only the ones bound to the runtime, so any other system integration reads `none` — unless the package is offered to the organization as `on_by_default`, which activates it.",
+      "Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model, proxy and input settings are kept. `none`: no row here, the deployment's default is off and no offer to the organization reaches this space. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration only the ones bound to the runtime, so any other system integration reads `none` — unless an offer to the organization reaches this space (`org_offer`), which activates it.",
   },
   shared_by: {
     type: ["object", "null"],
@@ -686,14 +705,14 @@ export const schemas = {
       warnings: {
         type: "array",
         description:
-          "Always present. On an organization offer of an AGENT (`PUT …/org-offer`): one item per integration it declares that is neither offered to the organization nor active by default (`code: integration_not_offered`), `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it.",
+          "Always present. On an organization offer of an AGENT (`PUT …/org-offer`): one item per integration it declares whose own offer reaches fewer spaces than the agent's and that is not active by default (`code: integration_not_offered`), `[]` for any other type. Otherwise, when the package is an AGENT left switched ON in the space: one item per integration it declares that is not active there, judged on the definition a launch with `version` omitted runs (see `inactive_required_integrations` on `GET /api/agents`). `[]` when every declared integration is active, for any other package type, for a placement left OFF, and on a share whose caller may not activate in the target (a row a recipient switched on reports nothing of their space). Nothing was activated in its place and the activation stands: activating an integration opens its credentials to the space, so it is a decision of its own — `POST /api/spaces/{id}/packages` with the integration's `packageId`, or leave the agent on without it.",
         items: { $ref: "#/components/schemas/ActivationWarning" },
       },
     },
   },
   ActivationWarning: {
     description:
-      "A declared integration of the agent that is not active in the space (`code: integration_not_active`) or, on an organization offer, not offered to the organization (`code: integration_not_offered`), in the launch `warnings[]` vocabulary (`field: integrations.<id>`). `required: true` — a launch of the agent in this space is refused (`409`, `errors[].code: integration_not_active`) until the integration is activated there; `false` — runs start without it (the launch `warnings[]` item).",
+      "A declared integration of the agent that is not active in the space (`code: integration_not_active`) or, on an organization offer, not offered as widely as the agent (`code: integration_not_offered`), in the launch `warnings[]` vocabulary (`field: integrations.<id>`). `required: true` — a launch of the agent in this space is refused (`409`, `errors[].code: integration_not_active`) until the integration is activated there; `false` — runs start without it (the launch `warnings[]` item).",
     allOf: [
       { $ref: "#/components/schemas/ResolutionFieldError" },
       {
@@ -2860,7 +2879,7 @@ export const schemas = {
             spaceId: spaceIdSchema,
             shared_here: sharedHereSchema,
             shared_space_ids: sharedSpaceIdsSchema,
-            share_all_spaces: shareAllSpacesSchema,
+            all_team_spaces: allTeamSpacesSchema,
             origin_space_id: originSpaceIdSchema,
             needs_reconnection: { type: "boolean" },
             missing_scopes: { type: "array", items: { type: "string" } },
@@ -3526,10 +3545,10 @@ export const schemas = {
         },
         ...PACKAGE_HOME_PROPERTIES,
         org_offer: {
-          type: ["string", "null"],
-          enum: [...orgOfferModeValues, null],
-          description:
-            "The offer to the organization, or `null` when there is none. An offer in either mode PLACES the package in every space of it that holds no `space_packages` row of its own. `on_by_default`: it is also ACTIVE there (a row always wins; `enabled = false` keeps it off). `available`: it is placed and listed but off until the space switches it on (`POST /api/spaces/{id}/packages`).",
+          type: ["object", "null"],
+          required: ["personal_spaces", "all_team_spaces"],
+          properties: ORG_OFFER_PROPERTIES,
+          description: `The offer to the organization, or \`null\` when there is none. An offer PLACES and ACTIVATES the package in every space it reaches that holds no \`space_packages\` row of its own (a row always wins; \`enabled = false\` keeps it off), on two independent axes: the personal spaces (\`personal_spaces\`) and every team space (\`all_team_spaces\`). ${ORG_OFFER_REACH_NOTE}`,
         },
         org_offerable: {
           type: "boolean",
@@ -3580,8 +3599,9 @@ export const schemas = {
     properties: {
       ...PACKAGE_PLACEMENT_STATE_PROPERTIES,
       org_offer: {
-        type: ["string", "null"],
-        enum: [...orgOfferModeValues, null],
+        type: ["object", "null"],
+        required: ["personal_spaces", "all_team_spaces"],
+        properties: ORG_OFFER_PROPERTIES,
         description: "The offer to the organization (`org_offer` of the library entry).",
       },
       org_offerable: {
@@ -3652,9 +3672,10 @@ export const schemas = {
       object: { type: "string", enum: ["package_org_offer"] },
       packageId: { type: "string", description: "Package id (`@scope/name`)." },
       org_offer: {
-        type: "string",
-        enum: [...orgOfferModeValues],
-        description: "The mode the offer now has.",
+        type: "object",
+        required: ["personal_spaces", "all_team_spaces"],
+        properties: ORG_OFFER_PROPERTIES,
+        description: "The reach the offer now has.",
       },
     },
   },

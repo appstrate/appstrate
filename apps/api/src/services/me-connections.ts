@@ -203,7 +203,7 @@ export async function listMeConnections(
       endUserId: integrationConnections.endUserId,
       spaceId: integrationConnections.spaceId,
       originSpaceId: integrationConnections.originSpaceId,
-      shareAllSpaces: integrationConnections.shareAllSpaces,
+      allTeamSpaces: integrationConnections.allTeamSpaces,
       scopesGranted: integrationConnections.scopesGranted,
       requestedScopes: integrationConnections.requestedScopes,
       needsReconnection: integrationConnections.needsReconnection,
@@ -422,7 +422,7 @@ export async function listMeConnections(
       auth_key: row.authKey,
       scope: reach.scope,
       shared_spaces: sharesOf(row.connectionId).flatMap((id) => spaceRef(id) ?? []),
-      share_all_spaces: reach.share_all_spaces,
+      all_team_spaces: reach.all_team_spaces,
       allowed_actions: connectionActions(row, caller, false, orgRoles.get(row.orgId)).filter(
         (action) => action !== "reconnect" || reconnectSpaceId !== null,
       ),

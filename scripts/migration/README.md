@@ -1292,7 +1292,7 @@ Rollback: `0100` is one-way at boot — an older build inserts `space_packages` 
 ## Detail — Personal spaces take the org offer only (script `0059`, drizzle `0117`)
 
 **Not a runbook.** A personal space runs what its owner creates, what the organization offers
-(`org_package_offers`, either mode) and what the deployment runs by default; a share no longer
+(`org_package_offers`, whatever its reach) and what the deployment runs by default; a share no longer
 places anything there, and the notification kind `package_shared` is gone. Drizzle `0117`
 re-states the kind CHECK `notifications_type_valid` `NOT VALID`, so existing `package_shared` rows
 survive the migration. Databases still hold rows written under the previous rule, so run `0059` before upgrading past the
@@ -1801,7 +1801,7 @@ clients with no choice. Run it once, at the release:
 
 A choice lands on the space's `space_packages` row for the integration. Where the integration is
 placed without one (system package, home, organization offer) the script creates the row the
-service would (`updateSpacePackage`): `enabled` only under an `on_by_default` offer, which is
+service would (`updateSpacePackage`): `enabled` only under an offer that reaches the space, which is
 what `isActiveWithoutRow` gives an integration holding OAuth clients (such an integration is never
 runtime-bound), so writing a choice never activates anything. Where the integration is not placed
 in the space at all, no choice is written: the script lists it and counts it (`space choices not

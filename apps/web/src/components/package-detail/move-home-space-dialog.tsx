@@ -8,6 +8,7 @@ import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { FormItem } from "@/components/app-ui/form-item";
 import type { PackageType } from "@appstrate/core/validation";
 import { FormModal } from "../form-modal";
+import { SpaceName } from "../space-name";
 import { spaceLabel } from "../../lib/space-label";
 import { useSpaces } from "../../hooks/use-spaces";
 import { useMovePackageHome } from "../../hooks/use-packages";
@@ -130,7 +131,11 @@ export function MoveHomeSpaceDialog({
           onValueChange={setTarget}
           placeholder={t("packages.moveHomePlaceholder")}
           className="w-full"
-          options={writable.map((space) => ({ value: space.id, label: space.name }))}
+          options={writable.map((space) => ({
+            value: space.id,
+            label: <SpaceName space={space} size="md" />,
+            textValue: spaceLabel(space, t),
+          }))}
         />
       </FormItem>
       {previousHome ? (

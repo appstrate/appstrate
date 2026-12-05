@@ -14,7 +14,7 @@ export interface RemovalTarget {
   targetLabel: string;
 }
 
-/** Asks before taking a package out of a space: its settings there go, its schedules stop. */
+/** Asks before taking a package out of a space, and removes it: its settings there go, its schedules stop. */
 export function RemoveFromSpaceConfirm({
   removal,
   onClose,
@@ -39,8 +39,8 @@ export function RemoveFromSpaceConfirm({
       }
       confirmLabel={t("catalogue.revokeAction")}
       isPending={removing.isPending}
-      onConfirm={() =>
-        removal &&
+      onConfirm={() => {
+        if (!removal) return;
         removing.remove(removal, {
           leavesPage: onRemoved !== undefined,
           onSuccess: () => {
@@ -49,8 +49,8 @@ export function RemoveFromSpaceConfirm({
             onClose();
             onRemoved?.();
           },
-        })
-      }
+        });
+      }}
     />
   );
 }

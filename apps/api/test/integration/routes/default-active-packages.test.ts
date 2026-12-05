@@ -95,7 +95,7 @@ const offer = (id: string) =>
   app.request(`/api/packages/${id}/org-offer`, {
     method: "PUT",
     headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-    body: JSON.stringify({ org_offer: "on_by_default" }),
+    body: JSON.stringify({ personal_spaces: "all", all_team_spaces: true }),
   });
 const deactivate = (id: string) =>
   app.request(`/api/spaces/${ctx.defaultSpaceId}/packages/${id}`, {

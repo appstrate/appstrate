@@ -30,7 +30,7 @@ import { connectionLockHintKey } from "../integration-connect/connection-ownersh
 import {
   useRenameIntegrationConnection,
   useConnectionShare,
-  useConnectionShareAllSpaces,
+  useConnectionShareAllTeamSpaces,
   useAgentsConsumingIntegration,
   useIntegrationPins,
   useIntegrationClients,
@@ -179,7 +179,7 @@ export function SharingCell({
 }) {
   const { spaceId, canShare, canUnshareHere, lockKey } = useRowGrants(connection, isAdmin);
   const shareConnection = useConnectionShare("share", packageId, spaceId);
-  const allSpacesSharing = useConnectionShareAllSpaces(packageId, spaceId);
+  const allTeamSpacesSharing = useConnectionShareAllTeamSpaces(packageId, spaceId);
   const unshareConnection = useConnectionShare("unshare", packageId, spaceId);
   const orgId = useCurrentOrgId();
   const { text: lockText } = useLockText(connection, packageId, isAdmin, lockKey);
@@ -188,12 +188,16 @@ export function SharingCell({
   // Only the owner carries either list.
   const { data: orgSpaces } = useOrgSpaces(canShare ? orgId : null);
   const shareTargets = useMemo(() => {
-    const names = new Map((orgSpaces ?? []).map((s) => [s.id, s.name]));
+    // The listed space draws its tile; one the listing lacks keeps the row's name.
+    const listed = new Map((orgSpaces ?? []).map((s) => [s.id, s]));
     const shareable = connection.shareable_spaces ?? [];
     const sharedOnly = (connection.shared_space_ids ?? []).filter(
       (id) => !shareable.some((s) => s.id === id),
     );
-    return [...shareable, ...sharedOnly.map((id) => ({ id, name: names.get(id) ?? id }))];
+    return [
+      ...shareable.map((s) => listed.get(s.id) ?? s),
+      ...sharedOnly.map((id) => listed.get(id) ?? { id, name: id }),
+    ];
   }, [orgSpaces, connection.shareable_spaces, connection.shared_space_ids]);
   return (
     <div className="flex min-w-0 flex-col items-start gap-1.5">
@@ -209,15 +213,17 @@ export function SharingCell({
         canUnshareHere={canUnshareHere}
         lockHint={lockText}
         pending={
-          shareConnection.isPending || unshareConnection.isPending || allSpacesSharing.isPending
+          shareConnection.isPending || unshareConnection.isPending || allTeamSpacesSharing.isPending
         }
         onShare={(targetSpaceId) =>
           shareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })
         }
-        canShareAllSpaces={connection.allowed_actions?.includes("share_all_spaces") ?? false}
-        shareAllSpaces={connection.share_all_spaces ?? false}
-        onShareAllSpacesChange={(enabled) =>
-          allSpacesSharing.mutate({ connectionId: connection.id, enabled })
+        canShareAllTeamSpaces={
+          connection.allowed_actions?.includes("share_all_team_spaces") ?? false
+        }
+        allTeamSpaces={connection.all_team_spaces ?? false}
+        onShareAllTeamSpacesChange={(enabled) =>
+          allTeamSpacesSharing.mutate({ connectionId: connection.id, enabled })
         }
         onUnshare={(targetSpaceId) =>
           unshareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })

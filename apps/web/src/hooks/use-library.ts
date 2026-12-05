@@ -131,7 +131,9 @@ export function useInvalidatePackageActivation() {
  * `DELETE .../{scope}/{name}`). `active: true` upserts (places, sharing from home when allowed) and
  * switches on; `false` switches off and keeps the row and its settings.
  */
-export function useSetPackageActive() {
+export function useSetPackageActive({
+  errorHandledByCaller,
+}: { errorHandledByCaller?: true } = {}) {
   const { t } = useTranslation("settings");
   const qc = useQueryClient();
   const invalidate = useInvalidatePackageActivation();
@@ -204,11 +206,12 @@ export function useSetPackageActive() {
       }
     },
     onSettled: invalidate,
+    meta: errorHandledByCaller ? { errorHandledByCaller } : undefined,
   });
 }
 
 /** `packageId`'s row in a library snapshot, of any type. */
-function libraryRow(
+export function libraryRow(
   library: Pick<LibraryResponse, "packages"> | undefined,
   packageId: string,
 ): LibraryPackageItem | undefined {
@@ -267,19 +270,38 @@ export function usePackageActivation(
   const personal = !!spaces?.find((space) => space.id === spaceId)?.personal;
   // A team space not holding the package lacks it from its library: the org-wide library's
   // per-space `activation` verdict answers then. A personal space holds only what it creates
-  // and what the organization offers, so the package's absence there is the refusal.
+  // and what the organization offers to it, so the package's absence there is the refusal. The
+  // org-wide row also says, for a reader who may still choose the package's audience (the space
+  // row says so when there is one), whether any space runs it yet (`audienceAsked`): read only
+  // then, never for a package running here.
+  const activeHere = placementIn(spaceRow ?? { placements: [] }, spaceId)?.state === "active";
+  const audienceOpen =
+    !spaceRow ||
+    (spaceRow.org_offerable && spaceRow.org_offer === null && !spaceRow.active_by_default);
   const { data: orgLibrary, isLoading: orgLoading } = useCatalogueLibrary({
-    enabled: enabled && !!library && !spaceRow && !personal,
+    enabled: enabled && !!library && !activeHere && audienceOpen,
   });
-  const row = spaceRow ?? (personal ? undefined : libraryRow(orgLibrary, packageId));
+  const orgRow = libraryRow(orgLibrary, packageId);
+  const row = spaceRow ?? (personal ? undefined : orgRow);
   const gate: ActivationGate | null =
     spaceId && row
       ? activationGate(row, spaceId, true)
       : personal && library && !spaceRow
         ? { allowed: false, refusal: "notOffered" }
         : null;
+  const subject = orgRow ?? spaceRow;
+  const audience =
+    subject && gate && audienceAsked(subject, gate, orgRow)
+      ? { id: subject.id, name: subject.name }
+      : null;
   return {
-    mayActivate: !!gate?.allowed,
+    /** Off here, and the reader may switch it on. */
+    mayActivate: !activeHere && !!gate?.allowed,
+    /**
+     * Set when this activation asks « Qui peut utiliser » first (`audienceAsked`): the package
+     * the dialog names (`usePackageActivationFlow` opens it).
+     */
+    audience,
     /** Why the server refuses; `null` when allowed or no verdict names a reason. */
     refusal: gate?.refusal ?? null,
     /** The libraries that decide `mayActivate` are still loading: a refusal is not known yet. */
@@ -291,34 +313,56 @@ export function usePackageActivation(
   };
 }
 
-/** How an offer to the organization reaches the spaces holding no row of their own. */
-export type OrgOfferMode = NonNullable<LibraryPackageItem["org_offer"]>;
+/**
+ * Whether activating `pkg` asks its audience first: the reader may offer it, nobody chose an
+ * audience yet, and either the working space cannot take it by itself (their personal space) or
+ * no space runs it yet, so this activation is where the package starts being used.
+ */
+export function audienceAsked(
+  pkg: Pick<LibraryPackageItem, "org_offer" | "org_offerable" | "active_by_default">,
+  gate: ActivationGate,
+  orgRow: Pick<LibraryPackageItem, "placements"> | undefined,
+): boolean {
+  if (!pkg.org_offerable || pkg.org_offer !== null || pkg.active_by_default) return false;
+  if (gate.refusal === "notOffered") return true;
+  return (
+    gate.allowed && !!orgRow && !orgRow.placements.some((placement) => placement.state === "active")
+  );
+}
+
+/** Which spaces an offer to the organization reaches when they hold no row of their own: personal ones (none, the administrators', every member's) and every team space, or not. */
+export type OrgOffer = NonNullable<LibraryPackageItem["org_offer"]>;
 
 /**
- * Offers `packageId` to the organization in `mode` (`PUT …/org-offer`) and answers its `warnings[]`
- * (the integrations an offered agent declares that the organization does not offer), or withdraws
- * the offer when `mode` is `null` (`DELETE`).
+ * Offers `packageId` to the organization (`PUT …/org-offer`) and answers its `warnings[]` (the
+ * integrations an offered agent declares that the organization does not offer), or withdraws the
+ * offer when `offer` is `null` (`DELETE`): an offer reaching no space is refused, so it is the
+ * caller's to send `null` for one (`offerToWrite`).
  */
-export async function setOrgOffer(packageId: string, mode: OrgOfferMode | null) {
+export async function setOrgOffer(packageId: string, offer: OrgOffer | null) {
   const params = { params: { path: splitPackageRef(packageId) } };
-  if (!mode) {
+  if (!offer) {
     await client.DELETE("/api/packages/{scope}/{name}/org-offer", params);
     return [];
   }
   const { data } = await client.PUT("/api/packages/{scope}/{name}/org-offer", {
     ...params,
-    body: { org_offer: mode },
+    body: { personal_spaces: offer.personal_spaces, all_team_spaces: offer.all_team_spaces },
   });
   return data?.warnings ?? [];
 }
 
-/** The offer changes where the package runs in every space without a row of its own: both libraries and every package cache refresh. */
+/**
+ * The offer changes where the package runs in every space without a row of its own: both libraries
+ * and every package cache refresh. Its one caller, « Qui peut utiliser », shows a refusal itself.
+ */
 export function useSetOrgOffer() {
   const invalidate = useInvalidatePackageActivation();
   return useMutation({
-    mutationFn: ({ packageId, mode }: { packageId: string; mode: OrgOfferMode | null }) =>
-      setOrgOffer(packageId, mode),
+    mutationFn: ({ packageId, offer }: { packageId: string; offer: OrgOffer | null }) =>
+      setOrgOffer(packageId, offer),
     onSettled: invalidate,
+    meta: { errorHandledByCaller: true },
   });
 }
 
@@ -326,8 +370,8 @@ export function useSetOrgOffer() {
 export function useOfferOrgClosure() {
   const invalidate = useInvalidatePackageActivation();
   return useMutation({
-    mutationFn: async (requests: { packageId: string; mode: OrgOfferMode }[]) => {
-      for (const { packageId, mode } of requests) await setOrgOffer(packageId, mode);
+    mutationFn: async (requests: { packageId: string; offer: OrgOffer }[]) => {
+      for (const { packageId, offer } of requests) await setOrgOffer(packageId, offer);
     },
     onSettled: invalidate,
   });

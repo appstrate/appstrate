@@ -6,6 +6,7 @@ import { Share2 } from "lucide-react";
 import { Badge } from "@appstrate/ui/components/badge";
 import type { PackageType } from "@appstrate/core/validation";
 import type { PackageAvailability } from "@appstrate/shared-types";
+import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { availabilityLabel } from "../../lib/package-availability";
 import { DetailSectionCard } from "../detail-section-card";
 import { OperationalStat } from "../operational-stat";
@@ -14,20 +15,19 @@ import { SkeletonLine } from "../skeleton-line";
 import { useCatalogueEntry } from "./catalogue-link";
 
 /**
- * Whether the working space runs the package and how it got there, then what the reader may do
- * about the organization offer and the sharing into other spaces (the catalogue's sheet). One card
- * for every package type; activation itself stays the page's own control.
+ * Whether the working space runs the package and how it got there, then its audience and where it
+ * runs, from its organization library entry (`OrgOfferRow`, the catalogue sheet's row), and the
+ * link to the catalogue. One card for every package type; activation itself stays the page's own
+ * control.
  */
 export function AvailabilityCard({
   type,
   packageId,
-  name,
   availability,
   catalogueVersion,
 }: {
   type: PackageType;
   packageId: string;
-  name: string;
   availability: PackageAvailability;
   /** The version the catalogue sheet opens on, as the page's actions menu (`catalogueVersionFor`). */
   catalogueVersion?: string;
@@ -35,17 +35,21 @@ export function AvailabilityCard({
   const { t } = useTranslation("settings");
   const catalogue = useCatalogueEntry(type, packageId, catalogueVersion);
   const { key, params } = availabilityLabel(availability, type);
+  // The audience line needs the org-wide library row; it is read only where the line can stand:
+  // an offer, a reader who may make one, or a package the deployment activates everywhere. A
+  // reader who may only share it reaches the same dialog through « Partager… ».
   const { org_offer, org_offerable, active_by_default } = availability;
+  const audienceShown = org_offer !== null || org_offerable || active_by_default;
+  const orgLibrary = useCatalogueLibrary({ enabled: audienceShown }).data;
+  const row = audienceShown ? libraryRow(orgLibrary, packageId) : undefined;
   return (
     <DetailSectionCard title={t("packages.availability.title")} icon={Share2} bodyClassName="p-0">
       <dl className="divide-y">
         <OperationalStat label={t("packages.availability.here")} value={t(key, params)} size="sm" />
       </dl>
-      {(org_offer || org_offerable || active_by_default || catalogue) && (
-        <div className="flex flex-col gap-3 border-t p-4">
-          <OrgOfferRow
-            item={{ id: packageId, name, org_offer, org_offerable, active_by_default }}
-          />
+      {(row || catalogue) && (
+        <div className="flex flex-col gap-3 border-t p-4 empty:hidden">
+          {row && <OrgOfferRow item={row} />}
           {catalogue && (
             <Link
               to={catalogue.to}

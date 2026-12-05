@@ -16,7 +16,7 @@ export async function shareConnectionsWithNewSpace(tx: Tx, orgId: string, spaceI
   const rows = await tx
     .select({ id: c.id })
     .from(c)
-    .where(and(eq(c.orgId, orgId), eq(c.shareAllSpaces, true)))
+    .where(and(eq(c.orgId, orgId), eq(c.allTeamSpaces, true)))
     .orderBy(asc(c.id))
     .for("update", { of: c });
   if (rows.length === 0) return [];
@@ -39,7 +39,7 @@ export async function shareConnectionsWithNewSpace(tx: Tx, orgId: string, spaceI
 }
 
 /** After commit, record which consent opened the new team space. */
-export async function recordAllSpacesShares(orgId: string, spaceId: string, ids: string[]) {
+export async function recordAllTeamSpacesShares(orgId: string, spaceId: string, ids: string[]) {
   for (const id of ids)
     await recordAudit({
       orgId,

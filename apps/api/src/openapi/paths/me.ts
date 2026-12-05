@@ -10,10 +10,10 @@ import { DEFAULT_PACKAGE_HINT_LIMIT } from "../../services/space-packages.ts";
 import {
   agentPackageIdParam,
   connectionActionsSchema,
-  connectionShareAllSpacesOperation,
+  connectionAllTeamSpacesOperation,
   connectionIdSetJsonSchema,
   connectionScopeSchema,
-  shareAllSpacesSchema,
+  allTeamSpacesSchema,
   connectionSetRefusals,
   connectionShareDeleteConflicts,
   connectionShareEndpoints,
@@ -117,7 +117,7 @@ const meConnectionEntrySchema = {
     },
     auth_key: { type: "string" },
     scope: connectionScopeSchema,
-    share_all_spaces: shareAllSpacesSchema,
+    all_team_spaces: allTeamSpacesSchema,
     shared_spaces: {
       type: "array",
       items: namedSpaceSchema,
@@ -505,7 +505,7 @@ export const mePaths = {
   },
   "/api/me/connections/{connectionId}/shares": {
     put: {
-      ...connectionShareAllSpacesOperation,
+      ...connectionAllTeamSpacesOperation,
       operationId: "setMeConnectionShareAllSpaces",
       "x-appstrate-space": { kind: "organization" },
       tags: ["Me"],
@@ -521,7 +521,7 @@ export const mePaths = {
         },
       ],
       responses: {
-        ...connectionShareAllSpacesOperation.responses,
+        ...connectionAllTeamSpacesOperation.responses,
         "400": {
           $ref: "#/components/responses/ViewAsRefused",
           description: "Invalid sharing request, or a refused persona switch.",
@@ -1243,7 +1243,7 @@ export const mePaths = {
                         active: {
                           type: "boolean",
                           description:
-                            "Whether the integration is active in this space. False: the caller holds a connection usable here, but a run binds nothing of the integration until it is activated (or offered to the organization) here; `version` and `default_tools` are then absent.",
+                            "Whether the integration is active in this space. False: the caller holds a connection usable here, but a run binds nothing of the integration until it is activated here (or an offer to the organization reaches this space); `version` and `default_tools` are then absent.",
                         },
                         via: {
                           type: ["string", "null"],

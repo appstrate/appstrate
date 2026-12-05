@@ -59,7 +59,7 @@ import {
 } from "./integration-client-registry.ts";
 import { isActiveHere, placementVia, type PlacementVia } from "./package-activation.ts";
 import {
-  listOfferedToSpaceOrg,
+  listOffersReachingSpace,
   placementReadFilter,
   placementRowJoin,
 } from "./package-placement.ts";
@@ -879,7 +879,7 @@ interface IntegrationActivation {
  * The activation of each integration of `packageIds` in the space, in one SELECT, by the rule
  * {@link isActiveHere} states for every package type: a `space_packages` row's `enabled` wins (a
  * deactivated system integration keeps an `enabled = false` row: the opt-out is sticky); without a
- * row, an integration bound to the runtime or offered `on_by_default` is active and any other is
+ * row, an integration bound to the runtime or reached by an offer is active and any other is
  * not. Beside it, the
  * provenance of the placement ({@link placementVia}), read off the same rows. Every requested id is
  * in the map, a package the catalogue does not hold included.
@@ -905,7 +905,7 @@ export async function resolveIntegrationActivations(
     .leftJoin(spacePackages, placementRowJoin(packages.id, spaceId))
     .where(inArray(packages.id, packageIds as string[]));
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const offered = await listOfferedToSpaceOrg(spaceId, packageIds);
+  const offered = await listOffersReachingSpace(spaceId, packageIds);
   for (const id of packageIds) {
     const found = byId.get(id);
     const pkg = {
@@ -4135,7 +4135,7 @@ export function connectionViewOf(
 export function connectionReach(
   row: Pick<
     typeof integrationConnections.$inferSelect,
-    "spaceId" | "originSpaceId" | "shareAllSpaces"
+    "spaceId" | "originSpaceId" | "allTeamSpaces"
   >,
   view: ConnectionView,
 ): ConnectionReach {
@@ -4149,7 +4149,7 @@ export function connectionReach(
     ...(view.owner
       ? {
           shared_space_ids: seen(view.shares),
-          ...(bound === null ? { share_all_spaces: row.shareAllSpaces } : {}),
+          ...(bound === null ? { all_team_spaces: row.allTeamSpaces } : {}),
           origin_space_id: seen([row.originSpaceId])[0] ?? null,
         }
       : {}),

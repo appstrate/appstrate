@@ -15,9 +15,9 @@ import { seedPackage } from "../../helpers/seed.ts";
 import { testCaller } from "../../helpers/connection-shares.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import { lockOrganizationRow } from "../../../src/lib/db-helpers.ts";
-import { shareConnectionsWithNewSpace } from "../../../src/services/connection-all-spaces-shares.ts";
+import { shareConnectionsWithNewSpace } from "../../../src/services/connection-all-team-spaces-shares.ts";
 import {
-  setConnectionShareAllSpaces,
+  setConnectionAllTeamSpaces,
   unshareConnection,
 } from "../../../src/services/connection-shares.ts";
 import { createSpace } from "../../../src/services/spaces.ts";
@@ -68,7 +68,7 @@ describeRequiresPostgres("all-spaces connection sharing serializes with space cr
     const release = Promise.withResolvers<void>();
     const policy = db.transaction(async (tx) => {
       await lockOrganizationRow(tx, ctx.orgId);
-      await tx.update(c).set({ shareAllSpaces: true }).where(eq(c.id, connectionId));
+      await tx.update(c).set({ allTeamSpaces: true }).where(eq(c.id, connectionId));
       locked.resolve(
         toRows<{ pid: number }>(await tx.execute(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid,
       );
@@ -101,13 +101,13 @@ describeRequiresPostgres("all-spaces connection sharing serializes with space cr
       await release.promise;
     });
     const blockerPid = await locked.promise;
-    const policy = setConnectionShareAllSpaces({
+    const policy = setConnectionAllTeamSpaces({
       connectionId,
       integrationId: "@all-spaces-lock/svc",
       enabled: true,
       caller: testCaller(
         { kind: "person", binding: null, actor: { type: "user", id: ctx.user.id } },
-        { canShareAllSpaces: () => true },
+        { canShareAllTeamSpaces: () => true },
       ),
     });
     try {
@@ -125,10 +125,10 @@ describeRequiresPostgres("all-spaces connection sharing serializes with space cr
   it("a withdrawal waiting behind a space creation keeps that share and stops later ones", async () => {
     const caller = testCaller(
       { kind: "person", binding: null, actor: { type: "user", id: ctx.user.id } },
-      { canShareAllSpaces: () => true },
+      { canShareAllTeamSpaces: () => true },
     );
     const input = { connectionId, integrationId: "@all-spaces-lock/svc", caller };
-    await setConnectionShareAllSpaces({ ...input, enabled: true });
+    await setConnectionAllTeamSpaces({ ...input, enabled: true });
     const locked = Promise.withResolvers<number>();
     const release = Promise.withResolvers<void>();
     const concurrentId = prefixedId("spc");
@@ -152,7 +152,7 @@ describeRequiresPostgres("all-spaces connection sharing serializes with space cr
       release.resolve();
       await creating;
     }
-    expect((await withdrawal).connection.shareAllSpaces).toBe(false);
+    expect((await withdrawal).connection.allTeamSpaces).toBe(false);
     const later = await createSpace(ctx.orgId, { name: "After withdrawal" });
     const remaining = await db.select().from(shares).where(eq(shares.connectionId, connectionId));
     expect(remaining.map((row) => row.spaceId)).toEqual([concurrentId]);
@@ -162,9 +162,9 @@ describeRequiresPostgres("all-spaces connection sharing serializes with space cr
   it("a space creation waiting behind a withdrawal re-reads specific-space mode", async () => {
     const caller = testCaller(
       { kind: "person", binding: null, actor: { type: "user", id: ctx.user.id } },
-      { canShareAllSpaces: () => true },
+      { canShareAllTeamSpaces: () => true },
     );
-    await setConnectionShareAllSpaces({
+    await setConnectionAllTeamSpaces({
       connectionId,
       integrationId: "@all-spaces-lock/svc",
       caller,
@@ -176,7 +176,7 @@ describeRequiresPostgres("all-spaces connection sharing serializes with space cr
     const withdrawing = db.transaction(async (tx) => {
       await tx.select({ id: c.id }).from(c).where(eq(c.id, connectionId)).for("update");
       await tx.delete(shares).where(eq(shares.connectionId, connectionId));
-      await tx.update(c).set({ shareAllSpaces: false }).where(eq(c.id, connectionId));
+      await tx.update(c).set({ allTeamSpaces: false }).where(eq(c.id, connectionId));
       locked.resolve(
         toRows<{ pid: number }>(await tx.execute(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid,
       );

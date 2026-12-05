@@ -57,12 +57,14 @@ export const packageSourceValues = ["local", "system"] as const;
 export const packageSourceEnum = pgEnum("package_source", packageSourceValues);
 
 /**
- * How a package offered to its organization (`org_package_offers.mode`) reaches the spaces that hold
- * no row of their own: `available` is placed and switchable, `on_by_default` is placed and active.
- * A text column guarded by a CHECK, not a `pgEnum`.
+ * Which personal spaces an offer to the organization reaches
+ * (`org_package_offers.personal_spaces`): `none`, `admins` (those whose owner is an owner or admin
+ * of the organization) or `all`. Listed narrowest first: each value reaches every personal space
+ * the one before it reaches, and the reach order reads it by index. A text column guarded by a
+ * CHECK, not a `pgEnum`.
  */
-export const orgOfferModeValues = ["available", "on_by_default"] as const;
-export type OrgOfferMode = (typeof orgOfferModeValues)[number];
+export const offerPersonalSpacesValues = ["none", "admins", "all"] as const;
+export type OfferPersonalSpaces = (typeof offerPersonalSpacesValues)[number];
 
 /**
  * Source discriminator for `llm_usage` rows. Each source has its own

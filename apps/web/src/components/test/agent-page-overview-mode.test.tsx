@@ -180,10 +180,11 @@ describe("the Actions menu in the mode", () => {
   });
 
   it("CONTROL: acts in the working space out of the mode", () => {
-    // The space library is the working space's verdict: unseeded, it offers no switch, and the
-    // menu never reads the organization's.
+    // « Activer » is the page's activation flow: the organization library's verdict for the
+    // working space, where the agent is off, under its plain label. The space library, unseeded,
+    // offers no other switch.
     const html = renderIn(false, <MenuProbe isActiveHere={false} />);
-    expect(entry(html, "activate")).toBeNull();
+    expect(entry(html, "activate")).toBe("Activer|");
     expect(entry(html, "deactivate")).toBeNull();
     // Atelier does not grant `agents:write`: no fork.
     expect(entry(renderIn(false, <MenuProbe source="system" />), "fork")).toBeNull();

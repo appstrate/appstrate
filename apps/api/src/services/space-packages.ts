@@ -20,7 +20,6 @@ import {
   packageVersions,
   spaces,
 } from "@appstrate/db/schema";
-import type { OrgOfferMode } from "@appstrate/db/schema";
 import {
   conflict,
   forbidden,
@@ -35,7 +34,7 @@ import {
   orgOrSystemFilter,
   notEphemeralFilter,
 } from "../lib/package-helpers.ts";
-import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
+import { lockOrganizationRow, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { asRecord } from "@appstrate/core/safe-json";
 import {
   isRuntimeBoundIntegration,
@@ -49,9 +48,11 @@ import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { assertSpaceInScope, spaceListingOrder } from "./spaces.ts";
 import {
   isPersonalSpace,
+  listOffersReachingSpace,
   listOrgOffers,
   placementReadFilter,
   placementRowJoin,
+  type OrgOffer,
 } from "./package-placement.ts";
 import { getLatestVersionId } from "./package-versions.ts";
 import {
@@ -103,11 +104,15 @@ async function currentPlacement(tx: Tx, packageId: string, spaceId: string) {
  * it. `lock: "update"` is for the one writer of the organization's offer, which
  * serializes against every row writer (they all hold `FOR SHARE`). The offer is
  * read AFTER the lock, in a statement of its own, so it is current. Lock order:
- * `packages`, then the `space_packages` row.
+ * `packages`, then the organization row (only for a reach through the admin role),
+ * then the `space_packages` row.
+ *
+ * `orgOffer` answers for the scope asked: under a `SpaceScope`, the offer as it
+ * reaches that space (`null` when it does not); under an `OrgScope`, the offer itself.
  */
 export async function loadPlaceablePackage(
   tx: Tx,
-  scope: OrgScope,
+  scope: OrgScope | SpaceScope,
   packageId: string,
   lock: "share" | "update" = "share",
 ) {
@@ -124,13 +129,29 @@ export async function loadPlaceablePackage(
     .limit(1)
     .for(lock);
   if (!pkg) throw notFound(`Package '${packageId}' not found in this organization`);
-  const orgOffer = (await listOrgOffers(scope.orgId, [packageId], tx)).get(packageId) ?? null;
-  return { ...pkg, orgOffer };
+  if (!("spaceId" in scope)) {
+    const offers = await listOrgOffers(scope.orgId, [packageId], tx);
+    return { ...pkg, orgOffer: offers.get(packageId) ?? null };
+  }
+  let offers = await listOffersReachingSpace(scope.spaceId, [packageId], tx);
+  // A personal space reached through its owner's admin role only (`admins`): a role writer or an
+  // exit retracts under the organization row lock, so re-read the reach behind it (else a
+  // demotion's retraction can miss the row this door writes). Not at home: the reach decides no
+  // row there, and a home move holds other locks by now.
+  if (
+    offers.get(packageId)?.personalSpaces === "admins" &&
+    pkg.homeSpaceId !== scope.spaceId &&
+    (await isPersonalSpace(tx, scope.spaceId))
+  ) {
+    await lockOrganizationRow(tx, scope.orgId);
+    offers = await listOffersReachingSpace(scope.spaceId, [packageId], tx);
+  }
+  return { ...pkg, orgOffer: offers.get(packageId) ?? null };
 }
 
-/** Placed here without a row — shipped with the deployment, homed here, or offered to the organization. */
+/** Placed here without a row — shipped with the deployment, homed here, or reached by an offer to the organization. */
 function placedWithoutRow(
-  pkg: { source: string | null; homeSpaceId: string | null; orgOffer: OrgOfferMode | null },
+  pkg: { source: string | null; homeSpaceId: string | null; orgOffer: OrgOffer | null },
   spaceId: string,
 ): boolean {
   return pkg.source === "system" || pkg.homeSpaceId === spaceId || pkg.orgOffer !== null;
@@ -138,7 +159,7 @@ function placedWithoutRow(
 
 /**
  * What a personal space may have switched on: what it creates (the home), what
- * the organization offers (either mode) and what the deployment runs by
+ * an offer of the organization reaches there and what the deployment runs by
  * default. Nothing is placed there by a share. Switching off is always allowed,
  * so this guards only the writes that turn a package on.
  */
@@ -149,11 +170,11 @@ export function mayLandInPersonalSpace(
   return pkg.homeSpaceId === spaceId || pkg.orgOffer !== null || isActiveByDefault(pkg);
 }
 
-/** 409 `personal_space_takes_offers_only`: the package is not offered to the organization. */
+/** 409 `personal_space_takes_offers_only`: no offer of the organization reaches this personal space. */
 function personalSpaceTakesOffersOnly(packageId: string) {
   return conflict(
     "personal_space_takes_offers_only",
-    `'${packageId}' is not offered to the organization: a personal space only runs what it creates, what the organization offers, and the deployment's defaults. An organization owner or admin can offer it (PUT /api/packages/{scope}/{name}/org-offer).`,
+    `'${packageId}' is not offered to this personal space: it only runs what it creates, what the organization offers to it, and the deployment's defaults. An organization owner or admin can offer it to personal spaces (PUT /api/packages/{scope}/{name}/org-offer), to every member's or to the admins' only.`,
   );
 }
 

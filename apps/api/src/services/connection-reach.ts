@@ -165,7 +165,7 @@ export interface ConnectionCaller {
   /** Holds `integrations:connect` where the credential acts. */
   canConnect: boolean;
   /** The credential permits org-wide consent; role and ownership are checked per row. */
-  canShareAllSpaces?: (orgId: string) => boolean;
+  canShareAllTeamSpaces?: (orgId: string) => boolean;
   /** Holds `integrations:configure` in `spaceId`. */
   governs: boolean;
   /** The credential may name this space at all (its pin, its allowlist): a share's target must be one. */
@@ -237,11 +237,11 @@ export function connectionActions(
       actions.push("share");
       if (
         row.spaceId === null &&
-        caller.canShareAllSpaces?.(row.orgId) &&
+        caller.canShareAllTeamSpaces?.(row.orgId) &&
         caller.principal.binding === null &&
         (orgRole === "owner" || orgRole === "admin")
       )
-        actions.push("share_all_spaces");
+        actions.push("share_all_team_spaces");
     }
     return actions;
   }

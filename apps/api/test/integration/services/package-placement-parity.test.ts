@@ -20,8 +20,9 @@
  *     with no `placeAs` refuses exactly the packages that are not placed.
  *
  * The table is every cell of the rule: two provenances × the home here or
- * elsewhere × a `space_packages` row present or absent × offered to the
- * organization or not. One cell sits outside
+ * elsewhere × a `space_packages` row present or absent × every reach of an
+ * offer to the organization (personal spaces × all team spaces), or none.
+ * The reach across kinds of space is asked once more below. One cell sits outside
  * it because it needs a SECOND space to state — a row in another space — and
  * it is the negative the rule is most easily widened into.
  *
@@ -37,13 +38,25 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { eq, sql } from "drizzle-orm";
-import { packages, spacePackages } from "@appstrate/db/schema";
+import {
+  offerPersonalSpacesValues,
+  orgPackageOffers,
+  packages,
+  spacePackages,
+} from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { grepFiles, REPO_ROOT } from "../../helpers/source-grep.ts";
-import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { seedOrgOffer, seedPackage, seedPackageShare, seedSpace } from "../../helpers/seed.ts";
-import { placementReadFilter, placementRowJoin } from "../../../src/services/package-placement.ts";
+import {
+  offerReaches,
+  placedSpaceIds,
+  placementReadFilter,
+  placementRowJoin,
+  type OfferSpaceKind,
+  type OrgOffer,
+} from "../../../src/services/package-placement.ts";
 import { isPackageReadableInSpace, placementGrantsRead } from "../../../src/lib/package-access.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 
@@ -62,11 +75,18 @@ const ROWS = [
   { label: "a row here", row: true },
   { label: "no row", row: false },
 ] as const;
-const OFFERS = [
-  { label: "offered on by default", mode: "on_by_default" },
-  { label: "offered as available", mode: "available" },
-  { label: "not offered", mode: null },
-] as const;
+/** No offer, then every reach the two axes allow (`none` + `false` is no offer at all). */
+const OFFERS: { label: string; offer: OrgOffer | null }[] = [
+  { label: "not offered", offer: null },
+  ...offerPersonalSpacesValues.flatMap((personalSpaces) =>
+    [false, true]
+      .filter((allTeamSpaces) => personalSpaces !== "none" || allTeamSpaces)
+      .map((allTeamSpaces) => ({
+        label: `offered personal=${personalSpaces} teams=${allTeamSpaces}`,
+        offer: { personalSpaces, allTeamSpaces },
+      })),
+  ),
+];
 
 /**
  * The SQL form, asked about ONE package in ONE space — with the
@@ -106,7 +126,7 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
   for (const source of SOURCES) {
     for (const { label: homeLabel, here } of HOMES) {
       for (const { label: rowLabel, row } of ROWS) {
-        for (const { label: offerLabel, mode } of OFFERS) {
+        for (const { label: offerLabel, offer } of OFFERS) {
           it(`${source} / ${homeLabel} / ${rowLabel} / ${offerLabel}`, async () => {
             const id = `@placement/${source}`;
             const system = source === "system";
@@ -120,13 +140,15 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
               draftManifest: { name: id, version: "0.1.0", type: "agent" },
             });
             if (row) await seedPackageShare(ctx.defaultSpaceId, id);
-            if (mode) await seedOrgOffer(ctx.orgId, id, mode);
+            if (offer) await seedOrgOffer(ctx.orgId, id, offer);
 
             // The rule itself, spelled out once here so the four forms are
             // compared against the RULE and not merely against each other —
             // four statements agreeing on the same wrong answer is the failure
             // a parity test between them cannot see.
-            const expected = system || (here && !system) || row || mode !== null;
+            // The space under test is a team space: only the team axis reaches it.
+            const offered = offer?.allTeamSpaces === true;
+            const expected = system || (here && !system) || row || offered;
 
             const fromSql = await sqlSaysPlaced(ctx.defaultSpaceId, id);
             const fromQuery = await isPackageReadableInSpace(ctx.defaultSpaceId, id);
@@ -136,8 +158,8 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
               system ||
               placementGrantsRead(
                 { homeSpaceId },
-                // `loadPlacementSpaces`: a row's space, or every space of an offering org.
-                row || mode !== null ? [ctx.defaultSpaceId] : [],
+                // `placedSpaceIds`: a row's space, or every space an offer reaches.
+                row || offered ? [ctx.defaultSpaceId] : [],
                 new Set([ctx.defaultSpaceId]),
               );
             const fromDoor = await doorSaysPlaced(ctx.defaultSpaceId, id);
@@ -153,6 +175,51 @@ describe("the four statements of PLACED answer the same, cell for cell", () => {
       }
     }
   }
+
+  it("each reach places the package in exactly the kinds of space it takes", async () => {
+    const id = "@placement/reach";
+    await seedPackage({
+      id,
+      orgId: ctx.orgId,
+      type: "agent",
+      homeSpaceId: elsewhere,
+      draftManifest: { name: id, version: "0.1.0", type: "agent" },
+    });
+    const personal = (ownerUserId: string) =>
+      seedSpace({ orgId: ctx.orgId, name: "Personal", ownerUserId, visibility: "private" });
+    const spaceOf: Record<OfferSpaceKind, string> = {
+      team: ctx.defaultSpaceId,
+      admin_personal: (await personal(ctx.user.id)).id,
+      member_personal: (await personal((await memberContext(ctx, "member")).user.id)).id,
+    };
+
+    for (const { label, offer } of OFFERS) {
+      if (offer === null) continue;
+      // A fresh cell: the door below leaves rows behind it.
+      await db.delete(spacePackages).where(eq(spacePackages.packageId, id));
+      await db.delete(orgPackageOffers).where(eq(orgPackageOffers.packageId, id));
+      await seedOrgOffer(ctx.orgId, id, offer);
+      const placed = await placedSpaceIds(ctx.orgId, id);
+      for (const [kind, spaceId] of Object.entries(spaceOf) as [OfferSpaceKind, string][]) {
+        const expected = offerReaches(offer, kind);
+        expect({
+          label,
+          kind,
+          fromSql: await sqlSaysPlaced(spaceId, id),
+          fromQuery: await isPackageReadableInSpace(spaceId, id),
+          fromMemory: placementGrantsRead({ homeSpaceId: elsewhere }, placed, new Set([spaceId])),
+          fromDoor: await doorSaysPlaced(spaceId, id),
+        }).toEqual({
+          label,
+          kind,
+          fromSql: expected,
+          fromQuery: expected,
+          fromMemory: expected,
+          fromDoor: expected,
+        });
+      }
+    }
+  });
 
   it("does NOT count a row held by ANOTHER space, in any of the four", async () => {
     // The space narrowing of `placementRowJoin`, asked as a cell. The table

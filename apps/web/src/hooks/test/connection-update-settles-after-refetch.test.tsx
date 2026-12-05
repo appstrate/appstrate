@@ -19,7 +19,7 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { $api, client } = await import("../../api/client.ts");
 const { render } = await import("../../test/render.tsx");
-const { useConnectionShare, useConnectionShareAllSpaces, useRenameIntegrationConnection } =
+const { useConnectionShare, useConnectionShareAllTeamSpaces, useRenameIntegrationConnection } =
   await import("../use-integrations.ts");
 const { useRenameMeConnection } = await import("../use-me-connections.ts");
 
@@ -126,10 +126,12 @@ describe("connection update — settles after the list refetch", () => {
       const list = slowList(qc, policy.key);
       const put = spyOn(client, "PUT");
       put.mockClear();
-      const done = capture(() => useConnectionShareAllSpaces(policy.packageId), qc).mutateAsync({
-        connectionId: "conn_1",
-        enabled: true,
-      });
+      const done = capture(() => useConnectionShareAllTeamSpaces(policy.packageId), qc).mutateAsync(
+        {
+          connectionId: "conn_1",
+          enabled: true,
+        },
+      );
       await Bun.sleep(5);
       expect(status(qc)).toBe("pending");
       expect(put).toHaveBeenCalledWith(policy.route, {
@@ -139,7 +141,7 @@ describe("connection update — settles after the list refetch", () => {
             connectionId: "conn_1",
           },
         },
-        body: { share_all_spaces: true },
+        body: { all_team_spaces: true },
       });
       list.release();
       await done;

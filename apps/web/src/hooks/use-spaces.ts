@@ -8,6 +8,7 @@ import { useInvalidatePaths } from "./use-invalidate-paths";
 import { queryClient } from "../lib/query-client";
 import { isOwnPersonalSpace } from "../lib/own-personal-space";
 import { spaceLabel } from "../lib/space-label";
+import { packageOwner } from "../lib/package-owner";
 import { getCurrentOrgId } from "../stores/org-store";
 import { orgOnlyHeader, useOrgOnlyScope } from "./use-org-scope";
 import { invalidateIntegrationQueries } from "./use-integrations";
@@ -50,6 +51,22 @@ export function useSpaceLabelOf(): (id: string | null | undefined) => string | u
   return (id) => {
     const space = spaces?.find((s) => s.id === id);
     return space && spaceLabel(space, t);
+  };
+}
+
+/**
+ * Who a package belongs to (« Appartient à l'équipe Studio »), by its home space's id;
+ * `undefined` for a home the listing does not hold (`home_space_id` is null when the caller does
+ * not reach it, RBAC spec §6.9).
+ */
+export function usePackageOwnerOf(): (
+  homeSpaceId: string | null | undefined,
+) => string | undefined {
+  const { t } = useTranslation();
+  const { data: spaces } = useSpaces();
+  return (id) => {
+    const space = spaces?.find((s) => s.id === id);
+    return space && packageOwner(space, t);
   };
 }
 

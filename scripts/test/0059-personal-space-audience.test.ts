@@ -1,29 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Script `0059` against the test database: a personal space keeps only what its organization offers. */
+/**
+ * Script `0059` on the schema it runs against: the journal through the floor `v1.0.0-beta.74`
+ * (`0125`), where an offer still has a `mode`. The script is run as an operator runs it, a
+ * process on a `PGLITE_DATA_DIR`, since the test database holds the current schema. A personal
+ * space keeps only what its organization offers.
+ */
 
-import { beforeEach, describe, expect, it } from "bun:test";
-import { and, eq, sql } from "drizzle-orm";
-import { db, toRows } from "@appstrate/db/client";
-import {
-  auditEvents,
-  notifications,
-  notificationTypeValues,
-  orgPackageOffers,
-  schedules,
-  spacePackages,
-} from "@appstrate/db/schema";
-import { runPersonalSpaceAudience } from "../migration/0059-personal-space-audience.ts";
-import { truncateAll } from "../../apps/api/test/helpers/db.ts";
-import { createTestContext, type TestContext } from "../../apps/api/test/helpers/auth.ts";
-import {
-  seedOrgOffer,
-  seedPackage,
-  seedSchedule,
-  seedSpace,
-  seedSpacePackage,
-} from "../../apps/api/test/helpers/seed.ts";
+import { afterEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import { journalPGlite } from "../../apps/api/test/helpers/journal.ts";
 
+const SCRIPT = new URL("../migration/0059-personal-space-audience.ts", import.meta.url).pathname;
+/** The last migration of the floor release: the script runs before upgrading past it. */
+const FLOOR = "0125_space_package_oauth_client_defaults";
+
+const ORG = "e0000000-0000-4000-8000-000000000059";
+const USER = "usr_0059_owner";
+const HOME = "spc_0059_home";
+const TEAM = "spc_0059_team";
+const PERSONAL = "spc_0059_mine";
 const TEAM_AGENT = "@mig0059/team-agent";
 const OWN_AGENT = "@mig0059/own-agent";
 const OFFERED = "@mig0059/offered";
@@ -31,213 +30,254 @@ const INT_ON = "@mig0059/int-on";
 const INT_OFF = "@mig0059/int-off";
 const SYSTEM = "@mig0059/system";
 
-let ctx: TestContext;
-let home: string;
-let personal: string;
-let team: string;
-const lines: string[] = [];
-const run = (apply: boolean) =>
-  runPersonalSpaceAudience({ apply, out: (line) => lines.push(line) });
-/** The rows the script fixes, plus the notifications of the retired kind. */
-const pending = async () => {
-  const [row] = toRows<{ pending: number }>(
-    await db.execute(sql`
-      SELECT (
-        SELECT count(*) FROM space_packages sp
-          JOIN spaces s ON s.id = sp.space_id AND s.owner_user_id IS NOT NULL
-          JOIN packages p ON p.id = sp.package_id
-          WHERE p.org_id IS NOT NULL
-            AND p.org_id = s.org_id
-            AND sp.space_id IS DISTINCT FROM p.home_space_id
-            AND (sp.placed_by_offer = false OR NOT EXISTS (SELECT 1 FROM org_package_offers o
-              WHERE o.org_id = s.org_id AND o.package_id = p.id))
-      )::int + (SELECT count(*) FROM notifications WHERE type = 'package_shared')::int AS pending
-    `),
-  );
-  return row!.pending;
+const BASE = `
+  INSERT INTO "user" (id, name, email) VALUES ('${USER}', 'Owner', 'owner-0059@test.com');
+  INSERT INTO organizations (id, name, slug) VALUES ('${ORG}', 'Mig 0059', 'mig0059');
+  INSERT INTO org_members (org_id, user_id, role) VALUES ('${ORG}', '${USER}', 'owner');
+  INSERT INTO spaces (id, org_id, name, is_default) VALUES
+    ('${HOME}', '${ORG}', 'Home', true), ('${TEAM}', '${ORG}', 'Team', false);
+  INSERT INTO spaces (id, org_id, name, owner_user_id, visibility)
+    VALUES ('${PERSONAL}', '${ORG}', 'Mine', '${USER}', 'private');
+  INSERT INTO packages (id, org_id, type, home_space_id) VALUES
+    ('${TEAM_AGENT}', '${ORG}', 'agent', '${HOME}'),
+    ('${OWN_AGENT}', '${ORG}', 'agent', '${PERSONAL}'),
+    ('${OFFERED}', '${ORG}', 'skill', '${HOME}'),
+    ('${INT_ON}', '${ORG}', 'integration', '${HOME}'),
+    ('${INT_OFF}', '${ORG}', 'integration', '${HOME}');
+  INSERT INTO packages (id, type, source) VALUES ('${SYSTEM}', 'skill', 'system');
+  INSERT INTO org_package_offers (org_id, package_id, mode) VALUES ('${ORG}', '${OFFERED}', 'available');
+`;
+
+const LEGACY = `
+  INSERT INTO space_packages (space_id, package_id, enabled, shared_by) VALUES
+    ('${PERSONAL}', '${OWN_AGENT}', true, NULL),
+    ('${PERSONAL}', '${OFFERED}', true, NULL),
+    ('${PERSONAL}', '${SYSTEM}', true, NULL),
+    ('${PERSONAL}', '${INT_ON}', true, NULL),
+    ('${PERSONAL}', '${INT_OFF}', false, NULL),
+    ('${PERSONAL}', '${TEAM_AGENT}', true, '${USER}'),
+    ('${TEAM}', '${TEAM_AGENT}', true, NULL),
+    ('${TEAM}', '${INT_ON}', true, NULL);
+  INSERT INTO package_schedules (id, package_id, org_id, space_id, user_id, cron_expression) VALUES
+    ('sch_0059_personal', '${TEAM_AGENT}', '${ORG}', '${PERSONAL}', '${USER}', '0 * * * *'),
+    ('sch_0059_team', '${TEAM_AGENT}', '${ORG}', '${TEAM}', '${USER}', '0 * * * *');
+`;
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+const tempDir = (prefix: string) => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
 };
-const rowsOf = async (spaceId: string) =>
-  (await db.select().from(spacePackages).where(eq(spacePackages.spaceId, spaceId)))
-    .map((r) => r.packageId)
-    .sort();
 
-/** The kind CHECK is NOT VALID after drizzle 0117 and still refuses the retired kind: re-state it to seed one. */
-async function insertRetiredNotification() {
-  await db.execute(sql`ALTER TABLE notifications DROP CONSTRAINT notifications_type_valid`);
-  await db.insert(notifications).values({
-    orgId: ctx.orgId,
-    spaceId: personal,
-    recipientType: "user",
-    recipientId: ctx.user.id,
-    type: "package_shared" as never,
-  });
-  // The schema's own list, so the CHECK this leaves behind is the one later test files expect.
-  const kinds = notificationTypeValues.map((v) => `'${v}'`).join(", ");
-  await db.execute(sql`ALTER TABLE notifications ADD CONSTRAINT notifications_type_valid
-    CHECK (type IN (${sql.raw(kinds)})) NOT VALID`);
+/** A data directory at the floor schema holding the base fixture, plus the legacy state if asked. */
+async function floorDatabase(legacy: boolean): Promise<string> {
+  const pg = await journalPGlite({ through: FLOOR });
+  try {
+    await pg.exec(BASE);
+    if (legacy) {
+      await pg.exec(LEGACY);
+      // A database where the script has not run still holds the retired kind under a CHECK left
+      // NOT VALID: re-state the floor's CHECK that way around one such row.
+      const { rows } = await pg.query<{ def: string }>(
+        "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'notifications_type_valid'",
+      );
+      await pg.exec(`
+        ALTER TABLE notifications DROP CONSTRAINT notifications_type_valid;
+        INSERT INTO notifications (org_id, space_id, recipient_type, recipient_id, type)
+          VALUES ('${ORG}', '${PERSONAL}', 'user', '${USER}', 'package_shared');
+        ALTER TABLE notifications ADD CONSTRAINT notifications_type_valid ${rows[0]!.def} NOT VALID;
+      `);
+    }
+    const dataDir = tempDir("pglite-0059-");
+    const seeded = new PGlite(dataDir, { loadDataDir: await pg.dumpDataDir() });
+    await seeded.close();
+    return dataDir;
+  } finally {
+    await pg.close();
+  }
 }
 
-async function constraintValidated(): Promise<boolean> {
-  const [row] = toRows<{ convalidated: boolean }>(
-    await db.execute(
-      "SELECT convalidated FROM pg_constraint WHERE conname = 'notifications_type_valid'",
-    ),
+/** Run the script on `dataDir` as an operator does; its stdout lines. */
+function runScript(dataDir: string, apply: boolean): string[] {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => k !== "DATABASE_URL" && k !== "PGLITE_DATA_DIR"),
   );
-  return row!.convalidated;
+  // A directory with no `.env`, so Bun loads none into the script.
+  const proc = Bun.spawnSync(["bun", SCRIPT, ...(apply ? ["--apply"] : [])], {
+    cwd: tempDir("cwd-0059-"),
+    env: { ...env, PGLITE_DATA_DIR: dataDir },
+  });
+  const lines = proc.stdout.toString().trimEnd().split("\n");
+  expect({ exitCode: proc.exitCode, lines }).toMatchObject({ exitCode: 0 });
+  return lines;
 }
+
+async function inspect<T>(dataDir: string, read: (pg: PGlite) => Promise<T>): Promise<T> {
+  const pg = new PGlite(dataDir);
+  try {
+    return await read(pg);
+  } finally {
+    await pg.close();
+  }
+}
+
+const rows = async <R>(pg: PGlite, query: string) => (await pg.query<R>(query)).rows;
+
+/** The rows the script fixes, plus the notifications of the retired kind. */
+const PENDING = `
+  SELECT (
+    SELECT count(*) FROM space_packages sp
+      JOIN spaces s ON s.id = sp.space_id AND s.owner_user_id IS NOT NULL
+      JOIN packages p ON p.id = sp.package_id
+      WHERE p.org_id IS NOT NULL
+        AND p.org_id = s.org_id
+        AND sp.space_id IS DISTINCT FROM p.home_space_id
+        AND (sp.placed_by_offer = false OR NOT EXISTS (SELECT 1 FROM org_package_offers o
+          WHERE o.org_id = s.org_id AND o.package_id = p.id))
+  )::int + (SELECT count(*) FROM notifications WHERE type = 'package_shared')::int AS pending`;
+
+const SUMMARY_NOTHING =
+  "offers created: 0, rows kept by an offer: 0, rows deleted: 0, schedules disabled: 0, notifications deleted: 0";
 
 describe("0059 — personal spaces take the org offer only", () => {
-  beforeEach(async () => {
-    await truncateAll();
-    lines.length = 0;
-    ctx = await createTestContext({ orgSlug: "mig0059" });
-    home = (await seedSpace({ orgId: ctx.orgId, name: "Home" })).id;
-    team = (await seedSpace({ orgId: ctx.orgId, name: "Team" })).id;
-    personal = (
-      await seedSpace({
-        orgId: ctx.orgId,
-        name: "Mine",
-        ownerUserId: ctx.user.id,
-        visibility: "private",
-      })
-    ).id;
-    await seedPackage({ id: TEAM_AGENT, orgId: ctx.orgId, type: "agent", homeSpaceId: home });
-    await seedPackage({ id: OWN_AGENT, orgId: ctx.orgId, type: "agent", homeSpaceId: personal });
-    await seedPackage({ id: OFFERED, orgId: ctx.orgId, type: "skill", homeSpaceId: home });
-    await seedPackage({ id: INT_ON, orgId: ctx.orgId, type: "integration", homeSpaceId: home });
-    await seedPackage({ id: INT_OFF, orgId: ctx.orgId, type: "integration", homeSpaceId: home });
-    await seedPackage({ id: SYSTEM, orgId: null, type: "skill", source: "system" });
-    await seedOrgOffer(ctx.orgId, OFFERED, "available");
-  });
-
-  async function seedLegacyState() {
-    await seedSpacePackage(personal, OWN_AGENT, { enabled: true });
-    await seedSpacePackage(personal, OFFERED, { enabled: true });
-    await seedSpacePackage(personal, SYSTEM, { enabled: true });
-    await seedSpacePackage(personal, INT_ON, { enabled: true });
-    await seedSpacePackage(personal, INT_OFF, { enabled: false });
-    await seedSpacePackage(personal, TEAM_AGENT, { enabled: true, sharedBy: ctx.user.id });
-    await seedSpacePackage(team, TEAM_AGENT, { enabled: true });
-    await seedSpacePackage(team, INT_ON, { enabled: true });
-    await seedSchedule({
-      packageId: TEAM_AGENT,
-      userId: ctx.user.id,
-      orgId: ctx.orgId,
-      spaceId: personal,
-      enabled: true,
-    });
-    await seedSchedule({
-      packageId: TEAM_AGENT,
-      userId: ctx.user.id,
-      orgId: ctx.orgId,
-      spaceId: team,
-      enabled: true,
-    });
-    await insertRetiredNotification();
-  }
-
   it("a dry run writes nothing", async () => {
-    await seedLegacyState();
-    const before = await pending();
-    const dry = await run(false);
-    expect(lines[0]).toStartWith("database: ");
+    const dataDir = await floorDatabase(true);
+    const lines = runScript(dataDir, false);
+    expect(lines[0]).toBe("0059 — DRY RUN");
+    expect(lines[1]).toBe(`database: PGlite at ${dataDir}`);
+    expect(lines).toContain(`  offered ${INT_ON} to ${ORG}: available`);
+    expect(lines).toContain(
+      "offers created: 1, rows kept by an offer: 2, rows deleted: 2, schedules disabled: 1, notifications deleted: 1",
+    );
     expect(lines.at(-1)).toContain("DRY RUN");
-    expect(dry.offers).toHaveLength(1);
-    expect(dry.deleted).toHaveLength(2);
-    expect(await db.select().from(orgPackageOffers)).toHaveLength(1);
-    expect(await rowsOf(personal)).toHaveLength(6);
-    expect(await db.select().from(notifications)).toHaveLength(1);
-    expect(await constraintValidated()).toBe(false);
-    expect(await pending()).toBe(before);
-  });
+    await inspect(dataDir, async (pg) => {
+      expect(await rows(pg, "SELECT package_id FROM org_package_offers")).toHaveLength(1);
+      expect(
+        await rows(pg, `SELECT 1 FROM space_packages WHERE space_id = '${PERSONAL}'`),
+      ).toHaveLength(6);
+      expect(await rows(pg, "SELECT 1 FROM notifications")).toHaveLength(1);
+      expect(
+        await rows(
+          pg,
+          "SELECT convalidated FROM pg_constraint WHERE conname = 'notifications_type_valid'",
+        ),
+      ).toEqual([{ convalidated: false }]);
+      expect(await rows(pg, PENDING)).toEqual([{ pending: 5 }]);
+    });
+  }, 60_000);
 
-  it("--apply offers the enabled integration, deletes the rest, and leaves the rest alone", async () => {
-    await seedLegacyState();
-    expect(await pending()).toBe(5); // team agent, INT_ON, INT_OFF and OFFERED rows, one notification
-
-    const applied = await run(true);
-    expect(applied.offers).toEqual([{ orgId: ctx.orgId, packageId: INT_ON }]);
-    expect(
-      applied.deleted.map((d) => [d.packageId, d.enabled, d.schedulesDisabled]).sort(),
-    ).toEqual([
-      [INT_OFF, false, 0],
-      [TEAM_AGENT, true, 1],
-    ]);
-    expect(applied.notificationsDeleted).toBe(1);
+  it("--apply offers the enabled integration, deletes the rest, and a second --apply writes nothing", async () => {
+    const dataDir = await floorDatabase(true);
+    const lines = runScript(dataDir, true);
+    expect(lines).toContain(`  offered ${INT_ON} to ${ORG}: available`);
+    expect(lines).toContain(
+      `  deleted ${INT_OFF} → ${PERSONAL}: enabled=false, schedules disabled: 0`,
+    );
+    expect(lines).toContain(
+      `  deleted ${TEAM_AGENT} → ${PERSONAL}: enabled=true, schedules disabled: 1`,
+    );
     expect(lines).toContain(
       "offers created: 1, rows kept by an offer: 2, rows deleted: 2, schedules disabled: 1, notifications deleted: 1",
     );
     expect(lines.at(-1)).toBe("0059: APPLIED — committed.");
 
-    // (a) the offer, with its audit; the row stays.
-    const [offer] = await db
-      .select()
-      .from(orgPackageOffers)
-      .where(eq(orgPackageOffers.packageId, INT_ON));
-    expect(offer).toMatchObject({ mode: "available", offeredBy: null });
-    const [offerAudit] = await db
-      .select()
-      .from(auditEvents)
-      .where(eq(auditEvents.action, "package.offered_to_org"));
-    expect(offerAudit).toMatchObject({
-      actorType: "system",
-      resourceId: INT_ON,
-      after: { orgId: ctx.orgId, mode: "available", reason: "personal_space_audience" },
+    const audits = await inspect(dataDir, async (pg) => {
+      // (a) the offer, with its audit; both rows an offer keeps go with it from now on.
+      expect(
+        await rows(
+          pg,
+          `SELECT mode, offered_by FROM org_package_offers WHERE package_id = '${INT_ON}'`,
+        ),
+      ).toEqual([{ mode: "available", offered_by: null }]);
+      expect(
+        await rows(
+          pg,
+          "SELECT actor_type, resource_id, after FROM audit_events WHERE action = 'package.offered_to_org'",
+        ),
+      ).toEqual([
+        {
+          actor_type: "system",
+          resource_id: INT_ON,
+          after: { orgId: ORG, mode: "available", reason: "personal_space_audience" },
+        },
+      ]);
+      expect(
+        await rows(
+          pg,
+          `SELECT package_id, placed_by_offer, shared_by FROM space_packages
+           WHERE space_id = '${PERSONAL}' ORDER BY package_id`,
+        ),
+      ).toEqual([
+        { package_id: INT_ON, placed_by_offer: true, shared_by: null },
+        { package_id: OFFERED, placed_by_offer: true, shared_by: null },
+        { package_id: OWN_AGENT, placed_by_offer: false, shared_by: null },
+        { package_id: SYSTEM, placed_by_offer: false, shared_by: null },
+      ]);
+      // (b) the team space is left alone; the personal schedule is disabled, the team one is not.
+      expect(
+        await rows(
+          pg,
+          `SELECT package_id FROM space_packages WHERE space_id = '${TEAM}' ORDER BY package_id`,
+        ),
+      ).toEqual([{ package_id: INT_ON }, { package_id: TEAM_AGENT }]);
+      expect(
+        await rows(
+          pg,
+          "SELECT space_id, enabled, disabled_reason FROM package_schedules ORDER BY space_id",
+        ),
+      ).toEqual([
+        { space_id: PERSONAL, enabled: false, disabled_reason: "package_removed" },
+        { space_id: TEAM, enabled: true, disabled_reason: null },
+      ]);
+      expect(
+        await rows(
+          pg,
+          `SELECT actor_type, space_id, resource_id, after FROM audit_events
+           WHERE action = 'package.unshared' ORDER BY resource_id`,
+        ),
+      ).toEqual([
+        {
+          actor_type: "system",
+          space_id: PERSONAL,
+          resource_id: INT_OFF,
+          after: { spaceId: PERSONAL, reason: "personal_space" },
+        },
+        {
+          actor_type: "system",
+          space_id: PERSONAL,
+          resource_id: TEAM_AGENT,
+          after: { spaceId: PERSONAL, reason: "personal_space" },
+        },
+      ]);
+      // (c) notifications gone, CHECK validated, nothing left to fix.
+      expect(await rows(pg, "SELECT 1 FROM notifications")).toEqual([]);
+      expect(
+        await rows(
+          pg,
+          "SELECT convalidated FROM pg_constraint WHERE conname = 'notifications_type_valid'",
+        ),
+      ).toEqual([{ convalidated: true }]);
+      expect(await rows(pg, PENDING)).toEqual([{ pending: 0 }]);
+      return (await rows(pg, "SELECT 1 FROM audit_events")).length;
     });
-    // Both rows an offer keeps go with it from now on.
-    expect(applied.offerRows).toBe(2);
-    const keptRows = await db
-      .select({ packageId: spacePackages.packageId, placedByOffer: spacePackages.placedByOffer })
-      .from(spacePackages)
-      .where(and(eq(spacePackages.spaceId, personal), eq(spacePackages.placedByOffer, true)));
-    expect(keptRows.map((r) => r.packageId).sort()).toEqual([INT_ON, OFFERED].sort());
-    // (b) deleted rows, schedule disabled, audits.
-    expect(await rowsOf(personal)).toEqual([INT_ON, OFFERED, OWN_AGENT, SYSTEM].sort());
-    expect(await rowsOf(team)).toEqual([INT_ON, TEAM_AGENT].sort());
-    const personalSchedule = await db
-      .select()
-      .from(schedules)
-      .where(and(eq(schedules.spaceId, personal), eq(schedules.packageId, TEAM_AGENT)));
-    expect(personalSchedule[0]).toMatchObject({
-      enabled: false,
-      disabledReason: "package_removed",
-    });
-    const teamSchedule = await db.select().from(schedules).where(eq(schedules.spaceId, team));
-    expect(teamSchedule[0]).toMatchObject({ enabled: true, disabledReason: null });
-    const unshared = await db
-      .select()
-      .from(auditEvents)
-      .where(eq(auditEvents.action, "package.unshared"));
-    expect(unshared.map((a) => a.resourceId).sort()).toEqual([INT_OFF, TEAM_AGENT]);
-    expect(unshared[0]).toMatchObject({
-      actorType: "system",
-      spaceId: personal,
-      after: { spaceId: personal, reason: "personal_space" },
-    });
-    // (c) notifications gone, CHECK validated.
-    expect(await db.select().from(notifications)).toEqual([]);
-    expect(await constraintValidated()).toBe(true);
-    // The boot guard's count reaches 0.
-    expect(await pending()).toBe(0);
-  });
 
-  it("a second --apply writes nothing", async () => {
-    await seedLegacyState();
-    await run(true);
-    const auditCount = (await db.select().from(auditEvents)).length;
-    lines.length = 0;
-    const again = await run(true);
-    expect(again).toEqual({
-      offers: [],
-      offerRows: 0,
-      deleted: [],
-      notificationsDeleted: 0,
+    expect(runScript(dataDir, true)).toContain(SUMMARY_NOTHING);
+    await inspect(dataDir, async (pg) => {
+      expect(await rows(pg, "SELECT 1 FROM audit_events")).toHaveLength(audits);
+      expect(await rows(pg, PENDING)).toEqual([{ pending: 0 }]);
     });
-    expect((await db.select().from(auditEvents)).length).toBe(auditCount);
-    expect(await pending()).toBe(0);
-  });
+  }, 60_000);
 
-  it("boots a database with nothing to fix", async () => {
-    expect(await pending()).toBe(0);
-  });
+  it("a database with nothing to fix is left as it is", async () => {
+    const dataDir = await floorDatabase(false);
+    expect(runScript(dataDir, true)).toContain(SUMMARY_NOTHING);
+    await inspect(dataDir, async (pg) => {
+      expect(await rows(pg, "SELECT 1 FROM audit_events")).toEqual([]);
+      expect(await rows(pg, PENDING)).toEqual([{ pending: 0 }]);
+    });
+  }, 60_000);
 });

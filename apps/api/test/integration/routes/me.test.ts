@@ -455,7 +455,7 @@ describe("Me API (/api/me)", () => {
       });
       await db
         .update(integrationConnections)
-        .set({ shareAllSpaces: true })
+        .set({ allTeamSpaces: true })
         .where(eq(integrationConnections.id, id));
 
       for (const person of [ctx, colleague]) {
@@ -1748,7 +1748,7 @@ describe("Me API (/api/me)", () => {
         app.request(`/api/me/connections/${id}/shares`, {
           method: "PUT",
           headers: { ...headers, "Content-Type": "application/json" },
-          body: JSON.stringify({ share_all_spaces: true }),
+          body: JSON.stringify({ all_team_spaces: true }),
         });
 
       // A role preview cannot ride the missing org context: it must name its org.

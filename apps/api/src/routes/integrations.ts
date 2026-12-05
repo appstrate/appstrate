@@ -209,7 +209,7 @@ import {
 } from "../services/integration-pins-service.ts";
 import {
   renameConnection,
-  setConnectionShareAllSpaces,
+  setConnectionAllTeamSpaces,
   shareConnection,
   unshareConnection,
 } from "../services/connection-shares.ts";
@@ -348,7 +348,7 @@ export const setOrgDefaultSchema = z
   })
   .strict();
 
-export const connectionShareAllSpacesSchema = z.object({ share_all_spaces: z.boolean() }).strict();
+export const connectionAllTeamSpacesSchema = z.object({ all_team_spaces: z.boolean() }).strict();
 
 export const discoverIntegrationSchema = z
   .object({
@@ -2125,12 +2125,12 @@ export function createIntegrationsRouter() {
     "/:packageId{@[^/]+/[^/]+}/connections/:connectionId/shares",
     requirePermission("integrations", "connect"),
     async (c) => {
-      const body = await readJsonBody(c, connectionShareAllSpacesSchema);
-      await applyConnectionShareAllSpaces(
+      const body = await readJsonBody(c, connectionAllTeamSpacesSchema);
+      await applyConnectionAllTeamSpaces(
         c,
         spaceEdit(c),
         readConnectionId(c),
-        body.share_all_spaces,
+        body.all_team_spaces,
       );
       return c.body(null, 204);
     },
@@ -2224,7 +2224,7 @@ export function connectionCaller(c: Context<AppEnv>, spaceId: string | null): Co
     governs: spaceId !== null && canConfigureIntegrations(c),
     // `integrations:connect` is already `canConnect`, which `connectionActions` requires first.
     // Consent to every space is not given by a credential confined to some of them.
-    canShareAllSpaces: (orgId) =>
+    canShareAllTeamSpaces: (orgId) =>
       !personaFor(c, orgId) &&
       !credentialConfinedToSpaces(c) &&
       ceilingAllows(c, "integrations:configure"),
@@ -2277,20 +2277,20 @@ export async function applyConnectionRename(
 }
 
 /** Both policy doors: explicit consent plus one audit per newly opened current space. */
-export async function applyConnectionShareAllSpaces(
+export async function applyConnectionAllTeamSpaces(
   c: Context<AppEnv>,
   edit: ConnectionEdit,
   connectionId: string,
   enabled: boolean,
 ): Promise<void> {
-  const result = await setConnectionShareAllSpaces({ ...edit, connectionId, enabled });
+  const result = await setConnectionAllTeamSpaces({ ...edit, connectionId, enabled });
   if (result.policyChanged)
     await recordAuditFromContext(c, {
       action: "integration.connection.sharing.updated",
       resourceType: "integration_connection",
       resourceId: connectionId,
       orgIdOverride: result.orgId,
-      after: { shareAllSpaces: enabled },
+      after: { allTeamSpaces: enabled },
     });
   for (const spaceId of result.addedSpaceIds)
     await recordAuditFromContext(c, {
