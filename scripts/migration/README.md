@@ -1292,7 +1292,7 @@ Rollback: `0100` is one-way at boot — an older build inserts `space_packages` 
 ## Detail — Personal spaces take the org offer only (script `0059`, drizzle `0117`)
 
 **Not a runbook.** A personal space runs what its owner creates, what the organization offers
-(`org_package_offers`, either mode) and what the deployment runs by default; a share no longer
+(`org_package_offers`, whatever its reach) and what the deployment runs by default; a share no longer
 places anything there, and the notification kind `package_shared` is gone. Drizzle `0117`
 re-states the kind CHECK `notifications_type_valid` `NOT VALID`, so existing `package_shared` rows
 survive the migration. Databases still hold rows written under the previous rule, so run `0059` before upgrading past the
