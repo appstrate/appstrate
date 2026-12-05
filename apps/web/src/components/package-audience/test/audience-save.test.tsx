@@ -25,7 +25,12 @@ const TEAM_SPACES = ["spc_on", "spc_off", "spc_new"];
 const ADMINS: OrgOffer = { personal_spaces: "admins", all_team_spaces: false };
 type Placement = LibraryPackageItem["placements"][number];
 
-/** What the server holds, and how each write changes it (the routes' documented behaviour). */
+/**
+ * What the server holds, and how each write changes it (the routes' documented behaviour): while
+ * `all_team_spaces` holds, the library lists every team space as a placement of the offer, row or
+ * not; leaving it, by a `PUT` or a withdrawal, makes every team space an explicit `shared`
+ * placement that keeps its state, a space without a row becoming an active one.
+ */
 function fakeServer() {
   const state = {
     offer: { personal_spaces: "admins", all_team_spaces: true } as OrgOffer | null,
@@ -55,16 +60,24 @@ function fakeServer() {
         activate: "allowed",
         deactivate: "allowed",
       })),
-      placements: [...state.rows].map(([space_id, entry]) => ({
-        space_id,
-        ...entry,
-        shared_by: null,
-      })),
+      placements: TEAM_SPACES.flatMap((space_id) => {
+        const entry =
+          state.rows.get(space_id) ??
+          (state.offer?.all_team_spaces ? { via: "organization", state: "active" } : null);
+        return entry ? [{ space_id, ...entry, shared_by: null }] : [];
+      }),
     };
     return {
       spaces: TEAM_SPACES.map((id) => ({ id, name: id, isDefault: false })),
       packages: { agent: [], skill: [row], integration: [] },
     } as unknown as LibraryResponse;
+  };
+  /** Leaving `all_team_spaces`: every team space but the home keeps its placement as its own. */
+  const keepTeamSpaces = () => {
+    for (const spaceId of TEAM_SPACES) {
+      const entry = state.rows.get(spaceId);
+      state.rows.set(spaceId, { via: "shared", state: entry?.state ?? "active" });
+    }
   };
   const write = (call: string, apply: () => void) => {
     state.calls.push(call);
@@ -82,15 +95,7 @@ function fakeServer() {
     stubs: [
       spyOn(client, "PUT").mockImplementation(((_path: string, init: { body: OrgOffer }) =>
         write("PUT offer", () => {
-          for (const [spaceId, entry] of state.rows) {
-            if (
-              entry.via === "organization" &&
-              state.offer?.all_team_spaces &&
-              !init.body.all_team_spaces
-            ) {
-              state.rows.set(spaceId, { ...entry, via: "shared" });
-            }
-          }
+          if (state.offer?.all_team_spaces && !init.body.all_team_spaces) keepTeamSpaces();
           state.offer = init.body;
         })) as never),
       spyOn(client, "POST").mockImplementation(((path: string, init: unknown) => {
@@ -101,7 +106,12 @@ function fakeServer() {
       }) as never),
       spyOn(client, "DELETE").mockImplementation(((path: string, init: unknown) => {
         const { spaceId, id } = target(init);
-        if (path.endsWith("/org-offer")) return write("DELETE offer", () => (state.offer = null));
+        if (path.endsWith("/org-offer")) {
+          return write("DELETE offer", () => {
+            if (state.offer?.all_team_spaces) keepTeamSpaces();
+            state.offer = null;
+          });
+        }
         if (spaceId) return write(`DELETE share ${spaceId}`, () => state.rows.delete(spaceId));
         return write(`DELETE activate ${id}`, () =>
           state.rows.set(id!, { ...state.rows.get(id!)!, state: "inactive" }),
@@ -160,14 +170,15 @@ function harness(removals: ReadonlySet<string> = new Set()) {
 }
 
 describe("« Qui peut utiliser » — submit, refusal, submit again", () => {
-  it("sends the offer, the removal and the activation once each, across a refused save", async () => {
+  it("sends the offer and the removal once each, across a refused save", async () => {
     server.state.refuse.add("DELETE share spc_off");
     const { submit, fetches } = harness(new Set(["spc_off"]));
 
     await expect(submit()).rejects.toBeInstanceOf(ApiError);
     expect(server.state.calls).toEqual(["PUT offer", "DELETE share spc_off"]);
-    // The offer kept both spaces, the switched-off one still off.
+    // The offer kept every team space, the switched-off one still off, the unlisted one on.
     expect(server.state.rows.get("spc_off")).toEqual({ via: "shared", state: "inactive" });
+    expect(server.state.rows.get("spc_new")).toEqual({ via: "shared", state: "active" });
 
     expect(fetches()).toBe(1);
 
@@ -178,7 +189,6 @@ describe("« Qui peut utiliser » — submit, refusal, submit again", () => {
       "PUT offer",
       "DELETE share spc_off",
       "DELETE share spc_off",
-      "POST activate spc_new",
     ]);
     expect(Object.fromEntries(server.state.rows)).toEqual({
       spc_on: { via: "shared", state: "active" },
@@ -186,16 +196,13 @@ describe("« Qui peut utiliser » — submit, refusal, submit again", () => {
     });
   });
 
-  it("never switches on the space the offer kept off when a later step was refused", async () => {
-    server.state.refuse.add("POST activate spc_new");
+  it("never switches on the space the offer kept off when the offer itself was refused", async () => {
+    server.state.refuse.add("PUT offer");
     const { submit } = harness();
     await expect(submit()).rejects.toBeInstanceOf(ApiError);
     await submit();
-    expect(server.state.calls).toEqual([
-      "PUT offer",
-      "POST activate spc_new",
-      "POST activate spc_new",
-    ]);
+    expect(server.state.calls).toEqual(["PUT offer", "PUT offer"]);
     expect(server.state.rows.get("spc_off")).toEqual({ via: "shared", state: "inactive" });
+    expect(server.state.rows.get("spc_new")).toEqual({ via: "shared", state: "active" });
   });
 });
