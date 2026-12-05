@@ -881,7 +881,7 @@ export function useConnectionShareAllSpaces(packageId?: string, doorSpaceId?: st
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ connectionId, enabled }: { connectionId: string; enabled: boolean }) => {
-      const body = { share_all_spaces: enabled };
+      const body = { all_team_spaces: enabled };
       if (packageId) {
         await client.PUT("/api/integrations/{packageId}/connections/{connectionId}/shares", {
           params: { path: { packageId, connectionId } },

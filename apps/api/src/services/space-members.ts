@@ -440,7 +440,7 @@ export async function unshareConnectionsOfOwnersWithoutAccess(
     ? and(
         eq(c.orgId, scope.orgId),
         scope.userId ? eq(c.userId, scope.userId) : undefined,
-        eq(c.shareAllSpaces, true),
+        eq(c.allTeamSpaces, true),
       )
     : undefined;
   const locked =
@@ -451,7 +451,7 @@ export async function unshareConnectionsOfOwnersWithoutAccess(
             id: c.id,
             userId: c.userId,
             endUserId: c.endUserId,
-            shareAllSpaces: c.shareAllSpaces,
+            allTeamSpaces: c.allTeamSpaces,
           })
           .from(c)
           .where(
@@ -469,11 +469,8 @@ export async function unshareConnectionsOfOwnersWithoutAccess(
       .delete(s)
       .where(and(eq(s.connectionId, row.id), inArray(s.spaceId, targets)))
       .returning({ spaceId: s.spaceId });
-    if (gone.length === 0 && !(scope.stopSharingAllSpaces && row.shareAllSpaces)) continue;
-    await tx
-      .update(c)
-      .set({ updatedAt: new Date(), shareAllSpaces: false })
-      .where(eq(c.id, row.id));
+    if (gone.length === 0 && !(scope.stopSharingAllSpaces && row.allTeamSpaces)) continue;
+    await tx.update(c).set({ updatedAt: new Date(), allTeamSpaces: false }).where(eq(c.id, row.id));
     for (const { spaceId } of gone) withdrawn.push({ connectionId: row.id, spaceId });
   }
   const ownerOf = new Map(locked.map((row) => [row.id, actorFromIds(row.userId, row.endUserId)!]));

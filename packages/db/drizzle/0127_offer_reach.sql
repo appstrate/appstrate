@@ -23,4 +23,6 @@ ALTER TABLE "org_package_offers" ALTER COLUMN "all_team_spaces" DROP DEFAULT;-->
 ALTER TABLE "org_package_offers" DROP CONSTRAINT "org_package_offers_mode_known";--> statement-breakpoint
 ALTER TABLE "org_package_offers" DROP COLUMN "mode";--> statement-breakpoint
 ALTER TABLE "org_package_offers" ADD CONSTRAINT "org_package_offers_personal_spaces_known" CHECK (personal_spaces IN ('none', 'admins', 'all'));--> statement-breakpoint
-ALTER TABLE "org_package_offers" ADD CONSTRAINT "org_package_offers_reaches_a_space" CHECK (personal_spaces <> 'none' OR all_team_spaces);
+ALTER TABLE "org_package_offers" ADD CONSTRAINT "org_package_offers_reaches_a_space" CHECK (personal_spaces <> 'none' OR all_team_spaces);--> statement-breakpoint
+ALTER TABLE "integration_connections" RENAME COLUMN "share_all_spaces" TO "all_team_spaces";--> statement-breakpoint
+ALTER TABLE "integration_connections" RENAME CONSTRAINT "integration_connections_share_all_spaces_org_scoped_user" TO "integration_connections_all_team_spaces_org_scoped_user";

@@ -348,7 +348,7 @@ export const setOrgDefaultSchema = z
   })
   .strict();
 
-export const connectionShareAllSpacesSchema = z.object({ share_all_spaces: z.boolean() }).strict();
+export const connectionShareAllSpacesSchema = z.object({ all_team_spaces: z.boolean() }).strict();
 
 export const discoverIntegrationSchema = z
   .object({
@@ -2130,7 +2130,7 @@ export function createIntegrationsRouter() {
         c,
         spaceEdit(c),
         readConnectionId(c),
-        body.share_all_spaces,
+        body.all_team_spaces,
       );
       return c.body(null, 204);
     },
@@ -2290,7 +2290,7 @@ export async function applyConnectionShareAllSpaces(
       resourceType: "integration_connection",
       resourceId: connectionId,
       orgIdOverride: result.orgId,
-      after: { shareAllSpaces: enabled },
+      after: { allTeamSpaces: enabled },
     });
   for (const spaceId of result.addedSpaceIds)
     await recordAuditFromContext(c, {

@@ -42,7 +42,7 @@ const base: Props = {
   pending: false,
   onShare: () => {},
   canShareAllSpaces: true,
-  shareAllSpaces: false,
+  allTeamSpaces: false,
   onShareAllSpacesChange: () => {},
   onUnshare: () => {},
 };
@@ -142,7 +142,7 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
         treeOf({
           ...base,
           targets: [],
-          shareAllSpaces: enabled,
+          allTeamSpaces: enabled,
           onShareAllSpacesChange: (value) => changes.push(value),
         }),
       )!;
@@ -160,7 +160,7 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
 
   it("names all team spaces without counting personal spaces", () => {
     expect(render(<ConnectionShareEditor {...base} />)).toContain("Vous uniquement");
-    const props = { ...base, shareAllSpaces: true, sharedSpaceIds: [HERE, "spc_other"] };
+    const props = { ...base, allTeamSpaces: true, sharedSpaceIds: [HERE, "spc_other"] };
     const html = render(<ConnectionShareEditor {...props} />);
     expect(html).toContain("Tous les espaces d'équipe");
     expect(html).not.toContain("+ futurs");
@@ -170,10 +170,10 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
   });
 
   it("reads the canonical server mode without a separate team-space listing", () => {
-    const props = { ...base, shareAllSpaces: true, sharedSpaceIds: [HERE], targets: [] };
+    const props = { ...base, allTeamSpaces: true, sharedSpaceIds: [HERE], targets: [] };
     expect(render(<ConnectionShareEditor {...props} />)).toContain("Tous les espaces d'équipe");
     expect(pickerOf(treeOf(props))?.all).toBe(true);
-    expect(render(<ConnectionShareEditor {...props} shareAllSpaces={false} />)).toContain(
+    expect(render(<ConnectionShareEditor {...props} allTeamSpaces={false} />)).toContain(
       "1 espace",
     );
   });

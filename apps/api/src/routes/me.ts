@@ -406,7 +406,7 @@ router.put(
     if (c.req.header(VIEW_AS_HEADER) !== undefined)
       await resolveListingViewAs(c, await getUserOrganizations(c.get("user").id));
     const body = await readJsonBody(c, connectionShareAllSpacesSchema);
-    await applyConnectionShareAllSpaces(c, meEdit(c), readConnectionId(c), body.share_all_spaces);
+    await applyConnectionShareAllSpaces(c, meEdit(c), readConnectionId(c), body.all_team_spaces);
     return c.body(null, 204);
   },
 );

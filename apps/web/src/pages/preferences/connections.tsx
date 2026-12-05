@@ -67,7 +67,7 @@ function ConnectionRow({
   const { openPopup, isPending: reconnecting } = useHostedConnectPopup();
   const reconnectSpaceId = conn.reconnect_space_id;
   const canShare = conn.allowed_actions.includes("share");
-  const canShareAllSpaces = conn.allowed_actions.includes("share_all_spaces");
+  const canShareAllSpaces = conn.allowed_actions.includes("share_all_team_spaces");
   // Shareable spaces and the ones it is already shared into, one entry each. A space of the
   // current organization's listing draws its tile; another organization's keeps its name.
   const shareTargets = [
@@ -182,7 +182,7 @@ function ConnectionRow({
             pending={sharing}
             onShare={onShare}
             canShareAllSpaces={canShareAllSpaces}
-            shareAllSpaces={conn.share_all_spaces ?? false}
+            allTeamSpaces={conn.all_team_spaces ?? false}
             onShareAllSpacesChange={onShareAllSpacesChange}
             onUnshare={onUnshare}
           />

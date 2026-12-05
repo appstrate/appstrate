@@ -16,7 +16,7 @@ export async function shareConnectionsWithNewSpace(tx: Tx, orgId: string, spaceI
   const rows = await tx
     .select({ id: c.id })
     .from(c)
-    .where(and(eq(c.orgId, orgId), eq(c.shareAllSpaces, true)))
+    .where(and(eq(c.orgId, orgId), eq(c.allTeamSpaces, true)))
     .orderBy(asc(c.id))
     .for("update", { of: c });
   if (rows.length === 0) return [];

@@ -218,8 +218,8 @@ export function SharingCell({
         onShare={(targetSpaceId) =>
           shareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })
         }
-        canShareAllSpaces={connection.allowed_actions?.includes("share_all_spaces") ?? false}
-        shareAllSpaces={connection.share_all_spaces ?? false}
+        canShareAllSpaces={connection.allowed_actions?.includes("share_all_team_spaces") ?? false}
+        allTeamSpaces={connection.all_team_spaces ?? false}
         onShareAllSpacesChange={(enabled) =>
           allSpacesSharing.mutate({ connectionId: connection.id, enabled })
         }

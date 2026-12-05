@@ -136,6 +136,17 @@ describe("connection shares", () => {
       },
     );
 
+  it("refuses the retired wire name share_all_spaces", async () => {
+    const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
+    const app = await getTestApp();
+    const response = await app.request("/api/me/connections/" + id + "/shares", {
+      method: "PUT",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ share_all_spaces: true }),
+    });
+    expect(response.status).toBe(400);
+  });
+
   it("shares all team spaces until a withdrawal selects specific spaces", async () => {
     const id = await seedConnection({ spaceId: here, orgScope: true, userId: ctx.user.id });
     const input = { connectionId: id, integrationId: INTEGRATION, caller: orgOwner() };
@@ -143,7 +154,7 @@ describe("connection shares", () => {
     const response = await app.request("/api/me/connections/" + id + "/shares", {
       method: "PUT",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ share_all_spaces: true }),
+      body: JSON.stringify({ all_team_spaces: true }),
     });
     expect(response.status).toBe(204);
     expect((await sharesOf(id)).map((s) => s.spaceId).sort()).toEqual([here, other].sort());
@@ -158,7 +169,7 @@ describe("connection shares", () => {
       .select()
       .from(integrationConnections)
       .where(eq(integrationConnections.id, id));
-    expect(specific!.shareAllSpaces).toBe(false);
+    expect(specific!.allTeamSpaces).toBe(false);
     const before = await sharesOf(id);
     await setConnectionShareAllSpaces({ ...input, enabled: false });
     const excludedFuture = await createSpace(ctx.orgId, { name: "Not auto-shared" });
@@ -187,7 +198,7 @@ describe("connection shares", () => {
       spaceId: here,
     });
     expect(removed).toBe(true);
-    expect(connection.shareAllSpaces).toBe(false);
+    expect(connection.allTeamSpaces).toBe(false);
     expect((await sharesOf(id)).map((s) => s.spaceId)).toEqual([other]);
     const future = await createSpace(ctx.orgId, { name: "Unselected future" });
     expect((await sharesOf(id)).some((s) => s.spaceId === future.id)).toBe(false);
@@ -232,7 +243,7 @@ describe("connection shares", () => {
     )[0]!;
     const result = await unshareConnection({ ...input, spaceId: personal.id });
     expect(result.removed).toBe(false);
-    expect(result.connection.shareAllSpaces).toBe(true);
+    expect(result.connection.allTeamSpaces).toBe(true);
     expect(result.connection.updatedAt).toEqual(before.updatedAt);
   });
 
@@ -254,7 +265,7 @@ describe("connection shares", () => {
       app.request(`/api/me/connections/${id}/shares`, {
         method: "PUT",
         headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-        body: JSON.stringify({ share_all_spaces: enabled }),
+        body: JSON.stringify({ all_team_spaces: enabled }),
       });
     for (const enabled of [true, false]) {
       expect((await put(enabled)).status).toBe(204);
@@ -295,7 +306,7 @@ describe("connection shares", () => {
         const response = await app.request(path, {
           method: "PUT",
           headers,
-          body: JSON.stringify({ share_all_spaces: true }),
+          body: JSON.stringify({ all_team_spaces: true }),
         });
         expect(response.status).toBe(403);
         expect(response.headers.get("X-View-As-Active")).toBe("1");
@@ -305,8 +316,10 @@ describe("connection shares", () => {
         expect(response.status).toBe(
           role === "guest" && path !== "/api/me/connections" ? 403 : 200,
         );
-        // The action, not the `share_all_spaces` field every owner row carries.
-        expect(await response.text()).not.toMatch(/"allowed_actions":\[[^\]]*"share_all_spaces"/);
+        // The action, not the `all_team_spaces` field every owner row carries.
+        expect(await response.text()).not.toMatch(
+          /"allowed_actions":\[[^\]]*"share_all_team_spaces"/,
+        );
       }
     }
     expect(await sharesOf(id)).toEqual([]);
@@ -314,11 +327,11 @@ describe("connection shares", () => {
       .select()
       .from(integrationConnections)
       .where(eq(integrationConnections.id, id));
-    expect(row!.shareAllSpaces).toBe(false);
+    expect(row!.allTeamSpaces).toBe(false);
     const response = await app.request(`/api/me/connections/${id}/shares`, {
       method: "PUT",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ share_all_spaces: true }),
+      body: JSON.stringify({ all_team_spaces: true }),
     });
     expect(response.status).toBe(204);
   });
@@ -350,10 +363,10 @@ describe("connection shares", () => {
       .parse(await response.json());
     const rows = body.data.flatMap((group) => group.connections);
     expect(rows.find((row) => row.connection_id === id)!.allowed_actions).not.toContain(
-      "share_all_spaces",
+      "share_all_team_spaces",
     );
     expect(rows.find((row) => row.connection_id === otherId)!.allowed_actions).toContain(
-      "share_all_spaces",
+      "share_all_team_spaces",
     );
   });
 
@@ -439,7 +452,7 @@ describe("connection shares", () => {
       .select()
       .from(integrationConnections)
       .where(eq(integrationConnections.id, id));
-    expect(row!.shareAllSpaces).toBe(false);
+    expect(row!.allTeamSpaces).toBe(false);
     const future = await createSpace(ctx.orgId, { name: "After demotion" });
     expect((await sharesOf(id)).some((s) => s.spaceId === future.id)).toBe(false);
   });
@@ -465,7 +478,7 @@ describe("connection shares", () => {
       .select()
       .from(integrationConnections)
       .where(eq(integrationConnections.id, id));
-    expect(row!.shareAllSpaces).toBe(false);
+    expect(row!.allTeamSpaces).toBe(false);
     expect(await sharesOf(id)).toEqual([]);
   });
 
@@ -600,7 +613,7 @@ describe("connection shares", () => {
     });
     await db
       .update(integrationConnections)
-      .set({ shareAllSpaces: true })
+      .set({ allTeamSpaces: true })
       .where(eq(integrationConnections.id, id));
     await seedShare(id, other);
     await expect(
@@ -616,7 +629,7 @@ describe("connection shares", () => {
       .select()
       .from(integrationConnections)
       .where(eq(integrationConnections.id, id));
-    expect(row!.shareAllSpaces).toBe(true);
+    expect(row!.allTeamSpaces).toBe(true);
   });
 
   it("withdrawing a share that does not exist reports removed: false", async () => {

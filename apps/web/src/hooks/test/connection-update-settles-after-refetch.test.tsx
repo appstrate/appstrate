@@ -139,7 +139,7 @@ describe("connection update — settles after the list refetch", () => {
             connectionId: "conn_1",
           },
         },
-        body: { share_all_spaces: true },
+        body: { all_team_spaces: true },
       });
       list.release();
       await done;

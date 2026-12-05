@@ -241,7 +241,7 @@ export function connectionActions(
         caller.principal.binding === null &&
         (orgRole === "owner" || orgRole === "admin")
       )
-        actions.push("share_all_spaces");
+        actions.push("share_all_team_spaces");
     }
     return actions;
   }

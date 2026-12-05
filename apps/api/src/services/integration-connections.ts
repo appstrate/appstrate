@@ -4135,7 +4135,7 @@ export function connectionViewOf(
 export function connectionReach(
   row: Pick<
     typeof integrationConnections.$inferSelect,
-    "spaceId" | "originSpaceId" | "shareAllSpaces"
+    "spaceId" | "originSpaceId" | "allTeamSpaces"
   >,
   view: ConnectionView,
 ): ConnectionReach {
@@ -4149,7 +4149,7 @@ export function connectionReach(
     ...(view.owner
       ? {
           shared_space_ids: seen(view.shares),
-          ...(bound === null ? { share_all_spaces: row.shareAllSpaces } : {}),
+          ...(bound === null ? { all_team_spaces: row.allTeamSpaces } : {}),
           origin_space_id: seen([row.originSpaceId])[0] ?? null,
         }
       : {}),

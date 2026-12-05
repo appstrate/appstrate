@@ -226,7 +226,7 @@ export async function unshareConnection(input: ShareInput): Promise<{
 }> {
   const { connectionId, spaceId, caller } = input;
   return db.transaction(async (tx) => {
-    // The row lock orders this with space creation, which re-reads `share_all_spaces` after it.
+    // The row lock orders this with space creation, which re-reads `all_team_spaces` after it.
     const row = await lockVisible(tx, input);
     const [existing] = await tx
       .select({ spaceId: shares.spaceId })
@@ -253,7 +253,7 @@ export async function unshareConnection(input: ShareInput): Promise<{
     // Any effective withdrawal chooses specific spaces and stops sharing with all spaces atomically.
     const [connection] = await tx
       .update(c)
-      .set({ shareAllSpaces: false, updatedAt: new Date() })
+      .set({ allTeamSpaces: false, updatedAt: new Date() })
       .where(eq(c.id, connectionId))
       .returning();
     const owner = actorFromIds(connection!.userId, connection!.endUserId)!;
@@ -299,7 +299,9 @@ export async function setConnectionShareAllSpaces(input: EditInput & { enabled: 
           .for("share")
       : [];
     const row = await lockVisible(tx, input);
-    if (!connectionActions(row, input.caller, false, member?.role).includes("share_all_spaces")) {
+    if (
+      !connectionActions(row, input.caller, false, member?.role).includes("share_all_team_spaces")
+    ) {
       throw forbidden(
         "Sharing with current and future spaces requires the connection owner to administer the organization with integrations:configure",
       );
@@ -314,11 +316,11 @@ export async function setConnectionShareAllSpaces(input: EditInput & { enabled: 
             .onConflictDoNothing()
             .returning({ spaceId: shares.spaceId })
         : [];
-    const policyChanged = row.shareAllSpaces !== input.enabled;
+    const policyChanged = row.allTeamSpaces !== input.enabled;
     if (policyChanged || added.length > 0)
       await tx
         .update(c)
-        .set({ shareAllSpaces: input.enabled, updatedAt: new Date() })
+        .set({ allTeamSpaces: input.enabled, updatedAt: new Date() })
         .where(eq(c.id, row.id));
     return { orgId: row.orgId, policyChanged, addedSpaceIds: added.map((s) => s.spaceId) };
   });

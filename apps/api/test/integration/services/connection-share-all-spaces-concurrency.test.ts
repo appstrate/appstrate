@@ -68,7 +68,7 @@ describeRequiresPostgres("all-spaces connection sharing serializes with space cr
     const release = Promise.withResolvers<void>();
     const policy = db.transaction(async (tx) => {
       await lockOrganizationRow(tx, ctx.orgId);
-      await tx.update(c).set({ shareAllSpaces: true }).where(eq(c.id, connectionId));
+      await tx.update(c).set({ allTeamSpaces: true }).where(eq(c.id, connectionId));
       locked.resolve(
         toRows<{ pid: number }>(await tx.execute(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid,
       );
@@ -152,7 +152,7 @@ describeRequiresPostgres("all-spaces connection sharing serializes with space cr
       release.resolve();
       await creating;
     }
-    expect((await withdrawal).connection.shareAllSpaces).toBe(false);
+    expect((await withdrawal).connection.allTeamSpaces).toBe(false);
     const later = await createSpace(ctx.orgId, { name: "After withdrawal" });
     const remaining = await db.select().from(shares).where(eq(shares.connectionId, connectionId));
     expect(remaining.map((row) => row.spaceId)).toEqual([concurrentId]);
@@ -176,7 +176,7 @@ describeRequiresPostgres("all-spaces connection sharing serializes with space cr
     const withdrawing = db.transaction(async (tx) => {
       await tx.select({ id: c.id }).from(c).where(eq(c.id, connectionId)).for("update");
       await tx.delete(shares).where(eq(shares.connectionId, connectionId));
-      await tx.update(c).set({ shareAllSpaces: false }).where(eq(c.id, connectionId));
+      await tx.update(c).set({ allTeamSpaces: false }).where(eq(c.id, connectionId));
       locked.resolve(
         toRows<{ pid: number }>(await tx.execute(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid,
       );

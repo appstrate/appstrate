@@ -13,7 +13,7 @@ import {
   connectionShareAllSpacesOperation,
   connectionIdSetJsonSchema,
   connectionScopeSchema,
-  shareAllSpacesSchema,
+  allTeamSpacesSchema,
   connectionSetRefusals,
   connectionShareDeleteConflicts,
   connectionShareEndpoints,
@@ -117,7 +117,7 @@ const meConnectionEntrySchema = {
     },
     auth_key: { type: "string" },
     scope: connectionScopeSchema,
-    share_all_spaces: shareAllSpacesSchema,
+    all_team_spaces: allTeamSpacesSchema,
     shared_spaces: {
       type: "array",
       items: namedSpaceSchema,

@@ -4,7 +4,7 @@
  * `0127_offer_reach.sql` on a database at `0126`: every released offer (`available` or
  * `on_by_default`, both of which reached every space) becomes `all` personal spaces + all team
  * spaces, `mode` is gone, and the two CHECKs refuse an unknown `personal_spaces` and an offer
- * reaching nothing.
+ * reaching nothing. The connection flag `share_all_spaces` is renamed `all_team_spaces`, value kept.
  */
 
 import { expect, it } from "bun:test";
@@ -33,6 +33,14 @@ it("gives every released offer the whole organization and refuses an offer reach
         ('@offer/a','skill'), ('@offer/b','skill'), ('@offer/c','skill'), ('@offer/d','skill');
       INSERT INTO org_package_offers (org_id,package_id,mode) VALUES
         ('${org}','@offer/a','available'), ('${org}','@offer/b','on_by_default');
+      INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at)
+        VALUES ('u-0127', 'U', 'u-0127@example.com', true, now(), now());
+      INSERT INTO packages (id,type) VALUES ('@offer/integration','integration');
+      INSERT INTO integration_connections
+        (id, integration_package_id, auth_key, account_id, org_id, space_id, user_id,
+         credentials_encrypted, label, share_all_spaces)
+      VALUES ('01270000-0000-4000-a000-0000000000c1', '@offer/integration', 'primary', 'acct', '${org}',
+        NULL, 'u-0127', 'x', 'Connexion', true);
     `);
     await pg.exec(migration.replaceAll("--> statement-breakpoint", ""));
 
@@ -45,6 +53,16 @@ it("gives every released offer the whole organization and refuses an offer reach
     ).toEqual([
       { package_id: "@offer/a", personal_spaces: "all", all_team_spaces: true },
       { package_id: "@offer/b", personal_spaces: "all", all_team_spaces: true },
+    ]);
+    const connectionColumns = (
+      await pg.query<{ column_name: string }>(
+        `SELECT column_name FROM information_schema.columns WHERE table_name = 'integration_connections'`,
+      )
+    ).rows.map((c) => c.column_name);
+    expect(connectionColumns).toContain("all_team_spaces");
+    expect(connectionColumns).not.toContain("share_all_spaces");
+    expect((await pg.query("SELECT all_team_spaces FROM integration_connections")).rows).toEqual([
+      { all_team_spaces: true },
     ]);
     const columns = (
       await pg.query<{ column_name: string; column_default: string | null }>(

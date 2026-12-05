@@ -50,7 +50,7 @@ export const CONNECTION_ACTIONS = [
   "rename",
   "reconnect",
   "share",
-  "share_all_spaces",
+  "share_all_team_spaces",
   "unshare_here",
 ] as const;
 export type ConnectionAction = (typeof CONNECTION_ACTIONS)[number];
@@ -65,7 +65,7 @@ export interface ConnectionReach {
   /** The owner only (absent otherwise): every space it is shared into, within its credential's binding. */
   shared_space_ids?: string[];
   /** Owner only: shared with every current team space and automatically with future ones. */
-  share_all_spaces?: boolean;
+  all_team_spaces?: boolean;
   /** The owner only (absent otherwise): where an org-scoped row was connected from, within that binding. */
   origin_space_id?: string | null;
 }
