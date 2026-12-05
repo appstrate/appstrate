@@ -2,25 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * 0069 — prepare the data for the offer reach (#2569):
+ * 0069 — prepare the data for the offer reach (#2569). Run on beta.74 (journal through `0126`), app
+ * stopped, `pg_dump` taken, BEFORE this release's migrations: drizzle `0127` refuses to apply while
+ * an `available` offer or an unflagged system-integration row in a personal space remains.
  *
- *   set -a && . ./.env && set +a && \
- *     bun scripts/migration/0069-prepare-offer-reach.ts [--apply]
+ *   set -a && . ./.env && set +a && bun scripts/migration/0069-prepare-offer-reach.ts [--apply]
  *
- * Run on the floor `v1.0.0-beta.74` schema (drizzle journal through `0126`), the app stopped and
- * `pg_dump` taken, BEFORE this release's migrations: drizzle `0127` makes every offer reach every
- * space, placed AND active, and refuses to apply while an `available` offer remains. Dry run by
- * default (rolled back); `--apply` commits; a second `--apply` writes nothing. Targets
- * `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with neither (`lib/database-target.ts`).
- *
- * In one transaction:
- * 1. every `space_packages` row the release counts as placed by an offer but beta.74 wrote with
- *    `placed_by_offer = false` (a system package not active by default, in a personal space) is
- *    flagged, so the release's retraction, which deletes exactly the flagged rows, reaches it;
- * 2. for every `available` offer, each space of the organization where beta.74 ran the package OFF
- *    with no row of its own (no `space_packages` row, and not active by the deployment's default)
- *    gets a switched-off row, `enabled = false`, so it stays off once the offer activates; then the
- *    offer becomes `on_by_default`, which 0127 maps like any other.
+ * Dry run by default (rolled back); a second `--apply` writes nothing. One transaction:
+ * 1. flag `placed_by_offer` on the rows beta.74 wrote `false` that the release counts as offer rows;
+ * 2. give each `available` offer's spaces where beta.74 ran the package off with no row a
+ *    switched-off row, then turn the offer `on_by_default`.
  * Rules and audit shape: README section "Detail — prepare the offer reach".
  */
 
@@ -33,26 +24,16 @@ import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-
 class DryRunRollback extends Error {}
 
 export interface PrepareOfferReach {
-  /** Existing rows set `placed_by_offer = true`. */
   flagged: { spaceId: string; packageId: string }[];
-  /** Offers turned `on_by_default`, with the spaces given a switched-off row. */
   offers: { orgId: string; packageId: string; spaceIds: string[] }[];
   rowsWritten: number;
 }
 
-/**
- * `isActiveByDefault` (`services/package-activation.ts`), the same in beta.74 and the release: a
- * non-integration shipped by the deployment, or a system integration bound to the runtime
- * (`isRuntimeBoundIntegration` on the manifest the boot sync stores in `draft_manifest`).
- */
+/** `isActiveByDefault` (`services/package-activation.ts`), identical in beta.74 and the release. */
 const ACTIVE_BY_DEFAULT = sql`(p.source = 'system' AND (p.type <> 'integration'
   OR jsonb_typeof(p.draft_manifest -> '_meta' -> ${PLATFORM_META_KEY}::text) IS NOT DISTINCT FROM 'object'))`;
 
-/**
- * The release's `placed_by_offer` for a row a door writes for package `p` in space `s`
- * (`offerOnlyRow`, `services/space-packages.ts`): outside the home, for a package the deployment
- * does not ship, or for a system package not active by default in a personal space.
- */
+/** The release's `placed_by_offer` (`offerOnlyRow`, `services/space-packages.ts`) for package `p` in space `s`. */
 const PLACED_BY_OFFER = sql`(p.home_space_id IS DISTINCT FROM s.id AND (p.source IS DISTINCT FROM 'system'
   OR (s.owner_user_id IS NOT NULL AND NOT ${ACTIVE_BY_DEFAULT})))`;
 

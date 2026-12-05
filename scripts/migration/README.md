@@ -1892,6 +1892,12 @@ migrations**, on the beta.74 schema (journal through `0126`), as `0054` does:
 `set -a && . ./.env && set +a && bun scripts/migration/0069-prepare-offer-reach.ts` is the
 dry run; `--apply` commits. It refuses to run with neither `DATABASE_URL` nor `PGLITE_DATA_DIR` set.
 
+`0069`'s audit events use beta.74's action name `package.offer_mode_changed` on purpose: the script
+runs on beta.74, and the release renames the action to `package.offer_changed`. The switched-off
+rows `0069` writes in team spaces for a formerly `available` offer are offer rows; if an admin later
+leaves the team axis (unticks all team spaces or withdraws), the keep rule turns them into
+switched-off explicit placements attributed to that admin, listed in each team space's library.
+
 Verify before migrating: `SELECT count(*) FROM org_package_offers WHERE mode = 'available'` is 0.
 After the release, a space switched off this way lists the package `inactive` rather than `none`,
 and switching it on there is the usual activation.

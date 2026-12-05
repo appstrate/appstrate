@@ -71,6 +71,12 @@ What this does not prove: staging's rows are not production's. The evidence that
 on real data is the rehearsal on a production dump before each release, and staging does not
 replace it.
 
+The release carrying drizzle `0127` (offer reach) refuses to migrate a database holding an `available`
+offer or an unflagged system-integration row in a personal space, and `appstrate-data-scripts` runs
+after the migration, so it cannot clear them. Run `scripts/migration/0069-prepare-offer-reach.ts` on
+the staging/preview database on the previous release before it migrates, or reset the database;
+otherwise `appstrate-migrate` fails at `0127` and the environment crash-loops.
+
 ### Resetting staging
 
 1. Stop the stack.
