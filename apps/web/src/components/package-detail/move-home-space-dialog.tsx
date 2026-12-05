@@ -8,8 +8,9 @@ import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { FormItem } from "@/components/app-ui/form-item";
 import type { PackageType } from "@appstrate/core/validation";
 import { FormModal } from "../form-modal";
-import { SpaceName } from "../space-name";
+import { SpaceTile } from "../space-name";
 import { spaceLabel } from "../../lib/space-label";
+import { packageOwner, packageOwnerName } from "../../lib/package-owner";
 import { useSpaces } from "../../hooks/use-spaces";
 import { useMovePackageHome } from "../../hooks/use-packages";
 import { previousHomeSchedules, writableDestinations } from "../../lib/package-home";
@@ -98,7 +99,7 @@ export function MoveHomeSpaceDialog({
       { id: packageId, homeSpaceId: destination.id, keepInPreviousHome },
       {
         onSuccess: () => {
-          toast.success(t("packages.moveHomeDone", { space: destination.name }));
+          toast.success(t("packages.moveHomeDone", { owner: packageOwner(destination, t) }));
           close();
         },
       },
@@ -122,7 +123,7 @@ export function MoveHomeSpaceDialog({
           writable.length === 0
             ? t("packages.moveHomeEmpty")
             : destination
-              ? t("packages.moveHomePublisher", { space: destination.name })
+              ? t("packages.moveHomePublisher")
               : t("packages.moveHomeHint")
         }
       >
@@ -133,8 +134,13 @@ export function MoveHomeSpaceDialog({
           className="w-full"
           options={writable.map((space) => ({
             value: space.id,
-            label: <SpaceName space={space} size="md" />,
-            textValue: spaceLabel(space, t),
+            label: (
+              <span className="flex min-w-0 items-center gap-2.5 text-sm">
+                <SpaceTile space={space} size="md" />
+                <span className="truncate">{packageOwnerName(space, t)}</span>
+              </span>
+            ),
+            textValue: packageOwnerName(space, t),
           }))}
         />
       </FormItem>

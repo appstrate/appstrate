@@ -106,14 +106,13 @@ export function deedEntry(
 }
 
 /**
- * A package's placement deeds, the one way « Désactiver » and « Retirer de » act, and « Activer »
- * in « Tous les espaces » (`usePackageActivationInSpaces` + {@link deedInSpaces}): with a space
- * selected, in it; in the mode, in the spaces the organization library lets the reader act in.
- * With a space selected, « Activer » goes through `usePackageActivationFlow`, which may ask the
- * package's audience first.
- * `activate` switches the package on at once; `deactivate` and `remove` hand their space to the
- * caller's confirmation (`onDeactivate`, `onRemove`), and are not offered without one. `pending`
- * while a switch is in flight; `setActive` performs one, for that confirmation.
+ * A package's placement deeds (`usePackageActivationInSpaces` + {@link deedInSpaces}): with a space
+ * selected, in it; in « Tous les espaces », in the spaces the organization library lets the reader
+ * act in. `activate` is the mode's alone (with a space selected « Activer » is
+ * `usePackageActivationFlow`, which may ask the audience first) and switches the package on at
+ * once; `deactivate` and `remove` hand their space to the caller's confirmation (`onDeactivate`,
+ * `onRemove`), and are not offered without one. `pending` while a switch is in flight;
+ * `setActive` performs one, for that confirmation.
  */
 export function usePlacementDeeds(
   packageId: string,
@@ -137,8 +136,10 @@ export function usePlacementDeeds(
         }
       : { offered: false };
   return {
-    activate: deed(placement.activateIn, ["spaceChoice.activate", "spaceChoice.activateIn"], (id) =>
-      placement.setActive(id, true),
+    activate: deed(
+      placement.activateIn,
+      ["spaceChoice.activate", "spaceChoice.activateIn"],
+      on ? (id) => placement.setActive(id, true) : undefined,
     ),
     deactivate: deed(
       placement.deactivateIn,

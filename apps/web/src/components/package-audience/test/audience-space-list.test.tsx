@@ -3,9 +3,8 @@
 /**
  * The team spaces of « Qui peut utiliser »: a row with a verb is a live checkbox reporting its
  * tick, a row without one is locked and says why, a placement only shared reads as awaiting its
- * members, a placement kept through a narrowed offer reads as active, and a placement left off
- * offers « Retirer ». « Tous les espaces d'équipe » stands its summary for the list. Rendered as
- * markup, and walked for the handlers.
+ * members, and a placement left off offers « Retirer ». « Tous les espaces d'équipe » stands its
+ * summary for the list. Rendered as markup, and walked for the handlers.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -27,32 +26,25 @@ function space(id: string, overrides: Partial<AudienceSpaceRow> = {}): AudienceS
     name: id,
     icon: null,
     color: null,
-    personal: false,
     member: true,
-    projected: false,
-    active: false,
-    keptOff: false,
+    after: "absent",
     verb: "activate",
     refusal: null,
-    viaOffer: false,
+    write: null,
     home: false,
-    placed: false,
     sharedBy: null,
     removable: false,
-    removing: false,
     ...overrides,
   };
 }
 
 const ROWS = [
   space("spc_live"),
-  space("spc_locked", { verb: "none", refusal: "notOffered" }),
-  space("spc_shared", { active: true, verb: "share" }),
-  space("spc_running", { projected: true, active: true, verb: "deactivate" }),
-  space("spc_off", { placed: true, removable: true }),
-  space("spc_marked", { placed: true, removable: true, removing: true }),
-  space("spc_kept", { active: true, verb: "keep" }),
-  space("spc_kept_off", { active: true, verb: "keep", keptOff: true }),
+  space("spc_locked", { verb: null, refusal: "notOffered" }),
+  space("spc_shared", { after: "awaitingMembers", verb: "share", write: "share" }),
+  space("spc_running", { after: "active", verb: "deactivate" }),
+  space("spc_off", { after: "off", verb: "activate", removable: true }),
+  space("spc_marked", { after: "absent", verb: "remove", write: "remove", removable: true }),
 ];
 
 type Props = Parameters<typeof AudienceSpaceList>[0];
@@ -129,20 +121,15 @@ describe("AudienceSpaceList", () => {
     expect(html).toContain(`>${commonFr["btn.cancel"]}<`);
   });
 
-  it("reads a space kept through a narrowed offer as active, not awaiting its members", () => {
-    const html = render(<AudienceSpaceList {...props({ rows: [ROWS[ROWS.length - 2]!] })} />);
-    expect(html).toContain(settingsFr["catalogue.filter.active"]);
-    expect(html).not.toContain(settingsFr["audience.space.awaitingMembers"]);
-  });
-
-  it("reads a space kept switched off as switched off, with no hint", () => {
+  it("reads a placement left off as switched off, with no hint, and the integration's wording", () => {
     const html = render(
-      <AudienceSpaceList
-        {...props({ rows: [ROWS[ROWS.length - 1]!], hint: () => "hint-for-kept" })}
-      />,
+      <AudienceSpaceList {...props({ rows: [ROWS[4]!], hint: () => "hint-for-off" })} />,
     );
     expect(html).toContain(`>${settingsFr["catalogue.filter.inactive"]}<`);
-    expect(html).not.toContain("hint-for-kept");
+    expect(html).not.toContain("hint-for-off");
+    expect(render(<AudienceSpaceList {...props({ feminine: true })} />)).toContain(
+      settingsFr["audience.space.awaitingMembers_integration"],
+    );
   });
 
   it("names the space on « Retirer » and on « Annuler » alike", () => {

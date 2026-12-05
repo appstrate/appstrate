@@ -109,14 +109,21 @@ export function SpaceName({
   );
 }
 
-/** {@link SpaceName} of a space named by id, read from the space listing; nothing while unknown. */
+/**
+ * {@link SpaceName} of a space named by id, read from the space listing; `fallback` (nothing by
+ * default) while it is unknown.
+ */
 export function SpaceNameOf({
   spaceId,
+  fallback = null,
   ...props
-}: { spaceId: string | null | undefined } & Omit<Parameters<typeof SpaceName>[0], "space">) {
+}: {
+  spaceId: string | null | undefined;
+  fallback?: ReactNode;
+} & Omit<Parameters<typeof SpaceName>[0], "space">) {
   const { data: spaces } = useSpaces();
   const space = spaces?.find((s) => s.id === spaceId);
-  return space ? <SpaceName space={space} {...props} /> : null;
+  return space ? <SpaceName space={space} {...props} /> : fallback;
 }
 
 /**

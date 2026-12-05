@@ -292,7 +292,7 @@
   "apiError.package_not_placed": "This package is not placed in this space.",
   "apiError.package_not_active_in_space": "This package is not active in this space.",
   "apiError.package_has_no_version": "This package has no published version: publish one before sharing it.",
-  "apiError.package_copy_restricted": "The organization reserves copying a package to those who can share it in its owning space: {{message}}",
+  "apiError.package_copy_restricted": "The organization reserves copying a package to those who can share it in the owner's space: {{message}}",
   "apiError.home_move_into_personal_space": "A package cannot be transferred to a personal space: fork it to get a private copy.",
   "apiError.personal_space_takes_offers_only": "Not offered to this personal space: it only uses what it creates, what the organization offers to it and what the platform provides. An administrator can offer it to the whole organization or to the administrators.",
   "apiError.share_target_is_home": "This package already belongs to that space.",

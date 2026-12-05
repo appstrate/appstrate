@@ -135,7 +135,7 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
     expect(picker.testId).toBe(`share-target-${CONN}`);
   });
 
-  it("toggles all-spaces sharing as one server policy, even when no space exists yet", () => {
+  it("toggles all-team-spaces sharing as one server policy, even when no space exists yet", () => {
     for (const enabled of [false, true]) {
       const changes: boolean[] = [];
       const picker = pickerOf(
@@ -160,7 +160,7 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
     expect(pickerOf(treeOf({ ...base, pending: true }))?.disabled).toBe(true);
   });
 
-  it("names all team spaces without counting personal spaces", () => {
+  it("names all team spaces instead of counting the shared ones", () => {
     expect(render(<ConnectionShareEditor {...base} />)).toContain("Vous uniquement");
     const props = { ...base, allTeamSpaces: true, sharedSpaceIds: [HERE, "spc_other"] };
     const html = render(<ConnectionShareEditor {...props} />);
@@ -176,7 +176,7 @@ describe("ConnectionShareEditor — the owner's org-scoped row", () => {
     expect(render(<ConnectionShareEditor {...props} />)).toContain("Tous les espaces d'équipe");
     expect(pickerOf(treeOf(props))?.all).toBe(true);
     expect(render(<ConnectionShareEditor {...props} allTeamSpaces={false} />)).toContain(
-      "1 espace",
+      "1 espace d'équipe",
     );
   });
 

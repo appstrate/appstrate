@@ -45,6 +45,7 @@ import { OAuthClientChoiceModal } from "../integration-connect/oauth-client-choi
 import { useCurrentOrgId } from "../../hooks/use-org";
 import type { ConnectionRow } from "../../lib/connection-rows";
 import { spaceHeader } from "../../lib/scoping-headers";
+import { connectionShareTargets } from "../../lib/connection-share-targets";
 import { useOrgSpaces, useSpaceLabelOf } from "../../hooks/use-spaces";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useCanReach } from "../../hooks/use-can-reach";
@@ -187,18 +188,15 @@ export function SharingCell({
   const labelOf = useSpaceLabelOf();
   // Only the owner carries either list.
   const { data: orgSpaces } = useOrgSpaces(canShare ? orgId : null);
-  const shareTargets = useMemo(() => {
-    // The listed space draws its tile; one the listing lacks keeps the row's name.
-    const listed = new Map((orgSpaces ?? []).map((s) => [s.id, s]));
-    const shareable = connection.shareable_spaces ?? [];
-    const sharedOnly = (connection.shared_space_ids ?? []).filter(
-      (id) => !shareable.some((s) => s.id === id),
-    );
-    return [
-      ...shareable.map((s) => listed.get(s.id) ?? s),
-      ...sharedOnly.map((id) => listed.get(id) ?? { id, name: id }),
-    ];
-  }, [orgSpaces, connection.shareable_spaces, connection.shared_space_ids]);
+  const shareTargets = useMemo(
+    () =>
+      connectionShareTargets(
+        orgSpaces,
+        connection.shareable_spaces ?? [],
+        (connection.shared_space_ids ?? []).map((id) => ({ id, name: id })),
+      ),
+    [orgSpaces, connection.shareable_spaces, connection.shared_space_ids],
+  );
   return (
     <div className="flex min-w-0 flex-col items-start gap-1.5">
       <ConnectionShareEditor

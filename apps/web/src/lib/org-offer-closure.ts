@@ -18,7 +18,10 @@ export interface OfferClosureEntry {
   id: string;
   name: string;
   required: boolean;
-  /** The integration's own offer, as the library knows it: `null` when not offered or not visible. */
+  /**
+   * The integration's own offer; `null` when not offered. Only an owner or admin offers, and an
+   * offer always reaches a space they read (every team space, or their own personal space).
+   */
   offer: OrgOffer | null;
 }
 

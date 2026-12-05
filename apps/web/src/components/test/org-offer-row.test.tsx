@@ -286,9 +286,8 @@ describe("setOrgOffer", () => {
 
 describe("the dialog's team spaces", () => {
   const SPACE_ROWS = [
-    { id: "spc_a", name: "Alpha", icon: null, color: null, personal: false, member: true },
-    { id: "spc_b", name: "Beta", icon: null, color: null, personal: false, member: true },
-    { id: "spc_me", name: "Mon espace", icon: null, color: null, personal: true, member: true },
+    { id: "spc_a", name: "Alpha", icon: null, color: null, member: true },
+    { id: "spc_b", name: "Beta", icon: null, color: null, member: true },
   ];
   function list(item: LibraryPackageItem, next = item.org_offer ?? NO_OFFER, all = false) {
     const rows = audienceSpaceRows(item, SPACE_ROWS, next, {}, new Set(), {
@@ -296,7 +295,7 @@ describe("the dialog's team spaces", () => {
     });
     return render(
       <AudienceSpaceList
-        rows={rows.filter((row) => !row.personal)}
+        rows={rows}
         hereSpaceId="spc_b"
         hint={(spaceId) => (spaceId === "spc_a" ? "missing-in-alpha" : null)}
         onToggle={() => {}}
@@ -308,12 +307,11 @@ describe("the dialog's team spaces", () => {
     );
   }
 
-  it("gives each team space a checkbox, the working space first and marked « ici », never a personal one", () => {
+  it("gives each team space a checkbox, the working space first and marked « ici »", () => {
     const html = list(pkg());
     for (const id of ["spc_a", "spc_b"]) {
       expect(html).toContain(`data-testid="audience-space-${id}"`);
     }
-    expect(html).not.toContain("audience-space-spc_me");
     expect(html.indexOf("audience-space-spc_b")).toBeLessThan(html.indexOf("audience-space-spc_a"));
     expect(html).toContain(settingsFr["catalogue.here"]);
     expect(html).toContain('data-testid="audience-space-all"');

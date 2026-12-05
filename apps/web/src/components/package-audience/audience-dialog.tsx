@@ -1,22 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Qui peut utiliser « {{name}} » »: the one place that decides where a package runs, on two
- * axes: the personal spaces the organization offer reaches (nobody, the administrators, every
- * member), and the team spaces, every one through the offer or the ticked ones. Opened from its
- * availability line (« Modifier »), from « Partager… » and `?share=`, and by the first activation
- * an organization owner or admin makes of a package nobody uses yet. The team list shows what each
- * space will run once the chosen offer is saved; a tick changes one space through the verb
- * `spaceVerb` picks (activate, place for its members, keep, switch off, take away). Unticking
- * « Tous les espaces d'équipe » ticks the team spaces the offer runs it in, so they keep it.
- *
- * « Retirer » asks its confirmation at once and marks the placement for removal. Saving writes,
- * one call at a time (`saveSteps`), the placements that keep it where the narrowed offer would
- * retract it, then the offer, then each other changed space. It is not atomic: a refusal stays in
- * the dialog with what succeeded already saved, and saving again refetches the library and sends
- * only what is left. A package with no published version is refused outside its home: publishing
- * replays the save. Narrowing warns, axis by axis, before the write; an agent whose integrations
- * reach fewer spaces is followed by « Offrir aussi ».
+ * « Qui peut utiliser « {{name}} » »: the personal spaces the organization offer reaches, and the
+ * team spaces, every one through the offer or the ticked ones. Opened from the availability line,
+ * « Partager… » (`?share=`), and the first activation an organization owner or admin makes of a
+ * package nobody uses yet. A save writes its steps in order (`audiencePlan`); it is not atomic: a
+ * refusal stays in the dialog, and saving again plans from the refreshed library.
  */
 
 import { useState } from "react";
@@ -31,15 +20,7 @@ import { ConfirmModal } from "../confirm-modal";
 import { FormModal } from "../form-modal";
 import { TextSkeleton } from "../loading-skeletons";
 import { OrgOfferClosureDialog } from "../org-offer-closure-dialog";
-import {
-  libraryRow,
-  useCatalogueLibrary,
-  useSetOrgOffer,
-  useSetPackageActive,
-  type LibraryResponse,
-  type OrgOffer,
-} from "../../hooks/use-library";
-import { useRemovePackageFromSpace, useSharePackage } from "../../hooks/use-package-shares";
+import { libraryRow, useCatalogueLibrary, type OrgOffer } from "../../hooks/use-library";
 import { fetchPackageDetail, useCreateVersion } from "../../hooks/use-packages";
 import { useSpaces } from "../../hooks/use-spaces";
 import { useSpaceGrant } from "../../hooks/use-permissions";
@@ -50,25 +31,16 @@ import { missingIntegrations } from "../../lib/activation-closure";
 import { cataloguePlacement, detailSpace } from "../../lib/catalogue-placement";
 import { errorMessage } from "../../lib/mutation-error";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
-import { splitPackageRef } from "../../lib/package-paths";
 import { packageKeys } from "../../lib/query-keys";
 import { spaceLabel } from "../../lib/space-label";
 import { isSpaceEnterable } from "../../lib/space-lists";
-import {
-  audienceSpaceChanges,
-  audienceSpaceRows,
-  narrowingWarnings,
-  offerOnly,
-  saveSteps,
-  ticksAfterNarrowingTeams,
-  type AudienceSpace,
-} from "../../lib/audience-spaces";
-import { initialAudience, NO_OFFER } from "../../lib/org-offer-change";
+import { audiencePlan, narrowingWarnings, type AudienceSpace } from "../../lib/audience-spaces";
 import type { OfferWarning } from "../../lib/org-offer-closure";
 import { AudienceHomeNote } from "./audience-home-note";
 import { homeOwnerKind } from "../../lib/package-owner";
 import { AudiencePersonalSpaces } from "./audience-personal-spaces";
 import { AudienceSpaceList } from "./audience-space-list";
+import { useAudienceSave } from "./use-audience-save";
 
 /** The URL parameter that opens the dialog (« Partager… »); its value is the package. */
 export const SHARE_PARAM = "share";
@@ -102,10 +74,7 @@ export function PackageAudienceDialog({
   // Listed first and marked « ici »: the space an activation opened the dialog for, else the working one.
   const workingSpaceId = activation?.spaceId ?? hereSpaceId;
   const { switchSpace } = useSpaceSwitcher();
-  const setOffer = useSetOrgOffer();
-  const setActive = useSetPackageActive({ errorHandledByCaller: true });
-  const share = useSharePackage();
-  const removal = useRemovePackageFromSpace({ errorHandledByCaller: true });
+  const save = useAudienceSave(item.id, beforeActivate);
   const loaded = libraryRow(library.data, item.id);
   const publish = useCreateVersion(loaded?.type ?? "agent", item.id);
   const home = useSpaceGrant(loaded?.home_space_id);
@@ -121,7 +90,7 @@ export function PackageAudienceDialog({
     retry: false,
   });
   const [choice, setChoice] = useState<OrgOffer | null>(null);
-  const [overrides, setOverrides] = useState<Record<string, boolean>>(() =>
+  const [ticks, setTicks] = useState<Record<string, boolean>>(() =>
     activation ? { [activation.spaceId]: true } : {},
   );
   /** The placements left off that the reader marked « Retirer », once confirmed. */
@@ -131,8 +100,6 @@ export function PackageAudienceDialog({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [needsVersion, setNeedsVersion] = useState(false);
-  /** A save failed part-way: the cache may still hold what it changed, so the next one refetches. */
-  const [retrying, setRetrying] = useState(false);
   const [closure, setClosure] = useState<{ offer: OrgOffer; warnings: OfferWarning[] } | null>(
     null,
   );
@@ -144,90 +111,56 @@ export function PackageAudienceDialog({
   }
 
   const name = item.name || item.id;
-  /** Everything the dialog shows and a save sends, from one library snapshot. */
-  const planOf = (data: LibraryResponse | undefined) => {
-    const row = libraryRow(data, item.id);
-    const spaces: AudienceSpace[] = (data?.spaces ?? []).map((space) => {
-      const listed = listing.data?.find((entry) => entry.id === space.id);
-      return {
+  const listed = (id: string) => listing.data?.find((entry) => entry.id === id);
+  const teamSpaces: AudienceSpace[] = (library.data?.spaces ?? []).flatMap((space) => {
+    const entry = listed(space.id);
+    if (entry && isOwnPersonalSpace(entry)) return [];
+    return [
+      {
         id: space.id,
-        name: listed ? spaceLabel(listed, t) : space.name,
-        icon: listed?.icon ?? null,
-        color: listed?.color ?? null,
-        personal: !!listed && isOwnPersonalSpace(listed),
-        member: !!listed && isSpaceEnterable(listed),
-      };
+        name: entry ? spaceLabel(entry, t) : space.name,
+        icon: entry?.icon ?? null,
+        color: entry?.color ?? null,
+        member: !!entry && isSpaceEnterable(entry),
+      },
+    ];
+  });
+  const workingEntry = activation && listed(activation.spaceId);
+  const plan =
+    loaded &&
+    audiencePlan(loaded, teamSpaces, {
+      choice,
+      ticks,
+      removals,
+      workingSpaceId,
+      activation: activation && {
+        spaceId: activation.spaceId,
+        personal: !!workingEntry && isOwnPersonalSpace(workingEntry),
+      },
     });
-    const current = row?.org_offer ?? NO_OFFER;
-    const working = activation && spaces.find((space) => space.id === activation.spaceId);
-    // The working space takes the package only through an offer: « Personne » cannot serve it.
-    const workingOfferOnly = !!row && !!working && offerOnly(row, working);
-    const chosen =
-      choice ??
-      initialAudience(row?.org_offer ?? null, activation && { offerOnly: workingOfferOnly });
-    // A package the deployment activates everywhere takes no offer: only its spaces are edited.
-    const offerShown = !!row && !(row.active_by_default && !row.org_offer);
-    // « Tous les espaces d'équipe » stands for the list only for a reader who may change it.
-    const allTeams = offerShown && !!row?.org_offerable && chosen.all_team_spaces;
-    const rows = row
-      ? audienceSpaceRows(row, spaces, chosen, overrides, removals, {
-          workingSpaceId,
-          teamsListed: !allTeams,
-        })
-      : [];
-    const steps = saveSteps(current, chosen, audienceSpaceChanges(rows));
-    return { row, spaces, current, chosen, offerShown, allTeams, workingOfferOnly, rows, steps };
-  };
-  const { row, spaces, current, chosen, offerShown, allTeams, workingOfferOnly, rows, steps } =
-    planOf(library.data);
-  const teamRows = rows.filter((entry) => !entry.personal);
-  const confirmingLabel = rows.find((entry) => entry.id === confirming)?.name ?? "";
-  const warns = row ? narrowingWarnings(current, chosen, rows, row) : null;
-  const switchedOff = teamRows.filter((entry) => entry.placed && !entry.projected).length;
+  const feminine = loaded?.type === "integration";
+  const confirmingLabel = plan?.rows.find((entry) => entry.id === confirming)?.name ?? "";
+  const warns =
+    plan && loaded ? narrowingWarnings(plan.current, plan.chosen, plan.rows, loaded) : null;
+  const switchedOff = plan?.rows.filter((entry) => entry.after === "off").length ?? 0;
   const loading = library.isLoading || listing.isLoading;
 
-  const submit = async (plan: ReturnType<typeof planOf>) => {
-    const pkg = plan.row;
-    if (!pkg) return;
+  const submit = async () => {
+    if (!plan) return;
     setError(null);
     setNeedsVersion(false);
     setPending(true);
     try {
-      let offered: { offer: OrgOffer; warnings: OfferWarning[] } | null = null;
-      for (const step of plan.steps) {
-        if (step.kind === "offer") {
-          const warnings = await setOffer.mutateAsync({ packageId: pkg.id, offer: step.offer });
-          offered = step.offer && warnings.length > 0 ? { offer: step.offer, warnings } : null;
-          continue;
-        }
-        const { spaceId, verb } = step;
-        if (verb === "activate" && beforeActivate && (await beforeActivate(spaceId))) {
-          setOverrides((prev) => {
-            const next = { ...prev };
-            delete next[spaceId];
-            return next;
-          });
-          continue;
-        }
-        if (verb === "activate" || verb === "deactivate") {
-          await setActive.mutateAsync({ spaceId, packageId: pkg.id, active: verb === "activate" });
-        } else if (verb === "share" || verb === "keep") {
-          await share.mutateAsync({
-            params: { path: splitPackageRef(pkg.id) },
-            body: { spaceId },
-          });
-        } else {
-          await removal.removeAsync({ packageId: pkg.id, target: spaceId });
-        }
+      const { offered, takenOver } = await save(plan.steps);
+      if (takenOver.length > 0) {
+        setTicks((prev) =>
+          Object.fromEntries(Object.entries(prev).filter(([id]) => !takenOver.includes(id))),
+        );
       }
-      const working = plan.rows.find((entry) => entry.id === activation?.spaceId);
-      if (working?.active && !working.keptOff) {
-        activation?.onActivated?.();
-      }
+      if (plan.activates) activation?.onActivated?.();
       if (offered) setClosure(offered);
       else onClose();
     } catch (err) {
-      setRetrying(true);
       // Outside its home a package runs its latest published version: none yet is a step to offer.
       if (err instanceof ApiError && err.code === "package_has_no_version") setNeedsVersion(true);
       else setError(err);
@@ -236,23 +169,19 @@ export function PackageAudienceDialog({
     }
   };
 
-  /** Saves from the library as cached, or refetched first after a failed save (`retrying`). */
-  const save = async (refetch: boolean) =>
-    submit(planOf(refetch ? (await library.refetch()).data : library.data));
-
   /** Publish the draft, then replay the save; the server never publishes on its own (freezing a working copy is the author's call). */
   const publishAndRetry = async () => {
     try {
       const created = await publish.mutateAsync({});
       toast.success(t("audience.published", { version: created.version }));
-      await save(true);
+      await submit();
     } catch (err) {
       setError(err);
     }
   };
 
   // The members page edits the CURRENT space, so reaching the home's means standing in it.
-  const homeSpaceId = row?.home_space_id;
+  const homeSpaceId = loaded?.home_space_id;
   const manageMembers =
     homeSpaceId && home && isSpaceEnterable(home) ? () => switchSpace(homeSpaceId) : undefined;
   const declared = agent?.dependencies.integrations ?? [];
@@ -271,19 +200,19 @@ export function PackageAudienceDialog({
       <FormModal
         onClose={onClose}
         title={t("audience.title", { name })}
-        description={t("audience.description")}
+        description={t(feminine ? "audience.description_integration" : "audience.description")}
         className="sm:max-w-3xl"
         onSubmit={(event) => {
           event.preventDefault();
-          void save(retrying);
+          void submit();
         }}
         error={error ? errorMessage(error) : null}
         isPending={pending || publish.isPending}
         submitLabel={activation ? t("audience.activate") : t("btn.save", { ns: "common" })}
-        submitDisabled={!row || steps.length === 0}
+        submitDisabled={!plan || plan.steps.length === 0}
         submitTestId="audience-submit"
       >
-        {!row ? (
+        {!loaded || !plan ? (
           loading ? (
             <TextSkeleton lines={4} />
           ) : (
@@ -293,16 +222,17 @@ export function PackageAudienceDialog({
           )
         ) : (
           <>
-            {offerShown && (
+            {plan.offerShown && (
               <AudiencePersonalSpaces
-                value={chosen.personal_spaces}
+                value={plan.chosen.personal_spaces}
                 onValueChange={(next) => {
                   setError(null);
-                  setChoice({ ...chosen, personal_spaces: next });
+                  setChoice({ ...plan.chosen, personal_spaces: next });
                 }}
-                disabled={pending || !row.org_offerable}
+                disabled={pending || !loaded.org_offerable}
+                feminine={feminine}
                 unavailable={
-                  workingOfferOnly
+                  plan.offerOnly
                     ? { choice: "none", reason: t("audience.personal.activationNeedsOffer") }
                     : undefined
                 }
@@ -311,42 +241,54 @@ export function PackageAudienceDialog({
             {warns?.personal && (
               <Alert size="sm" variant="warning">
                 <AlertDescription>
-                  {t("audience.personal.narrowWarning", { name })}
+                  {t(
+                    feminine
+                      ? "audience.personal.narrowWarning_integration"
+                      : "audience.personal.narrowWarning",
+                    { name },
+                  )}
                 </AlertDescription>
               </Alert>
             )}
             <section className="flex flex-col gap-2">
               <h3 className="text-sm font-medium">{t("audience.teams.title")}</h3>
               <AudienceSpaceList
-                rows={teamRows}
+                rows={plan.rows}
                 hereSpaceId={workingSpaceId}
                 disabled={pending}
+                feminine={feminine}
                 hint={declared.length > 0 ? missingIn : undefined}
                 onToggle={(spaceId, active) => {
                   setError(null);
-                  setOverrides((prev) => ({ ...prev, [spaceId]: active }));
+                  setTicks((prev) => ({ ...prev, [spaceId]: active }));
                 }}
                 onMarkRemoval={(spaceId, marked) => {
                   setError(null);
                   if (marked) setConfirming(spaceId);
                   else setRemovals((prev) => new Set([...prev].filter((id) => id !== spaceId)));
                 }}
-                all={allTeams}
+                all={plan.allTeams}
                 onAllChange={
-                  offerShown && row.org_offerable
+                  plan.offerShown && loaded.org_offerable
                     ? (all) => {
                         setError(null);
-                        setChoice({ ...chosen, all_team_spaces: all });
-                        // Unticked: the spaces the offer placed it in become ticks, kept at save.
-                        if (!all) {
-                          setOverrides((prev) => ticksAfterNarrowingTeams(row, spaces, prev));
-                        }
+                        setChoice({ ...plan.chosen, all_team_spaces: all });
                       }
                     : undefined
                 }
                 allSummary={[
-                  t("audience.teams.allSummary"),
-                  switchedOff > 0 && t("audience.teams.switchedOff", { count: switchedOff }),
+                  t(
+                    feminine
+                      ? "audience.teams.allSummary_integration"
+                      : "audience.teams.allSummary",
+                  ),
+                  switchedOff > 0 &&
+                    t(
+                      feminine
+                        ? "audience.teams.switchedOff_integration"
+                        : "audience.teams.switchedOff",
+                      { count: switchedOff },
+                    ),
                 ]
                   .filter(Boolean)
                   .join(" ")}
@@ -354,7 +296,14 @@ export function PackageAudienceDialog({
             </section>
             {warns?.teams && (
               <Alert size="sm" variant="warning">
-                <AlertDescription>{t("audience.teams.narrowWarning", { name })}</AlertDescription>
+                <AlertDescription>
+                  {t(
+                    feminine
+                      ? "audience.teams.narrowWarning_integration"
+                      : "audience.teams.narrowWarning",
+                    { name },
+                  )}
+                </AlertDescription>
               </Alert>
             )}
             {needsVersion && (
@@ -363,7 +312,7 @@ export function PackageAudienceDialog({
                 variant="warning"
                 data-testid="audience-needs-version"
                 action={
-                  row.home_writable && (
+                  loaded.home_writable && (
                     <PendingButton
                       type="button"
                       size="sm"
@@ -378,13 +327,13 @@ export function PackageAudienceDialog({
               >
                 <AlertDescription>
                   <p>{t("audience.needsVersion")}</p>
-                  {!row.home_writable && (
+                  {!loaded.home_writable && (
                     <p className="text-muted-foreground">{t("audience.needsVersionNoWrite")}</p>
                   )}
                 </AlertDescription>
               </Alert>
             )}
-            {row.home_shareable && homeListed && (
+            {loaded.home_shareable && homeListed && (
               <AudienceHomeNote
                 owner={homeOwnerKind(homeListed)}
                 onMoveHome={onMoveHome}

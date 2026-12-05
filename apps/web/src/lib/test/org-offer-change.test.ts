@@ -79,23 +79,18 @@ describe("offerNarrows", () => {
 
 describe("initialAudience", () => {
   it("opens on the standing offer, none when there is none", () => {
-    expect(initialAudience(EVERYONE, undefined)).toEqual(EVERYONE);
-    expect(initialAudience(null, undefined)).toEqual(NO_OFFER);
+    expect(initialAudience(EVERYONE, false)).toEqual(EVERYONE);
+    expect(initialAudience(null, false)).toEqual(NO_OFFER);
+    expect(initialAudience(ADMINS, false)).toEqual(ADMINS);
   });
 
-  it("reaches the administrators when activated from a personal space only an offer reaches", () => {
-    expect(initialAudience(null, { offerOnly: true })).toEqual(ADMINS);
-    expect(initialAudience(TEAMS, { offerOnly: true })).toEqual({
+  it("reaches at least the administrators when it must serve the reader's personal space", () => {
+    expect(initialAudience(null, true)).toEqual(ADMINS);
+    expect(initialAudience(TEAMS, true)).toEqual({
       personal_spaces: "admins",
       all_team_spaces: true,
     });
-    // Already reached: nothing to widen.
-    expect(initialAudience(EVERYONE, { offerOnly: true })).toEqual(EVERYONE);
-  });
-
-  it("leaves the offer as it stands when activated from a team space: the space is ticked instead", () => {
-    expect(initialAudience(null, { offerOnly: false })).toEqual(NO_OFFER);
-    expect(initialAudience(ADMINS, { offerOnly: false })).toEqual(ADMINS);
+    expect(initialAudience(EVERYONE, true)).toEqual(EVERYONE);
   });
 });
 

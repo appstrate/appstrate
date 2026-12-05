@@ -109,7 +109,6 @@ describe("the audience dialog", () => {
           ...space,
           icon: null,
           color: null,
-          personal: false,
           member: true,
         })),
         NO_OFFER,

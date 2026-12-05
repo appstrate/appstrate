@@ -1,28 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The organization offer on its two axes: which personal spaces it reaches (nobody, the
-// administrators, every member) and whether it reaches every team space. Pure: the dialog, the
-// audience line and the save order read it.
+// The organization offer on its two axes: which personal spaces it reaches, and whether it
+// reaches every team space.
 
 import type { LibraryPackageItem, OrgOffer } from "../hooks/use-library";
 
 export type PersonalSpacesChoice = OrgOffer["personal_spaces"];
 
-/** The personal-space audiences, from the narrowest to the widest. */
+/** From the narrowest to the widest. */
 export const PERSONAL_SPACES = [
   "none",
   "admins",
   "all",
 ] as const satisfies readonly PersonalSpacesChoice[];
 
-/** How each personal-space audience is named, and the line saying where it runs. */
-export const PERSONAL_SPACES_KEYS: Record<PersonalSpacesChoice, { label: string; help: string }> = {
-  none: { label: "audience.personal.none.label", help: "audience.personal.none.help" },
-  admins: { label: "audience.personal.admins.label", help: "audience.personal.admins.help" },
-  all: { label: "audience.personal.all.label", help: "audience.personal.all.help" },
+/** `helpIntegration`: the help in the feminine, which an integration takes in French. */
+export const PERSONAL_SPACES_KEYS: Record<
+  PersonalSpacesChoice,
+  { label: string; help: string; helpIntegration: string }
+> = {
+  none: {
+    label: "audience.personal.none.label",
+    help: "audience.personal.none.help",
+    helpIntegration: "audience.personal.none.help",
+  },
+  admins: {
+    label: "audience.personal.admins.label",
+    help: "audience.personal.admins.help",
+    helpIntegration: "audience.personal.admins.help_integration",
+  },
+  all: {
+    label: "audience.personal.all.label",
+    help: "audience.personal.all.help",
+    helpIntegration: "audience.personal.all.help_integration",
+  },
 };
 
-/** No offer: the package runs only where it is placed. */
 export const NO_OFFER: OrgOffer = { personal_spaces: "none", all_team_spaces: false };
 
 export function sameOffer(a: OrgOffer, b: OrgOffer): boolean {
@@ -34,12 +47,7 @@ export function offerToWrite(offer: OrgOffer): OrgOffer | null {
   return sameOffer(offer, NO_OFFER) ? null : offer;
 }
 
-/**
- * The offer reaching every space either one reaches, axis by axis: the wider personal audience,
- * and every team space when either does. Offering an agent's integration widens its own offer
- * this way, since an offer is replaced, not added to, and reaching less on one axis would
- * retract it from spaces. `null` (not offered) adds nothing.
- */
+/** The offer reaching every space either one reaches: an offer is replaced, never added to. */
 export function widenOffer(own: OrgOffer | null, agent: OrgOffer): OrgOffer {
   if (!own) return agent;
   return {
@@ -51,10 +59,7 @@ export function widenOffer(own: OrgOffer | null, agent: OrgOffer): OrgOffer {
   };
 }
 
-/**
- * Which axis of the offer reaches fewer spaces going from `current` to `next`: the spaces it
- * stops reaching lose the package, with their schedules, unless it is placed there.
- */
+/** Which axis reaches fewer spaces going from `current` to `next`. */
 export function offerNarrows(
   current: OrgOffer,
   next: OrgOffer,
@@ -68,24 +73,17 @@ export function offerNarrows(
 }
 
 /**
- * The offer the dialog opens on: the standing one, and when an activation from a personal space
- * the package reaches only through an offer opened it, at least the administrators, the narrowest
- * audience that reaches that space. A team space is ticked instead: its axis is left as it stands.
+ * The offer the dialog opens on: the standing one, reaching at least the administrators when it
+ * must serve the reader's personal space (`offerOnly`).
  */
-export function initialAudience(
-  current: OrgOffer | null,
-  activation: { offerOnly: boolean } | undefined,
-): OrgOffer {
+export function initialAudience(current: OrgOffer | null, offerOnly: boolean): OrgOffer {
   const standing = current ?? NO_OFFER;
-  return activation?.offerOnly && standing.personal_spaces === "none"
+  return offerOnly && standing.personal_spaces === "none"
     ? { ...standing, personal_spaces: "admins" }
     : standing;
 }
 
-/**
- * How many team spaces hold the package outside the offer: its home and the spaces it is placed
- * in, on or off. `personalIds` are the reader's listed personal spaces, which only the offer reaches.
- */
+/** How many team spaces hold the package outside the offer: its home and its placements. */
 export function placedTeamSpaces(
   placements: LibraryPackageItem["placements"],
   personalIds: ReadonlySet<string>,

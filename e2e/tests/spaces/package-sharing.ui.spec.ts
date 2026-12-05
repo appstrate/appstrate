@@ -424,8 +424,7 @@ test("a draft-only agent is published from « Qui peut utiliser » itself, then 
   try {
     await page.goto(`/agents/${scope}/${name}`);
     await page.getByRole("button", { name: "Actions", exact: true }).click();
-    // « Partager… » opens « Qui peut utiliser »: one checkbox per space.
-    await page.getByRole("menuitem", { name: /Partager|Share/ }).click();
+    await page.getByRole("menuitem", { name: /Qui peut l'utiliser|Who can use it/ }).click();
     await page.getByTestId(`audience-space-${destination.id}`).click();
 
     // The admin may activate there, so the tick goes through the activation door, which places

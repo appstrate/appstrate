@@ -116,24 +116,30 @@ export function invalidateLibraries(qc: QueryClient) {
 }
 
 /** Activation changes affect the library and every space's package/agent cache. */
+export function invalidatePackageActivation(qc: QueryClient): Promise<unknown> {
+  return Promise.all([
+    invalidateLibraries(qc),
+    qc.invalidateQueries({ queryKey: packageKeys.all }),
+    qc.invalidateQueries({ queryKey: agentsKeys.all }),
+    invalidateIntegrationQueries(qc),
+  ]);
+}
+
 export function useInvalidatePackageActivation() {
   const qc = useQueryClient();
-  return () => {
-    void invalidateLibraries(qc);
-    void qc.invalidateQueries({ queryKey: packageKeys.all });
-    void qc.invalidateQueries({ queryKey: agentsKeys.all });
-    void invalidateIntegrationQueries(qc);
-  };
+  return () => void invalidatePackageActivation(qc);
 }
 
 /**
  * Activate / deactivate a package in one space, for every package family (`POST /api/spaces/{id}/packages`,
  * `DELETE .../{scope}/{name}`). `active: true` upserts (places, sharing from home when allowed) and
- * switches on; `false` switches off and keeps the row and its settings.
+ * switches on; `false` switches off and keeps the row and its settings. `invalidates: false` leaves
+ * the refresh to a caller chaining several writes.
  */
 export function useSetPackageActive({
   errorHandledByCaller,
-}: { errorHandledByCaller?: true } = {}) {
+  invalidates = true,
+}: { errorHandledByCaller?: true; invalidates?: boolean } = {}) {
   const { t } = useTranslation("settings");
   const qc = useQueryClient();
   const invalidate = useInvalidatePackageActivation();
@@ -205,7 +211,7 @@ export function useSetPackageActive({
         if (snapshot) qc.setQueryData(key, snapshot);
       }
     },
-    onSettled: invalidate,
+    onSettled: invalidates ? invalidate : undefined,
     meta: errorHandledByCaller ? { errorHandledByCaller } : undefined,
   });
 }
@@ -268,12 +274,8 @@ export function usePackageActivation(
   const spaceRow = libraryRow(library, packageId);
   const { data: spaces } = useSpaces();
   const personal = !!spaces?.find((space) => space.id === spaceId)?.personal;
-  // A team space not holding the package lacks it from its library: the org-wide library's
-  // per-space `activation` verdict answers then. A personal space holds only what it creates
-  // and what the organization offers to it, so the package's absence there is the refusal. The
-  // org-wide row also says, for a reader who may still choose the package's audience (the space
-  // row says so when there is one), whether any space runs it yet (`audienceAsked`): read only
-  // then, never for a package running here.
+  // A team space lacking the package answers from the org-wide verdicts; a personal space's
+  // absence is the refusal. The org-wide row is read only while the audience may be asked.
   const activeHere = placementIn(spaceRow ?? { placements: [] }, spaceId)?.state === "active";
   const audienceOpen =
     !spaceRow ||
@@ -297,10 +299,7 @@ export function usePackageActivation(
   return {
     /** Off here, and the reader may switch it on. */
     mayActivate: !activeHere && !!gate?.allowed,
-    /**
-     * Set when this activation asks « Qui peut utiliser » first (`audienceAsked`): the package
-     * the dialog names (`usePackageActivationFlow` opens it).
-     */
+    /** The package « Qui peut utiliser » asks about first (`audienceAsked`), else `null`. */
     audience,
     /** Why the server refuses; `null` when allowed or no verdict names a reason. */
     refusal: gate?.refusal ?? null,
@@ -314,9 +313,8 @@ export function usePackageActivation(
 }
 
 /**
- * Whether activating `pkg` asks its audience first: the reader may offer it, nobody chose an
- * audience yet, and either the working space cannot take it by itself (their personal space) or
- * no space runs it yet, so this activation is where the package starts being used.
+ * Whether activating `pkg` asks its audience first: the reader may offer it, no offer stands, and
+ * the working space cannot take it alone or no space runs it yet.
  */
 export function audienceAsked(
   pkg: Pick<LibraryPackageItem, "org_offer" | "org_offerable" | "active_by_default">,
@@ -330,14 +328,12 @@ export function audienceAsked(
   );
 }
 
-/** Which spaces an offer to the organization reaches when they hold no row of their own: personal ones (none, the administrators', every member's) and every team space, or not. */
+/** Which spaces an offer reaches where they hold no row of their own, on two axes. */
 export type OrgOffer = NonNullable<LibraryPackageItem["org_offer"]>;
 
 /**
- * Offers `packageId` to the organization (`PUT …/org-offer`) and answers its `warnings[]` (the
- * integrations an offered agent declares that the organization does not offer), or withdraws the
- * offer when `offer` is `null` (`DELETE`): an offer reaching no space is refused, so it is the
- * caller's to send `null` for one (`offerToWrite`).
+ * Offers `packageId` to the organization (`PUT …/org-offer`) and answers its `warnings[]`, or
+ * withdraws the offer when `offer` is `null` (`DELETE`, see `offerToWrite`).
  */
 export async function setOrgOffer(packageId: string, offer: OrgOffer | null) {
   const params = { params: { path: splitPackageRef(packageId) } };
@@ -352,21 +348,7 @@ export async function setOrgOffer(packageId: string, offer: OrgOffer | null) {
   return data?.warnings ?? [];
 }
 
-/**
- * The offer changes where the package runs in every space without a row of its own: both libraries
- * and every package cache refresh. Its one caller, « Qui peut utiliser », shows a refusal itself.
- */
-export function useSetOrgOffer() {
-  const invalidate = useInvalidatePackageActivation();
-  return useMutation({
-    mutationFn: ({ packageId, offer }: { packageId: string; offer: OrgOffer | null }) =>
-      setOrgOffer(packageId, offer),
-    onSettled: invalidate,
-    meta: { errorHandledByCaller: true },
-  });
-}
-
-/** Offers each package of `requests` in turn (one `PUT …/org-offer` each), then refreshes like {@link useSetOrgOffer}. */
+/** Offers each package of `requests` in turn (one `PUT …/org-offer` each), then refreshes every package cache. */
 export function useOfferOrgClosure() {
   const invalidate = useInvalidatePackageActivation();
   return useMutation({

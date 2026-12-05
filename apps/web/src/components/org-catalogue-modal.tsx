@@ -283,7 +283,7 @@ export function OrgCatalogueModal({
   const nextClosure = () => setClosures((queue) => queue.slice(1));
   const [movingHome, setMovingHome] = useState<string | null>(null);
   const share = useUrlModal(SHARE_PARAM);
-  // « Partager… » opens « Qui peut utiliser » on the package the URL names.
+  // « Qui peut l'utiliser… » opens « Qui peut utiliser » on the package the URL names.
   const sharedRow = share.value ? rowOf({ id: share.value }) : undefined;
   const [removing, setRemoving] = useState<RemovalTarget | null>(null);
   const revokeFrom = (item: CardItem, targetSpaceId: string) =>

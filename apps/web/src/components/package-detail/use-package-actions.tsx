@@ -170,8 +170,6 @@ export function usePackageActions({
     onDeactivate: askConfirm,
     onRemove: setRemoving,
   });
-  // With a space selected, « Activer » is the page's other activation controls' own flow, which
-  // asks the audience first where it must; in « Tous les espaces » it is the placement deed.
   const activation = usePackageActivationFlow(packageId, { enabled: !overview });
   const activate: SpaceDeed = overview
     ? placement.activate

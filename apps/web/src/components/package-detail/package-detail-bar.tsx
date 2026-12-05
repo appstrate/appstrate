@@ -9,7 +9,6 @@ import type { DetailTab } from "../detail-tabs";
 import { PackageIcon } from "../package-icon";
 import { PackageOriginMeta } from "../package-origin-meta";
 import { PackageSpaces } from "../package-spaces";
-import { homeOwnerBesideTiles } from "../../lib/package-home";
 import { SkeletonLine } from "../skeleton-line";
 import { usePackageListCrumb } from "../../hooks/use-package-list-crumb";
 
@@ -23,8 +22,7 @@ interface PackageDetailBarDetail {
   icon?: string | null;
   /**
    * Who the package belongs to (`packageOwner`): its home space decides who may edit it. Absent
-   * for the org catalog and for a home the reader cannot enter. Said only when no space tile
-   * names the home (`homeOwnerBesideTiles`).
+   * for the org catalog and for a home the reader cannot enter.
    */
   homeOwner?: string | null;
   /** The home, when the reader reaches it (`home_space_id`). */
@@ -95,7 +93,7 @@ export function PackageDetailBar<T extends string>({
       meta={
         <>
           <DetailBarId id={detail.id} />
-          <PackageOriginMeta source={detail.source} homeOwner={homeOwnerBesideTiles(detail)} />
+          <PackageOriginMeta source={detail.source} homeOwner={detail.homeOwner} />
         </>
       }
       actions={actions}

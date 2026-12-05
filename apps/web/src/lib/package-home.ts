@@ -27,24 +27,6 @@ export function writableDestinations<T extends SpaceOption>(
 }
 
 /**
- * The owner on a detail header's meta line (`PackageOriginMeta`): said only where no tile names
- * the home — the home's tile leads when the package is active there — and not while the tiles
- * are read (`spaceIds` undefined), so the line does not jump.
- */
-export function homeOwnerBesideTiles({
-  homeSpaceId,
-  homeOwner,
-  spaceIds,
-}: {
-  homeSpaceId: string | null;
-  homeOwner?: string | null;
-  spaceIds: readonly string[] | undefined;
-}): string | null | undefined {
-  if (!spaceIds || (homeSpaceId && spaceIds.includes(homeSpaceId))) return null;
-  return homeOwner;
-}
-
-/**
  * The enabled schedules of `homeSpaceId` that withdrawing the package from it would disable.
  * Until a count is available the dialog still explains the consequence of the move.
  */

@@ -13,6 +13,7 @@ import { SkeletonLine } from "../../components/skeleton-line";
 import { useMyConnections, useRenameMeConnection } from "../../hooks/use-me-connections";
 import { useConnectionShareAllTeamSpaces, useConnectionShare } from "../../hooks/use-integrations";
 import { formatDateField } from "../../lib/format-date";
+import { connectionShareTargets } from "../../lib/connection-share-targets";
 import { EmptyState } from "../../components/page-states";
 import { ItemList } from "../../components/item-list";
 import { PackageIcon } from "../../components/package-icon";
@@ -68,12 +69,7 @@ function ConnectionRow({
   const reconnectSpaceId = conn.reconnect_space_id;
   const canShare = conn.allowed_actions.includes("share");
   const canShareAllTeamSpaces = conn.allowed_actions.includes("share_all_team_spaces");
-  // Shareable spaces and the ones it is already shared into, one entry each. A space of the
-  // current organization's listing draws its tile; another organization's keeps its name.
-  const shareTargets = [
-    ...conn.shareable_spaces,
-    ...conn.shared_spaces.filter((s) => !conn.shareable_spaces.some((c) => c.id === s.id)),
-  ].map((target) => spaces?.find((s) => s.id === target.id) ?? target);
+  const shareTargets = connectionShareTargets(spaces, conn.shareable_spaces, conn.shared_spaces);
 
   const rows: { label: string; value: React.ReactNode }[] = [];
 

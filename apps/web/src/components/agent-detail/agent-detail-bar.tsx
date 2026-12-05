@@ -10,7 +10,6 @@ import { PackageIcon } from "../package-icon";
 import { PackageOriginMeta } from "../package-origin-meta";
 import { PackageSpaces } from "../package-spaces";
 import { HistoricalVersionBadge } from "../package-detail/package-detail-bar";
-import { homeOwnerBesideTiles } from "../../lib/package-home";
 import { usePackageListCrumb } from "../../hooks/use-package-list-crumb";
 
 interface AgentDetailBarDetail {
@@ -18,7 +17,7 @@ interface AgentDetailBarDetail {
   source: string;
   /** The home, when the reader reaches it (`home_space_id`). */
   homeSpaceId: string | null;
-  /** Who the agent belongs to, said only when no space tile names its home (`homeOwnerBesideTiles`). */
+  /** Who the agent belongs to (`packageOwner`). */
   homeOwner?: string | null;
   /** The spaces the reader reaches where the agent is active, home first (`space_ids`). */
   spaceIds: readonly string[];
@@ -92,7 +91,7 @@ export function AgentDetailBar<T extends string>({
       meta={
         <>
           <DetailBarId id={detail.id} />
-          <PackageOriginMeta source={detail.source} homeOwner={homeOwnerBesideTiles(detail)} />
+          <PackageOriginMeta source={detail.source} homeOwner={detail.homeOwner} />
         </>
       }
       actions={actions}

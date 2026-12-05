@@ -7,21 +7,14 @@ import { PackageAudienceDialog } from "./audience-dialog";
 
 type Activation = ReturnType<typeof usePackageActivation>;
 
-/**
- * `usePackageActivation` for a control that switches a package on in the working space, with the
- * one detour an organization owner or admin takes: when the activation asks the package's audience
- * first (`audienceAsked`), `activate` opens « Qui peut utiliser » with the working space ticked
- * instead of writing, and `dialog` is that dialog, to render beside the control. Everyone else
- * activates directly.
- */
+/** `usePackageActivation`, whose `activate` opens `dialog` where it asks the audience first. */
 export function usePackageActivationFlow(
   packageId: string,
   options?: { enabled?: boolean },
 ): Omit<Activation, "audience"> & { dialog: ReactNode } {
   const { audience, ...activation } = usePackageActivation(packageId, options);
   const spaceId = useCurrentSpaceId();
-  // The package and the space as they were when the reader asked: the dialog outlives the offer
-  // it writes, which is what makes `audience` null again.
+  // Held from the click: the offer the dialog writes makes `audience` null again.
   const [asked, setAsked] = useState<{
     item: NonNullable<Activation["audience"]>;
     spaceId: string;
