@@ -292,7 +292,7 @@ export async function reconcilePlacementsAfterRehome(
 }
 
 /** Is `spaceId` a personal space (`spaces.owner_user_id` set)? Read inside the caller's transaction. */
-export async function isPersonalSpace(tx: Tx, spaceId: string): Promise<boolean> {
+async function isPersonalSpace(tx: Tx, spaceId: string): Promise<boolean> {
   const [row] = await tx
     .select({ ownerUserId: spaces.ownerUserId })
     .from(spaces)
@@ -307,7 +307,7 @@ export async function isPersonalSpace(tx: Tx, spaceId: string): Promise<boolean>
  *
  * @returns the disabled schedule ids, whose jobs the caller removes once committed.
  */
-export async function disableArmedSchedules(tx: Tx, where: SQL | undefined): Promise<string[]> {
+async function disableArmedSchedules(tx: Tx, where: SQL | undefined): Promise<string[]> {
   const armed = await tx
     .select({ id: schedules.id })
     .from(schedules)

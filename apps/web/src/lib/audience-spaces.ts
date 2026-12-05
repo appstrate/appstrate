@@ -159,7 +159,7 @@ export type SaveStep =
   { kind: "offer"; offer: OrgOffer | null } | { kind: "space"; spaceId: string; verb: SpaceVerb };
 
 /** The writes of a save: the offer (`null` withdraws it), then removals, shares, switches. */
-export function saveSteps(
+function saveSteps(
   current: OrgOffer,
   next: OrgOffer,
   rows: readonly AudienceSpaceRow[],
