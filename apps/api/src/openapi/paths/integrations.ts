@@ -24,7 +24,7 @@ import { CONNECTION_ACTIONS, CONNECTION_SCOPES } from "@appstrate/shared-types";
 
 export const connectionAllTeamSpacesOperation = {
   description:
-    "Owner only, org-scoped member connection. Requires a user principal, organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling. With all_team_spaces=true, atomically shares with every current team space and enables sharing into future team spaces (including personal spaces converted to teams). Personal spaces stay isolated. Enabling again restores all current team shares, including individual withdrawals. False selects specific-space sharing and keeps existing shares. Every effective individual withdrawal also selects specific-space sharing atomically, through the pin- and schedule-aware DELETE door. Demotion below org admin clears the policy. New spaces and policy changes serialize on the organization row.",
+    "Owner only, org-scoped member connection. Requires a user principal, organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling. With all_team_spaces=true, atomically shares with every current team space and enables sharing into future team spaces (including personal spaces converted to teams). Personal spaces stay isolated. Enabling again restores all current team shares, including individual withdrawals. False selects specific-space sharing and keeps the current team spaces' shares. Every effective individual withdrawal also selects specific-space sharing atomically, through the pin- and schedule-aware DELETE door. Demotion below org admin clears the policy. New spaces and policy changes serialize on the organization row.",
   requestBody: {
     required: true,
     content: {
@@ -297,7 +297,7 @@ export const connectionActionsSchema = {
   type: "array",
   items: { type: "string", enum: [...CONNECTION_ACTIONS] },
   description:
-    "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space).",
+    "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space).",
 } as const;
 
 export const spaceIdSchema = {
@@ -315,7 +315,7 @@ export const sharedHereSchema = {
 export const allTeamSpacesSchema = {
   type: "boolean",
   description:
-    "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically.",
+    "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically.",
 } as const;
 
 /** The owner only (absent otherwise): the spaces the connection is shared into. */
@@ -2913,7 +2913,7 @@ export const integrationsPaths = {
   "/api/integrations/{packageId}/connections/{connectionId}/shares": {
     put: {
       ...connectionAllTeamSpacesOperation,
-      operationId: "setIntegrationConnectionShareAllSpaces",
+      operationId: "setIntegrationConnectionAllTeamSpaces",
       tags: ["Integrations"],
       summary: "Share a connection with current and future team spaces",
       parameters: [

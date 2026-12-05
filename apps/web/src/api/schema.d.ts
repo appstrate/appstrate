@@ -1846,9 +1846,9 @@ export interface paths {
         get?: never;
         /**
          * Share a connection with current and future team spaces
-         * @description Owner only, org-scoped member connection. Requires a user principal, organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling. With all_team_spaces=true, atomically shares with every current team space and enables sharing into future team spaces (including personal spaces converted to teams). Personal spaces stay isolated. Enabling again restores all current team shares, including individual withdrawals. False selects specific-space sharing and keeps existing shares. Every effective individual withdrawal also selects specific-space sharing atomically, through the pin- and schedule-aware DELETE door. Demotion below org admin clears the policy. New spaces and policy changes serialize on the organization row.
+         * @description Owner only, org-scoped member connection. Requires a user principal, organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling. With all_team_spaces=true, atomically shares with every current team space and enables sharing into future team spaces (including personal spaces converted to teams). Personal spaces stay isolated. Enabling again restores all current team shares, including individual withdrawals. False selects specific-space sharing and keeps the current team spaces' shares. Every effective individual withdrawal also selects specific-space sharing atomically, through the pin- and schedule-aware DELETE door. Demotion below org admin clears the policy. New spaces and policy changes serialize on the organization row.
          */
-        put: operations["setIntegrationConnectionShareAllSpaces"];
+        put: operations["setIntegrationConnectionAllTeamSpaces"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2466,9 +2466,9 @@ export interface paths {
         get?: never;
         /**
          * Share an owned connection with current and future team spaces
-         * @description Owner only, org-scoped member connection. Requires a user principal, organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling. With all_team_spaces=true, atomically shares with every current team space and enables sharing into future team spaces (including personal spaces converted to teams). Personal spaces stay isolated. Enabling again restores all current team shares, including individual withdrawals. False selects specific-space sharing and keeps existing shares. Every effective individual withdrawal also selects specific-space sharing atomically, through the pin- and schedule-aware DELETE door. Demotion below org admin clears the policy. New spaces and policy changes serialize on the organization row.
+         * @description Owner only, org-scoped member connection. Requires a user principal, organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling. With all_team_spaces=true, atomically shares with every current team space and enables sharing into future team spaces (including personal spaces converted to teams). Personal spaces stay isolated. Enabling again restores all current team shares, including individual withdrawals. False selects specific-space sharing and keeps the current team spaces' shares. Every effective individual withdrawal also selects specific-space sharing atomically, through the pin- and schedule-aware DELETE door. Demotion below org admin clears the policy. New spaces and policy changes serialize on the organization row.
          */
-        put: operations["setMeConnectionShareAllSpaces"];
+        put: operations["setMeConnectionAllTeamSpaces"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4832,13 +4832,13 @@ export interface paths {
         get?: never;
         /**
          * Offer a package to the organization
-         * @description Offer the package to its organization with the reach in the body, on two independent axes: `personal_spaces` (`none`, `admins`: the personal spaces of the organization's owners and admins, `all`: every member's) and `all_team_spaces` (every team space, present and future). The package is then PLACED and ACTIVE in every space the offer reaches that holds no `space_packages` row of its own. A personal space receives a package it does not own through an offer only; a team space can also receive it on its own, by a placement (`POST …/shares`), which is no part of the offer and survives its narrowing or withdrawal. A space's own row always wins, so a space keeps the package off with an `enabled = false` row (sticky opt-out); with no offer and no row the deployment's default is unchanged. Both fields are required; `personal_spaces: none` with `all_team_spaces: false` reaches nothing and is a `400` (withdraw with `DELETE`). Requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; for a package homed in a space it ALSO requires the package type's `share` permission in that home, re-judged under lock like a placement (a system package has no home, so the organization role alone decides). A package homed in a space needs a published version (`409 package_has_no_version`): outside its home it runs its latest published version. A package already active by the deployment's default (`active_by_default`) takes no new offer: `400`. Answers 201 when the offer is created; offering again with the same reach answers 200 and leaves the offer as it is, and another reach rewrites it (200). A wider reach takes effect at once; a narrower one, on either axis, takes the package away from every space the new reach does not take, exactly as a withdrawal does there (rows that stood on the offer deleted, armed schedules disabled with `package_removed`, the audit carrying their `disabledScheduleIds`), while a team space's own placement stays. `warnings[]` follows `ActivationWarnings`: for an AGENT, one item per integration it declares whose own offer does not reach, on either axis, every space the agent's offer reaches (not offered at all included) and that is not active by default (`code: integration_not_offered`, `required` saying whether a launch where the integration is not active is refused, or proceeds without it); `[]` for any other type. Nothing is offered in their place: offering the integrations is a decision of its own, one `PUT …/org-offer` each. Audited as `package.offered_to_org` when the offer is created and as `package.offer_changed` (`before`: the previous reach) when its reach changes.
+         * @description Offer the package to its organization with the reach in the body, on two independent axes: `personal_spaces` (`none`, `admins`: the personal spaces of the organization's owners and admins, `all`: every member's) and `all_team_spaces` (every team space, present and future). The package is then PLACED and ACTIVE in every space the offer reaches that holds no `space_packages` row of its own. A personal space also receives the packages it owns and the deployment's defaults, which are no part of an offer; a team space can also receive the package on its own, by a placement (`POST …/shares`), which is no part of the offer. A space's own row always wins, so a space keeps the package off with an `enabled = false` row (sticky opt-out); with no offer and no row the deployment's default is unchanged. Both fields are required; `personal_spaces: none` with `all_team_spaces: false` reaches nothing and is a `400` (withdraw with `DELETE`). Requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; for a package homed in a space it ALSO requires the package type's `share` permission in that home, re-judged under lock like a placement (a system package has no home, so the organization role alone decides). A package homed in a space needs a published version (`409 package_has_no_version`): outside its home it runs its latest published version. A package already active by the deployment's default (`active_by_default`) takes no new offer: `400`. Answers 201 when the offer is created; offering again with the same reach answers 200 and leaves the offer as it is, and another reach rewrites it (200). A wider reach takes effect at once. Leaving the team axis, by going `all_team_spaces` from true to false here or by `DELETE …/org-offer` of an offer that had it true, keeps every team space (the home excepted) as an explicit placement in the same transaction (offer rows converted, enabled kept, a space with no row gets an enabled one, schedules stay armed), like a connection's `all_team_spaces: false` keeps its shares; removing a space afterwards is `DELETE …/shares/{spaceId}`. Narrowing `personal_spaces`, like the withdrawal, removes the package from the personal spaces outside the new reach (rows that stood on the offer deleted, armed schedules disabled with `package_removed`, the audit carrying their `disabledScheduleIds`), while a space's own placement stays. `warnings[]` follows `ActivationWarnings`: for an AGENT, one item per integration it declares whose own offer does not reach, on either axis, every space the agent's offer reaches (not offered at all included) and that is not active by default (`code: integration_not_offered`, `required` saying whether a launch where the integration is not active is refused, or proceeds without it); `[]` for any other type. Nothing is offered in their place: offering the integrations is a decision of its own, one `PUT …/org-offer` each. Audited as `package.offered_to_org` when the offer is created and as `package.offer_changed` (`before`: the previous reach) when its reach changes.
          */
         put: operations["offerPackageToOrg"];
         post?: never;
         /**
          * Withdraw a package's offer to the organization
-         * @description Remove the offer, whatever its reach, from every space of the organization in one transaction. A row that only decided about the offer goes with it, its schedules disabled like any withdrawal: a row `placed_by_offer` (the space switched the package off or configured it while it was offered), and, for a system package, its row in a personal space (a personal space takes a system package from an offer alone). A row of its own that is a real placement is unaffected: a share of a package homed in a space, and a system package's row in a team space. In a space holding no row, every enabled schedule of the package is disabled (`disabled_reason: package_removed`, jobs removed). This covers every space of the organization, not only those the offer reached at the time of the withdrawal: a space that left the offer's reach earlier (a narrowing, an owner or admin demoted) is cleaned too. The package's home is left alone (still placed, its schedules, like any deactivated package's, fail visibly), and nothing at all changes when the deployment's default still activates the package everywhere. Same authority as `PUT`. Idempotent: answers 204 when there was no offer. Audited as `package.offer_withdrawn`, with the `disabledScheduleIds` when any.
+         * @description Remove the offer, whatever its reach. Personal spaces lose the package: a row that only decided about the offer goes with it (a row `placed_by_offer`: the space switched the package off or configured it while it was offered; and, for a system package, its row in a personal space, which takes a system package from an offer alone), and every enabled schedule of the package there is disabled (`disabled_reason: package_removed`, jobs removed), in every personal space of the organization, not only those the offer reached at the time (a space that left the reach earlier, an owner or admin demoted, is cleaned too). TEAM spaces keep the package when the withdrawn offer had `all_team_spaces: true`: every team space except the home becomes an explicit placement in the same transaction (offer rows converted, enabled kept, a space with no row gets an enabled one, schedules stay armed), like going `all_team_spaces` from true to false through `PUT`; removing a space afterwards is `DELETE …/shares/{spaceId}`. A withdrawn offer without `all_team_spaces` leaves the team spaces as they are: a share of a package homed in a space and a system package's row in a team space are real placements, unaffected. The package's home is left alone (still placed, its schedules, like any deactivated package's, fail visibly), and nothing at all changes when the deployment's default still activates the package everywhere. Same authority as `PUT`. Idempotent: answers 204 when there was no offer. Audited as `package.offer_withdrawn`, with the `disabledScheduleIds` when any.
          */
         delete: operations["withdrawPackageOrgOffer"];
         options?: never;
@@ -7227,7 +7227,7 @@ export interface components {
                 shared_here: boolean;
                 /** @description Owner only: the spaces whose members may use the connection by an explicit pick — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                 shared_space_ids?: string[];
-                /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically. */
+                /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically. */
                 all_team_spaces?: boolean;
                 /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                 origin_space_id?: string | null;
@@ -7239,7 +7239,7 @@ export interface components {
                  */
                 scope_fit: "exact" | "unjudged" | "broader" | "missing";
                 is_own: boolean;
-                /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). */
+                /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). */
                 allowed_actions: ("rename" | "reconnect" | "share" | "share_all_team_spaces" | "unshare_here")[];
             }[];
         };
@@ -7376,16 +7376,8 @@ export interface components {
             home_deletable: boolean;
             /** @description Whether THIS caller holds the package type's `share` in its home space — the exact predicate every act that widens the audience enforces: the share and the audience listing (`/shares`), plus the activation that has to create the placement first (`POST /api/spaces/{id}/packages` on a package this space does not yet hold). A withdrawal (`DELETE …/shares/{spaceId}`) accepts it too, or the target space's `deactivate` grant. Activating an ALREADY-placed package asks for no `share`. `share` decides who runs the package with whose credentials, so it is granted by the `admin` and `builder` presets and carried by no API key; a custom role may hold it without `write`, or `write` without it. */
             home_shareable: boolean;
-            /** @description The offer to the organization, or `null` when there is none. An offer PLACES and ACTIVATES the package in every space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off), on two independent axes: the personal spaces (`personal_spaces`) and every team space (`all_team_spaces`). An offer always reaches some space: `personal_spaces: none` with `all_team_spaces: false` is no offer. */
-            org_offer: {
-                /**
-                 * @description The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. An offer is the only way a personal space receives a package it does not own.
-                 * @enum {string}
-                 */
-                personal_spaces: "none" | "admins" | "all";
-                /** @description Whether the offer reaches every team space of the organization, present and future. A team space can also receive the package on its own, by a placement (`POST /api/packages/{scope}/{name}/shares`), which is no part of the offer and survives its narrowing or withdrawal. */
-                all_team_spaces: boolean;
-            } | null;
+            /** @description The offer to the organization, or `null` when there is none. An offer PLACES and ACTIVATES the package in every space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off). */
+            org_offer: components["schemas"]["OrgOffer"] | null;
             /** @description Whether THIS caller may offer it, or withdraw the offer, through `PUT|DELETE /api/packages/{scope}/{name}/org-offer`: an owner or admin user credential unconfined to spaces whose scope ceiling leaves the type's `share`, and for a package homed in a space the type's `share` permission in that home. Creating an offer also requires a published version for a homed package. The route stays the authority; this is its verdict served in advance. */
             org_offerable: boolean;
             /** @description Active in every space by the deployment's default alone (a system-source package the deployment switches on: an agent or a skill it ships, or an integration bound to the runtime): an offer would change nothing, so `PUT …/org-offer` refuses to create one (400) while an existing offer can still be withdrawn. */
@@ -7795,6 +7787,16 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        /** @description The reach of an offer of a package to its organization, on two independent axes. An offer reaching nothing is no offer: `personal_spaces: none` with `all_team_spaces: false` is refused (withdraw instead). */
+        OrgOffer: {
+            /**
+             * @description The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. A personal space also receives the packages it owns and the deployment's defaults (system packages active by default), which are no part of an offer.
+             * @enum {string}
+             */
+            personal_spaces: "none" | "admins" | "all";
+            /** @description Whether the offer reaches every team space of the organization, present and future. Going `true` to `false` keeps every team space the offer reached as an explicit placement (running or switched off, schedules kept), like a connection's `all_team_spaces: false` keeps its shares; remove a space afterwards with `DELETE /api/packages/{scope}/{name}/shares/{spaceId}`. A team space can also receive the package on its own, by a placement (`POST …/shares`), which is no part of the offer. */
+            all_team_spaces: boolean;
+        };
         OrgPackageItem: {
             id: string;
             /** @description The spaces of the index where the package is ACTIVE (spc_ prefix): the request's space on a single-space index; on a list spanning spaces, those among the spaces it reads, the package's home first when it is one of them, then in the order of `GET /api/spaces`. */
@@ -7959,15 +7961,7 @@ export interface components {
                 name: string;
             } | null;
             /** @description The offer to the organization (`org_offer` of the library entry). */
-            org_offer: {
-                /**
-                 * @description The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. An offer is the only way a personal space receives a package it does not own.
-                 * @enum {string}
-                 */
-                personal_spaces: "none" | "admins" | "all";
-                /** @description Whether the offer reaches every team space of the organization, present and future. A team space can also receive the package on its own, by a placement (`POST /api/packages/{scope}/{name}/shares`), which is no part of the offer and survives its narrowing or withdrawal. */
-                all_team_spaces: boolean;
-            } | null;
+            org_offer: components["schemas"]["OrgOffer"] | null;
             /** @description Whether THIS caller may offer it or withdraw the offer (`org_offerable` of the library entry). */
             org_offerable: boolean;
             /** @description Active in every space by the deployment's default (`active_by_default` of the library entry). */
@@ -8052,15 +8046,7 @@ export interface components {
             /** @description Package id (`@scope/name`). */
             packageId: string;
             /** @description The reach the offer now has. */
-            org_offer: {
-                /**
-                 * @description The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. An offer is the only way a personal space receives a package it does not own.
-                 * @enum {string}
-                 */
-                personal_spaces: "none" | "admins" | "all";
-                /** @description Whether the offer reaches every team space of the organization, present and future. A team space can also receive the package on its own, by a placement (`POST /api/packages/{scope}/{name}/shares`), which is no part of the offer and survives its narrowing or withdrawal. */
-                all_team_spaces: boolean;
-            };
+            org_offer: components["schemas"]["OrgOffer"];
         };
         /** @description One (package, space) cell of the library map: why the package reaches that space, and whether the space runs it. */
         PackagePlacement: {
@@ -15197,11 +15183,11 @@ export interface operations {
                             shared_here: boolean;
                             /** @description Owner only: the spaces whose members may use the connection by an explicit pick — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                             shared_space_ids?: string[];
-                            /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically. */
+                            /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically. */
                             all_team_spaces?: boolean;
                             /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                             origin_space_id?: string | null;
-                            /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). List surfaces only. */
+                            /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only. */
                             allowed_actions?: ("rename" | "reconnect" | "share" | "share_all_team_spaces" | "unshare_here")[];
                             /** @description The team spaces this caller may share the connection into now — a credential bound to a space, that space at most. The owner's only. List surfaces only. */
                             shareable_spaces?: {
@@ -15526,11 +15512,11 @@ export interface operations {
                                 shared_here: boolean;
                                 /** @description Owner only: the spaces whose members may use the connection by an explicit pick — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                                 shared_space_ids?: string[];
-                                /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically. */
+                                /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically. */
                                 all_team_spaces?: boolean;
                                 /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                                 origin_space_id?: string | null;
-                                /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). List surfaces only. */
+                                /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only. */
                                 allowed_actions?: ("rename" | "reconnect" | "share" | "share_all_team_spaces" | "unshare_here")[];
                                 /** @description The team spaces this caller may share the connection into now — a credential bound to a space, that space at most. The owner's only. List surfaces only. */
                                 shareable_spaces?: {
@@ -15824,11 +15810,11 @@ export interface operations {
                         shared_here: boolean;
                         /** @description Owner only: the spaces whose members may use the connection by an explicit pick — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                         shared_space_ids?: string[];
-                        /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically. */
+                        /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically. */
                         all_team_spaces?: boolean;
                         /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                         origin_space_id?: string | null;
-                        /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). List surfaces only. */
+                        /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only. */
                         allowed_actions?: ("rename" | "reconnect" | "share" | "share_all_team_spaces" | "unshare_here")[];
                         /** @description The team spaces this caller may share the connection into now — a credential bound to a space, that space at most. The owner's only. List surfaces only. */
                         shareable_spaces?: {
@@ -16403,11 +16389,11 @@ export interface operations {
                             shared_here: boolean;
                             /** @description Owner only: the spaces whose members may use the connection by an explicit pick — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                             shared_space_ids?: string[];
-                            /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically. */
+                            /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically. */
                             all_team_spaces?: boolean;
                             /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                             origin_space_id?: string | null;
-                            /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). List surfaces only. */
+                            /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only. */
                             allowed_actions?: ("rename" | "reconnect" | "share" | "share_all_team_spaces" | "unshare_here")[];
                             /** @description The team spaces this caller may share the connection into now — a credential bound to a space, that space at most. The owner's only. List surfaces only. */
                             shareable_spaces?: {
@@ -16514,11 +16500,11 @@ export interface operations {
                         shared_here: boolean;
                         /** @description Owner only: the spaces whose members may use the connection by an explicit pick — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                         shared_space_ids?: string[];
-                        /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically. */
+                        /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically. */
                         all_team_spaces?: boolean;
                         /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                         origin_space_id?: string | null;
-                        /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). List surfaces only. */
+                        /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only. */
                         allowed_actions?: ("rename" | "reconnect" | "share" | "share_all_team_spaces" | "unshare_here")[];
                         /** @description The team spaces this caller may share the connection into now — a credential bound to a space, that space at most. The owner's only. List surfaces only. */
                         shareable_spaces?: {
@@ -16557,7 +16543,7 @@ export interface operations {
             };
         };
     };
-    setIntegrationConnectionShareAllSpaces: {
+    setIntegrationConnectionAllTeamSpaces: {
         parameters: {
             query?: never;
             header?: {
@@ -17448,11 +17434,11 @@ export interface operations {
                                 shared_here: boolean;
                                 /** @description Owner only: the spaces whose members may use the connection by an explicit pick — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                                 shared_space_ids?: string[];
-                                /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically. */
+                                /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically. */
                                 all_team_spaces?: boolean;
                                 /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                                 origin_space_id?: string | null;
-                                /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). List surfaces only. */
+                                /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only. */
                                 allowed_actions?: ("rename" | "reconnect" | "share" | "share_all_team_spaces" | "unshare_here")[];
                                 /** @description The team spaces this caller may share the connection into now — a credential bound to a space, that space at most. The owner's only. List surfaces only. */
                                 shareable_spaces?: {
@@ -19208,14 +19194,14 @@ export interface operations {
                                  * @enum {string}
                                  */
                                 scope: "org" | "space";
-                                /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically. */
+                                /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically. */
                                 all_team_spaces?: boolean;
                                 /** @description The spaces whose members may use it. */
                                 shared_spaces: {
                                     id: string;
                                     name: string;
                                 }[];
-                                /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). */
+                                /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). */
                                 allowed_actions: ("rename" | "reconnect" | "share" | "share_all_team_spaces" | "unshare_here")[];
                                 /** @description The team spaces this caller may share the connection into now — a credential bound to a space, that space at most. The owner's only. */
                                 shareable_spaces: {
@@ -19360,11 +19346,11 @@ export interface operations {
                         shared_here: boolean;
                         /** @description Owner only: the spaces whose members may use the connection by an explicit pick — every one, or to a credential bound to a space, that space at most. Absent for anyone else. */
                         shared_space_ids?: string[];
-                        /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically. */
+                        /** @description Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically. */
                         all_team_spaces?: boolean;
                         /** @description Owner only: the space an org-scoped connection was connected from — a space blocking member connections still accepts it. `null` for a space-scoped connection, once that space is deleted, or to a credential bound to another space. Absent for anyone else. */
                         origin_space_id?: string | null;
-                        /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). List surfaces only. */
+                        /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only. */
                         allowed_actions?: ("rename" | "reconnect" | "share" | "share_all_team_spaces" | "unshare_here")[];
                         /** @description The team spaces this caller may share the connection into now — a credential bound to a space, that space at most. The owner's only. List surfaces only. */
                         shareable_spaces?: {
@@ -19594,7 +19580,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
-    setMeConnectionShareAllSpaces: {
+    setMeConnectionAllTeamSpaces: {
         parameters: {
             query?: never;
             header?: {
@@ -28665,15 +28651,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    /**
-                     * @description The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. An offer is the only way a personal space receives a package it does not own.
-                     * @enum {string}
-                     */
-                    personal_spaces: "none" | "admins" | "all";
-                    /** @description Whether the offer reaches every team space of the organization, present and future. A team space can also receive the package on its own, by a placement (`POST /api/packages/{scope}/{name}/shares`), which is no part of the offer and survives its narrowing or withdrawal. */
-                    all_team_spaces: boolean;
-                };
+                "application/json": components["schemas"]["OrgOffer"];
             };
         };
         responses: {

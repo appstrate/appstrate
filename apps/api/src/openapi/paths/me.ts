@@ -506,7 +506,7 @@ export const mePaths = {
   "/api/me/connections/{connectionId}/shares": {
     put: {
       ...connectionAllTeamSpacesOperation,
-      operationId: "setMeConnectionShareAllSpaces",
+      operationId: "setMeConnectionAllTeamSpaces",
       "x-appstrate-space": { kind: "organization" },
       tags: ["Me"],
       summary: "Share an owned connection with current and future team spaces",

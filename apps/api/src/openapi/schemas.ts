@@ -117,25 +117,6 @@ const TOKEN_USAGE_COUNTER_PROPERTIES = Object.fromEntries(
  * (one cell of the library map) and `PackageAvailability` (the same cell, read
  * for the current space). ONE definition, like `PACKAGE_HOME_PROPERTIES`.
  */
-/** The reach of an offer to the organization, on its two independent axes. */
-export const ORG_OFFER_PROPERTIES = {
-  personal_spaces: {
-    type: "string",
-    enum: [...offerPersonalSpacesValues],
-    description:
-      "The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. An offer is the only way a personal space receives a package it does not own.",
-  },
-  all_team_spaces: {
-    type: "boolean",
-    description:
-      "Whether the offer reaches every team space of the organization, present and future. A team space can also receive the package on its own, by a placement (`POST /api/packages/{scope}/{name}/shares`), which is no part of the offer and survives its narrowing or withdrawal.",
-  },
-} as const;
-
-/** An offer reaching nothing is no offer: never `none` with `false`. */
-const ORG_OFFER_REACH_NOTE =
-  "An offer always reaches some space: `personal_spaces: none` with `all_team_spaces: false` is no offer.";
-
 const PACKAGE_PLACEMENT_STATE_PROPERTIES = {
   via: {
     type: "string",
@@ -3545,10 +3526,9 @@ export const schemas = {
         },
         ...PACKAGE_HOME_PROPERTIES,
         org_offer: {
-          type: ["object", "null"],
-          required: ["personal_spaces", "all_team_spaces"],
-          properties: ORG_OFFER_PROPERTIES,
-          description: `The offer to the organization, or \`null\` when there is none. An offer PLACES and ACTIVATES the package in every space it reaches that holds no \`space_packages\` row of its own (a row always wins; \`enabled = false\` keeps it off), on two independent axes: the personal spaces (\`personal_spaces\`) and every team space (\`all_team_spaces\`). ${ORG_OFFER_REACH_NOTE}`,
+          oneOf: [{ $ref: "#/components/schemas/OrgOffer" }, { type: "null" }],
+          description:
+            "The offer to the organization, or `null` when there is none. An offer PLACES and ACTIVATES the package in every space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off).",
         },
         org_offerable: {
           type: "boolean",
@@ -3599,9 +3579,7 @@ export const schemas = {
     properties: {
       ...PACKAGE_PLACEMENT_STATE_PROPERTIES,
       org_offer: {
-        type: ["object", "null"],
-        required: ["personal_spaces", "all_team_spaces"],
-        properties: ORG_OFFER_PROPERTIES,
+        oneOf: [{ $ref: "#/components/schemas/OrgOffer" }, { type: "null" }],
         description: "The offer to the organization (`org_offer` of the library entry).",
       },
       org_offerable: {
@@ -3663,6 +3641,30 @@ export const schemas = {
       },
     },
   },
+  OrgOffer: {
+    type: "object",
+    description:
+      "The reach of an offer of a package to its organization, on two independent axes. An offer reaching nothing is no offer: `personal_spaces: none` with `all_team_spaces: false` is refused (withdraw instead).",
+    required: ["personal_spaces", "all_team_spaces"],
+    additionalProperties: false,
+    properties: {
+      personal_spaces: {
+        type: "string",
+        enum: [...offerPersonalSpacesValues],
+        description:
+          "The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. A personal space also receives the packages it owns and the deployment's defaults (system packages active by default), which are no part of an offer.",
+      },
+      all_team_spaces: {
+        type: "boolean",
+        description:
+          "Whether the offer reaches every team space of the organization, present and future. Going `true` to `false` keeps every team space the offer reached as an explicit placement (running or switched off, schedules kept), like a connection's `all_team_spaces: false` keeps its shares; remove a space afterwards with `DELETE /api/packages/{scope}/{name}/shares/{spaceId}`. A team space can also receive the package on its own, by a placement (`POST …/shares`), which is no part of the offer.",
+      },
+    },
+    not: {
+      required: ["personal_spaces", "all_team_spaces"],
+      properties: { personal_spaces: { const: "none" }, all_team_spaces: { const: false } },
+    },
+  },
   PackageOrgOffer: {
     type: "object",
     description:
@@ -3672,9 +3674,7 @@ export const schemas = {
       object: { type: "string", enum: ["package_org_offer"] },
       packageId: { type: "string", description: "Package id (`@scope/name`)." },
       org_offer: {
-        type: "object",
-        required: ["personal_spaces", "all_team_spaces"],
-        properties: ORG_OFFER_PROPERTIES,
+        allOf: [{ $ref: "#/components/schemas/OrgOffer" }],
         description: "The reach the offer now has.",
       },
     },

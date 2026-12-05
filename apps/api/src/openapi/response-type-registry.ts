@@ -330,6 +330,8 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
     "package detail sub-object (integration, agent, skill); mirrored by the optional `availability` of the AgentDetail / OrgPackageItemDetail shared-types",
   PackageShare:
     "share-audience wire projected by `listPackageShares` (team spaces only); no persisted row shape and no shared-type — the SPA consumes the generated spec type",
+  OrgOffer:
+    "reach of a package offer (`PUT …/org-offer` body and the offer sub-object of the library, availability and acknowledgement shapes); no shared-type — the SPA consumes the generated spec type",
   PackageOrgOffer:
     "offer acknowledgement of `PUT …/org-offer`; no persisted row shape and no shared-type — the SPA consumes the generated spec type",
   OrgDetail: "composite org-detail response (members+invitations+settings); no single shared-type",

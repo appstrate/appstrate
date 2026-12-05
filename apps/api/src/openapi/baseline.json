@@ -9000,7 +9000,7 @@
                                 },
                                 "all_team_spaces": {
                                   "type": "boolean",
-                                  "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically."
+                                  "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically."
                                 },
                                 "origin_space_id": {
                                   "type": ["string", "null"],
@@ -9018,7 +9018,7 @@
                                       "unshare_here"
                                     ]
                                   },
-                                  "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). List surfaces only."
+                                  "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only."
                                 },
                                 "shareable_spaces": {
                                   "type": "array",
@@ -10561,7 +10561,7 @@
                     },
                     "all_team_spaces": {
                       "type": "boolean",
-                      "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically."
+                      "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically."
                     },
                     "origin_space_id": {
                       "type": ["string", "null"],
@@ -10579,7 +10579,7 @@
                           "unshare_here"
                         ]
                       },
-                      "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). List surfaces only."
+                      "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only."
                     },
                     "shareable_spaces": {
                       "type": "array",
@@ -11363,7 +11363,7 @@
                         },
                         "all_team_spaces": {
                           "type": "boolean",
-                          "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically."
+                          "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically."
                         },
                         "origin_space_id": {
                           "type": ["string", "null"],
@@ -11381,7 +11381,7 @@
                               "unshare_here"
                             ]
                           },
-                          "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). List surfaces only."
+                          "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only."
                         },
                         "shareable_spaces": {
                           "type": "array",
@@ -11735,7 +11735,7 @@
                           },
                           "all_team_spaces": {
                             "type": "boolean",
-                            "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically."
+                            "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically."
                           },
                           "origin_space_id": {
                             "type": ["string", "null"],
@@ -11753,7 +11753,7 @@
                                 "unshare_here"
                               ]
                             },
-                            "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). List surfaces only."
+                            "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only."
                           },
                           "shareable_spaces": {
                             "type": "array",
@@ -11995,7 +11995,7 @@
                     },
                     "all_team_spaces": {
                       "type": "boolean",
-                      "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically."
+                      "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically."
                     },
                     "origin_space_id": {
                       "type": ["string", "null"],
@@ -12013,7 +12013,7 @@
                           "unshare_here"
                         ]
                       },
-                      "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). List surfaces only."
+                      "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only."
                     },
                     "shareable_spaces": {
                       "type": "array",
@@ -12090,7 +12090,7 @@
     },
     "/api/integrations/{packageId}/connections/{connectionId}/shares": {
       "put": {
-        "description": "Owner only, org-scoped member connection. Requires a user principal, organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling. With all_team_spaces=true, atomically shares with every current team space and enables sharing into future team spaces (including personal spaces converted to teams). Personal spaces stay isolated. Enabling again restores all current team shares, including individual withdrawals. False selects specific-space sharing and keeps existing shares. Every effective individual withdrawal also selects specific-space sharing atomically, through the pin- and schedule-aware DELETE door. Demotion below org admin clears the policy. New spaces and policy changes serialize on the organization row.",
+        "description": "Owner only, org-scoped member connection. Requires a user principal, organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling. With all_team_spaces=true, atomically shares with every current team space and enables sharing into future team spaces (including personal spaces converted to teams). Personal spaces stay isolated. Enabling again restores all current team shares, including individual withdrawals. False selects specific-space sharing and keeps the current team spaces' shares. Every effective individual withdrawal also selects specific-space sharing atomically, through the pin- and schedule-aware DELETE door. Demotion below org admin clears the policy. New spaces and policy changes serialize on the organization row.",
         "requestBody": {
           "required": true,
           "content": {
@@ -12130,7 +12130,7 @@
             "$ref": "#/components/responses/NotFound"
           }
         },
-        "operationId": "setIntegrationConnectionShareAllSpaces",
+        "operationId": "setIntegrationConnectionAllTeamSpaces",
         "tags": ["Integrations"],
         "summary": "Share a connection with current and future team spaces",
         "parameters": [
@@ -12587,7 +12587,7 @@
                                 },
                                 "all_team_spaces": {
                                   "type": "boolean",
-                                  "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically."
+                                  "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically."
                                 },
                                 "origin_space_id": {
                                   "type": ["string", "null"],
@@ -12605,7 +12605,7 @@
                                       "unshare_here"
                                     ]
                                   },
-                                  "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). List surfaces only."
+                                  "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only."
                                 },
                                 "shareable_spaces": {
                                   "type": "array",
@@ -21420,7 +21420,7 @@
                                 },
                                 "all_team_spaces": {
                                   "type": "boolean",
-                                  "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically."
+                                  "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically."
                                 },
                                 "shared_spaces": {
                                   "type": "array",
@@ -21450,7 +21450,7 @@
                                       "unshare_here"
                                     ]
                                   },
-                                  "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space)."
+                                  "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space)."
                                 },
                                 "shareable_spaces": {
                                   "type": "array",
@@ -21551,7 +21551,7 @@
     },
     "/api/me/connections/{connectionId}/shares": {
       "put": {
-        "description": "Owner only, org-scoped member connection. Requires a user principal, organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling. With all_team_spaces=true, atomically shares with every current team space and enables sharing into future team spaces (including personal spaces converted to teams). Personal spaces stay isolated. Enabling again restores all current team shares, including individual withdrawals. False selects specific-space sharing and keeps existing shares. Every effective individual withdrawal also selects specific-space sharing atomically, through the pin- and schedule-aware DELETE door. Demotion below org admin clears the policy. New spaces and policy changes serialize on the organization row.",
+        "description": "Owner only, org-scoped member connection. Requires a user principal, organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling. With all_team_spaces=true, atomically shares with every current team space and enables sharing into future team spaces (including personal spaces converted to teams). Personal spaces stay isolated. Enabling again restores all current team shares, including individual withdrawals. False selects specific-space sharing and keeps the current team spaces' shares. Every effective individual withdrawal also selects specific-space sharing atomically, through the pin- and schedule-aware DELETE door. Demotion below org admin clears the policy. New spaces and policy changes serialize on the organization row.",
         "requestBody": {
           "required": true,
           "content": {
@@ -21595,7 +21595,7 @@
             "$ref": "#/components/responses/NotFound"
           }
         },
-        "operationId": "setMeConnectionShareAllSpaces",
+        "operationId": "setMeConnectionAllTeamSpaces",
         "x-appstrate-space": {
           "kind": "organization"
         },
@@ -22329,7 +22329,7 @@
                     },
                     "all_team_spaces": {
                       "type": "boolean",
-                      "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically."
+                      "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically."
                     },
                     "origin_space_id": {
                       "type": ["string", "null"],
@@ -22347,7 +22347,7 @@
                           "unshare_here"
                         ]
                       },
-                      "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space). List surfaces only."
+                      "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). List surfaces only."
                     },
                     "shareable_spaces": {
                       "type": "array",
@@ -30179,7 +30179,7 @@
         "operationId": "offerPackageToOrg",
         "tags": ["Packages"],
         "summary": "Offer a package to the organization",
-        "description": "Offer the package to its organization with the reach in the body, on two independent axes: `personal_spaces` (`none`, `admins`: the personal spaces of the organization's owners and admins, `all`: every member's) and `all_team_spaces` (every team space, present and future). The package is then PLACED and ACTIVE in every space the offer reaches that holds no `space_packages` row of its own. A personal space receives a package it does not own through an offer only; a team space can also receive it on its own, by a placement (`POST …/shares`), which is no part of the offer and survives its narrowing or withdrawal. A space's own row always wins, so a space keeps the package off with an `enabled = false` row (sticky opt-out); with no offer and no row the deployment's default is unchanged. Both fields are required; `personal_spaces: none` with `all_team_spaces: false` reaches nothing and is a `400` (withdraw with `DELETE`). Requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; for a package homed in a space it ALSO requires the package type's `share` permission in that home, re-judged under lock like a placement (a system package has no home, so the organization role alone decides). A package homed in a space needs a published version (`409 package_has_no_version`): outside its home it runs its latest published version. A package already active by the deployment's default (`active_by_default`) takes no new offer: `400`. Answers 201 when the offer is created; offering again with the same reach answers 200 and leaves the offer as it is, and another reach rewrites it (200). A wider reach takes effect at once; a narrower one, on either axis, takes the package away from every space the new reach does not take, exactly as a withdrawal does there (rows that stood on the offer deleted, armed schedules disabled with `package_removed`, the audit carrying their `disabledScheduleIds`), while a team space's own placement stays. `warnings[]` follows `ActivationWarnings`: for an AGENT, one item per integration it declares whose own offer does not reach, on either axis, every space the agent's offer reaches (not offered at all included) and that is not active by default (`code: integration_not_offered`, `required` saying whether a launch where the integration is not active is refused, or proceeds without it); `[]` for any other type. Nothing is offered in their place: offering the integrations is a decision of its own, one `PUT …/org-offer` each. Audited as `package.offered_to_org` when the offer is created and as `package.offer_changed` (`before`: the previous reach) when its reach changes.",
+        "description": "Offer the package to its organization with the reach in the body, on two independent axes: `personal_spaces` (`none`, `admins`: the personal spaces of the organization's owners and admins, `all`: every member's) and `all_team_spaces` (every team space, present and future). The package is then PLACED and ACTIVE in every space the offer reaches that holds no `space_packages` row of its own. A personal space also receives the packages it owns and the deployment's defaults, which are no part of an offer; a team space can also receive the package on its own, by a placement (`POST …/shares`), which is no part of the offer. A space's own row always wins, so a space keeps the package off with an `enabled = false` row (sticky opt-out); with no offer and no row the deployment's default is unchanged. Both fields are required; `personal_spaces: none` with `all_team_spaces: false` reaches nothing and is a `400` (withdraw with `DELETE`). Requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; for a package homed in a space it ALSO requires the package type's `share` permission in that home, re-judged under lock like a placement (a system package has no home, so the organization role alone decides). A package homed in a space needs a published version (`409 package_has_no_version`): outside its home it runs its latest published version. A package already active by the deployment's default (`active_by_default`) takes no new offer: `400`. Answers 201 when the offer is created; offering again with the same reach answers 200 and leaves the offer as it is, and another reach rewrites it (200). A wider reach takes effect at once. Leaving the team axis, by going `all_team_spaces` from true to false here or by `DELETE …/org-offer` of an offer that had it true, keeps every team space (the home excepted) as an explicit placement in the same transaction (offer rows converted, enabled kept, a space with no row gets an enabled one, schedules stay armed), like a connection's `all_team_spaces: false` keeps its shares; removing a space afterwards is `DELETE …/shares/{spaceId}`. Narrowing `personal_spaces`, like the withdrawal, removes the package from the personal spaces outside the new reach (rows that stood on the offer deleted, armed schedules disabled with `package_removed`, the audit carrying their `disabledScheduleIds`), while a space's own placement stays. `warnings[]` follows `ActivationWarnings`: for an AGENT, one item per integration it declares whose own offer does not reach, on either axis, every space the agent's offer reaches (not offered at all included) and that is not active by default (`code: integration_not_offered`, `required` saying whether a launch where the integration is not active is refused, or proceeds without it); `[]` for any other type. Nothing is offered in their place: offering the integrations is a decision of its own, one `PUT …/org-offer` each. Audited as `package.offered_to_org` when the offer is created and as `package.offer_changed` (`before`: the previous reach) when its reach changes.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -30199,20 +30199,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": ["personal_spaces", "all_team_spaces"],
-                "properties": {
-                  "personal_spaces": {
-                    "type": "string",
-                    "enum": ["none", "admins", "all"],
-                    "description": "The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. An offer is the only way a personal space receives a package it does not own."
-                  },
-                  "all_team_spaces": {
-                    "type": "boolean",
-                    "description": "Whether the offer reaches every team space of the organization, present and future. A team space can also receive the package on its own, by a placement (`POST /api/packages/{scope}/{name}/shares`), which is no part of the offer and survives its narrowing or withdrawal."
-                  }
-                },
-                "additionalProperties": false
+                "$ref": "#/components/schemas/OrgOffer"
               }
             }
           }
@@ -30296,7 +30283,7 @@
         "operationId": "withdrawPackageOrgOffer",
         "tags": ["Packages"],
         "summary": "Withdraw a package's offer to the organization",
-        "description": "Remove the offer, whatever its reach, from every space of the organization in one transaction. A row that only decided about the offer goes with it, its schedules disabled like any withdrawal: a row `placed_by_offer` (the space switched the package off or configured it while it was offered), and, for a system package, its row in a personal space (a personal space takes a system package from an offer alone). A row of its own that is a real placement is unaffected: a share of a package homed in a space, and a system package's row in a team space. In a space holding no row, every enabled schedule of the package is disabled (`disabled_reason: package_removed`, jobs removed). This covers every space of the organization, not only those the offer reached at the time of the withdrawal: a space that left the offer's reach earlier (a narrowing, an owner or admin demoted) is cleaned too. The package's home is left alone (still placed, its schedules, like any deactivated package's, fail visibly), and nothing at all changes when the deployment's default still activates the package everywhere. Same authority as `PUT`. Idempotent: answers 204 when there was no offer. Audited as `package.offer_withdrawn`, with the `disabledScheduleIds` when any.",
+        "description": "Remove the offer, whatever its reach. Personal spaces lose the package: a row that only decided about the offer goes with it (a row `placed_by_offer`: the space switched the package off or configured it while it was offered; and, for a system package, its row in a personal space, which takes a system package from an offer alone), and every enabled schedule of the package there is disabled (`disabled_reason: package_removed`, jobs removed), in every personal space of the organization, not only those the offer reached at the time (a space that left the reach earlier, an owner or admin demoted, is cleaned too). TEAM spaces keep the package when the withdrawn offer had `all_team_spaces: true`: every team space except the home becomes an explicit placement in the same transaction (offer rows converted, enabled kept, a space with no row gets an enabled one, schedules stay armed), like going `all_team_spaces` from true to false through `PUT`; removing a space afterwards is `DELETE …/shares/{spaceId}`. A withdrawn offer without `all_team_spaces` leaves the team spaces as they are: a share of a package homed in a space and a system package's row in a team space are real placements, unaffected. The package's home is left alone (still placed, its schedules, like any deactivated package's, fail visibly), and nothing at all changes when the deployment's default still activates the package everywhere. Same authority as `PUT`. Idempotent: answers 204 when there was no offer. Audited as `package.offer_withdrawn`, with the `disabledScheduleIds` when any.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -45118,7 +45105,7 @@
                 },
                 "all_team_spaces": {
                   "type": "boolean",
-                  "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false. An effective withdrawal clears this mode atomically."
+                  "description": "Owner only, unbound credential: all current and future team spaces when true, explicit selected spaces when false, which keeps the current team spaces' shares. An effective withdrawal clears this mode atomically."
                 },
                 "origin_space_id": {
                   "type": ["string", "null"],
@@ -45153,7 +45140,7 @@
                       "unshare_here"
                     ]
                   },
-                  "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches) or `unshare_here` (withdraw it from the current space)."
+                  "description": "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space)."
                 }
               }
             }
@@ -46101,20 +46088,15 @@
               "description": "Whether THIS caller holds the package type's `share` in its home space — the exact predicate every act that widens the audience enforces: the share and the audience listing (`/shares`), plus the activation that has to create the placement first (`POST /api/spaces/{id}/packages` on a package this space does not yet hold). A withdrawal (`DELETE …/shares/{spaceId}`) accepts it too, or the target space's `deactivate` grant. Activating an ALREADY-placed package asks for no `share`. `share` decides who runs the package with whose credentials, so it is granted by the `admin` and `builder` presets and carried by no API key; a custom role may hold it without `write`, or `write` without it."
             },
             "org_offer": {
-              "type": ["object", "null"],
-              "required": ["personal_spaces", "all_team_spaces"],
-              "properties": {
-                "personal_spaces": {
-                  "type": "string",
-                  "enum": ["none", "admins", "all"],
-                  "description": "The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. An offer is the only way a personal space receives a package it does not own."
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/OrgOffer"
                 },
-                "all_team_spaces": {
-                  "type": "boolean",
-                  "description": "Whether the offer reaches every team space of the organization, present and future. A team space can also receive the package on its own, by a placement (`POST /api/packages/{scope}/{name}/shares`), which is no part of the offer and survives its narrowing or withdrawal."
+                {
+                  "type": "null"
                 }
-              },
-              "description": "The offer to the organization, or `null` when there is none. An offer PLACES and ACTIVATES the package in every space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off), on two independent axes: the personal spaces (`personal_spaces`) and every team space (`all_team_spaces`). An offer always reaches some space: `personal_spaces: none` with `all_team_spaces: false` is no offer."
+              ],
+              "description": "The offer to the organization, or `null` when there is none. An offer PLACES and ACTIVATES the package in every space it reaches that holds no `space_packages` row of its own (a row always wins; `enabled = false` keeps it off)."
             },
             "org_offerable": {
               "type": "boolean",
@@ -46191,19 +46173,14 @@
             }
           },
           "org_offer": {
-            "type": ["object", "null"],
-            "required": ["personal_spaces", "all_team_spaces"],
-            "properties": {
-              "personal_spaces": {
-                "type": "string",
-                "enum": ["none", "admins", "all"],
-                "description": "The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. An offer is the only way a personal space receives a package it does not own."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrgOffer"
               },
-              "all_team_spaces": {
-                "type": "boolean",
-                "description": "Whether the offer reaches every team space of the organization, present and future. A team space can also receive the package on its own, by a placement (`POST /api/packages/{scope}/{name}/shares`), which is no part of the offer and survives its narrowing or withdrawal."
+              {
+                "type": "null"
               }
-            },
+            ],
             "description": "The offer to the organization (`org_offer` of the library entry)."
           },
           "org_offerable": {
@@ -46291,6 +46268,34 @@
           }
         }
       },
+      "OrgOffer": {
+        "type": "object",
+        "description": "The reach of an offer of a package to its organization, on two independent axes. An offer reaching nothing is no offer: `personal_spaces: none` with `all_team_spaces: false` is refused (withdraw instead).",
+        "required": ["personal_spaces", "all_team_spaces"],
+        "additionalProperties": false,
+        "properties": {
+          "personal_spaces": {
+            "type": "string",
+            "enum": ["none", "admins", "all"],
+            "description": "The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. A personal space also receives the packages it owns and the deployment's defaults (system packages active by default), which are no part of an offer."
+          },
+          "all_team_spaces": {
+            "type": "boolean",
+            "description": "Whether the offer reaches every team space of the organization, present and future. Going `true` to `false` keeps every team space the offer reached as an explicit placement (running or switched off, schedules kept), like a connection's `all_team_spaces: false` keeps its shares; remove a space afterwards with `DELETE /api/packages/{scope}/{name}/shares/{spaceId}`. A team space can also receive the package on its own, by a placement (`POST …/shares`), which is no part of the offer."
+          }
+        },
+        "not": {
+          "required": ["personal_spaces", "all_team_spaces"],
+          "properties": {
+            "personal_spaces": {
+              "const": "none"
+            },
+            "all_team_spaces": {
+              "const": false
+            }
+          }
+        }
+      },
       "PackageOrgOffer": {
         "type": "object",
         "description": "The offer of a package to its organization, as it stands after `PUT …/org-offer`.",
@@ -46305,19 +46310,11 @@
             "description": "Package id (`@scope/name`)."
           },
           "org_offer": {
-            "type": "object",
-            "required": ["personal_spaces", "all_team_spaces"],
-            "properties": {
-              "personal_spaces": {
-                "type": "string",
-                "enum": ["none", "admins", "all"],
-                "description": "The personal spaces the offer reaches: `none`; `admins`, those whose owner is an owner or admin of the organization (a demotion or an exit takes the package away from that space); `all`, every member's. An offer is the only way a personal space receives a package it does not own."
-              },
-              "all_team_spaces": {
-                "type": "boolean",
-                "description": "Whether the offer reaches every team space of the organization, present and future. A team space can also receive the package on its own, by a placement (`POST /api/packages/{scope}/{name}/shares`), which is no part of the offer and survives its narrowing or withdrawal."
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OrgOffer"
               }
-            },
+            ],
             "description": "The reach the offer now has."
           }
         }
